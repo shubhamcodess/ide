@@ -1,0 +1,26 @@
+[package]
+name = "core-api"
+description = "Local API gateway: JSON-RPC 2.0 router and an authenticated WebSocket server on 127.0.0.1."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+core-events.workspace = true
+core-secrets.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio-tungstenite = { workspace = true, features = ["connect"] }
