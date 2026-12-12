@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "crates/core-git", "crates/catalog-github", "crates/mod-workspaces", "crates/core-syntax", "crates/core-index",
-    "crates/mod-index", "crates/mod-lang-java", "crates/mod-lang-kotlin", "app/daemon"]
+    "crates/mod-index", "crates/mod-editor", "crates/mod-lang-java", "crates/mod-lang-kotlin", "app/daemon"]
 
 [workspace.package]
 version = "0.1.0"
@@ -23,6 +23,7 @@ catalog-github = { path = "crates/catalog-github" }
 core-syntax = { path = "crates/core-syntax" }
 core-index = { path = "crates/core-index" }
 mod-index = { path = "crates/mod-index" }
+mod-editor = { path = "crates/mod-editor" }
 mod-lang-java = { path = "crates/mod-lang-java" }
 mod-lang-kotlin = { path = "crates/mod-lang-kotlin" }
 core-secrets = { path = "crates/core-secrets", default-features = false }
@@ -59,6 +60,7 @@ regex-syntax = "0.8"
 sha1_smol = "1"
 tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4-compression"] }
 notify-debouncer-mini = "0.8"
+similar = { version = "3", features = ["inline"] }
 tree-sitter-java = "0.23"
 tree-sitter-kotlin-ng = "1.1"
 

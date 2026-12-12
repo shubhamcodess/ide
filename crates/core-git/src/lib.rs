@@ -96,6 +96,17 @@ impl Status {
     }
 }
 
+/// A changed file.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FileChange {
+    /// `A`dded, `M`odified, `D`eleted, `R`enamed, `C`opied, `T`ype change.
+    pub status: char,
+    /// Path (the new path for renames).
+    pub path: String,
+    /// Old path for renames and copies.
+    pub old_path: Option<String>,
+}
+
 /// A file in the git index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexFile {
@@ -368,6 +379,74 @@ impl Git {
             .output()
             .map_err(GitError::Spawn)?;
         Ok(out.status.success().then_some(out.stdout))
+    }
+
+    /// The best common ancestor of two revisions.
+    ///
+    /// # Errors
+    /// [`GitError::Spawn`].
+    pub fn merge_base(&self, dir: &Path, a: &str, b: &str) -> Result<Option<String>, GitError> {
+        let out = self
+            .command(Some(dir))
+            .args(["merge-base", a, b])
+            .output()
+            .map_err(GitError::Spawn)?;
+        let sha = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        Ok((out.status.success() && !sha.is_empty()).then_some(sha))
+    }
+
+    /// Files that differ between `base` and the working tree (tracked
+    /// files, renames detected), plus untracked files as added.
+    ///
+    /// # Errors
+    /// Git failure.
+    pub fn changes_since(&self, worktree: &Path, base: &str) -> Result<Vec<FileChange>, GitError> {
+        let raw = self.run(
+            Some(worktree),
+            [
+                "diff",
+                "--name-status",
+                "-z",
+                "-M",
+                "--no-ext-diff",
+                base,
+                "--",
+            ],
+        )?;
+        let mut parts = raw.split('\0').filter(|p| !p.is_empty());
+        let mut out = Vec::new();
+        while let Some(status) = parts.next() {
+            let code = status.chars().next().unwrap_or('M');
+            if code == 'R' || code == 'C' {
+                let (Some(from), Some(to)) = (parts.next(), parts.next()) else {
+                    break;
+                };
+                out.push(FileChange {
+                    status: code,
+                    path: to.to_owned(),
+                    old_path: Some(from.to_owned()),
+                });
+            } else if let Some(path) = parts.next() {
+                out.push(FileChange {
+                    status: code,
+                    path: path.to_owned(),
+                    old_path: None,
+                });
+            }
+        }
+        let untracked = self.run(
+            Some(worktree),
+            ["ls-files", "-o", "--exclude-standard", "-z"],
+        )?;
+        for p in untracked.split('\0').filter(|p| !p.is_empty()) {
+            out.push(FileChange {
+                status: 'A',
+                path: p.to_owned(),
+                old_path: None,
+            });
+        }
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(out)
     }
 
     /// Partial bare clone (`--filter=blob:none`) laid out for worktrees:

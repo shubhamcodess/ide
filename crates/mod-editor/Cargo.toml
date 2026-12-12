@@ -1,0 +1,32 @@
+[package]
+name = "mod-editor"
+description = "Built-in module for files and documents: safe file operations with trash, open documents with syntax data, navigation history, diffs and review notes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+core-git.workspace = true
+core-index.workspace = true
+core-ledger.workspace = true
+core-state.workspace = true
+core-syntax.workspace = true
+mod-index.workspace = true
+plugin-sdk.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+core-kernel = { path = "../core-kernel" }
+core-secrets.workspace = true
+core-settings.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,315 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Files, documents, navigation, diffs and review notes through the real
+//! kernel and plugin host.
+
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+
+use core_kernel::{Kernel, KernelConfig};
+use core_secrets::MemoryStore;
+use core_settings::Paths;
+use mod_editor::EditorModule;
+use serde_json::{Value, json};
+
+async fn start(root: &Path) -> Kernel {
+    let mut c = KernelConfig::new(Paths::under(root.join("home")));
+    c.secrets = Arc::new(MemoryStore::default());
+    c.api_enabled = false;
+    c.snapshot_every = 0;
+    let (module, projectors) = EditorModule::bundle();
+    c.modules = vec![module];
+    c.projectors = projectors;
+    Kernel::start(c).await.unwrap()
+}
+
+async fn call(k: &Kernel, cmd: &str, params: Value) -> Value {
+    k.handle()
+        .plugins()
+        .invoke(cmd, params)
+        .await
+        .unwrap_or_else(|e| panic!("{cmd}: {e}"))
+}
+
+async fn err(k: &Kernel, cmd: &str, params: Value) -> String {
+    k.handle()
+        .plugins()
+        .invoke(cmd, params)
+        .await
+        .unwrap_err()
+        .to_string()
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let ok = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "core.autocrlf=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+const APP: &str = "package a;\n\npublic class App {\n    int total(int price, int qty) {\n        return price * qty;\n    }\n}\n";
+
+fn repo(base: &Path) -> std::path::PathBuf {
+    let repo = base.join("svc");
+    std::fs::create_dir_all(repo.join("src/a")).unwrap();
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join("src/a/App.java"), APP).unwrap();
+    std::fs::write(repo.join("notes.txt"), "one\ntwo\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    repo
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_with_versions_and_trash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = core_index::canonical(tmp.path());
+    let repo = repo(&base);
+    let k = start(&base).await;
+    let root = repo.to_string_lossy().into_owned();
+
+    let f = call(
+        &k,
+        "file.read",
+        json!({ "root": root, "path": "notes.txt" }),
+    )
+    .await;
+    assert_eq!(f["text"], "one\ntwo\n");
+    let v1 = f["version"].as_str().unwrap().to_owned();
+
+    // Write with the version we read; a second write with the old version
+    // is a conflict.
+    let w = call(
+        &k,
+        "file.write",
+        json!({ "root": root, "path": "notes.txt", "text": "one\n", "expected_version": v1 }),
+    )
+    .await;
+    assert_ne!(w["version"], v1);
+    let e = err(
+        &k,
+        "file.write",
+        json!({ "root": root, "path": "notes.txt", "text": "x", "expected_version": v1 }),
+    )
+    .await;
+    assert!(e.contains("conflict"), "{e}");
+    // `null` means "must not exist yet".
+    let e = err(
+        &k,
+        "file.write",
+        json!({ "root": root, "path": "notes.txt", "text": "x", "expected_version": null }),
+    )
+    .await;
+    assert!(e.contains("conflict"), "{e}");
+
+    // Paths cannot leave the worktree.
+    let e = err(
+        &k,
+        "file.read",
+        json!({ "root": root, "path": "../outside.txt" }),
+    )
+    .await;
+    assert!(e.contains("invalid path"), "{e}");
+
+    call(
+        &k,
+        "file.create",
+        json!({ "root": root, "path": "src/b/New.java", "text": "class New {}\n" }),
+    )
+    .await;
+    assert!(
+        err(
+            &k,
+            "file.create",
+            json!({ "root": root, "path": "src/b/New.java" })
+        )
+        .await
+        .contains("exists")
+    );
+    call(
+        &k,
+        "file.rename",
+        json!({ "root": root, "from": "src/b/New.java", "to": "src/c/Moved.java" }),
+    )
+    .await;
+    assert!(repo.join("src/c/Moved.java").exists());
+    let d = call(
+        &k,
+        "file.duplicate",
+        json!({ "root": root, "path": "src/c/Moved.java" }),
+    )
+    .await;
+    assert_eq!(d["path"], "src/c/Moved copy.java");
+
+    let del = call(&k, "file.delete", json!({ "root": root, "path": "src/c" })).await;
+    assert!(!repo.join("src/c").exists());
+    let trash = call(&k, "file.trash", Value::Null).await;
+    assert_eq!(trash["items"][0]["path"], "src/c");
+    call(&k, "file.restore", json!({ "id": del["trash_id"] })).await;
+    assert!(repo.join("src/c/Moved copy.java").exists());
+
+    let l = call(&k, "file.list", json!({ "root": root })).await;
+    let names: Vec<&str> = l["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["src", "notes.txt"],
+        "directories first, .git hidden"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn documents_navigation_diffs_and_notes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = core_index::canonical(tmp.path());
+    let repo = repo(&base);
+    let k = start(&base).await;
+    let root = repo.to_string_lossy().into_owned();
+
+    // Open, edit incrementally, read syntax data, save.
+    let d = call(
+        &k,
+        "doc.open",
+        json!({ "root": root, "path": "src/a/App.java" }),
+    )
+    .await;
+    let id = d["id"].as_u64().unwrap();
+    assert_eq!(d["language"], "java");
+    assert_eq!(d["outline"][1]["name"], "App", "after the package");
+    assert!(!d["tokens"].as_array().unwrap().is_empty());
+    let edit = json!({ "id": id, "version": 1, "edits": [{ "range": { "start": { "line": 4, "col": 23 }, "end": { "line": 4, "col": 26 } }, "text": "quantity" }] });
+    let e = call(&k, "doc.edit", edit.clone()).await;
+    assert_eq!(e["version"], 2);
+    assert!(err(&k, "doc.edit", edit).await.contains("stale"));
+    let t = call(&k, "doc.tokens", json!({ "id": id, "first": 4, "last": 4 })).await;
+    assert!(!t["tokens"].as_array().unwrap().is_empty());
+    let issues = call(&k, "doc.issues", json!({ "id": id })).await;
+    assert_eq!(issues["issues"].as_array().unwrap().len(), 0);
+
+    // Unsaved text against HEAD.
+    let unsaved = APP.replace("price * qty", "price * quantity");
+    let diff = call(
+        &k,
+        "diff.file",
+        json!({ "root": root, "path": "src/a/App.java", "text": unsaved }),
+    )
+    .await;
+    assert_eq!(diff["status"], "modified");
+    assert_eq!(
+        (diff["added"].as_u64(), diff["removed"].as_u64()),
+        (Some(1), Some(1))
+    );
+
+    call(&k, "doc.save", json!({ "id": id })).await;
+    assert_eq!(
+        std::fs::read_to_string(repo.join("src/a/App.java")).unwrap(),
+        unsaved
+    );
+    // Changed on disk behind our back: saving again is a conflict.
+    std::fs::write(repo.join("src/a/App.java"), "changed elsewhere\n").unwrap();
+    assert!(
+        err(&k, "doc.save", json!({ "id": id }))
+            .await
+            .contains("conflict")
+    );
+    call(&k, "doc.close", json!({ "id": id })).await;
+
+    // Branch changes: one modified, one untracked.
+    std::fs::write(repo.join("Extra.java"), "class Extra {}\n").unwrap();
+    let ch = call(&k, "diff.changes", json!({ "root": root })).await;
+    let files: Vec<(String, String)> = ch["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["status"].as_str().unwrap().to_owned(),
+                f["path"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("A".to_owned(), "Extra.java".to_owned()),
+            ("M".to_owned(), "src/a/App.java".to_owned())
+        ]
+    );
+    let added = call(
+        &k,
+        "diff.file",
+        json!({ "root": root, "path": "Extra.java" }),
+    )
+    .await;
+    assert_eq!(added["status"], "added");
+
+    // Navigation history.
+    for (p, line) in [
+        ("src/a/App.java", 1),
+        ("notes.txt", 0),
+        ("src/a/App.java", 40),
+    ] {
+        call(
+            &k,
+            "nav.push",
+            json!({ "root": root, "path": p, "line": line }),
+        )
+        .await;
+    }
+    let b = call(&k, "nav.back", Value::Null).await;
+    assert_eq!(b["place"]["path"], "notes.txt");
+    let h = call(&k, "nav.history", Value::Null).await;
+    assert_eq!(h["can_forward"], true);
+    assert_eq!(h["recent"][0]["path"], "src/a/App.java");
+
+    // Review notes follow moved lines.
+    std::fs::write(repo.join("src/a/App.java"), APP).unwrap();
+    let n = call(
+        &k,
+        "review.note.add",
+        json!({ "root": root, "path": "src/a/App.java", "line": 4, "body": "Use a Money type" }),
+    )
+    .await;
+    let note = n["id"].as_str().unwrap().to_owned();
+    std::fs::write(
+        repo.join("src/a/App.java"),
+        format!("// header\n// more\n{APP}"),
+    )
+    .unwrap();
+    let l = call(&k, "review.note.list", json!({ "root": root })).await;
+    assert_eq!(l["notes"][0]["branch"], "main");
+    assert_eq!(l["notes"][0]["line"], 4);
+    assert_eq!(l["notes"][0]["current_line"], 6);
+    call(&k, "review.note.resolve", json!({ "id": note })).await;
+    let l = call(&k, "review.note.list", json!({ "root": root })).await;
+    assert!(l["notes"].as_array().unwrap().is_empty());
+    let l = call(
+        &k,
+        "review.note.list",
+        json!({ "root": root, "include_resolved": true }),
+    )
+    .await;
+    assert_eq!(l["notes"][0]["resolved"], true);
+    assert!(
+        err(&k, "review.note.delete", json!({ "id": "nope" }))
+            .await
+            .contains("no note")
+    );
+}
