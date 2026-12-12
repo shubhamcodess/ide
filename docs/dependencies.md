@@ -1,0 +1,28 @@
+# Third-party dependencies (rule L6)
+
+Each runtime dependency, why it is here, and its licence. Dev-only crates
+are marked. Licences as declared in each crate's metadata (`cargo metadata`, 2026-12-12).
+
+| Crate | Why | Licence |
+|---|---|---|
+| tokio | async runtime, process spawning, signals, timers | MIT |
+| serde, serde_json | ledger records, API messages, settings | MIT/Apache-2.0 |
+| thiserror | typed errors without boilerplate | MIT/Apache-2.0 |
+| tracing, tracing-subscriber | structured logs (rule: no println) | MIT |
+| rusqlite (bundled) | derived state store; bundled SQLite avoids system lib drift | MIT |
+| crc32c | fast hardware-accelerated record checksums | MIT/Apache-2.0 |
+| time | UTC clock for ledger timestamps | MIT/Apache-2.0 |
+| toml | settings, policy and plugin manifests | MIT/Apache-2.0 |
+| dirs | per-OS data directory | MIT/Apache-2.0 |
+| semver | plugin API compatibility | MIT/Apache-2.0 |
+| async-trait | object-safe async `Module` trait | MIT/Apache-2.0 |
+| getrandom | API session token | MIT/Apache-2.0 |
+| tokio-tungstenite | local WebSocket API | MIT |
+| futures-util | stream/sink helpers for the WebSocket API | MIT/Apache-2.0 |
+| keyring | OS keychain access | MIT/Apache-2.0 |
+| nix (Unix) | signals to process groups, setpgid | MIT |
+| rlimit (Unix) | per-process memory cap | MIT |
+| win32job (Windows) | Job Objects for tree kill and memory caps | MIT |
+| tempfile (dev) | isolated test directories | MIT/Apache-2.0 |
+
+Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.
