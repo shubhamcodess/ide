@@ -1,0 +1,1023 @@
+# NORTH STAR — Lean Enterprise Multi-Repo IDE
+
+> Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
+> Status: Living document · v0.2 · 2026-12-12
+> Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
+
+---
+
+## Table of contents
+
+1. Intent
+2. Guiding principles (ranked)
+3. Non-negotiable rules
+4. Target environments and resource budgets
+5. System architecture
+6. State, storage and rebuildability
+7. Process supervisor and resource governor
+8. Workspaces, repositories and worktrees
+9. Git operations, identities and the ledger
+10. Code intelligence (Java / Kotlin)
+11. Editor shell, navigation and search
+12. Run manager (JVM services)
+13. Kafka module
+14. Containers module
+15. AI layer
+16. Plugin system
+17. Security and enterprise readiness
+18. Engineering standards
+19. Product quality standards
+20. Phased build plan
+21. Decision log
+22. Parked items and open questions
+23. Glossary
+
+---
+
+## 1. Intent
+
+### 1.1 The problem
+
+In an enterprise distributed system of ~170 microservices — most of them Kafka producers, consumers or streams processors — any single piece of work touches **5–10 repositories at once**. The developer needs those services cloned, on the right branches, built, running, wired to Kafka, and understood by their tools.
+
+Today's tools force a bad choice:
+
+- **Open everything** → heavy IDEs, many windows, gigabytes of RAM, slow laptops.
+- **Juggle by hand** → scattered clones, forgotten branches, unpushed work, wrong git identity, no memory of what was done or why.
+
+On a typical company Windows laptop or virtual desktop, this is painful to the point of lost productivity.
+
+### 1.2 The vision
+
+A **personal command centre for enterprise multi-repo development**: one lean, local-first IDE where a developer can
+
+- see the **entire repo estate** (all 170 repos) as lightweight metadata, but **hold only what the current task needs**;
+- move between tasks and branches **without losing context** — worktrees, ghost references and drift tracking;
+- **write, navigate, run and debug** Java/Kotlin Kafka services with real code intelligence;
+- **run and inspect services and Kafka** from the same place;
+- have **AI assistance** (Copilot first, other agents later) that knows their git history, rules and conventions and does the git chores;
+- get an automatic **ledger** of their work that becomes work notes and daily updates.
+
+### 1.3 One-line north star
+
+> **IntelliJ-grade Java/Kotlin/Kafka work across many repositories, at a fraction of the memory, with an AI that remembers what I did.**
+
+### 1.3a An IDE, not a code editor
+
+The product must **feel and behave like an IDE by design**, not like a text editor with plugins bolted on. The difference is the starting point:
+
+- A code editor starts from *a file*. This product starts from *the work*: a workspace of repositories, the services that run from them, their branches, their processes and their history. Files are one view of that work, not the centre of it.
+- Project model, run/debug, git, search, code intelligence and process control are first-class, integrated parts of the product that share one model and one command system. They are never separate tools that happen to sit in the same window.
+- Everything stays **snappy, fast and lightweight**: IDE depth with editor-like responsiveness. Depth is loaded on demand (rule L1); responsiveness is never traded for it (principle 7, budgets in §4.3).
+- **Power users switch without relearning.** Keyboard shortcuts from VS Code and IntelliJ IDEA are supported as presets, so a developer can keep the muscle memory they already have (rules P1–P4).
+
+### 1.4 Who it is for
+
+- Primary: backend engineers in large organisations working on JVM + Kafka microservice estates.
+- Environment: corporate Windows laptops, macOS and Linux workstations, and virtual desktops (VDI).
+
+### 1.5 Explicit non-goals
+
+- Not a VS Code fork, clone, or extension host. No VS Code extension compatibility.
+- Not a general-purpose "everything" IDE. Features exist only if they serve the core loop: *find → clone → code → run → commit → move on*.
+- Not cloud-hosted. No mandatory account, server or telemetry.
+- Not a build tool replacement. We integrate Gradle/Maven; we do not replace them.
+- Phase-1 scope excludes languages other than Java and Kotlin (architecture must allow them later).
+
+---
+
+## 2. Guiding principles (ranked)
+
+When two principles conflict, **the higher one wins**. Every Architecture Decision Record (ADR) must cite the principles it serves or trades off.
+
+1. **Never lose the user's work.** Unpushed commits, dirty worktrees, stashes and ledger history are sacred. No operation may destroy them without explicit, informed confirmation.
+2. **Lean by default, heavy only on demand.** Nothing runs unless the user is using it. Idle things freeze or die. Memory is a feature.
+3. **Local-first and rebuildable.** The user's machine is the source of truth. A crash, a corrupted cache or a reinstall costs nothing: state can be rebuilt from the ledger and the file system.
+4. **Modular at the bone.** A tiny core; every feature is a module behind a versioned contract. Adding a module must never break an existing one.
+5. **Works on the weakest supported machine.** A locked-down 8 GB Windows laptop or a VDI session is the design target, not an afterthought.
+6. **Enterprise-shaped from day one.** Multiple identities, org-level rules, proxies, custom CAs, SSO-backed git hosts, no admin rights — these are core, not add-ons.
+7. **Fast feels better than featureful.** A smaller feature that responds instantly beats a bigger one that stutters.
+8. **Built from scratch, deliberately.** Every feature is chosen, not inherited. If we cannot explain why a feature exists, it does not ship.
+9. **Seamless product feel.** An IDE by design, not a code editor (§1.3a). Consistent, keyboard-first, quiet, predictable — a polished product, not a toolkit. Shortcuts that power users already know from VS Code and IntelliJ just work.
+
+---
+
+## 3. Non-negotiable rules
+
+These are hard rules. Breaking one requires an ADR approved by the project owner.
+
+### 3.1 Lean rules
+
+- **L1 — Lazy everything.** No module, process, index or connection starts at launch unless it is required to show the first screen.
+- **L2 — Every process has an owner and an idle policy.** Any child process (LSP, Gradle, JVM service, broker, container VM, agent) is started by the supervisor, carries a memory cap, and has an idle timeout or freeze policy.
+- **L3 — Budgets are enforced in CI.** Memory, startup and latency budgets (§4.3) are measured on every merge to main on a Windows reference runner. A regression beyond tolerance fails the build.
+- **L4 — No heavy runtime in the core.** The core contains no JVM, no Node.js runtime, no Electron, no embedded browser engine of our own. The system webview is used.
+- **L5 — Caches are disposable.** Anything under the cache directory can be deleted at any time without data loss; the IDE rebuilds it lazily.
+- **L6 — Dependencies are justified.** Every new third-party dependency (Rust crate or frontend package) needs a one-line justification and a size/licence check in review.
+- **L7 — Prefer metadata over material.** Know about all repos; hold few. Use partial clones (`--filter=blob:none`), shared object stores and worktrees instead of full clones per branch.
+
+### 3.2 Low-end device rules
+
+- **D1 — Windows is first-class.** Every feature is developed and tested on Windows in the same PR as on Linux/macOS. No "Windows later".
+- **D2 — No admin rights required.** Per-user install, per-user data directory, no services or drivers that need elevation.
+- **D3 — Economy mode.** The IDE detects low resources (≤ 8 GB RAM, ≤ 4 logical cores, VDI, battery) and automatically applies tighter limits (§7.4). Users can toggle it manually.
+- **D4 — Degrade gracefully.** If a capability is unavailable (no nested virtualisation → no containers; no CRaC → no freeze), the feature falls back or hides itself with a clear explanation. It never crashes or blocks.
+- **D5 — Antivirus-aware I/O.** Assume corporate real-time scanning. Batch file operations, avoid needless file churn, keep indexes compact, and document recommended exclusions.
+- **D6 — Short paths.** Data and worktree paths are kept short to stay within Windows path limits; `core.longpaths` is enabled for managed repos.
+
+### 3.3 Modularity rules
+
+- **M1 — Core is a kernel.** The core provides only: state store, ledger, event bus, supervisor, plugin host, secrets, API gateway, settings. Everything else is a module.
+- **M2 — First-party modules use the public contract.** Git, Kafka, Run, AI and Containers are built against the same plugin contract third parties would use. No private back doors.
+- **M3 — Versioned contracts.** Plugin APIs are semver'd. A released API version is supported for at least two subsequent minor releases after deprecation.
+- **M4 — Isolation.** A failing module must not take down the core or other modules.
+- **M5 — Owned storage.** Each module owns a namespaced schema and its own migrations; it never alters another module's or the core's tables.
+- **M6 — Communicate by events and contracts**, never by reaching into another module's internals.
+
+### 3.4 Enterprise-grade code rules
+
+- **C1 — No panics in production paths.** `unwrap()`/`expect()` are banned outside tests and proven-infallible cases (documented inline). All errors are typed.
+- **C2 — Observability built in.** Structured logs and spans (`tracing`) on every module boundary; log levels configurable at runtime; no secrets in logs, ever.
+- **C3 — Tests are part of the feature.** A feature is not done without unit tests, integration tests at module boundaries, and an end-to-end path where user-visible.
+- **C4 — Every architectural choice has an ADR.** Stored in `/docs/adr`, numbered, immutable once accepted (superseded, never edited).
+- **C5 — Backward-compatible data.** All persisted formats (DB schema, ledger events, manifests) are versioned and migrated forward automatically; never silently dropped.
+- **C6 — Security by default.** Least privilege, secrets in the OS keychain, local API authenticated, destructive operations confirmed.
+
+### 3.5 Product feel rules
+
+- **P1 — IDE, not editor.** Every feature plugs into the shared workspace model (repos, worktrees, run profiles, processes, ledger) and the shared command system. A feature that only works on "the current file" without knowing its repo, workspace and services is incomplete.
+- **P2 — Snappy is a feature.** Every user-facing interaction has a latency budget (§4.3) measured in CI. Work that cannot meet it runs in the background, shows progress after 100 ms and never blocks typing or navigation.
+- **P3 — Lightweight by construction.** IDE depth comes from on-demand, supervised modules (L1, L2), never from a heavier always-on core. Turning a feature off must make the product lighter, not just hide a panel.
+- **P4 — Power-user keyboard first, with familiar keymaps.** Every command has a keyboard path. Keymap presets ship for **IntelliJ IDEA** (default, Windows/Linux and macOS variants) and **VS Code** (Windows/Linux and macOS variants); the user picks one in onboarding and can switch at any time. Users can override any binding, import their existing VS Code `keybindings.json` and IntelliJ keymap XML, and see conflicts before saving. Commands carry stable IDs so presets map to them, not to menu text. Chords and multi-stroke bindings are supported.
+
+### 3.6 Naming rules
+
+- **N1 — No product name in code.** Crates, modules, types, config keys, environment variables, file paths, data directories and log targets use generic, descriptive names. The product's display name, identifier, data directory name and environment prefix live in exactly one swappable place (`crates/core-product`). Renaming the product is a one-file change.
+
+---
+
+## 4. Target environments and resource budgets
+
+### 4.1 Supported platforms
+
+| Platform | Status | Notes |
+|---|---|---|
+| Windows 10 22H2+ / 11 (x64, ARM64) | **Primary** | WebView2 shell; Job Objects for limits; WSL2 optional |
+| macOS 13+ (Apple silicon, Intel) | Supported | WKWebView shell |
+| Linux (x64, ARM64; glibc) | Supported, "full feature" | WebKitGTK shell; cgroups v2; CRaC |
+| VDI (Citrix, AVD, VMware Horizon) | Supported | Often no nested virtualisation — containers via remote engine or disabled |
+| Browser mode (any modern Chromium/Firefox/Safari) | Supported | Same UI served by local daemon |
+
+### 4.2 Reference devices (what "low-end" means)
+
+- **Ref-A — Company laptop:** Windows 11, 8 GB RAM, 4 logical cores, SSD, corporate antivirus, proxy with TLS inspection, no admin rights.
+- **Ref-B — Virtual desktop:** 4 vCPU, 8 GB RAM, no nested virtualisation, network file profile, no admin rights.
+- **Ref-C — Developer workstation:** 16–32 GB RAM, 8+ cores (comfortable mode).
+
+All budgets below are measured on **Ref-A**.
+
+### 4.3 Budgets
+
+| Metric | Budget |
+|---|---|
+| Daemon idle memory (RSS) | ≤ 40 MB |
+| Total idle footprint incl. webview, one workspace open, no LSP | ≤ 200 MB |
+| Cold start to interactive editor | ≤ 1.5 s |
+| Workspace switch | ≤ 300 ms |
+| Open file (≤ 1 MB) | ≤ 100 ms |
+| Keystroke-to-paint latency (p99) | ≤ 16 ms |
+| Text search across 10 worktrees (warm index) | ≤ 300 ms |
+| Symbol search across workspace (Tier 0) | ≤ 150 ms |
+| Catalog of 170 repos — list and filter | ≤ 50 ms |
+| Tier 1 LSP memory cap (economy / normal) | 768 MB / 1.5 GB |
+| JVM service under dev profile (typical Spring + Kafka) | target 120–200 MB |
+| Daemon binary size (without bundled JDKs) | ≤ 25 MB |
+| Installer size | ≤ 20 MB |
+
+Budgets are revisited only through an ADR.
+
+---
+
+## 5. System architecture
+
+### 5.1 Overview
+
+```
+┌───────────────────────────────────────────────────────────┐
+│ UI (SolidJS + CodeMirror 6)                               │
+│ shell: Tauri (system webview)  OR  any browser            │
+│ panels: editor · explorer · git · run · kafka · AI · ...  │
+└──────────────────────────┬────────────────────────────────┘
+        Tauri IPC / authenticated JSON-RPC over WebSocket
+┌──────────────────────────▼────────────────────────────────┐
+│ RUST DAEMON (tokio, multi-threaded async)                 │
+│                                                           │
+│  CORE KERNEL                                              │
+│   API gateway · Event bus · Settings · Secrets            │
+│   State store (SQLite) · Ledger (append-only)             │
+│   Plugin host (built-in / WASM / out-of-process)          │
+│   Supervisor + Resource governor                          │
+│                                                           │
+│  MODULES (all via public plugin contract)                 │
+│   workspace · git · index/search · lang-java · lang-kotlin│
+│   build (gradle/maven) · run · kafka · containers · ai    │
+└──────┬───────────┬───────────┬──────────┬────────────┬────┘
+       │           │           │          │            │
+   JDT LS /    JVM service  Gradle/    Container    Copilot LS /
+   Kotlin LSP  processes    Maven      engine       ACP agents
+   (on demand) (1 process   daemons    (Podman/     (on demand)
+               per service) (on demand) Docker API)
+```
+
+### 5.2 Key architectural decisions
+
+- **One Rust daemon** is the brain: all state, git, indexing, process supervision, Kafka tooling and plugin hosting.
+- **Every heavy thing is a supervised child process**, never embedded: language servers, JVM services, build daemons, brokers, container engines, AI agents. Crash isolation and independent freeze/kill come for free.
+- **Each JVM service runs in its own OS process.** The daemon supervises each with one lightweight async task (start, env injection, log streaming, health, memory, freeze, stop). JVMs are not embedded in Rust threads: JNI allows only one JVM per process, and embedding would let one service crash the IDE.
+- **The UI is a thin client.** All logic lives in the daemon; the UI renders state and sends commands. The same UI runs in Tauri or a browser.
+
+### 5.3 Technology choices
+
+| Concern | Choice | Reason |
+|---|---|---|
+| Daemon language | Rust (stable), tokio | Small footprint, safety, cross-platform, strong async |
+| App shell | Tauri 2 | Uses system webview; ~10 MB vs 150 MB+ for Electron |
+| UI framework | SolidJS + TypeScript | Fine-grained reactivity, no virtual DOM, small bundle |
+| Editor component | CodeMirror 6 | Modular library; include only what is needed; not a VS Code fork |
+| Persistent state | SQLite (WAL mode) via `rusqlite` | Embedded, robust, zero admin |
+| Ledger | Append-only, checksummed JSONL segments | Human-readable, replayable, easy to back up |
+| Git reads | `gix` (gitoxide) | Fast in-process status, log, diff, refs |
+| Git writes / complex ops | System `git` CLI (bundled MinGit on Windows if absent) | Exact upstream semantics for rebase, merge, cherry-pick, worktree |
+| Syntax / Tier 0 intelligence | tree-sitter (Java, Kotlin grammars) | Fast, incremental, no JVM |
+| Java LSP | Eclipse JDT LS | Mature, full-featured |
+| Kotlin LSP | JetBrains Kotlin LSP (fallback: community server) | Official direction for Kotlin outside IntelliJ |
+| Debugging | Debug Adapter Protocol (java-debug for JDT LS; Kotlin adapter) | Standard protocol, pluggable |
+| Search index | Trigram index (custom, Rust) + `tantivy` for symbols | Fast regex/literal search across many repos |
+| File watching | `notify` crate with debouncing | Cross-platform, low overhead |
+| Kafka tooling | `rdkafka` (librdkafka) | Native, no JVM, full enterprise auth support |
+| Container control | `bollard` (Docker API) | Works with Docker, Podman, Colima, OrbStack |
+| Plugins (sandboxed) | `wasmtime` + WebAssembly Component Model (WIT) | Isolation, versioned interfaces, hot load |
+| Secrets | OS keychain via `keyring` (Credential Manager / Keychain / Secret Service) | No plaintext secrets on disk |
+| Local API | JSON-RPC 2.0 over WebSocket on 127.0.0.1, per-session token | Same API for Tauri, browser, CLI and plugins |
+
+### 5.4 Cargo workspace layout (initial)
+
+```
+/crates
+  core-product       # the ONE place the product name/id/data-dir/env-prefix live (rule N1)
+  core-kernel        # bootstrap, lifecycle, module registry
+  core-api           # JSON-RPC gateway, auth, schema
+  core-events        # event bus, typed events
+  core-state         # SQLite, migrations, projections
+  core-ledger        # append-only log, segments, replay, snapshots
+  core-supervisor    # process lifecycle, limits, idle policies, governor
+  core-secrets       # keychain abstraction
+  core-plugin-host   # built-in, WASM and out-of-process hosts
+  core-settings      # layered settings, org policies
+  plugin-sdk         # public contract (Rust + WIT), versioned
+  mod-workspace      # workspaces, catalog, clones, worktrees, ghost refs
+  mod-git            # git ops, identities, commit rules
+  mod-index          # file index, text + symbol search
+  mod-lang-java      # tree-sitter Java, JDT LS lifecycle
+  mod-lang-kotlin    # tree-sitter Kotlin, Kotlin LSP lifecycle
+  mod-build          # toolchains, Gradle/Maven, classpath cache
+  mod-run            # run profiles, JVM launcher, CRaC, DAP
+  mod-kafka          # clusters, topics, produce/consume, lag, registry
+  mod-containers     # container engine bridge
+  mod-ai             # providers, Copilot, ACP, instructions, git agent
+/app
+  daemon             # the daemon binary (wires the kernel; generic name)
+  shell-tauri        # desktop shell
+  ui                 # SolidJS + CodeMirror 6 frontend
+/docs
+  northstar.md       # this file
+  adr/               # architecture decision records
+/tools
+  perf-harness       # budget measurement used in CI
+```
+
+---
+
+## 6. State, storage and rebuildability
+
+### 6.1 Classification of data
+
+| Class | Examples | Rule |
+|---|---|---|
+| **Source of truth** | Ledger, bare repos, worktrees (user code), secrets in keychain, user settings | Never deleted automatically. Backed up by export. |
+| **Derived** | `state.db` projections, catalog cache, ghost-ref drift status | Can be rebuilt from source of truth. |
+| **Disposable cache** | Search indexes, LSP data dirs, classpath caches, CDS/AOT archives, CRaC images | Can be deleted any time (rule L5). |
+
+### 6.2 Directory layout
+
+Root: `%LOCALAPPDATA%\<app>` (Windows), `~/Library/Application Support/<app>` (macOS), `$XDG_DATA_HOME/<app>` (Linux). Kept short (rule D6).
+
+```
+<root>/
+  ledger/            # 000001.jsonl, 000002.jsonl ... + snapshots/
+  state.db           # derived projections (rebuildable)
+  settings/          # user settings, identities (no secrets), instruction files
+  repos/             # bare partial clones: <host>/<org>/<repo>.git
+  ws/                # worktrees: <ws-short-id>/<repo>/<branch-slug>/
+  cache/             # disposable: index/, lsp/, classpath/, cds/, crac/
+  plugins/           # installed plugins + manifests
+  logs/              # rotating structured logs
+```
+
+Users may choose a different worktree root per workspace (for example a non-synced drive).
+
+### 6.3 The ledger
+
+An append-only, ordered log of every meaningful action. It powers rebuild, history, work notes and AI context.
+
+```json
+{
+  "v": 1,
+  "seq": 18234,
+  "ts": "2026-12-12T11:52:03.120Z",
+  "ws": "ws_payments",
+  "actor": "user | agent:copilot | agent:<id> | system",
+  "module": "git",
+  "type": "git.worktree.created",
+  "data": { "repo": "acme/payment-router", "branch": "feature/PAY-1423-retry", "base": "main", "path": "ws/7f3a/payment-router/pay-1423-retry" },
+  "corr": "op_9c1e",
+  "sum": "crc32c:5e1f09aa"
+}
+```
+
+Rules:
+- Events are **immutable**; corrections are new events.
+- Event `type` is namespaced by module (`git.*`, `run.*`, `kafka.*`, …) and schema-versioned (`v`).
+- Segments rotate by size; periodic **snapshots** make replay fast.
+- Secrets and file contents never enter the ledger — only references and metadata.
+- The user can view, search, export and redact their ledger.
+
+### 6.4 Rebuild procedure
+
+1. Load latest snapshot, replay ledger events after it → reconstruct workspaces, repos, identities, run profiles, ghost refs.
+2. **Reconcile with disk**: scan `repos/` and `ws/` (`git worktree list`), adopt untracked items, flag missing ones.
+3. Rebuild derived data lazily (catalog refresh, indexes on first search, LSP data on first open).
+
+Rebuild is a tested feature with its own end-to-end test ("delete `state.db` and `cache/`, restart, everything is back").
+
+### 6.5 Backup and portability
+
+- One-click **export**: ledger + settings + identities (without secrets) + run profiles → single archive.
+- **Import** on a new machine re-creates workspaces and offers to re-clone what was held.
+
+---
+
+## 7. Process supervisor and resource governor
+
+### 7.1 Responsibilities
+
+The supervisor is a core service that owns **every** child process.
+
+- Launch with explicit command, working directory, environment and limits.
+- Apply memory/CPU limits: cgroups v2 (Linux), Job Objects (Windows), JVM flags everywhere (macOS relies on these alone).
+- Stream stdout/stderr into ring-buffered logs (bounded memory) with on-disk spill.
+- Track health (process alive, port open, optional HTTP/actuator probe).
+- Enforce idle policy: **keep / freeze / stop** after a timeout.
+- Restart with backoff on crash (policy per process type).
+- Clean shutdown: process trees are killed as a group; no orphans after the IDE exits or crashes (Job Object "kill on close" on Windows, process groups on Unix, PID files reconciled on start).
+
+### 7.2 Process types and default policies
+
+| Type | Started when | Idle policy (normal / economy) |
+|---|---|---|
+| Java/Kotlin LSP | A file of that repo is opened | Stop after 10 min / 3 min idle; warm restart from cached data dir |
+| Gradle/Maven daemon | Build or classpath resolution needed | Stop after 5 min / 1 min |
+| JVM service | User starts it | Keep; optional freeze (CRaC) after N min |
+| Local Kafka broker | A run profile needs it or user starts it | Stop when no dependent service runs |
+| Container engine / VM | A container is needed | Stop VM when no containers run |
+| Copilot LS / AI agent | Completion or chat used | Stop after 15 min / 5 min idle |
+
+### 7.3 Lifecycle states
+
+`Defined → Starting → Running → (Frozen) → Stopping → Stopped | Crashed`
+
+Each transition is an event on the bus and in the ledger (`run.*`, `lsp.*`, …).
+
+### 7.4 Resource governor
+
+A global memory budget (default: 60% of physical RAM; economy: 50%) with **admission control**:
+
+- Before starting a heavy process, the governor checks projected usage.
+- If over budget, it proposes actions instead of failing silently: *"Freeze `ledger-sink` (idle 22 min) to start `payment-router`?"*
+- In economy mode: at most **one Tier 1 LSP** at a time, tighter heap caps, shorter idle timeouts, background indexing throttled.
+- Memory pressure from the OS triggers the same policies automatically.
+
+---
+
+## 8. Workspaces, repositories and worktrees
+
+### 8.1 Concepts
+
+- **Workspace** — a named working context (e.g. "Payments Q1", "Fraud rules"). Contains any mix of: cloned repos (as worktrees), new empty projects, existing local folders. Has its own identity rules, run profiles, instruction files and settings overrides. Users switch workspaces in one app window.
+- **Catalog** — the list of all repos available to the configured GitHub credential(s), stored as metadata only (name, owner, default branch, topics, archived, last push, size). Shown as if local; nothing is cloned until chosen.
+- **Bare store** — one partial bare clone per remote repo, shared by all workspaces.
+- **Worktree** — a checked-out branch of a bare store inside a workspace. Many worktrees per repo are allowed.
+- **Ghost ref** — the lightweight record left behind when a worktree is removed.
+- **Service group** — a user-defined set of repos that typically go together (e.g. "payment flow": 6 services), used for cloning and running in one action.
+
+### 8.2 Catalog sync
+
+- Supports GitHub.com and **GitHub Enterprise Server** (configurable API base URL); other hosts via plugin later.
+- PAT or fine-grained token stored in the OS keychain; per-workspace credential selection.
+- Incremental refresh with ETags/conditional requests; background refresh is rate-limit aware and paused in economy mode.
+- Filtering by org, topic, name, language, archived state; pinning and tagging.
+
+### 8.3 Clone / open decision flow
+
+```
+User selects repo R and branch B in workspace W
+│
+├─ No bare store for R?
+│     → partial bare clone (--filter=blob:none), then create worktree for B in W
+│
+└─ Bare store exists → fetch R
+      ├─ Worktree for B already exists in W?
+      │     ├─ clean → fast-forward only to upstream (never rewrite local work)
+      │     └─ dirty or diverged → show status; offer pull/rebase/merge via git panel
+      ├─ Worktree for B exists in another workspace?
+      │     → offer: link existing worktree into W, or create a second worktree
+      └─ No worktree for B
+            → create new worktree for B in W
+```
+
+### 8.4 Repo dashboard
+
+For every repo in a workspace: number of worktrees, branch per worktree, ahead/behind upstream, dirty/staged state, unpushed commits, stashes, last fetch time. Aggregated across workspaces on a global "Estate" view.
+
+### 8.5 Worktree removal and ghost refs
+
+- Removal is **blocked** if the worktree has uncommitted changes or unpushed commits, unless the user explicitly chooses: push first, stash to a safe ref, or discard (typed confirmation).
+- On removal, a **ghost ref** is stored: repo, branch, last local SHA, upstream, pushed state, linked ticket, user notes, timestamps.
+- **Drift check** (occasional, cheap — `ls-remote`): remote branch moved ahead, merged, or deleted. Shown as badges.
+- **Restore** in one click: recreate the worktree from the remote branch, or cut a new branch from the remembered point or from the latest base.
+
+---
+
+## 9. Git operations, identities and the ledger
+
+### 9.1 Git feature set
+
+Clone, fetch, pull (ff / rebase / merge), push (with upstream setup and force-with-lease only), branch create/rename/delete, checkout via worktrees, stage/unstage hunks and lines, commit/amend, stash, cherry-pick, revert, rebase (including interactive via a visual editor), merge, conflict resolution (three-way editor), tags, blame, log/graph, diff (file, commit, range, worktree-vs-worktree), submodules (read and update).
+
+Safety rules: no plain `--force`; destructive operations show exactly what will be lost; every operation is recorded in the ledger with before/after SHAs so it can be undone where git allows.
+
+### 9.2 Identity store
+
+- Stores multiple git identities: name, email, signing key (SSH or GPG), credential reference.
+- **Rules** map identities to scope with precedence: **repo > project/service group > org umbrella > host default**.
+- Applied per worktree (`extensions.worktreeConfig`), never by editing the user's global git config.
+- **Guard rail**: before commit and push, the IDE verifies the effective identity matches the rule; mismatches block with a one-click fix.
+
+### 9.3 Git panel
+
+A dedicated git operations window (not only chat) with the AI agent embedded: the user can do every operation manually, or ask the agent ("rebase onto main and resolve the import conflicts"), and see each step proposed before it runs.
+
+### 9.4 Ledger-powered history and notes
+
+- Timeline per workspace, repo and ticket: branches cut, commits, pushes, rebases, runs, Kafka actions.
+- **Work notes** and **daily update** generation from ledger events (with AI summarisation if enabled, plain template otherwise).
+- AI agents receive a scoped, redacted slice of the ledger as context.
+
+---
+
+## 10. Code intelligence (Java / Kotlin)
+
+### 10.1 Two tiers
+
+| Tier | Runs | Provides | Cost |
+|---|---|---|---|
+| **Tier 0** — always on, inside the daemon | tree-sitter + our index | Highlighting, folding, outline, breadcrumbs, cross-repo symbol search, approximate go-to-definition, find text | Near zero (no JVM) |
+| **Tier 1** — on demand | JDT LS / Kotlin LSP as supervised processes | Semantic completion, diagnostics, precise navigation, refactoring, code actions, formatting, organise imports | 0.5–1.5 GB while active |
+
+- Tier 1 starts when a file in that worktree is opened and stops after idle (§7.2). Its data directory lives in `cache/lsp/`, so restart is a warm load, not a full re-index.
+- The UI shows which tier is active per file; Tier 0 features keep working during Tier 1 start-up.
+- Economy mode allows one Tier 1 server at a time (most recently focused worktree wins).
+
+### 10.2 Toolchains (borrowed from IntelliJ's project model)
+
+- **JDK manager**: detect installed JDKs; download and install vendor JDKs per user (no admin); per-repo JDK selection; honours `.sdkmanrc`, `.java-version`, Gradle toolchains and Maven compiler settings.
+- **Kotlin**: compiler version from the build; JVM target alignment checks.
+- **Build systems**: Gradle (wrapper honoured) and Maven. Project import via tooling APIs run as supervised processes.
+- **Classpath cache**: resolved classpaths per module are cached and invalidated by build-file hashes — used by the run manager to launch without Gradle.
+- Project settings: source sets, generated sources (annotation processing, Lombok, Avro/Protobuf codegen), test roots, encoding.
+
+### 10.3 Editing features (minimum set)
+
+Completion, signature help, hover docs, diagnostics, quick fixes, rename refactor, extract variable/method, organise imports, format (honouring repo formatter config / EditorConfig), go to definition/implementation/type, find usages, call hierarchy, type hierarchy, code lenses for run/debug of main methods and tests.
+
+### 10.4 Testing
+
+Discover JUnit 5 / Kotest tests; run and debug single test, class, module; results panel with re-run failed.
+
+### 10.5 Debugging
+
+Debug Adapter Protocol: breakpoints (conditional, logpoints), step, variables, watches, evaluate, attach to running service (JDWP) — integrated with the run manager.
+
+---
+
+## 11. Editor shell, navigation and search
+
+- **File operations**: create, open, edit, rename, move, delete (to trash), duplicate — across repos in a workspace.
+- **Tabs and splits** with per-workspace layout persistence.
+- **Navigation history**: back/forward across files and positions, per workspace, persisted across restarts.
+- **Command palette** and fully keyboard-driven operation (rule P4):
+  - Keymap presets: IntelliJ IDEA (default) and VS Code, each with Windows/Linux and macOS variants, mapped onto stable command IDs.
+  - Import of existing VS Code `keybindings.json` and IntelliJ keymap XML; per-binding overrides; chord and multi-stroke bindings; conflict view before saving.
+  - The palette searches commands, files, symbols, actions and settings from one entry point, and shows each command's current binding so users learn shortcuts as they go.
+- **IDE feel (§1.3a)**: panels, tool windows and the editor share one workspace model. Switching workspace switches the whole context (open files, layout, run state, git state), not just a folder.
+- **Search**:
+  - Text/regex search scoped to: file, worktree, workspace, selected workspaces, or all.
+  - Symbol search (Tier 0 index, upgraded by Tier 1 when active).
+  - File name fuzzy finder across workspace.
+  - Indexes are incremental (file watcher), built per worktree, shared between worktrees of the same repo where content is identical, throttled in economy mode, and stored in `cache/index/`.
+- **Diff and review**: side-by-side and inline diffs, review mode for a branch vs base with comment notes stored locally.
+- **Terminal**: integrated terminal (PTY via the daemon) — optional module, lazy loaded.
+
+---
+
+## 12. Run manager (JVM services)
+
+### 12.1 Run profiles
+
+A run profile describes how to run one service:
+
+- main class / Spring Boot app / Kafka Streams app / test task;
+- JDK; resolved classpath (from cache) or build-tool task;
+- JVM options (dev profile applied by default);
+- environment and properties, **layered**: profile defaults → workspace → service group → run instance → secrets (from keychain, injected at launch, never written to disk);
+- ports (auto-allocated to avoid clashes), dependencies (start broker / other services first);
+- Kafka settings (bootstrap servers, group id suffix per developer, Streams `state.dir` isolation).
+
+Profiles are stored as files in the workspace (shareable) with secrets referenced, not embedded.
+
+### 12.2 Launch strategy
+
+- Default: **direct launch** `java -cp <cached classpath> <main>` — no Gradle daemon kept alive.
+- Fallback: build-tool task (`bootRun`, `exec`) when direct launch is not possible.
+- Incremental compile before launch via build tool (supervised, then stopped by idle policy).
+
+### 12.3 Dev JVM profile (default for local runs)
+
+Applied as overridable defaults, never committed to the repo:
+
+- JDK 25 LTS runtime when the service is compatible (per-service toggle to fall back).
+- `-XX:+UseSerialGC`, capped `-Xmx`/`-Xms`, `-XX:MaxMetaspaceSize`, smaller `-Xss`, reduced `-XX:ReservedCodeCacheSize`, `-XX:TieredStopAtLevel=1`, heap shrink-on-idle settings.
+- Compact object headers (JDK 25+).
+- Shared class-data / AOT cache archive per dependency set, generated once and reused across services so read-only class data is shared between JVMs.
+- Framework overrides (opt-out per profile): Spring lazy init, JMX off, web server off for pure Kafka workers, small thread pools; Kafka producer `buffer.memory` and fetch sizes reduced; Kafka Streams RocksDB cache and write buffers capped.
+
+### 12.4 CRaC freeze
+
+- Linux with a CRaC-enabled JDK: checkpoint an idle service to disk (frees RAM) and restore in milliseconds.
+- Windows/macOS: freeze falls back to **stop + fast restart** using AOT/CDS caches.
+- Optional Windows power mode: run JVM services inside WSL2 to gain CRaC and cgroup limits.
+
+### 12.5 Run panel
+
+- All running processes: services, LSPs, build daemons, broker, containers, agents — with state, uptime, RSS, CPU, ports, profile.
+- Start/stop/restart/freeze individually or **by service group**.
+- Live logs with search, level filter, structured log parsing (JSON logs), and jump-to-source from stack traces.
+- Env/property inspector showing the effective value and which layer it came from.
+- Memory hints: "heap 70% unused — lower `-Xmx`".
+
+---
+
+## 13. Kafka module
+
+Built on `rdkafka` (librdkafka) — no JVM required.
+
+- **Connections**: multiple clusters per workspace; PLAINTEXT, SSL/mTLS, SASL (PLAIN, SCRAM, OAUTHBEARER, GSSAPI/Kerberos); custom CA bundles; credentials in keychain.
+- **Safety**: non-local clusters are **read-only by default**; producing or changing config on them requires explicit per-cluster opt-in and per-action confirmation; production clusters can be marked and colour-coded.
+- **Topics**: list, search, describe, partitions, configs, create/delete (local or opted-in clusters).
+- **Consume**: from beginning / offset / timestamp; filters; key/value/header views; JSON, Avro, Protobuf decoding via **Schema Registry**; export to file.
+- **Produce**: templated messages, headers, keys; send to a topic from a saved collection; replay a file of recorded messages.
+- **Consumer groups**: members, lag per partition, offset reset (guarded).
+- **Streams**: topology visualiser from a running app's topology description; state store inspection where exposed.
+- **Local broker**: one shared single-node broker (Redpanda dev mode or Kafka KRaft) as a supervised process or container, minimal resources, started on demand.
+- **Topic-to-code links**: discover topic names in code (Tier 0 index) and link producers/consumers across repos ("who writes to `payments.v1`?").
+
+---
+
+## 14. Containers module
+
+### 14.1 Architecture
+
+```
+UI Run panel (containers beside JVMs)
+        │
+Rust daemon → containers module (bollard)
+        │
+Docker-compatible API socket   ← the only thing we talk to
+        │
+Container engine (Podman / Docker Engine)
+        │
+Linux kernel: native (Linux) · small VM (macOS) · WSL2 (Windows)
+```
+
+The IDE is **engine-agnostic**: any engine that exposes the Docker API works.
+
+### 14.2 Per-platform defaults
+
+| Platform | Recommended engine | Notes |
+|---|---|---|
+| Linux | Podman (rootless, socket-activated) | Near-zero idle cost |
+| macOS | Colima (Lima VM) | VM sized small (e.g. 1 CPU / 2 GB), started on demand |
+| Windows | Podman machine on WSL2, or Docker Engine inside WSL2 | No Docker Desktop required |
+| VDI without nested virtualisation | Remote engine (team dev host over SSH/TLS) | Or module hidden with explanation |
+
+Licensing of each engine must be checked against company policy; the IDE never assumes Docker Desktop.
+
+### 14.3 Behaviour
+
+- Engine/VM started only when a container is needed; stopped when none run.
+- Per-container memory/CPU caps; containers grouped with services in run groups.
+- Compose file support (via engine compose or our own minimal parser).
+- Logs, exec shell, ports, volumes, image pull with proxy/CA awareness.
+
+---
+
+## 15. AI layer
+
+### 15.1 Provider abstraction
+
+Two provider interfaces, so new AI tools plug in without redesign:
+
+- **Completion provider** — inline/ghost-text completions.
+- **Agent provider** — chat, tool use, multi-step tasks.
+
+### 15.2 Providers
+
+- **GitHub Copilot** first: inline completions and chat through GitHub's official Copilot language server, run as a supervised process, signed in with the user's own subscription.
+- **Other agents** later through the **Agent Client Protocol (ACP)**, so subscription-based coding agents can be added with sign-in by the user.
+- The org can restrict which providers are allowed (policy, §17.4).
+
+### 15.3 Tools exposed to agents
+
+Read files, search index, read ledger slice, git operations (proposed, then confirmed), run profiles (start/stop/logs), Kafka read operations. Every agent action is recorded in the ledger with `actor: agent:<id>`. Destructive actions always need user confirmation.
+
+### 15.4 Instruction files (layered)
+
+| Layer | Location | Precedence |
+|---|---|---|
+| Org global | `settings/instructions/org/<org>.md` | lowest |
+| Workspace / all repos | `<workspace>/.ide/instructions.md` | |
+| Repo local | `<repo>/AGENTS.md` or `<repo>/.ide/agent.md` | |
+| Session | set in chat | highest |
+
+- Layers are merged in order; later layers override earlier ones.
+- Org layers can mark rules as **locked** (cannot be overridden), for enterprise compliance.
+- The effective, merged instructions are viewable at any time.
+
+### 15.5 Commit rules engine
+
+Declarative templates per org/repo, for example:
+
+```yaml
+commit:
+  title: "{branch.ticket}: {summary}"
+  summary_source: [jira.title, diff.summary]   # first available
+  body: "{diff.bullets}"
+  trailers:
+    co_authored_by_agent: false
+    signed_off_by: true
+  ticket_pattern: "[A-Z]+-\\d+"
+  max_title_length: 72
+```
+
+Tokens: branch name parts, ticket ID, ticket title (Jira via plugin), diff summary, author, date. Validation runs before commit; the agent drafts, the user approves.
+
+### 15.6 Git agent window
+
+The git panel (§9.3) hosts the agent: pull/push/rebase/merge/conflict resolution with a plan shown first, executed step by step, every step recorded.
+
+---
+
+## 16. Plugin system
+
+### 16.1 Three kinds of module
+
+| Kind | Used for | Isolation |
+|---|---|---|
+| **Built-in** (Rust crates, compiled in) | Core first-party modules | In-process; still only use the public contract (rule M2) |
+| **WASM plugins** (`wasmtime`, Component Model / WIT) | New features and third-party plugins | Sandboxed, capability-limited, hot-loadable, cannot crash the daemon |
+| **Out-of-process plugins** (JSON-RPC over stdio) | Heavy or language-specific tooling (any language, including JVM) | Separate process under the supervisor |
+
+Rust dynamic libraries as plugins are **not** supported (no stable ABI).
+
+### 16.2 Manifest
+
+```toml
+[plugin]
+id = "com.example.db-client"
+version = "0.3.0"
+api = "^1.2"          # plugin API version range
+kind = "wasm"         # builtin | wasm | process
+
+[activation]
+on = ["panel:db", "command:db.connect", "file:*.sql"]
+
+[permissions]
+network = ["localhost:*", "*.corp.example:5432"]
+secrets = ["db/*"]
+fs = ["workspace:read"]
+process = false
+
+[contributes]
+panels = ["db"]
+commands = ["db.connect", "db.query"]
+run_profile_types = []
+ledger_events = ["db.query.executed"]
+settings = "settings.schema.json"
+```
+
+### 16.3 Extension points
+
+Commands, panels and views, status-bar items, editor decorations, language providers (Tier 0 grammars, Tier 1 LSP definitions), run-profile types, process types, ledger event types, settings schemas, AI tools, catalog providers (other git hosts), notification sources.
+
+### 16.4 Compatibility guarantees
+
+- Plugin API is versioned with semver; old major versions are bridged by adapters for a deprecation period.
+- Each plugin owns a namespaced SQLite schema and migrations.
+- Plugins communicate through the event bus and declared contracts only.
+- A crashing or misbehaving plugin is disabled with a notification; the rest continue.
+- Plugins are **lazy**: loaded only when an activation trigger fires.
+
+### 16.5 UI plugins
+
+Panels are web components mounted into declared slots, using shared design tokens and UI primitives from the UI kit, so plugins look native.
+
+### 16.6 Distribution
+
+Local install from file first; signed plugin packages; an org-hosted plugin index later (allow-listed by policy).
+
+---
+
+## 17. Security and enterprise readiness
+
+### 17.1 Secrets
+
+All tokens, passwords and keys live in the OS keychain. Config files and the ledger hold references only. Secrets are injected into child processes at launch and masked in logs and UI.
+
+### 17.2 Local API
+
+Bound to 127.0.0.1 only; random port; per-session token; origin checks for browser mode; no remote access unless explicitly enabled (future feature with mTLS).
+
+### 17.3 Network
+
+System proxy and PAC support; custom CA bundles (corporate TLS inspection) honoured by git, HTTP, Kafka and containers; full offline operation for everything except remote git/Kafka/AI.
+
+### 17.4 Org policies (managed settings)
+
+An optional policy file (deployable by IT) can: lock settings, allow-list AI providers and plugins, enforce locked instruction rules, enforce commit rules, disable telemetry or features, mark production Kafka clusters.
+
+### 17.5 Privacy and telemetry
+
+No telemetry by default. Optional, anonymous, opt-in diagnostics only. Crash reports are local files the user may choose to share.
+
+### 17.6 Supply chain
+
+Signed binaries and installers, reproducible builds where feasible, SBOM published per release, dependency audit (`cargo audit`, `cargo deny`, frontend equivalents) in CI.
+
+### 17.7 Installation and updates
+
+Per-user installer (MSI/MSIX on Windows, DMG on macOS, AppImage/deb/rpm on Linux), no admin required. Update channels: stable / beta; updates can be disabled or pinned by policy.
+
+---
+
+## 18. Engineering standards
+
+### 18.1 Rust
+
+- Edition 2024; `clippy` with pedantic lints (selected exceptions documented); `rustfmt` enforced.
+- Errors: `thiserror` for libraries, typed error enums at module boundaries; no `anyhow` across public APIs.
+- No `unwrap`/`expect` in production code (rule C1).
+- Async: tokio; no blocking calls on async threads (enforced by review and lint where possible).
+- `unsafe` forbidden except in isolated, reviewed, documented modules.
+
+### 18.2 Frontend
+
+- TypeScript strict mode; ESLint; bundle-size budget per panel; no framework other than SolidJS in core UI.
+- Accessibility: keyboard reachability, focus management, ARIA roles, contrast checks.
+
+### 18.3 Testing pyramid
+
+| Level | Tooling | Scope |
+|---|---|---|
+| Unit | `cargo test`, Vitest | Pure logic |
+| Property / fuzz | `proptest`, `cargo-fuzz` | Ledger parser, rule engines, path handling |
+| Integration | Rust harness with real git, real processes | Module boundaries, supervisor, rebuild |
+| End-to-end | Playwright against UI + daemon | Core user journeys |
+| Performance | Criterion + perf-harness | Budgets in §4.3 |
+| Platform | CI matrix: Windows, macOS, Linux | Every PR |
+
+### 18.4 Process
+
+- Trunk-based development, short-lived branches, required reviews.
+- Conventional commits; semantic versioning; generated changelog.
+- ADR required for any change to principles, rules, contracts, storage formats or budgets.
+- Definition of Done: code + tests + docs + ledger events defined + budgets green + Windows verified.
+
+### 18.5 Observability
+
+Structured logs (`tracing`) with per-module levels, rotating files, a built-in diagnostics view (process tree, memory, recent errors), and a "collect diagnostics" bundle that excludes secrets and file contents.
+
+---
+
+## 19. Product quality standards
+
+- **Feels like an IDE**: integrated project, run, git and search experience over one workspace model; never a bare editor (§1.3a, P1).
+- **Keyboard-first**: every action reachable from the command palette and from a shortcut; IntelliJ IDEA and VS Code keymap presets so switching from either feels natural (P4).
+- **Snappy and light**: interactions meet the §4.3 budgets on Ref-A; nothing stutters while background work runs (P2, P3).
+- **Quiet by default**: no pop-up storms; notifications are grouped and actionable.
+- **Predictable**: the same action behaves the same in every module; destructive actions always explain consequences.
+- **Instant feedback**: anything over 100 ms shows progress; anything over 2 s is cancellable.
+- **Consistent design system**: shared tokens, components and spacing; light/dark/high-contrast themes.
+- **Explain degradation**: if a feature is unavailable on this machine, say why and what would enable it.
+- **Onboarding**: first-run flow — connect GitHub, choose first workspace, pick repos, detect JDKs — under 3 minutes.
+
+---
+
+## 20. Phased build plan
+
+Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
+
+### Phase 0 — Foundations (kernel)
+
+**Goal:** the bones everything else stands on.
+
+- Cargo workspace, CI matrix (Windows/macOS/Linux), perf-harness, ADR process.
+- Core kernel: lifecycle, module registry, settings, secrets.
+- API gateway (JSON-RPC over WebSocket + Tauri IPC), auth token.
+- Event bus; state store with migrations; ledger with segments, checksums, snapshots, replay.
+- Supervisor v1: launch, limits (Job Objects / cgroups), logs, idle policies, orphan cleanup.
+- Plugin host v1: built-in + WASM "hello" module with lazy activation and permissions.
+- Tauri shell + browser mode with an empty UI frame.
+
+**Exit criteria:** delete `state.db` and caches → full state rebuilt from ledger; supervisor runs, caps and kills a test process tree with no orphans after a forced IDE crash; WASM sample plugin loads lazily and is denied an unpermitted capability; idle budget met.
+
+### Phase 1 — Workspaces and repositories
+
+- Workspaces (create, switch, settings overrides).
+- GitHub / GitHub Enterprise catalog sync with PAT in keychain.
+- Bare partial clones, worktree creation, decision flow (§8.3), service groups.
+- Repo dashboard and Estate view.
+- Worktree removal with safety rules; ghost refs; drift checks; restore.
+
+**Exit criteria:** catalog of 170+ repos lists in ≤ 50 ms; cloning a 6-repo service group in one action; worktree removal blocked when unpushed work exists; ghost ref restore works after remote changes.
+
+### Phase 2 — Editor shell and Tier 0 intelligence
+
+- UI kit and design system; layout, tabs, splits, command palette, keymaps (IntelliJ IDEA and VS Code presets, import, overrides).
+- CodeMirror 6 editor; file operations; navigation history.
+- tree-sitter Java/Kotlin: highlighting, outline, folding, symbol index.
+- Trigram text search and symbol search across worktrees and workspaces.
+- Diff viewer; integrated terminal (lazy module).
+
+**Exit criteria:** a user switching from VS Code or IntelliJ can pick that keymap preset and use their usual shortcuts for the core loop (open, navigate, search, run, commit); keystroke p99 ≤ 16 ms on a 5k-line file; cross-workspace search ≤ 300 ms warm; editor fully usable with zero JVMs running.
+
+### Phase 3 — Java/Kotlin Tier 1, toolchains and builds
+
+- JDK manager (detect, per-user install, per-repo selection).
+- Gradle/Maven import as supervised processes; classpath cache.
+- JDT LS and Kotlin LSP lifecycle: start on open, stop on idle, warm restart.
+- Full editing features (§10.3); test discovery and execution.
+
+**Exit criteria:** opening a Java file in a Spring/Kafka service gives semantic completion within the cold-start target; LSP stops after idle and warm-restarts faster than cold; economy mode limits to one Tier 1 server.
+
+### Phase 4 — Git operations, identities and ledger features
+
+- Full git feature set (§9.1) with safety rules.
+- Identity store with precedence rules and guard rails.
+- Git panel (manual operations first).
+- Ledger timeline, work notes and daily update (template-based).
+
+**Exit criteria:** commit with wrong identity is blocked with a one-click fix; interactive rebase and conflict resolution work end to end; daily update generated from a day of real ledger events.
+
+### Phase 5 — Run manager and debugging
+
+- Run profiles with layered env/properties and secret injection.
+- Direct `java -cp` launch from cached classpath; build-tool fallback.
+- Dev JVM profile; shared class-data/AOT archives; resource governor with admission control.
+- CRaC freeze on Linux; stop/fast-restart fallback elsewhere.
+- Run panel; service groups; logs; DAP debugging and attach.
+
+**Exit criteria:** start a 6-service group on Ref-A within the memory budget; typical service ≤ 200 MB under dev profile; governor proposes a freeze instead of overcommitting; breakpoint hit in a running Kafka consumer.
+
+### Phase 6 — AI layer
+
+- Provider abstraction; Copilot inline completions and chat via official language server.
+- Layered instruction files with locked org rules.
+- Commit rules engine; AI-drafted commit messages.
+- Git agent inside the git panel with plan → confirm → execute.
+- ACP integration for additional agents.
+
+**Exit criteria:** completions appear without measurable editor latency regression; agent-proposed rebase executes step by step with ledger entries; locked org rule cannot be overridden by a repo file.
+
+### Phase 7 — Kafka module
+
+- Cluster connections with enterprise auth; read-only-by-default safety.
+- Topics, consume/produce, Schema Registry decoding, consumer group lag.
+- Streams topology visualiser; local broker management.
+- Topic-to-code links across repos.
+
+**Exit criteria:** consume Avro messages from a secured cluster via corporate CA; production cluster blocks produce without opt-in; topology of a running Streams app rendered.
+
+### Phase 8 — Containers module
+
+- Engine-agnostic bridge (`bollard`); per-platform engine setup assistant.
+- On-demand engine/VM lifecycle; caps; compose support; containers in run groups.
+- VDI fallback to remote engine.
+
+**Exit criteria:** Postgres/Redis container started beside JVM services on Windows via WSL2 without Docker Desktop; VM stops when no containers run.
+
+### Phase 9 — Hardening and general availability
+
+- Installers, signing, updates, org policy file, plugin signing.
+- Accessibility pass, documentation, onboarding flow.
+- Security review, performance soak tests (8-hour sessions on Ref-A and Ref-B).
+
+**Exit criteria:** all budgets green for two consecutive weeks; no P1 bugs open; first-run onboarding under 3 minutes.
+
+### Later phases (post-GA)
+
+- Kafka replay stubs (stand-ins for upstream services).
+- Thin Rust-native database client module.
+- More languages (each as a language plugin: Tier 0 grammar + Tier 1 LSP definition).
+- Other git hosts (GitLab, Bitbucket, Azure DevOps) via catalog provider plugins.
+- Jira and other tracker integrations for commit rules and work notes.
+- Optional encrypted sync of ledger/settings across the user's own machines.
+
+---
+
+## 21. Decision log (locked so far)
+
+| # | Decision | Principles served |
+|---|---|---|
+| D-001 | Rust daemon as single backend and process supervisor | 2, 4, 5 |
+| D-002 | Tauri shell + browser mode, same UI | 2, 5 |
+| D-003 | CodeMirror 6 editor, no VS Code fork | 2, 8 |
+| D-004 | SolidJS for UI | 2, 7 |
+| D-005 | SQLite (derived state) + append-only ledger (source of truth) | 1, 3 |
+| D-006 | Two-tier code intelligence: tree-sitter always, LSP on demand with idle stop | 2, 5, 7 |
+| D-007 | One OS process per JVM service, supervised by async Rust tasks; no embedded JVM | 1, 2, 4 |
+| D-008 | Direct `java -cp` launch from cached classpath | 2, 5 |
+| D-009 | Dev JVM profile + shared class-data/AOT archives | 2, 5 |
+| D-010 | CRaC freeze on Linux; stop/fast-restart fallback elsewhere | 2, 5 |
+| D-011 | Resource governor with admission control and economy mode | 2, 5 |
+| D-012 | Bare partial clones + worktrees; ghost refs with drift checks | 1, 2, 3 |
+| D-013 | Identity rules applied per worktree, never global git config | 1, 6 |
+| D-014 | librdkafka for Kafka tooling; read-only by default for remote clusters | 1, 2, 6 |
+| D-015 | Engine-agnostic containers via Docker API; no Docker Desktop assumption | 2, 5, 6 |
+| D-016 | Three plugin kinds: built-in, WASM (Component Model), out-of-process; no dylib plugins | 4 |
+| D-017 | AI via provider abstraction; Copilot language server first; ACP for other agents | 4, 6 |
+| D-018 | Layered instruction files with lockable org rules | 6 |
+| D-019 | Windows and VDI as primary design targets | 5 |
+| D-020 | An IDE by design, not a code editor: one workspace model and one command system shared by every feature | 7, 9 |
+| D-021 | Snappy and lightweight as product requirements, enforced by latency budgets (P2, P3) | 2, 5, 7 |
+| D-022 | Power-user keymaps: IntelliJ IDEA (default) and VS Code presets on stable command IDs, with import and overrides | 9 |
+| D-023 | No product name in code; one swappable product identity crate (N1, ADR-0002) | 4, 8 |
+
+---
+
+## 22. Parked items and open questions
+
+### Parked (designed for, built later)
+
+- Kafka replay stubs for upstream services.
+- Thin database client (and how stubs handle services needing a database).
+- Additional languages and git hosts.
+
+### Open questions
+
+1. Which OS do the target company laptops run, and are VDI sessions used? (Sets default container engine and CRaC availability.)
+2. Is the company git host GitHub.com, GitHub Enterprise Cloud, or GitHub Enterprise Server?
+3. Is Jira the ticket system, and is API access allowed from developer machines?
+4. Which Kafka auth mechanism is used (mTLS, SASL/SCRAM, OAuth, Kerberos)? Is Schema Registry used, with Avro or Protobuf?
+5. Which JDK versions do the services target today (17 / 21 / 25)?
+6. Are there corporate restrictions on installing JDKs, container engines or WSL2?
+7. Product name.
+
+---
+
+## 23. Glossary
+
+- **Workspace** — named working context containing worktrees, local projects, settings and run profiles.
+- **Catalog** — metadata list of all repos available to the user's git credentials.
+- **Bare store** — shared, partial bare clone of a remote repo.
+- **Worktree** — checked-out branch of a bare store inside a workspace.
+- **Ghost ref** — record of a removed worktree, used for drift checks and restore.
+- **Service group** — named set of repos/services used together.
+- **Ledger** — append-only log of all meaningful actions; source of truth for rebuild and history.
+- **Tier 0 / Tier 1** — always-on lightweight code intelligence vs on-demand full language server.
+- **Supervisor** — core service owning every child process.
+- **Resource governor** — global memory budget with admission control.
+- **Economy mode** — tighter limits for low-end devices.
+- **Dev JVM profile** — low-memory JVM and framework defaults for local runs.
+- **CRaC** — Coordinated Restore at Checkpoint; freezes a JVM to disk and restores it quickly.
+- **ACP** — Agent Client Protocol for integrating coding agents.
+- **ADR** — Architecture Decision Record.
