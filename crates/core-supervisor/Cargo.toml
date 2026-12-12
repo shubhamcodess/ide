@@ -1,0 +1,37 @@
+[package]
+name = "core-supervisor"
+description = "Owns every child process: launch, limits, logs, idle policies, group kill and orphan cleanup."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+core-events.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true
+rlimit.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+win32job.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# Test helper: a stand-in daemon that starts a process tree and then dies
+# without cleaning up, used by the orphan-cleanup integration test.
+[[bin]]
+name = "supervisor-crash-probe"
+path = "src/bin/crash_probe.rs"
+test = false
+doc = false
+
+[lints]
+workspace = true
