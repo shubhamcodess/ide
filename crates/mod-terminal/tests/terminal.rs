@@ -43,7 +43,18 @@ async fn until(k: &Kernel, id: u64, mut since: u64, needle: &str) -> (String, u6
             json!({ "id": id, "since": since, "wait_ms": 2000 }),
         )
         .await;
-        all.push_str(r["data"].as_str().unwrap());
+        let data = r["data"].as_str().unwrap();
+        // ConPTY asks for the cursor position at start and waits for the
+        // answer, as a terminal emulator would give it.
+        if data.contains("\u{1b}[6n") {
+            call(
+                k,
+                "terminal.write",
+                json!({ "id": id, "data": "\u{1b}[1;1R" }),
+            )
+            .await;
+        }
+        all.push_str(data);
         since = r["next"].as_u64().unwrap();
     }
     (all, since)
