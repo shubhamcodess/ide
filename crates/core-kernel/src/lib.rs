@@ -195,8 +195,11 @@ struct Services {
     secrets: Arc<dyn SecretStore>,
     recorder: Recorder,
     settings: Arc<RwLock<Settings>>,
+    state: Arc<Mutex<StateStore>>,
+    paths: Paths,
 }
 
+#[plugin_sdk::async_trait]
 impl HostServices for Services {
     fn secret(&self, key: &str) -> Result<Option<Secret>, String> {
         self.secrets.get(key).map_err(|e| e.to_string())
@@ -214,6 +217,103 @@ impl HostServices for Services {
             .unwrap_or_else(PoisonError::into_inner)
             .get(key)
     }
+
+    fn set_secret(&self, key: &str, value: Secret) -> Result<(), String> {
+        self.secrets.set(key, &value).map_err(|e| e.to_string())
+    }
+
+    fn setting_locked(&self, key: &str) -> bool {
+        self.settings
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_locked(key)
+    }
+
+    fn data_dir(&self, kind: &str) -> Option<PathBuf> {
+        match kind {
+            "repos" => Some(self.paths.repos.clone()),
+            "worktrees" => Some(self.paths.worktrees.clone()),
+            "cache" => Some(self.paths.cache.clone()),
+            _ => None,
+        }
+    }
+
+    async fn record(
+        &self,
+        module_id: &str,
+        event_type: &str,
+        ws: Option<String>,
+        data: Value,
+    ) -> Result<u64, String> {
+        let module = event_type.split('.').next().unwrap_or_default().to_owned();
+        let mut draft = EventDraft::new(Actor::plugin(module_id), &module, event_type, data);
+        draft.ws = ws;
+        self.recorder
+            .record(draft)
+            .await
+            .map(|e| e.seq)
+            .map_err(|e| e.to_string())
+    }
+
+    async fn query(&self, sql: &str, params: Vec<Value>) -> Result<Vec<Value>, String> {
+        let state = Arc::clone(&self.state);
+        let sql = sql.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+            query_json(guard.conn(), &sql, &params)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+}
+
+/// Runs a read-only statement and returns rows as JSON objects.
+fn query_json(
+    conn: &core_state::rusqlite::Connection,
+    sql: &str,
+    params: &[Value],
+) -> Result<Vec<Value>, String> {
+    use core_state::rusqlite::types::{Value as Sql, ValueRef};
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    if !stmt.readonly() {
+        return Err("only read-only statements are allowed".to_owned());
+    }
+    let bound: Vec<Sql> = params
+        .iter()
+        .map(|v| match v {
+            Value::Null => Sql::Null,
+            Value::Bool(b) => Sql::Integer(i64::from(*b)),
+            Value::Number(n) => n
+                .as_i64()
+                .map_or_else(|| Sql::Real(n.as_f64().unwrap_or_default()), Sql::Integer),
+            Value::String(s) => Sql::Text(s.clone()),
+            other => Sql::Text(other.to_string()),
+        })
+        .collect();
+    let names: Vec<String> = stmt
+        .column_names()
+        .iter()
+        .map(|c| (*c).to_owned())
+        .collect();
+    let mut rows = stmt
+        .query(core_state::rusqlite::params_from_iter(bound))
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let mut obj = serde_json::Map::new();
+        for (i, name) in names.iter().enumerate() {
+            let v = match row.get_ref(i).map_err(|e| e.to_string())? {
+                ValueRef::Null => Value::Null,
+                ValueRef::Integer(n) => json!(n),
+                ValueRef::Real(f) => json!(f),
+                ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
+                ValueRef::Blob(b) => json!(b.len()),
+            };
+            obj.insert(name.clone(), v);
+        }
+        out.push(Value::Object(obj));
+    }
+    Ok(out)
 }
 
 impl Kernel {
@@ -283,6 +383,8 @@ impl Kernel {
             secrets: config.secrets,
             recorder: recorder.clone(),
             settings: Arc::clone(&settings),
+            state: Arc::clone(&state),
+            paths: paths.clone(),
         });
         let plugins = Arc::new(PluginHost::new(services, Arc::new(recorder.clone())));
         for module in config.modules {

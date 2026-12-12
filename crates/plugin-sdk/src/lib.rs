@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 0, 0);
+pub const API_VERSION: Version = Version::new(1, 1, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,16 +196,59 @@ pub enum PluginError {
 
 /// Services the host provides to modules. Implemented by the plugin host;
 /// modules never see it directly, only through [`ModuleContext`].
+#[async_trait]
 pub trait HostServices: Send + Sync + std::fmt::Debug {
     /// Reads a secret.
     ///
     /// # Errors
     /// Backend failure as a message.
     fn secret(&self, key: &str) -> Result<Option<Secret>, String>;
-    /// Records an event on behalf of a module.
+    /// Records an event on behalf of a module (fire and forget).
     fn emit(&self, module_id: &str, event_type: &str, data: Value);
     /// Reads an effective setting.
     fn setting(&self, key: &str) -> Option<Value>;
+
+    /// Stores a secret. Since API 1.1.
+    ///
+    /// # Errors
+    /// Backend failure or unsupported host.
+    fn set_secret(&self, _key: &str, _value: Secret) -> Result<(), String> {
+        Err("set_secret is not supported by this host".to_owned())
+    }
+
+    /// Whether org policy locks a setting. Since API 1.1.
+    fn setting_locked(&self, _key: &str) -> bool {
+        false
+    }
+
+    /// A host data directory: `repos`, `worktrees` or `cache`. Since API 1.1.
+    fn data_dir(&self, _kind: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    /// Records an event durably and returns its sequence number once it is
+    /// in the ledger and applied to state. Since API 1.1.
+    ///
+    /// # Errors
+    /// Invalid event, ledger failure or unsupported host.
+    async fn record(
+        &self,
+        _module_id: &str,
+        _event_type: &str,
+        _ws: Option<String>,
+        _data: Value,
+    ) -> Result<u64, String> {
+        Err("record is not supported by this host".to_owned())
+    }
+
+    /// Runs a read-only SQL query against derived state; each row is a JSON
+    /// object keyed by column name. Since API 1.1.
+    ///
+    /// # Errors
+    /// Not read-only, SQL error or unsupported host.
+    async fn query(&self, _sql: &str, _params: Vec<Value>) -> Result<Vec<Value>, String> {
+        Err("query is not supported by this host".to_owned())
+    }
 }
 
 /// A module's handle to the host, scoped to its declared permissions.
@@ -283,15 +326,7 @@ impl ModuleContext {
     /// # Errors
     /// Permission denied.
     pub fn emit(&self, event_type: &str, data: Value) -> Result<(), PluginError> {
-        if !self
-            .manifest
-            .contributes
-            .ledger_events
-            .iter()
-            .any(|p| glob_match(p, event_type))
-        {
-            return Err(self.deny(format!("emit `{event_type}`")));
-        }
+        self.check_event(event_type)?;
         self.services.emit(&self.manifest.id, event_type, data);
         Ok(())
     }
@@ -324,6 +359,79 @@ impl ModuleContext {
         } else {
             Err(self.deny("start processes".to_owned()))
         }
+    }
+
+    fn check_event(&self, event_type: &str) -> Result<(), PluginError> {
+        if self
+            .manifest
+            .contributes
+            .ledger_events
+            .iter()
+            .any(|p| glob_match(p, event_type))
+        {
+            Ok(())
+        } else {
+            Err(self.deny(format!("emit `{event_type}`")))
+        }
+    }
+
+    /// Records a declared ledger event durably and waits until state has it.
+    ///
+    /// # Errors
+    /// Permission denied or ledger failure.
+    pub async fn record(
+        &self,
+        event_type: &str,
+        ws: Option<String>,
+        data: Value,
+    ) -> Result<u64, PluginError> {
+        self.check_event(event_type)?;
+        self.services
+            .record(&self.manifest.id, event_type, ws, data)
+            .await
+            .map_err(PluginError::Failed)
+    }
+
+    /// Read-only query against derived state.
+    ///
+    /// # Errors
+    /// Write statements, SQL errors.
+    pub async fn query(&self, sql: &str, params: Vec<Value>) -> Result<Vec<Value>, PluginError> {
+        self.services
+            .query(sql, params)
+            .await
+            .map_err(PluginError::Failed)
+    }
+
+    /// Stores a secret, if `permissions.secrets` allows the key.
+    ///
+    /// # Errors
+    /// Permission denied or backend failure.
+    pub fn set_secret(&self, key: &str, value: Secret) -> Result<(), PluginError> {
+        if !self
+            .manifest
+            .permissions
+            .secrets
+            .iter()
+            .any(|p| glob_match(p, key))
+        {
+            return Err(self.deny(format!("secret `{key}`")));
+        }
+        self.services
+            .set_secret(key, value)
+            .map_err(PluginError::Failed)
+    }
+
+    /// Whether org policy locks a setting.
+    #[must_use]
+    pub fn setting_locked(&self, key: &str) -> bool {
+        self.services.setting_locked(key)
+    }
+
+    /// A host data directory (`repos`, `worktrees`, `cache`).
+    #[must_use]
+    pub fn data_dir(&self, kind: &str) -> Option<std::path::PathBuf> {
+        self.services.data_dir(kind)
     }
 
     /// Reads an effective setting.

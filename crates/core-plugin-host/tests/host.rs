@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 #[derive(Debug)]
 struct Services;
+#[async_trait]
 impl HostServices for Services {
     fn secret(&self, key: &str) -> Result<Option<Secret>, String> {
         Ok(Some(Secret::new(format!("value-of-{key}"))))
