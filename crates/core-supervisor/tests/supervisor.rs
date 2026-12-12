@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use core_events::{Emitted, EventSink};
 use core_supervisor::{
-    IdlePolicy, Limits, ProcessSpec, ProcessState, RestartPolicy, Supervisor, SupervisorConfig,
+    IdlePolicy, ProcessSpec, ProcessState, RestartPolicy, Supervisor, SupervisorConfig,
     process_group_alive,
 };
 
@@ -190,7 +190,7 @@ async fn idle_policies_stop_and_freeze() {
 async fn memory_cap_is_applied_on_linux() {
     let (_dir, sup, _rec) = setup();
     let mut spec = sh("capped", "sleep 300");
-    spec.limits = Limits {
+    spec.limits = core_supervisor::Limits {
         memory_bytes: Some(512 * 1024 * 1024),
     };
     let pid = sup.start(spec).await.unwrap().pid.unwrap();

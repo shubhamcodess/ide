@@ -23,10 +23,12 @@ pub(crate) fn attach(
     let mut info = win32job::ExtendedLimitInfo::new();
     info.limit_kill_on_job_close();
     if let Some(bytes) = spec.limits.memory_bytes {
-        let bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
-        info.limit_job_memory(bytes);
+        // `win32job` exposes no hard per-job memory limit
+        // (JOB_OBJECT_LIMIT_JOB_MEMORY); until a direct Win32 backend lands
+        // the cap is recorded but enforced by the resource governor (ADR-0005).
+        tracing::warn!(id = %spec.id, bytes, "memory cap not enforced on Windows yet");
     }
-    let job = win32job::Job::create_with_limit_info(&mut info).map_err(std::io::Error::other)?;
+    let job = win32job::Job::create_with_limit_info(&info).map_err(std::io::Error::other)?;
     let Some(handle) = child.raw_handle() else {
         return Err(std::io::Error::other("child has no process handle"));
     };
