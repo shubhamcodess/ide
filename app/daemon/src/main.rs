@@ -86,6 +86,9 @@ async fn run(args: Args) -> Result<(), String> {
     let mut config = KernelConfig::new(paths);
     config.api_enabled = !args.no_api;
     config.api_port = args.port;
+    let (module, projectors) = mod_workspaces::WorkspacesModule::bundle();
+    config.modules.push(module);
+    config.projectors.extend(projectors);
     let kernel = Kernel::start(config).await.map_err(|e| e.to_string())?;
     if let Some(ep) = kernel.endpoint() {
         tracing::info!(url = %ep.url, file = %kernel.endpoint_path().display(), "API listening");

@@ -38,6 +38,8 @@ pub struct ModuleInfo {
     pub state: ModuleState,
     /// Contributed commands.
     pub commands: Vec<String>,
+    /// Ledger event types the module owns (glob patterns).
+    pub ledger_events: Vec<String>,
 }
 
 struct Slot {
@@ -258,6 +260,7 @@ impl PluginHost {
                 version: s.manifest.version.to_string(),
                 state: s.state.lock().await.clone(),
                 commands: s.manifest.contributes.commands.clone(),
+                ledger_events: s.manifest.contributes.ledger_events.clone(),
             });
         }
         out.sort_by(|a, b| a.id.cmp(&b.id));

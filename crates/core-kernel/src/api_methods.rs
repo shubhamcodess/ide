@@ -142,6 +142,18 @@ pub(crate) fn router(k: KernelHandle) -> Router {
                 format!("module `{}` is reserved", p.module),
             ));
         }
+        // Event types owned by a module are written only by that module.
+        let owned = k.plugins().list().await.into_iter().any(|m| {
+            m.ledger_events
+                .iter()
+                .any(|pat| plugin_sdk::glob_match(pat, &p.event_type))
+        });
+        if owned {
+            return Err(RpcError::new(
+                RpcError::FORBIDDEN,
+                format!("event type `{}` belongs to a module", p.event_type),
+            ));
+        }
         let mut draft = EventDraft::new(Actor::user(), &p.module, &p.event_type, p.data);
         draft.ws = p.ws;
         draft.corr = p.corr;
