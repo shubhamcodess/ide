@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.2 · 2026-12-12
+> Status: Living document · v0.3 · 2026-12-12 (build status in §20, decisions D-024 onwards in §21)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -846,37 +846,59 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
+### Build status (v0.3, 2026-12-12)
+
+Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
+
+**Measured so far** (release build, CI Linux runner and a dev container):
+
+| Budget | Target | Measured |
+|---|---|---|
+| Keystroke reparse p99, 5k-line file | ≤ 16 ms | 3 ms |
+| Text search, 10 worktrees × 2,500 files, warm | ≤ 300 ms | 22–31 ms |
+| Symbol search | ≤ 150 ms | ≤ 9 ms |
+| File finder | — | 6–8 ms |
+| Indexing 10 worktrees of one service (2,510 unique files, 62,520 symbols) | — | 2.5–3.1 s |
+
+The search budget is asserted on every push by a release CI job.
+
+**Not yet verified** (code exists, not proven on real systems): Windows Job Object tree kill and memory caps (caps only warn on Windows today); the real OS keychains (tests use an in-memory store); the real GitHub / GitHub Enterprise API and HTTPS token clones (tests use local fixtures); all exit criteria on the Ref-A Windows device.
+
+**Deferred from built phases:** WASM plugins and the WASM sample module; Tauri shell and browser UI frame; perf harness beyond the search test; resource governor; cgroup limits on Linux; Secret Service backend; licence and audit checks in CI; plugin SDK 1.2 (module-to-module calls); terminals in a supervised pty-host that survives a daemon restart.
+
+**Waiting for the UI stage:** UI kit and design system; layout, tabs, splits; command palette; keymaps (presets, import, overrides); CodeMirror 6 editor surface; catalog, repo dashboard and Estate screens; diff viewer and terminal panels. The backend commands they need already exist.
+
 ### Phase 0 — Foundations (kernel)
 
 **Goal:** the bones everything else stands on.
 
-- Cargo workspace, CI matrix (Windows/macOS/Linux), perf-harness, ADR process.
-- Core kernel: lifecycle, module registry, settings, secrets.
-- API gateway (JSON-RPC over WebSocket + Tauri IPC), auth token.
-- Event bus; state store with migrations; ledger with segments, checksums, snapshots, replay.
-- Supervisor v1: launch, limits (Job Objects / cgroups), logs, idle policies, orphan cleanup.
-- Plugin host v1: built-in + WASM "hello" module with lazy activation and permissions.
-- Tauri shell + browser mode with an empty UI frame.
+- ~~Cargo workspace, CI matrix (Windows/macOS/Linux), ADR process.~~ Perf harness: search budget test only.
+- ~~Core kernel: lifecycle, module registry, settings, secrets.~~
+- ~~API gateway (JSON-RPC over WebSocket), auth token.~~ Tauri IPC waits for the UI stage.
+- ~~Event bus; state store with migrations; ledger with segments, checksums, snapshots, replay.~~
+- ~~Supervisor v1: launch, logs, idle policies, orphan cleanup.~~ Limits: Unix rlimits and Windows Job Objects built; cgroups deferred; Windows not verified.
+- ~~Plugin host v1: built-in modules with lazy activation and permissions.~~ WASM modules deferred.
+- Tauri shell + browser mode with an empty UI frame. (UI stage)
 
 **Exit criteria:** delete `state.db` and caches → full state rebuilt from ledger; supervisor runs, caps and kills a test process tree with no orphans after a forced IDE crash; WASM sample plugin loads lazily and is denied an unpermitted capability; idle budget met.
 
 ### Phase 1 — Workspaces and repositories
 
-- Workspaces (create, switch, settings overrides).
-- GitHub / GitHub Enterprise catalog sync with PAT in keychain.
-- Bare partial clones, worktree creation, decision flow (§8.3), service groups.
-- Repo dashboard and Estate view.
-- Worktree removal with safety rules; ghost refs; drift checks; restore.
+- ~~Workspaces (create, switch, settings overrides).~~
+- ~~GitHub / GitHub Enterprise catalog sync with PAT in keychain.~~
+- ~~Bare partial clones, worktree creation, decision flow (§8.3), service groups.~~
+- ~~Repo dashboard and Estate data.~~ Screens wait for the UI stage.
+- ~~Worktree removal with safety rules; ghost refs; drift checks; restore.~~
 
 **Exit criteria:** catalog of 170+ repos lists in ≤ 50 ms; cloning a 6-repo service group in one action; worktree removal blocked when unpushed work exists; ghost ref restore works after remote changes.
 
 ### Phase 2 — Editor shell and Tier 0 intelligence
 
-- UI kit and design system; layout, tabs, splits, command palette, keymaps (IntelliJ IDEA and VS Code presets, import, overrides).
-- CodeMirror 6 editor; file operations; navigation history.
-- tree-sitter Java/Kotlin: highlighting, outline, folding, symbol index.
-- Trigram text search and symbol search across worktrees and workspaces.
-- Diff viewer; integrated terminal (lazy module).
+- UI kit and design system; layout, tabs, splits, command palette, keymaps (IntelliJ IDEA and VS Code presets, import, overrides). (UI stage)
+- ~~File operations; navigation history; open documents with edits.~~ CodeMirror 6 editor waits for the UI stage.
+- ~~tree-sitter Java/Kotlin: highlighting, outline, folding, symbol index.~~ Added: ~~Tier 0 go-to-definition across repositories (import resolution, ADR-0012).~~
+- ~~Trigram text search and symbol search across worktrees and workspaces.~~
+- ~~Diff backend; integrated terminal (lazy module).~~ Diff viewer and terminal panel wait for the UI stage.
 
 **Exit criteria:** a user switching from VS Code or IntelliJ can pick that keymap preset and use their usual shortcuts for the core loop (open, navigate, search, run, commit); keystroke p99 ≤ 16 ms on a 5k-line file; cross-workspace search ≤ 300 ms warm; editor fully usable with zero JVMs running.
 
@@ -981,6 +1003,17 @@ Each phase ends with **exit criteria** that must pass on the Ref-A Windows devic
 | D-021 | Snappy and lightweight as product requirements, enforced by latency budgets (P2, P3) | 2, 5, 7 |
 | D-022 | Power-user keymaps: IntelliJ IDEA (default) and VS Code presets on stable command IDs, with import and overrides | 9 |
 | D-023 | No product name in code; one swappable product identity crate (N1, ADR-0002) | 4, 8 |
+| D-024 | Backend first, phase by phase; all UI built at the end after mocks | 2, 7 |
+| D-025 | Ledger as checksummed JSONL segments with snapshots; SQLite rebuilt by projectors (ADR-0003, 0004) | 1, 3 |
+| D-026 | Supervisor limits per platform: rlimits on Unix, Job Objects on Windows (ADR-0005) | 2, 5 |
+| D-027 | Secrets in the OS keychain (memory store only for tests and locked-down machines), never in files or the ledger (ADR-0006) | 6 |
+| D-028 | Plugin host v1: in-process built-in modules first, lazy activation, declared permissions, panic isolation (ADR-0007) | 4 |
+| D-029 | Git through the git CLI, typed wrapper, no libgit2 (ADR-0008) | 1, 6 |
+| D-030 | Workspaces own worktrees; one bare partial clone per repository shared by all workspaces (ADR-0009) | 1, 2 |
+| D-031 | tree-sitter with our own query files, UTF-16 positions for the editor (ADR-0010) | 2 |
+| D-032 | One search index per repository keyed by git blob id; trigram text index plus tantivy symbol index (ADR-0011) | 2, 5 |
+| D-033 | Tier 0 go-to-definition by the languages' own lookup rules, honest statuses, no JVM (ADR-0012) | 2, 3 |
+| D-034 | Terminals as pseudo-terminals in the daemon, created on demand, long-poll reads by offset (ADR-0013) | 2, 7 |
 
 ---
 
