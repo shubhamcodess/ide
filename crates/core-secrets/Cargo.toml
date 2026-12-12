@@ -1,0 +1,23 @@
+[package]
+name = "core-secrets"
+description = "Secret storage abstraction over the OS keychain; secrets never touch disk or logs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["os-keychain"]
+# OS keychain backends: Credential Manager (Windows), Keychain (macOS),
+# kernel keyutils (Linux; see ADR-0006 for the Secret Service follow-up).
+os-keychain = ["dep:keyring"]
+
+[dependencies]
+core-product.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+keyring = { workspace = true, optional = true, features = ["apple-native", "windows-native", "linux-native"] }
+
+[lints]
+workspace = true

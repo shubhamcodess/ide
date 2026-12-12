@@ -1,0 +1,405 @@
+//! The module contract (northstar §16). First-party modules (git, run,
+//! kafka, ai, ...) and third-party plugins are written against exactly this
+//! crate (rule M2). It is semver'd independently through [`API_VERSION`]
+//! (rule M3).
+//!
+//! A module declares in its [`Manifest`] what it contributes, when it wants
+//! to be activated, and which capabilities it needs. Every capability use
+//! goes through [`ModuleContext`], which refuses anything not declared.
+
+use std::sync::Arc;
+
+pub use async_trait::async_trait;
+pub use core_secrets::Secret;
+use semver::{Version, VersionReq};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Version of this contract. Manifests declare a compatible range in `api`.
+pub const API_VERSION: Version = Version::new(1, 0, 0);
+
+/// How a module is hosted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PluginKind {
+    /// Compiled into the daemon (first-party).
+    Builtin,
+    /// WebAssembly component (sandboxed).
+    Wasm,
+    /// Separate process speaking JSON-RPC over stdio.
+    Process,
+}
+
+/// When a module is activated. Modules are lazy (§16.4): nothing runs until
+/// a trigger fires. Invoking a contributed command always activates.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Activation {
+    /// Triggers such as `panel:db`, `command:db.connect`, `file:*.sql`.
+    #[serde(default)]
+    pub on: Vec<String>,
+}
+
+/// Capabilities a module asks for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Permissions {
+    /// `host:port` patterns, `*` wildcards allowed.
+    #[serde(default)]
+    pub network: Vec<String>,
+    /// Secret key patterns such as `db/*`.
+    #[serde(default)]
+    pub secrets: Vec<String>,
+    /// File-system scopes such as `workspace:read`.
+    #[serde(default)]
+    pub fs: Vec<String>,
+    /// Whether the module may ask the supervisor to start processes.
+    #[serde(default)]
+    pub process: bool,
+}
+
+/// What a module adds to the product.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contributes {
+    /// Command ids (stable; keymaps bind to these).
+    #[serde(default)]
+    pub commands: Vec<String>,
+    /// Ledger event types the module may emit (`ns.*` allowed).
+    #[serde(default)]
+    pub ledger_events: Vec<String>,
+}
+
+/// Module metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Manifest {
+    /// Reverse-DNS id.
+    pub id: String,
+    /// Module version.
+    pub version: Version,
+    /// Compatible contract versions.
+    pub api: VersionReq,
+    /// Hosting kind.
+    pub kind: PluginKind,
+    /// Activation triggers.
+    #[serde(default)]
+    pub activation: Activation,
+    /// Requested capabilities.
+    #[serde(default)]
+    pub permissions: Permissions,
+    /// Contributions.
+    #[serde(default)]
+    pub contributes: Contributes,
+}
+
+#[derive(Deserialize)]
+struct ManifestFile {
+    plugin: PluginSection,
+    #[serde(default)]
+    activation: Activation,
+    #[serde(default)]
+    permissions: Permissions,
+    #[serde(default)]
+    contributes: Contributes,
+}
+
+#[derive(Deserialize)]
+struct PluginSection {
+    id: String,
+    version: Version,
+    api: VersionReq,
+    kind: PluginKind,
+}
+
+impl Manifest {
+    /// Parses the TOML manifest format of northstar §16.2.
+    ///
+    /// # Errors
+    /// [`PluginError::InvalidManifest`].
+    pub fn from_toml(text: &str) -> Result<Self, PluginError> {
+        let f: ManifestFile =
+            toml::from_str(text).map_err(|e| PluginError::InvalidManifest(e.to_string()))?;
+        let m = Self {
+            id: f.plugin.id,
+            version: f.plugin.version,
+            api: f.plugin.api,
+            kind: f.plugin.kind,
+            activation: f.activation,
+            permissions: f.permissions,
+            contributes: f.contributes,
+        };
+        m.validate()?;
+        Ok(m)
+    }
+
+    /// Checks id format and contract compatibility.
+    ///
+    /// # Errors
+    /// [`PluginError::InvalidManifest`] or [`PluginError::Incompatible`].
+    pub fn validate(&self) -> Result<(), PluginError> {
+        let id_ok = self.id.split('.').count() >= 2
+            && self.id.split('.').all(|s| {
+                !s.is_empty()
+                    && s.chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            });
+        if !id_ok {
+            return Err(PluginError::InvalidManifest(format!(
+                "id `{}` must be reverse-DNS, lower-case",
+                self.id
+            )));
+        }
+        if !self.api.matches(&API_VERSION) {
+            return Err(PluginError::Incompatible {
+                id: self.id.clone(),
+                wants: self.api.to_string(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Errors in the module contract.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PluginError {
+    /// Manifest cannot be parsed or is malformed.
+    #[error("invalid manifest: {0}")]
+    InvalidManifest(String),
+    /// Module needs a contract version this host does not provide.
+    #[error("module `{id}` needs API {wants}, host provides {API_VERSION}")]
+    Incompatible {
+        /// Module id.
+        id: String,
+        /// Requested range.
+        wants: String,
+    },
+    /// A capability was used without being declared.
+    #[error("module `{id}` is not permitted: {capability}")]
+    PermissionDenied {
+        /// Module id.
+        id: String,
+        /// What was attempted.
+        capability: String,
+    },
+    /// Nobody contributes this command.
+    #[error("unknown command `{0}`")]
+    UnknownCommand(String),
+    /// The module is disabled after a failure.
+    #[error("module `{id}` is disabled: {reason}")]
+    Disabled {
+        /// Module id.
+        id: String,
+        /// Why.
+        reason: String,
+    },
+    /// The module failed (its own error).
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// Services the host provides to modules. Implemented by the plugin host;
+/// modules never see it directly, only through [`ModuleContext`].
+pub trait HostServices: Send + Sync + std::fmt::Debug {
+    /// Reads a secret.
+    ///
+    /// # Errors
+    /// Backend failure as a message.
+    fn secret(&self, key: &str) -> Result<Option<Secret>, String>;
+    /// Records an event on behalf of a module.
+    fn emit(&self, module_id: &str, event_type: &str, data: Value);
+    /// Reads an effective setting.
+    fn setting(&self, key: &str) -> Option<Value>;
+}
+
+/// A module's handle to the host, scoped to its declared permissions.
+#[derive(Debug, Clone)]
+pub struct ModuleContext {
+    manifest: Arc<Manifest>,
+    services: Arc<dyn HostServices>,
+}
+
+/// Matches `pattern` (with `*` wildcards) against `value`.
+#[must_use]
+pub fn glob_match(pattern: &str, value: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == value;
+    }
+    let mut rest = value;
+    for (i, part) in parts.iter().enumerate() {
+        if i == 0 {
+            match rest.strip_prefix(part) {
+                Some(r) => rest = r,
+                None => return false,
+            }
+        } else if i == parts.len() - 1 {
+            return rest.ends_with(part);
+        } else {
+            match rest.find(part) {
+                Some(pos) => rest = &rest[pos + part.len()..],
+                None => return false,
+            }
+        }
+    }
+    true
+}
+
+impl ModuleContext {
+    /// Created by the host.
+    #[must_use]
+    pub fn new(manifest: Arc<Manifest>, services: Arc<dyn HostServices>) -> Self {
+        Self { manifest, services }
+    }
+
+    /// The module's manifest.
+    #[must_use]
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn deny(&self, capability: String) -> PluginError {
+        PluginError::PermissionDenied {
+            id: self.manifest.id.clone(),
+            capability,
+        }
+    }
+
+    /// Reads a secret, if `permissions.secrets` allows the key.
+    ///
+    /// # Errors
+    /// Permission denied or backend failure.
+    pub fn secret(&self, key: &str) -> Result<Option<Secret>, PluginError> {
+        if !self
+            .manifest
+            .permissions
+            .secrets
+            .iter()
+            .any(|p| glob_match(p, key))
+        {
+            return Err(self.deny(format!("secret `{key}`")));
+        }
+        self.services.secret(key).map_err(PluginError::Failed)
+    }
+
+    /// Emits a ledger event declared in `contributes.ledger_events`.
+    ///
+    /// # Errors
+    /// Permission denied.
+    pub fn emit(&self, event_type: &str, data: Value) -> Result<(), PluginError> {
+        if !self
+            .manifest
+            .contributes
+            .ledger_events
+            .iter()
+            .any(|p| glob_match(p, event_type))
+        {
+            return Err(self.deny(format!("emit `{event_type}`")));
+        }
+        self.services.emit(&self.manifest.id, event_type, data);
+        Ok(())
+    }
+
+    /// Checks a network target such as `localhost:9092`.
+    ///
+    /// # Errors
+    /// Permission denied.
+    pub fn check_network(&self, target: &str) -> Result<(), PluginError> {
+        if self
+            .manifest
+            .permissions
+            .network
+            .iter()
+            .any(|p| glob_match(p, target))
+        {
+            Ok(())
+        } else {
+            Err(self.deny(format!("network `{target}`")))
+        }
+    }
+
+    /// Checks permission to start processes.
+    ///
+    /// # Errors
+    /// Permission denied.
+    pub fn check_process(&self) -> Result<(), PluginError> {
+        if self.manifest.permissions.process {
+            Ok(())
+        } else {
+            Err(self.deny("start processes".to_owned()))
+        }
+    }
+
+    /// Reads an effective setting.
+    #[must_use]
+    pub fn setting(&self, key: &str) -> Option<Value> {
+        self.services.setting(key)
+    }
+}
+
+/// A module. Built-in modules implement it directly; WASM and process
+/// plugins are adapted to it by the host.
+#[async_trait]
+pub trait Module: Send + Sync {
+    /// Metadata.
+    fn manifest(&self) -> Manifest;
+
+    /// Called once, lazily, before the first command or trigger.
+    ///
+    /// # Errors
+    /// A failing activation disables the module.
+    async fn activate(&self, _ctx: &ModuleContext) -> Result<(), PluginError> {
+        Ok(())
+    }
+
+    /// Handles a contributed command.
+    ///
+    /// # Errors
+    /// Module-defined.
+    async fn invoke(
+        &self,
+        ctx: &ModuleContext,
+        command: &str,
+        params: Value,
+    ) -> Result<Value, PluginError>;
+
+    /// Called on shutdown or disable.
+    async fn deactivate(&self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_parses_and_checks_compatibility() {
+        let text = r#"
+            [plugin]
+            id = "com.example.db-client"
+            version = "0.3.0"
+            api = "^1.0"
+            kind = "builtin"
+            [activation]
+            on = ["panel:db", "file:*.sql"]
+            [permissions]
+            secrets = ["db/*"]
+            [contributes]
+            commands = ["db.connect"]
+            ledger_events = ["db.*"]
+        "#;
+        let m = Manifest::from_toml(text).unwrap();
+        assert_eq!(m.contributes.commands, ["db.connect"]);
+        let future = text.replace("^1.0", "^2.0");
+        assert!(matches!(
+            Manifest::from_toml(&future),
+            Err(PluginError::Incompatible { .. })
+        ));
+        assert!(Manifest::from_toml(&text.replace("com.example.db-client", "Bad")).is_err());
+    }
+
+    #[test]
+    fn globbing() {
+        assert!(glob_match("db/*", "db/prod"));
+        assert!(!glob_match("db/*", "git/token"));
+        assert!(glob_match("*", "anything"));
+        assert!(glob_match("*.corp.example:5432", "pg.corp.example:5432"));
+        assert!(glob_match("file:*.sql", "file:a/b.sql"));
+        assert!(!glob_match("exact", "exactly"));
+    }
+}
