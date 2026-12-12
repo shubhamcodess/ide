@@ -1,0 +1,37 @@
+[package]
+name = "core-kernel"
+description = "Bootstraps and owns the kernel services: lifecycle, ordering and the module registry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["os-keychain"]
+os-keychain = ["core-secrets/os-keychain"]
+
+[dependencies]
+core-api.workspace = true
+core-events.workspace = true
+core-ledger.workspace = true
+core-plugin-host.workspace = true
+core-product.workspace = true
+core-secrets.workspace = true
+core-settings.workspace = true
+core-state.workspace = true
+core-supervisor.workspace = true
+plugin-sdk.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+futures-util.workspace = true
+tempfile.workspace = true
+tokio-tungstenite = { workspace = true, features = ["connect"] }
+
+[lints]
+workspace = true
