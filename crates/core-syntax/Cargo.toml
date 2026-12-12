@@ -1,0 +1,20 @@
+[package]
+name = "core-syntax"
+description = "Language-agnostic tree-sitter engine: highlight tokens, outline, folding ranges, symbol extraction, incremental documents."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+tree-sitter.workspace = true
+
+[dev-dependencies]
+mod-lang-java.workspace = true
+mod-lang-kotlin.workspace = true
+
+[lints]
+workspace = true

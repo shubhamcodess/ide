@@ -1,0 +1,226 @@
+//! Language specs, compiled languages and the registry.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use tree_sitter::Query;
+
+use crate::folding::FoldKind;
+use crate::highlight::{Paint, TokenKind};
+use crate::symbols::SymbolKind;
+use crate::SyntaxError;
+
+/// What a language crate provides.
+#[derive(Debug, Clone)]
+pub struct LanguageSpec {
+    /// Stable id, for example `java`.
+    pub id: &'static str,
+    /// Display name.
+    pub name: &'static str,
+    /// File extensions without the dot, lower case.
+    pub extensions: &'static [&'static str],
+    /// The grammar.
+    pub grammar: tree_sitter::Language,
+    /// Highlights query.
+    pub highlights: &'static str,
+    /// Symbols query.
+    pub symbols: &'static str,
+    /// Folds query.
+    pub folds: &'static str,
+}
+
+/// Role of a capture in the symbols query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SymbolCapture {
+    Definition(SymbolKind),
+    Name,
+    Detail,
+    Other,
+}
+
+/// A language with compiled queries. Cheap to share.
+#[derive(Debug)]
+pub struct Language {
+    pub(crate) id: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) extensions: &'static [&'static str],
+    pub(crate) grammar: tree_sitter::Language,
+    pub(crate) highlights: Query,
+    pub(crate) paints: Vec<Option<Paint>>,
+    pub(crate) symbols: Query,
+    pub(crate) symbol_captures: Vec<SymbolCapture>,
+    pub(crate) folds: Query,
+    pub(crate) fold_kinds: Vec<Option<FoldKind>>,
+}
+
+fn query(spec: &LanguageSpec, part: &'static str, src: &str) -> Result<Query, SyntaxError> {
+    Query::new(&spec.grammar, src).map_err(|e| SyntaxError::Query {
+        language: spec.id.to_owned(),
+        part,
+        message: format!("line {}: {}", e.row + 1, e.message),
+    })
+}
+
+fn unknown(spec: &LanguageSpec, part: &'static str, capture: &str) -> SyntaxError {
+    SyntaxError::Query {
+        language: spec.id.to_owned(),
+        part,
+        message: format!("unknown capture `@{capture}`"),
+    }
+}
+
+impl Language {
+    /// Compiles a spec. Fails when the grammar ABI is unsupported, a query
+    /// does not compile, or a query uses a capture outside the vocabulary.
+    ///
+    /// # Errors
+    /// [`SyntaxError::Language`] or [`SyntaxError::Query`].
+    pub fn compile(spec: &LanguageSpec) -> Result<Arc<Self>, SyntaxError> {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&spec.grammar)
+            .map_err(|e| SyntaxError::Language {
+                language: spec.id.to_owned(),
+                message: e.to_string(),
+            })?;
+
+        let highlights = query(spec, "highlights", spec.highlights)?;
+        let paints = highlights
+            .capture_names()
+            .iter()
+            .map(|name| {
+                if name.starts_with('_') {
+                    Ok(None)
+                } else if *name == "none" {
+                    Ok(Some(Paint::Clear))
+                } else {
+                    TokenKind::from_name(name)
+                        .map(|k| Some(Paint::Kind(k)))
+                        .ok_or_else(|| unknown(spec, "highlights", name))
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let symbols = query(spec, "symbols", spec.symbols)?;
+        let symbol_captures = symbols
+            .capture_names()
+            .iter()
+            .map(|name| match *name {
+                "name" => Ok(SymbolCapture::Name),
+                "detail" => Ok(SymbolCapture::Detail),
+                n if n.starts_with('_') => Ok(SymbolCapture::Other),
+                n => n
+                    .strip_prefix("definition.")
+                    .and_then(SymbolKind::from_name)
+                    .map(SymbolCapture::Definition)
+                    .ok_or_else(|| unknown(spec, "symbols", n)),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let folds = query(spec, "folds", spec.folds)?;
+        let fold_kinds = folds
+            .capture_names()
+            .iter()
+            .map(|name| match *name {
+                "fold" => Ok(Some(FoldKind::Region)),
+                "fold.comment" => Ok(Some(FoldKind::Comment)),
+                "fold.imports" => Ok(Some(FoldKind::Imports)),
+                n if n.starts_with('_') => Ok(None),
+                n => Err(unknown(spec, "folds", n)),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(Arc::new(Self {
+            id: spec.id,
+            name: spec.name,
+            extensions: spec.extensions,
+            grammar: spec.grammar.clone(),
+            highlights,
+            paints,
+            symbols,
+            symbol_captures,
+            folds,
+            fold_kinds,
+        }))
+    }
+
+    /// Stable id.
+    #[must_use]
+    pub fn id(&self) -> &'static str {
+        self.id
+    }
+
+    /// Display name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// File extensions.
+    #[must_use]
+    pub fn extensions(&self) -> &'static [&'static str] {
+        self.extensions
+    }
+
+    pub(crate) fn parser(&self) -> Result<tree_sitter::Parser, SyntaxError> {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&self.grammar)
+            .map_err(|e| SyntaxError::Language {
+                language: self.id.to_owned(),
+                message: e.to_string(),
+            })?;
+        Ok(parser)
+    }
+}
+
+/// Languages known to the daemon.
+#[derive(Debug, Clone, Default)]
+pub struct Registry {
+    langs: Vec<Arc<Language>>,
+}
+
+impl Registry {
+    /// An empty registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a language; a later language with the same id replaces it.
+    pub fn add(&mut self, lang: Arc<Language>) {
+        self.langs.retain(|l| l.id != lang.id);
+        self.langs.push(lang);
+    }
+
+    /// Compiles and adds a spec.
+    ///
+    /// # Errors
+    /// See [`Language::compile`].
+    pub fn with(mut self, spec: &LanguageSpec) -> Result<Self, SyntaxError> {
+        self.add(Language::compile(spec)?);
+        Ok(self)
+    }
+
+    /// Language by id.
+    #[must_use]
+    pub fn by_id(&self, id: &str) -> Option<Arc<Language>> {
+        self.langs.iter().find(|l| l.id == id).cloned()
+    }
+
+    /// Language for a file path, by extension.
+    #[must_use]
+    pub fn for_path(&self, path: &Path) -> Option<Arc<Language>> {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        self.langs
+            .iter()
+            .find(|l| l.extensions.iter().any(|e| *e == ext))
+            .cloned()
+    }
+
+    /// Ids of all languages.
+    #[must_use]
+    pub fn ids(&self) -> Vec<&'static str> {
+        self.langs.iter().map(|l| l.id).collect()
+    }
+}

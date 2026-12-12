@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "crates/core-git", "crates/catalog-github", "crates/mod-workspaces", "app/daemon"]
+members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "crates/core-git", "crates/catalog-github", "crates/mod-workspaces", "crates/core-syntax", "crates/mod-lang-java", "crates/mod-lang-kotlin", "app/daemon"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.90"
 license = "UNLICENSED"
 publish = false
 
@@ -19,6 +19,9 @@ core-supervisor = { path = "crates/core-supervisor" }
 core-settings = { path = "crates/core-settings" }
 core-git = { path = "crates/core-git" }
 catalog-github = { path = "crates/catalog-github" }
+core-syntax = { path = "crates/core-syntax" }
+mod-lang-java = { path = "crates/mod-lang-java" }
+mod-lang-kotlin = { path = "crates/mod-lang-kotlin" }
 core-secrets = { path = "crates/core-secrets", default-features = false }
 core-api = { path = "crates/core-api" }
 core-plugin-host = { path = "crates/core-plugin-host" }
@@ -47,6 +50,9 @@ nix = { version = "0.30", features = ["signal", "process"] }
 rlimit = "0.10"
 win32job = "2"
 tempfile = "3"
+tree-sitter = "0.27"
+tree-sitter-java = "0.23"
+tree-sitter-kotlin-ng = "1.1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

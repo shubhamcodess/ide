@@ -1,0 +1,253 @@
+//! Java and Kotlin through the engine: tokens, outline, folding, edits.
+
+use std::path::Path;
+
+use core_syntax::{
+    Document, FoldKind, Pos, Range, Registry, SymbolKind, TextEdit, Token, TokenKind,
+};
+
+fn registry() -> Registry {
+    Registry::new()
+        .with(&mod_lang_java::spec())
+        .and_then(|r| r.with(&mod_lang_kotlin::spec()))
+        .unwrap_or_else(|e| unreachable!("{e}"))
+}
+
+fn doc(lang: &str, text: &str) -> Document {
+    let lang = registry().by_id(lang).unwrap_or_else(|| unreachable!());
+    Document::new(lang, text.to_owned()).unwrap_or_else(|e| unreachable!("{e}"))
+}
+
+fn kind_of(doc: &Document, toks: &[Token], word: &str) -> Option<TokenKind> {
+    let byte = doc.text().find(word)?;
+    let p = doc.pos(byte);
+    toks.iter()
+        .find(|t| t.start.line == p.line && t.start.col <= p.col && p.col < t.start.col + t.len)
+        .map(|t| t.kind)
+}
+
+const JAVA: &str = r#"package com.acme.pay;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Routes payments.
+ */
+@Service
+public class PaymentRouter implements Router {
+    private static final int MAX_RETRIES = 3;
+    private final Map<String, Long> limits, caps;
+
+    public PaymentRouter(Map<String, Long> limits) {
+        this.limits = limits;
+    }
+
+    @Override
+    public boolean route(String id, long amount) {
+        String msg = "id=\n" + id;
+        return amount < MAX_RETRIES && limits.containsKey(id);
+    }
+
+    enum Mode { FAST, SAFE }
+
+    record Result(String id, boolean ok) {}
+}
+
+interface Router { boolean route(String id, long amount); }
+"#;
+
+#[test]
+fn java_tokens_outline_folds() {
+    let d = doc("java", JAVA);
+    let toks = d.tokens();
+    assert_eq!(kind_of(&d, &toks, "package"), Some(TokenKind::Keyword));
+    assert_eq!(kind_of(&d, &toks, "com.acme"), Some(TokenKind::Namespace));
+    assert_eq!(kind_of(&d, &toks, "Routes"), Some(TokenKind::Comment));
+    assert_eq!(kind_of(&d, &toks, "Service"), Some(TokenKind::Annotation));
+    assert_eq!(kind_of(&d, &toks, "PaymentRouter"), Some(TokenKind::Type));
+    assert_eq!(kind_of(&d, &toks, "MAX_RETRIES"), Some(TokenKind::Property));
+    assert_eq!(kind_of(&d, &toks, "route("), Some(TokenKind::Function));
+    assert_eq!(kind_of(&d, &toks, "id=\\n"), Some(TokenKind::String));
+    assert_eq!(kind_of(&d, &toks, "\\n"), Some(TokenKind::Escape));
+    assert_eq!(kind_of(&d, &toks, "3;"), Some(TokenKind::Number));
+    assert_eq!(kind_of(&d, &toks, "FAST"), Some(TokenKind::Constant));
+    assert_eq!(kind_of(&d, &toks, "containsKey"), Some(TokenKind::Function));
+    // Tokens never span lines: the Javadoc comment is cut per line.
+    assert!(toks.iter().filter(|t| t.kind == TokenKind::Comment).count() >= 3);
+    let enc = core_syntax::encode_tokens(&toks);
+    assert_eq!(enc.len(), toks.len() * 4);
+
+    let outline = d.outline();
+    let names: Vec<(&str, SymbolKind)> = outline.iter().map(|o| (o.name.as_str(), o.kind)).collect();
+    assert_eq!(
+        names,
+        vec![
+            ("com.acme.pay", SymbolKind::Package),
+            ("PaymentRouter", SymbolKind::Class),
+            ("Router", SymbolKind::Interface),
+        ]
+    );
+    let class = &outline[1];
+    let members: Vec<(&str, SymbolKind)> =
+        class.children.iter().map(|o| (o.name.as_str(), o.kind)).collect();
+    assert_eq!(
+        members,
+        vec![
+            ("MAX_RETRIES", SymbolKind::Field),
+            ("limits", SymbolKind::Field),
+            ("caps", SymbolKind::Field),
+            ("PaymentRouter", SymbolKind::Constructor),
+            ("route", SymbolKind::Method),
+            ("Mode", SymbolKind::Enum),
+            ("Result", SymbolKind::Record),
+        ]
+    );
+    assert_eq!(class.children[4].detail, "(String id, long amount)");
+    assert_eq!(class.children[5].children.len(), 2);
+    assert_eq!(class.selection.start, Pos::new(9, 13));
+
+    let syms = d.symbols();
+    let fast = syms.iter().find(|s| s.name == "FAST");
+    assert_eq!(fast.map(|s| s.container.as_str()), Some("PaymentRouter.Mode"));
+
+    let folds = d.folding();
+    assert!(folds.iter().any(|f| f.kind == FoldKind::Imports
+        && f.start.line == 2
+        && f.end.line == 3));
+    assert!(folds.iter().any(|f| f.kind == FoldKind::Comment && f.start.line == 5));
+    assert!(folds.iter().any(|f| f.kind == FoldKind::Region && f.start.line == 9));
+    assert!(d.issues().is_empty());
+}
+
+const KOTLIN: &str = r#"package com.acme.pay
+
+import kotlin.math.max
+import kotlin.math.min
+
+/** A payment. */
+@Service
+data class Payment(val id: String, var amount: Long = 0) : Base(), Api {
+    companion object {
+        const val MAX = 10
+    }
+
+    fun total(x: Int): Int {
+        return max(x, MAX) + 1
+    }
+
+    val label: String get() = "p${id}\n"
+
+    enum class Kind { A, B }
+}
+
+interface Api {
+    fun go()
+}
+
+object Registry {
+    fun all(): List<Payment> = emptyList()
+}
+
+fun <T> top(t: T): T = t
+typealias Id = String
+"#;
+
+#[test]
+fn kotlin_tokens_outline_folds() {
+    let d = doc("kotlin", KOTLIN);
+    let toks = d.tokens();
+    assert_eq!(kind_of(&d, &toks, "data"), Some(TokenKind::Keyword));
+    assert_eq!(kind_of(&d, &toks, "fun total"), Some(TokenKind::Keyword));
+    assert_eq!(kind_of(&d, &toks, "total"), Some(TokenKind::Function));
+    assert_eq!(kind_of(&d, &toks, "Service"), Some(TokenKind::Annotation));
+    assert_eq!(kind_of(&d, &toks, "MAX ="), Some(TokenKind::Constant));
+    assert_eq!(kind_of(&d, &toks, "\"p"), Some(TokenKind::String));
+    assert_eq!(kind_of(&d, &toks, "${"), Some(TokenKind::Escape));
+    // The interpolated expression is not coloured as a string.
+    assert_ne!(kind_of(&d, &toks, "id}"), Some(TokenKind::String));
+    assert_eq!(kind_of(&d, &toks, "kotlin.math"), Some(TokenKind::Namespace));
+
+    let outline = d.outline();
+    let top: Vec<(&str, SymbolKind)> = outline.iter().map(|o| (o.name.as_str(), o.kind)).collect();
+    assert_eq!(
+        top,
+        vec![
+            ("com.acme.pay", SymbolKind::Package),
+            ("Payment", SymbolKind::Class),
+            ("Api", SymbolKind::Interface),
+            ("Registry", SymbolKind::Object),
+            ("top", SymbolKind::Function),
+            ("Id", SymbolKind::TypeAlias),
+        ]
+    );
+    let members: Vec<(&str, SymbolKind)> =
+        outline[1].children.iter().map(|o| (o.name.as_str(), o.kind)).collect();
+    assert_eq!(
+        members,
+        vec![
+            ("id", SymbolKind::Property),
+            ("amount", SymbolKind::Property),
+            ("Companion", SymbolKind::Object),
+            ("total", SymbolKind::Method),
+            ("label", SymbolKind::Property),
+            ("Kind", SymbolKind::Enum),
+        ]
+    );
+    assert_eq!(outline[1].children[2].children[0].kind, SymbolKind::Constant);
+    assert_eq!(outline[3].children[0].kind, SymbolKind::Method);
+    assert!(d.folding().iter().any(|f| f.kind == FoldKind::Imports));
+}
+
+#[test]
+fn incremental_edits_match_a_fresh_parse() {
+    let mut d = doc("java", JAVA);
+    let line = 19u32; // `String msg = ...`
+    d.edit(&[
+        TextEdit {
+            range: Range { start: Pos::new(line, 8), end: Pos::new(line, 14) },
+            text: "CharSequence".to_owned(),
+        },
+        TextEdit {
+            range: Range { start: Pos::new(0, 0), end: Pos::new(0, 0) },
+            text: "// head\n".to_owned(),
+        },
+    ])
+    .unwrap_or_else(|e| unreachable!("{e}"));
+    assert_eq!(d.version(), 2);
+    assert!(d.text().contains("CharSequence msg"));
+    let fresh = doc("java", d.text());
+    assert_eq!(d.tokens(), fresh.tokens());
+    assert_eq!(d.outline(), fresh.outline());
+
+    // Breaking the syntax reports an issue; a bad position is refused.
+    d.edit(&[TextEdit {
+        range: Range { start: Pos::new(1, 0), end: Pos::new(1, 0) },
+        text: "class {{ ".to_owned(),
+    }])
+    .unwrap_or_else(|e| unreachable!("{e}"));
+    assert!(!d.issues().is_empty());
+    let bad = d.edit(&[TextEdit {
+        range: Range { start: Pos::new(999, 0), end: Pos::new(999, 0) },
+        text: "x".to_owned(),
+    }]);
+    assert!(bad.is_err());
+    assert_eq!(d.version(), 3);
+
+    // Viewport tokens are the slice of the full token list.
+    let all = d.tokens();
+    let part = d.tokens_in_lines(10, 12);
+    let expected: Vec<Token> = all
+        .into_iter()
+        .filter(|t| (10..=12).contains(&t.start.line))
+        .collect();
+    assert_eq!(part, expected);
+}
+
+#[test]
+fn registry_by_extension() {
+    let r = registry();
+    assert_eq!(r.for_path(Path::new("a/B.java")).map(|l| l.id()), Some("java"));
+    assert_eq!(r.for_path(Path::new("build.gradle.KTS")).map(|l| l.id()), Some("kotlin"));
+    assert!(r.for_path(Path::new("README.md")).is_none());
+}
