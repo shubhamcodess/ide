@@ -21,6 +21,8 @@ first plan was a separate pty-host process under the supervisor.
   text cut at a UTF-8 boundary, the next offset, whether older output was
   dropped, and the exit code once the program ends. A client that
   reconnects reads from its last offset and loses nothing still buffered.
+- The client is the terminal emulator: it answers terminal queries such
+  as the cursor-position request ConPTY sends at start (`ESC[6n`).
 - `terminal.close`, module deactivation and daemon shutdown kill the
   program; closing the pseudo-terminal hangs up its whole session. At most
   64 terminals at once.
