@@ -92,6 +92,8 @@ pub struct KernelConfig {
     pub snapshot_every: u64,
     /// Start the WebSocket API.
     pub api_enabled: bool,
+    /// Port override for the API (`None` = setting `api.port`, 0 = any free port).
+    pub api_port: Option<u16>,
     /// Secret backend.
     pub secrets: Arc<dyn SecretStore>,
     /// Built-in modules to register (activated lazily).
@@ -122,6 +124,7 @@ impl KernelConfig {
             ledger: LedgerConfig::default(),
             snapshot_every: 10_000,
             api_enabled: true,
+            api_port: None,
             secrets,
             modules: Vec::new(),
             projectors: Vec::new(),
@@ -307,7 +310,7 @@ impl Kernel {
         };
 
         if config.api_enabled {
-            kernel.start_api().await?;
+            kernel.start_api(config.api_port).await?;
         }
 
         kernel
@@ -327,11 +330,11 @@ impl Kernel {
         Ok(kernel)
     }
 
-    async fn start_api(&mut self) -> Result<(), KernelError> {
+    async fn start_api(&mut self, port_override: Option<u16>) -> Result<(), KernelError> {
         let api_config = {
             let s = self.settings.read().unwrap_or_else(PoisonError::into_inner);
             ApiConfig {
-                port: s.get_as("api.port").unwrap_or(0),
+                port: port_override.unwrap_or_else(|| s.get_as("api.port").unwrap_or(0)),
                 allowed_origins: s.get_as("api.allowed_origins").unwrap_or_default(),
                 ..ApiConfig::default()
             }

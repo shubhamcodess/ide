@@ -1,0 +1,123 @@
+//! The local daemon. Starts the kernel, writes the API endpoint to
+//! `<data>/run/api.json` and runs until Ctrl-C or SIGTERM.
+//!
+//! ```text
+//! daemon [--home <dir>] [--port <n>] [--no-api]
+//! ```
+//! Log level comes from the `<PREFIX>_LOG` environment variable
+//! (for example `IDE_LOG=debug`), the prefix being the product's.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use core_kernel::{Kernel, KernelConfig};
+use core_settings::Paths;
+
+#[derive(Debug, Default)]
+struct Args {
+    home: Option<PathBuf>,
+    port: Option<u16>,
+    no_api: bool,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = Args::default();
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--home" => args.home = Some(it.next().ok_or("--home needs a directory")?.into()),
+            "--port" => {
+                let v = it.next().ok_or("--port needs a number")?;
+                args.port = Some(v.parse().map_err(|_| format!("invalid port `{v}`"))?);
+            }
+            "--no-api" => args.no_api = true,
+            "-h" | "--help" => {
+                return Err("usage: daemon [--home <dir>] [--port <n>] [--no-api]".into());
+            }
+            "-V" | "--version" => {
+                return Err(format!(
+                    "{} daemon {}",
+                    core_product::DISPLAY_NAME,
+                    core_product::VERSION
+                ));
+            }
+            other => return Err(format!("unknown argument `{other}`")),
+        }
+    }
+    Ok(args)
+}
+
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_env(core_product::env_var("LOG"))
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+}
+
+async fn wait_for_shutdown() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+async fn run(args: Args) -> Result<(), String> {
+    let paths = match args.home {
+        Some(home) => Paths::under(home),
+        None => Paths::resolve().map_err(|e| e.to_string())?,
+    };
+    let mut config = KernelConfig::new(paths);
+    config.api_enabled = !args.no_api;
+    config.api_port = args.port;
+    let kernel = Kernel::start(config).await.map_err(|e| e.to_string())?;
+    if let Some(ep) = kernel.endpoint() {
+        tracing::info!(url = %ep.url, file = %kernel.endpoint_path().display(), "API listening");
+    }
+    wait_for_shutdown().await;
+    kernel.shutdown().await.map_err(|e| e.to_string())
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(a) => a,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return ExitCode::from(2);
+        }
+    };
+    init_tracing();
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("cannot start runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run(args)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!(error = %e, "daemon failed");
+            ExitCode::FAILURE
+        }
+    }
+}

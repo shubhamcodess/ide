@@ -1,0 +1,22 @@
+[package]
+name = "daemon"
+description = "Local daemon: hosts the kernel and serves the API."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "daemon"
+path = "src/main.rs"
+
+[dependencies]
+core-kernel = { path = "../../crates/core-kernel", features = ["os-keychain"] }
+core-product.workspace = true
+core-settings.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
