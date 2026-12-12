@@ -33,3 +33,13 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace --no-fail-fast
+
+  perf:
+    name: search budgets (release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: perf
+        run: cargo test --release -p core-index --test perf -- --nocapture
