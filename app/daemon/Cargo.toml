@@ -14,6 +14,7 @@ path = "src/main.rs"
 core-kernel = { path = "../../crates/core-kernel", features = ["os-keychain"] }
 core-product.workspace = true
 core-settings.workspace = true
+mod-index = { path = "../../crates/mod-index" }
 mod-workspaces = { path = "../../crates/mod-workspaces" }
 tokio.workspace = true
 tracing.workspace = true

@@ -618,6 +618,26 @@ impl Indexer {
                 .cloned()
                 .collect()
         };
+        // A deleted or renamed directory arrives as one path: expand it to
+        // the files the view had under it.
+        let paths: Vec<String> = {
+            let v = r(&view);
+            let mut out = Vec::with_capacity(paths.len());
+            for p in paths {
+                let full = p.split('/').fold(vroot.clone(), |acc, s| acc.join(s));
+                if !v.files.contains_key(&p) && !full.exists() {
+                    let prefix = format!("{p}/");
+                    out.extend(
+                        v.files
+                            .range(prefix.clone()..)
+                            .take_while(|(k, _)| k.starts_with(&prefix))
+                            .map(|(k, _)| k.clone()),
+                    );
+                }
+                out.push(p);
+            }
+            out
+        };
         let mut changes: Vec<Change> = Vec::new();
         for p in paths {
             if ignored.contains(&p) {

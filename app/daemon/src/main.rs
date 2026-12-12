@@ -89,6 +89,7 @@ async fn run(args: Args) -> Result<(), String> {
     let (module, projectors) = mod_workspaces::WorkspacesModule::bundle();
     config.modules.push(module);
     config.projectors.extend(projectors);
+    config.modules.push(mod_index::IndexModule::bundle());
     let kernel = Kernel::start(config).await.map_err(|e| e.to_string())?;
     if let Some(ep) = kernel.endpoint() {
         tracing::info!(url = %ep.url, file = %kernel.endpoint_path().display(), "API listening");
