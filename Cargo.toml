@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "app/daemon"]
+members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "crates/core-git", "app/daemon"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,7 @@ core-ledger = { path = "crates/core-ledger" }
 core-state = { path = "crates/core-state" }
 core-supervisor = { path = "crates/core-supervisor" }
 core-settings = { path = "crates/core-settings" }
+core-git = { path = "crates/core-git" }
 core-secrets = { path = "crates/core-secrets", default-features = false }
 core-api = { path = "crates/core-api" }
 core-plugin-host = { path = "crates/core-plugin-host" }
