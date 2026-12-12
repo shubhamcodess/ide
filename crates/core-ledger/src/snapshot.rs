@@ -55,6 +55,16 @@ impl SnapshotInfo {
     }
 }
 
+/// Flushes a file to disk. Opened for writing because Windows refuses
+/// `FlushFileBuffers` on a read-only handle.
+fn sync_file(path: &Path) -> Result<(), LedgerError> {
+    File::options()
+        .write(true)
+        .open(path)
+        .and_then(|f| f.sync_all())
+        .at(path)
+}
+
 fn file_crc(path: &Path) -> Result<(u32, u64), LedgerError> {
     let mut file = File::open(path).at(path)?;
     let mut buf = vec![0_u8; 64 * 1024];
@@ -121,9 +131,7 @@ impl Ledger {
             )));
         }
         let (crc, bytes) = file_crc(&payload_path)?;
-        File::open(&payload_path)
-            .and_then(|f| f.sync_all())
-            .at(&payload_path)?;
+        sync_file(&payload_path)?;
 
         let manifest = SnapshotManifest {
             v: MANIFEST_VERSION,
@@ -136,9 +144,7 @@ impl Ledger {
         };
         let manifest_path = tmp_dir.join(MANIFEST);
         fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?).at(&manifest_path)?;
-        File::open(&manifest_path)
-            .and_then(|f| f.sync_all())
-            .at(&manifest_path)?;
+        sync_file(&manifest_path)?;
 
         if final_dir.exists() {
             fs::remove_dir_all(&final_dir).at(&final_dir)?;
