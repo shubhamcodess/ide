@@ -8,7 +8,8 @@ Design: [`docs/northstar.md`](docs/northstar.md). Decisions: [`docs/adr`](docs/a
 
 ## Status
 
-Phase 0 (kernel) and Phase 1 (workspaces and repositories) backend. No UI yet.
+Phase 0 (kernel), Phase 1 (workspaces and repositories) and the Phase 2
+backend (syntax, search, navigation, files, diffs, terminals). No UI yet.
 
 | Crate | Role |
 |---|---|
@@ -25,6 +26,12 @@ Phase 0 (kernel) and Phase 1 (workspaces and repositories) backend. No UI yet.
 | `core-git` | typed wrapper over the git CLI: partial bare clones, worktrees, status |
 | `catalog-github` | GitHub / GitHub Enterprise repository catalog with ETag refresh |
 | `mod-workspaces` | built-in module: workspaces, catalog, worktrees, service groups, ghost refs |
+| `core-syntax` | tree-sitter documents: tokens, outline, folding, symbols, imports, references |
+| `mod-lang-java`, `mod-lang-kotlin` | grammars and queries for Java and Kotlin |
+| `core-index` | cross-repo trigram text index, symbol index, file finder, Tier 0 resolution |
+| `mod-index` | built-in module: indexing, search, go-to-definition, file watching |
+| `mod-editor` | built-in module: files, open documents, navigation history, diffs, review notes |
+| `mod-terminal` | built-in module: terminals created on demand |
 | `core-kernel` | boots and wires the services, single writer, API methods |
 | `app/daemon` | the daemon binary |
 
@@ -61,6 +68,14 @@ Workspace and repository commands go through `plugin.invoke`, for example
 `catalog.source.add|sync|list|pin|unpin|tag|untag`,
 `repo.open|dashboard|estate`, `group.save|list|delete|open`,
 `worktree.remove`, `ghost.list|check|restore`.
+
+Phase 2 commands, also through `plugin.invoke`:
+`index.add|refresh|remove|status`, `search.text|symbols|files`,
+`nav.resolve`; `file.read|write|create|rename|duplicate|delete|restore|trash|list`,
+`doc.open|edit|tokens|outline|folding|issues|symbols|save|close|list`,
+`nav.push|back|forward|history`, `diff.texts|file|changes`,
+`review.note.add|list|resolve|reopen|delete`;
+`terminal.open|write|resize|read|list|close`.
 
 Requires git 2.31 or newer.
 

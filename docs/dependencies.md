@@ -32,6 +32,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | sha1_smol | git blob ids for modified and untracked files; pool keys | BSD-3-Clause |
 | notify, notify-debouncer-mini | file watching that keeps indexes current (FSEvents, inotify, ReadDirectoryChanges) | MIT/Apache-2.0, CC0-1.0 |
 | similar (inline) | line diffs (patience, with a deadline) and word emphasis | Apache-2.0 |
+| portable-pty | pseudo-terminals for the integrated terminal (openpty, ConPTY) | MIT |
 | tempfile (dev) | isolated test directories | MIT/Apache-2.0 |
 
 Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.

@@ -1,0 +1,172 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! A real pseudo-terminal through the kernel.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use core_kernel::{Kernel, KernelConfig};
+use core_secrets::MemoryStore;
+use core_settings::Paths;
+use mod_terminal::TerminalModule;
+use serde_json::{Value, json};
+
+async fn start(root: &Path) -> Kernel {
+    let mut c = KernelConfig::new(Paths::under(root.join("home")));
+    c.secrets = Arc::new(MemoryStore::default());
+    c.api_enabled = false;
+    c.snapshot_every = 0;
+    c.modules = vec![TerminalModule::bundle()];
+    Kernel::start(c).await.unwrap()
+}
+
+async fn call(k: &Kernel, cmd: &str, params: Value) -> Value {
+    k.handle()
+        .plugins()
+        .invoke(cmd, params)
+        .await
+        .unwrap_or_else(|e| panic!("{cmd}: {e}"))
+}
+
+/// Reads until `needle` shows up; returns all output and the next offset.
+async fn until(k: &Kernel, id: u64, mut since: u64, needle: &str) -> (String, u64) {
+    let mut all = String::new();
+    let t = Instant::now();
+    while !all.contains(needle) {
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "no `{needle}` in {all:?}"
+        );
+        let r = call(
+            k,
+            "terminal.read",
+            json!({ "id": id, "since": since, "wait_ms": 2000 }),
+        )
+        .await;
+        all.push_str(r["data"].as_str().unwrap());
+        since = r["next"].as_u64().unwrap();
+    }
+    (all, since)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shell_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let (program, args, line_end) = if cfg!(windows) {
+        ("cmd.exe", vec!["/Q", "/K"], "\r\n")
+    } else {
+        ("/bin/sh", vec![], "\n")
+    };
+    let open = call(
+        &k,
+        "terminal.open",
+        json!({ "cwd": tmp.path(), "program": program, "args": args, "cols": 100, "rows": 20, "env": { "GREETING": "hi-there" } }),
+    )
+    .await;
+    let id = open["id"].as_u64().unwrap();
+    assert_eq!(open["running"], true);
+
+    let echo = if cfg!(windows) {
+        "echo %GREETING%-ok"
+    } else {
+        "echo \"$GREETING-ok\""
+    };
+    call(
+        &k,
+        "terminal.write",
+        json!({ "id": id, "data": format!("{echo}{line_end}") }),
+    )
+    .await;
+    let (out, next) = until(&k, id, 0, "hi-there-ok").await;
+    assert!(out.contains("hi-there-ok"));
+
+    call(
+        &k,
+        "terminal.resize",
+        json!({ "id": id, "cols": 140, "rows": 40 }),
+    )
+    .await;
+    let list = call(&k, "terminal.list", Value::Null).await;
+    assert_eq!(list["terminals"][0]["id"], id);
+
+    // A reader that reconnects from 0 still gets everything (under 1 MiB).
+    let again = call(&k, "terminal.read", json!({ "id": id, "since": 0 })).await;
+    assert!(again["data"].as_str().unwrap().contains("hi-there-ok"));
+
+    // The shell exits; readers see the exit code.
+    call(
+        &k,
+        "terminal.write",
+        json!({ "id": id, "data": format!("exit 3{line_end}") }),
+    )
+    .await;
+    let t = Instant::now();
+    let mut since = next;
+    loop {
+        let r = call(
+            &k,
+            "terminal.read",
+            json!({ "id": id, "since": since, "wait_ms": 2000 }),
+        )
+        .await;
+        since = r["next"].as_u64().unwrap();
+        if r["running"] == false {
+            assert_eq!(r["exit_code"], 3);
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "shell did not exit");
+    }
+    call(&k, "terminal.close", json!({ "id": id })).await;
+    assert!(
+        k.handle()
+            .plugins()
+            .invoke("terminal.read", json!({ "id": id }))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn close_ends_a_running_program() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let (program, args): (&str, Vec<&str>) = if cfg!(windows) {
+        ("cmd.exe", vec!["/Q", "/K"])
+    } else {
+        ("/bin/sh", vec!["-c", "echo started; sleep 600"])
+    };
+    let open = call(
+        &k,
+        "terminal.open",
+        json!({ "cwd": tmp.path(), "program": program, "args": args }),
+    )
+    .await;
+    let id = open["id"].as_u64().unwrap();
+    if !cfg!(windows) {
+        until(&k, id, 0, "started").await;
+    }
+    call(&k, "terminal.close", json!({ "id": id })).await;
+    assert_eq!(
+        call(&k, "terminal.list", Value::Null).await["terminals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    if let Some(pid) = open["pid"].as_u64().filter(|_| cfg!(unix)) {
+        let t = Instant::now();
+        while Path::new(&format!("/proc/{pid}")).exists() && cfg!(target_os = "linux") {
+            // A zombie until reaped by the waiter thread; give it a moment.
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            if stat.contains(") Z") {
+                break;
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(10),
+                "process {pid} still running"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}

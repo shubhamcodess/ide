@@ -1,0 +1,472 @@
+//! Built-in module for terminals (northstar §12).
+//!
+//! Nothing runs until the first `terminal.open`. Each terminal is a
+//! pseudo-terminal (ConPTY on Windows) running the user's shell or a given
+//! program in a worktree. Output goes to a bounded buffer (1 MiB) with
+//! absolute offsets; clients long-poll `terminal.read` with the offset
+//! they have, so a client that reconnects sees what it missed.
+//!
+//! Commands: `terminal.open {cwd, program?, args?, env?, cols?, rows?,
+//! title?}`, `terminal.write {id, data}`, `terminal.resize {id, cols,
+//! rows}`, `terminal.read {id, since, wait_ms?}`, `terminal.list`,
+//! `terminal.close {id}`.
+//!
+//! Closing a terminal (or the daemon) ends the shell and its children:
+//! the pseudo-terminal hang-up reaches the whole session.
+
+mod buffer;
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+/// Commands this module contributes.
+pub const COMMANDS: &[&str] = &[
+    "terminal.open",
+    "terminal.write",
+    "terminal.resize",
+    "terminal.read",
+    "terminal.list",
+    "terminal.close",
+];
+
+const BUFFER: usize = 1024 * 1024;
+const MAX_READ: usize = 256 * 1024;
+const MAX_WAIT: Duration = Duration::from_secs(10);
+/// Most terminals open at once.
+const MAX_TERMINALS: usize = 64;
+
+type R<T> = Result<T, PluginError>;
+
+fn fail(msg: impl Into<String>) -> PluginError {
+    PluginError::Failed(msg.into())
+}
+
+fn params<T: DeserializeOwned>(v: Value) -> R<T> {
+    let v = if v.is_null() {
+        Value::Object(serde_json::Map::new())
+    } else {
+        v
+    };
+    serde_json::from_value(v).map_err(|e| fail(format!("invalid parameters: {e}")))
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenParams {
+    cwd: PathBuf,
+    #[serde(default)]
+    program: Option<String>,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    #[serde(default = "cols")]
+    cols: u16,
+    #[serde(default = "rows")]
+    rows: u16,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+fn cols() -> u16 {
+    120
+}
+
+fn rows() -> u16 {
+    30
+}
+
+#[derive(Debug, Deserialize)]
+struct IdParam {
+    id: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct WriteParams {
+    id: u64,
+    data: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResizeParams {
+    id: u64,
+    cols: u16,
+    rows: u16,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReadParams {
+    id: u64,
+    #[serde(default)]
+    since: u64,
+    #[serde(default)]
+    wait_ms: u64,
+}
+
+/// State shared with the reader and waiter threads.
+#[derive(Debug)]
+struct Shared {
+    out: Mutex<buffer::Output>,
+    exit: Mutex<Option<Option<u32>>>,
+    changed: tokio::sync::Notify,
+}
+
+struct Term {
+    title: String,
+    cwd: PathBuf,
+    program: String,
+    pid: Option<u32>,
+    master: Mutex<Box<dyn MasterPty + Send>>,
+    writer: Mutex<Box<dyn Write + Send>>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    shared: Arc<Shared>,
+}
+
+impl std::fmt::Debug for Term {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Term")
+            .field("title", &self.title)
+            .field("pid", &self.pid)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Term {
+    fn info(&self, id: u64) -> Value {
+        let exit = *self
+            .shared
+            .exit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        json!({
+            "id": id,
+            "title": self.title,
+            "cwd": self.cwd,
+            "program": self.program,
+            "pid": self.pid,
+            "running": exit.is_none(),
+            "exit_code": exit.flatten(),
+            "end": self.shared.out.lock().unwrap_or_else(PoisonError::into_inner).end(),
+        })
+    }
+
+    fn kill(&self) {
+        let _ = self
+            .killer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .kill();
+    }
+}
+
+/// The terminal module.
+#[derive(Debug, Default)]
+pub struct TerminalModule {
+    next: Mutex<u64>,
+    terms: Mutex<HashMap<u64, Arc<Term>>>,
+}
+
+impl TerminalModule {
+    /// A fresh module.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The module, ready to register.
+    #[must_use]
+    pub fn bundle() -> Arc<dyn Module> {
+        Arc::new(Self::new())
+    }
+
+    fn get(&self, id: u64) -> R<Arc<Term>> {
+        self.terms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| fail(format!("no terminal {id}")))
+    }
+
+    fn open(&self, p: OpenParams) -> R<Value> {
+        if self
+            .terms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+            >= MAX_TERMINALS
+        {
+            return Err(fail("too many terminals open"));
+        }
+        if !p.cwd.is_dir() {
+            return Err(fail(format!("{} is not a directory", p.cwd.display())));
+        }
+        let size = PtySize {
+            rows: p.rows.max(2),
+            cols: p.cols.max(10),
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        let pair = native_pty_system()
+            .openpty(size)
+            .map_err(|e| fail(format!("no pseudo-terminal: {e}")))?;
+        let mut cmd = match &p.program {
+            Some(prog) => {
+                let mut c = CommandBuilder::new(prog);
+                for a in &p.args {
+                    c.arg(a);
+                }
+                c
+            }
+            None => CommandBuilder::new_default_prog(),
+        };
+        cmd.cwd(&p.cwd);
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        for (k, v) in &p.env {
+            cmd.env(k, v);
+        }
+        let program = p
+            .program
+            .clone()
+            .unwrap_or_else(|| "default shell".to_owned());
+        let mut child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| fail(format!("cannot start {program}: {e}")))?;
+        drop(pair.slave);
+        let pid = child.process_id();
+        let killer = child.clone_killer();
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| fail(e.to_string()))?;
+        let writer = pair.master.take_writer().map_err(|e| fail(e.to_string()))?;
+        let shared = Arc::new(Shared {
+            out: Mutex::new(buffer::Output::new(BUFFER)),
+            exit: Mutex::new(None),
+            changed: tokio::sync::Notify::new(),
+        });
+        let id = {
+            let mut n = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+            *n += 1;
+            *n
+        };
+        let rs = Arc::clone(&shared);
+        let reader_thread = std::thread::Builder::new()
+            .name(format!("term-{id}-out"))
+            .spawn(move || {
+                let mut buf = [0u8; 16 * 1024];
+                loop {
+                    match reader.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            rs.out
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .push(buf.get(..n).unwrap_or_default());
+                            rs.changed.notify_waiters();
+                        }
+                    }
+                }
+            });
+        let ws = Arc::clone(&shared);
+        let wait_thread = std::thread::Builder::new()
+            .name(format!("term-{id}-wait"))
+            .spawn(move || {
+                let code = child.wait().ok().map(|s| s.exit_code());
+                *ws.exit.lock().unwrap_or_else(PoisonError::into_inner) = Some(code);
+                ws.changed.notify_waiters();
+            });
+        if reader_thread.is_err() || wait_thread.is_err() {
+            let mut k = killer;
+            let _ = k.kill();
+            return Err(fail("cannot start terminal threads"));
+        }
+        let term = Arc::new(Term {
+            title: p.title.unwrap_or_else(|| {
+                p.cwd.file_name().map_or_else(
+                    || "terminal".to_owned(),
+                    |n| n.to_string_lossy().into_owned(),
+                )
+            }),
+            cwd: p.cwd,
+            program,
+            pid,
+            master: Mutex::new(pair.master),
+            writer: Mutex::new(writer),
+            killer: Mutex::new(killer),
+            shared,
+        });
+        let info = term.info(id);
+        self.terms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, term);
+        tracing::info!(id, pid = ?pid, "terminal opened");
+        Ok(info)
+    }
+
+    async fn read(&self, p: ReadParams) -> R<Value> {
+        let t = self.get(p.id)?;
+        let wait = Duration::from_millis(p.wait_ms).min(MAX_WAIT);
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            // Register interest before checking, so no wake-up is missed.
+            let notified = t.shared.changed.notified();
+            let (chunk, exit) = {
+                let out = t.shared.out.lock().unwrap_or_else(PoisonError::into_inner);
+                (
+                    out.read(p.since, MAX_READ),
+                    *t.shared.exit.lock().unwrap_or_else(PoisonError::into_inner),
+                )
+            };
+            let done = !chunk.text.is_empty()
+                || chunk.dropped
+                || exit.is_some()
+                || tokio::time::Instant::now() >= deadline;
+            if done {
+                return Ok(json!({
+                    "data": chunk.text,
+                    "next": chunk.next,
+                    "dropped": chunk.dropped,
+                    "running": exit.is_none(),
+                    "exit_code": exit.flatten(),
+                }));
+            }
+            let _ = tokio::time::timeout_at(deadline, notified).await;
+        }
+    }
+
+    fn close_all(&self) {
+        let all: Vec<Arc<Term>> = self
+            .terms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain()
+            .map(|(_, t)| t)
+            .collect();
+        for t in all {
+            t.kill();
+        }
+    }
+}
+
+#[async_trait]
+impl Module for TerminalModule {
+    fn manifest(&self) -> Manifest {
+        let strings = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        Manifest {
+            id: "dev.core.terminal".to_owned(),
+            version: semver::Version::parse(env!("CARGO_PKG_VERSION"))
+                .unwrap_or_else(|_| semver::Version::new(0, 0, 0)),
+            api: semver::VersionReq {
+                comparators: vec![semver::Comparator {
+                    op: semver::Op::Caret,
+                    major: 1,
+                    minor: Some(1),
+                    patch: None,
+                    pre: semver::Prerelease::EMPTY,
+                }],
+            },
+            kind: plugin_sdk::PluginKind::Builtin,
+            activation: plugin_sdk::Activation {
+                on: strings(&["panel:terminal", "command:terminal.*"]),
+            },
+            permissions: plugin_sdk::Permissions {
+                network: Vec::new(),
+                secrets: Vec::new(),
+                fs: strings(&["worktrees:read"]),
+                process: true,
+            },
+            contributes: plugin_sdk::Contributes {
+                commands: strings(COMMANDS),
+                ledger_events: Vec::new(),
+            },
+        }
+    }
+
+    async fn invoke(&self, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
+        ctx.check_process()?;
+        match command {
+            "terminal.open" => {
+                let op: OpenParams = params(p)?;
+                self.open(op)
+            }
+            "terminal.write" => {
+                let w: WriteParams = params(p)?;
+                let t = self.get(w.id)?;
+                let mut writer = t.writer.lock().unwrap_or_else(PoisonError::into_inner);
+                writer
+                    .write_all(w.data.as_bytes())
+                    .and_then(|()| writer.flush())
+                    .map_err(|e| fail(format!("terminal {} is closed: {e}", w.id)))?;
+                Ok(json!({ "written": w.data.len() }))
+            }
+            "terminal.resize" => {
+                let r: ResizeParams = params(p)?;
+                let t = self.get(r.id)?;
+                t.master
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .resize(PtySize {
+                        rows: r.rows.max(2),
+                        cols: r.cols.max(10),
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    })
+                    .map_err(|e| fail(e.to_string()))?;
+                Ok(json!({ "cols": r.cols, "rows": r.rows }))
+            }
+            "terminal.read" => self.read(params(p)?).await,
+            "terminal.list" => {
+                let terms = self.terms.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut v: Vec<Value> = terms.iter().map(|(id, t)| t.info(*id)).collect();
+                v.sort_by_key(|x| x.get("id").and_then(Value::as_u64));
+                Ok(json!({ "terminals": v }))
+            }
+            "terminal.close" => {
+                let IdParam { id } = params(p)?;
+                let t = self
+                    .terms
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&id)
+                    .ok_or_else(|| fail(format!("no terminal {id}")))?;
+                t.kill();
+                Ok(json!({ "closed": id }))
+            }
+            other => Err(PluginError::UnknownCommand(other.to_owned())),
+        }
+    }
+
+    async fn deactivate(&self) {
+        self.close_all();
+    }
+}
+
+impl Drop for TerminalModule {
+    fn drop(&mut self) {
+        self.close_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_is_valid() {
+        let m = TerminalModule::new().manifest();
+        assert_eq!(m.contributes.commands.len(), COMMANDS.len());
+        assert!(m.validate().is_ok());
+    }
+}

@@ -93,6 +93,7 @@ async fn run(args: Args) -> Result<(), String> {
     let (editor, editor_projectors) = mod_editor::EditorModule::bundle();
     config.modules.push(editor);
     config.projectors.extend(editor_projectors);
+    config.modules.push(mod_terminal::TerminalModule::bundle());
     let kernel = Kernel::start(config).await.map_err(|e| e.to_string())?;
     if let Some(ep) = kernel.endpoint() {
         tracing::info!(url = %ep.url, file = %kernel.endpoint_path().display(), "API listening");

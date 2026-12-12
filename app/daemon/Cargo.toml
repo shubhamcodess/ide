@@ -15,6 +15,7 @@ core-kernel = { path = "../../crates/core-kernel", features = ["os-keychain"] }
 core-product.workspace = true
 core-settings.workspace = true
 mod-editor = { path = "../../crates/mod-editor" }
+mod-terminal = { path = "../../crates/mod-terminal" }
 mod-index = { path = "../../crates/mod-index" }
 mod-workspaces = { path = "../../crates/mod-workspaces" }
 tokio.workspace = true
