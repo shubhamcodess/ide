@@ -109,7 +109,7 @@ pub struct World {
 
 pub fn world() -> World {
     let tmp = tempfile::tempdir().unwrap_or_else(|e| unreachable!("{e}"));
-    let base = std::fs::canonicalize(tmp.path()).unwrap_or_else(|e| unreachable!("{e}"));
+    let base = core_index::canonical(tmp.path());
     let common = base.join("common");
     repo(
         &common,

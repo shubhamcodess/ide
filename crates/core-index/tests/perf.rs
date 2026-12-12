@@ -30,7 +30,7 @@ fn search_budgets() {
     let files = if release { 2500 } else { 150 };
     let worktrees = 10;
     let tmp = tempfile::tempdir().unwrap_or_else(|e| unreachable!("{e}"));
-    let base = std::fs::canonicalize(tmp.path()).unwrap_or_else(|e| unreachable!("{e}"));
+    let base = core_index::canonical(tmp.path());
     let main = base.join("svc");
     std::fs::create_dir_all(&main).unwrap_or_else(|e| unreachable!("{e}"));
     git(&main, &["init", "-q"]);

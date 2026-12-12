@@ -56,7 +56,7 @@ fn write(root: &Path, rel: &str, text: &str) {
 #[tokio::test(flavor = "multi_thread")]
 async fn search_and_resolve_through_the_kernel() {
     let tmp = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    let base = core_index::canonical(tmp.path());
     let repo = base.join("svc");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q"]);

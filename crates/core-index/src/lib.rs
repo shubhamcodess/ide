@@ -231,7 +231,25 @@ fn key_of(path: &Path) -> String {
 /// Normalises a worktree root for use as a key.
 #[must_use]
 pub fn canonical(root: &Path) -> PathBuf {
-    std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
+    plain(std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()))
+}
+
+/// Drops Windows' `\\?\` verbatim prefix, which git and many tools reject.
+#[cfg(windows)]
+fn plain(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(unc) => PathBuf::from(format!(r"\\{unc}")),
+            None => PathBuf::from(rest),
+        },
+        None => p,
+    }
+}
+
+#[cfg(not(windows))]
+fn plain(p: PathBuf) -> PathBuf {
+    p
 }
 
 fn is_binary(content: &[u8]) -> bool {
