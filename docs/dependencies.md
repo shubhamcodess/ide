@@ -23,6 +23,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | nix (Unix) | signals to process groups, setpgid | MIT |
 | rlimit (Unix) | per-process memory cap | MIT |
 | win32job (Windows) | Job Objects for tree kill and memory caps | MIT |
+| ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog; OS TLS for corporate CAs | MIT/Apache-2.0 |
 | tempfile (dev) | isolated test directories | MIT/Apache-2.0 |
 
 Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.

@@ -8,7 +8,7 @@ Design: [`docs/northstar.md`](docs/northstar.md). Decisions: [`docs/adr`](docs/a
 
 ## Status
 
-Phase 0 (kernel) backend. No UI yet.
+Phase 0 (kernel) and Phase 1 (workspaces and repositories) backend. No UI yet.
 
 | Crate | Role |
 |---|---|
@@ -22,6 +22,9 @@ Phase 0 (kernel) backend. No UI yet.
 | `plugin-sdk` | module contract (manifest, permissions, `Module` trait) |
 | `core-plugin-host` | in-process module host with lazy activation and panic isolation |
 | `core-api` | local JSON-RPC 2.0 over WebSocket with session token |
+| `core-git` | typed wrapper over the git CLI: partial bare clones, worktrees, status |
+| `catalog-github` | GitHub / GitHub Enterprise repository catalog with ETag refresh |
+| `mod-workspaces` | built-in module: workspaces, catalog, worktrees, service groups, ghost refs |
 | `core-kernel` | boots and wires the services, single writer, API methods |
 | `app/daemon` | the daemon binary |
 
@@ -51,6 +54,15 @@ Example call (after `session.authenticate` with the token):
 Methods: `kernel.info`, `ledger.record|query|verify`, `settings.get|set`,
 `process.start|stop|list|logs|touch`, `plugin.list|invoke|fire`,
 `events.subscribe`.
+
+Workspace and repository commands go through `plugin.invoke`, for example
+`{"command":"repo.open","params":{"ws":"payments","repo":"acme/router"}}`:
+`workspace.create|list|switch|settings.get|settings.set`,
+`catalog.source.add|sync|list|pin|unpin|tag|untag`,
+`repo.open|dashboard|estate`, `group.save|list|delete|open`,
+`worktree.remove`, `ghost.list|check|restore`.
+
+Requires git 2.31 or newer.
 
 ## Platform notes
 
