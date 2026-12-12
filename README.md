@@ -32,6 +32,7 @@ backend (syntax, search, navigation, files, diffs, terminals). No UI yet.
 | `mod-index` | built-in module: indexing, search, go-to-definition, file watching |
 | `mod-editor` | built-in module: files, open documents, navigation history, diffs, review notes |
 | `mod-terminal` | built-in module: terminals created on demand |
+| `mod-toolchains` | built-in module: installed JDKs and the JDK each repository asks for |
 | `core-kernel` | boots and wires the services, single writer, API methods |
 | `app/daemon` | the daemon binary |
 
@@ -76,6 +77,8 @@ Phase 2 commands, also through `plugin.invoke`:
 `nav.push|back|forward|history`, `diff.texts|file|changes`,
 `review.note.add|list|resolve|reopen|delete`;
 `terminal.open|write|resize|read|list|close`.
+
+Phase 3 (started): `jdk.list`, `jdk.for_repo`.
 
 Requires git 2.31 or newer.
 

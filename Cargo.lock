@@ -476,6 +476,7 @@ dependencies = [
  "mod-editor",
  "mod-index",
  "mod-terminal",
+ "mod-toolchains",
  "mod-workspaces",
  "tokio",
  "tracing",
@@ -1154,6 +1155,23 @@ dependencies = [
  "core-settings",
  "plugin-sdk",
  "portable-pty",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "mod-toolchains"
+version = "0.1.0"
+dependencies = [
+ "core-kernel",
+ "core-secrets",
+ "core-settings",
+ "plugin-sdk",
+ "regex",
  "semver",
  "serde",
  "serde_json",

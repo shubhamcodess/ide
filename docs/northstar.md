@@ -904,7 +904,7 @@ The search budget is asserted on every push by a release CI job.
 
 ### Phase 3 — Java/Kotlin Tier 1, toolchains and builds
 
-- JDK manager (detect, per-user install, per-repo selection).
+- JDK manager: ~~detect installed JDKs; per-repo selection~~ (ADR-0014); per-user install open.
 - Gradle/Maven import as supervised processes; classpath cache.
 - JDT LS and Kotlin LSP lifecycle: start on open, stop on idle, warm restart.
 - Full editing features (§10.3); test discovery and execution.
@@ -1014,6 +1014,7 @@ The search budget is asserted on every push by a release CI job.
 | D-032 | One search index per repository keyed by git blob id; trigram text index plus tantivy symbol index (ADR-0011) | 2, 5 |
 | D-033 | Tier 0 go-to-definition by the languages' own lookup rules, honest statuses, no JVM (ADR-0012) | 2, 3 |
 | D-034 | Terminals as pseudo-terminals in the daemon, created on demand, long-poll reads by offset (ADR-0013) | 2, 7 |
+| D-035 | JDK detection reads `release` files and repo pins; never runs `java` to detect (ADR-0014) | 2, 5 |
 
 ---
 
