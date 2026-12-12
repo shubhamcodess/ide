@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use tree_sitter::Query;
 
+use crate::SyntaxError;
 use crate::folding::FoldKind;
 use crate::highlight::{Paint, TokenKind};
 use crate::symbols::SymbolKind;
-use crate::SyntaxError;
 
 /// What a language crate provides.
 #[derive(Debug, Clone)]
@@ -27,6 +27,16 @@ pub struct LanguageSpec {
     pub symbols: &'static str,
     /// Folds query.
     pub folds: &'static str,
+    /// Imports query: `@package` on the package name; per import `@import`
+    /// on the declaration, `@import.path`, and optional `@import.wildcard`,
+    /// `@import.alias` and `@import.static`.
+    pub imports: &'static str,
+    /// Node kinds that are plain names (identifiers).
+    pub name_nodes: &'static [&'static str],
+    /// Node kinds that join names with `.` (qualified names, member access).
+    pub qualified_nodes: &'static [&'static str],
+    /// Packages every file imports implicitly (`java.lang`, `kotlin`, ...).
+    pub default_imports: &'static [&'static str],
 }
 
 /// Role of a capture in the symbols query.
@@ -51,6 +61,23 @@ pub struct Language {
     pub(crate) symbol_captures: Vec<SymbolCapture>,
     pub(crate) folds: Query,
     pub(crate) fold_kinds: Vec<Option<FoldKind>>,
+    pub(crate) imports: Query,
+    pub(crate) import_captures: Vec<ImportCapture>,
+    pub(crate) name_nodes: &'static [&'static str],
+    pub(crate) qualified_nodes: &'static [&'static str],
+    pub(crate) default_imports: &'static [&'static str],
+}
+
+/// Role of a capture in the imports query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImportCapture {
+    Package,
+    Import,
+    Path,
+    Wildcard,
+    Alias,
+    Static,
+    Other,
 }
 
 fn query(spec: &LanguageSpec, part: &'static str, src: &str) -> Result<Query, SyntaxError> {
@@ -130,6 +157,22 @@ impl Language {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
+        let imports = query(spec, "imports", spec.imports)?;
+        let import_captures = imports
+            .capture_names()
+            .iter()
+            .map(|name| match *name {
+                "package" => Ok(ImportCapture::Package),
+                "import" => Ok(ImportCapture::Import),
+                "import.path" => Ok(ImportCapture::Path),
+                "import.wildcard" => Ok(ImportCapture::Wildcard),
+                "import.alias" => Ok(ImportCapture::Alias),
+                "import.static" => Ok(ImportCapture::Static),
+                n if n.starts_with('_') => Ok(ImportCapture::Other),
+                n => Err(unknown(spec, "imports", n)),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
         Ok(Arc::new(Self {
             id: spec.id,
             name: spec.name,
@@ -141,6 +184,11 @@ impl Language {
             symbol_captures,
             folds,
             fold_kinds,
+            imports,
+            import_captures,
+            name_nodes: spec.name_nodes,
+            qualified_nodes: spec.qualified_nodes,
+            default_imports: spec.default_imports,
         }))
     }
 
@@ -154,6 +202,12 @@ impl Language {
     #[must_use]
     pub fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// Packages imported implicitly by every file.
+    #[must_use]
+    pub fn default_imports(&self) -> &'static [&'static str] {
+        self.default_imports
     }
 
     /// File extensions.

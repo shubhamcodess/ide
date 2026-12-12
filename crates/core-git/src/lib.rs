@@ -96,6 +96,15 @@ impl Status {
     }
 }
 
+/// A file in the git index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexFile {
+    /// Path relative to the worktree, `/` separated.
+    pub path: String,
+    /// Blob id (hex).
+    pub oid: String,
+}
+
 /// Runs git, optionally with a credential.
 #[derive(Debug, Clone)]
 pub struct Git {
@@ -223,6 +232,142 @@ impl Git {
         S: AsRef<OsStr>,
     {
         Ok(self.output(dir, args)?.1.status.success())
+    }
+
+    /// Runs git with `input` on stdin and returns stdout (non-zero exit
+    /// allowed: `check-ignore` exits 1 when nothing matches).
+    ///
+    /// # Errors
+    /// Spawn or I/O failure.
+    pub fn run_with_input<I, S>(
+        &self,
+        dir: Option<&Path>,
+        args: I,
+        input: &[u8],
+    ) -> Result<(Option<i32>, Vec<u8>), GitError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        use std::io::Write as _;
+        let mut cmd = self.command(dir);
+        cmd.args(args).stdin(Stdio::piped());
+        let mut child = cmd.spawn().map_err(GitError::Spawn)?;
+        if let Some(mut stdin) = child.stdin.take() {
+            // A writer thread avoids a pipe deadlock on large inputs.
+            let data = input.to_vec();
+            let writer = std::thread::spawn(move || stdin.write_all(&data));
+            let out = child.wait_with_output().map_err(GitError::Spawn)?;
+            let _ = writer.join();
+            return Ok((out.status.code(), out.stdout));
+        }
+        let out = child.wait_with_output().map_err(GitError::Spawn)?;
+        Ok((out.status.code(), out.stdout))
+    }
+
+    /// Files in the index of `worktree` (stage 0) with their blob ids.
+    /// Submodules and symlinks are left out.
+    ///
+    /// # Errors
+    /// Git failure.
+    pub fn index_files(&self, worktree: &Path) -> Result<Vec<IndexFile>, GitError> {
+        let out = self.run(Some(worktree), ["ls-files", "-s", "-z"])?;
+        let mut files = Vec::new();
+        for rec in out.split('\0').filter(|r| !r.is_empty()) {
+            // "<mode> <oid> <stage>\t<path>"
+            let Some((meta, path)) = rec.split_once('\t') else {
+                continue;
+            };
+            let mut parts = meta.split(' ');
+            let (Some(mode), Some(oid), Some(stage)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            if stage != "0" || mode == "160000" || mode == "120000" {
+                continue;
+            }
+            files.push(IndexFile {
+                path: path.to_owned(),
+                oid: oid.to_owned(),
+            });
+        }
+        Ok(files)
+    }
+
+    /// Paths that differ from the index (modified or deleted) and untracked
+    /// paths that are not ignored, relative to `worktree`.
+    ///
+    /// # Errors
+    /// Git failure.
+    pub fn changed_files(&self, worktree: &Path) -> Result<Vec<String>, GitError> {
+        let out = self.run(
+            Some(worktree),
+            ["ls-files", "-m", "-o", "--exclude-standard", "-z"],
+        )?;
+        let mut v: Vec<String> = out
+            .split('\0')
+            .filter(|r| !r.is_empty())
+            .map(str::to_owned)
+            .collect();
+        v.sort();
+        v.dedup();
+        Ok(v)
+    }
+
+    /// The shared git directory of a worktree (the bare store for linked
+    /// worktrees), canonicalised.
+    ///
+    /// # Errors
+    /// Git failure or not a repository.
+    pub fn common_dir(&self, dir: &Path) -> Result<PathBuf, GitError> {
+        let out = self.run(
+            Some(dir),
+            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?;
+        let p = PathBuf::from(out.trim());
+        Ok(std::fs::canonicalize(&p).unwrap_or(p))
+    }
+
+    /// Which of `paths` (relative to `worktree`) are ignored.
+    ///
+    /// # Errors
+    /// Spawn failure.
+    pub fn ignored(&self, worktree: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut input = Vec::new();
+        for p in paths {
+            input.extend_from_slice(p.as_bytes());
+            input.push(0);
+        }
+        let (_, out) =
+            self.run_with_input(Some(worktree), ["check-ignore", "--stdin", "-z"], &input)?;
+        Ok(String::from_utf8_lossy(&out)
+            .split('\0')
+            .filter(|r| !r.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Contents of `rev:path` (`rev` empty means the index), or `None`
+    /// when the path does not exist there.
+    ///
+    /// # Errors
+    /// Spawn failure.
+    pub fn show_file(
+        &self,
+        dir: &Path,
+        rev: &str,
+        path: &str,
+    ) -> Result<Option<Vec<u8>>, GitError> {
+        let spec = format!("{rev}:{path}");
+        let out = self
+            .command(Some(dir))
+            .args(["cat-file", "blob", &spec])
+            .output()
+            .map_err(GitError::Spawn)?;
+        Ok(out.status.success().then_some(out.stdout))
     }
 
     /// Partial bare clone (`--filter=blob:none`) laid out for worktrees:

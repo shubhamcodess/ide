@@ -7,6 +7,7 @@ use tree_sitter::{InputEdit, Parser, Tree};
 
 use crate::folding::{self, FoldRange};
 use crate::highlight::{self, Token};
+use crate::imports::{self, FileInfo, Reference};
 use crate::language::Language;
 use crate::lines::{LineIndex, Pos, Range};
 use crate::symbols::{self, OutlineItem, SymbolDef};
@@ -71,9 +72,11 @@ impl Document {
     pub fn new(lang: Arc<Language>, text: String) -> Result<Self, SyntaxError> {
         check_size(text.len())?;
         let mut parser = lang.parser()?;
-        let tree = parser.parse(&text, None).ok_or_else(|| SyntaxError::Parse {
-            language: lang.id().to_owned(),
-        })?;
+        let tree = parser
+            .parse(&text, None)
+            .ok_or_else(|| SyntaxError::Parse {
+                language: lang.id().to_owned(),
+            })?;
         let lines = LineIndex::new(&text);
         Ok(Self {
             lang,
@@ -259,6 +262,18 @@ impl Document {
             }
         }
         out
+    }
+
+    /// Package and imports.
+    #[must_use]
+    pub fn file_info(&self) -> FileInfo {
+        imports::file_info(&self.lang, &self.tree, &self.text)
+    }
+
+    /// The name at `pos` and its qualifier, if `pos` is on a name.
+    #[must_use]
+    pub fn reference_at(&self, pos: Pos) -> Option<Reference> {
+        imports::reference_at(&self.lang, &self.tree, &self.text, &self.lines, pos)
     }
 
     /// Position of a byte offset.

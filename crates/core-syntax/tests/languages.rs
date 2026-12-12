@@ -79,7 +79,8 @@ fn java_tokens_outline_folds() {
     assert_eq!(enc.len(), toks.len() * 4);
 
     let outline = d.outline();
-    let names: Vec<(&str, SymbolKind)> = outline.iter().map(|o| (o.name.as_str(), o.kind)).collect();
+    let names: Vec<(&str, SymbolKind)> =
+        outline.iter().map(|o| (o.name.as_str(), o.kind)).collect();
     assert_eq!(
         names,
         vec![
@@ -89,8 +90,11 @@ fn java_tokens_outline_folds() {
         ]
     );
     let class = &outline[1];
-    let members: Vec<(&str, SymbolKind)> =
-        class.children.iter().map(|o| (o.name.as_str(), o.kind)).collect();
+    let members: Vec<(&str, SymbolKind)> = class
+        .children
+        .iter()
+        .map(|o| (o.name.as_str(), o.kind))
+        .collect();
     assert_eq!(
         members,
         vec![
@@ -109,14 +113,27 @@ fn java_tokens_outline_folds() {
 
     let syms = d.symbols();
     let fast = syms.iter().find(|s| s.name == "FAST");
-    assert_eq!(fast.map(|s| s.container.as_str()), Some("PaymentRouter.Mode"));
+    assert_eq!(
+        fast.map(|s| s.container.as_str()),
+        Some("PaymentRouter.Mode")
+    );
 
     let folds = d.folding();
-    assert!(folds.iter().any(|f| f.kind == FoldKind::Imports
-        && f.start.line == 2
-        && f.end.line == 3));
-    assert!(folds.iter().any(|f| f.kind == FoldKind::Comment && f.start.line == 5));
-    assert!(folds.iter().any(|f| f.kind == FoldKind::Region && f.start.line == 9));
+    assert!(
+        folds
+            .iter()
+            .any(|f| f.kind == FoldKind::Imports && f.start.line == 2 && f.end.line == 3)
+    );
+    assert!(
+        folds
+            .iter()
+            .any(|f| f.kind == FoldKind::Comment && f.start.line == 5)
+    );
+    assert!(
+        folds
+            .iter()
+            .any(|f| f.kind == FoldKind::Region && f.start.line == 9)
+    );
     assert!(d.issues().is_empty());
 }
 
@@ -166,7 +183,10 @@ fn kotlin_tokens_outline_folds() {
     assert_eq!(kind_of(&d, &toks, "${"), Some(TokenKind::Escape));
     // The interpolated expression is not coloured as a string.
     assert_ne!(kind_of(&d, &toks, "id}"), Some(TokenKind::String));
-    assert_eq!(kind_of(&d, &toks, "kotlin.math"), Some(TokenKind::Namespace));
+    assert_eq!(
+        kind_of(&d, &toks, "kotlin.math"),
+        Some(TokenKind::Namespace)
+    );
 
     let outline = d.outline();
     let top: Vec<(&str, SymbolKind)> = outline.iter().map(|o| (o.name.as_str(), o.kind)).collect();
@@ -181,8 +201,11 @@ fn kotlin_tokens_outline_folds() {
             ("Id", SymbolKind::TypeAlias),
         ]
     );
-    let members: Vec<(&str, SymbolKind)> =
-        outline[1].children.iter().map(|o| (o.name.as_str(), o.kind)).collect();
+    let members: Vec<(&str, SymbolKind)> = outline[1]
+        .children
+        .iter()
+        .map(|o| (o.name.as_str(), o.kind))
+        .collect();
     assert_eq!(
         members,
         vec![
@@ -194,7 +217,10 @@ fn kotlin_tokens_outline_folds() {
             ("Kind", SymbolKind::Enum),
         ]
     );
-    assert_eq!(outline[1].children[2].children[0].kind, SymbolKind::Constant);
+    assert_eq!(
+        outline[1].children[2].children[0].kind,
+        SymbolKind::Constant
+    );
     assert_eq!(outline[3].children[0].kind, SymbolKind::Method);
     assert!(d.folding().iter().any(|f| f.kind == FoldKind::Imports));
 }
@@ -205,11 +231,17 @@ fn incremental_edits_match_a_fresh_parse() {
     let line = 19u32; // `String msg = ...`
     d.edit(&[
         TextEdit {
-            range: Range { start: Pos::new(line, 8), end: Pos::new(line, 14) },
+            range: Range {
+                start: Pos::new(line, 8),
+                end: Pos::new(line, 14),
+            },
             text: "CharSequence".to_owned(),
         },
         TextEdit {
-            range: Range { start: Pos::new(0, 0), end: Pos::new(0, 0) },
+            range: Range {
+                start: Pos::new(0, 0),
+                end: Pos::new(0, 0),
+            },
             text: "// head\n".to_owned(),
         },
     ])
@@ -222,13 +254,19 @@ fn incremental_edits_match_a_fresh_parse() {
 
     // Breaking the syntax reports an issue; a bad position is refused.
     d.edit(&[TextEdit {
-        range: Range { start: Pos::new(1, 0), end: Pos::new(1, 0) },
+        range: Range {
+            start: Pos::new(1, 0),
+            end: Pos::new(1, 0),
+        },
         text: "class {{ ".to_owned(),
     }])
     .unwrap_or_else(|e| unreachable!("{e}"));
     assert!(!d.issues().is_empty());
     let bad = d.edit(&[TextEdit {
-        range: Range { start: Pos::new(999, 0), end: Pos::new(999, 0) },
+        range: Range {
+            start: Pos::new(999, 0),
+            end: Pos::new(999, 0),
+        },
         text: "x".to_owned(),
     }]);
     assert!(bad.is_err());
@@ -247,7 +285,77 @@ fn incremental_edits_match_a_fresh_parse() {
 #[test]
 fn registry_by_extension() {
     let r = registry();
-    assert_eq!(r.for_path(Path::new("a/B.java")).map(|l| l.id()), Some("java"));
-    assert_eq!(r.for_path(Path::new("build.gradle.KTS")).map(|l| l.id()), Some("kotlin"));
+    assert_eq!(
+        r.for_path(Path::new("a/B.java")).map(|l| l.id()),
+        Some("java")
+    );
+    assert_eq!(
+        r.for_path(Path::new("build.gradle.KTS")).map(|l| l.id()),
+        Some("kotlin")
+    );
     assert!(r.for_path(Path::new("README.md")).is_none());
+}
+
+#[test]
+fn imports_and_references() {
+    let java = doc(
+        "java",
+        "package a.b;\nimport x.y.Z;\nimport x.y.*;\nimport static x.y.Z.go;\nimport static x.y.Z.*;\nclass A { Z.Inner f; java.util.List<String> l; void m() { limits.containsKey(id); foo().bar(); } }\n",
+    );
+    let info = java.file_info();
+    assert_eq!(info.package, "a.b");
+    let imps: Vec<(&str, bool, bool)> = info
+        .imports
+        .iter()
+        .map(|i| (i.path.as_str(), i.wildcard, i.is_static))
+        .collect();
+    assert_eq!(
+        imps,
+        vec![
+            ("x.y.Z", false, false),
+            ("x.y", true, false),
+            ("x.y.Z.go", false, true),
+            ("x.y.Z", true, true)
+        ]
+    );
+    assert_eq!(info.imports[0].binds(), Some("Z"));
+    assert_eq!(info.imports[1].binds(), None);
+
+    let at = |d: &Document, word: &str, skip: usize| {
+        let byte = d.text().find(word).unwrap_or_default() + skip;
+        d.reference_at(d.pos(byte))
+    };
+    let r = at(&java, "Inner", 1).unwrap_or_else(|| unreachable!());
+    assert_eq!(
+        (r.name.as_str(), r.qualifier.clone()),
+        ("Inner", vec!["Z".to_owned()])
+    );
+    let r = at(&java, "List<", 0).unwrap_or_else(|| unreachable!());
+    assert_eq!(r.qualifier, vec!["java".to_owned(), "util".to_owned()]);
+    let r = at(&java, "util.List", 1).unwrap_or_else(|| unreachable!());
+    assert_eq!(
+        (r.name.as_str(), r.qualifier.clone()),
+        ("util", vec!["java".to_owned()])
+    );
+    let r = at(&java, "containsKey", 0).unwrap_or_else(|| unreachable!());
+    assert_eq!(r.qualifier, vec!["limits".to_owned()]);
+    let r = at(&java, "bar()", 0).unwrap_or_else(|| unreachable!());
+    assert!(r.on_expression);
+    // Cursor right after a name still finds it.
+    let r = at(&java, "Z.Inner", 1).unwrap_or_else(|| unreachable!());
+    assert_eq!(r.name, "Z");
+
+    let kt = doc(
+        "kotlin",
+        "package a.b\nimport x.y.Z\nimport x.y.*\nimport x.y.Z as Q\nfun f() { val m: Map.Entry<String, Int>? = null; x.y.top(); Q() }\n",
+    );
+    let info = kt.file_info();
+    assert_eq!(info.package, "a.b");
+    assert_eq!(info.imports.len(), 3);
+    assert!(info.imports[1].wildcard);
+    assert_eq!(info.imports[2].binds(), Some("Q"));
+    let r = at(&kt, "Entry", 0).unwrap_or_else(|| unreachable!());
+    assert_eq!(r.qualifier, vec!["Map".to_owned()]);
+    let r = at(&kt, "top", 0).unwrap_or_else(|| unreachable!());
+    assert_eq!(r.qualifier, vec!["x".to_owned(), "y".to_owned()]);
 }

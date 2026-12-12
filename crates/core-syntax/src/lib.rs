@@ -12,6 +12,8 @@
 //!   (for example the parameter list).
 //! - **folds**: `@fold`, `@fold.comment` or `@fold.imports` on foldable
 //!   nodes. Adjacent imports are merged into one range.
+//! - **imports**: `@package` and, per import, `@import`, `@import.path`
+//!   and the optional `@import.wildcard`, `@import.alias`, `@import.static`.
 //!
 //! Language support lives in separate crates (`mod-lang-*`) so this crate
 //! stays free of any particular grammar.
@@ -22,6 +24,7 @@
 mod document;
 mod folding;
 mod highlight;
+mod imports;
 mod language;
 mod lines;
 mod symbols;
@@ -29,11 +32,12 @@ mod symbols;
 pub use document::{Document, SyntaxIssue, TextEdit};
 pub use folding::{FoldKind, FoldRange};
 pub use highlight::{Token, TokenKind, encode as encode_tokens};
+pub use imports::{FileInfo, Import, Reference};
 pub use language::{Language, LanguageSpec, Registry};
 pub use lines::{LineIndex, Pos, Range};
+pub use symbols::{OutlineItem, SymbolDef, SymbolKind};
 /// The tree-sitter version the engine is built on, for language crates.
 pub use tree_sitter;
-pub use symbols::{OutlineItem, SymbolDef, SymbolKind};
 
 /// Largest source the engine parses. Bigger files open as plain text.
 pub const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;

@@ -217,7 +217,12 @@ fn collect(lang: &Language, tree: &Tree, text: &str) -> Vec<Raw> {
         if name.is_empty() {
             continue;
         }
-        let key = (node.start_byte(), node.end_byte(), name_range.0, name_range.1);
+        let key = (
+            node.start_byte(),
+            node.end_byte(),
+            name_range.0,
+            name_range.1,
+        );
         let raw = Raw {
             kind,
             pattern: m.pattern_index,

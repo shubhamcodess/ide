@@ -35,7 +35,9 @@ fn keystroke_on_5k_lines() {
     let Some(lang) = lang else { unreachable!() };
     let text = big_java(5_000);
     let t0 = Instant::now();
-    let Ok(mut doc) = Document::new(lang, text) else { unreachable!() };
+    let Ok(mut doc) = Document::new(lang, text) else {
+        unreachable!()
+    };
     let open = t0.elapsed();
     assert!(doc.lines().line_count() >= 5_000);
 
@@ -44,7 +46,10 @@ fn keystroke_on_5k_lines() {
         let line = 2_500 + (k % 50) * 6 + 2;
         let t = Instant::now();
         let edit = TextEdit {
-            range: Range { start: Pos::new(line, 16), end: Pos::new(line, 16) },
+            range: Range {
+                start: Pos::new(line, 16),
+                end: Pos::new(line, 16),
+            },
             text: "y".to_owned(),
         };
         assert!(doc.edit(&[edit]).is_ok());

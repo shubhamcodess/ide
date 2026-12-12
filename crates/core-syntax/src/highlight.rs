@@ -206,7 +206,11 @@ pub fn encode(tokens: &[Token]) -> Vec<u32> {
     let (mut pl, mut pc) = (0u32, 0u32);
     for t in tokens {
         let dl = t.start.line - pl;
-        let dc = if dl == 0 { t.start.col - pc } else { t.start.col };
+        let dc = if dl == 0 {
+            t.start.col - pc
+        } else {
+            t.start.col
+        };
         out.extend_from_slice(&[dl, dc, t.len, t.kind as u32]);
         pl = t.start.line;
         pc = t.start.col;
