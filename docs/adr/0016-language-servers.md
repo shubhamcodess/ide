@@ -40,7 +40,9 @@ cache them (ADR-0015).
    import are switched off. Nothing is written into the repository. The
    compiler level comes from the repository's JDK requirement; the JDK the
    repository asks for (ADR-0014) is the project's runtime; JDT LS itself
-   runs on the newest installed JDK 21+.
+   runs on the oldest installed JDK it supports (21+), newest update, or
+   `lsp.java.runtime`. CI showed JDT LS 1.40 failing to start on a newer
+   JVM than it was released for, so "newest" is the wrong default.
 5. **Warm restart**: the JDT LS workspace (`-data`) lives in the cache per
    worktree, so its index survives a stop. Its OSGi configuration is a
    writable area cascaded over the install, so read-only installs work.

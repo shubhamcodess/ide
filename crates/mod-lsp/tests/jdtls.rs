@@ -99,6 +99,7 @@ async fn jdtls_on_a_maven_reactor() {
     .await;
     assert_eq!(cp["status"], "resolved", "{cp}");
 
+    eprintln!("servers: {}", call(&k, "lsp.servers", json!({})).await);
     let t0 = Instant::now();
     let opened = call(&k, "lsp.open", json!({ "path": app })).await;
     let cold = t0.elapsed();

@@ -373,6 +373,29 @@ impl Inner {
             .get_or_init(|| mod_toolchains::detect(&self.jdk_probe))
     }
 
+    /// The JDK that runs JDT LS: `lsp.java.runtime` when set, else the
+    /// oldest installed feature version that JDT LS supports (21 today), its
+    /// newest update. Newer JVMs can be ahead of the JDT LS release and fail
+    /// to start it, so the oldest supported one is the safe pick.
+    fn runtime(&self, ctx: &ModuleContext) -> Option<PathBuf> {
+        if let Some(home) = ctx
+            .setting("lsp.java.runtime")
+            .and_then(|v| v.as_str().map(PathBuf::from))
+        {
+            return Some(home);
+        }
+        self.jdks()
+            .iter()
+            .filter(|j| !j.jre_only && j.major >= servers::JDTLS_MIN_JAVA)
+            .max_by_key(|j| {
+                (
+                    std::cmp::Reverse(j.major),
+                    mod_toolchains::jdk::version_parts(&j.version),
+                )
+            })
+            .map(|j| j.home.clone())
+    }
+
     fn alive(&self, s: &Server) -> bool {
         !s.client.is_closed() && self.ctx.get().is_some_and(|c| c.service_alive(&s.service))
     }
@@ -637,26 +660,18 @@ impl Inner {
         let ls = self.probe.find_jdtls(setting_home.as_deref()).ok_or_else(|| {
             fail("Eclipse JDT LS is not installed: set `lsp.java.home` or JDTLS_HOME to its folder")
         })?;
-        let runtime = jdks
-            .iter()
-            .filter(|j| !j.jre_only && j.major >= servers::JDTLS_MIN_JAVA)
-            .max_by_key(|j| mod_toolchains::jdk::version_parts(&j.version))
-            .ok_or_else(|| {
-                fail(format!(
-                    "JDT LS needs Java {} or newer to run, and none is installed",
-                    servers::JDTLS_MIN_JAVA
-                ))
-            })?;
+        let runtime = self.runtime(ctx).ok_or_else(|| {
+            fail(format!(
+                "JDT LS needs Java {} or newer to run, and none is installed",
+                servers::JDTLS_MIN_JAVA
+            ))
+        })?;
         let heap = ctx
             .setting("lsp.java.heap_mb")
             .and_then(|v| v.as_u64())
             .and_then(|v| u32::try_from(v).ok())
             .unwrap_or(DEFAULT_HEAP_MB);
-        let mut command = vec![
-            servers::java_bin(&runtime.home)
-                .to_string_lossy()
-                .into_owned(),
-        ];
+        let mut command = vec![servers::java_bin(&runtime).to_string_lossy().into_owned()];
         command.extend(servers::jdtls_args(
             &ls,
             &dir.join("config"),
@@ -907,12 +922,7 @@ impl Module for LspModule {
                     .and_then(|v| v.as_str().map(PathBuf::from));
                 let jdtls = inner.probe.find_jdtls(java_home.as_deref());
                 let custom_java = command_setting(ctx.setting("lsp.java.command"));
-                let runtime = inner
-                    .jdks()
-                    .iter()
-                    .filter(|j| !j.jre_only && j.major >= servers::JDTLS_MIN_JAVA)
-                    .max_by_key(|j| mod_toolchains::jdk::version_parts(&j.version))
-                    .map(|j| j.home.clone());
+                let runtime = inner.runtime(ctx);
                 let kotlin = command_setting(ctx.setting("lsp.kotlin.command")).or_else(|| {
                     inner
                         .probe
