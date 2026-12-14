@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 2, 0);
+pub const API_VERSION: Version = Version::new(1, 3, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,6 +257,96 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
     async fn run_job(&self, _module_id: &str, _spec: JobSpec) -> Result<JobResult, String> {
         Err("run_job is not supported by this host".to_owned())
     }
+
+    /// Starts a long-lived process whose stdin/stdout the module drives (a
+    /// language server). Since API 1.3.
+    ///
+    /// # Errors
+    /// Invalid spec, already running, spawn failure or unsupported host.
+    async fn spawn_service(
+        &self,
+        _module_id: &str,
+        _spec: ServiceSpec,
+    ) -> Result<ServiceIo, String> {
+        Err("spawn_service is not supported by this host".to_owned())
+    }
+
+    /// Waits up to `wait_ms` for a service to exit on its own, then stops
+    /// its process tree. Since API 1.3.
+    ///
+    /// # Errors
+    /// Unknown service or unsupported host.
+    async fn stop_service(
+        &self,
+        _module_id: &str,
+        _name: &str,
+        _wait_ms: u64,
+    ) -> Result<(), String> {
+        Err("stop_service is not supported by this host".to_owned())
+    }
+
+    /// Whether a service's process is alive. Since API 1.3.
+    fn service_alive(&self, _module_id: &str, _name: &str) -> bool {
+        false
+    }
+
+    /// The newest `n` stderr lines of a service. Since API 1.3.
+    fn service_logs(&self, _module_id: &str, _name: &str, _n: usize) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// A long-lived process a module talks to over stdin/stdout, for example a
+/// language server. The host supervises it (process tree, memory cap,
+/// stderr logs, orphan clean-up) but never restarts it on its own: the
+/// module decides. Since API 1.3.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceSpec {
+    /// Short name, `[A-Za-z0-9._-]`; unique per module while running.
+    pub name: String,
+    /// Executable.
+    pub program: std::path::PathBuf,
+    /// Arguments.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Working directory.
+    #[serde(default)]
+    pub cwd: Option<std::path::PathBuf>,
+    /// Extra environment variables.
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Memory cap for the whole process tree, if any.
+    #[serde(default)]
+    pub memory_bytes: Option<u64>,
+    /// stderr lines kept in memory.
+    #[serde(default)]
+    pub log_lines: usize,
+}
+
+/// Write half of a service's stdin.
+pub type ServiceWriter = std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>;
+/// Read half of a service's stdout.
+pub type ServiceReader = std::pin::Pin<Box<dyn tokio::io::AsyncRead + Send>>;
+
+/// A started service: its supervisor id and its pipes.
+pub struct ServiceIo {
+    /// The host's process id for it (shown in process lists).
+    pub id: String,
+    /// OS process id.
+    pub pid: Option<u32>,
+    /// The service's stdin.
+    pub stdin: ServiceWriter,
+    /// The service's stdout.
+    pub stdout: ServiceReader,
+}
+
+impl std::fmt::Debug for ServiceIo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServiceIo")
+            .field("id", &self.id)
+            .field("pid", &self.pid)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A one-off job (a build tool run, a code generator) that the host runs
@@ -417,6 +507,45 @@ impl ModuleContext {
             .run_job(&self.manifest.id, spec)
             .await
             .map_err(PluginError::Failed)
+    }
+
+    /// Starts a long-lived stdio service (a language server) under the
+    /// host's supervisor, if `permissions.process` allows it. Since API 1.3.
+    ///
+    /// # Errors
+    /// Permission denied, invalid spec, already running or spawn failure.
+    pub async fn spawn_service(&self, spec: ServiceSpec) -> Result<ServiceIo, PluginError> {
+        self.check_process()?;
+        self.services
+            .spawn_service(&self.manifest.id, spec)
+            .await
+            .map_err(PluginError::Failed)
+    }
+
+    /// Waits up to `wait_ms` for one of this module's services to exit,
+    /// then stops it. Since API 1.3.
+    ///
+    /// # Errors
+    /// Permission denied or unknown service.
+    pub async fn stop_service(&self, name: &str, wait_ms: u64) -> Result<(), PluginError> {
+        self.check_process()?;
+        self.services
+            .stop_service(&self.manifest.id, name, wait_ms)
+            .await
+            .map_err(PluginError::Failed)
+    }
+
+    /// Whether one of this module's services is alive. Since API 1.3.
+    #[must_use]
+    pub fn service_alive(&self, name: &str) -> bool {
+        self.services.service_alive(&self.manifest.id, name)
+    }
+
+    /// The newest `n` stderr lines of one of this module's services.
+    /// Since API 1.3.
+    #[must_use]
+    pub fn service_logs(&self, name: &str, n: usize) -> Vec<String> {
+        self.services.service_logs(&self.manifest.id, name, n)
     }
 
     /// Checks permission to start processes.

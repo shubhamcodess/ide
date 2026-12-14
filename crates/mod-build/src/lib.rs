@@ -24,6 +24,27 @@ pub use links::{Link, links};
 pub use model::{BuildModule, Coords, Dependency, Project, RootKind, Scope, SourceRoot, Tool};
 pub use module::BuildModule as BuildSystemModule;
 
+/// A stable short name for a worktree (16 hex characters of the SHA-1 of
+/// its canonical path), used to key its caches.
+#[must_use]
+pub fn cache_key(root: &Path) -> String {
+    let canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let full = sha1_smol::Sha1::from(canon.to_string_lossy().as_bytes())
+        .digest()
+        .to_string();
+    full.get(..16).unwrap_or(&full).to_owned()
+}
+
+/// Where the cached classpath of the worktree `root` lives under the host
+/// cache directory.
+#[must_use]
+pub fn classpath_file(cache_root: &Path, root: &Path) -> PathBuf {
+    cache_root
+        .join("build")
+        .join(cache_key(root))
+        .join("classpath.json")
+}
+
 /// Errors raised while reading or resolving a build.
 #[derive(Debug, thiserror::Error)]
 pub enum BuildError {

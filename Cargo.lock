@@ -310,6 +310,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-lsp"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "core-plugin-host"
 version = "0.1.0"
 dependencies = [
@@ -476,6 +486,7 @@ dependencies = [
  "mod-build",
  "mod-editor",
  "mod-index",
+ "mod-lsp",
  "mod-terminal",
  "mod-toolchains",
  "mod-workspaces",
@@ -1170,6 +1181,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "mod-lsp"
+version = "0.1.0"
+dependencies = [
+ "core-kernel",
+ "core-lsp",
+ "core-secrets",
+ "core-settings",
+ "mod-build",
+ "mod-toolchains",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "mod-terminal"
 version = "0.1.0"
 dependencies = [
@@ -1480,6 +1511,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
  "toml",
 ]
 

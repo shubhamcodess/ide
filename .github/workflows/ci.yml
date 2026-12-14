@@ -29,6 +29,15 @@ jobs:
       - name: fmt
         if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all -- --check
+      - name: JDT LS for the language-server test
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/jdtls.tgz" https://download.eclipse.org/jdtls/milestones/1.40.0/jdt-language-server-1.40.0-202409261450.tar.gz
+          echo "7416fc62befa450e32f06ec2b503f2eec5f22f0b1cc12f7b8ee5112bf671cf11  $RUNNER_TEMP/jdtls.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/jdtls"
+          tar -xzf "$RUNNER_TEMP/jdtls.tgz" -C "$RUNNER_TEMP/jdtls"
+          echo "JDTLS_HOME=$RUNNER_TEMP/jdtls" >> "$GITHUB_ENV"
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test

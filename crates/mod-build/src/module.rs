@@ -94,13 +94,8 @@ fn params<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, PluginError> {
     serde_json::from_value(v).map_err(|e| fail(format!("invalid parameters: {e}")))
 }
 
-/// A stable short name for a worktree, used for its cache and job.
 fn key(root: &Path) -> String {
-    let canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let full = sha1_smol::Sha1::from(canon.to_string_lossy().as_bytes())
-        .digest()
-        .to_string();
-    full.get(..16).unwrap_or(&full).to_owned()
+    crate::cache_key(root)
 }
 
 async fn workspace_paths(ctx: &ModuleContext, ws: Option<&str>, all: bool) -> Vec<PathBuf> {

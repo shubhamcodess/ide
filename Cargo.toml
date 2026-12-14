@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "crates/core-git", "crates/catalog-github", "crates/mod-workspaces", "crates/core-syntax", "crates/core-index",
-    "crates/mod-index", "crates/mod-editor", "crates/mod-terminal", "crates/mod-toolchains", "crates/mod-build", "crates/mod-lang-java", "crates/mod-lang-kotlin", "app/daemon"]
+    "crates/mod-index", "crates/mod-editor", "crates/mod-terminal", "crates/mod-toolchains", "crates/mod-build", "crates/core-lsp", "crates/mod-lsp", "crates/mod-lang-java", "crates/mod-lang-kotlin", "app/daemon"]
 
 [workspace.package]
 version = "0.1.0"
@@ -32,6 +32,8 @@ core-secrets = { path = "crates/core-secrets", default-features = false }
 core-api = { path = "crates/core-api" }
 core-plugin-host = { path = "crates/core-plugin-host" }
 core-kernel = { path = "crates/core-kernel" }
+core-lsp = { path = "crates/core-lsp" }
+mod-build = { path = "crates/mod-build" }
 plugin-sdk = { path = "crates/plugin-sdk" }
 
 # Third party (each justified in docs/dependencies.md, rule L6)

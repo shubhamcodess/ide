@@ -1,0 +1,1107 @@
+//! The `dev.core.lsp` module: server lifecycle and editor commands.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::{Duration, Instant};
+
+use core_lsp::{Client, Handler, ResponseError, path_to_uri, uri_to_path};
+use mod_toolchains::Jdk;
+use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, ServiceSpec, async_trait};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::servers::{self, Language, Probe};
+
+/// Commands this module contributes.
+pub const COMMANDS: &[&str] = &[
+    "lsp.servers",
+    "lsp.status",
+    "lsp.open",
+    "lsp.change",
+    "lsp.close",
+    "lsp.diagnostics",
+    "lsp.definition",
+    "lsp.references",
+    "lsp.hover",
+    "lsp.completion",
+    "lsp.stop",
+    "lsp.configure",
+];
+
+const DEFAULT_IDLE: Duration = Duration::from_secs(30 * 60);
+const DEFAULT_MAX_SERVERS: usize = 4;
+const DEFAULT_HEAP_MB: u32 = 1024;
+const INIT_TIMEOUT: Duration = Duration::from_secs(180);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+const EXIT_WAIT_MS: u64 = 5_000;
+const BUILD_FILES: &[&str] = &[
+    "pom.xml",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "build.gradle",
+    "build.gradle.kts",
+];
+
+fn fail(msg: impl Into<String>) -> PluginError {
+    PluginError::Failed(msg.into())
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The worktree a file belongs to: the highest directory with a build file
+/// below the repository root (the directory holding `.git`), else that
+/// root, else the file's directory.
+#[must_use]
+pub fn find_root(file: &Path) -> PathBuf {
+    let start = file.parent().unwrap_or(file);
+    let mut best: Option<&Path> = None;
+    for dir in start.ancestors() {
+        if BUILD_FILES.iter().any(|f| dir.join(f).is_file()) {
+            best = Some(dir);
+        }
+        if dir.join(".git").exists() {
+            return best.unwrap_or(dir).to_path_buf();
+        }
+    }
+    best.unwrap_or(start).to_path_buf()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Key {
+    lang: Language,
+    root: PathBuf,
+}
+
+/// What the server pushed to us.
+#[derive(Debug, Default)]
+struct Pushed {
+    /// uri → (when received, diagnostics).
+    diagnostics: HashMap<String, (Instant, Value)>,
+    /// Last `language/status` message (JDT LS).
+    status: Option<String>,
+}
+
+struct ServerHandler {
+    pushed: Arc<Mutex<Pushed>>,
+    settings: Value,
+}
+
+impl Handler for ServerHandler {
+    fn notification(&self, method: &str, params: Value) {
+        match method {
+            "textDocument/publishDiagnostics" => {
+                if let Some(uri) = params.get("uri").and_then(Value::as_str) {
+                    let diags = params.get("diagnostics").cloned().unwrap_or(json!([]));
+                    lock(&self.pushed)
+                        .diagnostics
+                        .insert(uri.to_owned(), (Instant::now(), diags));
+                }
+            }
+            "language/status" => {
+                let msg = params
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                lock(&self.pushed).status = msg;
+            }
+            _ => {}
+        }
+    }
+
+    fn request(&self, method: &str, params: &Value) -> Result<Value, ResponseError> {
+        core_lsp::default_request(method, params, |section| match section {
+            None => self.settings.clone(),
+            Some(s) => s
+                .split('.')
+                .try_fold(&self.settings, |v, k| v.get(k))
+                .cloned()
+                .unwrap_or(Value::Null),
+        })
+    }
+}
+
+struct Doc {
+    version: i64,
+    changed_at: Instant,
+}
+
+struct Server {
+    key: Key,
+    service: String,
+    client: Client,
+    pid: Option<u32>,
+    pushed: Arc<Mutex<Pushed>>,
+    docs: Mutex<HashMap<String, Doc>>,
+    last_used: Mutex<Instant>,
+    started_at: Instant,
+    start_ms: u64,
+    detail: Value,
+}
+
+impl Server {
+    fn touch(&self) {
+        *lock(&self.last_used) = Instant::now();
+    }
+
+    fn idle(&self) -> Duration {
+        lock(&self.last_used).elapsed()
+    }
+
+    fn status(&self, alive: bool) -> Value {
+        json!({
+            "language": self.key.lang,
+            "root": self.key.root,
+            "service": self.service,
+            "pid": self.pid,
+            "state": if alive && !self.client.is_closed() { "running" } else { "exited" },
+            "idle_ms": millis(self.idle()),
+            "uptime_ms": millis(self.started_at.elapsed()),
+            "start_ms": self.start_ms,
+            "open_documents": lock(&self.docs).len(),
+            "server_status": lock(&self.pushed).status,
+            "detail": self.detail,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    idle: Duration,
+    max_servers: usize,
+}
+
+struct Inner {
+    probe: Probe,
+    jdk_probe: mod_toolchains::Probe,
+    jdks: OnceLock<Vec<Jdk>>,
+    ctx: OnceLock<ModuleContext>,
+    servers: Mutex<HashMap<Key, Arc<Server>>>,
+    start_lock: tokio::sync::Mutex<()>,
+    overrides: Mutex<(Option<Duration>, Option<usize>)>,
+    reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Wakes the idle reaper early (the idle time changed).
+    wake: tokio::sync::Notify,
+}
+
+/// The language-server module.
+pub struct LspModule {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for LspModule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LspModule").finish_non_exhaustive()
+    }
+}
+
+impl LspModule {
+    /// A module that finds servers and JDKs where the probes say.
+    #[must_use]
+    pub fn with_probes(probe: Probe, jdk_probe: mod_toolchains::Probe) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                probe,
+                jdk_probe,
+                jdks: OnceLock::new(),
+                ctx: OnceLock::new(),
+                servers: Mutex::new(HashMap::new()),
+                start_lock: tokio::sync::Mutex::new(()),
+                overrides: Mutex::new((None, None)),
+                reaper: Mutex::new(None),
+                wake: tokio::sync::Notify::new(),
+            }),
+        }
+    }
+
+    /// The module for this machine, ready to register.
+    #[must_use]
+    pub fn bundle() -> Arc<dyn Module> {
+        Arc::new(Self::with_probes(
+            Probe::from_env(),
+            mod_toolchains::Probe::from_env(),
+        ))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenParams {
+    path: PathBuf,
+    #[serde(default)]
+    text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PathParams {
+    path: PathBuf,
+    #[serde(default)]
+    wait_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PosParams {
+    path: PathBuf,
+    line: u32,
+    character: u32,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StopParams {
+    #[serde(default)]
+    path: Option<PathBuf>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ConfigureParams {
+    #[serde(default)]
+    idle_ms: Option<u64>,
+    #[serde(default)]
+    max_servers: Option<usize>,
+}
+
+fn params<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, PluginError> {
+    let v = if v.is_null() { json!({}) } else { v };
+    serde_json::from_value(v).map_err(|e| fail(format!("invalid parameters: {e}")))
+}
+
+/// Canonical absolute path of a file (so our URIs match the server's).
+fn file(path: &Path) -> Result<PathBuf, PluginError> {
+    path.canonicalize()
+        .map(|p| PathBuf::from(core_lsp::strip_verbatim(&p.to_string_lossy())))
+        .map_err(|e| fail(format!("cannot open {}: {e}", path.display())))
+}
+
+/// A command line from a setting: a string (one program) or an array.
+fn command_setting(v: Option<Value>) -> Option<Vec<String>> {
+    match v? {
+        Value::String(s) if !s.is_empty() => Some(vec![s]),
+        Value::Array(a) => {
+            let v: Vec<String> = a
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect();
+            (!v.is_empty()).then_some(v)
+        }
+        _ => None,
+    }
+}
+
+fn location(v: &Value) -> Option<Value> {
+    let uri = v
+        .get("uri")
+        .or_else(|| v.get("targetUri"))
+        .and_then(Value::as_str)?;
+    let range = v
+        .get("range")
+        .or_else(|| v.get("targetSelectionRange"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    Some(json!({ "uri": uri, "path": uri_to_path(uri), "range": range }))
+}
+
+fn locations(v: &Value) -> Vec<Value> {
+    match v {
+        Value::Array(a) => a.iter().filter_map(location).collect(),
+        Value::Object(_) => location(v).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn hover_text(v: &Value) -> Option<String> {
+    let c = v.get("contents")?;
+    let one = |x: &Value| -> Option<String> {
+        match x {
+            Value::String(s) => Some(s.clone()),
+            Value::Object(o) => o.get("value").and_then(Value::as_str).map(|s| {
+                match o.get("language").and_then(Value::as_str) {
+                    Some(lang) => format!("```{lang}\n{s}\n```"),
+                    None => s.to_owned(),
+                }
+            }),
+            _ => None,
+        }
+    };
+    match c {
+        Value::Array(a) => {
+            let parts: Vec<String> = a.iter().filter_map(one).collect();
+            (!parts.is_empty()).then(|| parts.join("\n\n"))
+        }
+        other => one(other),
+    }
+}
+
+impl Inner {
+    fn ctx(&self) -> Result<&ModuleContext, PluginError> {
+        self.ctx
+            .get()
+            .ok_or_else(|| fail("the language-server module is not active"))
+    }
+
+    fn limits(&self) -> Limits {
+        let (idle, max) = *lock(&self.overrides);
+        let setting = |k: &str| self.ctx.get().and_then(|c| c.setting(k));
+        Limits {
+            idle: idle
+                .or_else(|| {
+                    setting("lsp.idle_minutes")
+                        .and_then(|v| v.as_u64())
+                        .map(|m| Duration::from_secs(m.saturating_mul(60)))
+                })
+                .unwrap_or(DEFAULT_IDLE),
+            max_servers: max
+                .or_else(|| {
+                    setting("lsp.max_servers")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|n| usize::try_from(n).ok())
+                })
+                .unwrap_or(DEFAULT_MAX_SERVERS)
+                .max(1),
+        }
+    }
+
+    fn jdks(&self) -> &[Jdk] {
+        self.jdks
+            .get_or_init(|| mod_toolchains::detect(&self.jdk_probe))
+    }
+
+    fn alive(&self, s: &Server) -> bool {
+        !s.client.is_closed() && self.ctx.get().is_some_and(|c| c.service_alive(&s.service))
+    }
+
+    fn running(&self) -> Vec<Arc<Server>> {
+        lock(&self.servers).values().cloned().collect()
+    }
+
+    /// Shuts a server down politely, then makes sure its process is gone.
+    async fn stop(&self, server: &Server) {
+        lock(&self.servers).remove(&server.key);
+        if !server.client.is_closed() {
+            let _ = server
+                .client
+                .request("shutdown", Value::Null, SHUTDOWN_TIMEOUT)
+                .await;
+            let _ = server.client.notify("exit", Value::Null);
+        }
+        if let Ok(ctx) = self.ctx()
+            && let Err(e) = ctx.stop_service(&server.service, EXIT_WAIT_MS).await
+        {
+            tracing::warn!(service = %server.service, error = %e, "language server did not stop cleanly");
+        }
+        tracing::info!(service = %server.service, "language server stopped");
+    }
+
+    async fn stop_idle(&self) {
+        let idle = self.limits().idle;
+        for s in self.running() {
+            if s.idle() >= idle || !self.alive(&s) {
+                self.stop(&s).await;
+            }
+        }
+    }
+
+    /// The server for a file, started if needed.
+    async fn server_for(&self, path: &Path) -> Result<Arc<Server>, PluginError> {
+        let lang = Language::of(path)
+            .ok_or_else(|| fail(format!("no language server for {}", path.display())))?;
+        let key = Key {
+            lang,
+            root: find_root(path),
+        };
+        if let Some(s) = self.live(&key).await {
+            s.touch();
+            return Ok(s);
+        }
+        let _guard = self.start_lock.lock().await;
+        if let Some(s) = self.live(&key).await {
+            s.touch();
+            return Ok(s);
+        }
+        let max = self.limits().max_servers;
+        loop {
+            let running = self.running();
+            if running.len() < max {
+                break;
+            }
+            let Some(lru) = running.into_iter().max_by_key(|s| s.idle()) else {
+                break;
+            };
+            tracing::info!(service = %lru.service, "stopping least recently used language server (cap {max})");
+            self.stop(&lru).await;
+        }
+        let server = Arc::new(self.start(key.clone()).await?);
+        lock(&self.servers).insert(key, Arc::clone(&server));
+        Ok(server)
+    }
+
+    /// A running server for `key`; a dead one is cleaned up.
+    async fn live(&self, key: &Key) -> Option<Arc<Server>> {
+        let s = lock(&self.servers).get(key).cloned()?;
+        if self.alive(&s) {
+            return Some(s);
+        }
+        tracing::warn!(service = %s.service, "language server exited; it will be started again");
+        self.stop(&s).await;
+        None
+    }
+
+    async fn start(&self, key: Key) -> Result<Server, PluginError> {
+        let ctx = self.ctx()?.clone();
+        let cache = ctx
+            .data_dir("cache")
+            .ok_or_else(|| fail("the host has no cache directory"))?;
+        let short = mod_build::cache_key(&key.root);
+        let lang_dir = cache.join("lsp").join(key.lang.id()).join(&short);
+        let service = format!("{}-{short}", key.lang.id());
+        let launch = match key.lang {
+            Language::Java => self.java_launch(&ctx, &key.root, &lang_dir)?,
+            Language::Kotlin => self.kotlin_launch(&ctx, &key.root)?,
+        };
+        std::fs::create_dir_all(&lang_dir)
+            .map_err(|e| fail(format!("cannot create {}: {e}", lang_dir.display())))?;
+        let (program, args) = launch
+            .command
+            .split_first()
+            .map(|(p, a)| (PathBuf::from(p), a.to_vec()))
+            .ok_or_else(|| fail("empty language server command"))?;
+        let started = Instant::now();
+        let io = ctx
+            .spawn_service(ServiceSpec {
+                name: service.clone(),
+                program,
+                args,
+                cwd: Some(launch.workspace.clone()),
+                env: std::collections::BTreeMap::new(),
+                memory_bytes: None,
+                log_lines: 400,
+            })
+            .await?;
+        let pushed = Arc::new(Mutex::new(Pushed::default()));
+        let handler = Arc::new(ServerHandler {
+            pushed: Arc::clone(&pushed),
+            settings: launch.settings.clone(),
+        });
+        let client = Client::start(io.stdout, io.stdin, handler);
+        let root_uri = path_to_uri(&launch.workspace);
+        let init = json!({
+            "processId": std::process::id(),
+            "clientInfo": { "name": "core-lsp" },
+            "rootUri": root_uri,
+            "rootPath": launch.workspace,
+            "workspaceFolders": [{ "uri": root_uri, "name": key.root.file_name().and_then(|n| n.to_str()).unwrap_or("root") }],
+            "capabilities": {
+                "workspace": {
+                    "configuration": true,
+                    "workspaceFolders": true,
+                    "didChangeConfiguration": { "dynamicRegistration": true },
+                    "didChangeWatchedFiles": { "dynamicRegistration": true },
+                },
+                "textDocument": {
+                    "synchronization": { "didSave": true, "dynamicRegistration": false },
+                    "publishDiagnostics": { "relatedInformation": false, "versionSupport": true },
+                    "hover": { "contentFormat": ["markdown", "plaintext"] },
+                    "definition": { "linkSupport": true },
+                    "references": {},
+                    "completion": {
+                        "completionItem": { "snippetSupport": false, "documentationFormat": ["markdown", "plaintext"] },
+                        "contextSupport": true,
+                    },
+                },
+                "window": { "workDoneProgress": false },
+            },
+            "initializationOptions": launch.init_options,
+        });
+        let init_result = match client.request("initialize", init, INIT_TIMEOUT).await {
+            Ok(v) => v,
+            Err(e) => {
+                let tail = ctx.service_logs(&service, 20);
+                let _ = ctx.stop_service(&service, 0).await;
+                return Err(fail(format!(
+                    "{} language server did not start: {e}\n{}",
+                    key.lang.id(),
+                    tail.join("\n")
+                )));
+            }
+        };
+        client
+            .notify("initialized", json!({}))
+            .map_err(|e| fail(e.to_string()))?;
+        if launch.settings.is_object() {
+            let _ = client.notify(
+                "workspace/didChangeConfiguration",
+                json!({ "settings": launch.settings }),
+            );
+        }
+        let start_ms = millis(started.elapsed());
+        tracing::info!(service = %service, start_ms, "language server ready");
+        let mut detail = launch.detail;
+        if let Some(name) = init_result.pointer("/serverInfo/name") {
+            detail["server"] = name.clone();
+        }
+        Ok(Server {
+            key,
+            service,
+            client,
+            pid: io.pid,
+            pushed,
+            docs: Mutex::new(HashMap::new()),
+            last_used: Mutex::new(Instant::now()),
+            started_at: Instant::now(),
+            start_ms,
+            detail,
+        })
+    }
+
+    fn java_launch(
+        &self,
+        ctx: &ModuleContext,
+        root: &Path,
+        dir: &Path,
+    ) -> Result<Launch, PluginError> {
+        let cache = ctx
+            .data_dir("cache")
+            .ok_or_else(|| fail("the host has no cache directory"))?;
+        let jdks = self.jdks();
+        let repo_jdk = mod_toolchains::choose(jdks, mod_toolchains::requirements(root)).jdk;
+        let wanted = mod_toolchains::requirements(root).first().map(|r| r.major);
+        let project = mod_build::read(root)
+            .map_err(|e| fail(e.to_string()))?
+            .unwrap_or_else(|| bare_project(root));
+        let cp_file = mod_build::classpath_file(&cache, root);
+        let cp = mod_build::classpath::load(&cp_file);
+        let cp_state = match &cp {
+            None => "none",
+            Some(c) if c.fingerprint == project.fingerprint => "fresh",
+            Some(_) => "stale",
+        };
+        let workspace = dir.join("project");
+        let shadow = crate::java::write_shadow(
+            &workspace,
+            &project,
+            cp.as_ref(),
+            wanted.or(repo_jdk.as_ref().map(|j| j.major)),
+        )
+        .map_err(|e| fail(format!("cannot write the Java project files: {e}")))?;
+
+        let mut settings = json!({
+            "java": {
+                "import": {
+                    "maven": { "enabled": false },
+                    "gradle": { "enabled": false },
+                },
+                "configuration": { "updateBuildConfiguration": "disabled" },
+                "autobuild": { "enabled": true },
+                "maven": { "downloadSources": false },
+            }
+        });
+        if let Some(j) = &repo_jdk {
+            settings["java"]["configuration"]["runtimes"] = json!([{
+                "name": format!("JavaSE-{}", crate::java::compliance(j.major)),
+                "path": j.home,
+                "default": true,
+            }]);
+        }
+        let detail = json!({
+            "project": workspace,
+            "classpath": cp_state,
+            "sources": shadow.sources,
+            "libraries": shadow.libraries,
+            "jdk": repo_jdk.as_ref().map(|j| &j.home),
+        });
+        let init_options = json!({
+            "settings": settings,
+            "bundles": [],
+            "extendedClientCapabilities": { "classFileContentsSupport": false },
+        });
+
+        if let Some(cmd) = command_setting(ctx.setting("lsp.java.command")) {
+            return Ok(Launch {
+                command: cmd,
+                workspace,
+                settings,
+                init_options,
+                detail,
+            });
+        }
+        let setting_home = ctx
+            .setting("lsp.java.home")
+            .and_then(|v| v.as_str().map(PathBuf::from));
+        let ls = self.probe.find_jdtls(setting_home.as_deref()).ok_or_else(|| {
+            fail("Eclipse JDT LS is not installed: set `lsp.java.home` or JDTLS_HOME to its folder")
+        })?;
+        let runtime = jdks
+            .iter()
+            .filter(|j| !j.jre_only && j.major >= servers::JDTLS_MIN_JAVA)
+            .max_by_key(|j| mod_toolchains::jdk::version_parts(&j.version))
+            .ok_or_else(|| {
+                fail(format!(
+                    "JDT LS needs Java {} or newer to run, and none is installed",
+                    servers::JDTLS_MIN_JAVA
+                ))
+            })?;
+        let heap = ctx
+            .setting("lsp.java.heap_mb")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or(DEFAULT_HEAP_MB);
+        let mut command = vec![
+            servers::java_bin(&runtime.home)
+                .to_string_lossy()
+                .into_owned(),
+        ];
+        command.extend(servers::jdtls_args(
+            &ls,
+            &dir.join("config"),
+            &dir.join("data"),
+            heap,
+        ));
+        Ok(Launch {
+            command,
+            workspace,
+            settings,
+            init_options,
+            detail,
+        })
+    }
+
+    fn kotlin_launch(&self, ctx: &ModuleContext, root: &Path) -> Result<Launch, PluginError> {
+        let command = match command_setting(ctx.setting("lsp.kotlin.command")) {
+            Some(c) if c.len() > 1 => c,
+            Some(c) => {
+                let mut c = c;
+                c.push("--stdio".to_owned());
+                c
+            }
+            None => {
+                let p = self.probe.find_kotlin(None).ok_or_else(|| {
+                    fail("kotlin-lsp is not installed: put it on PATH or set `lsp.kotlin.command`")
+                })?;
+                vec![p.to_string_lossy().into_owned(), "--stdio".to_owned()]
+            }
+        };
+        Ok(Launch {
+            command,
+            workspace: root.to_path_buf(),
+            settings: json!({}),
+            init_options: json!({}),
+            detail: json!({ "import": "by the server" }),
+        })
+    }
+
+    async fn open(
+        &self,
+        path: &Path,
+        text: Option<String>,
+    ) -> Result<(Arc<Server>, String), PluginError> {
+        let path = file(path)?;
+        let server = self.server_for(&path).await?;
+        let uri = path_to_uri(&path);
+        let text = match text {
+            Some(t) => t,
+            None => std::fs::read_to_string(&path)
+                .map_err(|e| fail(format!("cannot read {}: {e}", path.display())))?,
+        };
+        let mut docs = lock(&server.docs);
+        let res = if let Some(doc) = docs.get_mut(&uri) {
+            doc.version += 1;
+            doc.changed_at = Instant::now();
+            server.client.notify(
+                "textDocument/didChange",
+                json!({
+                    "textDocument": { "uri": uri, "version": doc.version },
+                    "contentChanges": [{ "text": text }],
+                }),
+            )
+        } else {
+            docs.insert(
+                uri.clone(),
+                Doc {
+                    version: 1,
+                    changed_at: Instant::now(),
+                },
+            );
+            server.client.notify(
+                "textDocument/didOpen",
+                json!({ "textDocument": {
+                    "uri": uri,
+                    "languageId": server.key.lang.id(),
+                    "version": 1,
+                    "text": text,
+                }}),
+            )
+        };
+        drop(docs);
+        res.map_err(|e| fail(e.to_string()))?;
+        Ok((server, uri))
+    }
+
+    /// The server and URI of a file, opening it from disk if needed.
+    async fn ensure_open(&self, path: &Path) -> Result<(Arc<Server>, String), PluginError> {
+        let canon = file(path)?;
+        let uri = path_to_uri(&canon);
+        let key = Key {
+            lang: Language::of(&canon)
+                .ok_or_else(|| fail(format!("no language server for {}", canon.display())))?,
+            root: find_root(&canon),
+        };
+        if let Some(s) = self.live(&key).await
+            && lock(&s.docs).contains_key(&uri)
+        {
+            s.touch();
+            return Ok((s, uri));
+        }
+        self.open(&canon, None).await
+    }
+
+    async fn request(
+        &self,
+        server: &Server,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, PluginError> {
+        server.touch();
+        let r = server
+            .client
+            .request(method, params, REQUEST_TIMEOUT)
+            .await
+            .map_err(|e| fail(e.to_string()));
+        server.touch();
+        r
+    }
+
+    async fn diagnostics(&self, path: &Path, wait: Duration) -> Result<Value, PluginError> {
+        let (server, uri) = self.ensure_open(path).await?;
+        let since = lock(&server.docs)
+            .get(&uri)
+            .map_or_else(Instant::now, |d| d.changed_at);
+        let deadline = Instant::now() + wait;
+        loop {
+            let got = lock(&server.pushed).diagnostics.get(&uri).cloned();
+            match got {
+                Some((at, d)) if at >= since => {
+                    return Ok(json!({ "uri": uri, "diagnostics": d, "current": true }));
+                }
+                other if Instant::now() >= deadline || server.client.is_closed() => {
+                    let d = other.map_or(json!([]), |(_, d)| d);
+                    return Ok(json!({ "uri": uri, "diagnostics": d, "current": false }));
+                }
+                _ => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+    }
+}
+
+struct Launch {
+    command: Vec<String>,
+    workspace: PathBuf,
+    settings: Value,
+    init_options: Value,
+    detail: Value,
+}
+
+/// A worktree without a recognised build: its own directory is the one
+/// source root.
+fn bare_project(root: &Path) -> mod_build::Project {
+    mod_build::Project {
+        root: root.to_path_buf(),
+        tool: mod_build::Tool::Maven,
+        wrapper: false,
+        modules: vec![mod_build::BuildModule {
+            name: "root".to_owned(),
+            dir: String::new(),
+            coords: None,
+            packaging: None,
+            sources: vec![mod_build::SourceRoot {
+                path: String::new(),
+                kind: mod_build::RootKind::Main,
+            }],
+            depends_on: Vec::new(),
+            dependencies: Vec::new(),
+        }],
+        build_files: Vec::new(),
+        fingerprint: String::new(),
+        notes: vec!["no build file: the folder itself is the source root".to_owned()],
+    }
+}
+
+fn spawn_reaper(inner: &Arc<Inner>) -> tokio::task::JoinHandle<()> {
+    let weak: Weak<Inner> = Arc::downgrade(inner);
+    tokio::spawn(async move {
+        loop {
+            let Some(inner) = weak.upgrade() else { return };
+            inner.stop_idle().await;
+            let tick =
+                (inner.limits().idle / 4).clamp(Duration::from_millis(50), Duration::from_secs(10));
+            tokio::select! {
+                () = tokio::time::sleep(tick) => {}
+                () = inner.wake.notified() => {}
+            }
+        }
+    })
+}
+
+#[async_trait]
+impl Module for LspModule {
+    fn manifest(&self) -> Manifest {
+        let strings = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        Manifest {
+            id: "dev.core.lsp".to_owned(),
+            version: semver::Version::parse(env!("CARGO_PKG_VERSION"))
+                .unwrap_or_else(|_| semver::Version::new(0, 0, 0)),
+            api: semver::VersionReq {
+                comparators: vec![semver::Comparator {
+                    op: semver::Op::Caret,
+                    major: 1,
+                    minor: Some(3),
+                    patch: None,
+                    pre: semver::Prerelease::EMPTY,
+                }],
+            },
+            kind: plugin_sdk::PluginKind::Builtin,
+            activation: plugin_sdk::Activation {
+                on: strings(&["command:lsp.*"]),
+            },
+            permissions: plugin_sdk::Permissions {
+                network: Vec::new(),
+                secrets: Vec::new(),
+                fs: strings(&["worktrees:read", "toolchains:read", "cache:write"]),
+                process: true,
+            },
+            contributes: plugin_sdk::Contributes {
+                commands: strings(COMMANDS),
+                ledger_events: Vec::new(),
+            },
+        }
+    }
+
+    async fn activate(&self, ctx: &ModuleContext) -> Result<(), PluginError> {
+        ctx.check_process()?;
+        let _ = self.inner.ctx.set(ctx.clone());
+        let mut reaper = lock(&self.inner.reaper);
+        if reaper.is_none() {
+            *reaper = Some(spawn_reaper(&self.inner));
+        }
+        Ok(())
+    }
+
+    async fn invoke(
+        &self,
+        ctx: &ModuleContext,
+        command: &str,
+        p: Value,
+    ) -> Result<Value, PluginError> {
+        let _ = self.inner.ctx.set(ctx.clone());
+        let inner = &self.inner;
+        match command {
+            "lsp.servers" => {
+                let java_home = ctx
+                    .setting("lsp.java.home")
+                    .and_then(|v| v.as_str().map(PathBuf::from));
+                let jdtls = inner.probe.find_jdtls(java_home.as_deref());
+                let custom_java = command_setting(ctx.setting("lsp.java.command"));
+                let runtime = inner
+                    .jdks()
+                    .iter()
+                    .filter(|j| !j.jre_only && j.major >= servers::JDTLS_MIN_JAVA)
+                    .max_by_key(|j| mod_toolchains::jdk::version_parts(&j.version))
+                    .map(|j| j.home.clone());
+                let kotlin = command_setting(ctx.setting("lsp.kotlin.command")).or_else(|| {
+                    inner
+                        .probe
+                        .find_kotlin(None)
+                        .map(|p| vec![p.to_string_lossy().into_owned()])
+                });
+                Ok(json!({
+                    "java": {
+                        "found": custom_java.is_some() || (jdtls.is_some() && runtime.is_some()),
+                        "jdtls": jdtls.as_ref().map(|l| &l.home),
+                        "runtime": runtime,
+                        "command": custom_java,
+                        "hint": if jdtls.is_none() && custom_java.is_none() {
+                            Some("install Eclipse JDT LS and set `lsp.java.home` or JDTLS_HOME")
+                        } else if runtime.is_none() && custom_java.is_none() {
+                            Some("JDT LS needs Java 21 or newer to run")
+                        } else { None },
+                    },
+                    "kotlin": {
+                        "found": kotlin.is_some(),
+                        "command": kotlin,
+                        "hint": if kotlin.is_none() { Some("put kotlin-lsp on PATH or set `lsp.kotlin.command`") } else { None },
+                    },
+                }))
+            }
+            "lsp.status" => {
+                let limits = inner.limits();
+                let list: Vec<Value> = inner
+                    .running()
+                    .iter()
+                    .map(|s| s.status(inner.alive(s)))
+                    .collect();
+                Ok(json!({
+                    "servers": list,
+                    "idle_ms": millis(limits.idle),
+                    "max_servers": limits.max_servers,
+                }))
+            }
+            "lsp.open" | "lsp.change" => {
+                let OpenParams { path, text } = params(p)?;
+                if command == "lsp.change" && text.is_none() {
+                    return Err(fail("`text` is required"));
+                }
+                let (server, uri) = inner.open(&path, text).await?;
+                Ok(json!({ "uri": uri, "server": server.status(true) }))
+            }
+            "lsp.close" => {
+                let PathParams { path, .. } = params(p)?;
+                let canon = file(&path)?;
+                let uri = path_to_uri(&canon);
+                for s in inner.running() {
+                    if lock(&s.docs).remove(&uri).is_some() {
+                        let _ = s.client.notify(
+                            "textDocument/didClose",
+                            json!({ "textDocument": { "uri": uri } }),
+                        );
+                        s.touch();
+                    }
+                }
+                Ok(json!({ "uri": uri }))
+            }
+            "lsp.diagnostics" => {
+                let PathParams { path, wait_ms } = params(p)?;
+                inner
+                    .diagnostics(&path, Duration::from_millis(wait_ms.unwrap_or(0)))
+                    .await
+            }
+            "lsp.definition" | "lsp.references" => {
+                let q: PosParams = params(p)?;
+                let (server, uri) = inner.ensure_open(&q.path).await?;
+                let mut req = json!({
+                    "textDocument": { "uri": uri },
+                    "position": { "line": q.line, "character": q.character },
+                });
+                let method = if command == "lsp.definition" {
+                    "textDocument/definition"
+                } else {
+                    req["context"] = json!({ "includeDeclaration": true });
+                    "textDocument/references"
+                };
+                let r = inner.request(&server, method, req).await?;
+                Ok(json!({ "locations": locations(&r) }))
+            }
+            "lsp.hover" => {
+                let q: PosParams = params(p)?;
+                let (server, uri) = inner.ensure_open(&q.path).await?;
+                let r = inner
+                    .request(
+                        &server,
+                        "textDocument/hover",
+                        json!({
+                            "textDocument": { "uri": uri },
+                            "position": { "line": q.line, "character": q.character },
+                        }),
+                    )
+                    .await?;
+                Ok(json!({ "text": hover_text(&r), "range": r.get("range") }))
+            }
+            "lsp.completion" => {
+                let q: PosParams = params(p)?;
+                let (server, uri) = inner.ensure_open(&q.path).await?;
+                let r = inner
+                    .request(
+                        &server,
+                        "textDocument/completion",
+                        json!({
+                            "textDocument": { "uri": uri },
+                            "position": { "line": q.line, "character": q.character },
+                            "context": { "triggerKind": 1 },
+                        }),
+                    )
+                    .await?;
+                let (items, incomplete) = match &r {
+                    Value::Array(a) => (a.clone(), false),
+                    Value::Object(o) => (
+                        o.get("items")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default(),
+                        o.get("isIncomplete")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                    ),
+                    _ => (Vec::new(), false),
+                };
+                let limit = q.limit.unwrap_or(100);
+                let total = items.len();
+                let items: Vec<Value> = items
+                    .iter()
+                    .take(limit)
+                    .map(|i| {
+                        json!({
+                            "label": i.get("label"),
+                            "kind": i.get("kind"),
+                            "detail": i.get("detail"),
+                            "insert": i.pointer("/textEdit/newText").or_else(|| i.get("insertText")).or_else(|| i.get("label")),
+                            "sort": i.get("sortText"),
+                        })
+                    })
+                    .collect();
+                Ok(
+                    json!({ "items": items, "total": total, "incomplete": incomplete || total > limit }),
+                )
+            }
+            "lsp.stop" => {
+                let StopParams { path } = params(p)?;
+                let targets: Vec<Arc<Server>> = match path {
+                    Some(path) => {
+                        let root = find_root(&file(&path).unwrap_or(path));
+                        inner
+                            .running()
+                            .into_iter()
+                            .filter(|s| s.key.root == root || s.key.root.starts_with(&root))
+                            .collect()
+                    }
+                    None => inner.running(),
+                };
+                let mut stopped = Vec::new();
+                for s in targets {
+                    inner.stop(&s).await;
+                    stopped.push(s.service.clone());
+                }
+                Ok(json!({ "stopped": stopped }))
+            }
+            "lsp.configure" => {
+                let c: ConfigureParams = params(p)?;
+                {
+                    let mut o = lock(&inner.overrides);
+                    if let Some(ms) = c.idle_ms {
+                        o.0 = Some(Duration::from_millis(ms));
+                    }
+                    if let Some(n) = c.max_servers {
+                        o.1 = Some(n.max(1));
+                    }
+                }
+                inner.wake.notify_waiters();
+                let limits = inner.limits();
+                Ok(json!({ "idle_ms": millis(limits.idle), "max_servers": limits.max_servers }))
+            }
+            other => Err(PluginError::UnknownCommand(other.to_owned())),
+        }
+    }
+
+    async fn deactivate(&self) {
+        if let Some(h) = lock(&self.inner.reaper).take() {
+            h.abort();
+        }
+        for s in self.inner.running() {
+            self.inner.stop(&s).await;
+        }
+    }
+}

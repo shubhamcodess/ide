@@ -270,3 +270,53 @@ async fn orphans_of_a_crashed_daemon_are_reaped_on_next_start() {
     );
     assert!(sup.reap_orphans().killed.is_empty());
 }
+
+#[tokio::test]
+async fn attached_process_talks_over_stdio_and_logs_stderr() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (_d, sup, _rec) = setup();
+    let spec = sh(
+        "echo.attached",
+        "echo started >&2; while read line; do echo \"got $line\"; done",
+    );
+    let (info, pipes) = sup.start_attached(spec).await.unwrap();
+    assert_eq!(info.state, ProcessState::Running);
+    let mut stdin = pipes.stdin;
+    let mut out = BufReader::new(pipes.stdout).lines();
+    stdin.write_all(b"hello\n").await.unwrap();
+    stdin.flush().await.unwrap();
+    let line = tokio::time::timeout(Duration::from_secs(5), out.next_line())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(line.as_deref(), Some("got hello"));
+    assert!(
+        eventually(|| sup
+            .logs("echo.attached", 10)
+            .unwrap()
+            .iter()
+            .any(|l| l.text == "started"))
+        .await
+    );
+    // stdout is the owner's, so it never reaches the log ring.
+    assert!(
+        !sup.logs("echo.attached", 10)
+            .unwrap()
+            .iter()
+            .any(|l| l.text.starts_with("got"))
+    );
+    // Closing stdin ends the loop; the process exits cleanly.
+    drop(stdin);
+    let info = sup
+        .wait_exit("echo.attached", Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(info.state, ProcessState::Stopped);
+
+    let mut bad = sh("bad.attached", "true");
+    bad.restart = RestartPolicy::OnFailure {
+        max_restarts: 1,
+        backoff: Duration::from_millis(10),
+    };
+    assert!(sup.start_attached(bad).await.is_err());
+}

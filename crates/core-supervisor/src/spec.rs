@@ -46,6 +46,19 @@ pub enum RestartPolicy {
     },
 }
 
+/// How the process's standard streams are wired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StdioMode {
+    /// stdin is closed; stdout and stderr go to the log ring and spill file.
+    #[default]
+    Logged,
+    /// stdin and stdout are handed to the owner (language servers and other
+    /// stdio protocols); stderr still goes to the logs. Use
+    /// [`Supervisor::start_attached`](crate::Supervisor::start_attached).
+    Attached,
+}
+
 /// Resource limits. Enforcement per platform is described in ADR-0005.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Limits {
@@ -90,6 +103,9 @@ pub struct ProcessSpec {
     /// Time between the polite stop signal and the forced kill.
     #[serde(default = "default_grace", with = "duration_ms")]
     pub stop_grace: Duration,
+    /// Standard stream wiring.
+    #[serde(default)]
+    pub stdio: StdioMode,
 }
 
 fn default_idle() -> IdlePolicy {
@@ -123,6 +139,7 @@ impl ProcessSpec {
             restart: default_restart(),
             log_ring_lines: default_ring(),
             stop_grace: default_grace(),
+            stdio: StdioMode::Logged,
         }
     }
 
@@ -153,6 +170,10 @@ impl ProcessSpec {
         }
         if self.program.as_os_str().is_empty() {
             return Err("program is empty".to_owned());
+        }
+        if self.stdio == StdioMode::Attached && self.restart != RestartPolicy::Never {
+            // A restarted process would get new pipes nobody holds.
+            return Err("attached processes cannot restart automatically".to_owned());
         }
         if self.log_ring_lines == 0 {
             return Err("log_ring_lines must be at least 1".to_owned());

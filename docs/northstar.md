@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.4 · 2026-12-14 (build status in §20, decisions D-024 onwards in §21)
+> Status: Living document · v0.5 · 2026-12-14 (build status in §20, decisions D-024 onwards in §21)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -846,7 +846,7 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
-### Build status (v0.4, 2026-12-14)
+### Build status (v0.5, 2026-12-14)
 
 Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
 
@@ -859,12 +859,13 @@ Order of work: the backend for each phase first, all UI at the end (it is design
 | Symbol search | ≤ 150 ms | ≤ 9 ms |
 | File finder | — | 6–8 ms |
 | Indexing 10 worktrees of one service (2,510 unique files, 62,520 symbols) | — | 2.5–3.1 s |
+| JDT LS on a two-module Maven build: ready / first diagnostics cold / after warm restart | — | 2.5 s / 4.7 s / 3.8 s |
 
 The search budget is asserted on every push by a release CI job.
 
 **Not yet verified** (code exists, not proven on real systems): Windows Job Object tree kill and memory caps (caps only warn on Windows today); the real OS keychains (tests use an in-memory store); the real GitHub / GitHub Enterprise API and HTTPS token clones (tests use local fixtures); all exit criteria on the Ref-A Windows device.
 
-**Deferred from built phases:** WASM plugins and the WASM sample module; Tauri shell and browser UI frame; perf harness beyond the search test; resource governor; cgroup limits on Linux; Secret Service backend; licence and audit checks in CI; module-to-module calls in the plugin SDK; terminals in a supervised pty-host that survives a daemon restart.
+**Deferred from built phases:** WASM plugins and the WASM sample module; Tauri shell and browser UI frame; perf harness beyond the search test; resource governor; cgroup limits on Linux; Secret Service backend; licence and audit checks in CI; module-to-module calls in the plugin SDK; live classpath reload into a running JDT LS; per-module Eclipse projects; terminals in a supervised pty-host that survives a daemon restart.
 
 **Waiting for the UI stage:** UI kit and design system; layout, tabs, splits; command palette; keymaps (presets, import, overrides); CodeMirror 6 editor surface; catalog, repo dashboard and Estate screens; diff viewer and terminal panels. The backend commands they need already exist.
 
@@ -906,8 +907,8 @@ The search budget is asserted on every push by a release CI job.
 
 - JDK manager: ~~detect installed JDKs; per-repo selection~~ (ADR-0014); per-user install open.
 - ~~Gradle/Maven import as supervised processes; classpath cache.~~ Added: ~~links between repositories that build each other's artifacts~~; ~~plugin API 1.2 one-off jobs under the supervisor~~ (ADR-0015).
-- JDT LS and Kotlin LSP lifecycle: start on open, stop on idle, warm restart.
-- Full editing features (§10.3); test discovery and execution.
+- ~~JDT LS and Kotlin LSP lifecycle: start on open, stop on idle, warm restart.~~ Added: ~~plugin API 1.3 stdio services under the supervisor; JDT LS fed from the cached classpath with no build import (ADR-0016)~~. Kotlin runs only when kotlin-lsp is installed and is not tested yet; installing the servers for the user is open.
+- Full editing features (§10.3): diagnostics, definition, references, hover and completion are wired (backend); the rest is open. Test discovery and execution open.
 
 **Exit criteria:** opening a Java file in a Spring/Kafka service gives semantic completion within the cold-start target; LSP stops after idle and warm-restarts faster than cold; economy mode limits to one Tier 1 server.
 
@@ -1017,6 +1018,9 @@ The search budget is asserted on every push by a release CI job.
 | D-035 | JDK detection reads `release` files and repo pins; never runs `java` to detect (ADR-0014) | 2, 5 |
 | D-036 | Build import in two layers: a static model read in milliseconds, classpaths from Maven/Gradle only on request, cached by build-file fingerprint and JDK (ADR-0015) | 2, 3, 5 |
 | D-037 | Modules run build tools as supervised one-off jobs (plugin API 1.2 `run_job`); Gradle with `--no-daemon` so no JVM lingers (ADR-0015) | 1, 2, 5 |
+| D-038 | Language servers are supervised stdio services (plugin API 1.3); never auto-restarted by the supervisor, restarted by the module on the next request (ADR-0016) | 1, 2, 5 |
+| D-039 | JDT LS gets an Eclipse project generated in our cache from the build model and cached classpath; its Maven/Gradle import stays off and nothing is written into the repository (ADR-0016) | 2, 3, 5 |
+| D-040 | One server per worktree and language; stop after `lsp.idle_minutes` (30), at most `lsp.max_servers` (4, least recently used stopped first); index kept in the cache for warm restarts (ADR-0016) | 1, 2 |
 
 ---
 

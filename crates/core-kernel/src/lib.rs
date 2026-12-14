@@ -264,6 +264,60 @@ impl HostServices for Services {
         run_job(&self.supervisor, module_id, spec).await
     }
 
+    async fn spawn_service(
+        &self,
+        module_id: &str,
+        spec: plugin_sdk::ServiceSpec,
+    ) -> Result<plugin_sdk::ServiceIo, String> {
+        use core_supervisor::ProcessSpec;
+        let id = service_id(module_id, &spec.name)?;
+        let mut p = ProcessSpec::new(&id, "service", spec.program);
+        p.args = spec.args;
+        p.cwd = spec.cwd;
+        p.env = spec.env;
+        p.limits.memory_bytes = spec.memory_bytes;
+        p.log_ring_lines = spec.log_lines.clamp(1, 20_000);
+        let (info, pipes) = self
+            .supervisor
+            .start_attached(p)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(plugin_sdk::ServiceIo {
+            id,
+            pid: info.pid,
+            stdin: Box::pin(pipes.stdin),
+            stdout: Box::pin(pipes.stdout),
+        })
+    }
+
+    async fn stop_service(&self, module_id: &str, name: &str, wait_ms: u64) -> Result<(), String> {
+        let id = service_id(module_id, name)?;
+        let info = self
+            .supervisor
+            .wait_exit(&id, std::time::Duration::from_millis(wait_ms))
+            .await
+            .map_err(|e| e.to_string())?;
+        if !info.state.is_terminal() {
+            self.supervisor.stop(&id).await.map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn service_alive(&self, module_id: &str, name: &str) -> bool {
+        service_id(module_id, name)
+            .ok()
+            .and_then(|id| self.supervisor.info(&id).ok())
+            .is_some_and(|i| !i.state.is_terminal())
+    }
+
+    fn service_logs(&self, module_id: &str, name: &str, n: usize) -> Vec<String> {
+        service_id(module_id, name)
+            .ok()
+            .and_then(|id| self.supervisor.logs(&id, n).ok())
+            .map(|lines| lines.into_iter().map(|l| l.text).collect())
+            .unwrap_or_default()
+    }
+
     async fn query(&self, sql: &str, params: Vec<Value>) -> Result<Vec<Value>, String> {
         let state = Arc::clone(&self.state);
         let sql = sql.to_owned();
@@ -273,6 +327,19 @@ impl HostServices for Services {
         })
         .await
         .map_err(|e| e.to_string())?
+    }
+}
+
+/// The supervisor id of a module's service.
+fn service_id(module_id: &str, name: &str) -> Result<String, String> {
+    let ok = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if ok {
+        Ok(format!("svc.{module_id}.{name}"))
+    } else {
+        Err(format!("invalid service name `{name}`"))
     }
 }
 

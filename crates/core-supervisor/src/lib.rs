@@ -28,7 +28,7 @@ pub use logs::{LogLine, LogRing, MAX_LINE_BYTES, Stream};
 use registry::{PidRecord, PidRegistry};
 use serde_json::json;
 pub use spec::{
-    ExitInfo, IdlePolicy, Limits, ProcessInfo, ProcessSpec, ProcessState, RestartPolicy,
+    ExitInfo, IdlePolicy, Limits, ProcessInfo, ProcessSpec, ProcessState, RestartPolicy, StdioMode,
 };
 #[cfg(unix)]
 pub use sys::process_group_alive;
@@ -96,6 +96,15 @@ impl SupervisorConfig {
     }
 }
 
+/// The pipes of a process started with [`StdioMode::Attached`].
+#[derive(Debug)]
+pub struct AttachedStdio {
+    /// Write end of the process's stdin.
+    pub stdin: tokio::process::ChildStdin,
+    /// Read end of the process's stdout.
+    pub stdout: tokio::process::ChildStdout,
+}
+
 /// Result of [`Supervisor::reap_orphans`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OrphanReport {
@@ -114,6 +123,7 @@ struct Runtime {
     last_exit: Option<ExitInfo>,
     kill_tx: Option<oneshot::Sender<()>>,
     platform: sys::PlatformHandle,
+    attached: Option<AttachedStdio>,
 }
 
 struct Entry {
@@ -240,6 +250,7 @@ impl Supervisor {
                     kill_tx: None,
                     #[allow(clippy::default_constructed_unit_structs)] // not a unit struct on Windows
                     platform: sys::PlatformHandle::default(),
+                    attached: None,
                 }),
                 state_tx,
                 spec,
@@ -249,6 +260,31 @@ impl Supervisor {
         };
         launch(Arc::clone(&self.inner), Arc::clone(&entry)).await?;
         Ok(info_of(&entry))
+    }
+
+    /// Starts a process whose stdin/stdout belong to the caller (language
+    /// servers). stderr is still captured in the logs. Attached processes
+    /// never restart on their own; the owner decides.
+    ///
+    /// # Errors
+    /// As [`Self::start`].
+    pub async fn start_attached(
+        &self,
+        mut spec: ProcessSpec,
+    ) -> Result<(ProcessInfo, AttachedStdio), SupervisorError> {
+        spec.stdio = StdioMode::Attached;
+        let id = spec.id.clone();
+        let info = self.start(spec).await?;
+        let pipes =
+            self.entry(&id)?
+                .rt()
+                .attached
+                .take()
+                .ok_or_else(|| SupervisorError::Spawn {
+                    id: id.clone(),
+                    source: std::io::Error::other("process pipes were not available"),
+                })?;
+        Ok((info, pipes))
     }
 
     /// Stops a process tree: polite signal, then a forced kill after the
@@ -515,8 +551,13 @@ fn launch(inner: Arc<Inner>, entry: Arc<Entry>) -> BoxFuture<Result<(), Supervis
     Box::pin(async move {
         let spec = &entry.spec;
         let mut cmd = tokio::process::Command::new(&spec.program);
+        let attached = spec.stdio == StdioMode::Attached;
         cmd.args(&spec.args)
-            .stdin(Stdio::null())
+            .stdin(if attached {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(false);
@@ -583,7 +624,12 @@ fn launch(inner: Arc<Inner>, entry: Arc<Entry>) -> BoxFuture<Result<(), Supervis
         if let Err(e) = inner.registry.write(&record) {
             tracing::warn!(error = %e, "pid file not written; orphan cleanup may miss this process");
         }
-        if let Some(out) = child.stdout.take() {
+        let mut pipes = None;
+        if attached {
+            if let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
+                pipes = Some(AttachedStdio { stdin, stdout });
+            }
+        } else if let Some(out) = child.stdout.take() {
             pump(out, Stream::Stdout, Arc::clone(&entry));
         }
         if let Some(err) = child.stderr.take() {
@@ -595,6 +641,7 @@ fn launch(inner: Arc<Inner>, entry: Arc<Entry>) -> BoxFuture<Result<(), Supervis
             rt.pid = Some(pid);
             rt.platform = platform;
             rt.kill_tx = Some(kill_tx);
+            rt.attached = pipes;
             rt.last_activity = Instant::now();
             set_state(&inner, &entry, &mut rt, ProcessState::Running, json!({}));
         }
