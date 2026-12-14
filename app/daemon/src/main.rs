@@ -97,6 +97,7 @@ async fn run(args: Args) -> Result<(), String> {
     config
         .modules
         .push(mod_toolchains::ToolchainsModule::bundle());
+    config.modules.push(mod_build::BuildSystemModule::bundle());
     let kernel = Kernel::start(config).await.map_err(|e| e.to_string())?;
     if let Some(ep) = kernel.endpoint() {
         tracing::info!(url = %ep.url, file = %kernel.endpoint_path().display(), "API listening");

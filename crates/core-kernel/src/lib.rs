@@ -192,6 +192,7 @@ impl std::fmt::Debug for Kernel {
 
 #[derive(Debug)]
 struct Services {
+    supervisor: Supervisor,
     secrets: Arc<dyn SecretStore>,
     recorder: Recorder,
     settings: Arc<RwLock<Settings>>,
@@ -255,6 +256,14 @@ impl HostServices for Services {
             .map_err(|e| e.to_string())
     }
 
+    async fn run_job(
+        &self,
+        module_id: &str,
+        spec: plugin_sdk::JobSpec,
+    ) -> Result<plugin_sdk::JobResult, String> {
+        run_job(&self.supervisor, module_id, spec).await
+    }
+
     async fn query(&self, sql: &str, params: Vec<Value>) -> Result<Vec<Value>, String> {
         let state = Arc::clone(&self.state);
         let sql = sql.to_owned();
@@ -265,6 +274,57 @@ impl HostServices for Services {
         .await
         .map_err(|e| e.to_string())?
     }
+}
+
+/// Runs a module's one-off job under the supervisor and waits for it.
+async fn run_job(
+    supervisor: &Supervisor,
+    module_id: &str,
+    spec: plugin_sdk::JobSpec,
+) -> Result<plugin_sdk::JobResult, String> {
+    use core_supervisor::ProcessSpec;
+    let ok = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    if !ok(&spec.name) {
+        return Err(format!("invalid job name `{}`", spec.name));
+    }
+    let id = format!("job.{module_id}.{}", spec.name);
+    let mut p = ProcessSpec::new(&id, "job", spec.program);
+    p.args = spec.args;
+    p.cwd = spec.cwd;
+    p.env = spec.env;
+    p.limits.memory_bytes = spec.memory_bytes;
+    p.log_ring_lines = spec.tail_lines.clamp(1, 20_000);
+    let started = std::time::Instant::now();
+    supervisor.start(p).await.map_err(|e| e.to_string())?;
+    let timeout = std::time::Duration::from_millis(spec.timeout_ms.max(1));
+    let mut info = supervisor
+        .wait_exit(&id, timeout)
+        .await
+        .map_err(|e| e.to_string())?;
+    let timed_out = !info.state.is_terminal();
+    if timed_out {
+        info = supervisor.stop(&id).await.map_err(|e| e.to_string())?;
+    }
+    let output = supervisor
+        .logs(&id, spec.tail_lines.max(1))
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|l| l.text)
+        .collect();
+    Ok(plugin_sdk::JobResult {
+        exit_code: if timed_out {
+            None
+        } else {
+            info.last_exit.and_then(|e| e.code)
+        },
+        timed_out,
+        output,
+        elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    })
 }
 
 /// Runs a read-only statement and returns rows as JSON objects.
@@ -380,6 +440,7 @@ impl Kernel {
         let idle_reaper = supervisor.spawn_idle_reaper();
 
         let services = Arc::new(Services {
+            supervisor: supervisor.clone(),
             secrets: config.secrets,
             recorder: recorder.clone(),
             settings: Arc::clone(&settings),

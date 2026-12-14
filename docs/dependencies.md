@@ -33,6 +33,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | notify, notify-debouncer-mini | file watching that keeps indexes current (FSEvents, inotify, ReadDirectoryChanges) | MIT/Apache-2.0, CC0-1.0 |
 | similar (inline) | line diffs (patience, with a deadline) and word emphasis | Apache-2.0 |
 | portable-pty | pseudo-terminals for the integrated terminal (openpty, ConPTY) | MIT |
+| roxmltree | reading `pom.xml` files for the static build model | MIT/Apache-2.0 |
 | tempfile (dev) | isolated test directories | MIT/Apache-2.0 |
 
 Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.

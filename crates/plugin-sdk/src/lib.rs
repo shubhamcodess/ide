@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 1, 0);
+pub const API_VERSION: Version = Version::new(1, 2, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,6 +249,63 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
     async fn query(&self, _sql: &str, _params: Vec<Value>) -> Result<Vec<Value>, String> {
         Err("query is not supported by this host".to_owned())
     }
+
+    /// Runs a job to completion under the supervisor. Since API 1.2.
+    ///
+    /// # Errors
+    /// Invalid spec, spawn failure or unsupported host.
+    async fn run_job(&self, _module_id: &str, _spec: JobSpec) -> Result<JobResult, String> {
+        Err("run_job is not supported by this host".to_owned())
+    }
+}
+
+/// A one-off job (a build tool run, a code generator) that the host runs
+/// to completion under its process supervisor: limits, logs and clean-up
+/// apply as for any supervised process. Since API 1.2.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobSpec {
+    /// Short name, `[A-Za-z0-9._-]`; one job per name runs at a time.
+    pub name: String,
+    /// Executable.
+    pub program: std::path::PathBuf,
+    /// Arguments.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Working directory.
+    #[serde(default)]
+    pub cwd: Option<std::path::PathBuf>,
+    /// Extra environment variables.
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// The job is stopped after this long.
+    pub timeout_ms: u64,
+    /// Memory cap for the whole process tree, if any.
+    #[serde(default)]
+    pub memory_bytes: Option<u64>,
+    /// Output lines returned (the last ones).
+    #[serde(default)]
+    pub tail_lines: usize,
+}
+
+/// How a job ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobResult {
+    /// Exit code when it exited by itself.
+    pub exit_code: Option<i32>,
+    /// It ran past `timeout_ms` and was stopped.
+    pub timed_out: bool,
+    /// The last lines of its output (stdout and stderr, in order).
+    pub output: Vec<String>,
+    /// Wall time in milliseconds.
+    pub elapsed_ms: u64,
+}
+
+impl JobResult {
+    /// Exited with code 0.
+    #[must_use]
+    pub fn success(&self) -> bool {
+        self.exit_code == Some(0) && !self.timed_out
+    }
 }
 
 /// A module's handle to the host, scoped to its declared permissions.
@@ -347,6 +404,19 @@ impl ModuleContext {
         } else {
             Err(self.deny(format!("network `{target}`")))
         }
+    }
+
+    /// Runs a one-off job under the host's supervisor, if `permissions.process`
+    /// allows it. Since API 1.2.
+    ///
+    /// # Errors
+    /// Permission denied, invalid spec or spawn failure.
+    pub async fn run_job(&self, spec: JobSpec) -> Result<JobResult, PluginError> {
+        self.check_process()?;
+        self.services
+            .run_job(&self.manifest.id, spec)
+            .await
+            .map_err(PluginError::Failed)
     }
 
     /// Checks permission to start processes.

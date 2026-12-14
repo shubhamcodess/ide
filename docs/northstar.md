@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.3 · 2026-12-12 (build status in §20, decisions D-024 onwards in §21)
+> Status: Living document · v0.4 · 2026-12-14 (build status in §20, decisions D-024 onwards in §21)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -846,7 +846,7 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
-### Build status (v0.3, 2026-12-12)
+### Build status (v0.4, 2026-12-14)
 
 Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
 
@@ -864,7 +864,7 @@ The search budget is asserted on every push by a release CI job.
 
 **Not yet verified** (code exists, not proven on real systems): Windows Job Object tree kill and memory caps (caps only warn on Windows today); the real OS keychains (tests use an in-memory store); the real GitHub / GitHub Enterprise API and HTTPS token clones (tests use local fixtures); all exit criteria on the Ref-A Windows device.
 
-**Deferred from built phases:** WASM plugins and the WASM sample module; Tauri shell and browser UI frame; perf harness beyond the search test; resource governor; cgroup limits on Linux; Secret Service backend; licence and audit checks in CI; plugin SDK 1.2 (module-to-module calls); terminals in a supervised pty-host that survives a daemon restart.
+**Deferred from built phases:** WASM plugins and the WASM sample module; Tauri shell and browser UI frame; perf harness beyond the search test; resource governor; cgroup limits on Linux; Secret Service backend; licence and audit checks in CI; module-to-module calls in the plugin SDK; terminals in a supervised pty-host that survives a daemon restart.
 
 **Waiting for the UI stage:** UI kit and design system; layout, tabs, splits; command palette; keymaps (presets, import, overrides); CodeMirror 6 editor surface; catalog, repo dashboard and Estate screens; diff viewer and terminal panels. The backend commands they need already exist.
 
@@ -905,7 +905,7 @@ The search budget is asserted on every push by a release CI job.
 ### Phase 3 — Java/Kotlin Tier 1, toolchains and builds
 
 - JDK manager: ~~detect installed JDKs; per-repo selection~~ (ADR-0014); per-user install open.
-- Gradle/Maven import as supervised processes; classpath cache.
+- ~~Gradle/Maven import as supervised processes; classpath cache.~~ Added: ~~links between repositories that build each other's artifacts~~; ~~plugin API 1.2 one-off jobs under the supervisor~~ (ADR-0015).
 - JDT LS and Kotlin LSP lifecycle: start on open, stop on idle, warm restart.
 - Full editing features (§10.3); test discovery and execution.
 
@@ -1015,6 +1015,8 @@ The search budget is asserted on every push by a release CI job.
 | D-033 | Tier 0 go-to-definition by the languages' own lookup rules, honest statuses, no JVM (ADR-0012) | 2, 3 |
 | D-034 | Terminals as pseudo-terminals in the daemon, created on demand, long-poll reads by offset (ADR-0013) | 2, 7 |
 | D-035 | JDK detection reads `release` files and repo pins; never runs `java` to detect (ADR-0014) | 2, 5 |
+| D-036 | Build import in two layers: a static model read in milliseconds, classpaths from Maven/Gradle only on request, cached by build-file fingerprint and JDK (ADR-0015) | 2, 3, 5 |
+| D-037 | Modules run build tools as supervised one-off jobs (plugin API 1.2 `run_job`); Gradle with `--no-daemon` so no JVM lingers (ADR-0015) | 1, 2, 5 |
 
 ---
 

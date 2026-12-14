@@ -33,6 +33,7 @@ backend (syntax, search, navigation, files, diffs, terminals). No UI yet.
 | `mod-editor` | built-in module: files, open documents, navigation history, diffs, review notes |
 | `mod-terminal` | built-in module: terminals created on demand |
 | `mod-toolchains` | built-in module: installed JDKs and the JDK each repository asks for |
+| `mod-build` | built-in module: Maven and Gradle project model, links between repositories, cached classpaths |
 | `core-kernel` | boots and wires the services, single writer, API methods |
 | `app/daemon` | the daemon binary |
 
@@ -78,7 +79,7 @@ Phase 2 commands, also through `plugin.invoke`:
 `review.note.add|list|resolve|reopen|delete`;
 `terminal.open|write|resize|read|list|close`.
 
-Phase 3 (started): `jdk.list`, `jdk.for_repo`.
+Phase 3 (in progress): `jdk.list`, `jdk.for_repo`; `build.model`, `build.links`, `build.classpath`.
 
 Requires git 2.31 or newer.
 
