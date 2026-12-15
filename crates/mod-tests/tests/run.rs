@@ -445,3 +445,55 @@ test { useJUnitPlatform() }
     assert_eq!(run["state"], "passed", "{run:#}");
     assert_eq!(run["counts"]["total"], 1, "{run:#}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lenses_for_tests_and_mains() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("repo");
+    maven_reactor(&root);
+    write(
+        &root,
+        "core/src/test/java/a/CalcTest.java",
+        "package a;\nimport org.junit.jupiter.api.Test;\nimport org.junit.jupiter.api.Disabled;\nclass CalcTest {\n  @Test void adds() {}\n  @Disabled(\"later\") @Test void later() {}\n  void helper() {}\n}\n",
+    );
+    write(
+        &root,
+        "app/src/main/java/b/App.java",
+        "package b;\npublic class App {\n  public static void main(String[] args) {}\n}\n",
+    );
+    let k = kernel(t.path()).await;
+    let lens = invoke(
+        &k,
+        "test.lenses",
+        json!({ "path": root, "file": "core/src/test/java/a/CalcTest.java" }),
+    )
+    .await;
+    let l = lens["lenses"].as_array().unwrap();
+    assert_eq!(l.len(), 3, "{lens}");
+    assert_eq!(l[0]["kind"], "test_class");
+    assert_eq!(l[0]["line"], 3);
+    assert_eq!(l[1]["target"]["method"], "adds");
+    assert_eq!(l[1]["run"]["command"], "test.run");
+    assert_eq!(l[1]["run"]["params"]["tests"][0]["module"], "core");
+    assert_eq!(l[2]["disabled"], "later");
+    // Only Java and Kotlin files have lenses.
+    let plan_ok = k
+        .handle()
+        .plugins()
+        .invoke(
+            "test.lenses",
+            json!({ "path": root, "file": "missing.txt" }),
+        )
+        .await;
+    assert!(plan_ok.is_err());
+
+    let app = root.join("app/src/main/java/b/App.java");
+    let lens = invoke(&k, "test.lenses", json!({ "path": root, "file": app })).await;
+    let l = lens["lenses"].as_array().unwrap();
+    assert_eq!(l.len(), 1, "{lens}");
+    assert_eq!(l[0]["kind"], "main");
+    assert_eq!(l[0]["target"]["main_class"], "b.App");
+    assert_eq!(l[0]["target"]["module"], "app");
+    assert_eq!(l[0]["target"]["launch"], "static");
+    assert!(l[0]["run"].is_null());
+}

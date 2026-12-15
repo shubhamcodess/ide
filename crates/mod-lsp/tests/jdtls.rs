@@ -93,6 +93,8 @@ async fn jdtls_on_a_maven_reactor() {
     );
     let use_text = "package a;\npublic class Use {\n  Greeter g = new Hello();\n  String run() { return g.greet(\"x\"); }\n  String twice() { return new Hello().greet(\"y\", 2); }\n}\n";
     let use_file = write(&root, "app/src/main/java/a/Use.java", use_text);
+    let edit_text = "package a;\nimport java.util.List;\nimport java.util.ArrayList;\npublic class Edit {\n    int total(int a, int b) {\n        int sum = a + b * 2;\n        return sum + a + b * 2;\n    }\n    void broken() {\n        Strin s = \"x\";\n    }\n}\n";
+    let edit_file = write(&root, "app/src/main/java/a/Edit.java", edit_text);
 
     let mut c = KernelConfig::new(core_settings::Paths::under(t.path().join("home")));
     c.secrets = Arc::new(core_secrets::MemoryStore::default());
@@ -174,7 +176,20 @@ async fn jdtls_on_a_maven_reactor() {
     assert!(comp["total"].as_u64().unwrap() > 0, "{comp}");
 
     navigation(&k, &use_file, use_text, &greeter, &hello).await;
+    code_changes(&k, &root, &edit_file, edit_text, &greeter).await;
 
+    // The repository's Eclipse formatter profile is read at (re)start.
+    write(
+        &root,
+        "style.xml",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<profiles version=\"21\">\n<profile kind=\"CodeFormatterProfile\" name=\"Team\" version=\"21\">\n<setting id=\"org.eclipse.jdt.core.formatter.brace_position_for_method_declaration\" value=\"next_line\"/>\n</profile>\n</profiles>\n",
+    );
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .set_user("lsp.java.format_profile", json!("style.xml"))
+        .unwrap();
     call(&k, "lsp.stop", json!({})).await;
     let t1 = Instant::now();
     call(&k, "lsp.open", json!({ "path": app })).await;
@@ -186,6 +201,10 @@ async fn jdtls_on_a_maven_reactor() {
     .await;
     eprintln!("warm restart to diagnostics {:?}", t1.elapsed());
     assert!(d["diagnostics"].to_string().contains("Missing"));
+    let fmt = call(&k, "lsp.format", json!({ "path": edit_file })).await;
+    assert_eq!(fmt["formatter"], "setting lsp.java.format_profile");
+    let after = preview(&k, &fmt["edit"], &edit_file).await;
+    assert!(after.contains("int total(int a, int b)\n\t{"), "{after}");
 
     for f in [
         ".project",
@@ -332,4 +351,125 @@ async fn navigation(k: &Kernel, file: &Path, text: &str, greeter: &Path, hello: 
         .or_else(|| sig["active_parameter"].as_u64());
     assert_eq!(param, Some(1), "{sig}");
     eprintln!("navigation answers in {:?}", t0.elapsed());
+}
+
+/// What an edit leaves in `path` (nothing is written).
+async fn preview(k: &Kernel, edit: &Value, path: &Path) -> String {
+    let out = call(k, "lsp.apply_edit", json!({ "edit": edit })).await;
+    out["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| ends(&f["path"], &path.file_name().unwrap().to_string_lossy()))
+        .and_then(|f| f["text"].as_str())
+        .unwrap_or_else(|| panic!("{path:?} not in {out}"))
+        .to_owned()
+}
+
+async fn code_changes(k: &Kernel, root: &Path, file: &Path, text: &str, greeter: &Path) {
+    let t0 = Instant::now();
+    let d = call(
+        k,
+        "lsp.diagnostics",
+        json!({ "path": file, "wait_ms": 60_000 }),
+    )
+    .await;
+    assert!(d["diagnostics"].to_string().contains("Strin"), "{d}");
+
+    // Quick fix for the typo.
+    let (l, c) = pos(text, "Strin", 0);
+    let fixes = call(
+        k,
+        "lsp.code_actions",
+        json!({ "path": file, "line": l, "character": c + 2, "only": ["quickfix"] }),
+    )
+    .await;
+    let fix = fixes["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["title"].as_str().unwrap_or_default().contains("'String'"))
+        .unwrap_or_else(|| panic!("no String fix in {fixes}"))
+        .clone();
+    let r = call(
+        k,
+        "lsp.resolve_action",
+        json!({ "path": file, "action": fix["action"] }),
+    )
+    .await;
+    assert!(
+        preview(k, &r["edit"], file)
+            .await
+            .contains("String s = \"x\";"),
+        "{r}"
+    );
+
+    // Rename a local: declaration and use.
+    let (l, c) = pos(text, "sum", 0);
+    let ren = call(
+        k,
+        "lsp.rename",
+        json!({ "path": file, "line": l, "character": c + 1, "new_name": "doubled" }),
+    )
+    .await;
+    let after = preview(k, &ren["edit"], file).await;
+    assert!(
+        after.contains("int doubled = ") && after.contains("return doubled +"),
+        "{after}"
+    );
+    // Rename an interface: edits reach the other module too.
+    let gtext = std::fs::read_to_string(greeter).unwrap();
+    let (gl, gc) = pos(&gtext, "Greeter", 0);
+    let ren = call(
+        k,
+        "lsp.rename",
+        json!({ "path": greeter, "line": gl, "character": gc + 1, "new_name": "Welcomer" }),
+    )
+    .await;
+    assert!(
+        ren["edit"]["files"].as_u64().unwrap() >= 3,
+        "{}",
+        ren["edit"]
+    );
+
+    // Extract variable over every `b * 2`, and extract method.
+    let (l, c) = pos(text, "b * 2", 0);
+    let ex = call(
+        k,
+        "lsp.extract",
+        json!({ "path": file, "line": l, "character": c, "end_character": c + 5, "what": "variable" }),
+    )
+    .await;
+    let after = preview(k, &ex["edit"], file).await;
+    assert_eq!(after.matches("b * 2").count(), 1, "{after}");
+    let ex = call(
+        k,
+        "lsp.extract",
+        json!({ "path": file, "line": l, "character": 8, "end_line": l + 1, "end_character": 31, "what": "method" }),
+    )
+    .await;
+    let after = preview(k, &ex["edit"], file).await;
+    assert!(after.matches("int a, int b").count() >= 2, "{after}");
+
+    // Organise imports drops the unused ones.
+    let oi = call(k, "lsp.organize_imports", json!({ "path": file })).await;
+    let after = preview(k, &oi["edit"], file).await;
+    assert!(!after.contains("import java.util"), "{after}");
+
+    // Formatting follows the repository's EditorConfig (tabs here).
+    write(
+        root,
+        ".editorconfig",
+        "root = true\n[*.java]\nindent_style = tab\nindent_size = 4\n",
+    );
+    let fmt = call(k, "lsp.format", json!({ "path": file })).await;
+    assert_eq!(fmt["options"]["insertSpaces"], false);
+    let after = preview(k, &fmt["edit"], file).await;
+    assert!(after.contains("\n\tint total(int a, int b)"), "{after}");
+    assert_eq!(
+        std::fs::read_to_string(file).unwrap(),
+        text,
+        "nothing is written"
+    );
+    eprintln!("code changes answered in {:?}", t0.elapsed());
 }

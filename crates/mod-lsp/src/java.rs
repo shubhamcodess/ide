@@ -74,7 +74,8 @@ fn project_name(root: &Path) -> String {
     }
 }
 
-/// Writes `dir/.project`, `dir/.classpath` and the compiler settings for the
+/// Writes `dir/.project`, `dir/.classpath` and the compiler and formatter
+/// settings (`formatter`: the repository's own formatter keys) for the
 /// build at `project.root`. Jars come from `classpath` (all modules and
 /// source sets, test-only jars marked as such); class directories inside the
 /// worktree are skipped because their sources are linked instead.
@@ -86,6 +87,7 @@ pub fn write_shadow(
     project: &Project,
     classpath: Option<&Classpath>,
     java_major: Option<u32>,
+    formatter: &[(String, String)],
 ) -> std::io::Result<Shadow> {
     let root = project
         .root
@@ -205,12 +207,29 @@ pub fn write_shadow(
     std::fs::create_dir_all(dir.join(".settings"))?;
     changed |= write_if_changed(&dir.join(".project"), &project_xml)?;
     changed |= write_if_changed(&dir.join(".classpath"), &cp_xml)?;
+    let mut prefs = String::new();
     if let Some(major) = java_major {
         let level = compliance(major);
-        let prefs = format!(
-            "eclipse.preferences.version=1\norg.eclipse.jdt.core.compiler.codegen.targetPlatform={level}\norg.eclipse.jdt.core.compiler.compliance={level}\norg.eclipse.jdt.core.compiler.source={level}\norg.eclipse.jdt.core.compiler.release=enabled\n"
+        let _ = write!(
+            prefs,
+            "org.eclipse.jdt.core.compiler.codegen.targetPlatform={level}\norg.eclipse.jdt.core.compiler.compliance={level}\norg.eclipse.jdt.core.compiler.source={level}\norg.eclipse.jdt.core.compiler.release=enabled\n"
         );
-        changed |= write_if_changed(&dir.join(".settings/org.eclipse.jdt.core.prefs"), &prefs)?;
+    }
+    // The repository's own formatter keys (ADR-0020).
+    for (k, v) in formatter {
+        let _ = writeln!(prefs, "{k}={v}");
+    }
+    let prefs_path = dir.join(".settings/org.eclipse.jdt.core.prefs");
+    if prefs.is_empty() {
+        if prefs_path.exists() {
+            std::fs::remove_file(&prefs_path)?;
+            changed = true;
+        }
+    } else {
+        changed |= write_if_changed(
+            &prefs_path,
+            &format!("eclipse.preferences.version=1\n{prefs}"),
+        )?;
     }
     Ok(Shadow {
         dir: dir.to_path_buf(),

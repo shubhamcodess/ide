@@ -16,7 +16,13 @@ use crate::runner::{self, Selector};
 use crate::{Discovery, Finder};
 
 /// Commands this module contributes.
-pub const COMMANDS: &[&str] = &["test.discover", "test.run", "test.status", "test.stop"];
+pub const COMMANDS: &[&str] = &[
+    "test.discover",
+    "test.run",
+    "test.status",
+    "test.stop",
+    "test.lenses",
+];
 
 const DEFAULT_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 const MAX_WAIT_MS: u64 = 60_000;
@@ -415,6 +421,59 @@ fn prune(runs: &mut Runs) {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct LensParams {
+    path: PathBuf,
+    /// Relative to `path` or absolute.
+    file: PathBuf,
+}
+
+fn rel_of(root: &Path, file: &Path) -> String {
+    file.strip_prefix(root)
+        .unwrap_or(file)
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The file's path relative to `root`, its launchable mains and the build
+/// module that holds it.
+type FileMains = (String, Vec<(u32, String, &'static str)>, Option<String>);
+
+fn file_mains(root: &Path, file: &Path) -> Result<FileMains, PluginError> {
+    let rel = rel_of(root, file);
+    let lang = crate::parse::Lang::of(file)
+        .ok_or_else(|| fail(format!("{rel} is not a Java or Kotlin file")))?;
+    let meta = std::fs::metadata(file).map_err(|e| fail(format!("cannot read {rel}: {e}")))?;
+    if meta.len() > crate::MAX_FILE_BYTES {
+        return Ok((rel, Vec::new(), None));
+    }
+    let text =
+        std::fs::read_to_string(file).map_err(|e| fail(format!("cannot read {rel}: {e}")))?;
+    let mut parser = tree_sitter::Parser::new();
+    let unit = crate::parse::parse(&mut parser, lang, &text).map_err(|e| fail(e.to_string()))?;
+    let stem = file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let mains = crate::lenses::mains(lang, &unit, stem);
+    // The module whose directory holds the file, deepest first.
+    let module = mod_build::read(root)
+        .ok()
+        .flatten()
+        .and_then(|p| {
+            p.modules
+                .into_iter()
+                .filter(|m| {
+                    m.dir.is_empty() || m.dir == "." || rel.starts_with(&format!("{}/", m.dir))
+                })
+                .max_by_key(|m| if m.dir == "." { 0 } else { m.dir.len() })
+        })
+        .map(|m| m.name);
+    Ok((rel, mains, module))
+}
+
 /// Keeps only the classes declared in `file`.
 fn only_file(mut d: Discovery, root: &Path, file: &Path) -> Discovery {
     let rel = file.strip_prefix(root).unwrap_or(file);
@@ -486,6 +545,24 @@ impl Module for TestsModule {
                     None => found,
                 };
                 Ok(json!(found))
+            }
+            "test.lenses" => {
+                let LensParams { path, file } = params(p)?;
+                let root = dir(&path)?;
+                let abs = if file.is_absolute() {
+                    file.clone()
+                } else {
+                    root.join(&file)
+                };
+                let found = only_file(self.discover(root.clone()).await?, &root, &abs);
+                let r2 = root.clone();
+                let a2 = abs.clone();
+                let (rel, mains, module) =
+                    tokio::task::spawn_blocking(move || file_mains(&r2, &a2))
+                        .await
+                        .map_err(|e| fail(e.to_string()))??;
+                let lenses = crate::lenses::lenses(&root, &rel, &found, &mains, module.as_deref());
+                Ok(json!({ "file": rel, "lenses": lenses }))
             }
             "test.run" => self.run(ctx, params(p)?).await,
             "test.status" => self.status(ctx, params(p)?).await,

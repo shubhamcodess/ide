@@ -13,6 +13,7 @@
 //!   the line in the test class where it failed.
 
 pub mod discover;
+pub mod lenses;
 mod module;
 pub mod parse;
 pub mod report;

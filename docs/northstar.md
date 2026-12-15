@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.8 · 2026-12-15 (build status in §20, decisions D-024 onwards in §21)
+> Status: Living document · v0.9 · 2026-12-15 (build status in §20, decisions D-024 onwards in §21)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -866,11 +866,12 @@ Order of work: the backend for each phase first, all UI at the end (it is design
 | `jdk.install` of Temurin 21 (≈200 MB, then `java -version` runs): CI Linux / Windows / macOS | — | 7.5 / 13 / 30 s |
 | Test discovery, 3,000 Java/Kotlin files, 36,000 tests: cold / warm (dev container, 4 cores) | — | 0.29 s / 0.06 s |
 | Test run of one class, warm build caches (dev container): Maven / Gradle `--no-daemon` | — | 3.9 s / 8.3 s |
-| Navigation on a fresh JDT LS (implementation, type, both hierarchies both ways, signature help): all answers | — | 2.6 s |
+| Navigation on a fresh JDT LS (implementation, type, both hierarchies both ways, signature help): all answers | — | 2.6–3.6 s |
+| Code changes on a running JDT LS (quick fix, two renames, two extracts, organise imports, format): all answers | — | 1.0–1.1 s |
 
 The search budget is asserted on every push by a release CI job.
 
-**Not yet verified** (code exists, not proven on real systems): Windows Job Object tree kill and memory caps (caps only warn on Windows today); the real OS keychains (tests use an in-memory store); real Maven and Gradle classpath runs on macOS (CI runs them on Linux and Windows); the real GitHub / GitHub Enterprise API and HTTPS token clones (tests use local fixtures); Kotlin through kotlin-lsp (no test runs it yet); the Phase 3 cold-start target on a real Spring/Kafka service (measured only on a two-module sample); reading the real Windows registry (the walk is tested against a stand-in; the real one is only read on CI runners that may have no registered JDKs); downloads through a corporate proxy with its own CA; test discovery and runs on Windows and macOS (checked on Linux only while CI is paused); navigation commands on Windows and macOS, and through kotlin-lsp; all exit criteria on the Ref-A Windows device.
+**Not yet verified** (code exists, not proven on real systems): Windows Job Object tree kill and memory caps (caps only warn on Windows today); the real OS keychains (tests use an in-memory store); real Maven and Gradle classpath runs on macOS (CI runs them on Linux and Windows); the real GitHub / GitHub Enterprise API and HTTPS token clones (tests use local fixtures); Kotlin through kotlin-lsp (no test runs it yet); the Phase 3 cold-start target on a real Spring/Kafka service (measured only on a two-module sample); reading the real Windows registry (the walk is tested against a stand-in; the real one is only read on CI runners that may have no registered JDKs); downloads through a corporate proxy with its own CA; test discovery and runs on Windows and macOS (checked on Linux only while CI is paused); navigation and code-change commands on Windows and macOS, and through kotlin-lsp; all exit criteria on the Ref-A Windows device.
 
 **Deferred from built phases:** WASM plugins and the WASM sample module; Tauri shell and browser UI frame; perf harness beyond the search test; resource governor; cgroup limits on Linux; Secret Service backend; licence and audit checks in CI; module-to-module calls in the plugin SDK; live classpath reload into a running JDT LS; per-module Eclipse projects; terminals in a supervised pty-host that survives a daemon restart.
 
@@ -916,7 +917,7 @@ The search budget is asserted on every push by a release CI job.
 - ~~Installing JDT LS for the user (pinned release, checked SHA-256)~~ (ADR-0017). kotlin-lsp installs only from a configured download (no pinned release yet).
 - ~~Gradle/Maven import as supervised processes; classpath cache.~~ Added: ~~links between repositories that build each other's artifacts~~; ~~plugin API 1.2 one-off jobs under the supervisor~~ (ADR-0015).
 - ~~JDT LS and Kotlin LSP lifecycle: start on open, stop on idle, warm restart.~~ Added: ~~plugin API 1.3 stdio services under the supervisor; JDT LS fed from the cached classpath with no build import (ADR-0016)~~. Kotlin runs only when kotlin-lsp is installed and is not tested yet.
-- Full editing features (§10.3): diagnostics, definition, references, hover and completion are wired (backend). Navigation: ~~go to implementation and type, call and type hierarchy, signature help~~ (backend, ADR-0019; checked against JDT LS on Linux only). Open: quick fixes, rename, extract, organise imports, format, run/debug code lenses.
+- Full editing features (§10.3): diagnostics, definition, references, hover and completion are wired (backend). Navigation: ~~go to implementation and type, call and type hierarchy, signature help~~ (backend, ADR-0019). Code changes: ~~quick fixes, rename, extract variable/method, organise imports, format from the repository's EditorConfig and Eclipse profile, run lenses for tests and mains~~ (backend, ADR-0020). All checked against JDT LS on Linux only; Kotlin untested. Launching a `main` and debug lenses wait for Phase 5.
 - Test discovery and execution (§10.4): built and checked on Linux only (ADR-0018), with plugin API 1.4 to follow and stop long jobs. Crossed off once Windows and macOS are checked (CI is paused for now).
 
 **Exit criteria:** opening a Java file in a Spring/Kafka service gives semantic completion within the cold-start target; LSP stops after idle and warm-restarts faster than cold; economy mode limits to one Tier 1 server.
@@ -1039,6 +1040,9 @@ The search budget is asserted on every push by a release CI job.
 | D-047 | One test run per worktree at a time; method names that a Windows `.cmd` wrapper could misread are refused and run by their class (ADR-0018) | 5, 7 |
 | D-048 | Navigation (implementation, type definition, call and type hierarchy, signature help) comes from the language server through `lsp.*` commands with one result shape for every language; no extra index (ADR-0019) | 1, 2 |
 | D-049 | Call and type hierarchies are fetched one level per request; the server's own item is passed back untouched to expand the next level (ADR-0019) | 2, 4 |
+| D-050 | Code-changing commands answer with an edit in one shape and never write; `lsp.apply_edit` previews; the editor applies through `doc.edit`. Edits a server sends during its own command are captured and returned, refused otherwise (ADR-0020) | 3, 4 |
+| D-051 | Formatting follows the repository: EditorConfig for whitespace, the Java team's Eclipse profile (setting, Spotless config or `.settings` prefs, copied only into our cache); IntelliJ code styles are not read (ADR-0020) | 3, 5 |
+| D-052 | Run lenses come from source (tests module, tree-sitter), not the language server; main launch and debug lenses wait for Phase 5 (ADR-0020) | 1, 2 |
 
 ---
 

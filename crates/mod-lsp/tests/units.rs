@@ -135,7 +135,7 @@ fn shadow_project_links_sources_and_lists_jars() {
     };
 
     let out = t.path().join("cache/project");
-    let s = write_shadow(&out, &project, Some(&cp), Some(17)).unwrap();
+    let s = write_shadow(&out, &project, Some(&cp), Some(17), &[]).unwrap();
     assert!(s.changed);
     assert_eq!(s.sources, 3);
     assert_eq!(s.libraries, 2);
@@ -161,7 +161,7 @@ fn shadow_project_links_sources_and_lists_jars() {
     // Nothing written into the repository, and a second run changes nothing.
     assert!(!root.join(".project").exists());
     assert!(
-        !write_shadow(&out, &project, Some(&cp), Some(17))
+        !write_shadow(&out, &project, Some(&cp), Some(17), &[])
             .unwrap()
             .changed
     );

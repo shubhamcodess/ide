@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 use crate::install;
 use crate::nav;
+
+mod actions;
 use crate::servers::{self, Language, Probe};
 
 /// Commands this module contributes.
@@ -32,6 +34,13 @@ pub const COMMANDS: &[&str] = &[
     "lsp.call_hierarchy",
     "lsp.type_hierarchy",
     "lsp.signature_help",
+    "lsp.code_actions",
+    "lsp.resolve_action",
+    "lsp.rename",
+    "lsp.extract",
+    "lsp.organize_imports",
+    "lsp.format",
+    "lsp.apply_edit",
     "lsp.stop",
     "lsp.configure",
     "lsp.install",
@@ -95,6 +104,9 @@ struct Pushed {
     diagnostics: HashMap<String, (Instant, Value)>,
     /// Last `language/status` message (JDT LS).
     status: Option<String>,
+    /// While a server command runs: the edits the server asks us to apply
+    /// (`workspace/applyEdit`), handed to the caller instead (ADR-0020).
+    capture: Option<Vec<Value>>,
 }
 
 struct ServerHandler {
@@ -125,6 +137,19 @@ impl Handler for ServerHandler {
     }
 
     fn request(&self, method: &str, params: &Value) -> Result<Value, ResponseError> {
+        if method == "workspace/applyEdit" {
+            let mut pushed = lock(&self.pushed);
+            return Ok(match pushed.capture.as_mut() {
+                Some(list) => {
+                    list.push(params.get("edit").cloned().unwrap_or(Value::Null));
+                    json!({ "applied": true })
+                }
+                None => json!({
+                    "applied": false,
+                    "failureReason": "edits reach files only through lsp.resolve_action",
+                }),
+            });
+        }
         core_lsp::default_request(method, params, |section| match section {
             None => self.settings.clone(),
             Some(s) => s
@@ -152,6 +177,10 @@ struct Server {
     started_at: Instant,
     start_ms: u64,
     detail: Value,
+    /// The server's capabilities from `initialize`.
+    caps: Value,
+    /// Serialises server commands so captured edits are not mixed.
+    exec: tokio::sync::Mutex<()>,
 }
 
 impl Server {
@@ -566,6 +595,13 @@ impl Inner {
             "workspaceFolders": [{ "uri": root_uri, "name": key.root.file_name().and_then(|n| n.to_str()).unwrap_or("root") }],
             "capabilities": {
                 "workspace": {
+                    "applyEdit": true,
+                    "workspaceEdit": {
+                        "documentChanges": true,
+                        "resourceOperations": ["create", "rename", "delete"],
+                        "failureHandling": "abort",
+                    },
+                    "executeCommand": { "dynamicRegistration": false },
                     "configuration": true,
                     "workspaceFolders": true,
                     "didChangeConfiguration": { "dynamicRegistration": true },
@@ -593,6 +629,19 @@ impl Inner {
                         "completionItem": { "snippetSupport": false, "documentationFormat": ["markdown", "plaintext"] },
                         "contextSupport": true,
                     },
+                    "codeAction": {
+                        "codeActionLiteralSupport": { "codeActionKind": { "valueSet": [
+                            "", "quickfix", "refactor", "refactor.extract", "refactor.inline",
+                            "refactor.rewrite", "source", "source.organizeImports",
+                        ] } },
+                        "isPreferredSupport": true,
+                        "disabledSupport": true,
+                        "dataSupport": true,
+                        "resolveSupport": { "properties": ["edit"] },
+                    },
+                    "rename": { "prepareSupport": true },
+                    "formatting": { "dynamicRegistration": false },
+                    "rangeFormatting": { "dynamicRegistration": false },
                 },
                 "window": { "workDoneProgress": false },
             },
@@ -636,6 +685,11 @@ impl Inner {
             started_at: Instant::now(),
             start_ms,
             detail,
+            caps: init_result
+                .get("capabilities")
+                .cloned()
+                .unwrap_or(Value::Null),
+            exec: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -662,11 +716,19 @@ impl Inner {
             Some(_) => "stale",
         };
         let workspace = dir.join("project");
+        let explicit = ctx
+            .setting("lsp.java.format_profile")
+            .and_then(|v| v.as_str().map(str::to_owned));
+        let profile = crate::format::java_profile(root, explicit.as_deref());
         let shadow = crate::java::write_shadow(
             &workspace,
             &project,
             cp.as_ref(),
             wanted.or(repo_jdk.as_ref().map(|j| j.major)),
+            profile
+                .as_ref()
+                .map(|p| p.prefs.as_slice())
+                .unwrap_or_default(),
         )
         .map_err(|e| fail(format!("cannot write the Java project files: {e}")))?;
 
@@ -681,6 +743,14 @@ impl Inner {
                 "maven": { "downloadSources": false },
             }
         });
+        if let Some(p) = &profile
+            && let Some(xml) = &p.xml
+        {
+            settings["java"]["format"] = json!({
+                "enabled": true,
+                "settings": { "url": xml, "profile": p.name },
+            });
+        }
         if let Some(j) = &repo_jdk {
             settings["java"]["configuration"]["runtimes"] = json!([{
                 "name": format!("JavaSE-{}", crate::java::compliance(j.major)),
@@ -694,6 +764,7 @@ impl Inner {
             "sources": shadow.sources,
             "libraries": shadow.libraries,
             "jdk": repo_jdk.as_ref().map(|j| &j.home),
+            "formatter": profile.as_ref().map(|p| &p.source),
         });
         let init_options = json!({
             "settings": settings,
@@ -1246,6 +1317,13 @@ impl Module for LspModule {
                     json!({ "items": items, "total": total, "incomplete": incomplete || total > limit }),
                 )
             }
+            "lsp.code_actions" => inner.code_actions(params(p)?).await,
+            "lsp.resolve_action" => inner.resolve_action(params(p)?).await,
+            "lsp.rename" => inner.rename(params(p)?).await,
+            "lsp.extract" => inner.extract(params(p)?).await,
+            "lsp.organize_imports" => inner.organize_imports(params(p)?).await,
+            "lsp.format" => inner.format(params(p)?).await,
+            "lsp.apply_edit" => actions::apply_edit(params(p)?).await,
             "lsp.stop" => {
                 let StopParams { path } = params(p)?;
                 let targets: Vec<Arc<Server>> = match path {

@@ -80,6 +80,11 @@ pub struct Method {
     pub is_static: bool,
     /// Has no body.
     pub is_abstract: bool,
+    /// Returns nothing (Java `void`; Kotlin no return type or `Unit`).
+    pub returns_void: bool,
+    /// The first parameter as written, whitespace collapsed
+    /// (`String[] args`, `args: Array<String>`).
+    pub first_param: Option<String>,
 }
 
 /// What kind of type a declaration is.
@@ -136,6 +141,10 @@ pub struct Unit {
     pub imports: Vec<Import>,
     /// Top-level types.
     pub classes: Vec<Class>,
+    /// Kotlin top-level functions.
+    pub functions: Vec<Method>,
+    /// Kotlin `@file:JvmName("...")`.
+    pub jvm_name: Option<String>,
 }
 
 /// Parses `src` as `lang`.
@@ -368,6 +377,17 @@ impl Reader<'_> {
                             private: words.iter().any(|w| w == "private"),
                             is_static: words.iter().any(|w| w == "static"),
                             is_abstract: m.child_by_field_name("body").is_none(),
+                            returns_void: m
+                                .child_by_field_name("type")
+                                .is_some_and(|t| t.kind() == "void_type"),
+                            first_param: m.child_by_field_name("parameters").and_then(|p| {
+                                named_children(p)
+                                    .into_iter()
+                                    .find(|c| {
+                                        matches!(c.kind(), "formal_parameter" | "spread_parameter")
+                                    })
+                                    .map(|c| self.collapsed(c))
+                            }),
                         });
                     }
                     k if is_java_type(k) => {
@@ -413,10 +433,86 @@ impl Reader<'_> {
                 "class_declaration" | "object_declaration" => {
                     unit.classes.push(self.kotlin_class(n));
                 }
+                "function_declaration" => unit.functions.push(self.kotlin_fun(n)),
+                "file_annotation" => {
+                    let ann = named_children(n)
+                        .into_iter()
+                        .find(|c| c.kind() == "constructor_invocation")
+                        .map(|c| self.kotlin_ann_of_call(c));
+                    if let Some(a) = ann
+                        && a.simple() == "JvmName"
+                    {
+                        unit.jvm_name = a.arg("value").map(|v| v.trim_matches('"').to_owned());
+                    }
+                }
                 _ => {}
             }
         }
         unit
+    }
+
+    fn collapsed(&self, n: Node<'_>) -> String {
+        self.text(n)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn kotlin_ann_of_call(&self, c: Node<'_>) -> Ann {
+        let mut ann = Ann::default();
+        for p in named_children(c) {
+            match p.kind() {
+                "user_type" => ann.name = self.kotlin_user_type(p),
+                "value_arguments" => {
+                    for a in named_children(p) {
+                        ann.args.push(("value".to_owned(), self.text(a).to_owned()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        ann
+    }
+
+    fn kotlin_fun(&self, m: Node<'_>) -> Method {
+        let (anns, words) = self.kotlin_modifiers(m);
+        let kids = named_children(m);
+        let params = kids
+            .iter()
+            .find(|c| c.kind() == "function_value_parameters")
+            .copied();
+        let param_list: Vec<Node<'_>> = params.map_or_else(Vec::new, |p| {
+            named_children(p)
+                .into_iter()
+                .filter(|c| c.kind() == "parameter")
+                .collect()
+        });
+        // The return type is the type node right after the parameters.
+        let ret = params.and_then(|p| {
+            kids.iter()
+                .skip_while(|c| c.id() != p.id())
+                .skip(1)
+                .find(|c| matches!(c.kind(), "user_type" | "nullable_type" | "function_type"))
+                .map(|c| self.collapsed(*c))
+        });
+        let hidden = words
+            .iter()
+            .any(|w| w == "private" || w == "protected" || w == "internal");
+        Method {
+            name: m
+                .child_by_field_name("name")
+                .map(|c| unquote(self.text(c)))
+                .unwrap_or_default(),
+            line: line(m),
+            anns,
+            params: param_list.len(),
+            public: !hidden,
+            private: words.iter().any(|w| w == "private"),
+            is_static: false,
+            is_abstract: !kids.iter().any(|c| c.kind() == "function_body"),
+            returns_void: ret.as_deref().is_none_or(|r| r == "Unit"),
+            first_param: param_list.first().map(|c| self.collapsed(*c)),
+        }
     }
 
     fn kotlin_modifiers(&self, n: Node<'_>) -> (Vec<Ann>, Vec<String>) {
@@ -534,36 +630,7 @@ impl Reader<'_> {
         };
         for m in named_children(body) {
             match m.kind() {
-                "function_declaration" => {
-                    let (anns, words) = self.kotlin_modifiers(m);
-                    let params = named_children(m)
-                        .into_iter()
-                        .find(|c| c.kind() == "function_value_parameters")
-                        .map_or(0, |p| {
-                            named_children(p)
-                                .iter()
-                                .filter(|c| c.kind() == "parameter")
-                                .count()
-                        });
-                    let hidden = words
-                        .iter()
-                        .any(|w| w == "private" || w == "protected" || w == "internal");
-                    class.methods.push(Method {
-                        name: m
-                            .child_by_field_name("name")
-                            .map(|c| unquote(self.text(c)))
-                            .unwrap_or_default(),
-                        line: line(m),
-                        anns,
-                        params,
-                        public: !hidden,
-                        private: words.iter().any(|w| w == "private"),
-                        is_static: false,
-                        is_abstract: !named_children(m)
-                            .iter()
-                            .any(|c| c.kind() == "function_body"),
-                    });
-                }
+                "function_declaration" => class.methods.push(self.kotlin_fun(m)),
                 "class_declaration" | "object_declaration" => {
                     let mut nested = self.kotlin_class(m);
                     if kind == TypeKind::Interface {

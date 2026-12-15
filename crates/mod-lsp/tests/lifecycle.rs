@@ -41,7 +41,11 @@ async fn kernel(home: &Path) -> Kernel {
 }
 
 async fn call(k: &Kernel, cmd: &str, p: Value) -> Value {
-    k.handle().plugins().invoke(cmd, p).await.unwrap()
+    k.handle()
+        .plugins()
+        .invoke(cmd, p)
+        .await
+        .unwrap_or_else(|e| panic!("{cmd}: {e}"))
 }
 
 fn repo(t: &Path, name: &str) -> (PathBuf, PathBuf) {
@@ -320,4 +324,220 @@ async fn navigation_requests_and_hierarchies() {
     assert_eq!(sig["active_signature"], 1);
     assert_eq!(sig["signatures"][1]["parameters"][1]["label"], "String b");
     k.shutdown().await.unwrap();
+}
+
+async fn try_call(k: &Kernel, cmd: &str, p: Value) -> Result<Value, String> {
+    k.handle()
+        .plugins()
+        .invoke(cmd, p)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn titles(v: &Value) -> Vec<String> {
+    v["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["title"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The text an edit leaves in `path`.
+async fn after(k: &Kernel, edit: &Value, path: &Path) -> String {
+    let out = call(k, "lsp.apply_edit", json!({ "edit": edit })).await;
+    out["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == path.to_string_lossy().as_ref())
+        .and_then(|f| f["text"].as_str())
+        .unwrap_or_else(|| panic!("{path:?} not in {out}"))
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn code_changes_come_back_as_edits() {
+    let t = tempfile::tempdir().unwrap();
+    let k = kernel(t.path()).await;
+    let (root, f) = repo(t.path(), "edits");
+    let original = std::fs::read_to_string(&f).unwrap();
+    let d = call(&k, "lsp.diagnostics", json!({ "path": f, "wait_ms": 5000 })).await;
+    assert_eq!(d["diagnostics"].as_array().unwrap().len(), 1);
+    let at = |extra: Value| {
+        let mut v = json!({ "path": f, "line": 1, "character": 10 });
+        if let (Some(o), Value::Object(e)) = (v.as_object_mut(), extra) {
+            o.extend(e);
+        }
+        v
+    };
+
+    // Code actions: the diagnostic on the line is sent, so a quick fix comes.
+    let all = call(&k, "lsp.code_actions", at(json!({}))).await;
+    let names = titles(&all);
+    assert!(names.contains(&"Fix ERROR".to_owned()), "{all}");
+    let find = |title: &str| {
+        all["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["title"] == title)
+            .cloned()
+            .unwrap()
+    };
+    let fix = find("Fix ERROR");
+    assert_eq!(
+        (
+            fix["kind"].as_str(),
+            fix["preferred"].as_bool(),
+            fix["has_edit"].as_bool()
+        ),
+        (Some("quickfix"), Some(true), Some(true))
+    );
+    assert_eq!(find("Nope")["disabled"], "not here");
+    let quick = call(&k, "lsp.code_actions", at(json!({ "only": ["quickfix"] }))).await;
+    assert_eq!(titles(&quick), vec!["Fix ERROR"]);
+
+    let r = call(
+        &k,
+        "lsp.resolve_action",
+        json!({ "path": f, "action": fix["action"] }),
+    )
+    .await;
+    assert_eq!(r["edit"]["edits"], 1);
+    assert_eq!(
+        after(&k, &r["edit"], &f).await,
+        "package a;\nFIXED A { ERROR }\n"
+    );
+    // A server command: the edit it sends back is captured, not applied.
+    let cmd = call(
+        &k,
+        "lsp.resolve_action",
+        json!({ "path": f, "action": find("Run server command")["action"] }),
+    )
+    .await;
+    assert_eq!(cmd["result"]["applied"], true);
+    assert!(
+        after(&k, &cmd["edit"], &f)
+            .await
+            .starts_with("// by command\npackage a;")
+    );
+    let client = call(
+        &k,
+        "lsp.resolve_action",
+        json!({ "path": f, "action": find("Client only")["action"] }),
+    )
+    .await;
+    assert_eq!(client["client_command"]["command"], "client.only");
+    assert_eq!(client["edit"]["edits"], 0);
+    let nope = try_call(
+        &k,
+        "lsp.resolve_action",
+        json!({ "path": f, "action": find("Nope")["action"] }),
+    )
+    .await;
+    assert!(nope.unwrap_err().contains("not here"));
+
+    // Extract: all occurrences by default, the single one on request; the
+    // edit is resolved lazily.
+    let ex = call(
+        &k,
+        "lsp.extract",
+        at(json!({ "end_character": 15, "what": "variable" })),
+    )
+    .await;
+    assert!(ex["title"].as_str().unwrap().contains("all occurrences"));
+    assert_eq!(ex["alternatives"].as_array().unwrap().len(), 1);
+    assert!(after(&k, &ex["edit"], &f).await.contains("var all = 1;"));
+    let one = call(
+        &k,
+        "lsp.extract",
+        at(json!({ "what": "variable", "all": false })),
+    )
+    .await;
+    assert!(after(&k, &one["edit"], &f).await.contains("var one = 1;"));
+    assert!(
+        try_call(&k, "lsp.extract", at(json!({ "what": "loop" })))
+            .await
+            .is_err()
+    );
+    assert!(
+        try_call(&k, "lsp.extract", at(json!({ "what": "method" })))
+            .await
+            .unwrap_err()
+            .contains("no extract method")
+    );
+
+    let imports = call(&k, "lsp.organize_imports", json!({ "path": f })).await;
+    assert_eq!(
+        after(&k, &imports["edit"], &f).await,
+        "package a;\nimport a.B;\nclass A { ERROR }\n"
+    );
+
+    // Rename: refused where the server says so; asks for the placeholder
+    // without a name; with one, the text edit and the file rename come back
+    // in the server's order.
+    assert!(
+        try_call(
+            &k,
+            "lsp.rename",
+            json!({ "path": f, "line": 0, "character": 0, "new_name": "B" })
+        )
+        .await
+        .is_err()
+    );
+    let prep = call(
+        &k,
+        "lsp.rename",
+        json!({ "path": f, "line": 1, "character": 6 }),
+    )
+    .await;
+    assert_eq!(prep["placeholder"], "A");
+    let ren = call(
+        &k,
+        "lsp.rename",
+        json!({ "path": f, "line": 1, "character": 6, "new_name": "B" }),
+    )
+    .await;
+    assert_eq!(ren["edit"]["changes"][1]["kind"], "rename");
+    assert_eq!(ren["edit"]["files"], 2);
+    let moved = f.with_file_name("B.java");
+    let out = call(&k, "lsp.apply_edit", json!({ "edit": ren["edit"] })).await;
+    assert_eq!(out["deleted"][0], f.to_string_lossy().as_ref());
+    assert_eq!(
+        after(&k, &ren["edit"], &moved).await,
+        "package a;\nclass B { ERROR }\n"
+    );
+    // Unsaved text wins over the file on disk.
+    let unsaved = "package a;\nclass A { ERROR } // unsaved\n";
+    let out = call(
+        &k,
+        "lsp.apply_edit",
+        json!({ "edit": ren["edit"], "texts": { f.to_string_lossy(): unsaved } }),
+    )
+    .await;
+    assert_eq!(
+        out["files"][0]["text"],
+        "package a;\nclass B { ERROR } // unsaved\n"
+    );
+
+    // Formatting options come from the repository's EditorConfig.
+    write(
+        &root,
+        ".editorconfig",
+        "root = true\n[*.java]\nindent_style = tab\nindent_size = 8\ninsert_final_newline = true\n",
+    );
+    let fmt = call(&k, "lsp.format", json!({ "path": f })).await;
+    assert_eq!(fmt["options_from"]["tabSize"], "editorconfig");
+    assert!(
+        after(&k, &fmt["edit"], &f)
+            .await
+            .starts_with("// all tab=8 spaces=false final=true\n")
+    );
+    let rng = call(&k, "lsp.format", json!({ "path": f, "line": 1 })).await;
+    assert!(after(&k, &rng["edit"], &f).await.starts_with("// range "));
+
+    // Nothing above wrote a file.
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), original);
+    assert!(!moved.exists());
 }

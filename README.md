@@ -84,13 +84,21 @@ Phase 2 commands, also through `plugin.invoke`:
 `terminal.open|write|resize|read|list|close`.
 
 Phase 3 (in progress): `jdk.list|for_repo|available|install|remove`; `build.model`, `build.links`, `build.classpath`;
-`lsp.servers|status|open|change|close|diagnostics|definition|references|hover|completion|implementation|type_definition|call_hierarchy|type_hierarchy|signature_help|stop|configure|install`;
-`test.discover|run|status|stop`.
+`lsp.servers|status|open|change|close|diagnostics|definition|references|hover|completion|implementation|type_definition|call_hierarchy|type_hierarchy|signature_help|code_actions|resolve_action|rename|extract|organize_imports|format|apply_edit|stop|configure|install`;
+`test.discover|run|status|stop|lenses`.
 
 Tests: `test.discover {path}` lists the tests of a worktree (add `file` for one
 file). `test.run {path, tests: [{module?, class?, method?}]}` starts a run and
 returns its id; `test.status {id, wait_ms}` waits for it and returns live output,
 then a result per test; `test.stop {id}` stops it.
+`test.lenses {path, file}` gives the run lenses of one file (test classes, test
+methods and `main` methods).
+
+Code changes: `lsp.code_actions`, `lsp.rename`, `lsp.extract {what: variable|method|...}`,
+`lsp.organize_imports` and `lsp.format` answer with an edit and never write a file;
+`lsp.apply_edit {edit}` shows what the edit would leave. Formatting follows the
+repository's `.editorconfig` and, for Java, its Eclipse formatter profile (Spotless
+config, `.settings`, or `lsp.java.format_profile`).
 
 Tools are installed per user, without admin rights, into `<data>/toolchains/`:
 `jdk.install {feature: 21}` fetches Eclipse Temurin, and `lsp.install {language: "java"}`

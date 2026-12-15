@@ -9,6 +9,13 @@
 //!   calls come from `caller`, outgoing go to `callee`; supertypes `Base`,
 //!   subtypes `Impl`. Expanding echoes the item's `data`.
 //! * `signatureHelp`: two overloads, the second active, offsets as labels.
+//! * Code actions: a quick fix for each diagnostic sent (replaces its range
+//!   with `FIXED`), two extract-variable actions resolved lazily, a server
+//!   command `test.fix` that sends `workspace/applyEdit` back, a client-only
+//!   command, organise imports, and a disabled action; `context.only`
+//!   filters them.
+//! * Rename: refused at 0:0, else replaces the word range with the new name
+//!   and renames the file. Formatting echoes the options it got.
 //! * `test/crash`: exits with code 3 at once.
 //! * `shutdown` then `exit`: exits 0.
 
@@ -61,6 +68,13 @@ fn diagnostics(out: &mut impl Write, uri: &str, text: &str) {
     );
 }
 
+/// `{ "changes": { uri: edits } }`.
+fn changes(uri: &str, edits: Value) -> Value {
+    let mut m = serde_json::Map::new();
+    m.insert(uri.to_owned(), edits);
+    json!({ "changes": m })
+}
+
 fn main() {
     eprintln!("test server started pid {}", std::process::id());
     let stdin = std::io::stdin();
@@ -86,7 +100,7 @@ fn main() {
         match method {
             "initialize" => reply(
                 &mut out,
-                json!({ "capabilities": { "textDocumentSync": 1, "hoverProvider": true, "definitionProvider": true, "completionProvider": {}, "implementationProvider": true, "typeDefinitionProvider": true, "callHierarchyProvider": true, "typeHierarchyProvider": true, "signatureHelpProvider": { "triggerCharacters": ["("] } }, "serverInfo": { "name": "test-server" } }),
+                json!({ "capabilities": { "textDocumentSync": 1, "hoverProvider": true, "definitionProvider": true, "completionProvider": {}, "implementationProvider": true, "typeDefinitionProvider": true, "callHierarchyProvider": true, "typeHierarchyProvider": true, "signatureHelpProvider": { "triggerCharacters": ["("] }, "codeActionProvider": { "resolveProvider": true }, "renameProvider": { "prepareProvider": true }, "documentFormattingProvider": true, "documentRangeFormattingProvider": true, "executeCommandProvider": { "commands": ["test.fix"] } }, "serverInfo": { "name": "test-server" } }),
             ),
             "textDocument/didOpen" => {
                 let text = p
@@ -171,6 +185,132 @@ fn main() {
                     { "label": "f(int a, String b)", "parameters": [{ "label": [2, 7] }, { "label": [9, 17] }] },
                 ] }),
             ),
+            "textDocument/codeAction" => {
+                let mut actions = Vec::new();
+                for d in p
+                    .pointer("/context/diagnostics")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                {
+                    actions.push(json!({
+                        "title": "Fix ERROR", "kind": "quickfix", "isPreferred": true, "diagnostics": [d],
+                        "edit": changes(&uri, json!([{ "range": d["range"], "newText": "FIXED" }])),
+                    }));
+                }
+                actions.push(json!({ "title": "Extract to local variable (replace all occurrences)", "kind": "refactor.extract.variable", "data": { "all": true, "uri": uri } }));
+                actions.push(json!({ "title": "Extract to local variable", "kind": "refactor.extract.variable", "data": { "all": false, "uri": uri } }));
+                actions.push(json!({ "title": "Run server command", "kind": "refactor.rewrite", "command": { "title": "fix", "command": "test.fix", "arguments": [uri] } }));
+                actions.push(json!({ "title": "Client only", "kind": "source", "command": { "title": "c", "command": "client.only", "arguments": [1] } }));
+                actions.push(json!({ "title": "Organize imports", "kind": "source.organizeImports",
+                    "edit": changes(&uri, json!([{ "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } }, "newText": "import a.B;\n" }])) }));
+                actions.push(json!({ "title": "Nope", "kind": "refactor.inline", "disabled": { "reason": "not here" } }));
+                let only: Vec<String> = p
+                    .pointer("/context/only")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !only.is_empty() {
+                    actions.retain(|a| {
+                        let k = a["kind"].as_str().unwrap_or("");
+                        only.iter()
+                            .any(|o| k == o || k.starts_with(&format!("{o}.")))
+                    });
+                }
+                reply(&mut out, Value::Array(actions));
+            }
+            "codeAction/resolve" => {
+                let mut a = p.clone();
+                let u = a
+                    .pointer("/data/uri")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let name = if a.pointer("/data/all") == Some(&Value::Bool(true)) {
+                    "all"
+                } else {
+                    "one"
+                };
+                a["edit"] = changes(
+                    &u,
+                    json!([{ "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } }, "newText": format!("var {name} = 1;\n") }]),
+                );
+                reply(&mut out, a);
+            }
+            "workspace/executeCommand" => {
+                let u = p
+                    .pointer("/arguments/0")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                send(
+                    &mut out,
+                    &json!({ "jsonrpc": "2.0", "id": "s1", "method": "workspace/applyEdit", "params": { "edit": changes(&u, json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } }, "newText": "// by command\n" }])) } }),
+                );
+                // Wait for the client's answer before answering the command.
+                let mut applied = Value::Null;
+                while let Some(m) = read(&mut input) {
+                    if m.get("id") == Some(&json!("s1")) && m.get("method").is_none() {
+                        applied = m.pointer("/result/applied").cloned().unwrap_or(Value::Null);
+                        break;
+                    }
+                }
+                reply(&mut out, json!({ "applied": applied }));
+            }
+            "textDocument/prepareRename" => {
+                let line = p
+                    .pointer("/position/line")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let ch = p
+                    .pointer("/position/character")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                if line == 0 && ch == 0 {
+                    reply(&mut out, Value::Null);
+                } else {
+                    reply(
+                        &mut out,
+                        json!({ "range": { "start": { "line": line, "character": 6 }, "end": { "line": line, "character": 7 } }, "placeholder": "A" }),
+                    );
+                }
+            }
+            "textDocument/rename" => {
+                let line = p
+                    .pointer("/position/line")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let name = p
+                    .get("newName")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let new_uri = uri.replace("/A.java", &format!("/{name}.java"));
+                reply(
+                    &mut out,
+                    json!({ "documentChanges": [
+                    { "textDocument": { "uri": uri, "version": 1 }, "edits": [{ "range": { "start": { "line": line, "character": 6 }, "end": { "line": line, "character": 7 } }, "newText": name }] },
+                    { "kind": "rename", "oldUri": uri, "newUri": new_uri },
+                ] }),
+                );
+            }
+            "textDocument/formatting" | "textDocument/rangeFormatting" => {
+                let o = &p["options"];
+                let what = if method == "textDocument/formatting" {
+                    "all"
+                } else {
+                    "range"
+                };
+                reply(
+                    &mut out,
+                    json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } },
+                    "newText": format!("// {what} tab={} spaces={} final={}\n", o["tabSize"], o["insertSpaces"], o["insertFinalNewline"]) }]),
+                );
+            }
             "test/crash" => std::process::exit(3),
             "shutdown" => {
                 shut = true;
