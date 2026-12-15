@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "crates/core-git", "crates/catalog-github", "crates/mod-workspaces", "crates/core-syntax", "crates/core-index",
-    "crates/mod-index", "crates/mod-editor", "crates/mod-terminal", "crates/mod-toolchains", "crates/mod-build", "crates/core-lsp", "crates/mod-lsp", "crates/mod-lang-java", "crates/mod-lang-kotlin", "app/daemon"]
+    "crates/mod-index", "crates/mod-editor", "crates/mod-terminal", "crates/mod-toolchains", "crates/mod-build", "crates/core-fetch", "crates/core-lsp", "crates/mod-lsp", "crates/mod-lang-java", "crates/mod-lang-kotlin", "app/daemon"]
 
 [workspace.package]
 version = "0.1.0"
@@ -34,6 +34,7 @@ core-plugin-host = { path = "crates/core-plugin-host" }
 core-kernel = { path = "crates/core-kernel" }
 core-lsp = { path = "crates/core-lsp" }
 mod-build = { path = "crates/mod-build" }
+core-fetch = { path = "crates/core-fetch" }
 plugin-sdk = { path = "crates/plugin-sdk" }
 
 # Third party (each justified in docs/dependencies.md, rule L6)
@@ -69,6 +70,12 @@ portable-pty = "0.9"
 roxmltree = "0.20"
 tree-sitter-java = "0.23"
 tree-sitter-kotlin-ng = "1.1"
+ureq = { version = "3.6", default-features = false, features = ["native-tls", "gzip"] }
+sha2 = "0.10"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+tar = { version = "0.4", default-features = false }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+winreg = "0.56"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

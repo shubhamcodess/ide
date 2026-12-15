@@ -235,6 +235,7 @@ impl HostServices for Services {
             "repos" => Some(self.paths.repos.clone()),
             "worktrees" => Some(self.paths.worktrees.clone()),
             "cache" => Some(self.paths.cache.clone()),
+            "toolchains" => Some(self.paths.toolchains.clone()),
             _ => None,
         }
     }

@@ -99,6 +99,8 @@ pub struct Probe {
     pub path: Vec<PathBuf>,
     /// Usual install directories to try for JDT LS.
     pub jdtls_dirs: Vec<PathBuf>,
+    /// Where `lsp.install` puts servers (`<toolchains>/lsp`).
+    pub managed: Option<PathBuf>,
 }
 
 impl Probe {
@@ -135,7 +137,35 @@ impl Probe {
             kotlin_lsp: var("KOTLIN_LSP"),
             path,
             jdtls_dirs,
+            managed: None,
         }
+    }
+
+    /// Adds the directory `lsp.install` writes to.
+    #[must_use]
+    pub fn with_managed(mut self, toolchains: &Path) -> Self {
+        self.managed = Some(crate::install::lsp_dir(toolchains));
+        self
+    }
+
+    /// Installed copies of a server (`<prefix>-<version>`), newest first.
+    fn installed(&self, prefix: &str) -> Vec<PathBuf> {
+        let Some(dir) = &self.managed else {
+            return Vec::new();
+        };
+        let lead = format!("{prefix}-");
+        let mut found: Vec<(Vec<u32>, PathBuf)> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let version = name.strip_prefix(&lead)?;
+                Some((mod_toolchains::jdk::version_parts(version), e.path()))
+            })
+            .collect();
+        found.sort_by(|a, b| b.cmp(a));
+        found.into_iter().map(|(_, p)| p).collect()
     }
 
     fn on_path(&self, names: &[&str]) -> Option<PathBuf> {
@@ -145,8 +175,9 @@ impl Probe {
             .find(|p| p.is_file())
     }
 
-    /// Finds JDT LS: the setting, `JDTLS_HOME`, a `jdtls` launcher on
-    /// `PATH` (its installation), then the usual directories.
+    /// Finds JDT LS: the setting, `JDTLS_HOME`, a copy `lsp.install` put in
+    /// place, a `jdtls` launcher on `PATH` (its installation), then the
+    /// usual directories.
     #[must_use]
     pub fn find_jdtls(&self, setting: Option<&Path>) -> Option<JdtLs> {
         let from_path = self
@@ -157,18 +188,25 @@ impl Probe {
             .map(Path::to_path_buf)
             .into_iter()
             .chain(self.jdtls_home.clone())
+            .chain(self.installed("jdtls"))
             .chain(from_path)
             .chain(self.jdtls_dirs.iter().cloned())
             .find_map(|home| read_jdtls(&home))
     }
 
-    /// Finds the kotlin-lsp launcher: the setting, `KOTLIN_LSP`, then `PATH`.
+    /// Finds the kotlin-lsp launcher: the setting, `KOTLIN_LSP`, a copy
+    /// `lsp.install` put in place, then `PATH`.
     #[must_use]
     pub fn find_kotlin(&self, setting: Option<&Path>) -> Option<PathBuf> {
         setting
             .map(Path::to_path_buf)
             .into_iter()
             .chain(self.kotlin_lsp.clone())
+            .chain(
+                self.installed("kotlin")
+                    .into_iter()
+                    .filter_map(|d| kotlin_launcher(&d)),
+            )
             .find(|p| p.is_file())
             .or_else(|| {
                 self.on_path(&[
@@ -179,6 +217,17 @@ impl Probe {
                 ])
             })
     }
+}
+
+/// The kotlin-lsp launcher inside an unpacked release.
+#[must_use]
+pub fn kotlin_launcher(dir: &Path) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) {
+        &["kotlin-lsp.cmd", "kotlin-lsp.bat"]
+    } else {
+        &["kotlin-lsp.sh", "kotlin-lsp"]
+    };
+    names.iter().map(|n| dir.join(n)).find(|p| p.is_file())
 }
 
 /// The Java executable of a JDK home.

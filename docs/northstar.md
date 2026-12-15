@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.5 · 2026-12-15 (build status in §20, decisions D-024 onwards in §21)
+> Status: Living document · v0.6 · 2026-12-15 (build status in §20, decisions D-024 onwards in §21)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -307,6 +307,7 @@ Budgets are revisited only through an ADR.
 | **Source of truth** | Ledger, bare repos, worktrees (user code), secrets in keychain, user settings | Never deleted automatically. Backed up by export. |
 | **Derived** | `state.db` projections, catalog cache, ghost-ref drift status | Can be rebuilt from source of truth. |
 | **Disposable cache** | Search indexes, LSP data dirs, classpath caches, CDS/AOT archives, CRaC images | Can be deleted any time (rule L5). |
+| **Installed tools** | JDKs and language servers downloaded per user (`toolchains/`) | Never deleted automatically; removed on request (ADR-0017). |
 
 ### 6.2 Directory layout
 
@@ -320,6 +321,7 @@ Root: `%LOCALAPPDATA%\<app>` (Windows), `~/Library/Application Support/<app>` (m
   repos/             # bare partial clones: <host>/<org>/<repo>.git
   ws/                # worktrees: <ws-short-id>/<repo>/<branch-slug>/
   cache/             # disposable: index/, lsp/, classpath/, cds/, crac/
+  toolchains/        # tools installed per user: jdk/, lsp/ (ADR-0017)
   plugins/           # installed plugins + manifests
   logs/              # rotating structured logs
 ```
@@ -846,7 +848,7 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
-### Build status (v0.5, 2026-12-15)
+### Build status (v0.6, 2026-12-15)
 
 Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
 
@@ -860,10 +862,11 @@ Order of work: the backend for each phase first, all UI at the end (it is design
 | File finder | — | 6–8 ms |
 | Indexing 10 worktrees of one service (2,510 unique files, 62,520 symbols) | — | 2.5–3.1 s |
 | JDT LS on a two-module Maven build: ready / first diagnostics cold / after warm restart | — | 2.5 s / 4.7 s / 3.8 s |
+| `lsp.install` of JDT LS 1.40.0 (download, SHA-256, unpack; dev container) | — | 2.3 s |
 
 The search budget is asserted on every push by a release CI job.
 
-**Not yet verified** (code exists, not proven on real systems): Windows Job Object tree kill and memory caps (caps only warn on Windows today); the real OS keychains (tests use an in-memory store); real Maven and Gradle classpath runs on macOS (CI runs them on Linux and Windows); the real GitHub / GitHub Enterprise API and HTTPS token clones (tests use local fixtures); Kotlin through kotlin-lsp (no test runs it yet); the Phase 3 cold-start target on a real Spring/Kafka service (measured only on a two-module sample); all exit criteria on the Ref-A Windows device.
+**Not yet verified** (code exists, not proven on real systems): Windows Job Object tree kill and memory caps (caps only warn on Windows today); the real OS keychains (tests use an in-memory store); real Maven and Gradle classpath runs on macOS (CI runs them on Linux and Windows); the real GitHub / GitHub Enterprise API and HTTPS token clones (tests use local fixtures); Kotlin through kotlin-lsp (no test runs it yet); the Phase 3 cold-start target on a real Spring/Kafka service (measured only on a two-module sample); reading the real Windows registry (the walk is tested against a stand-in; the real one is only read on CI runners that may have no registered JDKs); downloads through a corporate proxy with its own CA; all exit criteria on the Ref-A Windows device.
 
 **Deferred from built phases:** WASM plugins and the WASM sample module; Tauri shell and browser UI frame; perf harness beyond the search test; resource governor; cgroup limits on Linux; Secret Service backend; licence and audit checks in CI; module-to-module calls in the plugin SDK; live classpath reload into a running JDT LS; per-module Eclipse projects; terminals in a supervised pty-host that survives a daemon restart.
 
@@ -905,10 +908,10 @@ The search budget is asserted on every push by a release CI job.
 
 ### Phase 3 — Java/Kotlin Tier 1, toolchains and builds
 
-- JDK manager: ~~detect installed JDKs; per-repo selection~~ (ADR-0014). Open: per-user download and install (no admin); JDKs that Windows installers register outside the usual folders (registry).
-- Installing JDT LS and kotlin-lsp for the user (today they are found, not installed).
+- JDK manager: ~~detect installed JDKs; per-repo selection~~ (ADR-0014); ~~per-user download and install of Eclipse Temurin, no admin; JDKs that Windows installers record in the registry~~ (ADR-0017).
+- ~~Installing JDT LS for the user (pinned release, checked SHA-256)~~ (ADR-0017). kotlin-lsp installs only from a configured download (no pinned release yet).
 - ~~Gradle/Maven import as supervised processes; classpath cache.~~ Added: ~~links between repositories that build each other's artifacts~~; ~~plugin API 1.2 one-off jobs under the supervisor~~ (ADR-0015).
-- ~~JDT LS and Kotlin LSP lifecycle: start on open, stop on idle, warm restart.~~ Added: ~~plugin API 1.3 stdio services under the supervisor; JDT LS fed from the cached classpath with no build import (ADR-0016)~~. Kotlin runs only when kotlin-lsp is installed and is not tested yet; installing the servers for the user is open.
+- ~~JDT LS and Kotlin LSP lifecycle: start on open, stop on idle, warm restart.~~ Added: ~~plugin API 1.3 stdio services under the supervisor; JDT LS fed from the cached classpath with no build import (ADR-0016)~~. Kotlin runs only when kotlin-lsp is installed and is not tested yet.
 - Full editing features (§10.3): diagnostics, definition, references, hover and completion are wired (backend); the rest is open. Test discovery and execution open.
 
 **Exit criteria:** opening a Java file in a Spring/Kafka service gives semantic completion within the cold-start target; LSP stops after idle and warm-restarts faster than cold; economy mode limits to one Tier 1 server.
@@ -1022,6 +1025,9 @@ The search budget is asserted on every push by a release CI job.
 | D-038 | Language servers are supervised stdio services (plugin API 1.3); never auto-restarted by the supervisor, restarted by the module on the next request (ADR-0016) | 1, 2, 5 |
 | D-039 | JDT LS gets an Eclipse project generated in our cache from the build model and cached classpath; its Maven/Gradle import stays off and nothing is written into the repository (ADR-0016) | 2, 3, 5 |
 | D-040 | One server per worktree and language; stop after `lsp.idle_minutes` (30), at most `lsp.max_servers` (4, least recently used stopped first); index kept in the cache for warm restarts (ADR-0016) | 1, 2 |
+| D-041 | Tools are installed per user into `toolchains/` (not the cache) by one crate, `core-fetch`: HTTPS only, every redirect hop checked against the module's network permission, SHA-256 checked before unpacking, safe unpack with caps, atomic rename into place (ADR-0017) | 1, 5, 7 |
+| D-042 | JDK downloads are Eclipse Temurin from the Adoptium API (mirror via `toolchains.jdk.api_url`); JDT LS is a pinned release with a compiled-in SHA-256; `toolchains.downloads = false` (lockable by org policy) stops all tool downloads (ADR-0017) | 5, 7 |
+| D-043 | On Windows, JDKs recorded in the registry are found by reading vendor keys; the walk is tested on every OS against a fake registry (ADR-0017) | 2, 5 |
 
 ---
 

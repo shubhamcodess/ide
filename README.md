@@ -32,7 +32,8 @@ backend (syntax, search, navigation, files, diffs, terminals). No UI yet.
 | `mod-index` | built-in module: indexing, search, go-to-definition, file watching |
 | `mod-editor` | built-in module: files, open documents, navigation history, diffs, review notes |
 | `mod-terminal` | built-in module: terminals created on demand |
-| `mod-toolchains` | built-in module: installed JDKs and the JDK each repository asks for |
+| `core-fetch` | checked HTTPS downloads (SHA-256 before use) and safe archive unpacking for tools installed per user |
+| `mod-toolchains` | built-in module: installed JDKs (incl. the Windows registry), the JDK each repository asks for, per-user Temurin installs |
 | `mod-build` | built-in module: Maven and Gradle project model, links between repositories, cached classpaths |
 | `core-lsp` | small Language Server Protocol client: framing, requests, timeouts, server requests |
 | `mod-lsp` | built-in module: JDT LS and kotlin-lsp started on open, stopped when idle, capped |
@@ -81,12 +82,16 @@ Phase 2 commands, also through `plugin.invoke`:
 `review.note.add|list|resolve|reopen|delete`;
 `terminal.open|write|resize|read|list|close`.
 
-Phase 3 (in progress): `jdk.list`, `jdk.for_repo`; `build.model`, `build.links`, `build.classpath`;
-`lsp.servers|status|open|change|close|diagnostics|definition|references|hover|completion|stop|configure`.
+Phase 3 (in progress): `jdk.list|for_repo|available|install|remove`; `build.model`, `build.links`, `build.classpath`;
+`lsp.servers|status|open|change|close|diagnostics|definition|references|hover|completion|stop|configure|install`.
 
-Language servers are not bundled yet. For Java, install Eclipse JDT LS
-(1.40 or newer, needs a JDK 21+ to run) and set `lsp.java.home` or
-`JDTLS_HOME`; for Kotlin, put JetBrains `kotlin-lsp` on `PATH`.
+Tools are installed per user, without admin rights, into `<data>/toolchains/`:
+`jdk.install {feature: 21}` fetches Eclipse Temurin, and `lsp.install {language: "java"}`
+fetches the pinned Eclipse JDT LS 1.40.0 (it runs on a JDK 21+). Every download is
+checked against its SHA-256 before it is unpacked. `toolchains.downloads = false`
+turns downloads off (org policy can lock it); `toolchains.jdk.api_url` and
+`lsp.java.download` point at a company mirror. For Kotlin, put JetBrains `kotlin-lsp`
+on `PATH` or set `lsp.kotlin.download` to `{version, url, sha256}`.
 
 Requires git 2.31 or newer.
 

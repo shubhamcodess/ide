@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+core-fetch.workspace = true
 core-lsp.workspace = true
 mod-build.workspace = true
 mod-toolchains.workspace = true
@@ -20,6 +21,9 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+core-fetch = { workspace = true, features = ["test-server"] }
+flate2.workspace = true
+tar.workspace = true
 core-kernel.workspace = true
 core-secrets.workspace = true
 core-settings.workspace = true

@@ -11,6 +11,7 @@ use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, ServiceSpec, asyn
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::install;
 use crate::servers::{self, Language, Probe};
 
 /// Commands this module contributes.
@@ -27,6 +28,7 @@ pub const COMMANDS: &[&str] = &[
     "lsp.completion",
     "lsp.stop",
     "lsp.configure",
+    "lsp.install",
 ];
 
 const DEFAULT_IDLE: Duration = Duration::from_secs(30 * 60);
@@ -181,8 +183,9 @@ struct Limits {
 struct Inner {
     probe: Probe,
     jdk_probe: mod_toolchains::Probe,
-    jdks: OnceLock<Vec<Jdk>>,
     ctx: OnceLock<ModuleContext>,
+    fetcher: OnceLock<Arc<core_fetch::Fetcher>>,
+    installing: Mutex<std::collections::HashSet<Language>>,
     servers: Mutex<HashMap<Key, Arc<Server>>>,
     start_lock: tokio::sync::Mutex<()>,
     overrides: Mutex<(Option<Duration>, Option<usize>)>,
@@ -210,8 +213,9 @@ impl LspModule {
             inner: Arc::new(Inner {
                 probe,
                 jdk_probe,
-                jdks: OnceLock::new(),
                 ctx: OnceLock::new(),
+                fetcher: OnceLock::new(),
+                installing: Mutex::new(std::collections::HashSet::new()),
                 servers: Mutex::new(HashMap::new()),
                 start_lock: tokio::sync::Mutex::new(()),
                 overrides: Mutex::new((None, None)),
@@ -252,6 +256,11 @@ struct PosParams {
     character: u32,
     #[serde(default)]
     limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct InstallParams {
+    language: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -368,9 +377,22 @@ impl Inner {
         }
     }
 
-    fn jdks(&self) -> &[Jdk] {
-        self.jdks
-            .get_or_init(|| mod_toolchains::detect(&self.jdk_probe))
+    /// Installed JDKs, including ones `jdk.install` added since the last
+    /// look (detection only reads a few small files).
+    fn jdks(&self) -> Vec<Jdk> {
+        let probe = match self.ctx.get().and_then(|c| c.data_dir("toolchains")) {
+            Some(tc) => self.jdk_probe.clone().with_managed(&tc),
+            None => self.jdk_probe.clone(),
+        };
+        mod_toolchains::detect(&probe)
+    }
+
+    /// The server probe, including servers `lsp.install` put in place.
+    fn probe(&self) -> Probe {
+        match self.ctx.get().and_then(|c| c.data_dir("toolchains")) {
+            Some(tc) => self.probe.clone().with_managed(&tc),
+            None => self.probe.clone(),
+        }
     }
 
     /// The JDK that runs JDT LS: `lsp.java.runtime` when set, else the
@@ -593,7 +615,7 @@ impl Inner {
             .data_dir("cache")
             .ok_or_else(|| fail("the host has no cache directory"))?;
         let jdks = self.jdks();
-        let repo_jdk = mod_toolchains::choose(jdks, mod_toolchains::requirements(root)).jdk;
+        let repo_jdk = mod_toolchains::choose(&jdks, mod_toolchains::requirements(root)).jdk;
         let wanted = mod_toolchains::requirements(root).first().map(|r| r.major);
         let project = mod_build::read(root)
             .map_err(|e| fail(e.to_string()))?
@@ -657,8 +679,8 @@ impl Inner {
         let setting_home = ctx
             .setting("lsp.java.home")
             .and_then(|v| v.as_str().map(PathBuf::from));
-        let ls = self.probe.find_jdtls(setting_home.as_deref()).ok_or_else(|| {
-            fail("Eclipse JDT LS is not installed: set `lsp.java.home` or JDTLS_HOME to its folder")
+        let ls = self.probe().find_jdtls(setting_home.as_deref()).ok_or_else(|| {
+            fail("Eclipse JDT LS is not installed: run `lsp.install` with language `java`, or set `lsp.java.home` to its folder")
         })?;
         let runtime = self.runtime(ctx).ok_or_else(|| {
             fail(format!(
@@ -696,7 +718,7 @@ impl Inner {
                 c
             }
             None => {
-                let p = self.probe.find_kotlin(None).ok_or_else(|| {
+                let p = self.probe().find_kotlin(None).ok_or_else(|| {
                     fail("kotlin-lsp is not installed: put it on PATH or set `lsp.kotlin.command`")
                 })?;
                 vec![p.to_string_lossy().into_owned(), "--stdio".to_owned()]
@@ -885,14 +907,14 @@ impl Module for LspModule {
                 on: strings(&["command:lsp.*"]),
             },
             permissions: plugin_sdk::Permissions {
-                network: Vec::new(),
+                network: strings(&["download.eclipse.org:443"]),
                 secrets: Vec::new(),
-                fs: strings(&["worktrees:read", "toolchains:read", "cache:write"]),
+                fs: strings(&["worktrees:read", "toolchains:write", "cache:write"]),
                 process: true,
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
-                ledger_events: Vec::new(),
+                ledger_events: strings(&["lsp.installed"]),
             },
         }
     }
@@ -920,12 +942,12 @@ impl Module for LspModule {
                 let java_home = ctx
                     .setting("lsp.java.home")
                     .and_then(|v| v.as_str().map(PathBuf::from));
-                let jdtls = inner.probe.find_jdtls(java_home.as_deref());
+                let probe = inner.probe();
+                let jdtls = probe.find_jdtls(java_home.as_deref());
                 let custom_java = command_setting(ctx.setting("lsp.java.command"));
                 let runtime = inner.runtime(ctx);
                 let kotlin = command_setting(ctx.setting("lsp.kotlin.command")).or_else(|| {
-                    inner
-                        .probe
+                    probe
                         .find_kotlin(None)
                         .map(|p| vec![p.to_string_lossy().into_owned()])
                 });
@@ -936,7 +958,7 @@ impl Module for LspModule {
                         "runtime": runtime,
                         "command": custom_java,
                         "hint": if jdtls.is_none() && custom_java.is_none() {
-                            Some("install Eclipse JDT LS and set `lsp.java.home` or JDTLS_HOME")
+                            Some("run `lsp.install` with language `java`, or set `lsp.java.home` to an Eclipse JDT LS folder")
                         } else if runtime.is_none() && custom_java.is_none() {
                             Some("JDT LS needs Java 21 or newer to run")
                         } else { None },
@@ -1102,6 +1124,16 @@ impl Module for LspModule {
                 let limits = inner.limits();
                 Ok(json!({ "idle_ms": millis(limits.idle), "max_servers": limits.max_servers }))
             }
+            "lsp.install" => {
+                let r: InstallParams = serde_json::from_value(p)
+                    .map_err(|e| fail(format!("invalid parameters: {e}")))?;
+                let lang = match r.language.as_str() {
+                    "java" | "jdtls" => Language::Java,
+                    "kotlin" => Language::Kotlin,
+                    other => return Err(fail(format!("no server to install for `{other}`"))),
+                };
+                inner.install(ctx, lang).await
+            }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }
@@ -1113,5 +1145,84 @@ impl Module for LspModule {
         for s in self.inner.running() {
             self.inner.stop(&s).await;
         }
+    }
+}
+
+/// Clears the in-progress mark when an install ends.
+struct Installing<'a> {
+    set: &'a Mutex<std::collections::HashSet<Language>>,
+    lang: Language,
+}
+
+impl Drop for Installing<'_> {
+    fn drop(&mut self) {
+        lock(self.set).remove(&self.lang);
+    }
+}
+
+impl Inner {
+    /// Downloads, checks and unpacks a server into `<toolchains>/lsp`.
+    async fn install(&self, ctx: &ModuleContext, lang: Language) -> Result<Value, PluginError> {
+        mod_toolchains::downloads_allowed(ctx)?;
+        let key = install::setting_key(lang);
+        let spec = match ctx.setting(key).filter(|v| !v.is_null()) {
+            Some(v) => install::from_setting(key, &v).map_err(fail)?,
+            None => install::pinned(lang).ok_or_else(|| {
+                fail(format!(
+                    "kotlin-lsp has no pinned release yet; set `{key}` to {{version, url, sha256}} to install one"
+                ))
+            })?,
+        };
+        let tc = ctx
+            .data_dir("toolchains")
+            .ok_or_else(|| fail("the host has no toolchains directory"))?;
+        let dest = install::dest(&tc, lang, &spec.version);
+        if install::usable(lang, &dest) {
+            return Ok(json!({ "installed": false, "home": dest, "version": spec.version }));
+        }
+        if !lock(&self.installing).insert(lang) {
+            return Err(fail(format!(
+                "the {} server is already being installed",
+                lang.id()
+            )));
+        }
+        let _mark = Installing {
+            set: &self.installing,
+            lang,
+        };
+        let name = install::archive_name(&spec.url)
+            .ok_or_else(|| fail(format!("unknown archive type: {}", spec.url)))?;
+        let format = core_fetch::Format::of(&name)
+            .ok_or_else(|| fail(format!("unknown archive type: {name}")))?;
+        let archive = tc.join(".downloads").join(&name);
+        let allow = mod_toolchains::network_allow(ctx, &spec.url);
+        let fetcher = Arc::clone(
+            self.fetcher
+                .get_or_init(|| Arc::new(core_fetch::Fetcher::new(&mod_toolchains::user_agent()))),
+        );
+        tracing::info!(server = lang.id(), version = %spec.version, "installing language server");
+        let (url, sha, d2) = (spec.url.clone(), spec.sha256.clone(), dest.clone());
+        mod_toolchains::blocking(move || {
+            let r = fetcher
+                .download(&url, &archive, &sha, install::MAX_SERVER_BYTES, &allow)
+                .and_then(|_| {
+                    core_fetch::install(&archive, format, &d2, core_fetch::Limits::default())
+                });
+            let _ = std::fs::remove_file(&archive);
+            r
+        })
+        .await?;
+        if !install::usable(lang, &dest) {
+            let _ = std::fs::remove_dir_all(&dest);
+            return Err(fail(format!(
+                "{name} did not contain a {} language server; nothing was installed",
+                lang.id()
+            )));
+        }
+        ctx.emit(
+            "lsp.installed",
+            json!({ "language": lang.id(), "version": spec.version, "home": dest, "sha256": spec.sha256 }),
+        )?;
+        Ok(json!({ "installed": true, "home": dest, "version": spec.version }))
     }
 }

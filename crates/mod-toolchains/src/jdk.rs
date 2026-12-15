@@ -34,6 +34,8 @@ pub struct Probe {
     pub path: Vec<PathBuf>,
     /// Directories whose children are JDK homes, with a label.
     pub roots: Vec<(String, PathBuf)>,
+    /// JDK homes named in the Windows registry.
+    pub registry: Vec<PathBuf>,
 }
 
 impl Probe {
@@ -101,7 +103,19 @@ impl Probe {
                 .map(|p| std::env::split_paths(&p).collect())
                 .unwrap_or_default(),
             roots,
+            registry: crate::registry::installed_homes(),
         }
+    }
+
+    /// Adds the per-user install directory (`<toolchains>/jdk`) that
+    /// `jdk.install` writes to.
+    #[must_use]
+    pub fn with_managed(mut self, toolchains: &Path) -> Self {
+        let dir = crate::install::jdk_dir(toolchains);
+        if !self.roots.iter().any(|(_, r)| *r == dir) {
+            self.roots.insert(0, ("managed".to_owned(), dir));
+        }
+        self
     }
 }
 
@@ -241,6 +255,9 @@ pub fn detect(probe: &Probe) -> Vec<Jdk> {
         {
             take(&plain(home.to_path_buf()), "PATH");
         }
+    }
+    for home in &probe.registry {
+        take(&plain(home.clone()), "registry");
     }
     for (label, root) in &probe.roots {
         let Ok(entries) = std::fs::read_dir(root) else {

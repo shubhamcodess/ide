@@ -50,6 +50,7 @@ fn machine(t: &Path) -> Probe {
             ("system".into(), mac),
             ("system".into(), t.join("opt")),
         ],
+        registry: Vec::new(),
     }
 }
 
@@ -190,4 +191,20 @@ async fn through_the_api() {
             .await
             .is_err()
     );
+}
+
+#[test]
+fn registry_entries_are_detected() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t
+        .path()
+        .join("Program Files/Eclipse Adoptium/jdk-21.0.5.11-hotspot");
+    jdk(&home, "21.0.5", "Eclipse Adoptium", "JDK");
+    let probe = Probe {
+        registry: vec![home.clone(), t.path().join("gone")],
+        ..Probe::default()
+    };
+    let found = detect(&probe);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].sources, vec!["registry".to_owned()]);
 }

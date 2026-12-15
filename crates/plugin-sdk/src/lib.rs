@@ -627,7 +627,8 @@ impl ModuleContext {
         self.services.setting_locked(key)
     }
 
-    /// A host data directory (`repos`, `worktrees`, `cache`).
+    /// A host data directory (`repos`, `worktrees`, `cache`, and since API
+    /// 1.3 `toolchains`).
     #[must_use]
     pub fn data_dir(&self, kind: &str) -> Option<std::path::PathBuf> {
         self.services.data_dir(kind)

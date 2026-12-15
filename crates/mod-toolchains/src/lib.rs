@@ -1,25 +1,103 @@
-//! Built-in module for toolchains (northstar §10.2): finds installed JDKs
-//! and picks the one each repository asks for. Detection reads files only
-//! and runs nothing; downloading and installing JDKs come later.
+//! Built-in module for toolchains (northstar §10.2): finds installed JDKs,
+//! picks the one each repository asks for, and installs Eclipse Temurin
+//! JDKs per user when asked. Detection reads files (and, on Windows, the
+//! registry) and runs nothing.
 //!
-//! Commands: `jdk.list {refresh?}` and `jdk.for_repo {path, refresh?}`.
+//! Commands: `jdk.list {refresh?}`, `jdk.for_repo {path, refresh?}`,
+//! `jdk.available`, `jdk.install {feature}` and `jdk.remove {home}`.
 
+pub mod install;
 pub mod jdk;
 pub mod pin;
+pub mod registry;
 
 use std::cmp::Reverse;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub use install::{Asset, Available, Platform};
 pub use jdk::{Jdk, Probe, detect};
 pub use pin::{Requirement, Strictness, requirements};
 
 /// Commands this module contributes.
-pub const COMMANDS: &[&str] = &["jdk.list", "jdk.for_repo"];
+pub const COMMANDS: &[&str] = &[
+    "jdk.list",
+    "jdk.for_repo",
+    "jdk.available",
+    "jdk.install",
+    "jdk.remove",
+];
+
+/// Setting: `false` turns off every tool download (JDKs and language
+/// servers). Org policy can lock it.
+pub const DOWNLOADS_SETTING: &str = "toolchains.downloads";
+
+/// Setting: the Adoptium API base, for a company mirror.
+pub const API_SETTING: &str = "toolchains.jdk.api_url";
+
+/// Largest JDK archive accepted.
+pub const MAX_JDK_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Fails when settings or org policy turn tool downloads off.
+///
+/// # Errors
+/// Downloads are off.
+pub fn downloads_allowed(ctx: &ModuleContext) -> Result<(), PluginError> {
+    if ctx.setting(DOWNLOADS_SETTING) == Some(Value::Bool(false)) {
+        let by = if ctx.setting_locked(DOWNLOADS_SETTING) {
+            "your organization's policy"
+        } else {
+            "your settings"
+        };
+        return Err(fail(format!(
+            "tool downloads are turned off by {by} (`{DOWNLOADS_SETTING}`)"
+        )));
+    }
+    Ok(())
+}
+
+/// The network check for a download: the module's declared targets, plus
+/// the host of a URL that settings configure (a mirror is configured by
+/// the user or locked by their organization, which is the approval).
+pub fn network_allow(
+    ctx: &ModuleContext,
+    configured: &str,
+) -> impl Fn(&str) -> bool + Send + 'static {
+    let mut patterns = ctx.manifest().permissions.network.clone();
+    if let Ok((target, _)) = core_fetch::target_of(configured) {
+        patterns.push(target);
+    }
+    move |t: &str| patterns.iter().any(|p| plugin_sdk::glob_match(p, t))
+}
+
+/// Runs blocking download work off the async runtime.
+///
+/// # Errors
+/// The work's error, or a panic in it.
+pub async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, core_fetch::FetchError> + Send + 'static,
+) -> Result<T, PluginError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| fail(format!("download task failed: {e}")))?
+        .map_err(|e| fail(e.to_string()))
+}
+
+/// The user agent for downloads.
+#[must_use]
+pub fn user_agent() -> String {
+    format!("toolchains/{}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Reads a JDK home that may be a macOS bundle.
+fn home_in(dir: &Path) -> Option<Jdk> {
+    jdk::read_home(dir).or_else(|| jdk::read_home(&dir.join("Contents/Home")))
+}
 
 /// How well the chosen JDK fits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -121,6 +199,16 @@ struct ListParams {
 }
 
 #[derive(Debug, Deserialize)]
+struct InstallParams {
+    feature: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct RemoveParams {
+    home: PathBuf,
+}
+
+#[derive(Debug, Deserialize)]
 struct RepoParams {
     path: PathBuf,
     #[serde(default)]
@@ -132,6 +220,23 @@ struct RepoParams {
 pub struct ToolchainsModule {
     probe: Probe,
     cache: Mutex<Option<Arc<Vec<Jdk>>>>,
+    fetcher: OnceLock<Arc<core_fetch::Fetcher>>,
+    busy: Arc<Mutex<HashSet<u32>>>,
+}
+
+/// Marks a feature version as being installed until dropped.
+struct Busy {
+    set: Arc<Mutex<HashSet<u32>>>,
+    feature: u32,
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.set
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.feature);
+    }
 }
 
 impl ToolchainsModule {
@@ -141,6 +246,8 @@ impl ToolchainsModule {
         Self {
             probe,
             cache: Mutex::new(None),
+            fetcher: OnceLock::new(),
+            busy: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -150,12 +257,45 @@ impl ToolchainsModule {
         Arc::new(Self::with_probe(Probe::from_env()))
     }
 
-    fn jdks(&self, refresh: bool) -> Arc<Vec<Jdk>> {
+    fn probe(&self, ctx: &ModuleContext) -> Probe {
+        match ctx.data_dir("toolchains") {
+            Some(tc) => self.probe.clone().with_managed(&tc),
+            None => self.probe.clone(),
+        }
+    }
+
+    fn fetcher(&self) -> Arc<core_fetch::Fetcher> {
+        Arc::clone(
+            self.fetcher
+                .get_or_init(|| Arc::new(core_fetch::Fetcher::new(&user_agent()))),
+        )
+    }
+
+    fn busy(&self, feature: u32) -> Result<Busy, PluginError> {
+        if !self
+            .busy
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(feature)
+        {
+            return Err(fail(format!("JDK {feature} is already being installed")));
+        }
+        Ok(Busy {
+            set: Arc::clone(&self.busy),
+            feature,
+        })
+    }
+
+    fn forget(&self) {
+        *self.cache.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn jdks(&self, ctx: &ModuleContext, refresh: bool) -> Arc<Vec<Jdk>> {
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         match cache.as_ref() {
             Some(c) if !refresh => Arc::clone(c),
             _ => {
-                let found = Arc::new(detect(&self.probe));
+                let found = Arc::new(detect(&self.probe(ctx)));
                 tracing::info!(count = found.len(), "JDKs detected");
                 *cache = Some(Arc::clone(&found));
                 found
@@ -183,7 +323,7 @@ impl Module for ToolchainsModule {
                 comparators: vec![semver::Comparator {
                     op: semver::Op::Caret,
                     major: 1,
-                    minor: Some(1),
+                    minor: Some(3),
                     patch: None,
                     pre: semver::Prerelease::EMPTY,
                 }],
@@ -193,28 +333,43 @@ impl Module for ToolchainsModule {
                 on: strings(&["command:jdk.*"]),
             },
             permissions: plugin_sdk::Permissions {
-                network: Vec::new(),
+                network: strings(&[
+                    "api.adoptium.net:443",
+                    "github.com:443",
+                    "*.githubusercontent.com:443",
+                ]),
                 secrets: Vec::new(),
-                fs: strings(&["worktrees:read", "toolchains:read"]),
+                fs: strings(&["worktrees:read", "toolchains:write"]),
                 process: false,
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
-                ledger_events: Vec::new(),
+                ledger_events: strings(&["jdk.installed", "jdk.removed"]),
             },
         }
     }
 
     async fn invoke(
         &self,
-        _ctx: &ModuleContext,
+        ctx: &ModuleContext,
         command: &str,
         p: Value,
     ) -> Result<Value, PluginError> {
         match command {
             "jdk.list" => {
                 let ListParams { refresh } = params(p)?;
-                Ok(json!({ "jdks": *self.jdks(refresh) }))
+                Ok(json!({ "jdks": *self.jdks(ctx, refresh) }))
+            }
+            "jdk.available" => self.available(ctx).await,
+            "jdk.install" => {
+                let r: InstallParams = serde_json::from_value(p)
+                    .map_err(|e| fail(format!("invalid parameters: {e}")))?;
+                self.install(ctx, r.feature).await
+            }
+            "jdk.remove" => {
+                let r: RemoveParams = serde_json::from_value(p)
+                    .map_err(|e| fail(format!("invalid parameters: {e}")))?;
+                self.remove(ctx, &r.home)
             }
             "jdk.for_repo" => {
                 if p.is_null() {
@@ -225,11 +380,133 @@ impl Module for ToolchainsModule {
                 if !r.path.is_dir() {
                     return Err(fail(format!("{} is not a directory", r.path.display())));
                 }
-                let jdks = self.jdks(r.refresh);
+                let jdks = self.jdks(ctx, r.refresh);
                 serde_json::to_value(choose(&jdks, requirements(&r.path)))
                     .map_err(|e| fail(e.to_string()))
             }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
+    }
+}
+
+fn api_url(ctx: &ModuleContext) -> String {
+    ctx.setting(API_SETTING)
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| install::DEFAULT_API.to_owned())
+}
+
+fn toolchains_dir(ctx: &ModuleContext) -> Result<PathBuf, PluginError> {
+    ctx.data_dir("toolchains")
+        .ok_or_else(|| fail("this host has no toolchains directory"))
+}
+
+impl ToolchainsModule {
+    async fn available(&self, ctx: &ModuleContext) -> Result<Value, PluginError> {
+        let api = api_url(ctx);
+        let allow = network_allow(ctx, &api);
+        let fetcher = self.fetcher();
+        let url = install::releases_url(&api);
+        let answer =
+            blocking(move || fetcher.get_json(&url, core_fetch::MAX_JSON_BYTES, &allow)).await?;
+        let mut out =
+            serde_json::to_value(install::available(&answer)).map_err(|e| fail(e.to_string()))?;
+        if let Some(o) = out.as_object_mut() {
+            o.insert("vendor".into(), json!("temurin"));
+            o.insert("platform".into(), json!(Platform::current()));
+            o.insert(
+                "downloads_allowed".into(),
+                json!(downloads_allowed(ctx).is_ok()),
+            );
+        }
+        Ok(out)
+    }
+
+    async fn install(&self, ctx: &ModuleContext, feature: u32) -> Result<Value, PluginError> {
+        downloads_allowed(ctx)?;
+        if !(8..100).contains(&feature) {
+            return Err(fail(format!("{feature} is not a Java feature version")));
+        }
+        let platform = Platform::current()
+            .ok_or_else(|| fail("Temurin has no JDK builds for this OS and CPU"))?;
+        let tc = toolchains_dir(ctx)?;
+        let _busy = self.busy(feature)?;
+        let api = api_url(ctx);
+        let allow = Arc::new(network_allow(ctx, &api));
+        let fetcher = self.fetcher();
+        let url = install::assets_url(&api, feature, platform);
+        let (f2, a2) = (Arc::clone(&fetcher), Arc::clone(&allow));
+        let answer =
+            blocking(move || f2.get_json(&url, core_fetch::MAX_JSON_BYTES, &|t: &str| a2(t)))
+                .await?;
+        let asset = install::pick(&answer, platform).ok_or_else(|| {
+            fail(format!(
+                "no Temurin {feature} JDK archive for {}/{}",
+                platform.os, platform.arch
+            ))
+        })?;
+        let dest = install::jdk_dir(&tc).join(asset.dir_name());
+        if let Some(jdk) = home_in(&dest) {
+            return Ok(json!({ "installed": false, "jdk": jdk }));
+        }
+        let format = core_fetch::Format::of(&asset.name)
+            .ok_or_else(|| fail(format!("unknown archive type: {}", asset.name)))?;
+        // The archive name comes from the API: keep its last component only.
+        let file = Path::new(&asset.name)
+            .file_name()
+            .ok_or_else(|| fail(format!("bad archive name: {}", asset.name)))?;
+        let archive = install::downloads_dir(&tc).join(file);
+        tracing::info!(release = %asset.release, size = asset.size, "installing JDK");
+        let (link, sha, d2) = (asset.link.clone(), asset.sha256.clone(), dest.clone());
+        blocking(move || {
+            let r = fetcher
+                .download(&link, &archive, &sha, MAX_JDK_BYTES, &|t: &str| allow(t))
+                .and_then(|_| {
+                    core_fetch::install(&archive, format, &d2, core_fetch::Limits::default())
+                });
+            let _ = std::fs::remove_file(&archive);
+            r
+        })
+        .await?;
+        let Some(jdk) = home_in(&dest) else {
+            let _ = std::fs::remove_dir_all(&dest);
+            return Err(fail(format!(
+                "{} did not contain a JDK; nothing was installed",
+                asset.name
+            )));
+        };
+        self.forget();
+        ctx.emit(
+            "jdk.installed",
+            json!({
+                "home": jdk.home,
+                "version": jdk.version,
+                "release": asset.release,
+                "vendor": "temurin",
+                "sha256": asset.sha256,
+                "bytes": asset.size,
+            }),
+        )?;
+        Ok(json!({ "installed": true, "jdk": jdk }))
+    }
+
+    fn remove(&self, ctx: &ModuleContext, home: &Path) -> Result<Value, PluginError> {
+        let root = install::jdk_dir(&toolchains_dir(ctx)?);
+        let only = || fail("only JDKs installed with `jdk.install` can be removed");
+        let (root, home) = (
+            root.canonicalize().map_err(|_| only())?,
+            home.canonicalize().map_err(|_| only())?,
+        );
+        let first = home
+            .strip_prefix(&root)
+            .ok()
+            .and_then(|rel| rel.components().next())
+            .ok_or_else(only)?;
+        let dir = root.join(first);
+        std::fs::remove_dir_all(&dir)
+            .map_err(|e| fail(format!("cannot remove {}: {e}", dir.display())))?;
+        self.forget();
+        ctx.emit("jdk.removed", json!({ "home": dir }))?;
+        Ok(json!({ "removed": dir }))
     }
 }

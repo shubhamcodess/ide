@@ -42,6 +42,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace --no-fail-fast
+      - name: real downloads (Temurin JDK, JDT LS)
+        env:
+          NET_TESTS: "1"
+        run: cargo test -p mod-toolchains -p mod-lsp --test install -- --nocapture
 
   perf:
     name: search budgets (release)

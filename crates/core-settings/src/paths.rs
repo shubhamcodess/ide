@@ -20,6 +20,9 @@ pub struct Paths {
     pub worktrees: PathBuf,
     /// Disposable caches (rule L5).
     pub cache: PathBuf,
+    /// Tools installed per user: JDKs and language servers. Not a cache:
+    /// deleting it removes installed tools.
+    pub toolchains: PathBuf,
     /// Installed plugins.
     pub plugins: PathBuf,
     /// Rotating logs.
@@ -46,6 +49,7 @@ impl Paths {
             repos: j("repos"),
             worktrees: j("ws"),
             cache: j("cache"),
+            toolchains: j("toolchains"),
             plugins: j("plugins"),
             logs: j("logs"),
             run: j("run"),
@@ -82,6 +86,7 @@ impl Paths {
             &self.repos,
             &self.worktrees,
             &self.cache,
+            &self.toolchains,
             &self.plugins,
             &self.logs,
             &self.run,

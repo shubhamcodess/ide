@@ -23,7 +23,12 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | nix (Unix) | signals to process groups, setpgid | MIT |
 | rlimit (Unix) | per-process memory cap | MIT |
 | win32job (Windows) | Job Objects for tree kill and memory caps | MIT |
-| ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog; OS TLS for corporate CAs | MIT/Apache-2.0 |
+| ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog and tool downloads; OS TLS for corporate CAs | MIT/Apache-2.0 |
+| sha2 | SHA-256 of downloaded JDKs and language servers (ADR-0017) | MIT/Apache-2.0 |
+| flate2 (zlib-rs) | gzip for `.tar.gz` tool archives; pure-Rust backend, shared with zip | MIT/Apache-2.0 |
+| tar | unpacking `.tar.gz` JDK and JDT LS archives (links checked by us) | MIT/Apache-2.0 |
+| zip (deflate only) | unpacking Windows JDK and kotlin-lsp `.zip` archives | MIT |
+| winreg (Windows) | reading JDK install paths from the registry, read-only | MIT |
 | tree-sitter | incremental parsing for Tier 0 syntax (C core compiled with `cc`) | MIT |
 | tree-sitter-java | Java grammar | MIT |
 | tree-sitter-kotlin-ng | Kotlin grammar (tree-sitter-grammars org; builds against current tree-sitter) | MIT |
