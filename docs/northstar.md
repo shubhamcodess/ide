@@ -862,7 +862,8 @@ Order of work: the backend for each phase first, all UI at the end (it is design
 | File finder | — | 6–8 ms |
 | Indexing 10 worktrees of one service (2,510 unique files, 62,520 symbols) | — | 2.5–3.1 s |
 | JDT LS on a two-module Maven build: ready / first diagnostics cold / after warm restart | — | 2.5 s / 4.7 s / 3.8 s |
-| `lsp.install` of JDT LS 1.40.0 (download, SHA-256, unpack; dev container) | — | 2.3 s |
+| `lsp.install` of JDT LS 1.40.0 (download, SHA-256, unpack): dev container / CI Linux, Windows, macOS | — | 2.3 s / 1.8, 3.9, 6.2 s |
+| `jdk.install` of Temurin 21 (≈200 MB, then `java -version` runs): CI Linux / Windows / macOS | — | 7.5 / 13 / 30 s |
 
 The search budget is asserted on every push by a release CI job.
 
