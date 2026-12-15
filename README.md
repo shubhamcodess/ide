@@ -84,7 +84,7 @@ Phase 2 commands, also through `plugin.invoke`:
 `terminal.open|write|resize|read|list|close`.
 
 Phase 3 (in progress): `jdk.list|for_repo|available|install|remove`; `build.model`, `build.links`, `build.classpath`;
-`lsp.servers|status|open|change|close|diagnostics|definition|references|hover|completion|stop|configure|install`;
+`lsp.servers|status|open|change|close|diagnostics|definition|references|hover|completion|implementation|type_definition|call_hierarchy|type_hierarchy|signature_help|stop|configure|install`;
 `test.discover|run|status|stop`.
 
 Tests: `test.discover {path}` lists the tests of a worktree (add `file` for one

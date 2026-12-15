@@ -16,6 +16,7 @@
 pub mod install;
 pub mod java;
 mod module;
+pub mod nav;
 pub mod servers;
 
 pub use module::{COMMANDS, LspModule, find_root};

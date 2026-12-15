@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::install;
+use crate::nav;
 use crate::servers::{self, Language, Probe};
 
 /// Commands this module contributes.
@@ -26,6 +27,11 @@ pub const COMMANDS: &[&str] = &[
     "lsp.references",
     "lsp.hover",
     "lsp.completion",
+    "lsp.implementation",
+    "lsp.type_definition",
+    "lsp.call_hierarchy",
+    "lsp.type_hierarchy",
+    "lsp.signature_help",
     "lsp.stop",
     "lsp.configure",
     "lsp.install",
@@ -256,6 +262,22 @@ struct PosParams {
     character: u32,
     #[serde(default)]
     limit: Option<usize>,
+}
+
+/// A hierarchy query: a position to start from, or an item from an earlier
+/// answer to expand.
+#[derive(Debug, Deserialize)]
+struct HierarchyParams {
+    #[serde(default)]
+    path: Option<PathBuf>,
+    #[serde(default)]
+    line: Option<u32>,
+    #[serde(default)]
+    character: Option<u32>,
+    #[serde(default)]
+    item: Option<Value>,
+    #[serde(default)]
+    direction: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -554,7 +576,19 @@ impl Inner {
                     "publishDiagnostics": { "relatedInformation": false, "versionSupport": true },
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": { "linkSupport": true },
+                    "implementation": { "linkSupport": true },
+                    "typeDefinition": { "linkSupport": true },
                     "references": {},
+                    "callHierarchy": { "dynamicRegistration": false },
+                    "typeHierarchy": { "dynamicRegistration": false },
+                    "signatureHelp": {
+                        "signatureInformation": {
+                            "documentationFormat": ["markdown", "plaintext"],
+                            "parameterInformation": { "labelOffsetSupport": true },
+                            "activeParameterSupport": true,
+                        },
+                        "contextSupport": true,
+                    },
                     "completion": {
                         "completionItem": { "snippetSupport": false, "documentationFormat": ["markdown", "plaintext"] },
                         "contextSupport": true,
@@ -798,6 +832,86 @@ impl Inner {
         self.open(&canon, None).await
     }
 
+    /// Call hierarchy (`calls`) or type hierarchy around a position or an
+    /// item from an earlier answer.
+    async fn hierarchy(&self, calls: bool, q: HierarchyParams) -> Result<Value, PluginError> {
+        let (prepare, dirs, default_dir) = if calls {
+            (
+                "textDocument/prepareCallHierarchy",
+                [
+                    ("incoming", "callHierarchy/incomingCalls"),
+                    ("outgoing", "callHierarchy/outgoingCalls"),
+                ],
+                "incoming",
+            )
+        } else {
+            (
+                "textDocument/prepareTypeHierarchy",
+                [
+                    ("supertypes", "typeHierarchy/supertypes"),
+                    ("subtypes", "typeHierarchy/subtypes"),
+                ],
+                "supertypes",
+            )
+        };
+        let dir = q.direction.as_deref().unwrap_or(default_dir);
+        let method = dirs
+            .iter()
+            .find(|(d, _)| *d == dir)
+            .map(|(_, m)| *m)
+            .ok_or_else(|| {
+                fail(format!(
+                    "direction must be `{}` or `{}`",
+                    dirs[0].0, dirs[1].0
+                ))
+            })?;
+        // The file whose server answers: the given path, else the item's.
+        let path = match (&q.path, &q.item) {
+            (Some(p), _) => p.clone(),
+            (None, Some(item)) => item
+                .get("uri")
+                .and_then(Value::as_str)
+                .and_then(uri_to_path)
+                .ok_or_else(|| fail("the item has no file"))?,
+            (None, None) => return Err(fail("give a path and position, or an item")),
+        };
+        let (server, uri) = self.ensure_open(&path).await?;
+        let (root_items, start) = match q.item {
+            Some(item) => (Vec::new(), item),
+            None => {
+                let (Some(line), Some(character)) = (q.line, q.character) else {
+                    return Err(fail("give a line and character, or an item"));
+                };
+                let r = self
+                    .request(
+                        &server,
+                        prepare,
+                        json!({
+                            "textDocument": { "uri": uri },
+                            "position": { "line": line, "character": character },
+                        }),
+                    )
+                    .await?;
+                let raw: Vec<Value> = r.as_array().cloned().unwrap_or_default();
+                let Some(first) = raw.first().cloned() else {
+                    return Ok(json!({ "items": [], "direction": dir, "results": [] }));
+                };
+                (nav::items(&r), first)
+            }
+        };
+        let r = self
+            .request(&server, method, json!({ "item": start }))
+            .await?;
+        let results = if calls {
+            nav::calls(&r, if dir == "incoming" { "from" } else { "to" })
+        } else {
+            nav::items(&r)
+        };
+        Ok(
+            json!({ "items": root_items, "of": nav::item(&start), "direction": dir, "results": results }),
+        )
+    }
+
     async fn request(
         &self,
         server: &Server,
@@ -1011,6 +1125,49 @@ impl Module for LspModule {
                 inner
                     .diagnostics(&path, Duration::from_millis(wait_ms.unwrap_or(0)))
                     .await
+            }
+            "lsp.implementation" | "lsp.type_definition" => {
+                let q: PosParams = params(p)?;
+                let (server, uri) = inner.ensure_open(&q.path).await?;
+                let method = if command == "lsp.implementation" {
+                    "textDocument/implementation"
+                } else {
+                    "textDocument/typeDefinition"
+                };
+                let r = inner
+                    .request(
+                        &server,
+                        method,
+                        json!({
+                            "textDocument": { "uri": uri },
+                            "position": { "line": q.line, "character": q.character },
+                        }),
+                    )
+                    .await?;
+                let mut found = locations(&r);
+                let total = found.len();
+                found.truncate(q.limit.unwrap_or(500));
+                Ok(json!({ "locations": found, "total": total }))
+            }
+            "lsp.call_hierarchy" | "lsp.type_hierarchy" => {
+                let calls = command == "lsp.call_hierarchy";
+                inner.hierarchy(calls, params(p)?).await
+            }
+            "lsp.signature_help" => {
+                let q: PosParams = params(p)?;
+                let (server, uri) = inner.ensure_open(&q.path).await?;
+                let r = inner
+                    .request(
+                        &server,
+                        "textDocument/signatureHelp",
+                        json!({
+                            "textDocument": { "uri": uri },
+                            "position": { "line": q.line, "character": q.character },
+                            "context": { "triggerKind": 1, "isRetrigger": false },
+                        }),
+                    )
+                    .await?;
+                Ok(nav::signature_help(&r))
             }
             "lsp.definition" | "lsp.references" => {
                 let q: PosParams = params(p)?;

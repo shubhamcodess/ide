@@ -81,6 +81,19 @@ async fn jdtls_on_a_maven_reactor() {
         "package a;\nimport org.slf4j.Logger;\npublic class App {\n  Logger log;\n  int x = Lib.answer();\n  Missing m;\n}\n",
     );
 
+    let greeter = write(
+        &root,
+        "lib/src/main/java/a/Greeter.java",
+        "package a;\npublic interface Greeter {\n  String greet(String name);\n}\n",
+    );
+    let hello = write(
+        &root,
+        "lib/src/main/java/a/Hello.java",
+        "package a;\npublic class Hello implements Greeter {\n  public String greet(String name) { return \"hi \" + name; }\n  public String greet(String name, int times) { return greet(name).repeat(times); }\n}\n",
+    );
+    let use_text = "package a;\npublic class Use {\n  Greeter g = new Hello();\n  String run() { return g.greet(\"x\"); }\n  String twice() { return new Hello().greet(\"y\", 2); }\n}\n";
+    let use_file = write(&root, "app/src/main/java/a/Use.java", use_text);
+
     let mut c = KernelConfig::new(core_settings::Paths::under(t.path().join("home")));
     c.secrets = Arc::new(core_secrets::MemoryStore::default());
     c.api_enabled = false;
@@ -160,6 +173,8 @@ async fn jdtls_on_a_maven_reactor() {
     .await;
     assert!(comp["total"].as_u64().unwrap() > 0, "{comp}");
 
+    navigation(&k, &use_file, use_text, &greeter, &hello).await;
+
     call(&k, "lsp.stop", json!({})).await;
     let t1 = Instant::now();
     call(&k, "lsp.open", json!({ "path": app })).await;
@@ -183,4 +198,138 @@ async fn jdtls_on_a_maven_reactor() {
         assert!(!root.join(f).exists(), "{f} written into the repository");
     }
     k.shutdown().await.unwrap();
+}
+
+/// 0-based (line, UTF-16 column) of the `nth` occurrence of `needle`.
+fn pos(text: &str, needle: &str, nth: usize) -> (usize, usize) {
+    let mut seen = 0;
+    for (i, l) in text.lines().enumerate() {
+        let mut from = 0;
+        while let Some(c) = l[from..].find(needle) {
+            if seen == nth {
+                return (i, from + c);
+            }
+            seen += 1;
+            from += c + needle.len();
+        }
+    }
+    panic!("{needle} #{nth} not found");
+}
+
+fn ends(v: &Value, file: &str) -> bool {
+    v.as_str()
+        .is_some_and(|p| p.replace('\\', "/").ends_with(file))
+}
+
+fn names(v: &Value) -> Vec<String> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| {
+            x.get("item")
+                .and_then(|i| i.get("name"))
+                .or_else(|| x.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+async fn navigation(k: &Kernel, file: &Path, text: &str, greeter: &Path, hello: &Path) {
+    let t0 = Instant::now();
+    let at = |line: usize, character: usize, extra: Value| {
+        let mut v = json!({ "path": file, "line": line, "character": character });
+        if let (Some(o), Value::Object(e)) = (v.as_object_mut(), extra) {
+            o.extend(e);
+        }
+        v
+    };
+    // `g.greet("x")`: the interface method; its implementation is in Hello.
+    let (l, c) = pos(text, "greet", 0);
+    let imp = call(k, "lsp.implementation", at(l, c + 1, json!({}))).await;
+    assert!(
+        ends(
+            &imp["locations"][0]["path"],
+            "lib/src/main/java/a/Hello.java"
+        ),
+        "{imp}"
+    );
+    // The type of `g` is Greeter.
+    let (l, c) = pos(text, "g.greet", 0);
+    let td = call(k, "lsp.type_definition", at(l, c, json!({}))).await;
+    assert!(
+        ends(
+            &td["locations"][0]["path"],
+            "lib/src/main/java/a/Greeter.java"
+        ),
+        "{td}"
+    );
+
+    // Who calls Greeter.greet: run() in another module.
+    let gtext = std::fs::read_to_string(greeter).unwrap();
+    let (gl, gc) = pos(&gtext, "greet", 0);
+    let incoming = call(
+        k,
+        "lsp.call_hierarchy",
+        json!({ "path": greeter, "line": gl, "character": gc + 1 }),
+    )
+    .await;
+    let callers = names(&incoming["results"]);
+    assert!(callers.iter().any(|n| n.starts_with("run")), "{incoming}");
+    // What run() calls.
+    let (l, c) = pos(text, "run", 0);
+    let outgoing = call(
+        k,
+        "lsp.call_hierarchy",
+        at(l, c + 1, json!({ "direction": "outgoing" })),
+    )
+    .await;
+    assert!(
+        names(&outgoing["results"])
+            .iter()
+            .any(|n| n.starts_with("greet")),
+        "{outgoing}"
+    );
+
+    // Hello's supertypes include Greeter; Greeter's subtypes include Hello.
+    let htext = std::fs::read_to_string(hello).unwrap();
+    let (hl, hc) = pos(&htext, "Hello", 0);
+    let sup = call(
+        k,
+        "lsp.type_hierarchy",
+        json!({ "path": hello, "line": hl, "character": hc + 1 }),
+    )
+    .await;
+    assert!(
+        names(&sup["results"]).iter().any(|n| n == "Greeter"),
+        "{sup}"
+    );
+    let (gl, gc) = pos(&gtext, "Greeter", 0);
+    let sub = call(
+        k,
+        "lsp.type_hierarchy",
+        json!({ "path": greeter, "line": gl, "character": gc + 1, "direction": "subtypes" }),
+    )
+    .await;
+    assert!(names(&sub["results"]).iter().any(|n| n == "Hello"), "{sub}");
+
+    // Inside `greet("y", 2)` after the comma: the two-argument overload,
+    // second parameter.
+    let (l, c) = pos(text, "2)", 0);
+    let sig = call(k, "lsp.signature_help", at(l, c, json!({}))).await;
+    let active = sig["active_signature"].as_u64().unwrap();
+    let chosen = &sig["signatures"][usize::try_from(active).unwrap()];
+    assert!(
+        chosen["label"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("int times"),
+        "{sig}"
+    );
+    let param = chosen["active_parameter"]
+        .as_u64()
+        .or_else(|| sig["active_parameter"].as_u64());
+    assert_eq!(param, Some(1), "{sig}");
+    eprintln!("navigation answers in {:?}", t0.elapsed());
 }

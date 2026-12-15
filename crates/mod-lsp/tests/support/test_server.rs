@@ -4,6 +4,11 @@
 //! * `didOpen`/`didChange`: one diagnostic per line containing `ERROR`.
 //! * `definition`: the first line of the same file.
 //! * `hover`: `hover L:C`. `completion`: three items.
+//! * `implementation` / `typeDefinition`: line 1 / line 2 of the same file.
+//! * Call and type hierarchy: one item `root` at the position; incoming
+//!   calls come from `caller`, outgoing go to `callee`; supertypes `Base`,
+//!   subtypes `Impl`. Expanding echoes the item's `data`.
+//! * `signatureHelp`: two overloads, the second active, offsets as labels.
 //! * `test/crash`: exits with code 3 at once.
 //! * `shutdown` then `exit`: exits 0.
 
@@ -81,7 +86,7 @@ fn main() {
         match method {
             "initialize" => reply(
                 &mut out,
-                json!({ "capabilities": { "textDocumentSync": 1, "hoverProvider": true, "definitionProvider": true, "completionProvider": {} }, "serverInfo": { "name": "test-server" } }),
+                json!({ "capabilities": { "textDocumentSync": 1, "hoverProvider": true, "definitionProvider": true, "completionProvider": {}, "implementationProvider": true, "typeDefinitionProvider": true, "callHierarchyProvider": true, "typeHierarchyProvider": true, "signatureHelpProvider": { "triggerCharacters": ["("] } }, "serverInfo": { "name": "test-server" } }),
             ),
             "textDocument/didOpen" => {
                 let text = p
@@ -118,6 +123,53 @@ fn main() {
             "textDocument/completion" => reply(
                 &mut out,
                 json!({ "isIncomplete": false, "items": [{ "label": "alpha" }, { "label": "beta" }, { "label": "gamma", "insertText": "gamma()" }] }),
+            ),
+            "textDocument/implementation" | "textDocument/typeDefinition" => {
+                let line = if method.ends_with("implementation") {
+                    1
+                } else {
+                    2
+                };
+                reply(
+                    &mut out,
+                    json!([{ "uri": uri, "range": { "start": { "line": line, "character": 0 }, "end": { "line": line, "character": 1 } } }]),
+                );
+            }
+            "textDocument/prepareCallHierarchy" | "textDocument/prepareTypeHierarchy" => reply(
+                &mut out,
+                json!([{ "name": "root", "kind": 6, "uri": uri, "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 4 } }, "selectionRange": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 4 } }, "data": { "id": 1 } }]),
+            ),
+            "callHierarchy/incomingCalls"
+            | "callHierarchy/outgoingCalls"
+            | "typeHierarchy/supertypes"
+            | "typeHierarchy/subtypes" => {
+                let item = p.get("item").cloned().unwrap_or(Value::Null);
+                let iuri = item.get("uri").cloned().unwrap_or(Value::Null);
+                let name = match method {
+                    "callHierarchy/incomingCalls" => "caller",
+                    "callHierarchy/outgoingCalls" => "callee",
+                    "typeHierarchy/supertypes" => "Base",
+                    _ => "Impl",
+                };
+                let other = json!({ "name": name, "kind": 5, "detail": item.get("data"), "uri": iuri, "range": { "start": { "line": 3, "character": 0 }, "end": { "line": 3, "character": 4 } }, "selectionRange": { "start": { "line": 3, "character": 0 }, "end": { "line": 3, "character": 4 } }, "data": { "id": 2 } });
+                let range = json!({ "start": { "line": 5, "character": 2 }, "end": { "line": 5, "character": 6 } });
+                let result = match method {
+                    "callHierarchy/incomingCalls" => {
+                        json!([{ "from": other, "fromRanges": [range] }])
+                    }
+                    "callHierarchy/outgoingCalls" => {
+                        json!([{ "to": other, "fromRanges": [range] }])
+                    }
+                    _ => json!([other]),
+                };
+                reply(&mut out, result);
+            }
+            "textDocument/signatureHelp" => reply(
+                &mut out,
+                json!({ "activeSignature": 1, "activeParameter": 0, "signatures": [
+                    { "label": "f(int a)", "parameters": [{ "label": [2, 7] }] },
+                    { "label": "f(int a, String b)", "parameters": [{ "label": [2, 7] }, { "label": [9, 17] }] },
+                ] }),
             ),
             "test/crash" => std::process::exit(3),
             "shutdown" => {

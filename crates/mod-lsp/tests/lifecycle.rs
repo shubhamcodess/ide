@@ -256,3 +256,68 @@ async fn servers_reports_what_is_missing() {
     assert!(err.is_err());
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn navigation_requests_and_hierarchies() {
+    let t = tempfile::tempdir().unwrap();
+    let k = kernel(t.path()).await;
+    let (_, f) = repo(t.path(), "nav");
+    let at = |extra: Value| {
+        let mut v = json!({ "path": f, "line": 1, "character": 3 });
+        if let (Some(o), Value::Object(e)) = (v.as_object_mut(), extra) {
+            o.extend(e);
+        }
+        v
+    };
+    let imp = call(&k, "lsp.implementation", at(json!({}))).await;
+    assert_eq!(imp["locations"][0]["range"]["start"]["line"], 1);
+    assert_eq!(imp["total"], 1);
+    let td = call(&k, "lsp.type_definition", at(json!({}))).await;
+    assert_eq!(td["locations"][0]["range"]["start"]["line"], 2);
+
+    let inc = call(&k, "lsp.call_hierarchy", at(json!({}))).await;
+    assert_eq!(inc["direction"], "incoming");
+    assert_eq!(inc["items"][0]["name"], "root");
+    assert_eq!(inc["items"][0]["kind"], "method");
+    assert_eq!(inc["results"][0]["item"]["name"], "caller");
+    assert_eq!(inc["results"][0]["ranges"][0]["start"]["line"], 5);
+    let out = call(
+        &k,
+        "lsp.call_hierarchy",
+        at(json!({ "direction": "outgoing" })),
+    )
+    .await;
+    assert_eq!(out["results"][0]["item"]["name"], "callee");
+    // Expanding a result passes its item back; the server sees its data.
+    let next = out["results"][0]["item"]["item"].clone();
+    let deeper = call(
+        &k,
+        "lsp.call_hierarchy",
+        json!({ "item": next, "direction": "outgoing" }),
+    )
+    .await;
+    assert_eq!(deeper["of"]["name"], "callee");
+    assert_eq!(deeper["results"][0]["item"]["detail"]["id"], 2);
+    assert!(deeper["items"].as_array().unwrap().is_empty());
+
+    let sup = call(&k, "lsp.type_hierarchy", at(json!({}))).await;
+    assert_eq!(sup["results"][0]["name"], "Base");
+    let sub = call(
+        &k,
+        "lsp.type_hierarchy",
+        at(json!({ "direction": "subtypes" })),
+    )
+    .await;
+    assert_eq!(sub["results"][0]["name"], "Impl");
+    let bad = k
+        .handle()
+        .plugins()
+        .invoke("lsp.type_hierarchy", at(json!({ "direction": "sideways" })))
+        .await;
+    assert!(bad.is_err());
+
+    let sig = call(&k, "lsp.signature_help", at(json!({}))).await;
+    assert_eq!(sig["active_signature"], 1);
+    assert_eq!(sig["signatures"][1]["parameters"][1]["label"], "String b");
+    k.shutdown().await.unwrap();
+}
