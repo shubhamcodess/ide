@@ -1,0 +1,594 @@
+//! Declarations a test runner cares about, read from Java and Kotlin source
+//! with tree-sitter: package, imports, classes with their annotations,
+//! supertypes and methods. Nothing is resolved here; names stay as written.
+
+use tree_sitter::{Node, Parser, Tree};
+
+use crate::TestError;
+
+/// Source language of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Lang {
+    /// Java.
+    Java,
+    /// Kotlin.
+    Kotlin,
+}
+
+impl Lang {
+    /// The language of a file name, by extension.
+    #[must_use]
+    pub fn of(path: &std::path::Path) -> Option<Self> {
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("java") => Some(Self::Java),
+            Some("kt") => Some(Self::Kotlin),
+            _ => None,
+        }
+    }
+
+    fn grammar(self) -> tree_sitter::Language {
+        match self {
+            Self::Java => mod_lang_java::spec().grammar,
+            Self::Kotlin => mod_lang_kotlin::spec().grammar,
+        }
+    }
+}
+
+/// An annotation as written.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ann {
+    /// Name as written, dotted (`Test`, `org.junit.Test`).
+    pub name: String,
+    /// Arguments as `(key, source text)`; a lone positional value has the
+    /// key `value`.
+    pub args: Vec<(String, String)>,
+}
+
+impl Ann {
+    /// The last segment of the name.
+    #[must_use]
+    pub fn simple(&self) -> &str {
+        self.name.rsplit('.').next().unwrap_or(&self.name)
+    }
+
+    /// The source text of argument `key`.
+    #[must_use]
+    pub fn arg(&self, key: &str) -> Option<&str> {
+        self.args
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// A method or function declared in a class.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Method {
+    /// Name, without Kotlin backticks.
+    pub name: String,
+    /// 0-based line of the declaration.
+    pub line: u32,
+    /// Annotations.
+    pub anns: Vec<Ann>,
+    /// Number of parameters.
+    pub params: usize,
+    /// Declared `public` (Kotlin: not `private`, `protected` or `internal`).
+    pub public: bool,
+    /// Declared `private`.
+    pub private: bool,
+    /// Declared `static`.
+    pub is_static: bool,
+    /// Has no body.
+    pub is_abstract: bool,
+}
+
+/// What kind of type a declaration is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TypeKind {
+    /// A class.
+    #[default]
+    Class,
+    /// An interface.
+    Interface,
+    /// An enum, record, annotation type or Kotlin object.
+    Other,
+}
+
+/// A type declaration.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Class {
+    /// Simple name.
+    pub name: String,
+    /// 0-based line of the declaration.
+    pub line: u32,
+    /// Class, interface or other.
+    pub kind: TypeKind,
+    /// Annotations.
+    pub anns: Vec<Ann>,
+    /// Declared `abstract`.
+    pub is_abstract: bool,
+    /// Java `static` nested class (Kotlin nested classes without `inner`
+    /// count as static).
+    pub is_static: bool,
+    /// Supertypes as written, dotted, without type arguments.
+    pub supers: Vec<String>,
+    /// Methods.
+    pub methods: Vec<Method>,
+    /// Nested types.
+    pub nested: Vec<Class>,
+}
+
+/// An import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Import {
+    /// Dotted path without a trailing `.*`.
+    pub path: String,
+    /// `import a.b.*`.
+    pub wildcard: bool,
+}
+
+/// What one file declares.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unit {
+    /// Package, if declared.
+    pub package: Option<String>,
+    /// Imports, static ones left out.
+    pub imports: Vec<Import>,
+    /// Top-level types.
+    pub classes: Vec<Class>,
+}
+
+/// Parses `src` as `lang`.
+///
+/// # Errors
+/// The grammar could not be loaded or the parser gave up.
+pub fn parse(parser: &mut Parser, lang: Lang, src: &str) -> Result<Unit, TestError> {
+    parser
+        .set_language(&lang.grammar())
+        .map_err(|e| TestError::Parse(e.to_string()))?;
+    let tree: Tree = parser
+        .parse(src, None)
+        .ok_or_else(|| TestError::Parse("the parser produced no tree".to_owned()))?;
+    let root = tree.root_node();
+    let r = Reader { src };
+    Ok(match lang {
+        Lang::Java => r.java_unit(root),
+        Lang::Kotlin => r.kotlin_unit(root),
+    })
+}
+
+struct Reader<'s> {
+    src: &'s str,
+}
+
+fn named_children<'t>(n: Node<'t>) -> Vec<Node<'t>> {
+    let mut c = n.walk();
+    n.named_children(&mut c).collect()
+}
+
+fn all_children<'t>(n: Node<'t>) -> Vec<Node<'t>> {
+    let mut c = n.walk();
+    n.children(&mut c).collect()
+}
+
+fn line(n: Node<'_>) -> u32 {
+    u32::try_from(n.start_position().row).unwrap_or(u32::MAX)
+}
+
+fn has_token(n: Node<'_>, token: &str) -> bool {
+    all_children(n).iter().any(|c| c.kind() == token)
+}
+
+impl Reader<'_> {
+    fn text(&self, n: Node<'_>) -> &str {
+        self.src.get(n.byte_range()).unwrap_or_default()
+    }
+
+    /// Dotted text of a name node with whitespace and comments dropped.
+    fn dotted(&self, n: Node<'_>) -> String {
+        let t = self.text(n);
+        let t = t.split('<').next().unwrap_or(t);
+        t.chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    // ---- Java -------------------------------------------------------------
+
+    fn java_unit(&self, root: Node<'_>) -> Unit {
+        let mut unit = Unit::default();
+        for n in named_children(root) {
+            match n.kind() {
+                "package_declaration" => {
+                    unit.package = named_children(n)
+                        .into_iter()
+                        .find(|c| matches!(c.kind(), "scoped_identifier" | "identifier"))
+                        .map(|c| self.dotted(c));
+                }
+                "import_declaration" if !has_token(n, "static") => {
+                    if let Some(p) = named_children(n)
+                        .into_iter()
+                        .find(|c| matches!(c.kind(), "scoped_identifier" | "identifier"))
+                    {
+                        unit.imports.push(Import {
+                            path: self.dotted(p),
+                            wildcard: has_token(n, "asterisk")
+                                || named_children(n).iter().any(|c| c.kind() == "asterisk"),
+                        });
+                    }
+                }
+                k if is_java_type(k) => unit.classes.push(self.java_class(n)),
+                _ => {}
+            }
+        }
+        unit
+    }
+
+    fn java_modifiers(&self, n: Node<'_>) -> (Vec<Ann>, Vec<String>) {
+        let mut anns = Vec::new();
+        let mut words = Vec::new();
+        let Some(m) = named_children(n)
+            .into_iter()
+            .find(|c| c.kind() == "modifiers")
+        else {
+            return (anns, words);
+        };
+        for c in all_children(m) {
+            if matches!(c.kind(), "marker_annotation" | "annotation") {
+                anns.push(self.java_ann(c));
+            } else {
+                words.push(self.text(c).to_owned());
+            }
+        }
+        (anns, words)
+    }
+
+    fn java_ann(&self, n: Node<'_>) -> Ann {
+        let name = n
+            .child_by_field_name("name")
+            .map(|c| self.dotted(c))
+            .unwrap_or_default();
+        let mut args = Vec::new();
+        if let Some(list) = n.child_by_field_name("arguments") {
+            for a in named_children(list) {
+                if a.kind() == "element_value_pair" {
+                    let k = a
+                        .child_by_field_name("key")
+                        .map(|c| self.text(c).to_owned())
+                        .unwrap_or_default();
+                    let v = a
+                        .child_by_field_name("value")
+                        .map(|c| self.text(c).to_owned())
+                        .unwrap_or_default();
+                    args.push((k, v));
+                } else if a.kind() != "comment" {
+                    args.push(("value".to_owned(), self.text(a).to_owned()));
+                }
+            }
+        }
+        Ann { name, args }
+    }
+
+    fn java_type_name(&self, n: Node<'_>) -> Option<String> {
+        match n.kind() {
+            "type_identifier" | "scoped_type_identifier" => Some(self.dotted(n)),
+            "generic_type" => named_children(n)
+                .into_iter()
+                .next()
+                .and_then(|c| self.java_type_name(c)),
+            _ => None,
+        }
+    }
+
+    fn java_class(&self, n: Node<'_>) -> Class {
+        let (anns, words) = self.java_modifiers(n);
+        let kind = match n.kind() {
+            "class_declaration" => TypeKind::Class,
+            "interface_declaration" => TypeKind::Interface,
+            _ => TypeKind::Other,
+        };
+        let mut supers = Vec::new();
+        if let Some(s) = n.child_by_field_name("superclass") {
+            supers.extend(
+                named_children(s)
+                    .into_iter()
+                    .filter_map(|c| self.java_type_name(c)),
+            );
+        }
+        for field in ["interfaces", "extends"] {
+            if let Some(s) = n.child_by_field_name(field) {
+                for list in named_children(s) {
+                    if list.kind() == "type_list" {
+                        supers.extend(
+                            named_children(list)
+                                .into_iter()
+                                .filter_map(|c| self.java_type_name(c)),
+                        );
+                    } else if let Some(t) = self.java_type_name(list) {
+                        supers.push(t);
+                    }
+                }
+            }
+        }
+        // `extends` lists of interfaces are a plain child in some grammars.
+        for c in named_children(n) {
+            if c.kind() == "extends_interfaces" {
+                for list in named_children(c) {
+                    supers.extend(
+                        named_children(list)
+                            .into_iter()
+                            .filter_map(|t| self.java_type_name(t)),
+                    );
+                }
+            }
+        }
+        supers.dedup();
+        let mut class = Class {
+            name: n
+                .child_by_field_name("name")
+                .map(|c| self.text(c).to_owned())
+                .unwrap_or_default(),
+            line: line(n),
+            kind,
+            anns,
+            is_abstract: words.iter().any(|w| w == "abstract"),
+            is_static: words.iter().any(|w| w == "static"),
+            supers,
+            ..Class::default()
+        };
+        if let Some(body) = n.child_by_field_name("body") {
+            let mut members = named_children(body);
+            // Enum bodies keep members one level down.
+            let extra: Vec<Node<'_>> = members
+                .iter()
+                .filter(|m| m.kind() == "enum_body_declarations")
+                .flat_map(|m| named_children(*m))
+                .collect();
+            members.extend(extra);
+            for m in members {
+                match m.kind() {
+                    "method_declaration" => {
+                        let (anns, words) = self.java_modifiers(m);
+                        let params = m.child_by_field_name("parameters").map_or(0, |p| {
+                            named_children(p)
+                                .iter()
+                                .filter(|c| {
+                                    matches!(c.kind(), "formal_parameter" | "spread_parameter")
+                                })
+                                .count()
+                        });
+                        let in_interface = kind == TypeKind::Interface;
+                        class.methods.push(Method {
+                            name: m
+                                .child_by_field_name("name")
+                                .map(|c| self.text(c).to_owned())
+                                .unwrap_or_default(),
+                            line: line(m),
+                            anns,
+                            params,
+                            public: in_interface || words.iter().any(|w| w == "public"),
+                            private: words.iter().any(|w| w == "private"),
+                            is_static: words.iter().any(|w| w == "static"),
+                            is_abstract: m.child_by_field_name("body").is_none(),
+                        });
+                    }
+                    k if is_java_type(k) => {
+                        let mut nested = self.java_class(m);
+                        if kind == TypeKind::Interface || nested.kind != TypeKind::Class {
+                            nested.is_static = true;
+                        }
+                        class.nested.push(nested);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        class
+    }
+
+    // ---- Kotlin -----------------------------------------------------------
+
+    fn kotlin_unit(&self, root: Node<'_>) -> Unit {
+        let mut unit = Unit::default();
+        for n in named_children(root) {
+            match n.kind() {
+                "package_header" => {
+                    unit.package = named_children(n)
+                        .into_iter()
+                        .find(|c| c.kind() == "qualified_identifier")
+                        .map(|c| self.dotted(c));
+                }
+                "import" => {
+                    if let Some(p) = named_children(n)
+                        .into_iter()
+                        .find(|c| c.kind() == "qualified_identifier")
+                    {
+                        let rest = self
+                            .text(n)
+                            .get(p.end_byte().saturating_sub(n.start_byte())..);
+                        unit.imports.push(Import {
+                            path: self.dotted(p),
+                            wildcard: rest.is_some_and(|r| r.trim_start().starts_with(".*")),
+                        });
+                    }
+                }
+                "class_declaration" | "object_declaration" => {
+                    unit.classes.push(self.kotlin_class(n));
+                }
+                _ => {}
+            }
+        }
+        unit
+    }
+
+    fn kotlin_modifiers(&self, n: Node<'_>) -> (Vec<Ann>, Vec<String>) {
+        let mut anns = Vec::new();
+        let mut words = Vec::new();
+        let Some(m) = named_children(n)
+            .into_iter()
+            .find(|c| c.kind() == "modifiers")
+        else {
+            return (anns, words);
+        };
+        for c in named_children(m) {
+            if c.kind() == "annotation" {
+                anns.push(self.kotlin_ann(c));
+            } else {
+                words.push(self.text(c).trim().to_owned());
+            }
+        }
+        (anns, words)
+    }
+
+    fn kotlin_user_type(&self, n: Node<'_>) -> String {
+        named_children(n)
+            .into_iter()
+            .filter(|c| c.kind() == "identifier")
+            .map(|c| self.text(c))
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+
+    fn kotlin_ann(&self, n: Node<'_>) -> Ann {
+        let mut ann = Ann::default();
+        for c in named_children(n) {
+            match c.kind() {
+                "user_type" => ann.name = self.kotlin_user_type(c),
+                "constructor_invocation" => {
+                    for p in named_children(c) {
+                        match p.kind() {
+                            "user_type" => ann.name = self.kotlin_user_type(p),
+                            "value_arguments" => {
+                                for a in named_children(p) {
+                                    let parts = named_children(a);
+                                    match parts.as_slice() {
+                                        [k, v] if k.kind() == "identifier" => ann.args.push((
+                                            self.text(*k).to_owned(),
+                                            self.text(*v).to_owned(),
+                                        )),
+                                        [v] => ann
+                                            .args
+                                            .push(("value".to_owned(), self.text(*v).to_owned())),
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        ann
+    }
+
+    fn kotlin_class(&self, n: Node<'_>) -> Class {
+        let (anns, words) = self.kotlin_modifiers(n);
+        let kind = if n.kind() == "object_declaration" {
+            TypeKind::Other
+        } else if has_token(n, "interface") {
+            TypeKind::Interface
+        } else if words.iter().any(|w| w == "enum" || w == "annotation") {
+            TypeKind::Other
+        } else {
+            TypeKind::Class
+        };
+        let mut supers = Vec::new();
+        for c in named_children(n) {
+            if c.kind() == "delegation_specifiers" {
+                for spec in named_children(c) {
+                    for t in named_children(spec) {
+                        match t.kind() {
+                            "user_type" => supers.push(self.kotlin_user_type(t)),
+                            "constructor_invocation" => {
+                                if let Some(u) = named_children(t)
+                                    .into_iter()
+                                    .find(|u| u.kind() == "user_type")
+                                {
+                                    supers.push(self.kotlin_user_type(u));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        let mut class = Class {
+            name: n
+                .child_by_field_name("name")
+                .map(|c| unquote(self.text(c)))
+                .unwrap_or_default(),
+            line: line(n),
+            kind,
+            anns,
+            is_abstract: words.iter().any(|w| w == "abstract"),
+            is_static: !words.iter().any(|w| w == "inner"),
+            supers,
+            ..Class::default()
+        };
+        let Some(body) = named_children(n)
+            .into_iter()
+            .find(|c| c.kind() == "class_body")
+        else {
+            return class;
+        };
+        for m in named_children(body) {
+            match m.kind() {
+                "function_declaration" => {
+                    let (anns, words) = self.kotlin_modifiers(m);
+                    let params = named_children(m)
+                        .into_iter()
+                        .find(|c| c.kind() == "function_value_parameters")
+                        .map_or(0, |p| {
+                            named_children(p)
+                                .iter()
+                                .filter(|c| c.kind() == "parameter")
+                                .count()
+                        });
+                    let hidden = words
+                        .iter()
+                        .any(|w| w == "private" || w == "protected" || w == "internal");
+                    class.methods.push(Method {
+                        name: m
+                            .child_by_field_name("name")
+                            .map(|c| unquote(self.text(c)))
+                            .unwrap_or_default(),
+                        line: line(m),
+                        anns,
+                        params,
+                        public: !hidden,
+                        private: words.iter().any(|w| w == "private"),
+                        is_static: false,
+                        is_abstract: !named_children(m)
+                            .iter()
+                            .any(|c| c.kind() == "function_body"),
+                    });
+                }
+                "class_declaration" | "object_declaration" => {
+                    let mut nested = self.kotlin_class(m);
+                    if kind == TypeKind::Interface {
+                        nested.is_static = true;
+                    }
+                    class.nested.push(nested);
+                }
+                _ => {}
+            }
+        }
+        class
+    }
+}
+
+fn is_java_type(kind: &str) -> bool {
+    matches!(
+        kind,
+        "class_declaration"
+            | "interface_declaration"
+            | "enum_declaration"
+            | "record_declaration"
+            | "annotation_type_declaration"
+    )
+}
+
+fn unquote(name: &str) -> String {
+    name.trim_matches('`').to_owned()
+}

@@ -513,6 +513,7 @@ dependencies = [
  "mod-index",
  "mod-lsp",
  "mod-terminal",
+ "mod-tests",
  "mod-toolchains",
  "mod-workspaces",
  "tokio",
@@ -1255,6 +1256,29 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "mod-tests"
+version = "0.1.0"
+dependencies = [
+ "core-kernel",
+ "core-secrets",
+ "core-settings",
+ "mod-build",
+ "mod-lang-java",
+ "mod-lang-kotlin",
+ "mod-toolchains",
+ "plugin-sdk",
+ "roxmltree",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tree-sitter",
 ]
 
 [[package]]

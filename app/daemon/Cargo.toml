@@ -19,6 +19,7 @@ mod-terminal = { path = "../../crates/mod-terminal" }
 mod-toolchains = { path = "../../crates/mod-toolchains" }
 mod-build = { path = "../../crates/mod-build" }
 mod-lsp = { path = "../../crates/mod-lsp" }
+mod-tests = { path = "../../crates/mod-tests" }
 mod-index = { path = "../../crates/mod-index" }
 mod-workspaces = { path = "../../crates/mod-workspaces" }
 tokio.workspace = true

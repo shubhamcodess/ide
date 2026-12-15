@@ -1,0 +1,508 @@
+//! The `dev.core.tests` module: commands for discovery and runs.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use mod_toolchains::{Jdk, Probe};
+use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+
+use crate::report::{self, Counts, TestResult};
+use crate::runner::{self, Selector};
+use crate::{Discovery, Finder};
+
+/// Commands this module contributes.
+pub const COMMANDS: &[&str] = &["test.discover", "test.run", "test.status", "test.stop"];
+
+const DEFAULT_TIMEOUT_MS: u64 = 30 * 60 * 1000;
+const MAX_WAIT_MS: u64 = 60_000;
+const KEEP_FINISHED: usize = 20;
+const LIVE_LINES: usize = 40;
+const FINAL_LINES: usize = 200;
+
+fn fail(msg: impl Into<String>) -> PluginError {
+    PluginError::Failed(msg.into())
+}
+
+fn params<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, PluginError> {
+    let v = if v.is_null() { json!({}) } else { v };
+    serde_json::from_value(v).map_err(|e| fail(format!("invalid parameters: {e}")))
+}
+
+fn dir(p: &Path) -> Result<PathBuf, PluginError> {
+    if p.is_dir() {
+        Ok(p.to_path_buf())
+    } else {
+        Err(fail(format!("{} is not a directory", p.display())))
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+#[derive(Debug, Deserialize)]
+struct DiscoverParams {
+    path: PathBuf,
+    /// Only the classes of this file (relative to `path` or absolute).
+    #[serde(default)]
+    file: Option<PathBuf>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RunParams {
+    path: PathBuf,
+    #[serde(default)]
+    tests: Vec<Selector>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StatusParams {
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(default)]
+    wait_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StopParams {
+    id: u64,
+}
+
+/// Where a run stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    Running,
+    /// Every test that ran passed.
+    Passed,
+    /// A test failed or erred.
+    Failed,
+    /// The build failed before or around the tests (compile errors).
+    BuildFailed,
+    Stopped,
+    TimedOut,
+    /// The run could not start or its job broke.
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Run {
+    id: u64,
+    root: PathBuf,
+    tests: Vec<Selector>,
+    state: State,
+    started_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    elapsed_ms: Option<u64>,
+    command: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exit_code: Option<i32>,
+    counts: Counts,
+    results: Vec<TestResult>,
+    /// Last output lines (live while running).
+    output: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    problems: Vec<String>,
+    #[serde(skip)]
+    job: String,
+    #[serde(skip)]
+    stop_requested: bool,
+}
+
+#[derive(Debug, Default)]
+struct Runs {
+    next: u64,
+    map: BTreeMap<u64, Run>,
+}
+
+/// The tests module.
+#[derive(Debug)]
+pub struct TestsModule {
+    finder: Arc<Finder>,
+    probe: Probe,
+    jdks: OnceLock<Vec<Jdk>>,
+    runs: Arc<Mutex<Runs>>,
+    finished: Arc<Notify>,
+}
+
+impl TestsModule {
+    /// A module that finds JDKs where `probe` says.
+    #[must_use]
+    pub fn with_probe(probe: Probe) -> Self {
+        Self {
+            finder: Arc::new(Finder::new()),
+            probe,
+            jdks: OnceLock::new(),
+            runs: Arc::new(Mutex::new(Runs::default())),
+            finished: Arc::new(Notify::new()),
+        }
+    }
+
+    /// The module for this machine, ready to register.
+    #[must_use]
+    pub fn bundle() -> Arc<dyn Module> {
+        Arc::new(Self::with_probe(Probe::from_env()))
+    }
+
+    fn java_home(&self, ctx: &ModuleContext, root: &Path) -> Option<PathBuf> {
+        let jdks = self.jdks.get_or_init(|| {
+            let probe = ctx.data_dir("toolchains").map_or_else(
+                || self.probe.clone(),
+                |d| self.probe.clone().with_managed(&d),
+            );
+            mod_toolchains::detect(&probe)
+        });
+        mod_toolchains::choose(jdks, mod_toolchains::requirements(root))
+            .jdk
+            .map(|j| j.home)
+    }
+
+    async fn discover(&self, root: PathBuf) -> Result<Discovery, PluginError> {
+        let finder = Arc::clone(&self.finder);
+        tokio::task::spawn_blocking(move || finder.discover(&root))
+            .await
+            .map_err(|e| fail(e.to_string()))?
+            .map_err(|e| fail(e.to_string()))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Runs> {
+        self.runs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn run(&self, ctx: &ModuleContext, p: RunParams) -> Result<Value, PluginError> {
+        let root = dir(&p.path)?;
+        let project = mod_build::read(&root)
+            .map_err(|e| fail(e.to_string()))?
+            .ok_or_else(|| fail(format!("{} has no Maven or Gradle build", root.display())))?;
+        let mut tests = p.tests;
+        // A class without its module: find the module, so only it builds.
+        if tests
+            .iter()
+            .any(|s| s.module.is_none() && s.class.is_some())
+        {
+            let found = self.discover(root.clone()).await?;
+            for s in &mut tests {
+                if s.module.is_none()
+                    && let Some(c) = &s.class
+                {
+                    let outer = c.split('$').next().unwrap_or(c);
+                    s.module = found
+                        .module_of(c)
+                        .or_else(|| found.module_of(outer))
+                        .map(str::to_owned);
+                }
+            }
+        }
+        runner::check(&project, &tests).map_err(|e| fail(e.to_string()))?;
+        let id = {
+            let mut runs = self.lock();
+            if let Some(r) = runs
+                .map
+                .values()
+                .find(|r| r.state == State::Running && r.root == root)
+            {
+                return Err(fail(format!(
+                    "run {} is still going in this worktree; stop it or wait for it",
+                    r.id
+                )));
+            }
+            runs.next += 1;
+            runs.next
+        };
+        let java_home = self.java_home(ctx, &root);
+        let cache = ctx
+            .data_dir("cache")
+            .ok_or_else(|| fail("the host has no cache directory"))?;
+        let work = cache
+            .join("tests")
+            .join(mod_build::cache_key(&root))
+            .join(format!("run-{id}"));
+        let job = format!("run-{id}");
+        let timeout_ms = p.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
+        let plan = runner::plan(
+            &project,
+            &tests,
+            java_home.as_deref(),
+            &work,
+            &job,
+            timeout_ms,
+        )
+        .map_err(|e| fail(e.to_string()))?;
+        let mut command = vec![plan.spec.program.to_string_lossy().into_owned()];
+        command.extend(plan.spec.args.iter().cloned());
+        let run = Run {
+            id,
+            root: root.clone(),
+            tests,
+            state: State::Running,
+            started_ms: now_ms(),
+            elapsed_ms: None,
+            command,
+            notes: plan.notes.clone(),
+            exit_code: None,
+            counts: Counts::default(),
+            results: Vec::new(),
+            output: Vec::new(),
+            problems: Vec::new(),
+            job,
+            stop_requested: false,
+        };
+        let reply = json!(run);
+        {
+            let mut runs = self.lock();
+            runs.map.insert(id, run);
+            prune(&mut runs);
+        }
+        if let Err(e) = ctx.emit(
+            "test.started",
+            json!({ "run": id, "root": root, "tests": reply.get("tests") }),
+        ) {
+            tracing::warn!(error = %e, "test.started was not recorded");
+        }
+        tracing::info!(run = id, root = %root.display(), "starting tests");
+        let ctx = ctx.clone();
+        let runs = Arc::clone(&self.runs);
+        let finished = Arc::clone(&self.finished);
+        tokio::spawn(async move {
+            let dirs = plan.report_dirs.clone();
+            let before = if plan.shared_dirs {
+                let d = dirs.clone();
+                tokio::task::spawn_blocking(move || report::snapshot(&d))
+                    .await
+                    .unwrap_or_default()
+            } else {
+                report::Snapshot::new()
+            };
+            let result = ctx.run_job(plan.spec.clone()).await;
+            let read = tokio::task::spawn_blocking(move || {
+                let files = report::changed_since(&dirs, &before);
+                let mut results = Vec::new();
+                let mut problems = Vec::new();
+                for f in files {
+                    match report::read_file(&f) {
+                        Ok(r) => results.extend(r),
+                        Err(e) => problems.push(e.to_string()),
+                    }
+                }
+                results.sort_by(|a, b| (&a.class, &a.name).cmp(&(&b.class, &b.name)));
+                // Some reporters write a case into two files (nested classes).
+                results.dedup_by(|a, b| a.class == b.class && a.name == b.name);
+                (results, problems)
+            })
+            .await;
+            let (results, mut problems) =
+                read.unwrap_or_else(|e| (Vec::new(), vec![e.to_string()]));
+            let mut summary = json!({ "run": id });
+            {
+                let mut guard = runs.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(run) = guard.map.get_mut(&id) {
+                    let counts = Counts::of(&results);
+                    run.state = match &result {
+                        Err(e) => {
+                            problems.push(e.to_string());
+                            State::Error
+                        }
+                        Ok(_) if run.stop_requested => State::Stopped,
+                        Ok(r) if r.timed_out => State::TimedOut,
+                        Ok(_) if counts.failed + counts.errors > 0 => State::Failed,
+                        Ok(r) if r.success() => State::Passed,
+                        Ok(_) => State::BuildFailed,
+                    };
+                    if let Ok(r) = &result {
+                        run.exit_code = r.exit_code;
+                        run.elapsed_ms = Some(r.elapsed_ms);
+                        let skip = r.output.len().saturating_sub(FINAL_LINES);
+                        run.output = r.output.iter().skip(skip).cloned().collect();
+                    }
+                    run.counts = counts;
+                    run.results = results;
+                    run.problems = problems;
+                    summary = json!({
+                        "run": id,
+                        "root": run.root,
+                        "state": run.state,
+                        "counts": run.counts,
+                        "elapsed_ms": run.elapsed_ms,
+                    });
+                }
+            }
+            if let Err(e) = ctx.emit("test.finished", summary) {
+                tracing::warn!(error = %e, "test.finished was not recorded");
+            }
+            finished.notify_waiters();
+        });
+        Ok(reply)
+    }
+
+    async fn status(&self, ctx: &ModuleContext, p: StatusParams) -> Result<Value, PluginError> {
+        let Some(id) = p.id else {
+            let runs = self.lock();
+            let list: Vec<Value> = runs
+                .map
+                .values()
+                .rev()
+                .map(|r| {
+                    json!({
+                        "id": r.id, "root": r.root, "state": r.state, "tests": r.tests,
+                        "started_ms": r.started_ms, "elapsed_ms": r.elapsed_ms, "counts": r.counts,
+                    })
+                })
+                .collect();
+            return Ok(json!({ "runs": list }));
+        };
+        let wait = Duration::from_millis(p.wait_ms.unwrap_or(0).min(MAX_WAIT_MS));
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let notified = self.finished.notified();
+            {
+                let runs = self.lock();
+                let run = runs
+                    .map
+                    .get(&id)
+                    .ok_or_else(|| fail(format!("no test run {id}")))?;
+                if run.state != State::Running || tokio::time::Instant::now() >= deadline {
+                    let mut run = run.clone();
+                    if run.state == State::Running {
+                        run.output = ctx.job_output(&run.job, LIVE_LINES);
+                        run.elapsed_ms = Some(now_ms().saturating_sub(run.started_ms));
+                    }
+                    return Ok(json!(run));
+                }
+            }
+            let _ = tokio::time::timeout_at(deadline, notified).await;
+        }
+    }
+
+    async fn stop(&self, ctx: &ModuleContext, p: StopParams) -> Result<Value, PluginError> {
+        let job = {
+            let mut runs = self.lock();
+            let run = runs
+                .map
+                .get_mut(&p.id)
+                .ok_or_else(|| fail(format!("no test run {}", p.id)))?;
+            if run.state != State::Running {
+                return Ok(json!({ "stopped": false, "state": run.state }));
+            }
+            run.stop_requested = true;
+            run.job.clone()
+        };
+        let stopped = ctx.stop_job(&job).await?;
+        Ok(json!({ "stopped": stopped }))
+    }
+}
+
+fn prune(runs: &mut Runs) {
+    let done: Vec<u64> = runs
+        .map
+        .values()
+        .filter(|r| r.state != State::Running)
+        .map(|r| r.id)
+        .collect();
+    let extra = done.len().saturating_sub(KEEP_FINISHED);
+    for id in done.into_iter().take(extra) {
+        runs.map.remove(&id);
+    }
+}
+
+/// Keeps only the classes declared in `file`.
+fn only_file(mut d: Discovery, root: &Path, file: &Path) -> Discovery {
+    let rel = file.strip_prefix(root).unwrap_or(file);
+    let rel = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    for m in &mut d.modules {
+        m.classes.retain(|c| c.file == rel);
+    }
+    d.modules.retain(|m| !m.classes.is_empty());
+    d.tests = d
+        .modules
+        .iter()
+        .flat_map(|m| &m.classes)
+        .map(|c| c.methods.len())
+        .sum();
+    d
+}
+
+#[async_trait]
+impl Module for TestsModule {
+    fn manifest(&self) -> Manifest {
+        let strings = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        Manifest {
+            id: "dev.core.tests".to_owned(),
+            version: semver::Version::parse(env!("CARGO_PKG_VERSION"))
+                .unwrap_or_else(|_| semver::Version::new(0, 0, 0)),
+            api: semver::VersionReq {
+                comparators: vec![semver::Comparator {
+                    op: semver::Op::Caret,
+                    major: 1,
+                    minor: Some(4),
+                    patch: None,
+                    pre: semver::Prerelease::EMPTY,
+                }],
+            },
+            kind: plugin_sdk::PluginKind::Builtin,
+            activation: plugin_sdk::Activation {
+                on: strings(&["command:test.*"]),
+            },
+            permissions: plugin_sdk::Permissions {
+                network: Vec::new(),
+                secrets: Vec::new(),
+                fs: strings(&["worktrees:read", "toolchains:read", "cache:write"]),
+                process: true,
+            },
+            contributes: plugin_sdk::Contributes {
+                commands: strings(COMMANDS),
+                ledger_events: strings(&["test.started", "test.finished"]),
+            },
+        }
+    }
+
+    async fn invoke(
+        &self,
+        ctx: &ModuleContext,
+        command: &str,
+        p: Value,
+    ) -> Result<Value, PluginError> {
+        match command {
+            "test.discover" => {
+                let dp: DiscoverParams = params(p)?;
+                let root = dir(&dp.path)?;
+                let found = self.discover(root.clone()).await?;
+                let found = match &dp.file {
+                    Some(f) => only_file(found, &root, f),
+                    None => found,
+                };
+                Ok(json!(found))
+            }
+            "test.run" => self.run(ctx, params(p)?).await,
+            "test.status" => self.status(ctx, params(p)?).await,
+            "test.stop" => self.stop(ctx, params(p)?).await,
+            other => Err(PluginError::UnknownCommand(other.to_owned())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_is_valid() {
+        let m = TestsModule::with_probe(Probe::default()).manifest();
+        assert!(m.validate().is_ok());
+        assert_eq!(m.contributes.commands.len(), COMMANDS.len());
+    }
+}

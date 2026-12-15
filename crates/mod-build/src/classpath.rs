@@ -105,6 +105,37 @@ fn launcher(
     })
 }
 
+/// How to start the build tool of `project`: the repository's wrapper when
+/// it has one, else the tool on `PATH`. Returns the program and the leading
+/// arguments.
+///
+/// # Errors
+/// No wrapper and no build tool on `PATH`.
+pub fn tool_launcher(project: &Project) -> Result<(PathBuf, Vec<String>), BuildError> {
+    match project.tool {
+        Tool::Maven => launcher(
+            &project.root,
+            "mvnw",
+            "mvnw.cmd",
+            if cfg!(windows) {
+                &["mvn.cmd", "mvn.bat"]
+            } else {
+                &["mvn"]
+            },
+        ),
+        Tool::Gradle => launcher(
+            &project.root,
+            "gradlew",
+            "gradlew.bat",
+            if cfg!(windows) {
+                &["gradle.bat", "gradle.cmd"]
+            } else {
+                &["gradle"]
+            },
+        ),
+    }
+}
+
 /// The job that resolves `project`, and where its answer lands.
 ///
 /// # Errors
@@ -123,16 +154,7 @@ pub fn plan(
     };
     let (program, args, collect) = match project.tool {
         Tool::Maven => {
-            let (program, mut args) = launcher(
-                root,
-                "mvnw",
-                "mvnw.cmd",
-                if cfg!(windows) {
-                    &["mvn.cmd", "mvn.bat"]
-                } else {
-                    &["mvn"]
-                },
-            )?;
+            let (program, mut args) = tool_launcher(project)?;
             // The compile phase with compilers skipped lets Maven resolve
             // sibling modules to their output folders without building them.
             args.extend(
@@ -161,16 +183,7 @@ pub fn plan(
             (program, args, Collect::Maven(dirs))
         }
         Tool::Gradle => {
-            let (program, mut args) = launcher(
-                root,
-                "gradlew",
-                "gradlew.bat",
-                if cfg!(windows) {
-                    &["gradle.bat", "gradle.cmd"]
-                } else {
-                    &["gradle"]
-                },
-            )?;
+            let (program, mut args) = tool_launcher(project)?;
             std::fs::create_dir_all(work).map_err(io(work))?;
             let init = work.join("export-classpath.gradle");
             std::fs::write(&init, GRADLE_INIT).map_err(io(&init))?;

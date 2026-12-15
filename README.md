@@ -37,6 +37,7 @@ backend (syntax, search, navigation, files, diffs, terminals). No UI yet.
 | `mod-build` | built-in module: Maven and Gradle project model, links between repositories, cached classpaths |
 | `core-lsp` | small Language Server Protocol client: framing, requests, timeouts, server requests |
 | `mod-lsp` | built-in module: JDT LS and kotlin-lsp started on open, stopped when idle, capped |
+| `mod-tests` | built-in module: JUnit, TestNG and kotlin.test tests found from source; runs through Maven or Gradle with a result per test |
 | `core-kernel` | boots and wires the services, single writer, API methods |
 | `app/daemon` | the daemon binary |
 
@@ -83,7 +84,13 @@ Phase 2 commands, also through `plugin.invoke`:
 `terminal.open|write|resize|read|list|close`.
 
 Phase 3 (in progress): `jdk.list|for_repo|available|install|remove`; `build.model`, `build.links`, `build.classpath`;
-`lsp.servers|status|open|change|close|diagnostics|definition|references|hover|completion|stop|configure|install`.
+`lsp.servers|status|open|change|close|diagnostics|definition|references|hover|completion|stop|configure|install`;
+`test.discover|run|status|stop`.
+
+Tests: `test.discover {path}` lists the tests of a worktree (add `file` for one
+file). `test.run {path, tests: [{module?, class?, method?}]}` starts a run and
+returns its id; `test.status {id, wait_ms}` waits for it and returns live output,
+then a result per test; `test.stop {id}` stops it.
 
 Tools are installed per user, without admin rights, into `<data>/toolchains/`:
 `jdk.install {feature: 21}` fetches Eclipse Temurin, and `lsp.install {language: "java"}`

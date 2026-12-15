@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 3, 0);
+pub const API_VERSION: Version = Version::new(1, 4, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,6 +256,21 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
     /// Invalid spec, spawn failure or unsupported host.
     async fn run_job(&self, _module_id: &str, _spec: JobSpec) -> Result<JobResult, String> {
         Err("run_job is not supported by this host".to_owned())
+    }
+
+    /// Stops a running job's process tree; its `run_job` call then returns.
+    /// Returns `false` when no such job is running. Since API 1.4.
+    ///
+    /// # Errors
+    /// Invalid name or unsupported host.
+    async fn stop_job(&self, _module_id: &str, _name: &str) -> Result<bool, String> {
+        Err("stop_job is not supported by this host".to_owned())
+    }
+
+    /// The newest `n` output lines of a job, running or finished.
+    /// Since API 1.4.
+    fn job_output(&self, _module_id: &str, _name: &str, _n: usize) -> Vec<String> {
+        Vec::new()
     }
 
     /// Starts a long-lived process whose stdin/stdout the module drives (a
@@ -507,6 +522,27 @@ impl ModuleContext {
             .run_job(&self.manifest.id, spec)
             .await
             .map_err(PluginError::Failed)
+    }
+
+    /// Stops one of this module's running jobs; the matching `run_job` call
+    /// returns soon after. `false` when no job of that name is running.
+    /// Since API 1.4.
+    ///
+    /// # Errors
+    /// Permission denied or invalid name.
+    pub async fn stop_job(&self, name: &str) -> Result<bool, PluginError> {
+        self.check_process()?;
+        self.services
+            .stop_job(&self.manifest.id, name)
+            .await
+            .map_err(PluginError::Failed)
+    }
+
+    /// The newest `n` output lines of one of this module's jobs, so a long
+    /// job can be followed while it runs. Since API 1.4.
+    #[must_use]
+    pub fn job_output(&self, name: &str, n: usize) -> Vec<String> {
+        self.services.job_output(&self.manifest.id, name, n)
     }
 
     /// Starts a long-lived stdio service (a language server) under the

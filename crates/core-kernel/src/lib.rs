@@ -265,6 +265,25 @@ impl HostServices for Services {
         run_job(&self.supervisor, module_id, spec).await
     }
 
+    async fn stop_job(&self, module_id: &str, name: &str) -> Result<bool, String> {
+        let id = job_id(module_id, name)?;
+        match self.supervisor.info(&id) {
+            Ok(info) if !info.state.is_terminal() => {
+                self.supervisor.stop(&id).await.map_err(|e| e.to_string())?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn job_output(&self, module_id: &str, name: &str, n: usize) -> Vec<String> {
+        job_id(module_id, name)
+            .ok()
+            .and_then(|id| self.supervisor.logs(&id, n).ok())
+            .map(|lines| lines.into_iter().map(|l| l.text).collect())
+            .unwrap_or_default()
+    }
+
     async fn spawn_service(
         &self,
         module_id: &str,
@@ -344,6 +363,19 @@ fn service_id(module_id: &str, name: &str) -> Result<String, String> {
     }
 }
 
+/// The supervisor id of a module's job.
+fn job_id(module_id: &str, name: &str) -> Result<String, String> {
+    let ok = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if ok {
+        Ok(format!("job.{module_id}.{name}"))
+    } else {
+        Err(format!("invalid job name `{name}`"))
+    }
+}
+
 /// Runs a module's one-off job under the supervisor and waits for it.
 async fn run_job(
     supervisor: &Supervisor,
@@ -351,15 +383,7 @@ async fn run_job(
     spec: plugin_sdk::JobSpec,
 ) -> Result<plugin_sdk::JobResult, String> {
     use core_supervisor::ProcessSpec;
-    let ok = |s: &str| {
-        !s.is_empty()
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-    };
-    if !ok(&spec.name) {
-        return Err(format!("invalid job name `{}`", spec.name));
-    }
-    let id = format!("job.{module_id}.{}", spec.name);
+    let id = job_id(module_id, &spec.name)?;
     let mut p = ProcessSpec::new(&id, "job", spec.program);
     p.args = spec.args;
     p.cwd = spec.cwd;
