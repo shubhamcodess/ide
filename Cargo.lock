@@ -1198,11 +1198,14 @@ dependencies = [
  "core-settings",
  "core-state",
  "plugin-sdk",
+ "regex",
  "semver",
  "serde",
  "serde_json",
  "tempfile",
+ "time",
  "tokio",
+ "toml",
  "tracing",
 ]
 

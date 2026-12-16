@@ -11,9 +11,12 @@ core-git.workspace = true
 core-ledger.workspace = true
 core-state.workspace = true
 plugin-sdk.workspace = true
+regex.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+time.workspace = true
+toml.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 

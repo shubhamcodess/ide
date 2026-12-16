@@ -12,11 +12,16 @@
 //! commit, merge, rebase, cherry-pick, revert or push made as the wrong
 //! identity is blocked with a one-command fix.
 //!
+//! Commit messages follow the commit rules (org setting, repository file)
+//! when any are set: `git.commit` checks the message first and an enforced
+//! rule blocks it with a fix that drafts a compliant message.
+//!
 //! Commands take a `root` (any directory inside the worktree) and an
 //! optional `ws`. A blocked operation answers `{ "blocked": ..., "fix":
 //! { "command", "params" } }` instead of failing, so a client can offer the
 //! fix as one action.
 
+mod commit_rules;
 mod diff;
 mod history_ops;
 mod identity;
@@ -58,6 +63,9 @@ pub const COMMANDS: &[&str] = &[
     "git.unstage",
     "git.discard",
     "git.commit",
+    "git.commit_rules",
+    "git.commit_validate",
+    "git.commit_template",
     "git.branch.create",
     "git.branch.rename",
     "git.branch.delete",
@@ -526,11 +534,65 @@ impl Module for GitModule {
                 .await
             }
             "git.commit" => {
+                let mut warnings = Vec::new();
+                if let Some(message) = p.get("message").and_then(Value::as_str) {
+                    let (loaded, facts) = rule_facts(ctx, &p).await?;
+                    let found = commit_rules::validate(&loaded.rules, message, &facts)?;
+                    if commit_rules::blocks(&loaded.rules, &found) {
+                        let root = PathBuf::from(root_of(&p)?);
+                        return Ok(commit_rules::blocked(&root, &found, None));
+                    }
+                    warnings = found;
+                }
                 let q = p.clone();
-                run(self, ctx, &p, Check::Commit, false, move |r, _| {
+                let mut reply = run(self, ctx, &p, Check::Commit, false, move |r, _| {
                     ops::commit(r, q)
                 })
-                .await
+                .await?;
+                if !warnings.is_empty()
+                    && let Value::Object(map) = &mut reply
+                {
+                    map.insert("rule_warnings".into(), json!(warnings));
+                }
+                Ok(reply)
+            }
+            "git.commit_rules" => {
+                let (loaded, _) = rule_facts(ctx, &p).await?;
+                Ok(json!({
+                    "rules": loaded.rules,
+                    "sources": loaded.sources,
+                    "ignored": loaded.ignored,
+                    "locked": ctx.setting_locked(commit_rules::SETTING),
+                    "tokens": commit_rules::TOKENS,
+                }))
+            }
+            "git.commit_validate" => {
+                let message = p
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| fail("`message` is required"))?
+                    .to_owned();
+                let (loaded, facts) = rule_facts(ctx, &p).await?;
+                let found = commit_rules::validate(&loaded.rules, &message, &facts)?;
+                Ok(json!({
+                    "ok": !commit_rules::blocks(&loaded.rules, &found),
+                    "problems": found,
+                    "active": loaded.rules.active,
+                }))
+            }
+            "git.commit_template" => {
+                let (loaded, facts) = rule_facts(ctx, &p).await?;
+                let d = commit_rules::draft(&loaded.rules, &facts)?;
+                let found = commit_rules::validate(&loaded.rules, &d.message, &facts)?;
+                Ok(json!({
+                    "message": d.message,
+                    "title": d.title,
+                    "body": d.body,
+                    "trailers": d.trailers,
+                    "problems": found,
+                    "staged": facts.changes,
+                    "sources": loaded.sources,
+                }))
             }
             "git.branch.create" | "git.branch.rename" | "git.branch.delete" => {
                 let cmd = command.to_owned();
@@ -646,6 +708,55 @@ impl Module for GitModule {
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct RuleParams {
+    #[serde(default)]
+    summary: Option<String>,
+    #[serde(default)]
+    ticket_title: Option<String>,
+    #[serde(default)]
+    bullets: Option<Vec<String>>,
+    #[serde(default)]
+    agent: Option<String>,
+    #[serde(default)]
+    date: Option<String>,
+}
+
+/// The rules for a worktree and the facts a template or check needs: the
+/// branch, what is staged and the identity commits are made under.
+async fn rule_facts(
+    ctx: &ModuleContext,
+    p: &Value,
+) -> R<(commit_rules::Loaded, commit_rules::Facts)> {
+    let q: RuleParams = serde_json::from_value(p.clone()).unwrap_or_default();
+    let repo = open(root_of(p)?).await?;
+    let setting = ctx.setting(commit_rules::SETTING);
+    let locked = ctx.setting_locked(commit_rules::SETTING);
+    blocking(move || {
+        let loaded = commit_rules::load(&repo.root, setting, locked)?;
+        let eff = identity::effective(&repo)?;
+        let facts = commit_rules::Facts {
+            branch: repo.branch()?,
+            summary: q.summary,
+            ticket_title: q.ticket_title,
+            bullets: q.bullets,
+            changes: commit_rules::staged(&repo)?,
+            author: eff.name,
+            email: eff.email,
+            date: q.date.unwrap_or_else(today),
+            agent: q.agent,
+        };
+        Ok((loaded, facts))
+    })
+    .await
+}
+
+/// Today's date (UTC), `YYYY-MM-DD`.
+fn today() -> String {
+    let d = time::OffsetDateTime::now_utc().date();
+    format!("{:04}-{:02}-{:02}", d.year(), u8::from(d.month()), d.day())
 }
 
 pub(crate) fn context_lines(p: &Value) -> u32 {
