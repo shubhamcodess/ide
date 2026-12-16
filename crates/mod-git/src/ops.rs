@@ -792,7 +792,15 @@ pub(crate) fn push(repo: &Repo, id: Option<&Identity>, own: &[String], p: Value)
     let tracking = format!("refs/remotes/{remote}/{branch}");
     let seen = repo.sha(&tracking)?;
     let upstream = repo.upstream()?;
+    // Nothing to send: answer so and record nothing, so a no-op push never
+    // shows up as work in the history.
+    if upstream.is_some() && seen.as_deref() == Some(head.as_str()) {
+        return Ok(Outcome::reply(
+            json!({ "up_to_date": true, "pushed": branch, "sha": head }),
+        ));
+    }
     let mut args: Vec<String> = vec!["push".into(), "--quiet".into(), "--porcelain".into()];
+    let mut rewrites = false;
     if upstream.is_none() {
         args.push("--set-upstream".into());
     }
@@ -809,7 +817,8 @@ pub(crate) fn push(repo: &Repo, id: Option<&Identity>, own: &[String], p: Value)
                 .collect(),
             None => Vec::new(),
         };
-        if !lost.is_empty() && !q.confirm {
+        rewrites = !lost.is_empty();
+        if rewrites && !q.confirm {
             return Ok(Outcome::reply(json!({
                 "confirm_required": true,
                 "will_lose": { "remote_commits": lost },
@@ -849,7 +858,7 @@ pub(crate) fn push(repo: &Repo, id: Option<&Identity>, own: &[String], p: Value)
             .unwrap_or(0),
         None => 0,
     };
-    let summary = if q.force {
+    let summary = if rewrites {
         format!("Force-pushed {branch} to {remote} (with lease)")
     } else if seen.is_none() {
         format!("Pushed new branch {branch} to {remote}")
@@ -860,9 +869,9 @@ pub(crate) fn push(repo: &Repo, id: Option<&Identity>, own: &[String], p: Value)
         )
     };
     Ok(Outcome::with(
-        json!({ "pushed": branch, "sha": head, "forced": q.force }),
+        json!({ "pushed": branch, "sha": head, "forced": rewrites }),
         "git.pushed",
-        json!({ "branch": branch, "before": seen, "after": head, "summary": summary, "forced": q.force }),
+        json!({ "branch": branch, "before": seen, "after": head, "summary": summary, "forced": rewrites }),
     ))
 }
 

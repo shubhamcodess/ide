@@ -362,6 +362,20 @@ async fn push_pull_and_force_with_lease() {
         git(&one, &["rev-parse", "--abbrev-ref", "@{u}"]).trim(),
         "origin/feature"
     );
+    // Pushing again sends nothing and records nothing.
+    let ops_before = call(&k, "git.ops", json!({ "root": root(&one) })).await["ops"]
+        .as_array()
+        .unwrap()
+        .len();
+    let again = call(&k, "git.push", json!({ "root": root(&one) })).await;
+    assert_eq!(again["up_to_date"], true);
+    let again = call(&k, "git.push", json!({ "root": root(&one), "force": true })).await;
+    assert_eq!(again["up_to_date"], true);
+    let ops_after = call(&k, "git.ops", json!({ "root": root(&one) })).await["ops"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(ops_before, ops_after);
 
     // The other clone pushes to main; the first pulls fast-forward.
     write(&two, "a.txt", "from two\n");
