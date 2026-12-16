@@ -1,0 +1,2122 @@
+//! The run manager: profiles and layers in the ledger, launches under the
+//! supervisor, readiness, the governor, freeze and thaw, logs and hints.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use mod_toolchains::{Jdk, Probe};
+use plugin_sdk::{JobSpec, ModuleContext, PluginError, Secret, ServiceSpec};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+use crate::governor::{self, Seat};
+use crate::jvm;
+use crate::logs::{Log, Sources};
+use crate::profile::{Effective, Kind, Launch, Layer, LayerSpec, PortSpec, Profile, secret_key_ok};
+use crate::{R, fail, now_ms, params, sys};
+
+/// How long a start waits for readiness unless the profile says otherwise.
+const READY_TIMEOUT_MS: u64 = 120_000;
+/// Longest log line kept.
+const MAX_LINE_BYTES: usize = 16 * 1024;
+/// Extra memory a build-tool launch takes (the build tool's own JVM).
+const BUILD_TOOL_MB: u64 = 512;
+/// Compile before launch may take this long.
+const COMPILE_TIMEOUT_MS: u64 = 600_000;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Where a run is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Starting,
+    Running,
+    Stopping,
+    Freezing,
+    Frozen,
+    Stopped,
+    Exited,
+}
+
+impl Status {
+    fn alive(self) -> bool {
+        matches!(
+            self,
+            Self::Starting | Self::Running | Self::Stopping | Self::Freezing
+        )
+    }
+}
+
+/// Values given for one run only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Instance {
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    #[serde(default)]
+    props: BTreeMap<String, String>,
+    #[serde(default)]
+    args: Option<Vec<String>>,
+    #[serde(default)]
+    debug: bool,
+    #[serde(default)]
+    suspend: bool,
+    /// Skip the compile step this once.
+    #[serde(default)]
+    compile: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
+struct State {
+    status: Status,
+    generation: u64,
+    profile: Profile,
+    instance: Instance,
+    pid: Option<u32>,
+    started_ms: u64,
+    ready_ms: Option<u64>,
+    ports: BTreeMap<String, u16>,
+    debug_port: Option<u16>,
+    projected_mb: u64,
+    java: String,
+    jdk_home: PathBuf,
+    crac_dir: Option<PathBuf>,
+    /// How the last freeze was done (`crac` or `stop`).
+    frozen_with: Option<&'static str>,
+    /// The command line with secrets masked.
+    shown_command: Vec<String>,
+    /// The real environment, kept for a CRaC restore.
+    process_env: BTreeMap<String, String>,
+    cwd: PathBuf,
+}
+
+/// One run: a profile in a workspace, and its process when there is one.
+struct Run {
+    key: String,
+    ws: String,
+    name: String,
+    service: String,
+    log: Mutex<Log>,
+    st: Mutex<State>,
+}
+
+/// The run manager.
+pub struct Runner {
+    probe: Probe,
+    jdks: OnceLock<Vec<Jdk>>,
+    ctx: OnceLock<ModuleContext>,
+    runs: Mutex<BTreeMap<String, Arc<Run>>>,
+    /// Serialises admission and spawn, so two starts cannot both fit.
+    gate: tokio::sync::Mutex<()>,
+    sources: Mutex<HashMap<PathBuf, Sources>>,
+}
+
+impl fmt::Debug for Runner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Runner")
+            .field("runs", &lock(&self.runs).keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Runner {
+    pub(crate) fn new(probe: Probe) -> Self {
+        Self {
+            probe,
+            jdks: OnceLock::new(),
+            ctx: OnceLock::new(),
+            runs: Mutex::new(BTreeMap::new()),
+            gate: tokio::sync::Mutex::new(()),
+            sources: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub(crate) fn remember(&self, ctx: &ModuleContext) {
+        let _ = self.ctx.set(ctx.clone());
+    }
+
+    /// Stops every run (the daemon is shutting down).
+    pub(crate) async fn stop_all(&self) {
+        let Some(ctx) = self.ctx.get() else {
+            return;
+        };
+        let runs: Vec<Arc<Run>> = lock(&self.runs).values().cloned().collect();
+        for run in runs {
+            let alive = {
+                let mut st = lock(&run.st);
+                let alive = st.status.alive();
+                if alive {
+                    st.status = Status::Stopping;
+                }
+                alive
+            };
+            if alive && let Err(e) = ctx.stop_service(&run.service, 0).await {
+                tracing::warn!(run = %run.key, error = %e, "stopping a run at shutdown failed");
+            }
+        }
+    }
+
+    fn jdks(&self, ctx: &ModuleContext) -> &[Jdk] {
+        self.jdks.get_or_init(|| {
+            let probe = match ctx.data_dir("toolchains") {
+                Some(t) => self.probe.clone().with_managed(&t),
+                None => self.probe.clone(),
+            };
+            mod_toolchains::detect(&probe)
+        })
+    }
+
+    fn run(&self, key: &str) -> Option<Arc<Run>> {
+        lock(&self.runs).get(key).cloned()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dispatch
+
+pub(crate) async fn invoke(
+    r: &Arc<Runner>,
+    ctx: &ModuleContext,
+    command: &str,
+    p: Value,
+) -> R<Value> {
+    r.remember(ctx);
+    match command {
+        "run.profile.save" => profile_save(ctx, p).await,
+        "run.profile.remove" => profile_remove(ctx, p).await,
+        "run.profile.list" => profile_list(r, ctx, p).await,
+        "run.profile.get" => {
+            let t: Target = params(p)?;
+            let (_, prof) = resolve(ctx, &t).await?;
+            Ok(json!({ "profile": prof }))
+        }
+        "run.profile.export" => {
+            let t: Target = params(p)?;
+            let (_, prof) = resolve(ctx, &t).await?;
+            let toml = prof.to_toml().map_err(fail)?;
+            Ok(json!({ "toml": toml, "file_name": format!("{}.run.toml", prof.name) }))
+        }
+        "run.profile.import" => profile_import(ctx, p).await,
+        "run.layer.save" => layer_save(ctx, p).await,
+        "run.layer.remove" => layer_remove(ctx, p).await,
+        "run.layer.list" => {
+            let rows = ctx
+                .query(
+                    "SELECT scope, name, body FROM run_layers ORDER BY scope, name",
+                    Vec::new(),
+                )
+                .await?;
+            let layers: Vec<Value> = rows
+                .iter()
+                .filter_map(|r| r.get("body").and_then(Value::as_str))
+                .filter_map(|b| serde_json::from_str(b).ok())
+                .collect();
+            Ok(json!({ "layers": layers }))
+        }
+        "run.secret.set" => secret_set(ctx, p),
+        "run.detect" => {
+            #[derive(Deserialize)]
+            struct P {
+                root: String,
+            }
+            let p: P = params(p)?;
+            let root = dir(&p.root)?;
+            let found = tokio::task::spawn_blocking(move || crate::detect::detect(&root))
+                .await
+                .map_err(|e| fail(e.to_string()))?;
+            Ok(json!({ "candidates": found }))
+        }
+        "run.env" => env_cmd(ctx, p).await,
+        "run.plan" => plan_cmd(r, ctx, p).await,
+        "run.start" => {
+            let s: StartParams = params(p)?;
+            start_with_deps(r, ctx, &s).await
+        }
+        "run.stop" => {
+            let t: Target = params(p)?;
+            let run = find_run(r, ctx, &t).await?;
+            stop(ctx, &run, Status::Stopping).await
+        }
+        "run.restart" => restart(r, ctx, p).await,
+        "run.freeze" => freeze(r, ctx, p).await,
+        "run.thaw" => thaw(r, ctx, p).await,
+        "run.list" => Ok(list(r, ctx)),
+        "run.logs" => logs(r, ctx, p).await,
+        "run.hints" => hints(r, ctx, p).await,
+        "run.group.start" => group_start(r, ctx, p).await,
+        "run.group.stop" => group_stop(r, ctx, p).await,
+        "run.governor" => Ok(governor_view(r, ctx)),
+        other => Err(PluginError::UnknownCommand(other.to_owned())),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Profiles and layers
+
+/// Which profile: `run` (`ws/name` or `name`), or `name` and `ws`.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct Target {
+    #[serde(default)]
+    run: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    ws: Option<String>,
+}
+
+impl Target {
+    fn parts(&self) -> R<(Option<String>, String)> {
+        if let Some(run) = &self.run {
+            return Ok(match run.split_once('/') {
+                Some((ws, name)) => (Some(ws.to_owned()), name.to_owned()),
+                None => (self.ws.clone(), run.clone()),
+            });
+        }
+        let name = self
+            .name
+            .clone()
+            .ok_or_else(|| fail("name the profile (`name` or `run`)"))?;
+        Ok((self.ws.clone(), name))
+    }
+}
+
+fn key_of(ws: &str, name: &str) -> String {
+    if ws.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{ws}/{name}")
+    }
+}
+
+fn service_of(key: &str) -> String {
+    let clean: String = key
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '.'
+            }
+        })
+        .collect();
+    format!("run.{clean}")
+}
+
+fn ws_arg(ws: &str) -> Option<String> {
+    (!ws.is_empty()).then(|| ws.to_owned())
+}
+
+fn dir(root: &str) -> R<PathBuf> {
+    let p = PathBuf::from(root);
+    if !p.is_absolute() {
+        return Err(fail(format!("`{root}` is not an absolute path")));
+    }
+    if !p.is_dir() {
+        return Err(fail(format!("`{root}` is not a directory")));
+    }
+    Ok(p)
+}
+
+fn parse_profile(body: &str) -> R<Profile> {
+    serde_json::from_str(body).map_err(|e| fail(format!("stored profile is unreadable: {e}")))
+}
+
+/// The profile a target names: `(workspace, profile)`.
+async fn resolve(ctx: &ModuleContext, t: &Target) -> R<(String, Profile)> {
+    let (ws, name) = t.parts()?;
+    let rows = match &ws {
+        Some(ws) => {
+            ctx.query(
+                "SELECT ws, body FROM run_profiles WHERE ws = ?1 AND name = ?2",
+                vec![json!(ws), json!(name)],
+            )
+            .await?
+        }
+        None => {
+            ctx.query(
+                "SELECT ws, body FROM run_profiles WHERE name = ?1 ORDER BY ws",
+                vec![json!(name)],
+            )
+            .await?
+        }
+    };
+    match rows.as_slice() {
+        [] => Err(fail(format!(
+            "no run profile `{name}`{}",
+            ws.map(|w| format!(" in workspace `{w}`"))
+                .unwrap_or_default()
+        ))),
+        [one] => {
+            let ws = one
+                .get("ws")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let body = one.get("body").and_then(Value::as_str).unwrap_or_default();
+            Ok((ws, parse_profile(body)?))
+        }
+        many => {
+            let list: Vec<&str> = many
+                .iter()
+                .filter_map(|r| r.get("ws").and_then(Value::as_str))
+                .collect();
+            Err(fail(format!(
+                "`{name}` is a profile in several workspaces ({}); pass `ws`",
+                list.join(", ")
+            )))
+        }
+    }
+}
+
+async fn profile_exists(ctx: &ModuleContext, ws: &str, name: &str) -> R<bool> {
+    Ok(!ctx
+        .query(
+            "SELECT 1 AS x FROM run_profiles WHERE ws = ?1 AND name = ?2",
+            vec![json!(ws), json!(name)],
+        )
+        .await?
+        .is_empty())
+}
+
+async fn save(ctx: &ModuleContext, mut prof: Profile, ws: Option<String>) -> R<Value> {
+    if let Some(ws) = ws {
+        prof.ws = (!ws.is_empty()).then_some(ws);
+    }
+    prof.validate().map_err(fail)?;
+    dir(&prof.root)?;
+    let ws = prof.ws.clone().unwrap_or_default();
+    let body = serde_json::to_value(&prof).map_err(|e| fail(e.to_string()))?;
+    let seq = ctx
+        .record("run.profile.saved", ws_arg(&ws), json!({ "profile": body }))
+        .await?;
+    Ok(json!({ "saved": prof.name, "ws": ws, "run": key_of(&ws, &prof.name), "seq": seq }))
+}
+
+async fn profile_save(ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        profile: Profile,
+        #[serde(default)]
+        ws: Option<String>,
+    }
+    let p: P = params(p)?;
+    save(ctx, p.profile, p.ws).await
+}
+
+async fn profile_import(ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        toml: String,
+        #[serde(default)]
+        ws: Option<String>,
+        /// Where the worktree is on this machine.
+        #[serde(default)]
+        root: Option<String>,
+        #[serde(default)]
+        overwrite: bool,
+    }
+    let p: P = params(p)?;
+    let mut prof: Profile =
+        toml::from_str(&p.toml).map_err(|e| fail(format!("not a run profile: {e}")))?;
+    if let Some(root) = p.root {
+        prof.root = root;
+    }
+    let ws = p.ws.clone().unwrap_or_default();
+    if !p.overwrite && profile_exists(ctx, &ws, &prof.name).await? {
+        return Err(fail(format!(
+            "a profile `{}` already exists here; import with `overwrite: true` to replace it",
+            prof.name
+        )));
+    }
+    save(ctx, prof, Some(ws)).await
+}
+
+async fn profile_remove(ctx: &ModuleContext, p: Value) -> R<Value> {
+    let t: Target = params(p)?;
+    let (ws, prof) = resolve(ctx, &t).await?;
+    let seq = ctx
+        .record(
+            "run.profile.removed",
+            ws_arg(&ws),
+            json!({ "ws": ws, "name": prof.name }),
+        )
+        .await?;
+    Ok(json!({ "removed": prof.name, "ws": ws, "seq": seq }))
+}
+
+async fn profile_list(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize, Default)]
+    struct P {
+        #[serde(default)]
+        ws: Option<String>,
+    }
+    let p: P = params(p)?;
+    let rows = match &p.ws {
+        Some(ws) => {
+            ctx.query(
+                "SELECT ws, body FROM run_profiles WHERE ws = ?1 ORDER BY name",
+                vec![json!(ws)],
+            )
+            .await?
+        }
+        None => {
+            ctx.query(
+                "SELECT ws, body FROM run_profiles ORDER BY ws, name",
+                Vec::new(),
+            )
+            .await?
+        }
+    };
+    let mut out = Vec::new();
+    for row in &rows {
+        let Some(prof) = row
+            .get("body")
+            .and_then(Value::as_str)
+            .and_then(|b| parse_profile(b).ok())
+        else {
+            continue;
+        };
+        let ws = row.get("ws").and_then(Value::as_str).unwrap_or_default();
+        let key = key_of(ws, &prof.name);
+        let status = r
+            .run(&key)
+            .map_or(Status::Stopped, |run| lock(&run.st).status);
+        out.push(json!({
+            "run": key, "ws": ws, "name": prof.name, "root": prof.root, "group": prof.group,
+            "kind": prof.kind, "main": prof.main, "module": prof.module, "launch": prof.launch,
+            "depends_on": prof.depends_on, "status": status,
+        }));
+    }
+    Ok(json!({ "profiles": out }))
+}
+
+async fn layer_save(ctx: &ModuleContext, p: Value) -> R<Value> {
+    let l: LayerSpec = params(p)?;
+    if !matches!(l.scope.as_str(), "workspace" | "group") {
+        return Err(fail("a layer's scope is `workspace` or `group`"));
+    }
+    if l.name.trim().is_empty() {
+        return Err(fail("a layer needs the workspace or group `name`"));
+    }
+    let ws = (l.scope == "workspace").then(|| l.name.clone());
+    let seq = ctx
+        .record(
+            "run.layer.saved",
+            ws,
+            json!({ "layer": serde_json::to_value(&l).map_err(|e| fail(e.to_string()))? }),
+        )
+        .await?;
+    Ok(json!({ "saved": { "scope": l.scope, "name": l.name }, "seq": seq }))
+}
+
+async fn layer_remove(ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        scope: String,
+        name: String,
+    }
+    let p: P = params(p)?;
+    let seq = ctx
+        .record(
+            "run.layer.removed",
+            None,
+            json!({ "scope": p.scope, "name": p.name }),
+        )
+        .await?;
+    Ok(json!({ "removed": { "scope": p.scope, "name": p.name }, "seq": seq }))
+}
+
+async fn layer(ctx: &ModuleContext, scope: &str, name: &str) -> R<Option<LayerSpec>> {
+    let rows = ctx
+        .query(
+            "SELECT body FROM run_layers WHERE scope = ?1 AND name = ?2",
+            vec![json!(scope), json!(name)],
+        )
+        .await?;
+    Ok(rows
+        .first()
+        .and_then(|r| r.get("body").and_then(Value::as_str))
+        .and_then(|b| serde_json::from_str(b).ok()))
+}
+
+fn secret_set(ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        key: String,
+        value: String,
+    }
+    let p: P = params(p)?;
+    if !secret_key_ok(&p.key) {
+        return Err(fail("a run secret's key starts with `run/`"));
+    }
+    ctx.set_secret(&p.key, Secret::new(p.value))?;
+    Ok(json!({ "saved": p.key }))
+}
+
+// ---------------------------------------------------------------------------
+// Environment
+
+/// The ports a run will get, with the profile's implicit HTTP port for
+/// Spring web apps.
+fn port_specs(prof: &Profile) -> Vec<PortSpec> {
+    let mut specs = prof.ports.clone();
+    if specs.is_empty() && prof.kind == Kind::SpringBoot && prof.web != Some(false) {
+        specs.push(PortSpec {
+            name: "http".to_owned(),
+            property: Some("server.port".to_owned()),
+            env: None,
+            fixed: None,
+        });
+    }
+    for s in &mut specs {
+        if s.property.is_none()
+            && s.env.is_none()
+            && s.name == "http"
+            && prof.kind == Kind::SpringBoot
+        {
+            s.property = Some("server.port".to_owned());
+        }
+    }
+    specs
+}
+
+fn group_suffix(ctx: &ModuleContext) -> Option<String> {
+    let raw = ctx
+        .setting("run.kafka.group_suffix")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .or_else(|| std::env::var("USER").ok())
+        .or_else(|| std::env::var("USERNAME").ok())?;
+    let clean: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    (!clean.is_empty()).then_some(clean)
+}
+
+/// Values the run manager sets: ports and Kafka isolation.
+fn managed(
+    ctx: &ModuleContext,
+    prof: &Profile,
+    service: &str,
+    ports: &BTreeMap<String, String>,
+    so_far: &Effective,
+) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    let (mut env, mut props) = (BTreeMap::new(), BTreeMap::new());
+    for spec in port_specs(prof) {
+        let Some(v) = ports.get(&spec.name) else {
+            continue;
+        };
+        if let Some(p) = &spec.property {
+            props.insert(p.clone(), v.clone());
+        }
+        if let Some(e) = &spec.env {
+            env.insert(e.clone(), v.clone());
+        }
+    }
+    let spring = matches!(prof.kind, Kind::SpringBoot)
+        || so_far.props.keys().any(|k| k.starts_with("spring."));
+    let kafka = prof
+        .kafka
+        .clone()
+        .or_else(|| (prof.kind == Kind::KafkaStreams).then(Default::default));
+    if let Some(k) = kafka {
+        if let Some(b) = &k.bootstrap {
+            let prop = k.bootstrap_property.clone().unwrap_or_else(|| {
+                if spring {
+                    "spring.kafka.bootstrap-servers"
+                } else {
+                    "bootstrap.servers"
+                }
+                .to_owned()
+            });
+            props.insert(prop, b.clone());
+        }
+        let group_props = if k.group_properties.is_empty() {
+            vec![
+                "spring.kafka.consumer.group-id".to_owned(),
+                "spring.kafka.streams.application-id".to_owned(),
+                "group.id".to_owned(),
+                "application.id".to_owned(),
+            ]
+        } else {
+            k.group_properties.clone()
+        };
+        if let Some(suffix) = group_suffix(ctx) {
+            for gp in group_props {
+                if let Some(base) = so_far.props.get(&gp)
+                    && !base.value.ends_with(&format!("-{suffix}"))
+                {
+                    props.insert(gp, format!("{}-{suffix}", base.value));
+                }
+            }
+        }
+        let state_prop = k.state_dir_property.clone().unwrap_or_else(|| {
+            if spring {
+                "spring.kafka.streams.state-dir"
+            } else {
+                "state.dir"
+            }
+            .to_owned()
+        });
+        if let Some(cache) = ctx.data_dir("cache") {
+            let d = cache.join("run-state").join(service);
+            props.insert(state_prop, d.to_string_lossy().into_owned());
+        }
+    }
+    (env, props)
+}
+
+/// The layered environment. Secrets are read from the keychain only when
+/// `secrets` is set; otherwise they show as masked placeholders.
+async fn effective(
+    ctx: &ModuleContext,
+    prof: &Profile,
+    ws: &str,
+    instance: &Instance,
+    ports: &BTreeMap<String, String>,
+    service: &str,
+    secrets: bool,
+) -> R<(Effective, Vec<String>)> {
+    let mut e = Effective::default();
+    e.layer(
+        Layer::Defaults,
+        &BTreeMap::new(),
+        &jvm::framework_props(prof),
+    );
+    e.layer(Layer::Profile, &prof.env, &prof.props);
+    if !ws.is_empty()
+        && let Some(l) = layer(ctx, "workspace", ws).await?
+    {
+        e.layer(Layer::Workspace, &l.env, &l.props);
+    }
+    if let Some(g) = &prof.group
+        && let Some(l) = layer(ctx, "group", g).await?
+    {
+        e.layer(Layer::Group, &l.env, &l.props);
+    }
+    let (menv, mprops) = managed(ctx, prof, service, ports, &e);
+    e.layer(Layer::Managed, &menv, &mprops);
+    e.layer(Layer::Instance, &instance.env, &instance.props);
+    let mut missing = Vec::new();
+    let mut fetch = |pairs: &BTreeMap<String, String>| -> R<BTreeMap<String, String>> {
+        let mut out = BTreeMap::new();
+        for (name, key) in pairs {
+            if !secrets {
+                out.insert(name.clone(), String::new());
+                continue;
+            }
+            match ctx.secret(key)? {
+                Some(s) => {
+                    out.insert(name.clone(), s.expose().to_owned());
+                }
+                None => missing.push(key.clone()),
+            }
+        }
+        Ok(out)
+    };
+    let senv = fetch(&prof.secret_env)?;
+    let sprops = fetch(&prof.secret_props)?;
+    e.layer(Layer::Secret, &senv, &sprops);
+    Ok((e, missing))
+}
+
+fn values(e: &Effective, mask: bool) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    let pick = |m: &BTreeMap<String, crate::profile::Entry>| {
+        m.iter()
+            .map(|(k, v)| {
+                let value = if mask && v.layer == Layer::Secret {
+                    "********".to_owned()
+                } else {
+                    v.value.clone()
+                };
+                (k.clone(), value)
+            })
+            .collect()
+    };
+    (pick(&e.env), pick(&e.props))
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct StartParams {
+    #[serde(flatten)]
+    target: Target,
+    #[serde(flatten)]
+    instance: Instance,
+    /// Start even when over the memory budget.
+    #[serde(default)]
+    force: bool,
+    /// Wait until the service is ready (default true).
+    #[serde(default)]
+    wait: Option<bool>,
+}
+
+async fn env_cmd(ctx: &ModuleContext, p: Value) -> R<Value> {
+    let s: StartParams = params(p)?;
+    let (ws, prof) = resolve(ctx, &s.target).await?;
+    let service = service_of(&key_of(&ws, &prof.name));
+    let ports: BTreeMap<String, String> = port_specs(&prof)
+        .iter()
+        .map(|p| {
+            (
+                p.name.clone(),
+                p.fixed.map_or_else(|| "auto".to_owned(), |f| f.to_string()),
+            )
+        })
+        .collect();
+    let (e, _) = effective(ctx, &prof, &ws, &s.instance, &ports, &service, false).await?;
+    let missing: Vec<&String> = prof
+        .secret_env
+        .values()
+        .chain(prof.secret_props.values())
+        .filter(|k| ctx.secret(k).ok().flatten().is_none())
+        .collect();
+    let mut shown = e.shown();
+    shown["missing_secrets"] = json!(missing);
+    shown["order"] = json!([
+        "defaults",
+        "profile",
+        "workspace",
+        "group",
+        "managed",
+        "instance",
+        "secret"
+    ]);
+    Ok(shown)
+}
+
+// ---------------------------------------------------------------------------
+// Launch
+
+/// Everything a start needs, worked out before the process exists.
+struct Prepared {
+    program: PathBuf,
+    args: Vec<String>,
+    shown: Vec<String>,
+    env: BTreeMap<String, String>,
+    cwd: PathBuf,
+    jdk: Jdk,
+    jdk_reason: &'static str,
+    projected_mb: u64,
+    ports: BTreeMap<String, u16>,
+    debug_port: Option<u16>,
+    crac_dir: Option<PathBuf>,
+    notes: Vec<String>,
+}
+
+fn physical_mb() -> u64 {
+    sys::physical_mb().unwrap_or(8 * 1024)
+}
+
+fn cache_dir(ctx: &ModuleContext) -> R<PathBuf> {
+    ctx.data_dir("cache")
+        .ok_or_else(|| fail("the host has no cache directory"))
+}
+
+/// The runtime classpath of the profile's module from the build cache.
+fn cached_classpath(
+    ctx: &ModuleContext,
+    prof: &Profile,
+    root: &Path,
+    notes: &mut Vec<String>,
+) -> R<Vec<PathBuf>> {
+    if !prof.classpath.is_empty() {
+        return Ok(prof
+            .classpath
+            .iter()
+            .map(|c| {
+                let p = PathBuf::from(c);
+                if p.is_absolute() { p } else { root.join(p) }
+            })
+            .collect());
+    }
+    let cache = cache_dir(ctx)?;
+    let file = mod_build::classpath_file(&cache, root);
+    let missing = || {
+        PluginError::Failed(
+            json!({
+                "message": "the classpath for this worktree has not been resolved yet",
+                "fix": { "command": "build.classpath", "params": { "path": root } },
+            })
+            .to_string(),
+        )
+    };
+    let cp = mod_build::classpath::load(&file).ok_or_else(missing)?;
+    if let Ok(Some(project)) = mod_build::read(root)
+        && project.fingerprint != cp.fingerprint
+    {
+        notes.push("the build files changed since the classpath was resolved; run build.classpath to refresh it".to_owned());
+    }
+    let module = match &prof.module {
+        Some(m) => m.clone(),
+        None if cp.modules.len() == 1 => cp.modules.keys().next().cloned().unwrap_or_default(),
+        None => {
+            return Err(fail(format!(
+                "this build has several modules ({}); set the profile's `module`",
+                cp.modules.keys().cloned().collect::<Vec<_>>().join(", ")
+            )));
+        }
+    };
+    let sets = cp.modules.get(&module).ok_or_else(|| {
+        fail(format!(
+            "module `{module}` is not in the resolved classpath"
+        ))
+    })?;
+    let main = sets
+        .get("main")
+        .ok_or_else(|| fail(format!("module `{module}` has no main classpath")))?;
+    Ok(main.runtime.clone())
+}
+
+fn module_dir(project: Option<&mod_build::Project>, module: Option<&str>) -> Option<String> {
+    let (p, m) = (project?, module?);
+    p.modules
+        .iter()
+        .find(|b| b.name == m)
+        .map(|b| b.dir.clone())
+}
+
+/// Incremental compile of the module before a direct launch.
+async fn compile(
+    ctx: &ModuleContext,
+    r: &Runner,
+    prof: &Profile,
+    root: &Path,
+    service: &str,
+) -> R<Option<u64>> {
+    let Ok(Some(project)) = mod_build::read(root) else {
+        return Ok(None);
+    };
+    let (program, mut args) =
+        mod_build::classpath::tool_launcher(&project).map_err(|e| fail(e.to_string()))?;
+    match project.tool {
+        mod_build::Tool::Maven => {
+            args.extend(["-B".to_owned(), "-q".to_owned(), "compile".to_owned()]);
+            if let Some(d) =
+                module_dir(Some(&project), prof.module.as_deref()).filter(|d| !d.is_empty())
+            {
+                args.extend(["-pl".to_owned(), d, "-am".to_owned()]);
+            }
+        }
+        mod_build::Tool::Gradle => {
+            args.extend(["--console=plain".to_owned(), "-q".to_owned()]);
+            args.push(match prof.module.as_deref() {
+                Some(m) if m != ":" => format!("{m}:classes"),
+                _ => "classes".to_owned(),
+            });
+        }
+    }
+    let mut env = BTreeMap::new();
+    if let Some(j) = mod_toolchains::choose(r.jdks(ctx), mod_toolchains::requirements(root)).jdk {
+        env.insert(
+            "JAVA_HOME".to_owned(),
+            j.home.to_string_lossy().into_owned(),
+        );
+    }
+    let res = ctx
+        .run_job(JobSpec {
+            name: format!("{service}.compile"),
+            program,
+            args,
+            cwd: Some(root.to_path_buf()),
+            env,
+            timeout_ms: COMPILE_TIMEOUT_MS,
+            memory_bytes: None,
+            tail_lines: 40,
+        })
+        .await?;
+    if !res.success() {
+        return Err(fail(format!(
+            "compile failed{}:\n{}",
+            if res.timed_out { " (timed out)" } else { "" },
+            res.output.join("\n")
+        )));
+    }
+    Ok(Some(res.elapsed_ms))
+}
+
+/// Picks ports: the profile's fixed one, else this run's last one if still
+/// free, else a fresh one no other run holds.
+fn alloc_ports(
+    prof: &Profile,
+    prev: &BTreeMap<String, u16>,
+    taken: &BTreeSet<u16>,
+) -> R<BTreeMap<String, u16>> {
+    let mut out = BTreeMap::new();
+    let mut used = taken.clone();
+    for spec in port_specs(prof) {
+        let port = if let Some(f) = spec.fixed {
+            f
+        } else if let Some(&p) = prev.get(&spec.name)
+            && !used.contains(&p)
+            && !sys::port_open(p)
+        {
+            p
+        } else {
+            let mut found = None;
+            for _ in 0..20 {
+                if let Some(p) = sys::free_port()
+                    && !used.contains(&p)
+                {
+                    found = Some(p);
+                    break;
+                }
+            }
+            found.ok_or_else(|| fail("no free port"))?
+        };
+        used.insert(port);
+        out.insert(spec.name.clone(), port);
+    }
+    Ok(out)
+}
+
+fn taken_ports(r: &Runner, except: &str) -> BTreeSet<u16> {
+    lock(&r.runs)
+        .values()
+        .filter(|run| run.key != except)
+        .flat_map(|run| {
+            let st = lock(&run.st);
+            if st.status.alive() || st.status == Status::Frozen {
+                st.ports
+                    .values()
+                    .copied()
+                    .chain(st.debug_port)
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            }
+        })
+        .collect()
+}
+
+const GRADLE_INIT: &str = r#"// Written by the run manager: JVM options and arguments for run tasks.
+allprojects {
+    tasks.withType(JavaExec).configureEach { t ->
+        def j = System.getProperty("run.jvmArgs")
+        if (j) { t.jvmArgs(j.split("\u001f") as List) }
+        def a = System.getProperty("run.args")
+        if (a) { t.args(a.split("\u001f") as List) }
+    }
+}
+"#;
+
+/// The build tool's run task, for profiles that cannot launch directly.
+fn build_tool_command(
+    ctx: &ModuleContext,
+    prof: &Profile,
+    root: &Path,
+    service: &str,
+    jvm: &[String],
+    args: &[String],
+) -> R<(PathBuf, Vec<String>, BTreeMap<String, String>)> {
+    let project = mod_build::read(root)
+        .map_err(|e| fail(e.to_string()))?
+        .ok_or_else(|| fail("no Maven or Gradle build here"))?;
+    let (program, mut a) =
+        mod_build::classpath::tool_launcher(&project).map_err(|e| fail(e.to_string()))?;
+    let mut env = BTreeMap::new();
+    match project.tool {
+        mod_build::Tool::Maven => {
+            a.push("-B".to_owned());
+            if let Some(d) =
+                module_dir(Some(&project), prof.module.as_deref()).filter(|d| !d.is_empty())
+            {
+                a.extend(["-pl".to_owned(), d]);
+            }
+            if prof.kind == Kind::Main {
+                // exec:java runs inside Maven's JVM.
+                a.push("exec:java".to_owned());
+                if let Some(m) = &prof.main {
+                    a.push(format!("-Dexec.mainClass={m}"));
+                }
+                if !args.is_empty() {
+                    a.push(format!("-Dexec.args={}", args.join(" ")));
+                }
+                env.insert("MAVEN_OPTS".to_owned(), jvm.join(" "));
+            } else {
+                a.push("spring-boot:run".to_owned());
+                a.push(format!("-Dspring-boot.run.jvmArguments={}", jvm.join(" ")));
+                if !args.is_empty() {
+                    a.push(format!("-Dspring-boot.run.arguments={}", args.join(",")));
+                }
+            }
+        }
+        mod_build::Tool::Gradle => {
+            let work = cache_dir(ctx)?.join("run-gradle");
+            std::fs::create_dir_all(&work)
+                .map_err(|e| fail(format!("cannot create {}: {e}", work.display())))?;
+            let init = work.join("run.gradle");
+            std::fs::write(&init, GRADLE_INIT)
+                .map_err(|e| fail(format!("cannot write {}: {e}", init.display())))?;
+            a.extend([
+                "--console=plain".to_owned(),
+                "--init-script".to_owned(),
+                init.to_string_lossy().into_owned(),
+                format!("-Drun.jvmArgs={}", jvm.join("\u{1f}")),
+            ]);
+            if !args.is_empty() {
+                a.push(format!("-Drun.args={}", args.join("\u{1f}")));
+            }
+            let task = if prof.kind == Kind::SpringBoot {
+                "bootRun"
+            } else {
+                "run"
+            };
+            a.push(match prof.module.as_deref() {
+                Some(m) if m != ":" => format!("{m}:{task}"),
+                _ => task.to_owned(),
+            });
+        }
+    }
+    let _ = service;
+    Ok((program, a, env))
+}
+
+/// Works out the command line, environment and memory of a start.
+#[allow(clippy::too_many_lines)]
+async fn prepare(
+    r: &Runner,
+    ctx: &ModuleContext,
+    ws: &str,
+    prof: &Profile,
+    instance: &Instance,
+    prev_ports: &BTreeMap<String, u16>,
+    dry_run: bool,
+) -> R<Prepared> {
+    let key = key_of(ws, &prof.name);
+    let service = service_of(&key);
+    let root = dir(&prof.root)?;
+    let mut notes = Vec::new();
+    let (jdk, jdk_reason) = jvm::runtime(prof, r.jdks(ctx), &root).ok_or_else(|| {
+        fail("no JDK found for this profile; install one with toolchains.install or set `runtime`")
+    })?;
+    let physical = physical_mb();
+    let ports = if dry_run {
+        port_specs(prof)
+            .iter()
+            .map(|s| (s.name.clone(), s.fixed.unwrap_or(0)))
+            .collect()
+    } else {
+        alloc_ports(prof, prev_ports, &taken_ports(r, &key))?
+    };
+    let port_text: BTreeMap<String, String> = ports
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                if *v == 0 {
+                    "auto".to_owned()
+                } else {
+                    v.to_string()
+                },
+            )
+        })
+        .collect();
+    let (eff, missing) = effective(ctx, prof, ws, instance, &port_text, &service, !dry_run).await?;
+    if !missing.is_empty() {
+        return Err(fail(format!(
+            "these secrets are not in the keychain yet: {}; add them with run.secret.set",
+            missing.join(", ")
+        )));
+    }
+    let (env, props) = values(&eff, false);
+    let (_, shown_props) = values(&eff, true);
+    let debug_port = if instance.debug {
+        if dry_run {
+            Some(0)
+        } else {
+            let taken = taken_ports(r, &key);
+            let mut p = None;
+            for _ in 0..20 {
+                if let Some(x) = sys::free_port()
+                    && !taken.contains(&x)
+                    && !ports.values().any(|v| *v == x)
+                {
+                    p = Some(x);
+                    break;
+                }
+            }
+            Some(p.ok_or_else(|| fail("no free port for the debugger"))?)
+        }
+    } else {
+        None
+    };
+    let mut flags = jvm::dev_flags(prof, jdk.major, physical);
+    let crac_dir = if prof.launch == Launch::Direct
+        && jvm::crac_capable(&jdk)
+        && ctx.setting("run.crac").and_then(|v| v.as_bool()) != Some(false)
+    {
+        let d = cache_dir(ctx)?.join("run-crac").join(&service);
+        flags.push(format!("-XX:CRaCCheckpointTo={}", d.to_string_lossy()));
+        Some(d)
+    } else {
+        None
+    };
+    if let Some(port) = debug_port {
+        flags.push(jvm::debug_agent(port, instance.suspend));
+    }
+    let args = instance.args.clone().unwrap_or_else(|| prof.args.clone());
+    let mut process_env = env;
+    process_env
+        .entry("JAVA_HOME".to_owned())
+        .or_insert_with(|| jdk.home.to_string_lossy().into_owned());
+    let mut projected = u64::from(jvm::projected_mb(prof, physical));
+    let cwd = match &prof.cwd {
+        Some(c) if Path::new(c).is_absolute() => PathBuf::from(c),
+        Some(c) => root.join(c),
+        None => root.clone(),
+    };
+    let (program, real, shown) = match prof.launch {
+        Launch::Direct => {
+            let main = prof
+                .main
+                .clone()
+                .ok_or_else(|| fail("a direct launch needs `main`"))?;
+            let cp = cached_classpath(ctx, prof, &root, &mut notes)?;
+            if ctx.setting("run.cds").and_then(|v| v.as_bool()) != Some(false) {
+                let cds = cache_dir(ctx)?.join("run-cds");
+                if !dry_run {
+                    std::fs::create_dir_all(&cds)
+                        .map_err(|e| fail(format!("cannot create {}: {e}", cds.display())))?;
+                }
+                match jvm::cds_flags(&cds, &jdk, &cp) {
+                    Ok(f) => flags.extend(f),
+                    Err(why) => notes.push(why.to_owned()),
+                }
+            }
+            let real = jvm::direct_args(&flags, &prof.vm_args, &props, &cp, &main, &args);
+            let shown = jvm::direct_args(&flags, &prof.vm_args, &shown_props, &cp, &main, &args);
+            (jvm::java_bin(&jdk.home), real, shown)
+        }
+        Launch::BuildTool => {
+            projected += BUILD_TOOL_MB;
+            let jvm_opts = |p: &BTreeMap<String, String>| {
+                let mut v = flags.clone();
+                v.extend(prof.vm_args.iter().cloned());
+                v.extend(p.iter().map(|(k, v)| format!("-D{k}={v}")));
+                v
+            };
+            let (program, real, extra_env) =
+                build_tool_command(ctx, prof, &root, &service, &jvm_opts(&props), &args)?;
+            let (_, shown, _) =
+                build_tool_command(ctx, prof, &root, &service, &jvm_opts(&shown_props), &args)?;
+            process_env.extend(extra_env);
+            notes.push("launched through the build tool: freeze is a stop, and the heap numbers are the build tool's".to_owned());
+            (program, real, shown)
+        }
+    };
+    let mut shown_command = vec![program.to_string_lossy().into_owned()];
+    shown_command.extend(shown);
+    Ok(Prepared {
+        program,
+        args: real,
+        shown: shown_command,
+        env: process_env,
+        cwd,
+        jdk,
+        jdk_reason,
+        projected_mb: projected,
+        ports,
+        debug_port,
+        crac_dir,
+        notes,
+    })
+}
+
+/// Seats for every live run, and what the IDE's other processes use.
+fn seats(r: &Runner, except: &str) -> (Vec<Seat>, u64) {
+    let runs: Vec<Arc<Run>> = lock(&r.runs).values().cloned().collect();
+    let now = now_ms();
+    let live: Vec<(Arc<Run>, State)> = runs
+        .into_iter()
+        .filter_map(|run| {
+            let st = lock(&run.st).clone();
+            st.status.alive().then_some((run, st))
+        })
+        .collect();
+    let pids: Vec<u32> = live.iter().filter_map(|(_, st)| st.pid).collect();
+    let usage = sys::usage(&pids);
+    let out = live
+        .iter()
+        .filter(|(run, _)| run.key != except)
+        .map(|(run, st)| {
+            let last = lock(&run.log).last_at_ms.max(st.started_ms);
+            Seat {
+                run: run.key.clone(),
+                projected_mb: st.projected_mb,
+                rss_mb: st.pid.and_then(|p| usage.get(&p)).map(|u| u.rss_mb),
+                idle_min: now.saturating_sub(last) / 60_000,
+                crac: st.crac_dir.is_some(),
+            }
+        })
+        .collect();
+    let others = sys::others_mb(std::process::id(), &pids);
+    (out, others)
+}
+
+fn budget(ctx: &ModuleContext) -> (u64, bool) {
+    let economy = ctx.setting("resources.economy").and_then(|v| v.as_bool()) == Some(true);
+    let explicit = ctx
+        .setting("resources.memory_budget_mb")
+        .and_then(|v| v.as_u64());
+    (
+        governor::budget_mb(physical_mb(), economy, explicit),
+        economy,
+    )
+}
+
+async fn spawn(
+    ctx: &ModuleContext,
+    run: &Arc<Run>,
+    program: &Path,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> R<(Option<u32>, u64)> {
+    let (program, args) = if cfg!(unix) {
+        // Merge stderr into stdout so log lines keep their order.
+        let mut a = vec![
+            "-c".to_owned(),
+            "exec \"$0\" \"$@\" 2>&1".to_owned(),
+            program.to_string_lossy().into_owned(),
+        ];
+        a.extend(args.iter().cloned());
+        (PathBuf::from("/bin/sh"), a)
+    } else {
+        (program.to_path_buf(), args.to_vec())
+    };
+    let io = ctx
+        .spawn_service(ServiceSpec {
+            name: run.service.clone(),
+            program,
+            args,
+            cwd: Some(cwd.to_path_buf()),
+            env: env.clone(),
+            memory_bytes: None,
+            log_lines: 2_000,
+        })
+        .await?;
+    let generation = {
+        let mut st = lock(&run.st);
+        st.generation += 1;
+        st.pid = io.pid;
+        st.generation
+    };
+    let reader = Arc::clone(run);
+    let ctx2 = ctx.clone();
+    tokio::spawn(async move {
+        let mut out = BufReader::new(io.stdout);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match out.read_until(b'\n', &mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                        buf.pop();
+                    }
+                    buf.truncate(MAX_LINE_BYTES);
+                    let text = String::from_utf8_lossy(&buf).into_owned();
+                    lock(&reader.log).push(text, now_ms());
+                }
+            }
+        }
+        drop(io.stdin);
+        ended(&ctx2, &reader, generation).await;
+    });
+    Ok((io.pid, generation))
+}
+
+/// The process's output closed: it stopped, froze or exited by itself.
+async fn ended(ctx: &ModuleContext, run: &Run, generation: u64) {
+    let (how, ws) = {
+        let mut st = lock(&run.st);
+        if st.generation != generation {
+            return;
+        }
+        let (next, how) = match st.status {
+            Status::Stopping => (Status::Stopped, "stopped"),
+            Status::Freezing => (Status::Frozen, "frozen"),
+            _ => (Status::Exited, "exited"),
+        };
+        st.status = next;
+        st.pid = None;
+        (how, run.ws.clone())
+    };
+    if cfg!(windows) {
+        // stderr went to the supervisor's log; keep its tail with the run.
+        let tail = ctx.service_logs(&run.service, 200);
+        let mut log = lock(&run.log);
+        for l in tail {
+            log.push(l, now_ms());
+        }
+    }
+    let event = if how == "frozen" {
+        "run.frozen"
+    } else {
+        "run.stopped"
+    };
+    let summary = match how {
+        "frozen" => format!("Froze {}", run.name),
+        "stopped" => format!("Stopped {}", run.name),
+        _ => format!("{} exited", run.name),
+    };
+    if let Err(e) = ctx
+        .record(
+            event,
+            ws_arg(&ws),
+            json!({ "run": run.key, "name": run.name, "how": how, "summary": summary }),
+        )
+        .await
+    {
+        tracing::warn!(run = %run.key, error = %e, "recording the end of a run failed");
+    }
+}
+
+/// Waits until the run is ready by its profile's rule.
+async fn wait_ready(
+    run: &Run,
+    prof: &Profile,
+    ports: &BTreeMap<String, u16>,
+    from_line: u64,
+) -> R<u64> {
+    let started = Instant::now();
+    let ready = prof.ready.clone().unwrap_or_default();
+    let port = ready
+        .port
+        .as_ref()
+        .and_then(|n| ports.get(n).copied())
+        .or_else(|| {
+            (prof.ready.is_none() && prof.kind == Kind::SpringBoot)
+                .then(|| ports.get("http").copied())
+                .flatten()
+        });
+    let text = ready.log.clone();
+    let timeout = Duration::from_millis(ready.timeout_ms.unwrap_or(READY_TIMEOUT_MS));
+    loop {
+        let status = lock(&run.st).status;
+        if !status.alive() {
+            let tail: Vec<String> = lock(&run.log)
+                .select(from_line, None, None, 30)
+                .into_iter()
+                .map(|l| l.text)
+                .collect();
+            return Err(fail(format!(
+                "{} exited while starting:\n{}",
+                run.name,
+                tail.join("\n")
+            )));
+        }
+        let mut ok = true;
+        if let Some(p) = port {
+            ok &= tokio::task::spawn_blocking(move || sys::port_open(p))
+                .await
+                .unwrap_or(false);
+        }
+        if let Some(t) = &text {
+            ok &= !lock(&run.log)
+                .select(from_line, None, Some(t), 1)
+                .is_empty();
+        }
+        if ok {
+            return Ok(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        }
+        if started.elapsed() > timeout {
+            return Err(fail(format!(
+                "{} is running but not ready after {} s; see run.logs",
+                run.name,
+                timeout.as_secs()
+            )));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn run_entry(r: &Runner, ws: &str, prof: &Profile) -> Arc<Run> {
+    let key = key_of(ws, &prof.name);
+    let mut runs = lock(&r.runs);
+    Arc::clone(runs.entry(key.clone()).or_insert_with(|| {
+        Arc::new(Run {
+            service: service_of(&key),
+            key,
+            ws: ws.to_owned(),
+            name: prof.name.clone(),
+            log: Mutex::new(Log::default()),
+            st: Mutex::new(State {
+                status: Status::Stopped,
+                generation: 0,
+                profile: prof.clone(),
+                instance: Instance::default(),
+                pid: None,
+                started_ms: 0,
+                ready_ms: None,
+                ports: BTreeMap::new(),
+                debug_port: None,
+                projected_mb: 0,
+                java: String::new(),
+                jdk_home: PathBuf::new(),
+                crac_dir: None,
+                frozen_with: None,
+                shown_command: Vec::new(),
+                process_env: BTreeMap::new(),
+                cwd: PathBuf::new(),
+            }),
+        })
+    }))
+}
+
+/// Starts one profile (its dependencies must be up already).
+#[allow(clippy::too_many_lines)]
+async fn start_one(
+    r: &Runner,
+    ctx: &ModuleContext,
+    ws: &str,
+    prof: &Profile,
+    instance: &Instance,
+    force: bool,
+    wait: bool,
+) -> R<Value> {
+    ctx.check_process()?;
+    let run = run_entry(r, ws, prof);
+    {
+        let st = lock(&run.st);
+        if st.status.alive() {
+            return Ok(
+                json!({ "run": run.key, "already_running": true, "status": st.status, "pid": st.pid, "ports": st.ports }),
+            );
+        }
+    }
+    let mut compile_ms = None;
+    if prof.launch == Launch::Direct
+        && prof.classpath.is_empty()
+        && instance.compile.unwrap_or(prof.compile)
+    {
+        compile_ms = compile(ctx, r, prof, Path::new(&prof.root), &run.service).await?;
+    }
+    let gate = r.gate.lock().await;
+    let prev_ports = lock(&run.st).ports.clone();
+    let prep = prepare(r, ctx, ws, prof, instance, &prev_ports, false).await?;
+    if !force {
+        let (budget_mb, _) = budget(ctx);
+        let (seats, others) = seats(r, &run.key);
+        if let Some(mut over) =
+            governor::admit(budget_mb, others, &seats, prep.projected_mb, &run.key)
+        {
+            over["run"] = json!(run.key);
+            return Ok(over);
+        }
+    }
+    let first_line = lock(&run.log).last();
+    {
+        let mut st = lock(&run.st);
+        st.status = Status::Starting;
+        st.profile = prof.clone();
+        st.instance = instance.clone();
+        st.started_ms = now_ms();
+        st.ready_ms = None;
+        st.ports = prep.ports.clone();
+        st.debug_port = prep.debug_port;
+        st.projected_mb = prep.projected_mb;
+        st.java = prep.jdk.version.clone();
+        st.jdk_home = prep.jdk.home.clone();
+        st.crac_dir = prep.crac_dir.clone();
+        st.frozen_with = None;
+        st.shown_command = prep.shown.clone();
+        st.process_env = prep.env.clone();
+        st.cwd = prep.cwd.clone();
+    }
+    if let Some(d) = &prep.crac_dir {
+        let _ = std::fs::remove_dir_all(d);
+    }
+    let spawned = spawn(ctx, &run, &prep.program, &prep.args, &prep.env, &prep.cwd).await;
+    drop(gate);
+    let (pid, _) = match spawned {
+        Ok(v) => v,
+        Err(e) => {
+            lock(&run.st).status = Status::Exited;
+            return Err(e);
+        }
+    };
+    let ready_ms = if wait {
+        Some(wait_ready(&run, prof, &prep.ports, first_line).await?)
+    } else {
+        None
+    };
+    {
+        let mut st = lock(&run.st);
+        if st.status == Status::Starting {
+            st.status = Status::Running;
+        }
+        st.ready_ms = ready_ms;
+    }
+    let summary = match prep.ports.values().next() {
+        Some(p) => format!("Started {} on port {p}", prof.name),
+        None => format!("Started {}", prof.name),
+    };
+    ctx.record(
+        "run.started",
+        ws_arg(ws),
+        json!({
+            "run": run.key, "name": prof.name, "pid": pid, "ports": prep.ports,
+            "debug_port": prep.debug_port, "java": prep.jdk.version, "projected_mb": prep.projected_mb,
+            "launch": prof.launch, "summary": summary,
+        }),
+    )
+    .await?;
+    Ok(json!({
+        "run": run.key,
+        "status": lock(&run.st).status,
+        "pid": pid,
+        "ports": prep.ports,
+        "debug_port": prep.debug_port,
+        "java": { "version": prep.jdk.version, "home": prep.jdk.home, "why": prep.jdk_reason },
+        "projected_mb": prep.projected_mb,
+        "compile_ms": compile_ms,
+        "ready_ms": ready_ms,
+        "command": prep.shown,
+        "notes": prep.notes,
+    }))
+}
+
+/// Profiles in start order: dependencies first.
+async fn start_order(ctx: &ModuleContext, ws: &str, first: Profile) -> R<Vec<Profile>> {
+    let mut order: Vec<Profile> = Vec::new();
+    let mut visiting: Vec<String> = Vec::new();
+    // Iterative depth-first walk: (profile, deps pushed?).
+    let mut stack: Vec<(Profile, bool)> = vec![(first, false)];
+    while let Some((prof, expanded)) = stack.pop() {
+        if order.iter().any(|p| p.name == prof.name) {
+            continue;
+        }
+        if expanded {
+            visiting.retain(|n| n != &prof.name);
+            order.push(prof);
+            continue;
+        }
+        if visiting.contains(&prof.name) {
+            return Err(fail(format!(
+                "`{}` is part of a dependency cycle",
+                prof.name
+            )));
+        }
+        visiting.push(prof.name.clone());
+        let deps = prof.depends_on.clone();
+        stack.push((prof, true));
+        for d in deps.iter().rev() {
+            if order.iter().any(|p| &p.name == d) {
+                continue;
+            }
+            if visiting.contains(d) {
+                return Err(fail(format!("`{d}` is part of a dependency cycle")));
+            }
+            let t = Target {
+                name: Some(d.clone()),
+                ws: Some(ws.to_owned()),
+                run: None,
+            };
+            let (_, dp) = resolve(ctx, &t).await?;
+            stack.push((dp, false));
+        }
+    }
+    Ok(order)
+}
+
+async fn start_with_deps(r: &Runner, ctx: &ModuleContext, s: &StartParams) -> R<Value> {
+    let (ws, prof) = resolve(ctx, &s.target).await?;
+    let order = start_order(ctx, &ws, prof.clone()).await?;
+    let mut deps = Vec::new();
+    for dep in order.iter().filter(|p| p.name != prof.name) {
+        let v = start_one(r, ctx, &ws, dep, &Instance::default(), s.force, true).await?;
+        if v.get("admission").is_some() {
+            return Ok(v);
+        }
+        deps.push(v);
+    }
+    let mut v = start_one(
+        r,
+        ctx,
+        &ws,
+        &prof,
+        &s.instance,
+        s.force,
+        s.wait.unwrap_or(true),
+    )
+    .await?;
+    if !deps.is_empty() {
+        v["dependencies"] = json!(deps);
+    }
+    Ok(v)
+}
+
+async fn plan_cmd(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let s: StartParams = params(p)?;
+    let (ws, prof) = resolve(ctx, &s.target).await?;
+    let key = key_of(&ws, &prof.name);
+    let prep = prepare(r, ctx, &ws, &prof, &s.instance, &BTreeMap::new(), true).await?;
+    let (budget_mb, economy) = budget(ctx);
+    let (seats, others) = seats(r, &key);
+    let admission = governor::admit(budget_mb, others, &seats, prep.projected_mb, &key);
+    let order = start_order(ctx, &ws, prof.clone()).await?;
+    Ok(json!({
+        "run": key,
+        "command": prep.shown,
+        "cwd": prep.cwd,
+        "java": { "version": prep.jdk.version, "home": prep.jdk.home, "why": prep.jdk_reason },
+        "projected_mb": prep.projected_mb,
+        "ports": port_specs(&prof).iter().map(|p| json!({ "name": p.name, "fixed": p.fixed })).collect::<Vec<_>>(),
+        "start_order": order.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+        "crac": prep.crac_dir.is_some(),
+        "budget": { "budget_mb": budget_mb, "economy": economy },
+        "admission": admission.unwrap_or_else(|| json!("fits")),
+        "notes": prep.notes,
+    }))
+}
+
+async fn find_run(r: &Runner, ctx: &ModuleContext, t: &Target) -> R<Arc<Run>> {
+    if let Some(key) = &t.run
+        && let Some(run) = r.run(key)
+    {
+        return Ok(run);
+    }
+    let (ws, prof) = resolve(ctx, t).await?;
+    r.run(&key_of(&ws, &prof.name))
+        .ok_or_else(|| fail(format!("`{}` has not been started", prof.name)))
+}
+
+async fn stop(ctx: &ModuleContext, run: &Run, how: Status) -> R<Value> {
+    let alive = {
+        let mut st = lock(&run.st);
+        let alive = st.status.alive();
+        if alive {
+            st.status = how;
+        } else if st.status == Status::Frozen && how == Status::Stopping {
+            // Dropping a frozen run.
+            st.status = Status::Stopped;
+            st.frozen_with = None;
+        }
+        alive
+    };
+    if alive {
+        ctx.stop_service(&run.service, 0).await?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lock(&run.st).status.alive() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    let st = lock(&run.st);
+    Ok(json!({ "run": run.key, "status": st.status, "was_running": alive }))
+}
+
+async fn restart(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let s: StartParams = params(p.clone())?;
+    let run = find_run(r, ctx, &s.target).await?;
+    let explicit = p.get("env").is_some()
+        || p.get("props").is_some()
+        || p.get("args").is_some()
+        || p.get("debug").is_some();
+    let instance = if explicit {
+        s.instance.clone()
+    } else {
+        lock(&run.st).instance.clone()
+    };
+    stop(ctx, &run, Status::Stopping).await?;
+    let (ws, prof) = resolve(
+        ctx,
+        &Target {
+            name: Some(run.name.clone()),
+            ws: Some(run.ws.clone()),
+            run: None,
+        },
+    )
+    .await?;
+    let mut v = start_one(
+        r,
+        ctx,
+        &ws,
+        &prof,
+        &instance,
+        s.force,
+        s.wait.unwrap_or(true),
+    )
+    .await?;
+    v["restarted"] = json!(true);
+    Ok(v)
+}
+
+async fn freeze(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let t: Target = params(p)?;
+    let run = find_run(r, ctx, &t).await?;
+    let (pid, crac, jdk_home, projected) = {
+        let st = lock(&run.st);
+        if st.status != Status::Running && st.status != Status::Starting {
+            return Err(fail(format!("`{}` is not running", run.name)));
+        }
+        (
+            st.pid,
+            st.crac_dir.is_some(),
+            st.jdk_home.clone(),
+            st.projected_mb,
+        )
+    };
+    if crac && let Some(pid) = pid {
+        lock(&run.st).status = Status::Freezing;
+        let jcmd = jdk_home
+            .join("bin")
+            .join(if cfg!(windows) { "jcmd.exe" } else { "jcmd" });
+        let res = ctx
+            .run_job(JobSpec {
+                name: format!("{}.checkpoint", run.service),
+                program: jcmd,
+                args: vec![pid.to_string(), "JDK.checkpoint".to_owned()],
+                cwd: None,
+                env: BTreeMap::new(),
+                timeout_ms: 60_000,
+                memory_bytes: None,
+                tail_lines: 20,
+            })
+            .await?;
+        if res.success() {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while lock(&run.st).status == Status::Freezing && Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let mut st = lock(&run.st);
+            if st.status == Status::Frozen {
+                st.frozen_with = Some("crac");
+                return Ok(
+                    json!({ "run": run.key, "status": st.status, "how": "crac", "frees_mb": projected }),
+                );
+            }
+        }
+        // The checkpoint failed: fall back to a stop.
+        {
+            let mut st = lock(&run.st);
+            if st.status == Status::Freezing {
+                st.status = Status::Running;
+            }
+        }
+        let mut v = freeze_by_stop(ctx, &run, projected).await?;
+        v["note"] = json!(format!(
+            "the checkpoint failed, so the run was stopped instead: {}",
+            res.output.join(" ")
+        ));
+        return Ok(v);
+    }
+    freeze_by_stop(ctx, &run, projected).await
+}
+
+async fn freeze_by_stop(ctx: &ModuleContext, run: &Run, projected: u64) -> R<Value> {
+    stop(ctx, run, Status::Freezing).await?;
+    let mut st = lock(&run.st);
+    if st.status == Status::Frozen {
+        st.frozen_with = Some("stop");
+    }
+    Ok(json!({
+        "run": run.key, "status": st.status, "how": "stop", "frees_mb": projected,
+        "note": "this runtime cannot checkpoint, so the run was stopped; thaw starts it again with the same settings",
+    }))
+}
+
+async fn thaw(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize, Default)]
+    struct P {
+        #[serde(flatten)]
+        target: Target,
+        #[serde(default)]
+        force: bool,
+    }
+    let p: P = params(p)?;
+    let run = find_run(r, ctx, &p.target).await?;
+    let (status, with, prof, instance, crac_dir, jdk_home, env, cwd, projected) = {
+        let st = lock(&run.st);
+        (
+            st.status,
+            st.frozen_with,
+            st.profile.clone(),
+            st.instance.clone(),
+            st.crac_dir.clone(),
+            st.jdk_home.clone(),
+            st.process_env.clone(),
+            st.cwd.clone(),
+            st.projected_mb,
+        )
+    };
+    if status != Status::Frozen {
+        return Err(fail(format!("`{}` is not frozen", run.name)));
+    }
+    let started = Instant::now();
+    if with == Some("crac")
+        && let Some(d) = crac_dir
+    {
+        let gate = r.gate.lock().await;
+        if !p.force {
+            let (budget_mb, _) = budget(ctx);
+            let (seats, others) = seats(r, &run.key);
+            if let Some(over) = governor::admit(budget_mb, others, &seats, projected, &run.key) {
+                return Ok(over);
+            }
+        }
+        let first = lock(&run.log).last();
+        lock(&run.st).status = Status::Starting;
+        let args = vec![format!("-XX:CRaCRestoreFrom={}", d.to_string_lossy())];
+        let spawned = spawn(ctx, &run, &jvm::java_bin(&jdk_home), &args, &env, &cwd).await;
+        drop(gate);
+        if let Err(e) = spawned {
+            lock(&run.st).status = Status::Frozen;
+            return Err(e);
+        }
+        let ports = lock(&run.st).ports.clone();
+        wait_ready(&run, &prof, &ports, first).await?;
+        lock(&run.st).status = Status::Running;
+        let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        ctx.record(
+            "run.thawed",
+            ws_arg(&run.ws),
+            json!({ "run": run.key, "name": run.name, "how": "crac", "ms": ms, "summary": format!("Thawed {}", run.name) }),
+        )
+        .await?;
+        return Ok(json!({ "run": run.key, "status": "running", "how": "crac", "thaw_ms": ms }));
+    }
+    let instance = Instance {
+        compile: Some(false),
+        ..instance
+    };
+    let mut v = start_one(r, ctx, &run.ws.clone(), &prof, &instance, p.force, true).await?;
+    if v.get("admission").is_none() {
+        let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        v["how"] = json!("restart");
+        v["thaw_ms"] = json!(ms);
+        ctx.record(
+            "run.thawed",
+            ws_arg(&run.ws),
+            json!({ "run": run.key, "name": run.name, "how": "restart", "ms": ms, "summary": format!("Thawed {}", run.name) }),
+        )
+        .await?;
+    }
+    Ok(v)
+}
+
+// ---------------------------------------------------------------------------
+// Views
+
+fn list(r: &Runner, ctx: &ModuleContext) -> Value {
+    let runs: Vec<Arc<Run>> = lock(&r.runs).values().cloned().collect();
+    let states: Vec<State> = runs.iter().map(|run| lock(&run.st).clone()).collect();
+    let pids: Vec<u32> = states.iter().filter_map(|s| s.pid).collect();
+    let usage = sys::usage(&pids);
+    let now = now_ms();
+    let items: Vec<Value> = runs
+        .iter()
+        .zip(&states)
+        .map(|(run, st)| {
+            let u = st.pid.and_then(|p| usage.get(&p));
+            let last = lock(&run.log).last_at_ms;
+            json!({
+                "run": run.key,
+                "ws": run.ws,
+                "name": run.name,
+                "group": st.profile.group,
+                "status": st.status,
+                "pid": st.pid,
+                "uptime_ms": st.status.alive().then(|| now.saturating_sub(st.started_ms)),
+                "ready_ms": st.ready_ms,
+                "ports": st.ports,
+                "debug_port": st.debug_port,
+                "projected_mb": st.projected_mb,
+                "rss_mb": u.map(|u| u.rss_mb),
+                "cpu": u.and_then(|u| u.cpu),
+                "idle_min": (last > 0).then(|| now.saturating_sub(last) / 60_000),
+                "java": st.java,
+                "kind": st.profile.kind,
+                "launch": st.profile.launch,
+                "dev_profile": st.profile.dev_profile,
+                "frozen_with": st.frozen_with,
+                "command": st.shown_command,
+            })
+        })
+        .collect();
+    let mut v = governor_view(r, ctx);
+    v["runs"] = json!(items);
+    v
+}
+
+fn governor_view(r: &Runner, ctx: &ModuleContext) -> Value {
+    let (budget_mb, economy) = budget(ctx);
+    let (seats, others) = seats(r, "");
+    let used: u64 = seats.iter().map(Seat::counted_mb).sum::<u64>() + others;
+    json!({
+        "governor": {
+            "budget_mb": budget_mb,
+            "economy": economy,
+            "physical_mb": sys::physical_mb(),
+            "used_mb": used,
+            "runs_mb": used - others,
+            "others_mb": others,
+            "free_mb": budget_mb.saturating_sub(used),
+            "seats": seats,
+        }
+    })
+}
+
+async fn logs(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize, Default)]
+    struct P {
+        #[serde(flatten)]
+        target: Target,
+        #[serde(default)]
+        after: u64,
+        #[serde(default)]
+        level: Option<String>,
+        #[serde(default)]
+        query: Option<String>,
+        #[serde(default)]
+        limit: Option<usize>,
+    }
+    let p: P = params(p)?;
+    let run = find_run(r, ctx, &p.target).await?;
+    let limit = p.limit.unwrap_or(200).clamp(1, 2_000);
+    let (mut lines, last) = {
+        let log = lock(&run.log);
+        (
+            log.select(p.after, p.level.as_deref(), p.query.as_deref(), limit),
+            log.last(),
+        )
+    };
+    let root = PathBuf::from(lock(&run.st).profile.root.clone());
+    {
+        let mut sources = lock(&r.sources);
+        let src = sources
+            .entry(root.clone())
+            .or_insert_with(|| Sources::of(&root));
+        for l in &mut lines {
+            if let Some(f) = &mut l.frame {
+                src.link(f);
+            }
+        }
+    }
+    let status = lock(&run.st).status;
+    Ok(json!({ "run": run.key, "status": status, "lines": lines, "last": last }))
+}
+
+async fn hints(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let t: Target = params(p)?;
+    let run = find_run(r, ctx, &t).await?;
+    let st = lock(&run.st).clone();
+    let Some(pid) = st.pid.filter(|_| st.status.alive()) else {
+        return Err(fail(format!("`{}` is not running", run.name)));
+    };
+    let heap = u64::from(jvm::heap_mb(&st.profile, physical_mb()));
+    let jstat = st
+        .jdk_home
+        .join("bin")
+        .join(if cfg!(windows) { "jstat.exe" } else { "jstat" });
+    let used = tokio::task::spawn_blocking(move || sys::heap_used_mb(&jstat, pid))
+        .await
+        .ok()
+        .flatten();
+    let rss = sys::usage(&[pid]).get(&pid).map(|u| u.rss_mb);
+    let mut hints = Vec::new();
+    if !st.profile.dev_profile {
+        hints.push(json!({ "kind": "dev_profile", "message": "Turn on the dev JVM profile: it caps the heap, metaspace and code cache and uses the serial collector." }));
+    }
+    if st.profile.launch == Launch::BuildTool {
+        hints.push(json!({ "kind": "launch", "message": "This run keeps a build tool JVM alive; a direct launch from the cached classpath saves about 500 MB." }));
+    }
+    if let Some(u) = used {
+        if u * 100 < heap * 30 && heap > 128 {
+            let suggest = (u * 2).max(64).div_ceil(32) * 32;
+            hints.push(json!({
+                "kind": "heap_too_big",
+                "message": format!("The heap uses {u} MB of {heap} MB; try heap_mb = {suggest}."),
+                "heap_mb": suggest,
+            }));
+        } else if u * 100 > heap * 85 {
+            hints.push(json!({
+                "kind": "heap_nearly_full",
+                "message": format!("The heap uses {u} MB of {heap} MB; raise heap_mb if it slows down or fails."),
+            }));
+        }
+    }
+    Ok(
+        json!({ "run": run.key, "heap_mb": heap, "heap_used_mb": used, "rss_mb": rss, "hints": hints }),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Groups
+
+#[derive(Debug, Deserialize)]
+struct GroupParams {
+    group: String,
+    #[serde(default)]
+    ws: Option<String>,
+    #[serde(default)]
+    force: bool,
+}
+
+async fn group_profiles(ctx: &ModuleContext, g: &GroupParams) -> R<(String, Vec<Profile>)> {
+    let ws = g.ws.clone().unwrap_or_default();
+    let rows = ctx
+        .query(
+            "SELECT body FROM run_profiles WHERE ws = ?1 AND grp = ?2 ORDER BY name",
+            vec![json!(ws), json!(g.group)],
+        )
+        .await?;
+    let profiles: Vec<Profile> = rows
+        .iter()
+        .filter_map(|r| r.get("body").and_then(Value::as_str))
+        .filter_map(|b| parse_profile(b).ok())
+        .collect();
+    if profiles.is_empty() {
+        return Err(fail(format!("no profiles in group `{}`", g.group)));
+    }
+    let mut order: Vec<Profile> = Vec::new();
+    for p in profiles {
+        for q in start_order(ctx, &ws, p).await? {
+            if !order.iter().any(|o| o.name == q.name) {
+                order.push(q);
+            }
+        }
+    }
+    Ok((ws, order))
+}
+
+async fn group_start(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let g: GroupParams = params(p)?;
+    let (ws, order) = group_profiles(ctx, &g).await?;
+    let started_at = Instant::now();
+    let mut started = Vec::new();
+    for prof in &order {
+        let v = start_one(r, ctx, &ws, prof, &Instance::default(), g.force, true).await?;
+        if v.get("admission").is_some() {
+            return Ok(
+                json!({ "group": g.group, "started": started, "stopped_at": prof.name, "admission": v }),
+            );
+        }
+        started.push(v);
+    }
+    let ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+    Ok(json!({ "group": g.group, "started": started, "elapsed_ms": ms }))
+}
+
+async fn group_stop(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let g: GroupParams = params(p)?;
+    let (ws, order) = group_profiles(ctx, &g).await?;
+    let mut stopped = Vec::new();
+    // Only the group's own runs: dependencies outside it may serve others.
+    for prof in order
+        .iter()
+        .rev()
+        .filter(|p| p.group.as_deref() == Some(g.group.as_str()))
+    {
+        if let Some(run) = r.run(&key_of(&ws, &prof.name)) {
+            stopped.push(stop(ctx, &run, Status::Stopping).await?);
+        }
+    }
+    Ok(json!({ "group": g.group, "stopped": stopped }))
+}

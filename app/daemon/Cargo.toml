@@ -22,6 +22,7 @@ mod-lsp = { path = "../../crates/mod-lsp" }
 mod-tests = { path = "../../crates/mod-tests" }
 mod-git = { path = "../../crates/mod-git" }
 mod-history = { path = "../../crates/mod-history" }
+mod-run = { path = "../../crates/mod-run" }
 mod-index = { path = "../../crates/mod-index" }
 mod-workspaces = { path = "../../crates/mod-workspaces" }
 tokio.workspace = true

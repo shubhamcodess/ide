@@ -1,0 +1,292 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Profiles, layers, launches, logs, freeze and the governor against a real
+//! JVM (a tiny service compiled with `javac`).
+
+mod common;
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+
+use common::{call, err, profile, project, start, wait_log};
+use serde_json::json;
+
+fn http_ok(port: u64) -> bool {
+    let Ok(mut s) = TcpStream::connect(("127.0.0.1", u16::try_from(port).unwrap())) else {
+        return false;
+    };
+    s.write_all(b"GET / HTTP/1.0\r\nHost: x\r\n\r\n").unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    out.contains("200") && out.ends_with("ok")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn profiles_layers_and_the_environment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let mut p = profile("orders");
+    p["group"] = json!("shop");
+    p["env"] = json!({ "GREETING": "from-profile", "ONLY_PROFILE": "1" });
+    p["props"] = json!({ "db.url": "jdbc:profile" });
+    p["secret_env"] = json!({ "DB_PASSWORD": "run/orders/db" });
+    call(
+        &k,
+        "run.profile.save",
+        json!({ "profile": p, "ws": "payments" }),
+    )
+    .await;
+    call(
+        &k,
+        "run.layer.save",
+        json!({ "scope": "workspace", "name": "payments", "env": { "GREETING": "from-ws" } }),
+    )
+    .await;
+    call(
+        &k,
+        "run.layer.save",
+        json!({ "scope": "group", "name": "shop", "props": { "db.url": "jdbc:group" } }),
+    )
+    .await;
+
+    let e = call(
+        &k,
+        "run.env",
+        json!({ "run": "payments/orders", "props": { "db.url": "jdbc:instance" } }),
+    )
+    .await;
+    assert_eq!(e["env"]["GREETING"]["value"], "from-ws");
+    assert_eq!(e["env"]["GREETING"]["overrides"], json!(["profile"]));
+    assert_eq!(e["props"]["db.url"]["value"], "jdbc:instance");
+    assert_eq!(
+        e["props"]["db.url"]["overrides"],
+        json!(["profile", "group"])
+    );
+    assert_eq!(e["props"]["server.port"]["layer"], "managed");
+    assert_eq!(e["env"]["DB_PASSWORD"]["value"], "********");
+    assert_eq!(e["missing_secrets"], json!(["run/orders/db"]));
+
+    // A start without the secret says which one is missing.
+    let msg = err(&k, "run.start", json!({ "run": "payments/orders" })).await;
+    assert!(msg.contains("run/orders/db"), "{msg}");
+    assert!(
+        err(
+            &k,
+            "run.secret.set",
+            json!({ "key": "other/x", "value": "v" })
+        )
+        .await
+        .contains("run/")
+    );
+    call(
+        &k,
+        "run.secret.set",
+        json!({ "key": "run/orders/db", "value": "s3cret-pw" }),
+    )
+    .await;
+    assert_eq!(
+        call(&k, "run.env", json!({ "run": "payments/orders" })).await["missing_secrets"],
+        json!([])
+    );
+
+    // The plan shows the command with the secret nowhere in it.
+    let plan = call(&k, "run.plan", json!({ "run": "payments/orders" })).await;
+    let cmd = plan["command"].to_string();
+    assert!(
+        cmd.contains("-XX:+UseSerialGC")
+            && cmd.contains("-Ddb.url=jdbc:group")
+            && cmd.contains("demo.Svc"),
+        "{cmd}"
+    );
+    assert!(!plan.to_string().contains("s3cret-pw"));
+    assert_eq!(plan["admission"], "fits");
+
+    // Started for real: the service sees every layer and the secret.
+    let s = call(&k, "run.start", json!({ "run": "payments/orders" })).await;
+    assert_eq!(s["status"], "running", "{s}");
+    let port = s["ports"]["http"].as_u64().unwrap();
+    assert!(http_ok(port));
+    wait_log(&k, "payments/orders", "GREETING=from-ws").await;
+    wait_log(&k, "payments/orders", "db.url=jdbc:group").await;
+    wait_log(&k, "payments/orders", "secret_len=9").await;
+    assert!(!s.to_string().contains("s3cret-pw"));
+    let logs = call(
+        &k,
+        "run.logs",
+        json!({ "run": "payments/orders", "limit": 2000 }),
+    )
+    .await;
+    assert!(!logs.to_string().contains("s3cret-pw"));
+
+    // Export, then import into another workspace with another root.
+    let t = call(
+        &k,
+        "run.profile.export",
+        json!({ "run": "payments/orders" }),
+    )
+    .await;
+    let text = t["toml"].as_str().unwrap();
+    assert!(text.contains("demo.Svc") && !text.contains("payments") && !text.contains("s3cret"));
+    let other = tempfile::tempdir().unwrap();
+    call(
+        &k,
+        "run.profile.import",
+        json!({ "toml": text, "ws": "staging", "root": other.path().to_string_lossy() }),
+    )
+    .await;
+    assert!(
+        err(
+            &k,
+            "run.profile.import",
+            json!({ "toml": text, "ws": "staging" })
+        )
+        .await
+        .contains("overwrite")
+    );
+    let list = call(&k, "run.profile.list", json!({})).await;
+    let names: Vec<String> = list["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["run"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, vec!["payments/orders", "staging/orders"]);
+    assert_eq!(list["profiles"][0]["status"], "running");
+    assert!(
+        err(&k, "run.start", json!({ "name": "orders" }))
+            .await
+            .contains("several workspaces")
+    );
+
+    call(&k, "run.stop", json!({ "run": "payments/orders" })).await;
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn logs_restart_and_a_failed_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    call(&k, "run.profile.save", json!({ "profile": profile("api") })).await;
+    let mut bad = profile("broken");
+    bad["props"] = json!({ "mode": "fail" });
+    call(&k, "run.profile.save", json!({ "profile": bad })).await;
+
+    // detect finds the main from source.
+    let d = call(
+        &k,
+        "run.detect",
+        json!({ "root": project().to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(d["candidates"][0]["main"], "demo.Svc");
+    assert_eq!(d["candidates"][0]["suggested_name"], "svc");
+
+    let s = call(&k, "run.start", json!({ "run": "api" })).await;
+    let port = s["ports"]["http"].as_u64().unwrap();
+    let again = call(&k, "run.start", json!({ "run": "api" })).await;
+    assert_eq!(again["already_running"], true);
+    let line = wait_log(&k, "api", "Started svc").await;
+    assert_eq!(line["level"], "INFO");
+
+    // Restart keeps the port and the log.
+    let r = call(&k, "run.restart", json!({ "run": "api" })).await;
+    assert_eq!(r["restarted"], true);
+    assert_eq!(
+        r["ports"]["http"].as_u64().unwrap(),
+        port,
+        "a restart keeps its port"
+    );
+    assert!(http_ok(port));
+    let all = call(
+        &k,
+        "run.logs",
+        json!({ "run": "api", "query": "Started svc" }),
+    )
+    .await;
+    assert_eq!(all["lines"].as_array().unwrap().len(), 2);
+
+    // A failing start: the error carries the output; the frame links to source.
+    let msg = err(&k, "run.start", json!({ "run": "broken" })).await;
+    assert!(
+        msg.contains("exited while starting") && msg.contains("no config"),
+        "{msg}"
+    );
+    let errors = call(&k, "run.logs", json!({ "run": "broken", "level": "ERROR" })).await;
+    let lines = errors["lines"].as_array().unwrap();
+    let frame = lines
+        .iter()
+        .find_map(|l| l["frame"].as_object().filter(|f| f["method"] == "explode"))
+        .unwrap_or_else(|| panic!("no frame in {errors}"));
+    assert!(
+        frame["source"]
+            .as_str()
+            .unwrap()
+            .ends_with("src/main/java/demo/Svc.java")
+    );
+    let throw_line = common::SVC
+        .lines()
+        .position(|l| l.contains("throw new IllegalStateException"))
+        .unwrap()
+        + 1;
+    assert_eq!(frame["line"], throw_line);
+    assert_eq!(errors["status"], "exited");
+
+    let list = call(&k, "run.list", json!({})).await;
+    let api = list["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["run"] == "api")
+        .unwrap()
+        .clone();
+    assert_eq!(api["status"], "running");
+    assert!(api["rss_mb"].as_u64().unwrap() > 0);
+    assert!(list["governor"]["budget_mb"].as_u64().unwrap() > 0);
+
+    call(&k, "run.stop", json!({ "run": "api" })).await;
+    assert!(!http_ok(port));
+    let notes = call(&k, "run.plan", json!({ "run": "api" })).await["notes"].to_string();
+    assert!(notes.contains("class directories"), "{notes}");
+
+    // From a jar the run gets its own class-data archive, made on the first
+    // run and used by the next.
+    let mut jarred = profile("jarred");
+    jarred["classpath"] = json!(["svc.jar"]);
+    call(&k, "run.profile.save", json!({ "profile": jarred })).await;
+    let first = call(&k, "run.start", json!({ "run": "jarred" })).await;
+    let arg = first["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|a| {
+            a.as_str()
+                .and_then(|a| a.strip_prefix("-XX:SharedArchiveFile="))
+        })
+        .unwrap()
+        .to_owned();
+    call(&k, "run.stop", json!({ "run": "jarred" })).await;
+    assert!(std::path::Path::new(&arg).is_file(), "no archive at {arg}");
+    let second = call(&k, "run.start", json!({ "run": "jarred" })).await;
+    eprintln!(
+        "ready without the archive {} ms, with it {} ms",
+        first["ready_ms"], second["ready_ms"]
+    );
+    call(&k, "run.stop", json!({ "run": "jarred" })).await;
+    // The ledger has the story.
+    let events: Vec<String> = k
+        .handle()
+        .query(|st| {
+            let mut q = st
+                .conn()
+                .prepare("SELECT type FROM core_events WHERE type LIKE 'run.%' ORDER BY seq")?;
+            let rows = q
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .await
+        .unwrap();
+    for t in ["run.profile.saved", "run.started", "run.stopped"] {
+        assert!(events.iter().any(|e| e == t), "{t} missing from {events:?}");
+    }
+    k.shutdown().await.unwrap();
+}

@@ -515,6 +515,7 @@ dependencies = [
  "mod-history",
  "mod-index",
  "mod-lsp",
+ "mod-run",
  "mod-terminal",
  "mod-tests",
  "mod-toolchains",
@@ -1283,6 +1284,30 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "mod-run"
+version = "0.1.0"
+dependencies = [
+ "core-kernel",
+ "core-ledger",
+ "core-secrets",
+ "core-settings",
+ "core-state",
+ "mod-build",
+ "mod-tests",
+ "mod-toolchains",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+ "tree-sitter",
 ]
 
 [[package]]

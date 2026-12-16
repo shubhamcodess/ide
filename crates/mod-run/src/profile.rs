@@ -1,0 +1,428 @@
+//! Run profiles: how to run one service, and the layers its environment and
+//! properties come from (§12.1).
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// What kind of program a profile runs; it decides the framework defaults.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// A plain `main` class.
+    #[default]
+    Main,
+    /// A Spring Boot application.
+    SpringBoot,
+    /// A Kafka Streams application (plain or Spring).
+    KafkaStreams,
+}
+
+/// How the process is started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Launch {
+    /// `java -cp <cached classpath> <main>`: no build tool kept alive.
+    #[default]
+    Direct,
+    /// The build tool's run task (`spring-boot:run`, `bootRun`, `run`).
+    BuildTool,
+}
+
+/// A port the run manager picks a free number for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortSpec {
+    /// Name shown in the process list (`http`, `management`, ...).
+    pub name: String,
+    /// System property that receives it (`server.port`).
+    #[serde(default)]
+    pub property: Option<String>,
+    /// Environment variable that receives it.
+    #[serde(default)]
+    pub env: Option<String>,
+    /// A fixed number instead of a free one.
+    #[serde(default)]
+    pub fixed: Option<u16>,
+}
+
+/// When a started service counts as ready (for groups and dependencies).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ready {
+    /// Name of a port in `ports` that accepts connections when ready.
+    #[serde(default)]
+    pub port: Option<String>,
+    /// Text that appears in the log when ready.
+    #[serde(default)]
+    pub log: Option<String>,
+    /// How long to wait.
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+/// Kafka settings applied per developer (§12.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KafkaSpec {
+    /// Bootstrap servers.
+    #[serde(default)]
+    pub bootstrap: Option<String>,
+    /// Property that receives them (default `spring.kafka.bootstrap-servers`).
+    #[serde(default)]
+    pub bootstrap_property: Option<String>,
+    /// Properties holding consumer group ids or Streams application ids;
+    /// each gets the developer's suffix so two people never share a group.
+    #[serde(default)]
+    pub group_properties: Vec<String>,
+    /// Property for the Kafka Streams state directory; it gets a directory
+    /// of its own per run.
+    #[serde(default)]
+    pub state_dir_property: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// How to run one service.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    /// Unique within its workspace.
+    pub name: String,
+    /// Workspace, or none for a profile shared by every workspace.
+    #[serde(default)]
+    pub ws: Option<String>,
+    /// The worktree it runs from.
+    pub root: String,
+    /// Build module (Maven artifact or Gradle project) holding the main.
+    #[serde(default)]
+    pub module: Option<String>,
+    #[serde(default)]
+    pub kind: Kind,
+    /// Main class.
+    #[serde(default)]
+    pub main: Option<String>,
+    #[serde(default)]
+    pub launch: Launch,
+    /// Program arguments.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// JVM options; they come after the dev profile, so they win.
+    #[serde(default)]
+    pub vm_args: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// System properties (`-D`).
+    #[serde(default)]
+    pub props: BTreeMap<String, String>,
+    /// Environment variables filled from the keychain at launch: name → key.
+    #[serde(default)]
+    pub secret_env: BTreeMap<String, String>,
+    /// System properties filled from the keychain at launch: name → key.
+    #[serde(default)]
+    pub secret_props: BTreeMap<String, String>,
+    /// Maximum heap in MB (dev profile default otherwise).
+    #[serde(default)]
+    pub heap_mb: Option<u32>,
+    /// Apply the dev JVM profile (§12.3).
+    #[serde(default = "yes")]
+    pub dev_profile: bool,
+    /// Apply the framework overrides (Spring, Kafka).
+    #[serde(default = "yes")]
+    pub framework_tuning: bool,
+    /// Spring only: `false` turns the web server off (pure Kafka workers).
+    #[serde(default)]
+    pub web: Option<bool>,
+    /// `newest` (default: a JDK 25+ when installed), `repo`, or a major
+    /// version such as `21`.
+    #[serde(default)]
+    pub runtime: Option<String>,
+    #[serde(default)]
+    pub ports: Vec<PortSpec>,
+    /// Profiles to start first (in the same workspace).
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub ready: Option<Ready>,
+    #[serde(default)]
+    pub kafka: Option<KafkaSpec>,
+    /// Explicit classpath; otherwise the cached one from the build module.
+    #[serde(default)]
+    pub classpath: Vec<String>,
+    /// Compile through the build tool before a direct launch.
+    #[serde(default = "yes")]
+    pub compile: bool,
+    /// Working directory relative to the root (default: the module's directory).
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// Service group it belongs to, for group-level layers and starts.
+    #[serde(default)]
+    pub group: Option<String>,
+}
+
+const NAME_CHARS: &str = "letters, digits, '.', '_' and '-'";
+
+/// A name that is safe as a file name and a process name.
+#[must_use]
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && !name.starts_with('.')
+}
+
+impl Profile {
+    /// Checks the fields that would make a launch fail late.
+    ///
+    /// # Errors
+    /// What is wrong, in words.
+    pub fn validate(&self) -> Result<(), String> {
+        if !valid_name(&self.name) {
+            return Err(format!("profile name `{}`: use {NAME_CHARS}", self.name));
+        }
+        if self.root.trim().is_empty() {
+            return Err("a profile needs the worktree `root` it runs from".into());
+        }
+        if self.launch == Launch::Direct && self.main.as_deref().is_none_or(str::is_empty) {
+            return Err("a direct launch needs the `main` class".into());
+        }
+        if let Some(main) = &self.main
+            && !main
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '$'))
+        {
+            return Err(format!("`{main}` is not a class name"));
+        }
+        if let Some(h) = self.heap_mb
+            && !(16..=65_536).contains(&h)
+        {
+            return Err(format!("heap_mb {h} is out of range (16 to 65536)"));
+        }
+        let mut seen = Vec::new();
+        for p in &self.ports {
+            if !valid_name(&p.name) || seen.contains(&p.name) {
+                return Err(format!("port name `{}` is not valid or not unique", p.name));
+            }
+            seen.push(p.name.clone());
+        }
+        if let Some(r) = &self.ready
+            && let Some(port) = &r.port
+            && !self.ports.iter().any(|p| &p.name == port)
+        {
+            return Err(format!(
+                "ready.port `{port}` is not one of the profile's ports"
+            ));
+        }
+        if self.depends_on.iter().any(|d| d == &self.name) {
+            return Err("a profile cannot depend on itself".into());
+        }
+        for (k, v) in self.secret_env.iter().chain(&self.secret_props) {
+            if !secret_key_ok(v) {
+                return Err(format!("{k}: secret key `{v}` must start with `run/`"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The profile as TOML, for sharing as a file.
+    ///
+    /// # Errors
+    /// Serialisation failed.
+    pub fn to_toml(&self) -> Result<String, String> {
+        let mut p = self.clone();
+        p.ws = None;
+        toml::to_string_pretty(&p).map_err(|e| e.to_string())
+    }
+
+    /// A profile from TOML.
+    ///
+    /// # Errors
+    /// The text is not a valid profile.
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        let p: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        p.validate()?;
+        Ok(p)
+    }
+}
+
+/// Secrets for runs live under `run/` in the keychain.
+#[must_use]
+pub fn secret_key_ok(key: &str) -> bool {
+    key.strip_prefix("run/")
+        .is_some_and(|rest| !rest.is_empty() && !rest.contains(".."))
+}
+
+/// Where a value came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layer {
+    /// Dev profile and framework overrides.
+    Defaults,
+    /// The profile itself.
+    Profile,
+    /// The workspace's layer.
+    Workspace,
+    /// The service group's layer.
+    Group,
+    /// Given for this run only.
+    Instance,
+    /// Set by the run manager (ports, Kafka isolation).
+    Managed,
+    /// Filled from the keychain at launch.
+    Secret,
+}
+
+/// One effective value and its layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Entry {
+    pub value: String,
+    pub layer: Layer,
+    /// Layers it overrode, oldest first.
+    pub overrides: Vec<Layer>,
+}
+
+/// Effective environment and properties, each with where it came from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Effective {
+    pub env: BTreeMap<String, Entry>,
+    pub props: BTreeMap<String, Entry>,
+}
+
+impl Effective {
+    /// Puts each pair on top of what is there.
+    pub fn layer(
+        &mut self,
+        layer: Layer,
+        env: &BTreeMap<String, String>,
+        props: &BTreeMap<String, String>,
+    ) {
+        for (map, src) in [(&mut self.env, env), (&mut self.props, props)] {
+            for (k, v) in src {
+                let overrides = map
+                    .remove(k)
+                    .map(|old| {
+                        let mut o = old.overrides;
+                        o.push(old.layer);
+                        o
+                    })
+                    .unwrap_or_default();
+                map.insert(
+                    k.clone(),
+                    Entry {
+                        value: v.clone(),
+                        layer,
+                        overrides,
+                    },
+                );
+            }
+        }
+    }
+
+    /// For showing: secrets masked.
+    #[must_use]
+    pub fn shown(&self) -> Value {
+        let show = |m: &BTreeMap<String, Entry>| -> Value {
+            m.iter()
+                .map(|(k, e)| {
+                    let value = if e.layer == Layer::Secret {
+                        json!("********")
+                    } else {
+                        json!(e.value)
+                    };
+                    (
+                        k.clone(),
+                        json!({ "value": value, "layer": e.layer, "overrides": e.overrides }),
+                    )
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into()
+        };
+        json!({ "env": show(&self.env), "props": show(&self.props) })
+    }
+}
+
+/// A workspace or service-group layer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerSpec {
+    /// `workspace` or `group`.
+    pub scope: String,
+    /// Workspace or group name.
+    pub name: String,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub props: BTreeMap<String, String>,
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn base() -> Profile {
+        Profile {
+            name: "pay".into(),
+            root: "/w/pay".into(),
+            main: Some("com.acme.Pay".into()),
+            dev_profile: true,
+            framework_tuning: true,
+            compile: true,
+            ..Profile::default()
+        }
+    }
+
+    #[test]
+    fn validates() {
+        assert!(base().validate().is_ok());
+        let mut p = base();
+        p.name = "a b".into();
+        assert!(p.validate().is_err());
+        let mut p = base();
+        p.main = None;
+        assert!(p.validate().is_err());
+        p.launch = Launch::BuildTool;
+        assert!(p.validate().is_ok());
+        let mut p = base();
+        p.secret_env
+            .insert("DB_PASSWORD".into(), "catalog/github".into());
+        assert!(p.validate().unwrap_err().contains("run/"));
+        let mut p = base();
+        p.ready = Some(Ready {
+            port: Some("http".into()),
+            ..Ready::default()
+        });
+        assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn toml_round_trip_drops_the_workspace() {
+        let mut p = base();
+        p.ws = Some("payments".into());
+        p.props.insert("server.port".into(), "0".into());
+        let text = p.to_toml().unwrap();
+        assert!(!text.contains("payments"));
+        let back = Profile::from_toml(&text).unwrap();
+        assert_eq!(back.props, p.props);
+        assert!(back.dev_profile && back.compile);
+        assert!(
+            Profile::from_toml("name = \"x\"\nroot = \"/r\"\nmain = \"A\"\nbogus = 1\n").is_err()
+        );
+    }
+
+    #[test]
+    fn layers_keep_their_history() {
+        let mut e = Effective::default();
+        let m = |k: &str, v: &str| BTreeMap::from([(k.to_owned(), v.to_owned())]);
+        e.layer(Layer::Profile, &m("A", "1"), &m("p", "x"));
+        e.layer(Layer::Workspace, &m("A", "2"), &BTreeMap::new());
+        e.layer(Layer::Secret, &m("A", "s3cret"), &BTreeMap::new());
+        let a = &e.env["A"];
+        assert_eq!(a.value, "s3cret");
+        assert_eq!(a.overrides, vec![Layer::Profile, Layer::Workspace]);
+        let shown = e.shown().to_string();
+        assert!(!shown.contains("s3cret"));
+        assert_eq!(e.props["p"].layer, Layer::Profile);
+    }
+}
