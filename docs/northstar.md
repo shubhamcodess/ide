@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.10 · 2026-12-16 (build status in §20, decisions D-024 onwards in §21)
+> Status: Living document · v0.11 · 2026-12-16 (build status in §20, decisions D-024 onwards in §21)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -849,7 +849,7 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
-### Build status (v0.10, 2026-12-16)
+### Build status (v0.11, 2026-12-16)
 
 Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). Just before the UI stage, every built feature gets a smoke test on the product owner's own microservice; until then public services stand in for it. Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
 
@@ -875,11 +875,19 @@ Order of work: the backend for each phase first, all UI at the end (it is design
 
 The search budget is asserted on every push by a release CI job.
 
-**Not yet verified** (code exists, not proven on real systems): Windows Job Object tree kill and memory caps (caps only warn on Windows today); the real OS keychains (tests use an in-memory store); real Maven and Gradle classpath runs on macOS (CI runs them on Linux and Windows); the real GitHub / GitHub Enterprise API and HTTPS token clones (tests use local fixtures); Kotlin through kotlin-lsp (no test runs it yet); language-server timings on a real Spring/Kafka service (public services could not be built in the build environment, so only their read-only checks ran; the LSP start-up targets are proposed, not confirmed); reading the real Windows registry (the walk is tested against a stand-in; the real one is only read on CI runners that may have no registered JDKs); downloads through a corporate proxy with its own CA; test discovery and runs on Windows and macOS (checked on Linux only while CI is paused); navigation and code-change commands on Windows and macOS, and through kotlin-lsp; all exit criteria on the Ref-A Windows device.
+**Not yet verified** (code exists, not proven on real systems): Windows Job Object tree kill and memory caps (caps only warn on Windows today); the real OS keychains (tests use an in-memory store); real Maven and Gradle classpath runs on macOS (CI runs them on Linux and Windows); the real GitHub / GitHub Enterprise API and HTTPS token clones (tests use local fixtures); Kotlin through kotlin-lsp (no test runs it yet); language-server timings on a real Spring/Kafka service (public services could not be built in the build environment, so only their read-only checks ran; the LSP start-up targets are proposed, not confirmed); reading the real Windows registry (the walk is tested against a stand-in; the real one is only read on CI runners that may have no registered JDKs); downloads through a corporate proxy with its own CA; test discovery and runs on Windows and macOS (checked on Linux only while CI is paused); navigation and code-change commands on Windows and macOS, and through kotlin-lsp; git on macOS and Windows (Windows quoting of the rebase sequence-editor command is the main risk), GPG and x509 commit signing (SSH signing is tested), pushes to real GitHub remotes with tokens; all exit criteria on the Ref-A Windows device.
 
 **Deferred from built phases:** WASM plugins and the WASM sample module; Tauri shell and browser UI frame; perf harness beyond the search test; resource governor; cgroup limits on Linux; Secret Service backend; licence and audit checks in CI; module-to-module calls in the plugin SDK; live classpath reload into a running JDT LS; per-module Eclipse projects; terminals in a supervised pty-host that survives a daemon restart.
 
-**Waiting for the UI stage:** UI kit and design system; layout, tabs, splits; command palette; keymaps (presets, import, overrides); CodeMirror 6 editor surface; catalog, repo dashboard and Estate screens; diff viewer and terminal panels. The backend commands they need already exist.
+**Smoke tests before the UI stage** (run on the product owner's machine and services, after Phase 8):
+
+1. Every built feature on the product owner's own microservice, end to end.
+2. Completion timing on a big Spring/Kafka service: open to first semantic completion, cold and after a warm restart, against the proposed 5 s / 3.5 s targets (ADR-0021). It needs the service built, which the build environment may not do.
+3. Kotlin through kotlin-lsp on a Kotlin Kafka Streams service.
+4. Git on real remotes: push, pull and force-with-lease against GitHub or GitHub Enterprise with a token, identity rules on the real org layout, and GPG or x509 signing if the company uses them.
+5. Windows and macOS runs of everything checked on Linux only while CI is paused.
+
+**Waiting for the UI stage:** UI kit and design system; layout, tabs, splits; command palette; keymaps (presets, import, overrides); CodeMirror 6 editor surface; catalog, repo dashboard and Estate screens; diff viewer and terminal panels; the Git panel (changes with hunk and line staging, log graph, branches, stashes, the three-way conflict editor, the visual interactive-rebase editor, identity settings, undo list); the history timeline, notes and daily update view. The backend commands they need already exist.
 
 ### Phase 0 — Foundations (kernel)
 
@@ -924,16 +932,17 @@ The search budget is asserted on every push by a release CI job.
 - Full editing features (§10.3): diagnostics, definition, references, hover and completion are wired (backend). Navigation: ~~go to implementation and type, call and type hierarchy, signature help~~ (backend, ADR-0019). Code changes: ~~quick fixes, rename, extract variable/method, organise imports, format from the repository's EditorConfig and Eclipse profile, run lenses for tests and mains~~ (backend, ADR-0020). All checked against JDT LS on Linux only; Kotlin untested. Launching a `main` and debug lenses wait for Phase 5.
 - Test discovery and execution (§10.4): built and checked on Linux only (ADR-0018), with plugin API 1.4 to follow and stop long jobs. Crossed off once Windows and macOS are checked (CI is paused for now). Kotest specs are found too (ADR-0021).
 - ~~Economy mode for language servers: one Tier 1 server, 3-minute idle, 768 MB JDT LS heap~~ (backend, setting `resources.economy`, ADR-0021). Automatic detection of low resources comes with the governor in Phase 5.
-- Exit check (ADR-0021): economy mode with one server and idle stop with a faster warm restart pass against the real JDT LS on the two-module sample; read-only checks pass on 11 public Java and Kotlin Kafka Streams services. Still open: completion timings on a real Spring/Kafka service (needs building it), Kotlin through kotlin-lsp, and the proposed start-up targets.
+- Exit check (ADR-0021): economy mode with one server and idle stop with a faster warm restart pass against the real JDT LS on the two-module sample; read-only checks pass on 11 public Java and Kotlin Kafka Streams services. Still open, now on the pre-UI smoke-test list: completion timings on a big Spring/Kafka service (needs building it), Kotlin through kotlin-lsp, and the proposed start-up targets.
 
 **Exit criteria:** opening a Java file in a Spring/Kafka service gives semantic completion within the cold-start target; LSP stops after idle and warm-restarts faster than cold; economy mode limits to one Tier 1 server.
 
 ### Phase 4 — Git operations, identities and ledger features
 
-- Full git feature set (§9.1) with safety rules.
-- Identity store with precedence rules and guard rails.
-- Git panel (manual operations first).
-- Ledger timeline, work notes and daily update (template-based).
+- ~~Full git feature set (§9.1) with safety rules~~ (backend, ADR-0022): status, diffs as files/hunks/lines, log with graph lanes, show, blame, branches, tags, stashes, submodules; stage, unstage and discard by hunk and line; commit and amend; branch create/rename/delete; fetch, pull (ff/rebase/merge), push with force-with-lease only; stash; cherry-pick, revert, merge, rebase (interactive from a todo, no editor), continue/abort/skip, conflict resolution; tags; submodule update. Destructive operations preview what is lost and need `confirm`; every ref-moving operation is in the ledger with before/after SHAs and undo where git allows. Clone and worktree checkout were built in Phase 1.
+- ~~Identity store with precedence rules and guard rails~~ (backend, ADR-0022): repo > group > org > host > any host, a worktree pin above all; applied with `extensions.worktreeConfig`, never global; commit and push blocked with a one-command fix; push also blocks commits made under the user's other emails, with a rewrite as the fix.
+- Git panel (manual operations first). (UI stage)
+- ~~Ledger timeline, work notes and daily update (template-based)~~ (backend, ADR-0023): timeline by workspace, repository and ticket; notes, next steps and blockers; daily update by local day through a template.
+- Exit check: all three criteria pass as tests through the kernel on Linux (`mod-git` `exit_check`, `mod-history` `daily`): wrong identity blocked and fixed in one command; interactive rebase that reorders, squashes, rewords and drops, then an `edit` stop; merge and rebase conflicts resolved by text and by taking a side; a daily update from a day of real git events and notes, the same after a restart. macOS, Windows and the Ref-A device are not checked (CI paused).
 
 **Exit criteria:** commit with wrong identity is blocked with a one-click fix; interactive rebase and conflict resolution work end to end; daily update generated from a day of real ledger events.
 
@@ -1053,6 +1062,14 @@ The search budget is asserted on every push by a release CI job.
 | D-054 | JDT LS starts with a class-data archive shared per Java runtime and JDT LS build, so warm restarts beat cold ones (ADR-0021) | 1, 2 |
 | D-055 | Kotest specs are test classes, run as a whole class; their tests are read from spec calls (ADR-0021) | 2, 5 |
 | D-056 | A language may rewrite text before parsing as long as every offset stays; Kotlin blanks multi-dollar string prefixes the grammar lacks (ADR-0021) | 2, 4 |
+| D-057 | Git runs through the git CLI from one module (`mod-git`), one operation per worktree at a time; hunk and line staging builds partial patches applied with `git apply --recount` (ADR-0022) | 4, 7 |
+| D-058 | No plain `--force`; destructive git operations answer with what would be lost and run only with `confirm: true`; push uses force-with-lease against the SHA last seen (ADR-0022) | 1 |
+| D-059 | Every git operation that moves a ref, the stash or files is a ledger event with before/after SHAs, a summary and an undo recipe; `git.undo` runs it only while it is still safe; stage and unstage are not recorded (ADR-0022) | 1, 3 |
+| D-060 | Interactive rebase takes a full todo (every commit once, no merges) and never opens an editor: the todo goes through `GIT_SEQUENCE_EDITOR`, messages through `exec git commit --amend -F` (ADR-0022) | 1, 7 |
+| D-061 | Identity precedence is worktree pin > repo > group > org > host > any host; identities are written with `git config --worktree` after enabling `extensions.worktreeConfig`; the global config is never written (ADR-0022) | 6, 1 |
+| D-062 | A blocked operation answers `{ blocked, fix: { command, params } }` so any client shows the fix as one action; push blocks only commits made under the user's other known emails, never other people's (ADR-0022) | 6, 9 |
+| D-063 | History is its own projection of the ledger: any event with a `summary` is a line; tickets come from the event, the branch, then the summary; undone work drops out (ADR-0023) | 3, 4 |
+| D-064 | The daily update is a template with `{date}`, `{done}`, `{notes}`, `{next}`, `{blockers}`, from the request, the setting `history.daily_template`, or a plain default; filled in one pass (ADR-0023) | 3, 8 |
 
 ---
 

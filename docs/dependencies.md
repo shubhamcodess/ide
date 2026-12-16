@@ -11,7 +11,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | tracing, tracing-subscriber | structured logs (rule: no println) | MIT |
 | rusqlite (bundled) | derived state store; bundled SQLite avoids system lib drift | MIT |
 | crc32c | fast hardware-accelerated record checksums | MIT/Apache-2.0 |
-| time | UTC clock for ledger timestamps | MIT/Apache-2.0 |
+| time | UTC clock for ledger timestamps; local-day windows for the daily update (`macros` feature in `mod-history`) | MIT/Apache-2.0 |
 | toml | settings, policy and plugin manifests | MIT/Apache-2.0 |
 | dirs | per-OS data directory | MIT/Apache-2.0 |
 | semver | plugin API compatibility | MIT/Apache-2.0 |

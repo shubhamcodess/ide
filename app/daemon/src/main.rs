@@ -100,6 +100,12 @@ async fn run(args: Args) -> Result<(), String> {
     config.modules.push(mod_build::BuildSystemModule::bundle());
     config.modules.push(mod_lsp::LspModule::bundle());
     config.modules.push(mod_tests::TestsModule::bundle());
+    let (git, git_projectors) = mod_git::GitModule::bundle();
+    config.modules.push(git);
+    config.projectors.extend(git_projectors);
+    let (history, history_projectors) = mod_history::HistoryModule::bundle();
+    config.modules.push(history);
+    config.projectors.extend(history_projectors);
     let kernel = Kernel::start(config).await.map_err(|e| e.to_string())?;
     if let Some(ep) = kernel.endpoint() {
         tracing::info!(url = %ep.url, file = %kernel.endpoint_path().display(), "API listening");

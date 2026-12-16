@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "crates/core-git", "crates/catalog-github", "crates/mod-workspaces", "crates/core-syntax", "crates/core-index",
-    "crates/mod-index", "crates/mod-editor", "crates/mod-terminal", "crates/mod-toolchains", "crates/mod-build", "crates/core-fetch", "crates/core-lsp", "crates/mod-lsp", "crates/mod-lang-java", "crates/mod-lang-kotlin", "crates/mod-tests", "app/daemon"]
+    "crates/mod-index", "crates/mod-editor", "crates/mod-terminal", "crates/mod-toolchains", "crates/mod-build", "crates/core-fetch", "crates/core-lsp", "crates/mod-lsp", "crates/mod-lang-java", "crates/mod-lang-kotlin", "crates/mod-tests", "crates/mod-git", "crates/mod-history", "app/daemon"]
 
 [workspace.package]
 version = "0.1.0"
@@ -35,6 +35,8 @@ core-kernel = { path = "crates/core-kernel" }
 core-lsp = { path = "crates/core-lsp" }
 mod-build = { path = "crates/mod-build" }
 mod-tests = { path = "crates/mod-tests" }
+mod-git = { path = "crates/mod-git" }
+mod-history = { path = "crates/mod-history" }
 core-fetch = { path = "crates/core-fetch" }
 plugin-sdk = { path = "crates/plugin-sdk" }
 

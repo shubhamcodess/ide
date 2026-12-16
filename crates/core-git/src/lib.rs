@@ -41,6 +41,43 @@ pub enum GitError {
     Parse(String),
 }
 
+/// Result of [`Git::exec`].
+#[derive(Debug, Clone)]
+pub struct Exec {
+    /// Sub-command and arguments, without credentials.
+    pub command: String,
+    /// Exit code (`None` when killed by a signal).
+    pub code: Option<i32>,
+    /// Standard output.
+    pub stdout: String,
+    /// Trimmed standard error.
+    pub stderr: String,
+}
+
+impl Exec {
+    /// Whether git exited with 0.
+    #[must_use]
+    pub fn ok(&self) -> bool {
+        self.code == Some(0)
+    }
+
+    /// Stdout on success, otherwise a [`GitError::Failed`].
+    ///
+    /// # Errors
+    /// Non-zero exit.
+    pub fn into_result(self) -> Result<String, GitError> {
+        if self.ok() {
+            Ok(self.stdout)
+        } else {
+            Err(GitError::Failed {
+                command: self.command,
+                code: self.code,
+                stderr: self.stderr,
+            })
+        }
+    }
+}
+
 /// How a new worktree's branch starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Start {
@@ -224,6 +261,82 @@ impl Git {
         let (shown, out) = self.output(dir, args)?;
         if out.status.success() {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(GitError::Failed {
+                command: shown,
+                code: out.status.code(),
+                stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            })
+        }
+    }
+
+    /// Runs git with extra environment variables and optional stdin, and
+    /// returns the exit code with both streams. A non-zero exit is not an
+    /// error here: callers that drive rebases and merges read conflicts
+    /// from it.
+    ///
+    /// # Errors
+    /// Spawn or I/O failure.
+    pub fn exec<I, S>(
+        &self,
+        dir: Option<&Path>,
+        args: I,
+        env: &[(&str, &OsStr)],
+        input: Option<&[u8]>,
+    ) -> Result<Exec, GitError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        use std::io::Write as _;
+        let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
+        let mut cmd = self.command(dir);
+        cmd.args(&args);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let out = if let Some(data) = input {
+            cmd.stdin(Stdio::piped());
+            let mut child = cmd.spawn().map_err(GitError::Spawn)?;
+            let writer = child.stdin.take().map(|mut stdin| {
+                let data = data.to_vec();
+                std::thread::spawn(move || stdin.write_all(&data))
+            });
+            let out = child.wait_with_output().map_err(GitError::Spawn)?;
+            if let Some(w) = writer {
+                let _ = w.join();
+            }
+            out
+        } else {
+            cmd.output().map_err(GitError::Spawn)?
+        };
+        let shown = args
+            .iter()
+            .map(|a| a.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ");
+        tracing::debug!(command = %shown, code = ?out.status.code(), "git");
+        Ok(Exec {
+            command: shown,
+            code: out.status.code(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        })
+    }
+
+    /// Runs git and returns stdout as bytes (blob contents), failing on a
+    /// non-zero exit.
+    ///
+    /// # Errors
+    /// Spawn failure or non-zero exit.
+    pub fn run_bytes<I, S>(&self, dir: Option<&Path>, args: I) -> Result<Vec<u8>, GitError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let (shown, out) = self.output(dir, args)?;
+        if out.status.success() {
+            Ok(out.stdout)
         } else {
             Err(GitError::Failed {
                 command: shown,

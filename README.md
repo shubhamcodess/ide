@@ -8,8 +8,9 @@ Design: [`docs/northstar.md`](docs/northstar.md). Decisions: [`docs/adr`](docs/a
 
 ## Status
 
-Phase 0 (kernel), Phase 1 (workspaces and repositories) and the Phase 2
-backend (syntax, search, navigation, files, diffs, terminals). No UI yet.
+Backend of Phase 0 (kernel), Phase 1 (workspaces and repositories), Phase 2
+(syntax, search, navigation, files, diffs, terminals), Phase 3 (JDKs, builds,
+language servers, tests) and Phase 4 (git, identities, history). No UI yet.
 
 | Crate | Role |
 |---|---|
@@ -38,6 +39,8 @@ backend (syntax, search, navigation, files, diffs, terminals). No UI yet.
 | `core-lsp` | small Language Server Protocol client: framing, requests, timeouts, server requests |
 | `mod-lsp` | built-in module: JDT LS and kotlin-lsp started on open, stopped when idle, capped |
 | `mod-tests` | built-in module: JUnit, TestNG, kotlin.test and Kotest tests found from source; runs through Maven or Gradle with a result per test |
+| `mod-git` | built-in module: git operations with previews, undo from the ledger, commit identities applied per worktree and the identity guard |
+| `mod-history` | built-in module: history per workspace, repository and ticket, work notes, daily update from a template |
 | `core-kernel` | boots and wires the services, single writer, API methods |
 | `app/daemon` | the daemon binary |
 
@@ -83,9 +86,20 @@ Phase 2 commands, also through `plugin.invoke`:
 `review.note.add|list|resolve|reopen|delete`;
 `terminal.open|write|resize|read|list|close`.
 
-Phase 3 (in progress): `jdk.list|for_repo|available|install|remove`; `build.model`, `build.links`, `build.classpath`;
+Phase 3: `jdk.list|for_repo|available|install|remove`; `build.model`, `build.links`, `build.classpath`;
 `lsp.servers|status|open|change|close|diagnostics|definition|references|hover|completion|implementation|type_definition|call_hierarchy|type_hierarchy|signature_help|code_actions|resolve_action|rename|extract|organize_imports|format|apply_edit|stop|configure|install`;
 `test.discover|run|status|stop|lenses`.
+
+Phase 4: `git.status|diff|log|show|blame|branches|tags|stashes|submodules|conflicts|state|ops`;
+`git.stage|unstage|discard|commit|fetch|pull|push|cherry_pick|revert|merge|rebase|continue|abort|skip|resolve|undo`;
+`git.branch.create|rename|delete`, `git.stash.push|apply|pop|drop`, `git.tag.create|delete`, `git.submodule.update`;
+`git.identity.save|remove|list|resolve|apply|check|rewrite`, `git.rule.save|remove|list`;
+`history.timeline|notes|note.add|note.delete|daily`.
+
+Git: operations that lose work answer `{confirm_required, ...}` with what would
+be lost and run with `confirm: true`; an operation made as the wrong identity
+answers `{blocked, fix: {command, params}}`. `git.undo {seq}` takes back an
+operation listed by `git.ops` while that is still safe.
 
 Tests: `test.discover {path}` lists the tests of a worktree (add `file` for one
 file). `test.run {path, tests: [{module?, class?, method?}]}` starts a run and

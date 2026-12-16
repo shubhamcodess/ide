@@ -511,6 +511,8 @@ dependencies = [
  "core-settings",
  "mod-build",
  "mod-editor",
+ "mod-git",
+ "mod-history",
  "mod-index",
  "mod-lsp",
  "mod-terminal",
@@ -1182,6 +1184,45 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "mod-git"
+version = "0.1.0"
+dependencies = [
+ "core-git",
+ "core-kernel",
+ "core-ledger",
+ "core-secrets",
+ "core-settings",
+ "core-state",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "mod-history"
+version = "0.1.0"
+dependencies = [
+ "core-git",
+ "core-kernel",
+ "core-ledger",
+ "core-secrets",
+ "core-settings",
+ "core-state",
+ "mod-git",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
 ]
 
 [[package]]

@@ -1,0 +1,28 @@
+[package]
+name = "mod-history"
+description = "Built-in module: work history per workspace, repository and ticket, work notes, and a daily update from the ledger."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+core-ledger.workspace = true
+core-state.workspace = true
+plugin-sdk.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time = { workspace = true, features = ["macros"] }
+
+[dev-dependencies]
+core-git = { workspace = true, features = ["fixtures"] }
+core-kernel = { path = "../core-kernel" }
+core-secrets.workspace = true
+core-settings.workspace = true
+mod-git.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

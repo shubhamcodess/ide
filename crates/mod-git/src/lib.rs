@@ -1,0 +1,669 @@
+//! Built-in module for git (northstar §9.1, §9.2, Phase 4).
+//!
+//! It uses only the public plugin contract (rule M2). Every operation that
+//! moves a ref, the stash or files is recorded as a `git.*` ledger event
+//! with the SHAs before and after and what undo needs; index-only changes
+//! (stage, unstage) are not recorded. Git runs on blocking threads, one
+//! operation per worktree at a time.
+//!
+//! Safety rules: there is no plain `--force` anywhere (push uses
+//! `--force-with-lease` against the SHA last seen); destructive operations
+//! answer with what would be lost and run only with `confirm: true`; a
+//! commit, merge, rebase, cherry-pick, revert or push made as the wrong
+//! identity is blocked with a one-command fix.
+//!
+//! Commands take a `root` (any directory inside the worktree) and an
+//! optional `ws`. A blocked operation answers `{ "blocked": ..., "fix":
+//! { "command", "params" } }` instead of failing, so a client can offer the
+//! fix as one action.
+
+mod diff;
+mod history_ops;
+mod identity;
+mod ops;
+mod projection;
+mod read;
+mod repo;
+mod undo;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use core_git::Git;
+use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+pub use projection::GitProjector;
+
+use identity::{Identity, Rule};
+use repo::Repo;
+
+/// Commands this module contributes.
+pub const COMMANDS: &[&str] = &[
+    "git.status",
+    "git.diff",
+    "git.log",
+    "git.show",
+    "git.blame",
+    "git.branches",
+    "git.tags",
+    "git.stashes",
+    "git.submodules",
+    "git.conflicts",
+    "git.state",
+    "git.ops",
+    "git.stage",
+    "git.unstage",
+    "git.discard",
+    "git.commit",
+    "git.branch.create",
+    "git.branch.rename",
+    "git.branch.delete",
+    "git.fetch",
+    "git.pull",
+    "git.push",
+    "git.stash.push",
+    "git.stash.apply",
+    "git.stash.pop",
+    "git.stash.drop",
+    "git.cherry_pick",
+    "git.revert",
+    "git.merge",
+    "git.rebase",
+    "git.continue",
+    "git.abort",
+    "git.skip",
+    "git.resolve",
+    "git.tag.create",
+    "git.tag.delete",
+    "git.submodule.update",
+    "git.undo",
+    "git.identity.save",
+    "git.identity.remove",
+    "git.identity.list",
+    "git.rule.save",
+    "git.rule.remove",
+    "git.rule.list",
+    "git.identity.resolve",
+    "git.identity.apply",
+    "git.identity.check",
+    "git.identity.rewrite",
+];
+
+pub(crate) type R<T> = Result<T, PluginError>;
+
+pub(crate) fn fail(msg: impl Into<String>) -> PluginError {
+    PluginError::Failed(msg.into())
+}
+
+pub(crate) fn params<T: DeserializeOwned>(v: Value) -> R<T> {
+    let v = if v.is_null() {
+        Value::Object(serde_json::Map::new())
+    } else {
+        v
+    };
+    serde_json::from_value(v).map_err(|e| fail(format!("invalid parameters: {e}")))
+}
+
+pub(crate) async fn blocking<T, F>(f: F) -> R<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> R<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| fail(e.to_string()))?
+}
+
+/// What an operation did: the answer, and the events to record (each with
+/// `before`, `after`, `summary` and, where possible, `undo`).
+#[derive(Debug, Default)]
+pub(crate) struct Outcome {
+    pub(crate) reply: Value,
+    pub(crate) events: Vec<(&'static str, Value)>,
+}
+
+impl Outcome {
+    pub(crate) fn reply(reply: Value) -> Self {
+        Self {
+            reply,
+            events: Vec::new(),
+        }
+    }
+
+    pub(crate) fn with(reply: Value, event: &'static str, data: Value) -> Self {
+        Self {
+            reply,
+            events: vec![(event, data)],
+        }
+    }
+}
+
+/// Which identity check an operation needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Check {
+    /// Reads, index changes, stash: no identity involved.
+    None,
+    /// Creates commits authored here.
+    Commit,
+    /// Sends commits to a remote.
+    Push,
+}
+
+/// Where a worktree sits: its workspace, repository name and groups.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Place {
+    pub(crate) ws: Option<String>,
+    pub(crate) facts: identity::Facts,
+    pub(crate) source: Option<String>,
+}
+
+/// The git module.
+#[derive(Debug, Default)]
+pub struct GitModule {
+    locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl GitModule {
+    /// A fresh module.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The module and its projector, ready to register.
+    #[must_use]
+    pub fn bundle() -> (Arc<dyn Module>, Vec<Box<dyn core_state::Projector>>) {
+        (Arc::new(Self::new()), vec![Box::new(GitProjector)])
+    }
+
+    fn lock(&self, root: &std::path::Path) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(map.entry(root.to_path_buf()).or_default())
+    }
+}
+
+fn root_of(p: &Value) -> R<String> {
+    p.get("root")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| fail("`root` is required"))
+}
+
+fn ws_of(p: &Value) -> Option<String> {
+    p.get("ws").and_then(Value::as_str).map(str::to_owned)
+}
+
+pub(crate) async fn open(root: String) -> R<Repo> {
+    blocking(move || Repo::open(&root, Git::new())).await
+}
+
+/// Workspace, repository name, service groups and catalog source of a
+/// worktree. Reads the workspaces module's tables when they exist.
+pub(crate) async fn place(ctx: &ModuleContext, repo: &Repo, ws: Option<String>) -> R<Place> {
+    let r = repo.clone();
+    let mut facts = blocking(move || identity::remote_facts(&r)).await?;
+    let root = repo.root.to_string_lossy().into_owned();
+    let mut place = Place {
+        ws,
+        ..Place::default()
+    };
+    if let Ok(rows) = ctx
+        .query(
+            "SELECT ws, repo FROM workspace_worktrees WHERE path = ?1 ORDER BY seq DESC LIMIT 1",
+            vec![json!(root)],
+        )
+        .await
+        && let Some(row) = rows.first()
+    {
+        if place.ws.is_none() {
+            place.ws = row.get("ws").and_then(Value::as_str).map(str::to_owned);
+        }
+        if let Some(name) = row.get("repo").and_then(Value::as_str) {
+            facts.repo = Some(name.to_owned());
+            if facts.owner.is_none() {
+                facts.owner = name.split_once('/').map(|(o, _)| o.to_owned());
+            }
+        }
+    }
+    if let Some(name) = facts.repo.clone() {
+        if let Ok(rows) = ctx
+            .query("SELECT name, repos FROM workspace_groups", Vec::new())
+            .await
+        {
+            for row in rows {
+                let repos: Value = row
+                    .get("repos")
+                    .and_then(Value::as_str)
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or(Value::Null);
+                let member = repos.as_array().is_some_and(|a| {
+                    a.iter().any(|i| {
+                        i.get("repo")
+                            .and_then(Value::as_str)
+                            .is_some_and(|r| r.eq_ignore_ascii_case(&name))
+                    })
+                });
+                if member && let Some(g) = row.get("name").and_then(Value::as_str) {
+                    facts.groups.push(g.to_owned());
+                }
+            }
+        }
+        if let Ok(rows) = ctx
+            .query(
+                "SELECT source FROM workspace_stores WHERE repo = ?1",
+                vec![json!(name)],
+            )
+            .await
+        {
+            place.source = rows
+                .first()
+                .and_then(|r| r.get("source"))
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+        }
+    }
+    place.facts = facts;
+    Ok(place)
+}
+
+pub(crate) async fn identities(ctx: &ModuleContext) -> R<Vec<Identity>> {
+    let rows = ctx
+        .query(
+            "SELECT id, label, name, email, signing_format, signing_key, credential FROM git_identities ORDER BY id",
+            Vec::new(),
+        )
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| serde_json::from_value(r).ok())
+        .collect())
+}
+
+pub(crate) async fn rules(ctx: &ModuleContext) -> R<Vec<Rule>> {
+    let rows = ctx
+        .query(
+            "SELECT scope, value, identity FROM git_rules ORDER BY scope, value",
+            Vec::new(),
+        )
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| serde_json::from_value(r).ok())
+        .collect())
+}
+
+/// The identity this worktree should use and why: an identity applied to
+/// the worktree by hand wins, then the rules.
+pub(crate) async fn expected(
+    ctx: &ModuleContext,
+    repo: &Repo,
+    place: &Place,
+) -> R<Option<(Identity, Rule)>> {
+    let ids = identities(ctx).await?;
+    let root = repo.root.to_string_lossy().into_owned();
+    let applied = ctx
+        .query(
+            "SELECT identity FROM git_applied WHERE root = ?1",
+            vec![json!(root)],
+        )
+        .await?;
+    if let Some(id) = applied
+        .first()
+        .and_then(|r| r.get("identity"))
+        .and_then(Value::as_str)
+        && let Some(found) = ids.iter().find(|i| i.id == id)
+    {
+        return Ok(Some((
+            found.clone(),
+            Rule {
+                scope: "worktree".into(),
+                value: root,
+                identity: id.to_owned(),
+            },
+        )));
+    }
+    let rules = rules(ctx).await?;
+    let Some(rule) = identity::resolve(&rules, &place.facts) else {
+        return Ok(None);
+    };
+    let found = ids
+        .into_iter()
+        .find(|i| i.id == rule.identity)
+        .ok_or_else(|| {
+            fail(format!(
+                "rule {} `{}` names a missing identity",
+                rule.scope, rule.value
+            ))
+        })?;
+    Ok(Some((found, rule.clone())))
+}
+
+/// Checks the identity; `Err(answer)` when the operation must not run.
+async fn guard(
+    ctx: &ModuleContext,
+    repo: &Repo,
+    place: &Place,
+) -> R<Result<Option<Identity>, Value>> {
+    let want = expected(ctx, repo, place).await?;
+    let r = repo.clone();
+    let eff = blocking(move || identity::effective(&r)).await?;
+    Ok(match want {
+        Some((id, _)) if identity::matches(&eff, &id) => Ok(Some(id)),
+        Some((id, rule)) => Err(identity::mismatch(&repo.root, &id, &rule, &eff)),
+        None if eff.email.is_none() => Err(identity::missing(&repo.root)),
+        None => Ok(None),
+    })
+}
+
+/// Git with the right HTTPS token: the identity's credential, else the
+/// token of the catalog source the repository came from.
+fn git_with_token(ctx: &ModuleContext, id: Option<&Identity>, place: &Place) -> R<Git> {
+    let key = id
+        .and_then(|i| i.credential.clone())
+        .or_else(|| place.source.as_ref().map(|s| format!("catalog/{s}")));
+    let token = match key {
+        Some(k) => ctx.secret(&k)?,
+        None => None,
+    };
+    Ok(Git::new().with_token(token))
+}
+
+/// Records one event of an operation, adding the worktree and repository.
+pub(crate) async fn record(
+    ctx: &ModuleContext,
+    repo: &Repo,
+    place: &Place,
+    event: &str,
+    mut data: Value,
+) -> R<u64> {
+    if let Value::Object(map) = &mut data {
+        map.insert("root".into(), json!(repo.root.to_string_lossy()));
+        if let Some(r) = &place.facts.repo {
+            map.entry("repo").or_insert(json!(r));
+        }
+    }
+    ctx.record(event, place.ws.clone(), data).await
+}
+
+/// Opens, locks, checks identity and runs `f`, then records its events.
+async fn run<F>(
+    m: &GitModule,
+    ctx: &ModuleContext,
+    p: &Value,
+    check: Check,
+    network: bool,
+    f: F,
+) -> R<Value>
+where
+    F: FnOnce(&Repo, Option<&Identity>) -> R<Outcome> + Send + 'static,
+{
+    let repo = open(root_of(p)?).await?;
+    let place = place(ctx, &repo, ws_of(p)).await?;
+    if network {
+        let r = repo.clone();
+        let remote = p
+            .get("remote")
+            .and_then(Value::as_str)
+            .unwrap_or("origin")
+            .to_owned();
+        let url = blocking(move || r.remote_url(&remote)).await?;
+        if let Some(host) = url.as_deref().map(repo::remote_parts).and_then(|x| x.host) {
+            ctx.check_network(&host)?;
+        }
+    }
+    let lock = m.lock(&repo.root);
+    let _held = lock.lock().await;
+    let id = match check {
+        Check::None => expected(ctx, &repo, &place).await?.map(|(i, _)| i),
+        Check::Commit | Check::Push => match guard(ctx, &repo, &place).await? {
+            Ok(id) => id,
+            Err(blocked) => return Ok(blocked),
+        },
+    };
+    let repo = if network {
+        repo.with_git(git_with_token(ctx, id.as_ref(), &place)?)
+    } else {
+        repo
+    };
+    let r = repo.clone();
+    let out = blocking(move || f(&r, id.as_ref())).await?;
+    let mut reply = out.reply;
+    let mut last = None;
+    for (event, data) in out.events {
+        last = Some(record(ctx, &repo, &place, event, data).await?);
+    }
+    if let (Some(seq), Value::Object(map)) = (last, &mut reply) {
+        map.insert("seq".into(), json!(seq));
+    }
+    Ok(reply)
+}
+
+/// Runs a read-only view.
+async fn view<F>(p: &Value, f: F) -> R<Value>
+where
+    F: FnOnce(&Repo) -> R<Value> + Send + 'static,
+{
+    let repo = open(root_of(p)?).await?;
+    blocking(move || f(&repo)).await
+}
+
+#[async_trait]
+impl Module for GitModule {
+    fn manifest(&self) -> Manifest {
+        let strings = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        Manifest {
+            id: "dev.core.git".to_owned(),
+            version: semver::Version::parse(env!("CARGO_PKG_VERSION"))
+                .unwrap_or_else(|_| semver::Version::new(0, 0, 0)),
+            api: semver::VersionReq {
+                comparators: vec![semver::Comparator {
+                    op: semver::Op::Caret,
+                    major: 1,
+                    minor: Some(1),
+                    patch: None,
+                    pre: semver::Prerelease::EMPTY,
+                }],
+            },
+            kind: plugin_sdk::PluginKind::Builtin,
+            activation: plugin_sdk::Activation {
+                on: strings(&["panel:git", "command:git.*"]),
+            },
+            permissions: plugin_sdk::Permissions {
+                network: strings(&["*"]),
+                secrets: strings(&["catalog/*", "git/*"]),
+                fs: strings(&["repos:write", "worktrees:write"]),
+                process: true,
+            },
+            contributes: plugin_sdk::Contributes {
+                commands: strings(COMMANDS),
+                ledger_events: strings(&["git.*"]),
+            },
+        }
+    }
+
+    async fn invoke(&self, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
+        ctx.check_process()?;
+        match command {
+            "git.status" => view(&p, read::status).await,
+            "git.diff" => ops::diff(p).await,
+            "git.log" => ops::log(p).await,
+            "git.show" => {
+                let rev = p
+                    .get("rev")
+                    .and_then(Value::as_str)
+                    .unwrap_or("HEAD")
+                    .to_owned();
+                let ctxl = context_lines(&p);
+                view(&p, move |r| read::show(r, &rev, ctxl)).await
+            }
+            "git.blame" => {
+                let path = p
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| fail("`path` is required"))?
+                    .to_owned();
+                let rev = p.get("rev").and_then(Value::as_str).map(str::to_owned);
+                view(&p, move |r| read::blame(r, &path, rev.as_deref())).await
+            }
+            "git.branches" => view(&p, read::branches).await,
+            "git.tags" => view(&p, read::tags).await,
+            "git.stashes" => view(&p, read::stashes).await,
+            "git.submodules" => view(&p, read::submodules).await,
+            "git.conflicts" => view(&p, read::conflicts).await,
+            "git.state" => view(&p, read::state).await,
+            "git.ops" => undo::list(ctx, p).await,
+            "git.stage" | "git.unstage" | "git.discard" => {
+                let check = Check::None;
+                let cmd = command.to_owned();
+                let q = p.clone();
+                run(self, ctx, &p, check, false, move |r, _| {
+                    ops::index(r, &cmd, q)
+                })
+                .await
+            }
+            "git.commit" => {
+                let q = p.clone();
+                run(self, ctx, &p, Check::Commit, false, move |r, _| {
+                    ops::commit(r, q)
+                })
+                .await
+            }
+            "git.branch.create" | "git.branch.rename" | "git.branch.delete" => {
+                let cmd = command.to_owned();
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    ops::branch(r, &cmd, q)
+                })
+                .await
+            }
+            "git.fetch" => {
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, true, move |r, _| {
+                    ops::fetch(r, q)
+                })
+                .await
+            }
+            "git.pull" => {
+                let q = p.clone();
+                run(self, ctx, &p, Check::Commit, true, move |r, _| {
+                    ops::pull(r, q)
+                })
+                .await
+            }
+            "git.push" => {
+                let q = p.clone();
+                let ids = identities(ctx).await?;
+                run(self, ctx, &p, Check::Push, true, move |r, id| {
+                    let own = identity::own_emails(r, &ids)?;
+                    ops::push(r, id, &own, q)
+                })
+                .await
+            }
+            "git.stash.push" | "git.stash.apply" | "git.stash.pop" | "git.stash.drop" => {
+                let cmd = command.to_owned();
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    ops::stash(r, &cmd, q)
+                })
+                .await
+            }
+            "git.cherry_pick" | "git.revert" | "git.merge" | "git.rebase" => {
+                let cmd = command.to_owned();
+                let q = p.clone();
+                run(self, ctx, &p, Check::Commit, false, move |r, _| {
+                    history_ops::start(r, &cmd, q)
+                })
+                .await
+            }
+            "git.continue" | "git.skip" => {
+                let cmd = command.to_owned();
+                run(self, ctx, &p, Check::Commit, false, move |r, _| {
+                    history_ops::proceed(r, &cmd)
+                })
+                .await
+            }
+            "git.abort" => {
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    history_ops::abort(r, q)
+                })
+                .await
+            }
+            "git.resolve" => {
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    history_ops::resolve(r, q)
+                })
+                .await
+            }
+            "git.tag.create" | "git.tag.delete" => {
+                let cmd = command.to_owned();
+                let check = if command == "git.tag.create"
+                    && p.get("message").and_then(Value::as_str).is_some()
+                {
+                    Check::Commit
+                } else {
+                    Check::None
+                };
+                let q = p.clone();
+                run(self, ctx, &p, check, false, move |r, _| {
+                    ops::tag(r, &cmd, q)
+                })
+                .await
+            }
+            "git.submodule.update" => {
+                let q = p.clone();
+                // No token: submodules may live on other hosts.
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    ops::submodule_update(r, q)
+                })
+                .await
+            }
+            "git.undo" => undo::undo(self, ctx, p).await,
+            "git.identity.save" => ops::identity_save(ctx, p).await,
+            "git.identity.remove" => ops::identity_remove(ctx, p).await,
+            "git.identity.list" => Ok(json!({ "identities": identities(ctx).await? })),
+            "git.rule.save" => ops::rule_save(ctx, p).await,
+            "git.rule.remove" => ops::rule_remove(ctx, p).await,
+            "git.rule.list" => Ok(json!({ "rules": rules(ctx).await? })),
+            "git.identity.resolve" | "git.identity.check" => {
+                ops::identity_check(ctx, p, command == "git.identity.check").await
+            }
+            "git.identity.apply" => ops::identity_apply(self, ctx, p).await,
+            "git.identity.rewrite" => {
+                let q = p.clone();
+                let ids = identities(ctx).await?;
+                run(self, ctx, &p, Check::Commit, false, move |r, id| {
+                    let own = identity::own_emails(r, &ids)?;
+                    ops::rewrite_authors(r, id, &own, q)
+                })
+                .await
+            }
+            other => Err(PluginError::UnknownCommand(other.to_owned())),
+        }
+    }
+}
+
+pub(crate) fn context_lines(p: &Value) -> u32 {
+    p.get("context")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(3)
+        .min(1000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_is_valid() {
+        let m = GitModule::new().manifest();
+        assert_eq!(m.id, "dev.core.git");
+        assert_eq!(m.contributes.commands.len(), COMMANDS.len());
+        assert!(m.validate().is_ok());
+    }
+}
