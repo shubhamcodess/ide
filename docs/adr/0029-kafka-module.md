@@ -89,9 +89,15 @@ mock cluster. The topology is read from a running `javac`-built program that
 logs one, and the broker runner is tested with a stand-in distribution
 built the same way.
 
+A real broker check (`tests/real_broker.rs`) runs when `KAFKA_TEST_HOME`
+points at a Kafka distribution: it starts the module's local broker and a
+second broker with SASL PLAIN and SCRAM over TLS from a generated CA and an
+mTLS listener, all on loopback, and runs topic admin, groups, produce and
+consume through the kernel. It passed against Kafka 3.9.1 on Linux.
+
 ## Consequences
 - The build compiles OpenSSL, curl and librdkafka from source (a few
   minutes the first time). Windows and macOS builds are not checked yet.
-- Admin operations (topic create, delete, configs), SASL, OAuth and a real
-  broker are not tested here; they are on the pre-UI smoke-test list.
+- OAuth against a real identity provider is not tested; the team's real
+  clusters are on the pre-UI smoke-test list.
 - Kerberos and Protobuf decoding are follow-ups.
