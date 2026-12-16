@@ -103,6 +103,15 @@ async fn installs_servers_where_the_module_finds_them() {
     let lsp = t.path().join("home/toolchains/lsp");
     assert!(!lsp.join("jdtls-9.9.9").exists());
 
+    // The Java debugger installs with JDT LS, from its own download.
+    let debugger = b"PK\x03\x04 a jar".to_vec();
+    srv.route("/m/java-debug-0.1.jar", Route::ok(debugger.clone()));
+    set(
+        &k,
+        "lsp.java.debug_download",
+        json!({ "version": "0.1", "url": format!("{}/m/java-debug-0.1.jar", srv.base()), "sha256": core_fetch::sha256_bytes(&debugger) }),
+    );
+
     // The right one installs, and the module finds it.
     set(
         &k,
@@ -114,6 +123,11 @@ async fn installs_servers_where_the_module_finds_them() {
         .await
         .unwrap();
     assert_eq!(r["installed"], true, "{r}");
+    assert_eq!(r["debugger"]["installed"], true, "{r}");
+    assert_eq!(
+        std::fs::read(lsp.join("java-debug-0.1/java-debug.jar")).unwrap(),
+        debugger
+    );
     let s = p.invoke("lsp.servers", Value::Null).await.unwrap();
     assert_eq!(
         Path::new(s["java"]["jdtls"].as_str().unwrap()),
@@ -170,6 +184,7 @@ async fn pinned_jdtls_downloads_and_verifies() {
         .unwrap();
     eprintln!("JDT LS installed in {:?}: {r}", started.elapsed());
     assert_eq!(r["installed"], true);
+    assert_eq!(r["debugger"]["installed"], true, "{r}");
     let s = p.invoke("lsp.servers", Value::Null).await.unwrap();
     assert!(
         s["java"]["jdtls"]

@@ -12,7 +12,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | rusqlite (bundled) | derived state store; bundled SQLite avoids system lib drift | MIT |
 | crc32c | fast hardware-accelerated record checksums | MIT/Apache-2.0 |
 | time | UTC clock for ledger timestamps; local-day windows for the daily update (`macros` feature in `mod-history`) | MIT/Apache-2.0 |
-| toml | settings, policy and plugin manifests | MIT/Apache-2.0 |
+| toml | settings, policy and plugin manifests; run profiles shared as files (`run.profile.export`) | MIT/Apache-2.0 |
 | dirs | per-OS data directory | MIT/Apache-2.0 |
 | semver | plugin API compatibility | MIT/Apache-2.0 |
 | async-trait | object-safe async `Module` trait | MIT/Apache-2.0 |
@@ -24,7 +24,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | rlimit (Unix) | per-process memory cap | MIT |
 | win32job (Windows) | Job Objects for tree kill and memory caps | MIT |
 | ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog and tool downloads; OS TLS for corporate CAs | MIT/Apache-2.0 |
-| sha2 | SHA-256 of downloaded JDKs and language servers (ADR-0017) | MIT/Apache-2.0 |
+| sha2 | SHA-256 of downloaded JDKs, language servers and the Java debugger (ADR-0017, ADR-0025); class-data archive names per classpath (ADR-0024) | MIT/Apache-2.0 |
 | flate2 (zlib-rs) | gzip for `.tar.gz` tool archives; pure-Rust backend, shared with zip | MIT/Apache-2.0 |
 | tar | unpacking `.tar.gz` JDK and JDT LS archives (links checked by us) | MIT/Apache-2.0 |
 | zip (deflate only) | unpacking Windows JDK and kotlin-lsp `.zip` archives | MIT |

@@ -23,6 +23,7 @@ tracing.workspace = true
 tree-sitter.workspace = true
 
 [dev-dependencies]
+mod-lsp = { path = "../mod-lsp" }
 core-kernel = { path = "../core-kernel" }
 core-secrets.workspace = true
 core-settings.workspace = true

@@ -1580,6 +1580,11 @@ async fn start_one(
         "ready_ms": ready_ms,
         "command": prep.shown,
         "notes": prep.notes,
+        // How to attach the debugger (ADR-0025).
+        "attach": prep.debug_port.map(|port| json!({
+            "command": "debug.attach",
+            "params": { "root": prof.root, "port": port },
+        })),
     }))
 }
 

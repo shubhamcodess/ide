@@ -37,10 +37,11 @@ language servers, tests) and Phase 4 (git, identities, history). No UI yet.
 | `mod-toolchains` | built-in module: installed JDKs (incl. the Windows registry), the JDK each repository asks for, per-user Temurin installs |
 | `mod-build` | built-in module: Maven and Gradle project model, links between repositories, cached classpaths |
 | `core-lsp` | small Language Server Protocol client: framing, requests, timeouts, server requests |
-| `mod-lsp` | built-in module: JDT LS and kotlin-lsp started on open, stopped when idle, capped |
+| `mod-lsp` | built-in module: JDT LS and kotlin-lsp started on open, stopped when idle, capped; Java debugging (breakpoints, stepping, variables, evaluate) through the java-debug bundle |
 | `mod-tests` | built-in module: JUnit, TestNG, kotlin.test and Kotest tests found from source; runs through Maven or Gradle with a result per test |
 | `mod-git` | built-in module: git operations with previews, undo from the ledger, commit identities applied per worktree and the identity guard |
 | `mod-history` | built-in module: history per workspace, repository and ticket, work notes, daily update from a template |
+| `mod-run` | built-in module: run profiles with layered settings and keychain secrets, direct JVM launch with a dev profile, service groups, resource governor, freeze, logs and memory hints |
 | `core-kernel` | boots and wires the services, single writer, API methods |
 | `app/daemon` | the daemon binary |
 

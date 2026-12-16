@@ -15,6 +15,7 @@ use crate::install;
 use crate::nav;
 
 mod actions;
+mod debug;
 use crate::servers::{self, Language, Probe};
 
 /// Commands this module contributes.
@@ -44,6 +45,22 @@ pub const COMMANDS: &[&str] = &[
     "lsp.stop",
     "lsp.configure",
     "lsp.install",
+    "debug.attach",
+    "debug.sessions",
+    "debug.breakpoints",
+    "debug.exception_breakpoints",
+    "debug.continue",
+    "debug.next",
+    "debug.step_in",
+    "debug.step_out",
+    "debug.pause",
+    "debug.threads",
+    "debug.stack",
+    "debug.scopes",
+    "debug.variables",
+    "debug.evaluate",
+    "debug.events",
+    "debug.disconnect",
 ];
 
 const DEFAULT_IDLE: Duration = Duration::from_secs(30 * 60);
@@ -235,6 +252,8 @@ struct Inner {
     reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Wakes the idle reaper early (the idle time changed).
     wake: tokio::sync::Notify,
+    /// Debug sessions (ADR-0025).
+    debug: debug::Sessions,
 }
 
 /// The language-server module.
@@ -265,6 +284,7 @@ impl LspModule {
                 overrides: Mutex::new((None, None)),
                 reaper: Mutex::new(None),
                 wake: tokio::sync::Notify::new(),
+                debug: debug::Sessions::default(),
             }),
         }
     }
@@ -522,7 +542,9 @@ impl Inner {
             idle, max_servers, ..
         } = self.limits();
         for s in self.running() {
-            if s.idle() >= idle || !self.alive(&s) {
+            // A server a debug session runs in is not idle (ADR-0025).
+            let debugging = self.debug.uses(&s.key.root);
+            if (s.idle() >= idle && !debugging) || !self.alive(&s) {
                 self.stop(&s).await;
             }
         }
@@ -531,7 +553,11 @@ impl Inner {
         let mut running = self.running();
         if running.len() > max_servers {
             running.sort_by_key(|s| s.idle());
-            for s in running.into_iter().skip(max_servers) {
+            for s in running
+                .into_iter()
+                .skip(max_servers)
+                .filter(|s| !self.debug.uses(&s.key.root))
+            {
                 tracing::info!(service = %s.service, "stopping language server over the cap ({max_servers})");
                 self.stop(&s).await;
             }
@@ -542,10 +568,15 @@ impl Inner {
     async fn server_for(&self, path: &Path) -> Result<Arc<Server>, PluginError> {
         let lang = Language::of(path)
             .ok_or_else(|| fail(format!("no language server for {}", path.display())))?;
-        let key = Key {
+        self.server_at(Key {
             lang,
             root: find_root(path),
-        };
+        })
+        .await
+    }
+
+    /// The server for a worktree and language, started if needed.
+    async fn server_at(&self, key: Key) -> Result<Arc<Server>, PluginError> {
         if let Some(s) = self.live(&key).await {
             s.touch();
             return Ok(s);
@@ -561,7 +592,11 @@ impl Inner {
             if running.len() < max {
                 break;
             }
-            let Some(lru) = running.into_iter().max_by_key(|s| s.idle()) else {
+            let Some(lru) = running
+                .into_iter()
+                .filter(|s| !self.debug.uses(&s.key.root))
+                .max_by_key(|s| s.idle())
+            else {
                 break;
             };
             tracing::info!(service = %lru.service, "stopping least recently used language server (cap {max})");
@@ -796,7 +831,9 @@ impl Inner {
                 "default": true,
             }]);
         }
+        let bundle = debug_bundle(ctx);
         let detail = json!({
+            "debug_bundle": bundle,
             "project": workspace,
             "classpath": cp_state,
             "sources": shadow.sources,
@@ -806,7 +843,7 @@ impl Inner {
         });
         let init_options = json!({
             "settings": settings,
-            "bundles": [],
+            "bundles": bundle.iter().collect::<Vec<_>>(),
             "extendedClientCapabilities": { "classFileContentsSupport": false },
         });
 
@@ -1084,6 +1121,20 @@ struct Launch {
     detail: Value,
 }
 
+/// The Java debugger jar to load into JDT LS, when there is one.
+fn debug_bundle(ctx: &ModuleContext) -> Option<PathBuf> {
+    let setting = ctx
+        .setting(install::JAVA_DEBUG_SETTING)
+        .and_then(|v| v.as_str().map(PathBuf::from));
+    let version = install::debug_download(ctx.setting(install::JAVA_DEBUG_DOWNLOAD).as_ref())
+        .map_or_else(|_| install::JAVA_DEBUG_VERSION.to_owned(), |d| d.version);
+    install::debug_bundle(
+        ctx.data_dir("toolchains").as_deref(),
+        setting.as_deref(),
+        &version,
+    )
+}
+
 /// A worktree without a recognised build: its own directory is the one
 /// source root.
 fn bare_project(root: &Path) -> mod_build::Project {
@@ -1144,10 +1195,10 @@ impl Module for LspModule {
             },
             kind: plugin_sdk::PluginKind::Builtin,
             activation: plugin_sdk::Activation {
-                on: strings(&["command:lsp.*"]),
+                on: strings(&["command:lsp.*", "command:debug.*"]),
             },
             permissions: plugin_sdk::Permissions {
-                network: strings(&["download.eclipse.org:443"]),
+                network: strings(&["download.eclipse.org:443", "repo1.maven.org:443"]),
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read", "toolchains:write", "cache:write"]),
                 process: true,
@@ -1427,11 +1478,13 @@ impl Module for LspModule {
                 };
                 inner.install(ctx, lang).await
             }
+            other if other.starts_with("debug.") => inner.debug_command(other, p).await,
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }
 
     async fn deactivate(&self) {
+        self.inner.debug.close_all().await;
         if let Some(h) = lock(&self.inner.reaper).take() {
             h.abort();
         }
@@ -1471,7 +1524,10 @@ impl Inner {
             .ok_or_else(|| fail("the host has no toolchains directory"))?;
         let dest = install::dest(&tc, lang, &spec.version);
         if install::usable(lang, &dest) {
-            return Ok(json!({ "installed": false, "home": dest, "version": spec.version }));
+            let debugger = self.install_debugger(ctx, lang, &tc).await;
+            return Ok(
+                json!({ "installed": false, "home": dest, "version": spec.version, "debugger": debugger }),
+            );
         }
         if !lock(&self.installing).insert(lang) {
             return Err(fail(format!(
@@ -1516,6 +1572,50 @@ impl Inner {
             "lsp.installed",
             json!({ "language": lang.id(), "version": spec.version, "home": dest, "sha256": spec.sha256 }),
         )?;
-        Ok(json!({ "installed": true, "home": dest, "version": spec.version }))
+        let debugger = self.install_debugger(ctx, lang, &tc).await;
+        Ok(
+            json!({ "installed": true, "home": dest, "version": spec.version, "debugger": debugger }),
+        )
+    }
+
+    /// Installs the pinned Java debugger next to JDT LS (ADR-0025). A failure
+    /// is reported, not raised: the language server works without it.
+    async fn install_debugger(&self, ctx: &ModuleContext, lang: Language, tc: &Path) -> Value {
+        if lang != Language::Java {
+            return Value::Null;
+        }
+        if let Some(jar) = debug_bundle(ctx) {
+            return json!({ "installed": false, "path": jar });
+        }
+        let spec = match install::debug_download(ctx.setting(install::JAVA_DEBUG_DOWNLOAD).as_ref())
+        {
+            Ok(d) => d,
+            Err(e) => return json!({ "installed": false, "error": e }),
+        };
+        let dest = install::debug_dest(tc, &spec.version);
+        let allow = mod_toolchains::network_allow(ctx, &spec.url);
+        let fetcher = Arc::clone(
+            self.fetcher
+                .get_or_init(|| Arc::new(core_fetch::Fetcher::new(&mod_toolchains::user_agent()))),
+        );
+        let (url, sha, d2) = (spec.url.clone(), spec.sha256.clone(), dest.clone());
+        let got = mod_toolchains::blocking(move || {
+            fetcher.download(&url, &d2, &sha, install::MAX_BUNDLE_BYTES, &allow)
+        })
+        .await;
+        match got {
+            Ok(_) if install::looks_like_jar(&dest) => {
+                let _ = ctx.emit(
+                    "lsp.installed",
+                    json!({ "language": "java-debug", "version": spec.version, "home": dest, "sha256": spec.sha256 }),
+                );
+                json!({ "installed": true, "path": dest, "version": spec.version })
+            }
+            Ok(_) => {
+                let _ = std::fs::remove_file(&dest);
+                json!({ "installed": false, "error": "the debugger download was not a jar" })
+            }
+            Err(e) => json!({ "installed": false, "error": e.to_string() }),
+        }
     }
 }

@@ -1296,6 +1296,7 @@ dependencies = [
  "core-settings",
  "core-state",
  "mod-build",
+ "mod-lsp",
  "mod-tests",
  "mod-toolchains",
  "plugin-sdk",
