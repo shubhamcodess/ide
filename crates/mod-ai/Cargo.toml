@@ -1,0 +1,38 @@
+[package]
+name = "mod-ai"
+description = "Built-in AI module: provider abstraction, Copilot inline completions through its language server, chat agents over the Agent Client Protocol, layered instruction files, AI-drafted commit messages and a git agent that plans, waits for confirmation and runs step by step."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+core-lsp.workspace = true
+core-product.workspace = true
+plugin-sdk.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+core-kernel.workspace = true
+core-secrets.workspace = true
+core-settings.workspace = true
+mod-editor.workspace = true
+mod-git.workspace = true
+tempfile.workspace = true
+
+[[bin]]
+# A tiny stdio server that plays both the Copilot language server and an
+# ACP agent, for this crate's tests on every platform. Not shipped.
+name = "ai-test-server"
+path = "tests/support/test_server.rs"
+test = false
+doc = false
+
+[lints]
+workspace = true

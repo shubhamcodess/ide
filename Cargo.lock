@@ -509,6 +509,7 @@ dependencies = [
  "core-product",
  "core-secrets",
  "core-settings",
+ "mod-ai",
  "mod-build",
  "mod-editor",
  "mod-git",
@@ -1140,6 +1141,27 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mod-ai"
+version = "0.1.0"
+dependencies = [
+ "core-kernel",
+ "core-lsp",
+ "core-product",
+ "core-secrets",
+ "core-settings",
+ "mod-editor",
+ "mod-git",
+ "plugin-sdk",
+ "rusqlite",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

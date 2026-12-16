@@ -1,0 +1,368 @@
+//! A stand-in for the Copilot language server (`lsp` mode, Content-Length
+//! framing) and for an ACP agent (`acp` mode, one JSON message per line),
+//! for tests. It follows the documented protocols closely enough to check
+//! the client's side of each exchange. Every message it receives is appended
+//! to the file named by `AI_TEST_LOG`, one JSON per line.
+//!
+//! Lsp mode: `signIn` answers with a user code and a finish command, and
+//! sends `window/showDocument` when that command runs; inline completions
+//! answer "<line>:<character>" after `AI_TEST_DELAY_MS` (default 0), unless
+//! the document text contains `SLOW`, which waits 5 s.
+//!
+//! Acp mode: `session/prompt` streams a thought, asks permission to write
+//! `out.txt` when the prompt contains `write`, writes it through
+//! `fs/write_text_file` if allowed, reads `in.txt` when the prompt contains
+//! `read`, then streams the reply "echo: <prompt text>" and ends the turn.
+//! A prompt containing `wait` keeps the turn open until `session/cancel`.
+
+#![allow(clippy::print_stdout, clippy::unwrap_used, clippy::expect_used)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+fn log(msg: &Value) {
+    if let Ok(path) = std::env::var("AI_TEST_LOG") {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        writeln!(f, "{msg}").unwrap();
+    }
+}
+
+type Out = Arc<Mutex<Box<dyn Write + Send>>>;
+
+fn send_lsp(out: &Out, msg: &Value) {
+    let body = msg.to_string();
+    let mut o = out.lock().unwrap();
+    write!(o, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    o.flush().unwrap();
+}
+
+fn send_line(out: &Out, msg: &Value) {
+    let mut o = out.lock().unwrap();
+    writeln!(o, "{msg}").unwrap();
+    o.flush().unwrap();
+}
+
+fn read_lsp(r: &mut impl BufRead) -> Option<Value> {
+    let mut len = 0usize;
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let line = line.trim();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(v) = line.strip_prefix("Content-Length:") {
+            len = v.trim().parse().ok()?;
+        }
+    }
+    let mut buf = vec![0; len];
+    r.read_exact(&mut buf).ok()?;
+    serde_json::from_slice(&buf).ok()
+}
+
+fn lsp() {
+    let out: Out = Arc::new(Mutex::new(Box::new(std::io::stdout())));
+    let mut input = BufReader::new(std::io::stdin());
+    let delay = std::env::var("AI_TEST_DELAY_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0u64);
+    let docs: Arc<Mutex<std::collections::HashMap<String, String>>> = Arc::default();
+    let mut next_server_id = 1000;
+    while let Some(msg) = read_lsp(&mut input) {
+        log(&msg);
+        let id = msg.get("id").cloned();
+        let method = msg
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let reply = |result: Value| json!({"jsonrpc":"2.0","id":id,"result":result});
+        match method.as_str() {
+            "initialize" => send_lsp(
+                &out,
+                &reply(
+                    json!({"capabilities":{"inlineCompletionProvider":{}, "textDocumentSync": 2}}),
+                ),
+            ),
+            "initialized" => send_lsp(
+                &out,
+                &json!({"jsonrpc":"2.0","method":"didChangeStatus","params":{"message":"","kind":"Normal"}}),
+            ),
+            "signIn" => send_lsp(
+                &out,
+                &reply(json!({
+                    "userCode": "ABCD-1234",
+                    "command": {"command":"github.copilot.finishDeviceFlow","arguments":[],"title":"Sign in"},
+                })),
+            ),
+            "workspace/executeCommand" => {
+                if msg["params"]["command"] == "github.copilot.finishDeviceFlow" {
+                    next_server_id += 1;
+                    send_lsp(
+                        &out,
+                        &json!({"jsonrpc":"2.0","id":next_server_id,"method":"window/showDocument","params":{"uri":"https://github.com/login/device","external":true}}),
+                    );
+                    send_lsp(&out, &reply(json!({"status":"OK","user":"octocat"})));
+                } else {
+                    send_lsp(&out, &reply(Value::Null));
+                }
+            }
+            "signOut" => send_lsp(&out, &reply(json!({"status":"NotSignedIn"}))),
+            "textDocument/didOpen" => {
+                let d = &msg["params"]["textDocument"];
+                docs.lock().unwrap().insert(
+                    d["uri"].as_str().unwrap().to_owned(),
+                    d["text"].as_str().unwrap().to_owned(),
+                );
+            }
+            "textDocument/didChange" => {
+                let uri = msg["params"]["textDocument"]["uri"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let text = msg["params"]["contentChanges"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                docs.lock().unwrap().insert(uri, text);
+            }
+            "textDocument/inlineCompletion" => {
+                let uri = msg["params"]["textDocument"]["uri"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_owned();
+                let slow = docs
+                    .lock()
+                    .unwrap()
+                    .get(&uri)
+                    .is_some_and(|t| t.contains("SLOW"));
+                let pos = msg["params"]["position"].clone();
+                let out = Arc::clone(&out);
+                let wait = if slow { 5_000 } else { delay };
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(wait));
+                    let text = format!("{}:{}", pos["line"], pos["character"]);
+                    send_lsp(
+                        &out,
+                        &json!({"jsonrpc":"2.0","id":id,"result":{"items":[{
+                            "insertText": text,
+                            "range": {"start": pos, "end": pos},
+                            "command": {"command":"github.copilot.didAcceptCompletionItem","arguments":["x"]},
+                        }]}}),
+                    );
+                });
+            }
+            "shutdown" => send_lsp(&out, &reply(Value::Null)),
+            "exit" => return,
+            _ => {}
+        }
+    }
+}
+
+fn acp() {
+    let out: Out = Arc::new(Mutex::new(Box::new(std::io::stdout())));
+    // Answers to our own requests (permission, fs) arrive on stdin too.
+    let pending: Arc<Mutex<std::collections::HashMap<i64, mpsc::Sender<Value>>>> = Arc::default();
+    let cancelled: Arc<Mutex<std::collections::HashSet<String>>> = Arc::default();
+    let next = Arc::new(Mutex::new(500_i64));
+    let stdin = BufReader::new(std::io::stdin());
+    let mut sessions = 0;
+    for line in stdin.lines() {
+        let Ok(line) = line else { return };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let msg: Value = serde_json::from_str(&line).unwrap();
+        log(&msg);
+        if msg.get("method").is_none() {
+            if let Some(id) = msg.get("id").and_then(Value::as_i64)
+                && let Some(tx) = pending.lock().unwrap().remove(&id)
+            {
+                let _ = tx.send(msg);
+            }
+            continue;
+        }
+        let id = msg.get("id").cloned();
+        let method = msg["method"].as_str().unwrap().to_owned();
+        let reply = |result: Value| json!({"jsonrpc":"2.0","id":id,"result":result});
+        match method.as_str() {
+            "initialize" => send_line(
+                &out,
+                &reply(json!({
+                    "protocolVersion": 1,
+                    "agentCapabilities": {"loadSession": false},
+                    "authMethods": [{"id":"test-login","name":"Test login"}],
+                })),
+            ),
+            "authenticate" => send_line(&out, &reply(json!({}))),
+            "session/new" => {
+                sessions += 1;
+                send_line(
+                    &out,
+                    &reply(json!({"sessionId": format!("sess-{sessions}")})),
+                );
+            }
+            "session/cancel" => {
+                cancelled
+                    .lock()
+                    .unwrap()
+                    .insert(msg["params"]["sessionId"].as_str().unwrap().to_owned());
+            }
+            "session/prompt" => {
+                let out = Arc::clone(&out);
+                let pending = Arc::clone(&pending);
+                let cancelled = Arc::clone(&cancelled);
+                let next = Arc::clone(&next);
+                std::thread::spawn(move || {
+                    let session = msg["params"]["sessionId"].as_str().unwrap().to_owned();
+                    let blocks = msg["params"]["prompt"].as_array().unwrap().clone();
+                    let text = blocks.last().unwrap()["text"].as_str().unwrap().to_owned();
+                    let update = |u: Value| {
+                        send_line(
+                            &out,
+                            &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":session,"update":u}}),
+                        )
+                    };
+                    let ask = |method: &str, params: Value| -> Value {
+                        let rid = {
+                            let mut n = next.lock().unwrap();
+                            *n += 1;
+                            *n
+                        };
+                        let (tx, rx) = mpsc::channel();
+                        pending.lock().unwrap().insert(rid, tx);
+                        send_line(
+                            &out,
+                            &json!({"jsonrpc":"2.0","id":rid,"method":method,"params":params}),
+                        );
+                        rx.recv().unwrap()
+                    };
+                    update(
+                        json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"thinking"}}),
+                    );
+                    let cwd = std::env::current_dir().unwrap();
+                    let _ = cwd;
+                    if text.contains("write") {
+                        let root = text.split_whitespace().last().unwrap().to_owned();
+                        let call = json!({"toolCallId":"t1","title":"Write out.txt","kind":"edit","status":"pending"});
+                        update(
+                            json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"Write out.txt","kind":"edit","status":"pending"}),
+                        );
+                        let answer = ask(
+                            "session/request_permission",
+                            json!({
+                                "sessionId": session,
+                                "toolCall": call,
+                                "options": [
+                                    {"optionId":"yes","name":"Allow","kind":"allow_once"},
+                                    {"optionId":"no","name":"Reject","kind":"reject_once"},
+                                ],
+                            }),
+                        );
+                        let outcome = answer["result"]["outcome"].clone();
+                        if outcome["outcome"] == "selected" && outcome["optionId"] == "yes" {
+                            let w = ask(
+                                "fs/write_text_file",
+                                json!({"sessionId":session,"path":format!("{root}/out.txt"),"content":"written by agent\n"}),
+                            );
+                            let escape = ask(
+                                "fs/write_text_file",
+                                json!({"sessionId":session,"path":"/etc/agent-escape.txt","content":"no"}),
+                            );
+                            let status =
+                                if w.get("error").is_none() && escape.get("error").is_some() {
+                                    "completed"
+                                } else {
+                                    "failed"
+                                };
+                            update(
+                                json!({"sessionUpdate":"tool_call_update","toolCallId":"t1","status":status}),
+                            );
+                        } else if outcome["outcome"] == "cancelled" {
+                            send_line(
+                                &out,
+                                &json!({"jsonrpc":"2.0","id":msg["id"],"result":{"stopReason":"cancelled"}}),
+                            );
+                            return;
+                        } else {
+                            update(
+                                json!({"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"failed"}),
+                            );
+                        }
+                    }
+                    if text.contains("read") {
+                        let root = text.split_whitespace().last().unwrap().to_owned();
+                        let r = ask(
+                            "fs/read_text_file",
+                            json!({"sessionId":session,"path":format!("{root}/in.txt"),"line":2,"limit":1}),
+                        );
+                        let got = r["result"]["content"]
+                            .as_str()
+                            .unwrap_or("?")
+                            .trim()
+                            .to_owned();
+                        update(
+                            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":format!("[read {got}] ")}}),
+                        );
+                    }
+                    if text.contains("wait") {
+                        loop {
+                            if cancelled.lock().unwrap().remove(&session) {
+                                send_line(
+                                    &out,
+                                    &json!({"jsonrpc":"2.0","id":msg["id"],"result":{"stopReason":"cancelled"}}),
+                                );
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                    }
+                    let first = blocks.first().unwrap()["text"].as_str().unwrap_or("");
+                    let header = if blocks.len() > 1 && first.contains("Never print secrets") {
+                        "[instructed] "
+                    } else {
+                        ""
+                    };
+                    let reply_text = if text.contains("Staged change") {
+                        "Add retries to payments.".to_owned()
+                    } else {
+                        format!("{header}echo: {text}")
+                    };
+                    update(
+                        json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":reply_text}}),
+                    );
+                    send_line(
+                        &out,
+                        &json!({"jsonrpc":"2.0","id":msg["id"],"result":{"stopReason":"end_turn"}}),
+                    );
+                });
+            }
+            _ => {
+                if id.is_some() {
+                    send_line(
+                        &out,
+                        &json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"no"}}),
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("acp") => acp(),
+        _ => lsp(),
+    }
+}
