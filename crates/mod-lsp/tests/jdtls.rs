@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use core_kernel::{Kernel, KernelConfig};
 use serde_json::{Value, json};
@@ -119,6 +119,10 @@ async fn jdtls_on_a_maven_reactor() {
     let opened = call(&k, "lsp.open", json!({ "path": app })).await;
     let cold = t0.elapsed();
     assert_eq!(opened["server"]["detail"]["classpath"], "fresh");
+    assert_eq!(opened["server"]["detail"]["heap_mb"], 1024);
+    // Cold start to the first semantic completion: members of `Lib`.
+    let first = completion_with(&k, &app, 4, 14, "answer").await;
+    eprintln!("cold start to first completion {first:?}");
     let d = call(
         &k,
         "lsp.diagnostics",
@@ -206,6 +210,63 @@ async fn jdtls_on_a_maven_reactor() {
     let after = preview(&k, &fmt["edit"], &edit_file).await;
     assert!(after.contains("int total(int a, int b)\n\t{"), "{after}");
 
+    // Idle stop, then a warm start straight to a completion.
+    call(&k, "lsp.configure", json!({ "idle_ms": 300 })).await;
+    let t2 = Instant::now();
+    while !servers_of(&call(&k, "lsp.status", json!({})).await).is_empty() {
+        assert!(t2.elapsed() < Duration::from_secs(30), "no idle stop");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    eprintln!("idle stop after {:?}", t2.elapsed());
+    call(&k, "lsp.configure", json!({ "idle_ms": 600_000 })).await;
+    let t3 = Instant::now();
+    call(&k, "lsp.open", json!({ "path": app })).await;
+    let warm = completion_with(&k, &app, 4, 14, "answer").await;
+    eprintln!(
+        "warm start to first completion {warm:?} (open {:?})",
+        t3.elapsed()
+    );
+
+    // Economy mode: a second worktree takes the one server over, with the
+    // smaller heap.
+    let root2 = t.path().join("repo2");
+    copy_tree(&root, &root2);
+    let cp2 = call(
+        &k,
+        "build.classpath",
+        json!({ "path": root2, "resolve": true, "timeout_ms": 600_000 }),
+    )
+    .await;
+    assert_eq!(cp2["status"], "resolved", "{cp2}");
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .set_user("resources.economy", json!(true))
+        .unwrap();
+    let app2 = root2.join("app/src/main/java/a/App.java");
+    let t4 = Instant::now();
+    let opened2 = call(&k, "lsp.open", json!({ "path": app2 })).await;
+    assert_eq!(opened2["server"]["detail"]["heap_mb"], 768);
+    let econ = completion_with(&k, &app2, 4, 14, "answer").await;
+    let st = call(&k, "lsp.status", json!({})).await;
+    let live = servers_of(&st);
+    assert_eq!(st["economy"], true);
+    assert_eq!(live.len(), 1, "{st}");
+    assert!(live[0]["root"].as_str().unwrap().ends_with("repo2"), "{st}");
+    let java_procs = live.iter().filter(|s| s["pid"].is_u64()).count();
+    assert_eq!(java_procs, 1);
+    eprintln!(
+        "economy: second worktree completion {econ:?} (open {:?}), one server",
+        t4.elapsed()
+    );
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .set_user("resources.economy", json!(false))
+        .unwrap();
+
     for f in [
         ".project",
         ".classpath",
@@ -217,6 +278,53 @@ async fn jdtls_on_a_maven_reactor() {
         assert!(!root.join(f).exists(), "{f} written into the repository");
     }
     k.shutdown().await.unwrap();
+}
+
+/// Asks for completion until a label containing `want` comes back; the time
+/// that took.
+async fn completion_with(
+    k: &Kernel,
+    path: &Path,
+    line: u32,
+    character: u32,
+    want: &str,
+) -> Duration {
+    let t = Instant::now();
+    loop {
+        let c = call(
+            k,
+            "lsp.completion",
+            json!({ "path": path, "line": line, "character": character }),
+        )
+        .await;
+        let hit = c["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|i| i["label"].as_str().is_some_and(|l| l.contains(want)));
+        if hit {
+            return t.elapsed();
+        }
+        assert!(t.elapsed() < Duration::from_secs(120), "no `{want}`: {c}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn servers_of(status: &Value) -> Vec<Value> {
+    status["servers"].as_array().cloned().unwrap_or_default()
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let p = e.path();
+        let dest = to.join(e.file_name());
+        if p.is_dir() {
+            copy_tree(&p, &dest);
+        } else {
+            std::fs::copy(&p, &dest).unwrap();
+        }
+    }
 }
 
 /// 0-based (line, UTF-16 column) of the `nth` occurrence of `needle`.

@@ -24,6 +24,8 @@ pub enum Framework {
     Testng,
     /// kotlin.test annotations (run by the JUnit or TestNG engine underneath).
     Kotlintest,
+    /// Kotest specs (`FunSpec`, `StringSpec`, …), run on the JUnit Platform.
+    Kotest,
 }
 
 /// What a test method is.
@@ -146,6 +148,7 @@ const ANN_NESTED: &str = "org.junit.jupiter.api.Nested";
 const ANN_DISPLAY: &str = "org.junit.jupiter.api.DisplayName";
 const TESTNG_PREFIX: &str = "org.testng.annotations.";
 const JUNIT3_BASES: &[&str] = &["junit.framework.TestCase"];
+const KOTEST_STYLES: &str = "io.kotest.core.spec.style.";
 
 /// Name resolution inside one file.
 struct Scope<'u> {
@@ -312,6 +315,14 @@ pub fn discover(files: &[SourceFile]) -> Vec<TestClass> {
                 .iter()
                 .any(|c| JUNIT3_BASES.contains(&c.as_str()))
         });
+        let is_kotest = |sc: &Scope<'_>, supers: &[String]| {
+            supers.iter().any(|s| {
+                sc.candidates(s)
+                    .iter()
+                    .any(|c| c.starts_with(KOTEST_STYLES))
+            })
+        };
+        let mut kotest = is_kotest(&scope, &d.class.supers);
         while let Some(j) = queue.pop() {
             if !visited.insert(j) || visited.len() > 32 {
                 continue;
@@ -320,6 +331,7 @@ pub fn discover(files: &[SourceFile]) -> Vec<TestClass> {
             let base_scope = Scope {
                 unit: &files[base.file].unit,
             };
+            kotest |= is_kotest(&base_scope, &base.class.supers);
             junit3 |= base.class.supers.iter().any(|s| {
                 base_scope
                     .candidates(s)
@@ -353,11 +365,25 @@ pub fn discover(files: &[SourceFile]) -> Vec<TestClass> {
                     .iter()
                     .any(|a| scope.resolves_to(a, ANN_NESTED))
         });
-        if methods.is_empty() {
+        if kotest && methods.is_empty() {
+            methods.extend(d.class.spec_tests.iter().map(|t| TestMethod {
+                name: t.name.clone(),
+                display:
+                    (!t.path.is_empty()).then(|| format!("{} > {}", t.path.join(" > "), t.name)),
+                line: t.line,
+                kind: TestKind::Test,
+                framework: Framework::Kotest,
+                disabled: t.disabled.then(String::new),
+                inherited_from: None,
+                file: files[d.file].rel.clone(),
+            }));
+        }
+        if methods.is_empty() && !kotest {
             continue;
         }
         let framework = d
             .framework_hint
+            .or_else(|| kotest.then_some(Framework::Kotest))
             .or_else(|| methods.first().map(|m| m.framework))
             .unwrap_or(Framework::Junit5);
         out.push(TestClass {

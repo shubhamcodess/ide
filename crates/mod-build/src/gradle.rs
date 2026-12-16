@@ -288,12 +288,12 @@ pub(crate) fn read_build(root: &Path) -> Result<crate::model::ReadBuild, BuildEr
                 .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         })
         .unwrap_or_else(|| "root".to_owned());
-    // include("a", ":b:c") / include 'a', 'b'
-    let include = re(r"(?m)^\s*include\b\s*\(?([^\n]*)")?;
+    // include("a", ":b:c") / include 'a', 'b', over one line or several.
+    let include = re(r"(?m)^\s*include\b")?;
     let quoted = re(r#"["']([^"']+)["']"#)?;
     let mut paths: Vec<String> = vec![":".to_owned()];
-    for c in include.captures_iter(&text) {
-        for q in quoted.captures_iter(c.get(1).map_or("", |m| m.as_str())) {
+    for m in include.find_iter(&text) {
+        for q in quoted.captures_iter(include_args(&text[m.end()..])) {
             if let Some(name) = q.get(1) {
                 let p = if name.as_str().starts_with(':') {
                     name.as_str().to_owned()
@@ -410,4 +410,41 @@ pub(crate) fn read_build(root: &Path) -> Result<crate::model::ReadBuild, BuildEr
         });
     }
     Ok((modules, files, notes))
+}
+
+/// The argument text of an `include` call: up to the matching `)` when it
+/// opens with a parenthesis, otherwise the line plus any lines that follow a
+/// trailing comma (Groovy's `include 'a',\n    'b'`).
+fn include_args(rest: &str) -> &str {
+    let trimmed = rest.trim_start_matches([' ', '\t']);
+    let start = rest.len() - trimmed.len();
+    if trimmed.starts_with('(') {
+        let mut depth = 0usize;
+        let mut quote: Option<char> = None;
+        for (i, ch) in trimmed.char_indices() {
+            match (quote, ch) {
+                (Some(q), c) if c == q => quote = None,
+                (Some(_), _) => {}
+                (None, '"' | '\'') => quote = Some(ch),
+                (None, '(') => depth += 1,
+                (None, ')') => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return &rest[start..start + i];
+                    }
+                }
+                _ => {}
+            }
+        }
+        return &rest[start..];
+    }
+    let mut end = 0;
+    for line in rest.split_inclusive('\n') {
+        end += line.len();
+        let code = line.split("//").next().unwrap_or("").trim_end();
+        if !code.ends_with(',') {
+            break;
+        }
+    }
+    &rest[..end]
 }

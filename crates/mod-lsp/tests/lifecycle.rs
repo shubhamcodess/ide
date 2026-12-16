@@ -182,6 +182,56 @@ async fn start_on_open_requests_idle_stop_and_warm_start() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn economy_mode_keeps_one_server() {
+    let t = tempfile::tempdir().unwrap();
+    let k = kernel(t.path()).await;
+    // A short idle makes the reaper tick every second; 4 s is longer than
+    // the test waits, so nothing stops for being idle.
+    call(&k, "lsp.configure", json!({ "idle_ms": 4000 })).await;
+    let (_, a) = repo(t.path(), "a");
+    let (_, b) = repo(t.path(), "b");
+    call(&k, "lsp.open", json!({ "path": a })).await;
+    call(&k, "lsp.open", json!({ "path": b })).await;
+    let status = call(&k, "lsp.status", json!({})).await;
+    assert_eq!(servers(&status).len(), 2);
+    assert_eq!(status["economy"], false);
+
+    // Turning economy on stops the least recently used server.
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .set_user("resources.economy", json!(true))
+        .unwrap();
+    let mut left = Vec::new();
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        left = servers(&call(&k, "lsp.status", json!({})).await);
+        if left.len() == 1 {
+            break;
+        }
+    }
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0]["root"].as_str().unwrap().ends_with('b'));
+    let status = call(&k, "lsp.status", json!({})).await;
+    assert_eq!(status["economy"], true);
+    assert_eq!(status["max_servers"], 1);
+    assert_eq!(status["idle_ms"], 4000);
+
+    // Focusing the other worktree swaps the one server over.
+    call(&k, "lsp.open", json!({ "path": a })).await;
+    let left = servers(&call(&k, "lsp.status", json!({})).await);
+    assert_eq!(left.len(), 1);
+    assert!(left[0]["root"].as_str().unwrap().ends_with('a'));
+
+    // Economy also shortens a long idle to 3 minutes.
+    call(&k, "lsp.configure", json!({ "idle_ms": 3_600_000 })).await;
+    let status = call(&k, "lsp.status", json!({})).await;
+    assert_eq!(status["idle_ms"], 180_000);
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cap_stops_least_recently_used_and_crash_restarts() {
     let t = tempfile::tempdir().unwrap();
     let k = kernel(t.path()).await;

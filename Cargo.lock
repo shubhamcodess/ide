@@ -507,6 +507,7 @@ version = "0.1.0"
 dependencies = [
  "core-kernel",
  "core-product",
+ "core-secrets",
  "core-settings",
  "mod-build",
  "mod-editor",
@@ -516,6 +517,8 @@ dependencies = [
  "mod-tests",
  "mod-toolchains",
  "mod-workspaces",
+ "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

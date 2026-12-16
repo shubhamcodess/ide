@@ -49,6 +49,10 @@ pub const COMMANDS: &[&str] = &[
 const DEFAULT_IDLE: Duration = Duration::from_secs(30 * 60);
 const DEFAULT_MAX_SERVERS: usize = 4;
 const DEFAULT_HEAP_MB: u32 = 1024;
+/// Economy mode (northstar §7.2, §7.4): one Tier 1 server, 3 minutes idle,
+/// a 768 MB heap cap.
+const ECONOMY_IDLE: Duration = Duration::from_secs(3 * 60);
+const ECONOMY_HEAP_MB: u32 = 768;
 const INIT_TIMEOUT: Duration = Duration::from_secs(180);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -213,6 +217,7 @@ impl Server {
 struct Limits {
     idle: Duration,
     max_servers: usize,
+    economy: bool,
 }
 
 struct Inner {
@@ -223,6 +228,9 @@ struct Inner {
     installing: Mutex<std::collections::HashSet<Language>>,
     servers: Mutex<HashMap<Key, Arc<Server>>>,
     start_lock: tokio::sync::Mutex<()>,
+    /// Held while a service stops, so a new start of the same service waits
+    /// for the old process to be gone.
+    stopping: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     overrides: Mutex<(Option<Duration>, Option<usize>)>,
     reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Wakes the idle reaper early (the idle time changed).
@@ -253,6 +261,7 @@ impl LspModule {
                 installing: Mutex::new(std::collections::HashSet::new()),
                 servers: Mutex::new(HashMap::new()),
                 start_lock: tokio::sync::Mutex::new(()),
+                stopping: Mutex::new(HashMap::new()),
                 overrides: Mutex::new((None, None)),
                 reaper: Mutex::new(None),
                 wake: tokio::sync::Notify::new(),
@@ -409,7 +418,9 @@ impl Inner {
     fn limits(&self) -> Limits {
         let (idle, max) = *lock(&self.overrides);
         let setting = |k: &str| self.ctx.get().and_then(|c| c.setting(k));
-        Limits {
+        let economy = setting("resources.economy").and_then(|v| v.as_bool()) == Some(true);
+        let mut limits = Limits {
+            economy,
             idle: idle
                 .or_else(|| {
                     setting("lsp.idle_minutes")
@@ -425,7 +436,12 @@ impl Inner {
                 })
                 .unwrap_or(DEFAULT_MAX_SERVERS)
                 .max(1),
+        };
+        if economy {
+            limits.max_servers = 1;
+            limits.idle = limits.idle.min(ECONOMY_IDLE);
         }
+        limits
     }
 
     /// Installed JDKs, including ones `jdk.install` added since the last
@@ -478,7 +494,13 @@ impl Inner {
     }
 
     /// Shuts a server down politely, then makes sure its process is gone.
+    fn service_gate(&self, service: &str) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(lock(&self.stopping).entry(service.to_owned()).or_default())
+    }
+
     async fn stop(&self, server: &Server) {
+        let gate = self.service_gate(&server.service);
+        let _stopping = gate.lock().await;
         lock(&self.servers).remove(&server.key);
         if !server.client.is_closed() {
             let _ = server
@@ -496,9 +518,21 @@ impl Inner {
     }
 
     async fn stop_idle(&self) {
-        let idle = self.limits().idle;
+        let Limits {
+            idle, max_servers, ..
+        } = self.limits();
         for s in self.running() {
             if s.idle() >= idle || !self.alive(&s) {
+                self.stop(&s).await;
+            }
+        }
+        // A lower cap (economy mode turned on) stops the least recently used
+        // servers; the most recently used one stays.
+        let mut running = self.running();
+        if running.len() > max_servers {
+            running.sort_by_key(|s| s.idle());
+            for s in running.into_iter().skip(max_servers) {
+                tracing::info!(service = %s.service, "stopping language server over the cap ({max_servers})");
                 self.stop(&s).await;
             }
         }
@@ -568,6 +602,10 @@ impl Inner {
             .split_first()
             .map(|(p, a)| (PathBuf::from(p), a.to_vec()))
             .ok_or_else(|| fail("empty language server command"))?;
+        // A stop of this worktree's previous server may still be waiting for
+        // its process to exit.
+        let gate = self.service_gate(&service);
+        drop(gate.lock().await);
         let started = Instant::now();
         let io = ctx
             .spawn_service(ServiceSpec {
@@ -798,12 +836,29 @@ impl Inner {
             .and_then(|v| v.as_u64())
             .and_then(|v| u32::try_from(v).ok())
             .unwrap_or(DEFAULT_HEAP_MB);
+        let heap = if self.limits().economy {
+            heap.min(ECONOMY_HEAP_MB)
+        } else {
+            heap
+        };
+        let mut detail = detail;
+        detail["heap_mb"] = json!(heap);
         let mut command = vec![servers::java_bin(&runtime).to_string_lossy().into_owned()];
+        // One archive per runtime and JDT LS build, shared by every worktree.
+        let class_cache = dir.parent().map(|p| {
+            let key = mod_build::cache_key(Path::new(&format!(
+                "{}|{}",
+                runtime.display(),
+                ls.launcher.display()
+            )));
+            p.join(format!("classes-{key}.jsa"))
+        });
         command.extend(servers::jdtls_args(
             &ls,
             &dir.join("config"),
             &dir.join("data"),
             heap,
+            class_cache.as_deref(),
         ));
         Ok(Launch {
             command,
@@ -1166,6 +1221,7 @@ impl Module for LspModule {
                     "servers": list,
                     "idle_ms": millis(limits.idle),
                     "max_servers": limits.max_servers,
+                    "economy": limits.economy,
                 }))
             }
             "lsp.open" | "lsp.change" => {
@@ -1357,7 +1413,9 @@ impl Module for LspModule {
                 }
                 inner.wake.notify_waiters();
                 let limits = inner.limits();
-                Ok(json!({ "idle_ms": millis(limits.idle), "max_servers": limits.max_servers }))
+                Ok(
+                    json!({ "idle_ms": millis(limits.idle), "max_servers": limits.max_servers, "economy": limits.economy }),
+                )
             }
             "lsp.install" => {
                 let r: InstallParams = serde_json::from_value(p)

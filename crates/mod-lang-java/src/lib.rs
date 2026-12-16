@@ -19,6 +19,7 @@ pub const IMPORTS: &str = include_str!("../queries/imports.scm");
 #[must_use]
 pub fn spec() -> LanguageSpec {
     LanguageSpec {
+        prepare: None,
         id: "java",
         name: "Java",
         extensions: &["java"],

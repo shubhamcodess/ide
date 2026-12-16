@@ -37,6 +37,10 @@ pub struct LanguageSpec {
     pub qualified_nodes: &'static [&'static str],
     /// Packages every file imports implicitly (`java.lang`, `kotlin`, ...).
     pub default_imports: &'static [&'static str],
+    /// A rewrite of the text before parsing, for syntax the grammar does not
+    /// know yet. It must keep every byte offset (same length, same line
+    /// breaks) and returns `None` when the text needs nothing.
+    pub prepare: Option<fn(&str) -> Option<String>>,
 }
 
 /// Role of a capture in the symbols query.
@@ -66,6 +70,7 @@ pub struct Language {
     pub(crate) name_nodes: &'static [&'static str],
     pub(crate) qualified_nodes: &'static [&'static str],
     pub(crate) default_imports: &'static [&'static str],
+    pub(crate) prepare: Option<fn(&str) -> Option<String>>,
 }
 
 /// Role of a capture in the imports query.
@@ -189,6 +194,7 @@ impl Language {
             name_nodes: spec.name_nodes,
             qualified_nodes: spec.qualified_nodes,
             default_imports: spec.default_imports,
+            prepare: spec.prepare,
         }))
     }
 
@@ -214,6 +220,13 @@ impl Language {
     #[must_use]
     pub fn extensions(&self) -> &'static [&'static str] {
         self.extensions
+    }
+
+    /// The text the parser should see, when it differs from `text`.
+    pub(crate) fn prepared(&self, text: &str) -> Option<String> {
+        self.prepare
+            .and_then(|f| f(text))
+            .filter(|t| t.len() == text.len())
     }
 
     pub(crate) fn parser(&self) -> Result<tree_sitter::Parser, SyntaxError> {

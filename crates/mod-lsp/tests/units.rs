@@ -61,8 +61,22 @@ fn finds_a_jdtls_install() {
     assert_eq!(probe.find_jdtls(None).unwrap().home, home);
     assert!(probe.find_kotlin(None).is_none());
 
-    let args = jdtls_args(&ls, Path::new("/c/cfg"), Path::new("/c/data"), 768);
+    let args = jdtls_args(&ls, Path::new("/c/cfg"), Path::new("/c/data"), 768, None);
     assert!(args.contains(&"-Xmx768m".to_owned()));
+    assert!(!args.iter().any(|a| a.contains("SharedArchive")));
+    let cached = jdtls_args(
+        &ls,
+        Path::new("/c/cfg"),
+        Path::new("/c/data"),
+        768,
+        Some(Path::new("/c/classes.jsa")),
+    );
+    let jar = cached.iter().position(|a| a == "-jar").unwrap();
+    let cds = cached
+        .iter()
+        .position(|a| a == "-XX:SharedArchiveFile=/c/classes.jsa")
+        .unwrap();
+    assert!(cds < jar);
     let data = args.iter().position(|a| a == "-data").unwrap();
     assert_eq!(args[data + 1], "/c/data");
     assert!(

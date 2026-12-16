@@ -42,6 +42,32 @@ pub struct Document {
     tree: Tree,
     lines: LineIndex,
     version: u64,
+    /// The last parse saw a prepared copy of the text, so its tree cannot
+    /// seed an incremental parse.
+    prepared: bool,
+}
+
+/// Parses `text` (or the language's prepared copy of it). Returns the tree
+/// and whether a prepared copy was used.
+fn parse(
+    parser: &mut Parser,
+    lang: &Language,
+    text: &str,
+    old: Option<&Tree>,
+) -> Result<(Tree, bool), SyntaxError> {
+    let fail = || SyntaxError::Parse {
+        language: lang.id().to_owned(),
+    };
+    match lang.prepared(text) {
+        Some(t) => parser
+            .parse(&t, None)
+            .map(|tree| (tree, true))
+            .ok_or_else(fail),
+        None => parser
+            .parse(text, old)
+            .map(|tree| (tree, false))
+            .ok_or_else(fail),
+    }
 }
 
 impl std::fmt::Debug for Document {
@@ -72,11 +98,7 @@ impl Document {
     pub fn new(lang: Arc<Language>, text: String) -> Result<Self, SyntaxError> {
         check_size(text.len())?;
         let mut parser = lang.parser()?;
-        let tree = parser
-            .parse(&text, None)
-            .ok_or_else(|| SyntaxError::Parse {
-                language: lang.id().to_owned(),
-            })?;
+        let (tree, prepared) = parse(&mut parser, &lang, &text, None)?;
         let lines = LineIndex::new(&text);
         Ok(Self {
             lang,
@@ -85,6 +107,7 @@ impl Document {
             tree,
             lines,
             version: 1,
+            prepared,
         })
     }
 
@@ -139,15 +162,12 @@ impl Document {
                 new_end_position: lines.point(new_end),
             });
         }
-        let tree = self
-            .parser
-            .parse(&text, Some(&tree))
-            .ok_or_else(|| SyntaxError::Parse {
-                language: self.lang.id().to_owned(),
-            })?;
+        let old = (!self.prepared).then_some(&tree);
+        let (tree, prepared) = parse(&mut self.parser, &self.lang, &text, old)?;
         self.text = text;
         self.lines = lines;
         self.tree = tree;
+        self.prepared = prepared;
         self.version += 1;
         Ok(())
     }
@@ -158,15 +178,11 @@ impl Document {
     /// Too large or a parser failure.
     pub fn replace(&mut self, text: String) -> Result<(), SyntaxError> {
         check_size(text.len())?;
-        let tree = self
-            .parser
-            .parse(&text, None)
-            .ok_or_else(|| SyntaxError::Parse {
-                language: self.lang.id().to_owned(),
-            })?;
+        let (tree, prepared) = parse(&mut self.parser, &self.lang, &text, None)?;
         self.lines = LineIndex::new(&text);
         self.text = text;
         self.tree = tree;
+        self.prepared = prepared;
         self.version += 1;
         Ok(())
     }

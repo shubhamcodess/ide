@@ -138,7 +138,13 @@ pub fn lenses(
                 "run": run(None),
                 "debug": null,
             }));
-            for t in c.methods.iter().filter(|t| t.file == rel) {
+            // Kotest picks single tests by name only through its own filters,
+            // so a spec gets one lens for the whole class.
+            for t in c
+                .methods
+                .iter()
+                .filter(|t| t.file == rel && t.framework != crate::discover::Framework::Kotest)
+            {
                 out.push(json!({
                     "line": t.line,
                     "kind": "test_method",

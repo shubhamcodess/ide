@@ -121,7 +121,27 @@ pub struct Class {
     pub methods: Vec<Method>,
     /// Nested types.
     pub nested: Vec<Class>,
+    /// Kotest-style tests declared as calls (`test("…") { }`, `"…" { }`)
+    /// in the constructor lambda or `init` blocks.
+    pub spec_tests: Vec<SpecTest>,
 }
+
+/// A test declared by a call inside a Kotest spec.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpecTest {
+    /// The test's own name.
+    pub name: String,
+    /// Names of the enclosing containers (`context`, `describe`, …).
+    pub path: Vec<String>,
+    /// 0-based line.
+    pub line: u32,
+    /// Declared with an `x` prefix (`xtest`, `xit`, …).
+    pub disabled: bool,
+}
+
+/// Kotest functions that declare a test (leaf); `x`-prefixed forms are
+/// disabled. Any other call with a string and a lambda is a container.
+const SPEC_LEAVES: &[&str] = &["test", "should", "it", "then", "Then", "expect", "scenario"];
 
 /// An import.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +175,11 @@ pub fn parse(parser: &mut Parser, lang: Lang, src: &str) -> Result<Unit, TestErr
     parser
         .set_language(&lang.grammar())
         .map_err(|e| TestError::Parse(e.to_string()))?;
+    let blanked = match lang {
+        Lang::Kotlin => mod_lang_kotlin::blank_multi_dollar(src),
+        Lang::Java => None,
+    };
+    let src = blanked.as_deref().unwrap_or(src);
     let tree: Tree = parser
         .parse(src, None)
         .ok_or_else(|| TestError::Parse("the parser produced no tree".to_owned()))?;
@@ -577,6 +602,81 @@ impl Reader<'_> {
         ann
     }
 
+    /// The plain text of a string literal with no templates.
+    fn plain_string(&self, n: Node<'_>) -> Option<String> {
+        if n.kind() != "string_literal" {
+            return None;
+        }
+        let kids = named_children(n);
+        if kids.iter().any(|k| k.kind() != "string_content") {
+            return None;
+        }
+        Some(kids.iter().map(|k| self.text(*k)).collect())
+    }
+
+    /// Collects Kotest test calls under `n`, without entering nested
+    /// declarations.
+    fn spec_calls(&self, n: Node<'_>, path: &mut Vec<String>, out: &mut Vec<SpecTest>) {
+        if path.len() > 16 {
+            return;
+        }
+        for c in named_children(n) {
+            match c.kind() {
+                "class_declaration" | "object_declaration" | "function_declaration" => continue,
+                "call_expression" => {
+                    let kids = named_children(c);
+                    let lambda = kids.iter().find(|k| k.kind() == "annotated_lambda");
+                    let head = kids.first();
+                    let found = match (head, lambda) {
+                        (Some(h), Some(_)) if h.kind() == "string_literal" => {
+                            self.plain_string(*h).map(|name| (name, true, false))
+                        }
+                        (Some(h), Some(_)) if h.kind() == "call_expression" => {
+                            let hk = named_children(*h);
+                            let callee = hk
+                                .first()
+                                .filter(|f| f.kind() == "identifier")
+                                .map(|f| self.text(*f).to_owned());
+                            let arg = hk
+                                .iter()
+                                .find(|a| a.kind() == "value_arguments")
+                                .and_then(|a| named_children(*a).into_iter().next())
+                                .and_then(|v| named_children(v).into_iter().next())
+                                .and_then(|lit| self.plain_string(lit));
+                            match (callee, arg) {
+                                (Some(f), Some(name)) => {
+                                    let base = f.strip_prefix('x').unwrap_or(&f);
+                                    let leaf = SPEC_LEAVES.contains(&f.as_str())
+                                        || (f.starts_with('x') && SPEC_LEAVES.contains(&base));
+                                    Some((name, leaf, f.starts_with('x') && leaf))
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    match found {
+                        Some((name, true, disabled)) => out.push(SpecTest {
+                            name,
+                            path: path.clone(),
+                            line: line(c),
+                            disabled,
+                        }),
+                        Some((name, false, _)) => {
+                            path.push(name);
+                            if let Some(l) = lambda {
+                                self.spec_calls(*l, path, out);
+                            }
+                            path.pop();
+                        }
+                        None => self.spec_calls(c, path, out),
+                    }
+                }
+                _ => self.spec_calls(c, path, out),
+            }
+        }
+    }
+
     fn kotlin_class(&self, n: Node<'_>) -> Class {
         let (anns, words) = self.kotlin_modifiers(n);
         let kind = if n.kind() == "object_declaration" {
@@ -622,12 +722,26 @@ impl Reader<'_> {
             supers,
             ..Class::default()
         };
+        if !class.supers.is_empty() {
+            for c in named_children(n) {
+                if c.kind() == "delegation_specifiers" {
+                    self.spec_calls(c, &mut Vec::new(), &mut class.spec_tests);
+                }
+            }
+        }
         let Some(body) = named_children(n)
             .into_iter()
             .find(|c| c.kind() == "class_body")
         else {
             return class;
         };
+        if !class.supers.is_empty() {
+            for c in named_children(body) {
+                if c.kind() == "anonymous_initializer" {
+                    self.spec_calls(c, &mut Vec::new(), &mut class.spec_tests);
+                }
+            }
+        }
         for m in named_children(body) {
             match m.kind() {
                 "function_declaration" => class.methods.push(self.kotlin_fun(m)),

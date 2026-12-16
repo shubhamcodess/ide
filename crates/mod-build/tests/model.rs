@@ -354,3 +354,42 @@ fn links_and_fingerprints() {
     // A folder with no build.
     assert!(read(t.path()).unwrap().is_none());
 }
+
+#[test]
+fn gradle_includes_over_several_lines() {
+    let t = tempfile::tempdir().unwrap();
+    let kts = t.path().join("kts");
+    write(
+        &kts,
+        "settings.gradle.kts",
+        "rootProject.name = \"streams\"\n\ninclude(\n    \"config\",\n    \"libs:testing\", // shared\n    \"server\"\n)\ninclude(\"tools\")\nincludeBuild(\"x\")\n",
+    );
+    let names: Vec<String> = mod_build::read(&kts)
+        .unwrap()
+        .unwrap()
+        .modules
+        .iter()
+        .map(|m| m.name.clone())
+        .collect();
+    for want in [":config", ":libs:testing", ":server", ":tools"] {
+        assert!(names.iter().any(|n| n == want), "{want} in {names:?}");
+    }
+    assert!(!names.iter().any(|n| n == ":x"), "{names:?}");
+
+    let groovy = t.path().join("groovy");
+    write(
+        &groovy,
+        "settings.gradle",
+        "rootProject.name = 'g'\ninclude 'a',\n        'b'\ninclude 'c'\n",
+    );
+    let names: Vec<String> = mod_build::read(&groovy)
+        .unwrap()
+        .unwrap()
+        .modules
+        .iter()
+        .map(|m| m.name.clone())
+        .collect();
+    for want in [":a", ":b", ":c"] {
+        assert!(names.iter().any(|n| n == want), "{want} in {names:?}");
+    }
+}

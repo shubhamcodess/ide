@@ -326,3 +326,73 @@ fn gradle_modules_and_no_build() {
     assert!(none.tool.is_none());
     assert!(none.modules.is_empty());
 }
+
+#[test]
+fn kotest_specs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "settings.gradle.kts", "rootProject.name = \"svc\"\n");
+    write(root, "build.gradle.kts", "plugins { kotlin(\"jvm\") }\n");
+    write(
+        root,
+        "src/test/kotlin/s/TopologyTest.kt",
+        r#"package s
+
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.core.spec.style.StringSpec
+
+class TopologyTest(
+    @Value($$"${topic.name}") topic: String,
+) : FunSpec({
+    context("fraud rules") {
+        test("flags a large transfer") { }
+        xtest("later") { }
+    }
+    test("passes a small one") {
+        val name = "x$it"
+        test(name) { }
+    }
+})
+
+class LengthSpec : StringSpec() {
+    init {
+        "length works" { }
+    }
+}
+
+abstract class Base : io.kotest.core.spec.style.DescribeSpec()
+
+class Dynamic : Base()
+
+class Plain {
+    fun test(s: String, f: () -> Unit) {}
+}
+"#,
+    );
+    let d = Finder::new().discover(root).unwrap();
+    let topo = class(&d, "s.TopologyTest");
+    assert_eq!(topo.framework, Framework::Kotest);
+    assert_eq!(
+        names(topo),
+        ["flags a large transfer", "later", "passes a small one"]
+    );
+    let flags = &topo.methods[0];
+    assert_eq!(
+        flags.display.as_deref(),
+        Some("fraud rules > flags a large transfer")
+    );
+    // The Kotlin 2.2 `$$"…"` string above doesn't hide the class.
+    assert_eq!(flags.line, 9);
+    assert!(topo.methods[1].disabled.is_some());
+    assert_eq!(names(class(&d, "s.LengthSpec")), ["length works"]);
+    // A spec whose tests are built at run time still shows as a class.
+    let dynamic = class(&d, "s.Dynamic");
+    assert_eq!(dynamic.framework, Framework::Kotest);
+    assert!(dynamic.methods.is_empty());
+    assert!(
+        d.modules
+            .iter()
+            .flat_map(|m| &m.classes)
+            .all(|c| c.id != "s.Plain" && c.id != "s.Base")
+    );
+}

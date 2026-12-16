@@ -359,3 +359,44 @@ fn imports_and_references() {
     let r = at(&kt, "top", 0).unwrap_or_else(|| unreachable!());
     assert_eq!(r.qualifier, vec!["x".to_owned(), "y".to_owned()]);
 }
+
+#[test]
+fn kotlin_multi_dollar_strings_keep_the_outline() {
+    let text = "class Topology(\n    @Value($$\"${topic.name}\") topic: String,\n) {\n    fun build() = 1\n}\n";
+    let mut d = doc("kotlin", text);
+    let names =
+        |d: &Document| -> Vec<String> { d.symbols().iter().map(|s| s.name.clone()).collect() };
+    assert!(
+        names(&d).contains(&"Topology".to_owned()),
+        "{:?}",
+        names(&d)
+    );
+    assert!(names(&d).contains(&"build".to_owned()));
+    // The text itself is unchanged.
+    assert_eq!(d.text(), text);
+    // Edits keep working, before and after the string goes away.
+    d.edit(&[TextEdit {
+        range: Range {
+            start: Pos { line: 3, col: 8 },
+            end: Pos { line: 3, col: 13 },
+        },
+        text: "make".to_owned(),
+    }])
+    .unwrap_or_else(|e| unreachable!("{e}"));
+    assert!(names(&d).contains(&"make".to_owned()), "{:?}", names(&d));
+    d.edit(&[TextEdit {
+        range: Range {
+            start: Pos { line: 1, col: 4 },
+            end: Pos { line: 1, col: 33 },
+        },
+        text: String::new(),
+    }])
+    .unwrap_or_else(|e| unreachable!("{e}"));
+    let fresh = doc("kotlin", d.text());
+    assert_eq!(d.outline(), fresh.outline());
+    assert!(
+        names(&d).contains(&"Topology".to_owned()),
+        "{:?}",
+        names(&d)
+    );
+}

@@ -241,8 +241,14 @@ pub fn java_bin(java_home: &Path) -> PathBuf {
 /// configuration is used read-only; `config_area` is a writable copy-on-write
 /// area, so a read-only install (`/opt`, a package manager) works.
 #[must_use]
-pub fn jdtls_args(ls: &JdtLs, config_area: &Path, data: &Path, heap_mb: u32) -> Vec<String> {
-    vec![
+pub fn jdtls_args(
+    ls: &JdtLs,
+    config_area: &Path,
+    data: &Path,
+    heap_mb: u32,
+    class_cache: Option<&Path>,
+) -> Vec<String> {
+    let mut args = vec![
         "-Declipse.application=org.eclipse.jdt.ls.core.id1".to_owned(),
         "-Dosgi.bundles.defaultStartLevel=4".to_owned(),
         "-Declipse.product=org.eclipse.jdt.ls.core.product".to_owned(),
@@ -270,7 +276,21 @@ pub fn jdtls_args(ls: &JdtLs, config_area: &Path, data: &Path, heap_mb: u32) -> 
         config_area.to_string_lossy().into_owned(),
         "-data".to_owned(),
         data.to_string_lossy().into_owned(),
-    ]
+    ];
+    // A class-data archive the JVM writes on the first exit and maps on
+    // later starts (Java 19+; JDT LS needs 21), so restarts skip most class
+    // loading. It goes before `-jar`.
+    if let Some(cache) = class_cache {
+        let at = args.iter().position(|a| a == "-jar").unwrap_or(0);
+        args.splice(
+            at..at,
+            [
+                "-XX:+AutoCreateSharedArchive".to_owned(),
+                format!("-XX:SharedArchiveFile={}", cache.to_string_lossy()),
+            ],
+        );
+    }
+    args
 }
 
 /// JDT LS 1.40 and later need Java 21 to run (not to compile the code it

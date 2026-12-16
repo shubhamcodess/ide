@@ -37,7 +37,7 @@ backend (syntax, search, navigation, files, diffs, terminals). No UI yet.
 | `mod-build` | built-in module: Maven and Gradle project model, links between repositories, cached classpaths |
 | `core-lsp` | small Language Server Protocol client: framing, requests, timeouts, server requests |
 | `mod-lsp` | built-in module: JDT LS and kotlin-lsp started on open, stopped when idle, capped |
-| `mod-tests` | built-in module: JUnit, TestNG and kotlin.test tests found from source; runs through Maven or Gradle with a result per test |
+| `mod-tests` | built-in module: JUnit, TestNG, kotlin.test and Kotest tests found from source; runs through Maven or Gradle with a result per test |
 | `core-kernel` | boots and wires the services, single writer, API methods |
 | `app/daemon` | the daemon binary |
 
@@ -99,6 +99,12 @@ Code changes: `lsp.code_actions`, `lsp.rename`, `lsp.extract {what: variable|met
 `lsp.apply_edit {edit}` shows what the edit would leave. Formatting follows the
 repository's `.editorconfig` and, for Java, its Eclipse formatter profile (Spotless
 config, `.settings`, or `lsp.java.format_profile`).
+
+Economy mode: `resources.economy = true` keeps one language server (the most recently
+used), stops it after 3 idle minutes and caps the JDT LS heap at 768 MB. JDT LS keeps a
+class-data archive in the cache, so a restart is faster than the first start.
+`cargo test -p daemon --test real_services -- --nocapture` with `REAL_SERVICES_DIR`
+set to a folder of checked-out services runs the read-only checks against them.
 
 Tools are installed per user, without admin rights, into `<data>/toolchains/`:
 `jdk.install {feature: 21}` fetches Eclipse Temurin, and `lsp.install {language: "java"}`
