@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "crates/core-git", "crates/catalog-github", "crates/mod-workspaces", "crates/core-syntax", "crates/core-index",
-    "crates/mod-index", "crates/mod-editor", "crates/mod-terminal", "crates/mod-toolchains", "crates/mod-build", "crates/core-fetch", "crates/core-lsp", "crates/mod-lsp", "crates/mod-lang-java", "crates/mod-lang-kotlin", "crates/mod-tests", "crates/mod-git", "crates/mod-history", "crates/mod-run", "crates/mod-ai", "crates/mod-kafka", "app/daemon"]
+    "crates/mod-index", "crates/mod-editor", "crates/mod-terminal", "crates/mod-toolchains", "crates/mod-build", "crates/core-fetch", "crates/core-lsp", "crates/mod-lsp", "crates/mod-lang-java", "crates/mod-lang-kotlin", "crates/mod-tests", "crates/mod-git", "crates/mod-history", "crates/mod-run", "crates/mod-ai", "crates/mod-kafka", "crates/mod-containers", "app/daemon"]
 
 [workspace.package]
 version = "0.1.0"
@@ -40,6 +40,7 @@ mod-history = { path = "crates/mod-history" }
 mod-run = { path = "crates/mod-run" }
 mod-ai = { path = "crates/mod-ai" }
 mod-kafka = { path = "crates/mod-kafka" }
+mod-containers = { path = "crates/mod-containers" }
 core-fetch = { path = "crates/core-fetch" }
 plugin-sdk = { path = "crates/plugin-sdk" }
 
@@ -84,6 +85,11 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 winreg = "0.56"
 # librdkafka built from source with its own OpenSSL, zlib, zstd and curl (OAuth
 # token fetch), so no system libraries are needed on any platform (ADR-0029).
+# Docker Engine API client; Podman, Colima and remote engines speak the same
+# API. Unix sockets, Windows named pipes, and TCP with TLS (rustls) (ADR-0030).
+bollard = { version = "0.22", default-features = false, features = ["http", "pipe", "ssl"] }
+# Pure-Rust YAML reader for compose files (no C library).
+yaml-rust2 = "0.10"
 rdkafka = { version = "0.40", default-features = false, features = ["cmake-build", "ssl-vendored", "libz-static", "zstd", "curl-static"] }
 
 [workspace.lints.rust]

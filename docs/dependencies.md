@@ -40,6 +40,8 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | portable-pty | pseudo-terminals for the integrated terminal (openpty, ConPTY) | MIT |
 | roxmltree | reading `pom.xml` files for the static build model | MIT/Apache-2.0 |
 | rdkafka (cmake-build, ssl-vendored, libz-static, zstd, curl-static) | Kafka client (ADR-0029); librdkafka 2.16 built from source with its own OpenSSL 3, zlib, zstd and curl, so no system libraries | MIT (librdkafka BSD-2-Clause, OpenSSL Apache-2.0, curl curl licence, zstd BSD) |
+| bollard (http, pipe, ssl) | container engine client over the Docker API (ADR-0030): Unix sockets, Windows named pipes, TCP with TLS through rustls and ring (no system OpenSSL) | Apache-2.0 (bollard-stubs Apache-2.0; hyper, hyper-util MIT; rustls, tokio-rustls Apache-2.0/ISC/MIT; ring Apache-2.0 AND ISC; webpki ISC) |
+| yaml-rust2 | reading compose files (pure Rust) | MIT/Apache-2.0 |
 | tempfile (dev) | isolated test directories | MIT/Apache-2.0 |
 
 External programs the user installs (not bundled, not downloaded by the IDE): GitHub's

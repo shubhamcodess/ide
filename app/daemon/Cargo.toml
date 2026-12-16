@@ -25,6 +25,7 @@ mod-history = { path = "../../crates/mod-history" }
 mod-run = { path = "../../crates/mod-run" }
 mod-ai = { path = "../../crates/mod-ai" }
 mod-kafka = { path = "../../crates/mod-kafka" }
+mod-containers = { path = "../../crates/mod-containers" }
 mod-index = { path = "../../crates/mod-index" }
 mod-workspaces = { path = "../../crates/mod-workspaces" }
 tokio.workspace = true

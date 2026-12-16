@@ -128,7 +128,7 @@ impl Module for RunModule {
                 comparators: vec![semver::Comparator {
                     op: semver::Op::Caret,
                     major: 1,
-                    minor: Some(4),
+                    minor: Some(5),
                     patch: None,
                     pre: semver::Prerelease::EMPTY,
                 }],
@@ -142,7 +142,8 @@ impl Module for RunModule {
                 secrets: strings(&["run/*"]),
                 fs: strings(&["repos:read", "worktrees:read", "cache:write"]),
                 process: true,
-                commands: Vec::new(),
+                // Containers that start and stop with run groups.
+                commands: strings(&["containers.group.*"]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),

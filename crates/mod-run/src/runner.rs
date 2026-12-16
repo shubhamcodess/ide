@@ -2064,6 +2064,26 @@ struct GroupParams {
     force: bool,
 }
 
+/// Runs a containers command for a group, if the containers module is
+/// installed. `None` when it is not.
+async fn group_containers(ctx: &ModuleContext, command: &str, g: &GroupParams) -> R<Option<Value>> {
+    let ws = g.ws.clone().unwrap_or_default();
+    match ctx
+        .invoke(command, json!({ "ws": ws, "group": g.group }))
+        .await
+    {
+        Ok(v) => Ok(Some(v)),
+        Err(plugin_sdk::PluginError::UnknownCommand(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn container_count(v: Option<&Value>) -> u64 {
+    v.and_then(|v| v.get("count"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
 async fn group_profiles(ctx: &ModuleContext, g: &GroupParams) -> R<(String, Vec<Profile>)> {
     let ws = g.ws.clone().unwrap_or_default();
     let rows = ctx
@@ -2093,25 +2113,52 @@ async fn group_profiles(ctx: &ModuleContext, g: &GroupParams) -> R<(String, Vec<
 
 async fn group_start(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let g: GroupParams = params(p)?;
-    let (ws, order) = group_profiles(ctx, &g).await?;
     let started_at = Instant::now();
+    // Containers first (databases, caches, brokers), ready before the JVM
+    // services that use them.
+    let containers = group_containers(ctx, "containers.group.start", &g).await?;
+    let (ws, order) = match group_profiles(ctx, &g).await {
+        Ok(x) => x,
+        Err(_) if container_count(containers.as_ref()) > 0 => {
+            (g.ws.clone().unwrap_or_default(), Vec::new())
+        }
+        Err(e) => return Err(e),
+    };
     let mut started = Vec::new();
     for prof in &order {
         let v = start_one(r, ctx, &ws, prof, &Instance::default(), g.force, true).await?;
         if v.get("admission").is_some() {
-            return Ok(
-                json!({ "group": g.group, "started": started, "stopped_at": prof.name, "admission": v }),
-            );
+            return Ok(json!({
+                "group": g.group, "containers": containers.map(|c| c["started"].clone()),
+                "started": started, "stopped_at": prof.name, "admission": v,
+            }));
         }
         started.push(v);
     }
     let ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
-    Ok(json!({ "group": g.group, "started": started, "elapsed_ms": ms }))
+    Ok(json!({
+        "group": g.group,
+        "containers": containers.map(|c| c["started"].clone()),
+        "started": started,
+        "elapsed_ms": ms,
+    }))
 }
 
 async fn group_stop(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let g: GroupParams = params(p)?;
-    let (ws, order) = group_profiles(ctx, &g).await?;
+    let (ws, order) = match group_profiles(ctx, &g).await {
+        Ok(x) => x,
+        Err(e) => {
+            // A group of containers only.
+            let containers = group_containers(ctx, "containers.group.stop", &g).await?;
+            if container_count(containers.as_ref()) > 0 {
+                return Ok(
+                    json!({ "group": g.group, "stopped": [], "containers": containers.map(|c| c["stopped"].clone()) }),
+                );
+            }
+            return Err(e);
+        }
+    };
     let mut stopped = Vec::new();
     // Only the group's own runs: dependencies outside it may serve others.
     for prof in order
@@ -2123,5 +2170,9 @@ async fn group_stop(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
             stopped.push(stop(ctx, &run, Status::Stopping).await?);
         }
     }
-    Ok(json!({ "group": g.group, "stopped": stopped }))
+    // Containers after the services that use them.
+    let containers = group_containers(ctx, "containers.group.stop", &g).await?;
+    Ok(
+        json!({ "group": g.group, "stopped": stopped, "containers": containers.map(|c| c["stopped"].clone()) }),
+    )
 }
