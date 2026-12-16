@@ -38,7 +38,7 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 #[derive(Debug, thiserror::Error)]
 pub enum LspError {
     /// The connection is gone (the server exited or closed its pipes).
-    #[error("language server connection closed")]
+    #[error("the connection to the server closed")]
     Closed,
     /// No answer in time.
     #[error("`{method}` got no answer within {ms} ms")]
@@ -49,7 +49,7 @@ pub enum LspError {
         ms: u64,
     },
     /// The server answered with an error.
-    #[error("language server error {code}: {message}")]
+    #[error("server error {code}: {message}")]
     Server {
         /// JSON-RPC error code.
         code: i64,
@@ -57,10 +57,10 @@ pub enum LspError {
         message: String,
     },
     /// Malformed framing or JSON.
-    #[error("language server protocol error: {0}")]
+    #[error("protocol error: {0}")]
     Protocol(String),
     /// Pipe failure.
-    #[error("language server I/O error: {0}")]
+    #[error("I/O error talking to the server: {0}")]
     Io(#[from] std::io::Error),
 }
 
