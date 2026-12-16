@@ -110,6 +110,9 @@ async fn run(args: Args) -> Result<(), String> {
     config.modules.push(run);
     config.projectors.extend(run_projectors);
     config.modules.push(mod_ai::AiModule::bundle());
+    let (kafka, kafka_projectors) = mod_kafka::KafkaModule::bundle();
+    config.modules.push(kafka);
+    config.projectors.extend(kafka_projectors);
     let kernel = Kernel::start(config).await.map_err(|e| e.to_string())?;
     if let Some(ep) = kernel.endpoint() {
         tracing::info!(url = %ep.url, file = %kernel.endpoint_path().display(), "API listening");

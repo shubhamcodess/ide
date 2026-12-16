@@ -1,0 +1,35 @@
+[package]
+name = "mod-kafka"
+description = "Built-in module: Kafka clusters with enterprise auth and read-only-by-default safety, topics, consume and produce with Schema Registry decoding, consumer group lag, Streams topologies, a local broker and topic-to-code links."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+core-fetch.workspace = true
+core-ledger.workspace = true
+core-state.workspace = true
+getrandom.workspace = true
+mod-toolchains.workspace = true
+plugin-sdk.workspace = true
+rdkafka.workspace = true
+regex.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+core-fetch = { workspace = true, features = ["test-server"] }
+core-kernel = { path = "../core-kernel" }
+mod-run = { path = "../mod-run" }
+core-secrets.workspace = true
+core-settings.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
