@@ -44,6 +44,7 @@ manager, debugging) and Phase 6 (AI layer). No UI yet.
 | `mod-history` | built-in module: history per workspace, repository and ticket, work notes, daily update from a template |
 | `mod-run` | built-in module: run profiles with layered settings and keychain secrets, direct JVM launch with a dev profile, service groups, resource governor, freeze, logs and memory hints |
 | `mod-ai` | built-in module: Copilot completions through its language server, agent chat over ACP with worktree-confined file access, layered instructions with locked org sections, commit message drafts, the git agent (plan, confirm, step) |
+| `mod-kafka` | built-in module: Kafka cluster profiles with corporate CA, mTLS, SASL and OAuth, a write guard for non-local and production clusters, topics, consume with filters and export, produce with templates and collections, Avro through the Schema Registry, lag and guarded offset resets, Streams topologies, topic-to-code links, a supervised local broker |
 | `core-kernel` | boots and wires the services, single writer, API methods |
 | `app/daemon` | the daemon binary |
 

@@ -23,7 +23,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | nix (Unix) | signals to process groups, setpgid | MIT |
 | rlimit (Unix) | per-process memory cap | MIT |
 | win32job (Windows) | Job Objects for tree kill and memory caps | MIT |
-| ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog and tool downloads; OS TLS for corporate CAs | MIT/Apache-2.0 |
+| ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog, tool downloads and the Schema Registry; OS TLS for corporate CAs | MIT/Apache-2.0 |
 | sha2 | SHA-256 of downloaded JDKs, language servers and the Java debugger (ADR-0017, ADR-0025); class-data archive names per classpath (ADR-0024) | MIT/Apache-2.0 |
 | flate2 (zlib-rs) | gzip for `.tar.gz` tool archives; pure-Rust backend, shared with zip | MIT/Apache-2.0 |
 | tar | unpacking `.tar.gz` JDK and JDT LS archives (links checked by us) | MIT/Apache-2.0 |
@@ -33,12 +33,13 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | tree-sitter-java | Java grammar | MIT |
 | tree-sitter-kotlin-ng | Kotlin grammar (tree-sitter-grammars org; builds against current tree-sitter) | MIT |
 | tantivy (mmap, lz4) | symbol index: prefix grams, exact lookups by qualified name | MIT |
-| regex, regex-syntax | text search; the parsed pattern drives the trigram plan; ticket patterns in commit rules (ADR-0028) | MIT/Apache-2.0 |
+| regex, regex-syntax | text search; the parsed pattern drives the trigram plan; ticket patterns in commit rules (ADR-0028); Kafka message filters and topic-to-code patterns (ADR-0029) | MIT/Apache-2.0 |
 | sha1_smol | git blob ids for modified and untracked files; pool keys | BSD-3-Clause |
 | notify, notify-debouncer-mini | file watching that keeps indexes current (FSEvents, inotify, ReadDirectoryChanges) | MIT/Apache-2.0, CC0-1.0 |
 | similar (inline) | line diffs (patience, with a deadline) and word emphasis | Apache-2.0 |
 | portable-pty | pseudo-terminals for the integrated terminal (openpty, ConPTY) | MIT |
 | roxmltree | reading `pom.xml` files for the static build model | MIT/Apache-2.0 |
+| rdkafka (cmake-build, ssl-vendored, libz-static, zstd, curl-static) | Kafka client (ADR-0029); librdkafka 2.16 built from source with its own OpenSSL 3, zlib, zstd and curl, so no system libraries | MIT (librdkafka BSD-2-Clause, OpenSSL Apache-2.0, curl curl licence, zstd BSD) |
 | tempfile (dev) | isolated test directories | MIT/Apache-2.0 |
 
 External programs the user installs (not bundled, not downloaded by the IDE): GitHub's
