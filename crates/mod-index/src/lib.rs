@@ -271,6 +271,7 @@ impl Module for IndexModule {
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read", "cache:write"]),
                 process: false,
+                commands: Vec::new(),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),

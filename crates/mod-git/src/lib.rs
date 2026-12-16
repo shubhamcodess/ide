@@ -476,6 +476,7 @@ impl Module for GitModule {
                 secrets: strings(&["catalog/*", "git/*"]),
                 fs: strings(&["repos:write", "worktrees:write"]),
                 process: true,
+                commands: Vec::new(),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),

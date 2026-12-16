@@ -386,6 +386,7 @@ impl Module for TerminalModule {
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read"]),
                 process: true,
+                commands: Vec::new(),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),

@@ -142,6 +142,7 @@ impl Module for RunModule {
                 secrets: strings(&["run/*"]),
                 fs: strings(&["repos:read", "worktrees:read", "cache:write"]),
                 process: true,
+                commands: Vec::new(),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),

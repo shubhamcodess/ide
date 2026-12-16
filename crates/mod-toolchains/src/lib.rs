@@ -341,6 +341,7 @@ impl Module for ToolchainsModule {
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read", "toolchains:write"]),
                 process: false,
+                commands: Vec::new(),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),

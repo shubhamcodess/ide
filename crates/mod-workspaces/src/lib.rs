@@ -194,6 +194,7 @@ impl Module for WorkspacesModule {
                 secrets: strings(&["catalog/*"]),
                 fs: strings(&["repos:write", "worktrees:write"]),
                 process: true,
+                commands: Vec::new(),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),

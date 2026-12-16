@@ -192,6 +192,8 @@ impl std::fmt::Debug for Kernel {
 
 #[derive(Debug)]
 struct Services {
+    /// Set once the plugin host exists, for module-to-module calls.
+    host: std::sync::OnceLock<std::sync::Weak<PluginHost>>,
     supervisor: Supervisor,
     secrets: Arc<dyn SecretStore>,
     recorder: Recorder,
@@ -208,8 +210,8 @@ impl HostServices for Services {
 
     fn emit(&self, module_id: &str, event_type: &str, data: Value) {
         let module = event_type.split('.').next().unwrap_or_default().to_owned();
-        self.recorder
-            .emit_as(Actor::plugin(module_id), &module, event_type, data);
+        let (actor, _) = attributed(module_id);
+        self.recorder.emit_as(actor, &module, event_type, data);
     }
 
     fn setting(&self, key: &str) -> Option<Value> {
@@ -248,8 +250,10 @@ impl HostServices for Services {
         data: Value,
     ) -> Result<u64, String> {
         let module = event_type.split('.').next().unwrap_or_default().to_owned();
-        let mut draft = EventDraft::new(Actor::plugin(module_id), &module, event_type, data);
+        let (actor, corr) = attributed(module_id);
+        let mut draft = EventDraft::new(actor, &module, event_type, data);
         draft.ws = ws;
+        draft.corr = corr;
         self.recorder
             .record(draft)
             .await
@@ -347,6 +351,32 @@ impl HostServices for Services {
         })
         .await
         .map_err(|e| e.to_string())?
+    }
+
+    async fn invoke(
+        &self,
+        caller: &str,
+        command: &str,
+        params: Value,
+        attribution: Option<plugin_sdk::Attribution>,
+    ) -> Result<Value, plugin_sdk::PluginError> {
+        let host = self
+            .host
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(|| {
+                plugin_sdk::PluginError::Failed("the kernel is shutting down".to_owned())
+            })?;
+        host.invoke_from(caller, command, params, attribution).await
+    }
+}
+
+/// Who an event a module records is attributed to: the agent the current
+/// command runs for (API 1.5 calls), else the module itself.
+fn attributed(module_id: &str) -> (Actor, Option<String>) {
+    match plugin_sdk::calls::current().and_then(|f| f.attribution) {
+        Some(a) => (Actor::agent(&a.agent), a.corr),
+        None => (Actor::plugin(module_id), None),
     }
 }
 
@@ -532,6 +562,7 @@ impl Kernel {
         let idle_reaper = supervisor.spawn_idle_reaper();
 
         let services = Arc::new(Services {
+            host: std::sync::OnceLock::new(),
             supervisor: supervisor.clone(),
             secrets: config.secrets,
             recorder: recorder.clone(),
@@ -539,7 +570,11 @@ impl Kernel {
             state: Arc::clone(&state),
             paths: paths.clone(),
         });
-        let plugins = Arc::new(PluginHost::new(services, Arc::new(recorder.clone())));
+        let plugins = Arc::new(PluginHost::new(
+            Arc::clone(&services) as Arc<dyn HostServices>,
+            Arc::new(recorder.clone()),
+        ));
+        let _ = services.host.set(Arc::downgrade(&plugins));
         for module in config.modules {
             plugins.register(module)?;
         }

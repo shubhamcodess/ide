@@ -674,6 +674,7 @@ impl Module for EditorModule {
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:write", "cache:write"]),
                 process: true,
+                commands: Vec::new(),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),

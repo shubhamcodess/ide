@@ -521,6 +521,7 @@ impl Module for TestsModule {
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read", "toolchains:read", "cache:write"]),
                 process: true,
+                commands: Vec::new(),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),

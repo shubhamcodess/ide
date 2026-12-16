@@ -6,12 +6,18 @@
 //! * The first command it contributes, or a matching trigger, activates it.
 //! * A module that fails to activate or panics is disabled and reported;
 //!   the daemon and other modules carry on (rule M4).
+//! * Every command runs inside a call frame ([`plugin_sdk::calls`]): a
+//!   module running another module's command (API 1.5) passes on the
+//!   agent it runs for, and chains are cut at [`plugin_sdk::calls::MAX_DEPTH`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use core_events::{Emitted, EventSink};
-use plugin_sdk::{HostServices, Manifest, Module, ModuleContext, PluginError, glob_match};
+use plugin_sdk::calls::{self, Frame};
+use plugin_sdk::{
+    Attribution, HostServices, Manifest, Module, ModuleContext, PluginError, glob_match,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -117,11 +123,68 @@ impl PluginHost {
         Ok(())
     }
 
-    /// Runs a contributed command, activating its module first if needed.
+    /// Runs a contributed command for a client, activating its module
+    /// first if needed.
     ///
     /// # Errors
     /// Unknown command, disabled module, or the module's own error.
     pub async fn invoke(&self, command: &str, params: Value) -> Result<Value, PluginError> {
+        self.run(command, params, Frame::default()).await
+    }
+
+    /// Runs a command for another module (`caller`), which must declare it
+    /// in `permissions.commands` unless it is its own. The call runs for
+    /// `attribution` if given, else for the agent the caller runs for.
+    /// Since API 1.5.
+    ///
+    /// # Errors
+    /// Permission denied, a chain deeper than [`calls::MAX_DEPTH`], unknown
+    /// command, disabled module, or the module's own error.
+    pub async fn invoke_from(
+        &self,
+        caller: &str,
+        command: &str,
+        params: Value,
+        attribution: Option<Attribution>,
+    ) -> Result<Value, PluginError> {
+        let manifest = Arc::clone(&self.slot(caller)?.manifest);
+        let allowed = manifest.contributes.commands.iter().any(|c| c == command)
+            || manifest
+                .permissions
+                .commands
+                .iter()
+                .any(|p| glob_match(p, command));
+        if !allowed {
+            return Err(PluginError::PermissionDenied {
+                id: caller.to_owned(),
+                capability: format!("run `{command}`"),
+            });
+        }
+        if let Some(a) = &attribution
+            && !a.is_valid()
+        {
+            return Err(PluginError::Failed(format!(
+                "invalid agent id `{}`",
+                a.agent
+            )));
+        }
+        let parent = calls::current().unwrap_or_default();
+        let depth = parent.depth + 1;
+        if depth > calls::MAX_DEPTH {
+            return Err(PluginError::Failed(format!(
+                "`{command}` was called {depth} modules deep; the limit is {}",
+                calls::MAX_DEPTH
+            )));
+        }
+        let frame = Frame {
+            attribution: attribution.or(parent.attribution),
+            depth,
+        };
+        tracing::debug!(%caller, %command, depth, "module-to-module call");
+        self.run(command, params, frame).await
+    }
+
+    async fn run(&self, command: &str, params: Value, frame: Frame) -> Result<Value, PluginError> {
         let id = self
             .commands
             .lock()
@@ -135,7 +198,9 @@ impl PluginHost {
         let module = Arc::clone(&slot.module);
         let ctx = slot.ctx.clone();
         let cmd = command.to_owned();
-        let task = tokio::spawn(async move { module.invoke(&ctx, &cmd, params).await });
+        let task = tokio::spawn(calls::scope(frame, async move {
+            module.invoke(&ctx, &cmd, params).await
+        }));
         match task.await {
             Ok(result) => result,
             Err(join) => {

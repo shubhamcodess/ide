@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 4, 0);
+pub const API_VERSION: Version = Version::new(1, 5, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +54,10 @@ pub struct Permissions {
     /// Whether the module may ask the supervisor to start processes.
     #[serde(default)]
     pub process: bool,
+    /// Commands of other modules this module may run, `*` wildcards
+    /// allowed (`git.*`). A module may always run its own. Since API 1.5.
+    #[serde(default)]
+    pub commands: Vec<String>,
 }
 
 /// What a module adds to the product.
@@ -308,6 +312,93 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
     /// The newest `n` stderr lines of a service. Since API 1.3.
     fn service_logs(&self, _module_id: &str, _name: &str, _n: usize) -> Vec<String> {
         Vec::new()
+    }
+
+    /// Runs another module's command for `caller`, which must declare it
+    /// in `permissions.commands`. With an [`Attribution`], everything the
+    /// command records is attributed to that agent. Since API 1.5.
+    ///
+    /// # Errors
+    /// Permission denied, unknown command, or the command's own error.
+    async fn invoke(
+        &self,
+        _caller: &str,
+        _command: &str,
+        _params: Value,
+        _attribution: Option<Attribution>,
+    ) -> Result<Value, PluginError> {
+        Err(PluginError::Failed(
+            "invoke is not supported by this host".to_owned(),
+        ))
+    }
+}
+
+/// Who a command runs for when an agent drives it (northstar §15.3): the
+/// ledger records the events it causes with `actor: agent:<agent>` and the
+/// correlation id, so a plan's steps can be found and audited together.
+/// Since API 1.5.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attribution {
+    /// Agent id, `[a-z0-9._-]`, recorded as `agent:<agent>`.
+    pub agent: String,
+    /// Correlation id stamped on every event (a plan id, a chat turn).
+    #[serde(default)]
+    pub corr: Option<String>,
+}
+
+impl Attribution {
+    /// An attribution to `agent`, optionally correlated.
+    #[must_use]
+    pub fn new(agent: &str, corr: Option<&str>) -> Self {
+        Self {
+            agent: agent.to_owned(),
+            corr: corr.map(str::to_owned),
+        }
+    }
+
+    /// Whether the agent id is well formed.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        !self.agent.is_empty()
+            && self.agent.len() <= 64
+            && self
+                .agent
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+    }
+}
+
+/// Host-side plumbing for attributions and nested calls. Hosts run every
+/// command inside [`scope`]; the ledger writer reads [`current`]. Modules
+/// do not need this: they use [`ModuleContext::invoke_as`]. Since API 1.5.
+pub mod calls {
+    use super::Attribution;
+
+    /// Deepest chain of module-to-module calls allowed.
+    pub const MAX_DEPTH: u32 = 8;
+
+    /// What the current command runs under.
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    pub struct Frame {
+        /// The agent the command runs for, if any.
+        pub attribution: Option<Attribution>,
+        /// How many module-to-module calls led here (0 for a client call).
+        pub depth: u32,
+    }
+
+    tokio::task_local! {
+        static FRAME: Frame;
+    }
+
+    /// The frame of the command running on this task, if any.
+    #[must_use]
+    pub fn current() -> Option<Frame> {
+        FRAME.try_with(Clone::clone).ok()
+    }
+
+    /// Runs `fut` with `frame` as the current frame.
+    pub async fn scope<F: std::future::Future>(frame: Frame, fut: F) -> F::Output {
+        FRAME.scope(frame, fut).await
     }
 }
 
@@ -584,6 +675,73 @@ impl ModuleContext {
         self.services.service_logs(&self.manifest.id, name, n)
     }
 
+    /// Runs another module's command, if `permissions.commands` allows it
+    /// (a module may always run its own). It runs under the same agent as
+    /// the current command, if any. Since API 1.5.
+    ///
+    /// # Errors
+    /// Permission denied, unknown command, or the command's own error.
+    pub async fn invoke(&self, command: &str, params: Value) -> Result<Value, PluginError> {
+        self.check_command(command)?;
+        self.services
+            .invoke(&self.manifest.id, command, params, None)
+            .await
+    }
+
+    /// Runs another module's command on behalf of an agent: what it records
+    /// is attributed to `agent:<id>` with the correlation id. Since API 1.5.
+    ///
+    /// # Errors
+    /// Invalid agent id, permission denied, unknown command, or the
+    /// command's own error.
+    pub async fn invoke_as(
+        &self,
+        attribution: &Attribution,
+        command: &str,
+        params: Value,
+    ) -> Result<Value, PluginError> {
+        if !attribution.is_valid() {
+            return Err(PluginError::Failed(format!(
+                "invalid agent id `{}`",
+                attribution.agent
+            )));
+        }
+        self.check_command(command)?;
+        self.services
+            .invoke(
+                &self.manifest.id,
+                command,
+                params,
+                Some(attribution.clone()),
+            )
+            .await
+    }
+
+    /// Checks permission to run a command of another module.
+    ///
+    /// # Errors
+    /// Permission denied.
+    pub fn check_command(&self, command: &str) -> Result<(), PluginError> {
+        let own = self
+            .manifest
+            .contributes
+            .commands
+            .iter()
+            .any(|c| c == command);
+        if own
+            || self
+                .manifest
+                .permissions
+                .commands
+                .iter()
+                .any(|p| glob_match(p, command))
+        {
+            Ok(())
+        } else {
+            Err(self.deny(format!("run `{command}`")))
+        }
+    }
+
     /// Checks permission to start processes.
     ///
     /// # Errors
@@ -735,6 +893,15 @@ mod tests {
             Err(PluginError::Incompatible { .. })
         ));
         assert!(Manifest::from_toml(&text.replace("com.example.db-client", "Bad")).is_err());
+    }
+
+    #[test]
+    fn agent_ids() {
+        assert!(Attribution::new("git", Some("plan-1")).is_valid());
+        assert!(Attribution::new("copilot.chat", None).is_valid());
+        assert!(!Attribution::new("", None).is_valid());
+        assert!(!Attribution::new("Bad Agent", None).is_valid());
+        assert!(!Attribution::new(&"a".repeat(65), None).is_valid());
     }
 
     #[test]
