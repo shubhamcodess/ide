@@ -11,8 +11,8 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | tracing, tracing-subscriber | structured logs (rule: no println) | MIT |
 | rusqlite (bundled) | derived state store; bundled SQLite avoids system lib drift | MIT |
 | crc32c | fast hardware-accelerated record checksums | MIT/Apache-2.0 |
-| time | UTC clock for ledger timestamps; local-day windows for the daily update (`macros` feature in `mod-history`) | MIT/Apache-2.0 |
-| toml | settings, policy and plugin manifests; run profiles shared as files (`run.profile.export`) | MIT/Apache-2.0 |
+| time | UTC clock for ledger timestamps; local-day windows for the daily update (`macros` feature in `mod-history`); the `date` token in commit templates | MIT/Apache-2.0 |
+| toml | settings, policy and plugin manifests; run profiles shared as files (`run.profile.export`); a repository's `.ide/commit.toml` | MIT/Apache-2.0 |
 | dirs | per-OS data directory | MIT/Apache-2.0 |
 | semver | plugin API compatibility | MIT/Apache-2.0 |
 | async-trait | object-safe async `Module` trait | MIT/Apache-2.0 |
@@ -33,12 +33,17 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | tree-sitter-java | Java grammar | MIT |
 | tree-sitter-kotlin-ng | Kotlin grammar (tree-sitter-grammars org; builds against current tree-sitter) | MIT |
 | tantivy (mmap, lz4) | symbol index: prefix grams, exact lookups by qualified name | MIT |
-| regex, regex-syntax | text search; the parsed pattern drives the trigram plan | MIT/Apache-2.0 |
+| regex, regex-syntax | text search; the parsed pattern drives the trigram plan; ticket patterns in commit rules (ADR-0028) | MIT/Apache-2.0 |
 | sha1_smol | git blob ids for modified and untracked files; pool keys | BSD-3-Clause |
 | notify, notify-debouncer-mini | file watching that keeps indexes current (FSEvents, inotify, ReadDirectoryChanges) | MIT/Apache-2.0, CC0-1.0 |
 | similar (inline) | line diffs (patience, with a deadline) and word emphasis | Apache-2.0 |
 | portable-pty | pseudo-terminals for the integrated terminal (openpty, ConPTY) | MIT |
 | roxmltree | reading `pom.xml` files for the static build model | MIT/Apache-2.0 |
 | tempfile (dev) | isolated test directories | MIT/Apache-2.0 |
+
+External programs the user installs (not bundled, not downloaded by the IDE): GitHub's
+Copilot language server (`copilot-language-server`) and the Copilot CLI (`copilot`,
+used in its ACP mode), both under GitHub's own terms and the user's own subscription;
+any other ACP agent an org or user configures (ADR-0027).
 
 Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.

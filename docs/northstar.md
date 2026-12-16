@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.12 · 2026-12-16 (build status in §20, decisions D-024 onwards in §21)
+> Status: Living document · v0.13 · 2026-12-16 (build status in §20, decisions D-024 onwards in §21)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -655,7 +655,7 @@ Two provider interfaces, so new AI tools plug in without redesign:
 
 ### 15.2 Providers
 
-- **GitHub Copilot** first: inline completions and chat through GitHub's official Copilot language server, run as a supervised process, signed in with the user's own subscription.
+- **GitHub Copilot** first: inline completions through GitHub's official Copilot language server and chat through the Copilot CLI's official ACP mode (D-073), each run as a supervised process, signed in with the user's own subscription.
 - **Other agents** later through the **Agent Client Protocol (ACP)**, so subscription-based coding agents can be added with sign-in by the user.
 - The org can restrict which providers are allowed (policy, §17.4).
 
@@ -849,7 +849,7 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
-### Build status (v0.12, 2026-12-16)
+### Build status (v0.13, 2026-12-16)
 
 Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). Just before the UI stage, every built feature gets a smoke test on the product owner's own microservice; until then public services stand in for it. Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
 
@@ -876,12 +876,13 @@ Order of work: the backend for each phase first, all UI at the end (it is design
 | Thaw by restart (no CRaC JDK), same ports | — | 0.11 s |
 | Debugger: `debug.attach` to a running service and first breakpoint hit, JDT LS cold start included | — | ~4 s |
 | `lsp.install` of JDT LS with the pinned Java debugger | — | 2.8 s |
+| Typing (`doc.edit` p95, 3,000-line file, debug build) with Copilot completions in flight vs without | no measurable regression | ~20 ms vs ~19–20 ms |
 
 The search budget is asserted on every push by a release CI job.
 
-**Not yet verified** (code exists, not proven on real systems): Windows Job Object tree kill and memory caps (caps only warn on Windows today); the real OS keychains (tests use an in-memory store); real Maven and Gradle classpath runs on macOS (CI runs them on Linux and Windows); the real GitHub / GitHub Enterprise API and HTTPS token clones (tests use local fixtures); Kotlin through kotlin-lsp (no test runs it yet); language-server timings on a real Spring/Kafka service (public services could not be built in the build environment, so only their read-only checks ran; the LSP start-up targets are proposed, not confirmed); reading the real Windows registry (the walk is tested against a stand-in; the real one is only read on CI runners that may have no registered JDKs); downloads through a corporate proxy with its own CA; test discovery and runs on Windows and macOS (checked on Linux only while CI is paused); navigation and code-change commands on Windows and macOS, and through kotlin-lsp; git on macOS and Windows (Windows quoting of the rebase sequence-editor command is the main risk), GPG and x509 commit signing (SSH signing is tested), pushes to real GitHub remotes with tokens; the run manager on a real Spring Boot or Kafka service (the 200 MB target is checked on a small HTTP service only), CRaC freeze (no CRaC JDK in the build environment), the build-tool launch path on real builds, and the run manager and debugger on macOS and Windows (on Windows the governor does not yet measure the IDE's other processes); debugging a real Kafka consumer, and Kotlin breakpoints; all exit criteria on the Ref-A Windows device.
+**Not yet verified** (code exists, not proven on real systems): Windows Job Object tree kill and memory caps (caps only warn on Windows today); the real OS keychains (tests use an in-memory store); real Maven and Gradle classpath runs on macOS (CI runs them on Linux and Windows); the real GitHub / GitHub Enterprise API and HTTPS token clones (tests use local fixtures); Kotlin through kotlin-lsp (no test runs it yet); language-server timings on a real Spring/Kafka service (public services could not be built in the build environment, so only their read-only checks ran; the LSP start-up targets are proposed, not confirmed); reading the real Windows registry (the walk is tested against a stand-in; the real one is only read on CI runners that may have no registered JDKs); downloads through a corporate proxy with its own CA; test discovery and runs on Windows and macOS (checked on Linux only while CI is paused); navigation and code-change commands on Windows and macOS, and through kotlin-lsp; git on macOS and Windows (Windows quoting of the rebase sequence-editor command is the main risk), GPG and x509 commit signing (SSH signing is tested), pushes to real GitHub remotes with tokens; the run manager on a real Spring Boot or Kafka service (the 200 MB target is checked on a small HTTP service only), CRaC freeze (no CRaC JDK in the build environment), the build-tool launch path on real builds, and the run manager and debugger on macOS and Windows (on Windows the governor does not yet measure the IDE's other processes); debugging a real Kafka consumer, and Kotlin breakpoints; the AI layer against the real Copilot language server and Copilot CLI (sign-in, completions, chat, proxy and GitHub Enterprise settings; tests use a stand-in that speaks both documented protocols), other real ACP agents, and the AI layer on macOS and Windows; all exit criteria on the Ref-A Windows device.
 
-**Deferred from built phases:** WASM plugins and the WASM sample module; Tauri shell and browser UI frame; perf harness beyond the search test; cgroup limits on Linux; automatic economy mode from the governor; an app class-data archive for classpaths with class directories (pack the module's classes into a jar first, ADR-0024); launch-mode debugging (attach only today) and debug lenses as one command; Secret Service backend; licence and audit checks in CI; module-to-module calls in the plugin SDK; live classpath reload into a running JDT LS; per-module Eclipse projects; terminals in a supervised pty-host that survives a daemon restart.
+**Deferred from built phases:** WASM plugins and the WASM sample module; Tauri shell and browser UI frame; perf harness beyond the search test; cgroup limits on Linux; automatic economy mode from the governor; an app class-data archive for classpaths with class directories (pack the module's classes into a jar first, ADR-0024); launch-mode debugging (attach only today) and debug lenses as one command; Secret Service backend; licence and audit checks in CI; agent tools beyond file read and write (an MCP server for search, ledger, run and Kafka, §15.3), a terminal for agents, live push of chat updates, and turning a chat request into a git agent goal (ADR-0027, ADR-0028); Jira ticket titles for commit templates; live classpath reload into a running JDT LS; per-module Eclipse projects; terminals in a supervised pty-host that survives a daemon restart.
 
 **Smoke tests before the UI stage** (run on the product owner's machine and services, after Phase 8):
 
@@ -893,8 +894,9 @@ The search budget is asserted on every push by a release CI job.
 6. The run manager on real Spring Boot and Kafka services: a service group within the budget, each service at or under 200 MB with the dev profile, the build-tool launch path, and the governor's freeze proposal (ADR-0024).
 7. A breakpoint hit in a running Kafka consumer, with variables and evaluate (ADR-0025).
 8. CRaC freeze and restore on a CRaC-enabled JDK, if the team uses one.
+9. Copilot with the product owner's own subscription: sign-in, inline completions while typing in a big file, chat through the Copilot CLI, and behind the corporate proxy or GitHub Enterprise if used (ADR-0027).
 
-**Waiting for the UI stage:** UI kit and design system; layout, tabs, splits; command palette; keymaps (presets, import, overrides); CodeMirror 6 editor surface; catalog, repo dashboard and Estate screens; diff viewer and terminal panels; the Git panel (changes with hunk and line staging, log graph, branches, stashes, the three-way conflict editor, the visual interactive-rebase editor, identity settings, undo list); the history timeline, notes and daily update view; the Run panel (processes, logs with level filter and jump to source, the env inspector with layers, memory hints, group actions, the governor's proposals); the debugger (breakpoint gutter with conditions and logpoints, call stack, variables, watches, debug console). The backend commands they need already exist.
+**Waiting for the UI stage:** UI kit and design system; layout, tabs, splits; command palette; keymaps (presets, import, overrides); CodeMirror 6 editor surface; catalog, repo dashboard and Estate screens; diff viewer and terminal panels; the Git panel (changes with hunk and line staging, log graph, branches, stashes, the three-way conflict editor, the visual interactive-rebase editor, identity settings, undo list); the history timeline, notes and daily update view; the Run panel (processes, logs with level filter and jump to source, the env inspector with layers, memory hints, group actions, the governor's proposals); the debugger (breakpoint gutter with conditions and logpoints, call stack, variables, watches, debug console); the AI layer (Copilot sign-in with the device code, ghost-text completions with accept and partial accept, the chat panel with agent picker, tool calls and permission questions, the merged instructions view with locked and refused sections, the commit message draft and rule check in the commit box, the git agent's plan with confirm, step, continue and cancel). The backend commands they need already exist.
 
 ### Phase 0 — Foundations (kernel)
 
@@ -966,11 +968,12 @@ The search budget is asserted on every push by a release CI job.
 
 ### Phase 6 — AI layer
 
-- Provider abstraction; Copilot inline completions and chat via official language server.
-- Layered instruction files with locked org rules.
-- Commit rules engine; AI-drafted commit messages.
-- Git agent inside the git panel with plan → confirm → execute.
-- ACP integration for additional agents.
+- ~~Provider abstraction~~ (backend, ADR-0027): completion and agent providers as data, org allow-list. ~~Copilot inline completions via the official language server~~, latest request wins. Chat goes through the Copilot CLI's official ACP mode instead of the language server (ADR-0027).
+- ~~Layered instruction files with locked org rules~~ (backend, ADR-0027).
+- ~~Commit rules engine; AI-drafted commit messages~~ (backend, ADR-0028).
+- ~~Git agent with plan → confirm → execute~~ (backend, ADR-0028); the window in the git panel waits for the UI stage. Added: ~~plugin API 1.5 module-to-module calls with agent attribution~~ (ADR-0026).
+- ~~ACP integration for additional agents~~ (backend, ADR-0027): sessions, prompts, updates, permission questions, file read and write confined to the worktree.
+- Exit check: all three criteria pass as tests through the kernel on Linux against a stand-in server (`mod-ai` `latency`, `git_agent`, `chat`): typing p95 the same with completions in flight; an agent-proposed rebase confirmed and run step by step with `ai.plan.*` and `git.*` rows as `agent:git` under the plan id; a locked org section survives a repository `AGENTS.md`. The real Copilot server and CLI, macOS, Windows and the Ref-A device are not checked.
 
 **Exit criteria:** completions appear without measurable editor latency regression; agent-proposed rebase executes step by step with ledger entries; locked org rule cannot be overridden by a repo file.
 
@@ -1084,6 +1087,14 @@ The search budget is asserted on every push by a release CI job.
 | D-068 | The app class-data archive is used only for jar classpaths, because the JVM will not archive classes from directories (ADR-0024) | 2 |
 | D-069 | Freeze is CRaC checkpoint where the JDK supports it, else stop; thaw keeps the run's ports and instance values and goes through admission again (ADR-0024) | 1, 2 |
 | D-070 | Java debugging uses the java-debug bundle inside JDT LS, pinned with a compiled-in SHA-256; the `debug.*` commands live in the language-server module; attach is loopback only (ADR-0025) | 1, 6 |
+| D-071 | Modules call each other through the host with `permissions.commands` in the manifest; `invoke_as` attributes everything the callee records to `agent:<id>` with a shared correlation id; nesting stops at depth 8 (plugin API 1.5, ADR-0026) | 4, 6 |
+| D-072 | Copilot completions use the official language server's documented protocol; a newer request for the same file cancels the older one (ADR-0027) | 7, 2 |
+| D-073 | All chat, Copilot's included, goes through ACP; Copilot chat runs as the Copilot CLI's ACP mode, not through the language server (ADR-0027) | 4, 8 |
+| D-074 | Agent file access is limited to absolute paths inside the chat's worktree; writes are atomic and recorded; permission questions wait for the user, and read-only chats refuse them (ADR-0027) | 1, 6 |
+| D-075 | Instructions merge by `##` section; a section an org file marks `{locked}` cannot be replaced or removed by any later layer, and refused attempts are reported (ADR-0027) | 6 |
+| D-076 | AI processes are supervised services that start on first use and stop after 15 idle minutes (5 in economy mode); the governor counts them with the IDE's other processes (ADR-0027) | 2, 5 |
+| D-077 | Commit rules merge org setting and repository file field by field, a locked org setting wins, and `git.commit` checks before committing; drafts never commit (ADR-0028) | 6 |
+| D-078 | The git agent builds plans from fixed recipes over the repository's state, needs a confirm that fails if HEAD moved, runs each step as `agent:git`, and stops on conflicts or destructive steps for the user (ADR-0028) | 1, 6 |
 
 ---
 

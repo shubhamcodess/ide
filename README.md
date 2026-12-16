@@ -10,7 +10,8 @@ Design: [`docs/northstar.md`](docs/northstar.md). Decisions: [`docs/adr`](docs/a
 
 Backend of Phase 0 (kernel), Phase 1 (workspaces and repositories), Phase 2
 (syntax, search, navigation, files, diffs, terminals), Phase 3 (JDKs, builds,
-language servers, tests) and Phase 4 (git, identities, history). No UI yet.
+language servers, tests), Phase 4 (git, identities, history), Phase 5 (run
+manager, debugging) and Phase 6 (AI layer). No UI yet.
 
 | Crate | Role |
 |---|---|
@@ -39,9 +40,10 @@ language servers, tests) and Phase 4 (git, identities, history). No UI yet.
 | `core-lsp` | small Language Server Protocol client: framing, requests, timeouts, server requests |
 | `mod-lsp` | built-in module: JDT LS and kotlin-lsp started on open, stopped when idle, capped; Java debugging (breakpoints, stepping, variables, evaluate) through the java-debug bundle |
 | `mod-tests` | built-in module: JUnit, TestNG, kotlin.test and Kotest tests found from source; runs through Maven or Gradle with a result per test |
-| `mod-git` | built-in module: git operations with previews, undo from the ledger, commit identities applied per worktree and the identity guard |
+| `mod-git` | built-in module: git operations with previews, undo from the ledger, commit identities applied per worktree and the identity guard, commit rules checked before a commit |
 | `mod-history` | built-in module: history per workspace, repository and ticket, work notes, daily update from a template |
 | `mod-run` | built-in module: run profiles with layered settings and keychain secrets, direct JVM launch with a dev profile, service groups, resource governor, freeze, logs and memory hints |
+| `mod-ai` | built-in module: Copilot completions through its language server, agent chat over ACP with worktree-confined file access, layered instructions with locked org sections, commit message drafts, the git agent (plan, confirm, step) |
 | `core-kernel` | boots and wires the services, single writer, API methods |
 | `app/daemon` | the daemon binary |
 
