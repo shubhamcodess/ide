@@ -177,3 +177,100 @@ fn uris_round_trip() {
         "file:///C:/src/A.java"
     );
 }
+
+/// Answers `ask` requests later, from another task, as a user would.
+struct Later(tokio::sync::mpsc::UnboundedSender<(Value, core_lsp::Responder)>);
+
+impl Handler for Later {
+    fn notification(&self, _method: &str, _params: Value) {}
+
+    fn request_deferred(&self, method: &str, params: Value, reply: core_lsp::Responder) {
+        if method == "ask" {
+            let _ = self.0.send((params, reply));
+        } else {
+            let _ = reply.send(self.request(method, &params));
+        }
+    }
+}
+
+#[tokio::test]
+async fn line_framing_and_deferred_answers() {
+    use core_lsp::{Framing, frame_line, read_line_message};
+    let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+    let (r, w) = tokio::io::split(client_end);
+    let (asks_tx, mut asks) = tokio::sync::mpsc::unbounded_channel();
+    let client = Client::start_framed(r, w, Arc::new(Later(asks_tx)), Framing::NewlineDelimited);
+
+    let server = tokio::spawn(async move {
+        let (sr, mut sw) = tokio::io::split(server_end);
+        let mut sr = BufReader::new(sr);
+        // Two server requests: one answered later, one dropped unanswered.
+        sw.write_all(&frame_line(
+            &json!({"jsonrpc":"2.0","id":7,"method":"ask","params":{"q":"ok?"}}),
+        ))
+        .await
+        .unwrap();
+        sw.write_all(b"\n").await.unwrap();
+        sw.write_all(&frame_line(
+            &json!({"jsonrpc":"2.0","id":8,"method":"ask","params":{"q":"drop"}}),
+        ))
+        .await
+        .unwrap();
+        let mut answers = Vec::new();
+        while answers.len() < 3 {
+            let msg = read_line_message(&mut sr).await.unwrap().unwrap();
+            if msg.get("method").and_then(Value::as_str) == Some("ping") {
+                sw.write_all(&frame_line(
+                    &json!({"jsonrpc":"2.0","id":msg["id"],"result":"pong"}),
+                ))
+                .await
+                .unwrap();
+            }
+            answers.push(msg);
+        }
+        answers
+    });
+
+    let (first, reply) = asks.recv().await.unwrap();
+    assert_eq!(first["q"], "ok?");
+    let (second, dropped) = asks.recv().await.unwrap();
+    assert_eq!(second["q"], "drop");
+    drop(dropped);
+    reply.send(Ok(json!({"answer": "yes"}))).unwrap();
+    let pong = client
+        .request("ping", json!({}), Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(pong, "pong");
+
+    let got = server.await.unwrap();
+    let by_id = |id: i64| got.iter().find(|m| m["id"] == id).cloned().unwrap();
+    assert_eq!(by_id(8)["error"]["code"], core_lsp::INTERNAL_ERROR);
+    assert_eq!(by_id(7)["result"]["answer"], "yes");
+}
+
+#[tokio::test]
+async fn dropping_a_request_cancels_it() {
+    let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+    let (server, quit) = fake_server(server_end);
+    let (r, w) = tokio::io::split(client_end);
+    let client = Client::start(r, w, Arc::new(Seen::default()));
+
+    let slow = client.request("slow", json!({}), Duration::from_secs(30));
+    // Poll it once so it is sent, then give up on it.
+    let _ = tokio::time::timeout(Duration::from_millis(50), slow).await;
+    assert_eq!(client.in_flight(), 0);
+    client
+        .request("echo", json!({"after": true}), Duration::from_secs(5))
+        .await
+        .unwrap();
+    quit.send(()).unwrap();
+    let got = server.await.unwrap();
+    let methods: Vec<&str> = got.iter().filter_map(|m| m["method"].as_str()).collect();
+    let slow_at = methods.iter().position(|m| *m == "slow").unwrap();
+    let cancel_at = methods
+        .iter()
+        .position(|m| *m == "$/cancelRequest")
+        .unwrap();
+    assert!(cancel_at > slow_at, "{methods:?}");
+}

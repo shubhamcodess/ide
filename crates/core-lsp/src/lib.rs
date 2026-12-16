@@ -11,6 +11,11 @@
 //!
 //! Messages are plain [`serde_json::Value`]s: the editor layer maps the few
 //! shapes it needs, which keeps this crate small and version-agnostic.
+//!
+//! The same client speaks JSON-RPC with one message per line
+//! ([`Framing::NewlineDelimited`]), as the Agent Client Protocol does, and a
+//! handler may answer a server request later ([`Handler::request_deferred`]),
+//! for example after asking the user.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -59,6 +64,93 @@ pub enum LspError {
     Io(#[from] std::io::Error),
 }
 
+/// A request still waiting for its answer; cancels it when dropped early.
+struct Outstanding<'a> {
+    id: i64,
+    shared: &'a Shared,
+    done: bool,
+}
+
+impl Drop for Outstanding<'_> {
+    fn drop(&mut self) {
+        if self.done || self.shared.pending().remove(&self.id).is_none() {
+            return;
+        }
+        // The Language Server Protocol has a generic cancel; the agent
+        // protocol cancels per session instead, through its own message.
+        if self.shared.framing == Framing::ContentLength {
+            let _ = self.shared.send(
+                &json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": self.id } }),
+            );
+        }
+    }
+}
+
+/// How messages are delimited on the wire.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Framing {
+    /// `Content-Length` headers (the Language Server Protocol).
+    #[default]
+    ContentLength,
+    /// One JSON message per line (the Agent Client Protocol).
+    NewlineDelimited,
+}
+
+/// Answers one server-to-client request, now or later. Dropping it without
+/// answering sends an internal error, so a server never waits forever.
+pub struct Responder {
+    id: Value,
+    shared: Arc<Shared>,
+    sent: bool,
+}
+
+impl std::fmt::Debug for Responder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Responder")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Responder {
+    /// Sends the answer. Fails only when the connection is gone.
+    ///
+    /// # Errors
+    /// Closed connection.
+    pub fn send(mut self, answer: Result<Value, ResponseError>) -> Result<(), LspError> {
+        self.sent = true;
+        self.shared.send(&reply(&self.id, answer))
+    }
+}
+
+impl Drop for Responder {
+    fn drop(&mut self) {
+        if !self.sent {
+            let _ = self.shared.send(&reply(
+                &self.id,
+                Err(ResponseError {
+                    code: INTERNAL_ERROR,
+                    message: "the client dropped this request".to_owned(),
+                }),
+            ));
+        }
+    }
+}
+
+fn reply(id: &Value, answer: Result<Value, ResponseError>) -> Value {
+    match answer {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err(e) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": e.code, "message": e.message },
+        }),
+    }
+}
+
+/// JSON-RPC "internal error".
+pub const INTERNAL_ERROR: i64 = -32603;
+
 /// An error answer to a server-to-client request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResponseError {
@@ -81,6 +173,14 @@ pub trait Handler: Send + Sync + 'static {
     /// An error answer for the server.
     fn request(&self, method: &str, params: &Value) -> Result<Value, ResponseError> {
         default_request(method, params, |_| Value::Null)
+    }
+
+    /// A request from the server that may be answered later, through
+    /// `reply`. The default answers at once with [`Handler::request`].
+    /// Called on the reader task: hand `reply` to another task rather than
+    /// waiting here.
+    fn request_deferred(&self, method: &str, params: Value, reply: Responder) {
+        let _ = reply.send(self.request(method, &params));
     }
 }
 
@@ -135,6 +235,7 @@ impl Handler for NoopHandler {}
 type Pending = HashMap<i64, oneshot::Sender<Result<Value, LspError>>>;
 
 struct Shared {
+    framing: Framing,
     out: mpsc::UnboundedSender<Vec<u8>>,
     pending: Mutex<Pending>,
     next_id: AtomicI64,
@@ -157,7 +258,11 @@ impl Shared {
         if *self.closed.borrow() {
             return Err(LspError::Closed);
         }
-        self.out.send(frame(msg)).map_err(|_| LspError::Closed)
+        let bytes = match self.framing {
+            Framing::ContentLength => frame(msg),
+            Framing::NewlineDelimited => frame_line(msg),
+        };
+        self.out.send(bytes).map_err(|_| LspError::Closed)
     }
 }
 
@@ -176,8 +281,23 @@ impl std::fmt::Debug for Client {
 }
 
 impl Client {
-    /// Starts the reader and writer tasks on the current tokio runtime.
+    /// Starts the reader and writer tasks on the current tokio runtime,
+    /// with `Content-Length` framing.
     pub fn start<R, W>(reader: R, writer: W, handler: Arc<dyn Handler>) -> Self
+    where
+        R: AsyncRead + Send + Unpin + 'static,
+        W: AsyncWrite + Send + Unpin + 'static,
+    {
+        Self::start_framed(reader, writer, handler, Framing::ContentLength)
+    }
+
+    /// Starts the reader and writer tasks with the given framing.
+    pub fn start_framed<R, W>(
+        reader: R,
+        writer: W,
+        handler: Arc<dyn Handler>,
+        framing: Framing,
+    ) -> Self
     where
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
@@ -185,6 +305,7 @@ impl Client {
         let (out, out_rx) = mpsc::unbounded_channel();
         let (closed, _) = watch::channel(false);
         let shared = Arc::new(Shared {
+            framing,
             out,
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicI64::new(1),
@@ -199,7 +320,9 @@ impl Client {
         Self { shared }
     }
 
-    /// Sends a request and waits for its answer.
+    /// Sends a request and waits for its answer. Dropping the returned
+    /// future before the answer arrives cancels the request, so the latest
+    /// of several racing requests can simply replace the others.
     ///
     /// # Errors
     /// Closed connection, timeout (the request is then cancelled) or an
@@ -213,22 +336,32 @@ impl Client {
         let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.shared.pending().insert(id, tx);
+        let mut guard = Outstanding {
+            id,
+            shared: &self.shared,
+            done: false,
+        };
         let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         if let Err(e) = self.shared.send(&msg) {
+            guard.done = true;
             self.shared.pending().remove(&id);
             return Err(e);
         }
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err(LspError::Closed),
-            Err(_) => {
-                self.shared.pending().remove(&id);
-                let _ = self.notify("$/cancelRequest", json!({ "id": id }));
-                Err(LspError::Timeout {
-                    method: method.to_owned(),
-                    ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
-                })
+        let answer = tokio::time::timeout(timeout, rx).await;
+        match answer {
+            Ok(Ok(answer)) => {
+                guard.done = true;
+                answer
             }
+            Ok(Err(_)) => {
+                guard.done = true;
+                Err(LspError::Closed)
+            }
+            // The guard cancels it.
+            Err(_) => Err(LspError::Timeout {
+                method: method.to_owned(),
+                ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+            }),
         }
     }
 
@@ -267,6 +400,46 @@ pub fn frame(msg: &Value) -> Vec<u8> {
     let mut out = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
     out.extend_from_slice(body.as_bytes());
     out
+}
+
+/// Frames one message as a single line (JSON never holds a raw newline).
+#[must_use]
+pub fn frame_line(msg: &Value) -> Vec<u8> {
+    let mut out = msg.to_string().into_bytes();
+    out.push(b'\n');
+    out
+}
+
+/// Reads one line-delimited message, skipping blank lines; `Ok(None)` at a
+/// clean end of stream.
+///
+/// # Errors
+/// Oversized or malformed line, or I/O failure.
+pub async fn read_line_message<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+) -> Result<Option<Value>, LspError> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = (&mut *reader)
+            .take(u64::try_from(MAX_MESSAGE_BYTES).unwrap_or(u64::MAX) + 1)
+            .read_until(b'\n', &mut line)
+            .await?;
+        if n == 0 {
+            return Ok(None);
+        }
+        if line.len() > MAX_MESSAGE_BYTES {
+            return Err(LspError::Protocol(format!(
+                "a line of more than {MAX_MESSAGE_BYTES} bytes is too large"
+            )));
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        return serde_json::from_slice(&line)
+            .map(Some)
+            .map_err(|e| LspError::Protocol(format!("bad JSON: {e}")));
+    }
 }
 
 /// Reads one framed message; `Ok(None)` at a clean end of stream.
@@ -351,7 +524,11 @@ async fn read_loop<R: AsyncBufRead + Unpin>(
     shared: Arc<Shared>,
 ) {
     loop {
-        let msg = match read_message(&mut reader).await {
+        let next = match shared.framing {
+            Framing::ContentLength => read_message(&mut reader).await,
+            Framing::NewlineDelimited => read_line_message(&mut reader).await,
+        };
+        let msg = match next {
             Ok(Some(m)) => m,
             Ok(None) => break,
             Err(e) => {
@@ -364,15 +541,12 @@ async fn read_loop<R: AsyncBufRead + Unpin>(
         match (method, id) {
             (Some(method), Some(id)) => {
                 let params = msg.get("params").cloned().unwrap_or(Value::Null);
-                let reply = match handler.request(method, &params) {
-                    Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-                    Err(e) => json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "error": { "code": e.code, "message": e.message },
-                    }),
+                let responder = Responder {
+                    id: id.clone(),
+                    shared: Arc::clone(&shared),
+                    sent: false,
                 };
-                let _ = shared.send(&reply);
+                handler.request_deferred(method, params, responder);
             }
             (Some(method), None) => {
                 let params = msg.get("params").cloned().unwrap_or(Value::Null);
