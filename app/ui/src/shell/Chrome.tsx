@@ -1,16 +1,10 @@
 /** Top strip and status line (docs/ui.md §10). The palette is in Palette.tsx. */
 import { createSignal, For, Show } from "solid-js";
 import { prettyKeys } from "../core/commands";
-import {
-  findStack,
-  openView,
-  setLens,
-  state,
-  switchWorkspace,
-  toggleStack,
-  ws,
-} from "../core/layout";
+import { findStack, setLens, state, switchWorkspace, toggleStack, ws } from "../core/layout";
 import { openPalette } from "../core/palette";
+import { status } from "../core/rpc";
+import { cursor } from "../editor/state";
 import { Icon, type IconName } from "../kit/icons";
 
 function Keys(props: { keys?: string }) {
@@ -27,9 +21,10 @@ function Keys(props: { keys?: string }) {
 
 export function TopStrip(props: { phone: boolean }) {
   const [wsMenu, setWsMenu] = createSignal(false);
-  const project = () => ws().projects.find((p) => p.id === ws().activeProject);
+  const project = () => ws()?.projects.find((p) => p.id === ws()?.activeProject);
   const shown = (id: string) => {
-    const s = findStack(ws().layout, id);
+    const w = ws();
+    const s = w && findStack(w.layout, id);
     return !!s && !s.hidden && s.views.length > 0;
   };
   const toggle = (id: string, icon: IconName, label: string) => (
@@ -52,7 +47,7 @@ export function TopStrip(props: { phone: boolean }) {
       </div>
       <div class="ws-switch">
         <button type="button" class="btn ghost ws-btn" onClick={() => setWsMenu(!wsMenu())}>
-          {ws().name}
+          {ws()?.name ?? "No workspace"}
           <Icon name="chevron" size={14} />
         </button>
         <Show when={wsMenu()}>
@@ -91,8 +86,10 @@ export function TopStrip(props: { phone: boolean }) {
           <span class="ctx">
             <span class="sep">/</span>
             <span>{p().name}</span>
-            <Icon name="branch" size={13} />
-            <span class="mono">{p().branch}</span>
+            <Show when={p().branch}>
+              <Icon name="branch" size={13} />
+              <span class="mono">{p().branch}</span>
+            </Show>
           </span>
         )}
       </Show>
@@ -107,14 +104,7 @@ export function TopStrip(props: { phone: boolean }) {
         </Show>
       </button>
 
-      <Show when={!props.phone}>
-        <button
-          type="button"
-          class="btn ghost agent-btn"
-          onClick={() => openView("agent", { singleton: true })}
-        >
-          Agent: editing 4 files
-        </button>
+      <Show when={!props.phone && ws()}>
         <div class="tool-group">
           {toggle("left", "panelLeft", "Left stack")}
           {toggle("bottom", "panelBottom", "Tray")}
@@ -122,7 +112,7 @@ export function TopStrip(props: { phone: boolean }) {
           <button
             type="button"
             class="icon-btn"
-            classList={{ on: ws().lens }}
+            classList={{ on: !!ws()?.lens }}
             aria-label="Lens"
             title="Lens"
             onClick={() => setLens()}
@@ -131,29 +121,38 @@ export function TopStrip(props: { phone: boolean }) {
           </button>
         </div>
       </Show>
-      <span class="me" title="Git identity: work">
-        <Icon name="user" size={14} />
-      </span>
     </header>
   );
 }
+
+const DAEMON_LABEL = {
+  connected: "Daemon connected",
+  connecting: "Connecting to daemon",
+  offline: "Daemon offline",
+};
 
 export function StatusLine() {
   return (
     <footer class="statusbar">
       <span class="st">
-        Java server <span class="s-ok">ready</span>
+        <span
+          classList={{
+            "s-ok": status() === "connected",
+            "s-warn": status() === "connecting",
+            "s-danger": status() === "offline",
+          }}
+        >
+          {DAEMON_LABEL[status()]}
+        </span>
       </span>
-      <span class="st num">
-        <Icon name="memory" size={13} /> 412 MB of 2 GB
-      </span>
-      <span class="st">Economy off</span>
       <span class="grow" />
-      <span class="st">Java · UTF-8 · LF</span>
-      <span class="st num">Ln 27, Col 52</span>
-      <span class="st num">
-        <Icon name="bell" size={13} /> 2
-      </span>
+      <Show when={cursor()}>
+        {(c) => (
+          <span class="st num">
+            Ln {c().line}, Col {c().col}
+          </span>
+        )}
+      </Show>
     </footer>
   );
 }

@@ -17,18 +17,18 @@ export interface Appearance {
 }
 
 export const SEEDS: { name: string; hex: string }[] = [
+  { name: "Harbor", hex: "#7f9cc0" },
   { name: "Amber", hex: "#f2b544" },
   { name: "Signal orange", hex: "#e8834a" },
   { name: "Moss", hex: "#8fb36a" },
-  { name: "Steel blue", hex: "#6f9fd8" },
   { name: "Brick", hex: "#d0705f" },
   { name: "Bone", hex: "#c8c0a8" },
 ];
 
-export const DEFAULT_APPEARANCE: Appearance = { seed: "#f2b544", mode: "dark", density: "compact" };
+export const DEFAULT_APPEARANCE: Appearance = { seed: "#7f9cc0", mode: "dark", density: "compact" };
 
 const DENSITY: Record<Density, number> = { compact: 1, cozy: 1.15 };
-const KEY = "ui.appearance.v2";
+const KEY = "ui.appearance.v3";
 
 export function loadAppearance(): Appearance {
   try {
@@ -69,7 +69,7 @@ const ok = (l: number, c: number, h: number, a?: number) =>
 
 const STEPS = {
   dark: {
-    nc: 0.022,
+    nc: 0.012,
     canvas: 0.155,
     panel: 0.185,
     raised: 0.215,
@@ -88,7 +88,7 @@ const STEPS = {
     shadowA: 0.6,
   },
   light: {
-    nc: 0.018,
+    nc: 0.01,
     canvas: 0.975,
     panel: 0.945,
     raised: 0.99,
@@ -113,7 +113,7 @@ const STATUS = { ok: 150, warn: 65, danger: 25, info: 210 };
 export function palette(seed: string, dark: boolean): Record<string, string> {
   const [, sc, h] = hexToOklch(seed);
   const s = dark ? STEPS.dark : STEPS.light;
-  const tint = Math.min(sc * 0.2, s.nc);
+  const tint = Math.min(sc * 0.12, s.nc);
   const n = (l: number) => ok(l, tint, h);
   const ac = Math.min(sc, 0.15);
   const agentH = h + 200;

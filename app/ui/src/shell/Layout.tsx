@@ -1,6 +1,7 @@
 /** Renders an arrangement: splits, gutters and stacks. Knows nothing about views. */
 import { createSignal, For, type JSX, Show, Suspense } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { commands, prettyKeys } from "../core/commands";
 import {
   activate,
   BASE_STACKS,
@@ -40,6 +41,8 @@ export function visible(n: LayoutNode): boolean {
   if (n.kind === "split") return n.children.some(visible);
   const isBase = (BASE_STACKS as readonly string[]).includes(n.id);
   if (dragging()) return isBase || n.views.length > 0;
+  // The centre is always there: empty, it shows what to do next.
+  if (n.id === "main") return !n.hidden;
   return !n.hidden && n.views.length > 0;
 }
 
@@ -136,10 +139,14 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
       <Show
         when={props.stack.views.length > 0}
         fallback={
-          <div class="dropzone">
-            <Icon name="dock" size={18} />
-            Dock {DOCK_NAME[props.stack.id] ?? "here"}
-          </div>
+          props.stack.id === "main" && !dragging() ? (
+            <EmptyCentre />
+          ) : (
+            <div class="dropzone">
+              <Icon name="dock" size={18} />
+              Dock {DOCK_NAME[props.stack.id] ?? "here"}
+            </div>
+          )
         }
       >
         <header class="tabbar">
@@ -268,6 +275,39 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
   );
 }
 
+const START = [
+  { label: "Go to file", keys: "mod+p", id: "ui.palette.files" },
+  { label: "Show all commands", keys: "mod+shift+p", id: "ui.palette.commands" },
+  { label: "Open folder", keys: "mod+o", id: "workspace.openFolder" },
+  { label: "Show or hide tray", keys: "mod+j", id: "ui.stack.bottom.toggle" },
+];
+
+/** What the centre shows with nothing open: the next steps and their keys. */
+function EmptyCentre() {
+  return (
+    <div class="empty-centre">
+      <For each={START}>
+        {(s) => (
+          <button
+            type="button"
+            class="empty-row"
+            onClick={() =>
+              commands()
+                .find((c) => c.id === s.id)
+                ?.run()
+            }
+          >
+            <span>{s.label}</span>
+            <span class="keys">
+              <For each={prettyKeys(s.keys)}>{(k) => <kbd>{k}</kbd>}</For>
+            </span>
+          </button>
+        )}
+      </For>
+    </div>
+  );
+}
+
 /** Lens: the focused view, plus only the views it declares as related. */
 export function LensView(props: { ws: Workspace }) {
   const main = () => {
@@ -326,19 +366,9 @@ export function LensView(props: { ws: Workspace }) {
   );
 }
 
-const PHONE_TABS: Record<
-  string,
-  { label: string; icon: "layers" | "file" | "agent" | "terminal" }
-> = {
-  left: { label: "Work", icon: "layers" },
-  main: { label: "Code", icon: "file" },
-  right: { label: "Agent", icon: "agent" },
-  bottom: { label: "Tray", icon: "terminal" },
-};
-
 /** Phone: the same arrangement, one stack at a time, switched from a bottom bar. */
 export function PhoneShell(props: { ws: Workspace }) {
-  const list = () => stacks(props.ws.layout).filter((s) => s.views.length > 0);
+  const list = () => stacks(props.ws.layout).filter((s) => s.views.length > 0 || s.id === "main");
   const current = () => list().find((s) => s.id === props.ws.focus) ?? list()[0];
   return (
     <div class="phone">
@@ -347,19 +377,24 @@ export function PhoneShell(props: { ws: Workspace }) {
           {(s) => <StackView stack={s} ws={props.ws} />}
         </Show>
       </div>
-      <nav class="phone-nav">
+      <nav class="phone-nav" aria-label="Stacks">
         <For each={list()}>
           {(s) => {
-            const t = PHONE_TABS[s.id] ?? { label: "Split", icon: "file" as const };
+            const v = () => (s.active ? props.ws.views[s.active] : undefined);
+            const label = () => {
+              const view = v();
+              return view ? viewTitle(view) : s.id;
+            };
             return (
               <button
                 type="button"
                 class="phone-tab"
                 classList={{ on: current()?.id === s.id }}
+                aria-label={label()}
+                title={label()}
                 onClick={() => focusStack(s.id)}
               >
-                <Icon name={t.icon} size={18} />
-                {t.label}
+                <Icon name={VIEW_TYPES[v()?.type ?? ""]?.icon ?? "file"} size={18} />
               </button>
             );
           }}

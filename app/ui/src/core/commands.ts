@@ -4,6 +4,8 @@
  * VS Code) arrive in U1 and map onto these ids. Titles show in the palette as
  * "Category: Title".
  */
+
+import { activeSurface } from "../editor/state";
 import {
   type Appearance,
   applyTheme,
@@ -15,17 +17,22 @@ import {
 } from "../kit/theme";
 import { VIEW_TYPES } from "../views/registry";
 import {
+  closeWorkspace,
   focusedView,
   moveView,
+  openFolder,
   openView,
-  resetLayouts,
+  resetLayout,
   setLens,
   splitView,
   state,
   switchWorkspace,
   toggleStack,
+  ws,
 } from "./layout";
+import { pickFolder } from "./os";
 import { openPalette, openPicker, type PickItem } from "./palette";
+import { call } from "./rpc";
 
 export interface Command {
   id: string;
@@ -119,6 +126,61 @@ function accentPicker() {
   });
 }
 
+async function openFolderCommand() {
+  const picked = await pickFolder();
+  if (picked) return openFolder(picked);
+  if (picked === null) return; // cancelled in the native dialog
+  openPicker({
+    title: "Open folder",
+    placeholder: "Absolute path of a folder, for example /Users/me/src/payments",
+    items: (q) => {
+      const path = q.trim();
+      if (!path.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(path)) {
+        return [{ id: "hint", label: "Type an absolute path", disabled: true, run: () => {} }];
+      }
+      return [
+        {
+          id: path,
+          label: `Open ${path}`,
+          description: "as a new workspace",
+          run: () => {
+            call("file.list", { root: path, path: "" })
+              .then(() => openFolder(path))
+              .catch(() =>
+                openPicker({
+                  title: "Open folder",
+                  placeholder: "That folder cannot be read. Try another path",
+                  items: () => [],
+                }),
+              );
+          },
+        },
+      ];
+    },
+  });
+}
+
+async function measureTyping() {
+  const surface = activeSurface();
+  if (!surface) {
+    openPicker({
+      title: "Measure typing latency",
+      placeholder: "Open a file first",
+      items: () => [],
+    });
+    return;
+  }
+  const t = (await surface.measureTyping(200)).sort((a, b) => a - b);
+  const at = (q: number) => (t[Math.min(t.length - 1, Math.floor(q * t.length))] ?? 0).toFixed(1);
+  const summary = `p50 ${at(0.5)} ms · p95 ${at(0.95)} ms · p99 ${at(0.99)} ms · max ${at(1)} ms`;
+  console.info(`typing latency (200 keystrokes, to next paint): ${summary}`);
+  openPicker({
+    title: "Typing latency, 200 keystrokes to next paint",
+    placeholder: "Budget: p99 at or under 16 ms",
+    items: () => [{ id: "r", label: summary, run: () => {} }],
+  });
+}
+
 function densityPicker() {
   const opts: [Density, string, string][] = [
     ["compact", "Compact", "26 px rows"],
@@ -156,20 +218,6 @@ export function commands(): Command[] {
       run: () => openPalette(">"),
     },
     {
-      id: "ui.palette.symbols",
-      title: "Go to symbol in file",
-      category: "Go",
-      keys: "mod+shift+o",
-      run: () => openPalette("@"),
-    },
-    {
-      id: "ui.palette.workspaceSymbols",
-      title: "Go to symbol in workspace",
-      category: "Go",
-      keys: "mod+t",
-      run: () => openPalette("#"),
-    },
-    {
       id: "ui.palette.line",
       title: "Go to line",
       category: "Go",
@@ -182,6 +230,19 @@ export function commands(): Command[] {
       category: "Go",
       keys: "mod+k",
       run: () => openPalette(""),
+    },
+    {
+      id: "dev.measureTyping",
+      title: "Measure typing latency",
+      category: "Developer",
+      run: () => void measureTyping(),
+    },
+    {
+      id: "workspace.openFolder",
+      title: "Open folder…",
+      category: "File",
+      keys: "mod+o",
+      run: () => void openFolderCommand(),
     },
     {
       id: "ui.lens.toggle",
@@ -246,7 +307,21 @@ export function commands(): Command[] {
         if (v) splitView(v.id, "row");
       },
     },
-    { id: "ui.layout.reset", title: "Reset all arrangements", category: "View", run: resetLayouts },
+    {
+      id: "ui.layout.reset",
+      title: "Reset this workspace's arrangement",
+      category: "View",
+      run: resetLayout,
+    },
+    {
+      id: "workspace.close",
+      title: "Close this workspace",
+      category: "Workspace",
+      run: () => {
+        const w = ws();
+        if (w) closeWorkspace(w.id);
+      },
+    },
     { id: "ui.theme.pick", title: "Colour theme", category: "Preferences", run: themePicker },
     {
       id: "ui.theme.accent",
@@ -255,13 +330,6 @@ export function commands(): Command[] {
       run: accentPicker,
     },
     { id: "ui.density.pick", title: "Density", category: "Preferences", run: densityPicker },
-    {
-      id: "terminal.new",
-      title: "New terminal",
-      category: "Terminal",
-      keys: "mod+shift+t",
-      run: () => openView("terminal", { where: "bottom", props: { title: "zsh" } }),
-    },
   ];
   for (const [type, t] of Object.entries(VIEW_TYPES)) {
     if (!t.singleton) continue;

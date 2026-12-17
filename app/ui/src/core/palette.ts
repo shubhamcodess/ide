@@ -35,11 +35,13 @@ export interface Mode {
 /** Longest prefixes first; "" (files) is the default. */
 export const MODES: Mode[] = [
   { prefix: ">", name: "Commands", placeholder: "Run a command" },
-  { prefix: "@", name: "Symbols in file", placeholder: "Go to a symbol in this file" },
-  { prefix: "#", name: "Workspace symbols", placeholder: "Go to a symbol in the workspace" },
   { prefix: ":", name: "Go to line", placeholder: "Type a line number" },
   { prefix: "?", name: "Help", placeholder: "What the prefixes do" },
-  { prefix: "", name: "Files", placeholder: "Search files by name, > for commands, ? for help" },
+  {
+    prefix: "",
+    name: "Files",
+    placeholder: "Go to file. Type > for commands, : for a line, ? for help",
+  },
 ];
 
 export const [paletteOpen, setPaletteOpen] = createSignal(false);

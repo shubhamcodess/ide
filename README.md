@@ -138,15 +138,23 @@ on `PATH` or set `lsp.kotlin.download` to `{version, url, sha256}`.
 
 Requires git 2.31 or newer.
 
-## UI (look-and-feel spike, phase UD)
+## UI and desktop shell (phases UD, U0)
+
+Development (three terminals; `cmake` must be installed for the daemon):
 
 ```sh
-cd app/ui && npm install && npm run dev   # http://localhost:5174
+cargo run -p daemon -- --home .dev-home          # the daemon, with a dev data home
+cd app/ui && npm install && npm run dev          # the UI on http://localhost:5174
+IDE_HOME=.dev-home cargo run -p shell-tauri      # the desktop window on the dev UI
 ```
 
-Mock data only for now; it does not talk to the daemon yet. Checks:
-`npm run typecheck`, `npm run lint`. Design guide: `docs/ui.md`. Design tokens live in
-`app/ui/src/kit/tokens.css`; the one-colour theme formula in
+The browser page alone also works against the dev daemon. The design prototype (sample
+data, every screen drafted) is the tag `ui-prototype`: check it out separately and run
+`npx vite --port 5175` in its `app/ui`. Release: `cd app/ui &&
+npm run build`, then `cargo build --release -p daemon -p shell-tauri`; run
+`target/release/shell` (it starts the daemon next to it). `SHELL_PERF=1` prints the
+cold-start time. Checks: `npm run typecheck`, `npm run lint`. Design guide:
+`docs/ui.md`; tokens in `app/ui/src/kit/tokens.css`; theme formula in
 `app/ui/src/kit/theme.ts` (ADR-0032).
 
 ## Platform notes

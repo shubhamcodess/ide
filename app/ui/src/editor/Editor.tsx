@@ -1,0 +1,57 @@
+/** The editor view: an EditorSurface bound to one file of a root folder. */
+import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { activeSurface, setActiveSurface, setCursor } from "./state";
+import { type EditorSurface, openSurface } from "./surface";
+
+export function RealEditor(props: { root: string; path: string; onDirty?: (d: boolean) => void }) {
+  let host: HTMLDivElement | undefined;
+  let surface: EditorSurface | undefined;
+  let gone = false;
+  const [error, setError] = createSignal<string | null>(null);
+  const [loading, setLoading] = createSignal(true);
+
+  onMount(async () => {
+    // The host can be attached a frame late when the layout switches renderers.
+    if (!host?.isConnected) await new Promise((r) => requestAnimationFrame(r));
+    if (!host || gone) return;
+    try {
+      surface = await openSurface(host, props.root, props.path, {
+        onCursor: setCursor,
+        onDirty: props.onDirty,
+        onError: setError,
+      });
+      if (gone) surface.destroy();
+      else {
+        setActiveSurface(surface);
+        surface.focus();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  });
+  onCleanup(() => {
+    gone = true;
+    if (surface && activeSurface() === surface) setActiveSurface(null);
+    surface?.destroy();
+    setCursor(null);
+  });
+
+  return (
+    <div class="editor">
+      <div class="crumbs">
+        <span class="fg3 truncate">{props.root.split("/").pop()}</span>
+        <span class="fg3">/</span>
+        <span class="last truncate">{props.path}</span>
+      </div>
+      <Show when={error()}>
+        <div class="editor-error">{error()}</div>
+      </Show>
+      <Show when={loading() && !error()}>
+        <div class="editor-wait">Opening {props.path}</div>
+      </Show>
+      <div class="cm-host" ref={host} />
+    </div>
+  );
+}

@@ -5,8 +5,7 @@
  */
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import { commands, prettyKeys } from "../core/commands";
-import { openView } from "../core/layout";
-import { FILE_SYMBOLS, FILES, WORKSPACE_SYMBOLS } from "../core/mock";
+import { openView, ws } from "../core/layout";
 import {
   closePalette,
   MODES,
@@ -20,19 +19,14 @@ import {
   remember,
   setPaletteText,
 } from "../core/palette";
-import { Icon, type IconName } from "../kit/icons";
+import { call } from "../core/rpc";
+import { activeSurface } from "../editor/state";
+import { Icon } from "../kit/icons";
 
 interface Row extends PickItem {
   hits: number[];
   score: number;
 }
-
-const KIND_ICON: Record<string, IconName> = {
-  class: "outline",
-  record: "outline",
-  field: "list",
-  method: "command",
-};
 
 function rank(items: PickItem[], q: string): Row[] {
   const out: Row[] = [];
@@ -43,14 +37,33 @@ function rank(items: PickItem[], q: string): Row[] {
   return q ? out.sort((a, b) => b.score - a.score) : out;
 }
 
+/** Files found by the daemon's finder for the current query (real workspaces). */
+const [found, setFound] = createSignal<{ root: string; path: string }[]>([]);
+let seq = 0;
+function findFiles(query: string) {
+  const root = ws()?.root;
+  if (!root) {
+    setFound([]);
+    return;
+  }
+  const mine = ++seq;
+  call<{ files: { root: string; path: string }[] }>("search.files", {
+    query,
+    roots: [root],
+    limit: 60,
+  })
+    .then((r) => mine === seq && setFound(r.files))
+    .catch(() => mine === seq && setFound([]));
+}
+
 function fileItems(): PickItem[] {
-  return FILES.map((f) => ({
-    id: `file:${f}`,
-    label: f.split("/").pop() ?? f,
-    description: f.split("/").slice(0, -1).join("/"),
-    icon: "file",
+  return found().map((f) => ({
+    id: `file:${f.root}|${f.path}`,
+    label: f.path.split("/").pop() ?? f.path,
+    description: f.path.split("/").slice(0, -1).join("/"),
+    icon: "file" as const,
     group: "Files",
-    run: () => openView("editor", { props: { path: f } }),
+    run: () => openView("editor", { props: { root: f.root, path: f.path } }),
   }));
 }
 
@@ -83,42 +96,22 @@ function build(text: string): Row[] {
         ...rows.filter((x) => !r.includes(x.id)).map((x) => ({ ...x, group: "Other commands" })),
       ];
     }
-    case "@":
-      return rank(
-        FILE_SYMBOLS.map((s) => ({
-          id: `sym:${s.name}`,
-          label: s.name,
-          description: `${s.kind} · line ${s.line}`,
-          icon: KIND_ICON[s.kind] ?? "outline",
-          group: "RefundRetryPolicy.java",
-          run: () => {},
-        })),
-        q,
-      );
-    case "#":
-      return rank(
-        WORKSPACE_SYMBOLS.map((s) => ({
-          id: `wsym:${s.name}`,
-          label: s.name,
-          description: `${s.kind} · ${s.where}`,
-          icon: KIND_ICON[s.kind] ?? "outline",
-          group: "Workspace symbols",
-          run: () => {},
-        })),
-        q,
-      );
     case ":": {
-      const n = Number.parseInt(q, 10);
-      const ok = Number.isFinite(n) && n > 0;
+      const [ln, col] = q.split(":").map((x) => Number.parseInt(x, 10));
+      const editor = activeSurface();
+      const ok = editor !== null && Number.isFinite(ln) && (ln ?? 0) > 0;
       return [
         {
           id: "line",
-          label: ok ? `Go to line ${n}` : "Type a line number, or line:column",
-          description: ok ? "in the active editor" : undefined,
+          label: !editor
+            ? "Open a file to go to a line"
+            : ok
+              ? `Go to line ${ln}${col ? `, column ${col}` : ""}`
+              : "Type a line number, or line:column",
           disabled: !ok,
           hits: [],
           score: 0,
-          run: () => {},
+          run: () => editor?.gotoLine(ln ?? 1, col && col > 0 ? col : 1),
         },
       ];
     }
@@ -144,21 +137,7 @@ function build(text: string): Row[] {
             ...files.filter((x) => !r.includes(x.id)),
           ];
       const cmds = q ? rank(commandItems(), q).slice(0, 4) : [];
-      const ask: Row[] =
-        q.length > 2
-          ? [
-              {
-                id: "ask",
-                label: `Ask the agent: ${q}`,
-                icon: "agent",
-                group: "Agent",
-                hits: [],
-                score: 0,
-                run: () => openView("agent", { singleton: true }),
-              },
-            ]
-          : [];
-      return [...ordered.slice(0, 40), ...cmds, ...ask];
+      return [...ordered.slice(0, 40), ...cmds];
     }
   }
 }
@@ -184,7 +163,6 @@ function Label(props: { text: string; hits: number[] }) {
 
 export function Palette() {
   const [sel, setSel] = createSignal(0);
-  const [anchor, setAnchor] = createSignal({ left: 0, top: 0, width: 640 });
   let list: HTMLDivElement | undefined;
 
   const rows = createMemo(() => (paletteOpen() ? build(paletteText()) : []));
@@ -193,16 +171,16 @@ export function Palette() {
 
   createEffect(
     on(paletteOpen, (open) => {
-      if (!open) return;
-      setSel(0);
-      const field = document.querySelector(".summon-trigger")?.getBoundingClientRect();
-      const width = Math.min(640, window.innerWidth - 16);
-      const centre = field ? field.left + field.width / 2 : window.innerWidth / 2;
-      const left = Math.max(8, Math.min(centre - width / 2, window.innerWidth - width - 8));
-      setAnchor({ left, top: field ? field.top : 6, width });
+      if (open) setSel(0);
     }),
   );
   createEffect(on(paletteText, () => setSel(firstEnabled(0, 1))));
+  createEffect(
+    on([paletteOpen, paletteText], ([open, text]) => {
+      if (!open || picker() || modeOf(text).prefix !== "") return;
+      findFiles(text.trim());
+    }),
+  );
   createEffect(
     on(sel, (i) => {
       rows()[i]?.preview?.();
@@ -246,11 +224,6 @@ export function Palette() {
         class="palette pop"
         role="dialog"
         aria-label={picker()?.title ?? mode()?.name ?? "Palette"}
-        style={{
-          left: `${anchor().left}px`,
-          top: `${anchor().top}px`,
-          width: `${anchor().width}px`,
-        }}
       >
         <Show when={picker()}>{(p) => <div class="pl-title">{p().title}</div>}</Show>
         <div class="pl-input">

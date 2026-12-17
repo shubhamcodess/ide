@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.17 · 2026-12-18 (build status in §20, decisions D-024 onwards in §21, UI stage plan in §24, UI design guide in `docs/ui.md`)
+> Status: Living document · v0.18 · 2026-12-18 (build status in §20, decisions D-024 onwards in §21, UI stage plan in §24, UI design guide in `docs/ui.md`)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -852,7 +852,7 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
-### Build status (v0.17, 2026-12-18)
+### Build status (v0.18, 2026-12-18)
 
 Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). The UI stage is planned ground up in §24 and built as phases U0–U8 below. Just before the UI stage, every built feature gets a smoke test on the product owner's own microservice; until then public services stand in for it. Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
 
@@ -1022,6 +1022,27 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Scope:** `app/shell-tauri` (window, single instance, starts or attaches to the daemon, hands over URL and token); `app/ui` skeleton (Vite, SolidJS, TypeScript strict, Biome); the RPC client with `events.subscribe`; an `EditorSurface` on CodeMirror 6 that opens a 5,000-line Java file through `doc.open`, sends edits through `doc.edit` and colours it from `doc.tokens`.
 - **Backend gaps:** a way for the shell to start the daemon or attach to one already running and get its URL and token (`doc.tokens` already takes a line range).
 - **Exit:** on Linux, and on Windows with WebView2 if a machine is available: total idle footprint with one workspace ≤ 200 MB, cold start to an editable file ≤ 1.5 s, keystroke-to-paint p99 ≤ 16 ms on the 5,000-line file, shell binary ≤ 15 MB, first-screen JavaScript ≤ 250 KB compressed. Numbers recorded in the build status. If any budget fails, stop and write an ADR comparing a native surface (§24.1 option B) before U1. If all pass, the product owner confirms D-091 and D-092.
+
+**U0 status (2026-12-18): built; measured on macOS only; waiting for the product owner to confirm D-091 and D-092.**
+
+- **Built:** `app/shell-tauri` (Tauri 2: window, native folder picker, single instance; finds the daemon through `run/api.json` or starts the `daemon` binary next to it; injects the endpoint before any script runs; `tauri.conf.json` generated from `core-product`); the RPC client (`app/ui/src/core/rpc.ts`: authentication, timeouts, `events.subscribe` kept across reconnects, backoff, module commands through `plugin.invoke`); the `EditorSurface` on CodeMirror 6 (`app/ui/src/editor/`) opening files through `file.read` and `doc.open`, sending ordered, versioned `doc.edit`s with a resync on a stale edit, colouring from `doc.tokens` for the lines in view and mapping colours through edits, saving with `doc.save`; real workspaces from *File: Open folder* and a welcome list when none is open (no sample data ships, D-111); the file tree through `file.list`; Go to file through `search.files`; Go to line; a status line with the daemon state and cursor; an empty centre with next steps; *Developer: Measure typing latency*.
+- **Measured (release build, macOS 15 on Apple silicon):**
+
+| Budget | Target | Measured |
+|---|---|---|
+| Shell binary | ≤ 15 MB | 5.9 MB |
+| First-screen JavaScript, compressed (shell + editor chunk + CSS) | ≤ 250 KB | 128 KB (27 + 97 + 4) |
+| Editor chunk (CodeMirror), compressed | ≤ 100 KB | 97 KB |
+| UI assets shipped, uncompressed | ≤ 3 MB | 412 KB |
+| Total idle footprint (physical footprint: shell 23, WebKit content 61, GPU 28, networking 8, daemon 4.7 MB) | ≤ 200 MB | ~125 MB |
+| Webview and UI idle memory | ≤ 120 MB | ~120 MB (at the limit) |
+| Cold start to page loaded, daemon started by the shell: first launch / repeat launch | ≤ 1.5 s | 1.29 s / 0.50 s |
+| Keystroke to paint, 5,000-line Java file, 200 keystrokes through `doc.edit` (dev build, Chromium browser pane) | p99 ≤ 16 ms | p50 8.3, p95 9.3, p99 9.8, max 14.7 ms |
+| Daemon binary (release) | ≤ 25 MB | **33.5 MB, over budget** (backend; mostly statically linked native libraries) |
+
+- **Not verified:** Linux (WebKitGTK) and Windows (WebView2) runs; keystroke latency inside WKWebView (the command exists; run it in the window); cold start to an *editable file* (measured to page loaded; opening a file adds one `doc.open`); idle footprint with a real file open in the window (measured with the sample workspace); macOS "summed RSS" is 244 MB, so the budget method needs agreeing (D-109).
+- **Deferred:** Vitest and Playwright tests (held until a batch of deliverables lands, at the product owner's request); bundling and signing; what happens to a daemon the shell started when the window closes (it keeps running today); symbols in the palette (`@`, `#`, held back until U2); the terminal, agent, run, problems and structure views (their phases); the daemon's 33.5 MB size.
+- **Found:** module commands are reached through `plugin.invoke` (D-106); the daemon build needs `cmake` on the machine.
 
 ### Phase U1 — UI kit, layout, commands and keymaps
 
@@ -1203,6 +1224,13 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-102 | SolidJS 1.9 for now: Solid 2.0 is released but its Vite plugin is not stable yet; revisit at U1 | 7, 8 |
 | D-104 | One command palette for everything (VS Code-style prefixes: none for files, `>` commands, `@` file symbols, `#` workspace symbols, `:` line, `?` help), opened over the title-bar search field; settings such as theme, accent and density are palette pickers with live preview, with no appearance button (`docs/ui.md` §10) | 7, 9 |
 | D-105 | The agent's changes are reviewed per change in the editor and in bulk in the agent panel (per-file and all-at-once accept and reject) | 1, 9 |
+| D-106 | The UI calls kernel methods directly and every module command through `plugin.invoke`, so modules start on first use (rule L1); the RPC client does the routing | 2, 4 |
+| D-107 | The shell attaches to the daemon through `run/api.json` or starts the `daemon` binary installed next to it, and injects the endpoint before any page script runs; `tauri.conf.json` is generated from `core-product` at build time (rule N1) | 2, 4, 6 |
+| D-108 | Development only: the Vite server answers `/__daemon` from `.dev-home/run/api.json` to loopback callers, and the dev origin is allowed only in `.dev-home` settings; nothing of it ships | 6 |
+| D-109 | *Proposed:* on macOS, memory budgets are measured as physical footprint (`footprint`), not summed RSS, which counts shared system frameworks in every process | 5, 7 |
+| D-110 | Until the catalog screens (U3), a workspace can be opened on any folder (*File: Open folder*); with none open the window shows a welcome list | 9 |
+| D-111 | The real app (`app/ui`) holds only views and commands with a working backend; no sample data ships. The look-and-feel prototype is frozen at tag `ui-prototype` and is run from a separate checkout as a design reference; new screens are drafted there before they are built | 8, 9 |
+| D-112 | Default theme: Harbor (slate blue `#7f9cc0`), with neutrals tinted at most 0.012 (dark) / 0.010 (light) chroma so no accent turns the surfaces brown (`docs/ui.md` §4) | 9 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

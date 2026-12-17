@@ -4,7 +4,7 @@ The single reference for how the IDE looks, reads and moves. Every UI change fol
 reviews check it (section 12). Layout *behaviour* (views, stacks, arrangements, Lens,
 scopes) is in ADR-0032 and northstar §24; this file is about the *look*.
 
-Status: v1.1 · 2026-12-18 · replaces the first look-and-feel spike, which was rejected as
+Status: v1.2 · 2026-12-18 · replaces the first look-and-feel spike, which was rejected as
 generic. Base reference: the product owner's "Delivery Desk" skeleton prototype (boxy,
 dense, one accent, semantic colour), minus the parts that break the bans below.
 
@@ -82,12 +82,12 @@ way a person would be, never as magic:
 
 One seed colour builds the whole theme (`app/ui/src/kit/theme.ts`, OKLCH, so every seed gets
 the same contrast). The seed is the **accent**, and its hue also tints every neutral surface
-and line at low chroma (seed chroma × 0.2, capped at 0.022 dark and 0.018 light), so the
-whole window shifts with it; a grey seed gives plain greys. Lightness steps are fixed:
+and line at low chroma (seed chroma × 0.12, capped at 0.012 dark and 0.010 light), so the
+whole window shifts with it while staying calm; a grey seed gives plain greys. Lightness steps are fixed:
 
 | Role | Dark (graphite) | Light (paper and ink) |
 |---|---|---|
-| Neutral hue / chroma | seed hue / ≤ 0.022 | seed hue / ≤ 0.018 |
+| Neutral hue / chroma | seed hue / ≤ 0.012 | seed hue / ≤ 0.010 |
 | `canvas` (editor, work area) | L 0.155 | L 0.975 |
 | `panel` (chrome: rail, tabs, tray, status) | L 0.185 | L 0.945 |
 | `raised` (headers, menus, summon) | L 0.215 | L 0.99 |
@@ -98,7 +98,8 @@ whole window shifts with it; a grey seed gives plain greys. Lightness steps are 
 | `agent` | seed hue + 200°, L as accent, chroma 0.10 | same rule |
 | `ok` / `warn` / `danger` / `info` | fixed hues 150 / 65 / 25 / 210 | same rule, light L |
 
-- Default seed: amber `#f2b544`.
+- Default seed: Harbor, a calm slate blue `#7f9cc0`. Amber, moss, orange, brick and bone
+  are presets; any hex works.
 - Theme, accent and density are chosen in the command palette (`Preferences: Colour theme`,
   `Preferences: Accent colour from hex`, `Preferences: Density`) with live preview; Esc
   restores. There is no appearance button in the window.
@@ -170,17 +171,18 @@ whole window shifts with it; a grey seed gives plain greys. Lightness steps are 
 | Chip | 18 px, 2 px radius, 1 px line, 10.5 px text. Only for a real state or count; at most one per row. |
 | Input | 26 px, `canvas` well, 1 px `line`, focus = `accent` line. |
 | Menu | `raised`, 1 px `line-strong`, `--shadow-overlay`, no radius. Rows 26 px, selected row `accent-soft`. Never runs past the window: it opens upward or scrolls. |
-| Command palette | One surface for everything, opened over the title-bar search field (no dimming). Default mode searches files; prefixes switch mode: `>` commands, `@` symbols in file, `#` workspace symbols, `:` go to line, `?` help. Commands read `Category: Title` with their keys. Recently used first when empty. Matched characters in accent. Pickers (theme, density, …) reuse it with live preview. Footer lists the prefixes. |
+| Command palette | One surface for everything, centred under the top strip (no dimming). One plain input row with a line under it: no second outline or focus ring inside the panel. Default mode searches files through the daemon; prefixes switch mode: `>` commands, `:` go to line, `?` help (`@` and `#` symbols arrive with U2). Commands read `Category: Title` with their keys. Recently used first when empty. Matched characters in accent. Pickers (theme, density, …) reuse it with live preview. Footer lists the prefixes. |
 | Agent changes | A review list above the agent's reply box: files to review with +/− counts, per-file Accept and Reject, and Accept all / Reject all for long sessions. |
 | kbd | Mono 10 px, 1 px `line`, 2 px radius. |
 | Status line | 24 px on `panel`, 11 px text, segments separated by space, clickable segments get hover fill. |
 | Section label | 11 px, weight 550, `fg-3`, sentence case. |
-| Empty state | One sentence of what is missing and one action. No illustration. |
+| Empty state | One sentence of what is missing and one action. No illustration. The centre with no file open lists the next steps with their keys; with no folder open the window shows a welcome list. |
+| Padding | Text never touches a border: rows, headers and cells keep at least `--sp-5` (12 px) from a vertical line. |
 
 ## 11. Responsive
 
-- First-class from day one (D-101). Under 760 px: one stack at a time with a bottom bar of
-  stacks (Work, Code, Agent, Tray), same arrangement data.
+- First-class from day one (D-101). Under 760 px: one stack at a time, and a slim dock pinned
+  to the bottom with one icon per stack (the icon of the view it shows), same arrangement data.
 - Coarse pointers: controls and rows grow to 36–40 px; close buttons always visible.
 - Every component is built to work at 360 px wide and with touch; this is checked in
   batches at milestones, not on every change.

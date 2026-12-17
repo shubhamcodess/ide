@@ -1,3 +1,6 @@
 /target
 **/*.rs.bk
 .DS_Store
+
+# Local development daemon home (app/ui dev server reads its run/api.json)
+.dev-home/

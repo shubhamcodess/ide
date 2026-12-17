@@ -57,8 +57,21 @@ Compressed sizes are what ships in the production build (gzip). Dev-only package
 
 | Package | Why | Licence | Shipped size |
 |---|---|---|---|
-| solid-js 1.9 | UI framework: fine-grained reactivity, no virtual DOM (§5.3, D-102) | MIT | inside the 23 KB first-screen bundle |
+| solid-js 1.9 | UI framework: fine-grained reactivity, no virtual DOM (§5.3, D-102) | MIT | in the first-screen bundle |
+| @codemirror/state, @codemirror/view | the editor surface (ADR-0031); text model, rendering, selection, IME | MIT | editor chunk, see U0 build status |
+| @codemirror/commands | standard editing keys and undo history | MIT | editor chunk (pulls `@codemirror/language` for indentation helpers only; no grammars ship, D-092) |
 | vite (dev) | dev server and bundler | MIT | — |
 | vite-plugin-solid (dev) | compiles Solid JSX | MIT | — |
 | typescript (dev) | strict type checking | Apache-2.0 | — |
 | @biomejs/biome (dev) | lint and format | MIT | — |
+
+## Desktop shell crates (`app/shell-tauri`)
+
+| Crate | Why | Licence |
+|---|---|---|
+| tauri 2 | native window on the system web engine (WebView2, WKWebView, WebKitGTK) (ADR-0031) | MIT/Apache-2.0 |
+| tauri-build 2 (build) | generates the shell's context from `tauri.conf.json`, itself written from `core-product` | MIT/Apache-2.0 |
+| tauri-plugin-dialog 2 | native folder picker (OS function only, D-093) | MIT/Apache-2.0 |
+| tauri-plugin-single-instance 2 | a second launch focuses the running window (§24.2) | MIT/Apache-2.0 |
+
+Build tool needed on the machine: `cmake` (librdkafka in `mod-kafka`).

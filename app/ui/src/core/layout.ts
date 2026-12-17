@@ -11,7 +11,6 @@
  */
 import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
-import { seedWorkspaces } from "./mock";
 
 export type Size = number | null; // px, or null = take the rest
 export interface StackNode {
@@ -50,11 +49,13 @@ export interface Workspace {
   layout: LayoutNode;
   focus: string; // stack id
   lens: boolean;
+  /** Folder on disk this workspace is opened on (absent for the samples). */
+  root?: string;
 }
 
 /** Stacks every arrangement keeps, even when empty (they are the dock targets). */
 export const BASE_STACKS = ["left", "main", "right", "bottom"] as const;
-const KEY = "ui.workspaces.v1";
+const KEY = "ui.workspaces.v2";
 
 function load(): { workspaces: Workspace[]; active: string } {
   try {
@@ -63,8 +64,7 @@ function load(): { workspaces: Workspace[]; active: string } {
   } catch {
     // A broken saved layout falls back to the defaults (layouts are rebuildable).
   }
-  const workspaces = seedWorkspaces();
-  return { workspaces, active: workspaces[0]?.id ?? "" };
+  return { workspaces: [], active: "" };
 }
 
 const [state, setState] = createStore(load());
@@ -74,11 +74,9 @@ export { state };
 /** The tab being dragged, so empty stacks can show themselves as drop targets. */
 export const [dragging, setDragging] = createSignal<string | null>(null);
 
-export const ws = (): Workspace => {
-  const found = state.workspaces.find((w) => w.id === state.active) ?? state.workspaces[0];
-  if (!found) throw new Error("no workspace"); // unreachable: seeds always exist
-  return found;
-};
+/** The active workspace; undefined until a folder is opened. */
+export const ws = (): Workspace | undefined =>
+  state.workspaces.find((w) => w.id === state.active) ?? state.workspaces[0];
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 function update(fn: (w: Workspace) => void) {
@@ -154,7 +152,7 @@ export function activate(viewId: string) {
 }
 
 export function focusStack(id: string) {
-  if (ws().focus !== id)
+  if (ws()?.focus !== id)
     update((w) => {
       w.focus = id;
     });
@@ -187,10 +185,14 @@ export function openView(
   opts: { props?: Record<string, string>; where?: string; singleton?: boolean } = {},
 ) {
   const w = ws();
+  if (!w) return;
   const match = Object.values(w.views).find(
     (v) =>
       v.type === type &&
-      (opts.singleton || (opts.props?.path !== undefined && v.props?.path === opts.props.path)),
+      (opts.singleton ||
+        (opts.props?.path !== undefined &&
+          v.props?.path === opts.props.path &&
+          v.props?.root === opts.props.root)),
   );
   if (match) {
     if (opts.where && stackOf(w.layout, match.id)?.id !== opts.where)
@@ -264,21 +266,95 @@ export function switchWorkspace(id: string) {
   localStorage.setItem(KEY, JSON.stringify(state));
 }
 
+/** Left side views, centre views; right and bottom start empty (dock targets). */
+function defaultArrangement(left: string[], main: string[]): LayoutNode {
+  const st = (id: string, views: string[]): StackNode => ({
+    kind: "stack",
+    id,
+    views,
+    active: views[0] ?? null,
+  });
+  return {
+    kind: "split",
+    id: "root",
+    dir: "row",
+    sizes: [260, null],
+    children: [
+      st("left", left),
+      {
+        kind: "split",
+        id: "center",
+        dir: "col",
+        sizes: [null, 220],
+        children: [
+          {
+            kind: "split",
+            id: "upper",
+            dir: "row",
+            sizes: [null, 340],
+            children: [st("main", main), st("right", [])],
+          },
+          st("bottom", []),
+        ],
+      },
+    ],
+  };
+}
+
+/** Open a folder as its own workspace (or switch to it if it is open). */
+export function openFolder(root: string) {
+  const clean = root.replace(/[\\/]+$/, "");
+  const found = state.workspaces.find((w) => w.root === clean);
+  if (found) {
+    switchWorkspace(found.id);
+    return;
+  }
+  const name = clean.split(/[\\/]/).pop() || clean;
+  const files: ViewInst = { id: uid(), type: "files" };
+  const w: Workspace = {
+    id: `ws-${uid()}`,
+    name,
+    root: clean,
+    projects: [{ id: name, name, branch: "", dirty: 0 }],
+    activeProject: name,
+    views: { [files.id]: files },
+    focus: "left",
+    lens: false,
+    layout: defaultArrangement([files.id], []),
+  };
+  setState("workspaces", (list) => [...list, w]);
+  switchWorkspace(w.id);
+}
+
 export function setProject(id: string) {
   update((w) => {
     w.activeProject = id;
   });
 }
 
-export function resetLayouts() {
-  const workspaces = seedWorkspaces();
-  setState({ workspaces, active: workspaces[0]?.id ?? "" });
-  localStorage.removeItem(KEY);
+/** Put the current workspace back to the default arrangement, keeping its open views. */
+export function resetLayout() {
+  update((w) => {
+    const all = stacks(w.layout).flatMap((st) => st.views);
+    const side = all.filter((id) => w.views[id]?.type === "files");
+    const rest = all.filter((id) => !side.includes(id));
+    w.layout = defaultArrangement(side, rest);
+    w.focus = "main";
+    w.lens = false;
+  });
+}
+
+/** Close a workspace (its files stay on disk). */
+export function closeWorkspace(id: string) {
+  setState("workspaces", (list) => list.filter((w) => w.id !== id));
+  if (state.active === id) setState("active", state.workspaces[0]?.id ?? "");
+  localStorage.setItem(KEY, JSON.stringify(state));
 }
 
 /** The view that has focus: the active view of the focused stack. */
 export function focusedView(): ViewInst | undefined {
   const w = ws();
+  if (!w) return undefined;
   const s = findStack(w.layout, w.focus);
   return s?.active ? w.views[s.active] : undefined;
 }

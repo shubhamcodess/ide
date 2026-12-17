@@ -1,0 +1,128 @@
+//! The desktop shell (northstar §24.2, ADR-0031). It owns only what a web page
+//! cannot do: the window, the native folder picker and single-instance
+//! handling. It finds the running daemon through `run/api.json`, or starts the
+//! `daemon` binary that sits next to it, and hands the page the WebSocket URL
+//! and session token before any script runs. All features live in the daemon
+//! and are reached over JSON-RPC (D-093).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+use core_settings::Paths;
+use serde_json::{Value, json};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+/// How long a freshly started daemon may take to publish its endpoint.
+const START_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Debug)]
+struct Endpoint {
+    url: String,
+    token: String,
+}
+
+fn read_endpoint(file: &Path) -> Option<Endpoint> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    Some(Endpoint {
+        url: v.get("url")?.as_str()?.to_owned(),
+        token: v.get("token")?.as_str()?.to_owned(),
+    })
+}
+
+/// The daemon answers on its loopback port.
+fn reachable(url: &str) -> bool {
+    url.strip_prefix("ws://")
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|addr| addr.parse::<SocketAddr>().ok())
+        .is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(300)).is_ok())
+}
+
+fn daemon_binary() -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "daemon.exe"
+    } else {
+        "daemon"
+    };
+    let bin = std::env::current_exe().ok()?.with_file_name(name);
+    bin.exists().then_some(bin)
+}
+
+/// Attach to a running daemon, or start one and wait for its endpoint.
+fn attach_or_start(paths: &Paths) -> Result<Endpoint, String> {
+    let file = paths.run.join("api.json");
+    if let Some(ep) = read_endpoint(&file).filter(|ep| reachable(&ep.url)) {
+        return Ok(ep);
+    }
+    let bin = daemon_binary().ok_or("the daemon binary is not installed next to the shell")?;
+    // A stale endpoint from a daemon that is gone.
+    let _ = std::fs::remove_file(&file);
+    Command::new(&bin)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot start the daemon at {}: {e}", bin.display()))?;
+    let started = Instant::now();
+    while started.elapsed() < START_TIMEOUT {
+        if let Some(ep) = read_endpoint(&file).filter(|ep| reachable(&ep.url)) {
+            return Ok(ep);
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    Err(format!(
+        "the daemon did not start within {} s",
+        START_TIMEOUT.as_secs()
+    ))
+}
+
+fn run() -> Result<(), String> {
+    let started = Instant::now();
+    let perf = std::env::var_os("SHELL_PERF").is_some();
+    let paths = Paths::resolve().map_err(|e| e.to_string())?;
+    let ep = attach_or_start(&paths)?;
+    let init = format!(
+        "window.__DAEMON__ = {};",
+        json!({ "url": ep.url, "token": ep.token })
+    );
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .on_page_load(move |_, load| {
+            if perf && load.event() == tauri::webview::PageLoadEvent::Finished {
+                eprintln!(
+                    "page loaded {} ms after start",
+                    started.elapsed().as_millis()
+                );
+            }
+        })
+        .setup(move |app| {
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title(core_product::DISPLAY_NAME)
+                .inner_size(1280.0, 800.0)
+                .min_inner_size(360.0, 480.0)
+                .initialization_script(&init)
+                .build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .map_err(|e| e.to_string())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{}: {e}", core_product::DISPLAY_NAME);
+            ExitCode::FAILURE
+        }
+    }
+}

@@ -25,76 +25,28 @@ export interface ViewType {
 const pick = <K extends string>(load: () => Promise<Record<K, Component<ViewProps>>>, key: K) =>
   lazy(async () => ({ default: (await load())[key] }));
 
-const work = () => import("./work");
+const tree = () => import("./tree");
 const code = () => import("./code");
-const agent = () => import("./agent");
-const tray = () => import("./tray");
 
+/**
+ * Only view types with a working backend are registered. The rest (agent
+ * session, terminal, run, git, …) arrive with their phases; the look for them
+ * is in the prototype (tag `ui-prototype`).
+ */
 export const VIEW_TYPES: Record<string, ViewType> = {
-  rail: {
-    title: "Work",
-    icon: "layers",
-    home: "left",
-    singleton: true,
-    component: pick(work, "WorkRail"),
-  },
   files: {
     title: "Files",
     icon: "folder",
     home: "left",
     singleton: true,
-    component: pick(work, "Files"),
+    component: pick(tree, "Files"),
   },
   editor: {
     title: "Editor",
     icon: "file",
     home: "main",
     singleton: false,
-    related: ["trail"],
     component: pick(code, "Editor"),
-  },
-  outline: {
-    title: "Structure",
-    icon: "outline",
-    home: "right",
-    singleton: true,
-    component: pick(code, "Outline"),
-  },
-  agent: {
-    title: "Agent session",
-    icon: "agent",
-    home: "right",
-    singleton: true,
-    related: ["trail"],
-    component: pick(agent, "AgentSession"),
-  },
-  trail: {
-    title: "Trail",
-    icon: "list",
-    home: "right",
-    singleton: true,
-    component: pick(agent, "Trail"),
-  },
-  terminal: {
-    title: "Terminal",
-    icon: "terminal",
-    home: "bottom",
-    singleton: false,
-    component: pick(tray, "Terminal"),
-  },
-  services: {
-    title: "Services",
-    icon: "server",
-    home: "bottom",
-    singleton: true,
-    component: pick(tray, "Services"),
-  },
-  problems: {
-    title: "Problems",
-    icon: "alert",
-    home: "bottom",
-    singleton: true,
-    component: pick(tray, "Problems"),
   },
 };
 
