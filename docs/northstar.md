@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.15 · 2026-12-16 (build status in §20, decisions D-024 onwards in §21)
+> Status: Living document · v0.16 · 2026-12-17 (build status in §20, decisions D-024 onwards in §21, UI stage plan in §24)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -31,6 +31,7 @@
 21. Decision log
 22. Parked items and open questions
 23. Glossary
+24. The client: components, screens and interaction (UI stage plan)
 
 ---
 
@@ -242,9 +243,9 @@ Budgets are revisited only through an ADR.
 | Concern | Choice | Reason |
 |---|---|---|
 | Daemon language | Rust (stable), tokio | Small footprint, safety, cross-platform, strong async |
-| App shell | Tauri 2 | Uses system webview; ~10 MB vs 150 MB+ for Electron |
+| App shell | Tauri 2 | Uses system webview; ~10 MB vs 150 MB+ for Electron. Kept after the native-vs-webview review, *proposed* until the U0 gate (D-091, §24.1) |
 | UI framework | SolidJS + TypeScript | Fine-grained reactivity, no virtual DOM, small bundle |
-| Editor component | CodeMirror 6 | Modular library; include only what is needed; not a VS Code fork |
+| Editor component | CodeMirror 6 behind an `EditorSurface` contract | Modular library; include only what is needed; not a VS Code fork; Monaco rejected. *Proposed* until the U0 gate (D-091); colours come from the daemon's tree-sitter tokens (D-092) |
 | Persistent state | SQLite (WAL mode) via `rusqlite` | Embedded, robust, zero admin |
 | Ledger | Append-only, checksummed JSONL segments | Human-readable, replayable, easy to back up |
 | Git reads | `gix` (gitoxide) | Fast in-process status, log, diff, refs |
@@ -260,6 +261,7 @@ Budgets are revisited only through an ADR.
 | Plugins (sandboxed) | `wasmtime` + WebAssembly Component Model (WIT) | Isolation, versioned interfaces, hot load |
 | Secrets | OS keychain via `keyring` (Credential Manager / Keychain / Secret Service) | No plaintext secrets on disk |
 | Local API | JSON-RPC 2.0 over WebSocket on 127.0.0.1, per-session token | Same API for Tauri, browser, CLI and plugins |
+| Agent tools | MCP server through `daemon mcp` (stdio bridge); MCP clients for servers the user or org adds (§24.5) | Agents get the IDE's search, diagnostics, git, run and Kafka reads without new ports (D-094) |
 
 ### 5.4 Cargo workspace layout (initial)
 
@@ -540,6 +542,7 @@ Debug Adapter Protocol: breakpoints (conditional, logpoints), step, variables, w
   - Indexes are incremental (file watcher), built per worktree, shared between worktrees of the same repo where content is identical, throttled in economy mode, and stored in `cache/index/`.
 - **Diff and review**: side-by-side and inline diffs, review mode for a branch vs base with comment notes stored locally.
 - **Terminal**: integrated terminal (PTY via the daemon) — optional module, lazy loaded.
+- The client side of all of this (components, screens, keymaps, focus, lean rules) is planned in §24.
 
 ---
 
@@ -661,7 +664,7 @@ Two provider interfaces, so new AI tools plug in without redesign:
 
 ### 15.3 Tools exposed to agents
 
-Read files, search index, read ledger slice, git operations (proposed, then confirmed), run profiles (start/stop/logs), Kafka read operations. Every agent action is recorded in the ledger with `actor: agent:<id>`. Destructive actions always need user confirmation.
+Read files, search index, read ledger slice, git operations (proposed, then confirmed), run profiles (start/stop/logs), Kafka read operations. Every agent action is recorded in the ledger with `actor: agent:<id>`. Destructive actions always need user confirmation. These tools are offered through the IDE's MCP server, and servers the user or org adds are passed to ACP agents (§24.5, D-094).
 
 ### 15.4 Instruction files (layered)
 
@@ -804,7 +807,7 @@ Per-user installer (MSI/MSIX on Windows, DMG on macOS, AppImage/deb/rpm on Linux
 
 ### 18.2 Frontend
 
-- TypeScript strict mode; ESLint; bundle-size budget per panel; no framework other than SolidJS in core UI.
+- TypeScript strict mode; Biome for lint and format; bundle-size budget per panel (§24.6); no framework other than SolidJS in core UI; the refusal list in §24.6.
 - Accessibility: keyboard reachability, focus management, ARIA roles, contrast checks.
 
 ### 18.3 Testing pyramid
@@ -849,9 +852,9 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
-### Build status (v0.15, 2026-12-16)
+### Build status (v0.16, 2026-12-17)
 
-Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). Just before the UI stage, every built feature gets a smoke test on the product owner's own microservice; until then public services stand in for it. Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
+Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). The UI stage is planned ground up in §24 and built as phases U0–U8 below. Just before the UI stage, every built feature gets a smoke test on the product owner's own microservice; until then public services stand in for it. Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
 
 **Measured so far** (release build, CI Linux runner and a dev container):
 
@@ -898,7 +901,7 @@ The search budget is asserted on every push by a release CI job.
 10. Kafka against the team's real clusters: Avro from a secured cluster through the corporate CA with the team's SASL or OAuth set-up, lag and a dry-run reset on a real group, the topology of a real Streams service, topic-to-code links across the team's repositories, and the local broker with a Kafka distribution (ADR-0029).
 11. Containers on the team's machines: Postgres and Redis started from profiles or the team's compose file beside the JVM services in one run group, on Windows through WSL2 without Docker Desktop and on macOS through Colima or Podman machine, image pulls through the corporate proxy and registry, and the engine's VM stopping by itself once no container runs (ADR-0030).
 
-**Waiting for the UI stage:** UI kit and design system; layout, tabs, splits; command palette; keymaps (presets, import, overrides); CodeMirror 6 editor surface; catalog, repo dashboard and Estate screens; diff viewer and terminal panels; the Git panel (changes with hunk and line staging, log graph, branches, stashes, the three-way conflict editor, the visual interactive-rebase editor, identity settings, undo list); the history timeline, notes and daily update view; the Run panel (processes, logs with level filter and jump to source, the env inspector with layers, memory hints, group actions, the governor's proposals); the debugger (breakpoint gutter with conditions and logpoints, call stack, variables, watches, debug console); the AI layer (Copilot sign-in with the device code, ghost-text completions with accept and partial accept, the chat panel with agent picker, tool calls and permission questions, the merged instructions view with locked and refused sections, the commit message draft and rule check in the commit box, the git agent's plan with confirm, step, continue and cancel); the Kafka panel (cluster profiles with the production colour and write opt-in, topic list and details, the message browser with filters, decoded views and export, the producer with templates, headers and saved collections, groups with lag and the reset preview, the topology diagram, topic-to-code links, the local broker's controls); containers in the Run panel (the engine and its setup assistant, profiles, the list with ports and health, logs, an exec terminal, stats, images and pulls, compose projects, containers inside run groups). The backend commands they need already exist.
+**Waiting for the UI stage** (planned in §24, built in phases U0–U8): UI kit and design system; layout, tabs, splits; command palette; keymaps (presets, import, overrides); CodeMirror 6 editor surface; catalog, repo dashboard and Estate screens; diff viewer and terminal panels; the Git panel (changes with hunk and line staging, log graph, branches, stashes, the three-way conflict editor, the visual interactive-rebase editor, identity settings, undo list); the history timeline, notes and daily update view; the Run panel (processes, logs with level filter and jump to source, the env inspector with layers, memory hints, group actions, the governor's proposals); the debugger (breakpoint gutter with conditions and logpoints, call stack, variables, watches, debug console); the AI layer (Copilot sign-in with the device code, ghost-text completions with accept and partial accept, the chat panel with agent picker, tool calls and permission questions, the merged instructions view with locked and refused sections, the commit message draft and rule check in the commit box, the git agent's plan with confirm, step, continue and cancel); the Kafka panel (cluster profiles with the production colour and write opt-in, topic list and details, the message browser with filters, decoded views and export, the producer with templates, headers and saved collections, groups with lag and the reset preview, the topology diagram, topic-to-code links, the local broker's controls); containers in the Run panel (the engine and its setup assistant, profiles, the list with ports and health, logs, an exec terminal, stats, images and pulls, compose projects, containers inside run groups). The backend commands they need already exist.
 
 ### Phase 0 — Foundations (kernel)
 
@@ -926,7 +929,7 @@ The search budget is asserted on every push by a release CI job.
 
 ### Phase 2 — Editor shell and Tier 0 intelligence
 
-- UI kit and design system; layout, tabs, splits, command palette, keymaps (IntelliJ IDEA and VS Code presets, import, overrides). (UI stage)
+- UI kit and design system; layout, tabs, splits, command palette, keymaps (IntelliJ IDEA and VS Code presets, import, overrides). (UI stage, Phase U1)
 - ~~File operations; navigation history; open documents with edits.~~ CodeMirror 6 editor waits for the UI stage.
 - ~~tree-sitter Java/Kotlin: highlighting, outline, folding, symbol index.~~ Added: ~~Tier 0 go-to-definition across repositories (import resolution, ADR-0012).~~
 - ~~Trigram text search and symbol search across worktrees and workspaces.~~
@@ -998,6 +1001,70 @@ The search budget is asserted on every push by a release CI job.
 - Exit check: through the kernel on Linux against a fake engine that speaks the Docker API (`mod-containers` `containers`): a Postgres container from a profile and a real JVM service start in one run group, containers first, and stop together; an engine started on demand by a `command` VM stops by itself after the idle time. A remote engine over mTLS is checked against an OpenSSL server (`remote`), and read-only calls against a real Docker Engine 29.10.1 (`real_engine`, run with `CONTAINERS_TEST_HOST`). Real pulls and containers, Windows with WSL2, macOS and the Ref-A device are not checked (smoke test 11).
 
 **Exit criteria:** Postgres/Redis container started beside JVM services on Windows via WSL2 without Docker Desktop; VM stops when no containers run.
+
+### UI stage — how the phases work
+
+The UI stage turns the built backend into the product, one phase at a time (§24). Every UI phase follows the same rules: screen mocks for its screens are agreed with the product owner before they are built; the backend commands it needs exist or are named under *backend gaps*; no screen holds feature logic; the exit check passes as automated tests (Vitest for UI units, Playwright end-to-end in browser mode against a test daemon) plus the budgets measured where stated; local checks only while CI is paused; stop and report at the end of each phase (`AGENTS.md`).
+
+### Phase U0 — Shell spike and the editor gate
+
+- **Entry:** Phases 0–8 backend on main; D-091 and D-092 still proposed.
+- **Scope:** `app/shell-tauri` (window, single instance, starts or attaches to the daemon, hands over URL and token); `app/ui` skeleton (Vite, SolidJS, TypeScript strict, Biome); the RPC client with `events.subscribe`; an `EditorSurface` on CodeMirror 6 that opens a 5,000-line Java file through `doc.open`, sends edits through `doc.edit` and colours it from `doc.tokens`.
+- **Backend gaps:** a way for the shell to start the daemon or attach to one already running and get its URL and token (`doc.tokens` already takes a line range).
+- **Exit:** on Linux, and on Windows with WebView2 if a machine is available: total idle footprint with one workspace ≤ 200 MB, cold start to an editable file ≤ 1.5 s, keystroke-to-paint p99 ≤ 16 ms on the 5,000-line file, shell binary ≤ 15 MB, first-screen JavaScript ≤ 250 KB compressed. Numbers recorded in the build status. If any budget fails, stop and write an ADR comparing a native surface (§24.1 option B) before U1. If all pass, the product owner confirms D-091 and D-092.
+
+### Phase U1 — UI kit, layout, commands and keymaps
+
+- **Entry:** U0 passed and D-091 confirmed; mocks agreed for the main window, palette, settings and keymap editor.
+- **Scope:** design tokens and light, dark and high-contrast themes; primitives (virtualised list and tree, tabs, splits, inputs, menus, dialogs, toasts, SVG icon sprite); the main window layout with tool window stripes and status bar, persisted per workspace; focus manager; the command registry with `when` contexts; the palette; keymap presets (IntelliJ IDEA and VS Code, Windows/Linux and macOS), overrides, chords, VS Code and IntelliJ import, conflict view; the settings screen with org-locked values; notifications.
+- **Backend gaps:** keymap and layout storage per user and workspace (settings or a small projection).
+- **Exit:** every command reachable from palette and keys; a user picks either preset and drives open, navigate, search, run and commit by keyboard (Phase 2's keymap criterion); palette ≤ 50 ms per keystroke; screen-reader names and focus order checked on every primitive.
+
+### Phase U2 — Editor, navigation, search and terminal
+
+- **Entry:** U1 done; mocks for editor, project view, search, problems, diff and terminal.
+- **Scope:** the full editor (tabs, splits, gutter, breadcrumbs, folding, outline, completion, hover, signature help, diagnostics, quick fixes, refactors with edit sets, formatting, run lenses); navigation history and go to definition, implementation, type and hierarchies; the project view across repos; search everywhere, find in files, file finder, symbol search; problems view; diff viewer; terminal panel.
+- **Exit:** Phase 2 and Phase 3 exit criteria pass end to end through the UI; open file ≤ 100 ms; keystroke p99 ≤ 16 ms with a language server running; editor fully usable with zero JVMs running.
+
+### Phase U3 — Workspaces, catalog and first run
+
+- **Entry:** U2 done; mocks for first run, Estate, catalog and repo dashboard.
+- **Scope:** first-run flow; Estate; catalog with clone and open decisions; repo dashboard; workspace switching that swaps the whole context.
+- **Backend gaps:** open pull requests per repo through the git host API, if wanted for the dashboard.
+- **Exit:** first run under 3 minutes on Ref-A with a real GitHub account; workspace switch ≤ 300 ms; catalog filter ≤ 50 ms with 170 repos.
+
+### Phase U4 — Git and history
+
+- **Entry:** U3 done; mocks for the Git tool window, conflict editor, rebase editor and history.
+- **Scope:** everything in §24.3 items 10 and 11.
+- **Exit:** Phase 4 exit criteria through the UI; destructive steps show what they will do; the undo list restores a discarded hunk.
+
+### Phase U5 — Run, tests, debugger and containers
+
+- **Entry:** U4 done; mocks for Run, Tests and Debugger.
+- **Scope:** §24.3 items 12–14, containers inside Run with the engine setup assistant.
+- **Exit:** Phase 5 and Phase 8 exit criteria through the UI; a breakpoint hit shows stack, variables and evaluate; logs stay smooth at 5,000 lines per second.
+
+### Phase U6 — Kafka
+
+- **Entry:** U5 done; mocks for the Kafka tool window.
+- **Scope:** §24.3 item 15.
+- **Exit:** Phase 7 exit criteria through the UI; the production colour and type-to-confirm are visible before any write.
+
+### Phase U7 — AI, MCP and ACP
+
+- **Entry:** U6 done; mocks for chat, permission questions, instructions view and the git agent's plan.
+- **Scope:** chat panel with streamed updates, tool calls, permission questions and diffs; inline completions; the instructions view; commit message drafts; the git agent; the MCP server (`daemon mcp`, allow-listed tools, ledger attribution) offered to ACP sessions; MCP client settings for servers the person or org adds; terminals for agents.
+- **Backend gaps:** live push of chat updates; the MCP server and client (new ADR); agent terminals.
+- **Exit:** Phase 6 exit criteria through the UI; an ACP agent uses the IDE's search and diagnostics tools through MCP and every call is in the ledger as `agent:<id>`; a write tool waits for the person's yes; typing p95 unchanged with completions in flight.
+
+### Phase U8 — Plugin slots, accessibility, browser mode and UI budgets in CI
+
+- **Entry:** U7 done.
+- **Scope:** plugin web components in declared slots (§16.5); a full keyboard and screen-reader pass; browser mode served by the daemon; the perf harness measuring the client budgets of §24.6 on each merge once CI is back.
+- **Exit:** all §4.3 and §24.6 budgets green on Ref-A; no screen unreachable by keyboard; the same UI works in browser mode.
+
+After U8: the pre-UI smoke tests above are repeated through the UI on the product owner's machine and services, then Phase 9.
 
 ### Phase 9 — Hardening and general availability
 
@@ -1112,6 +1179,11 @@ The search budget is asserted on every push by a release CI job.
 | D-088 | Compose is a subset parsed in the module, not `docker compose`; `build` is refused and other unsupported keys are listed (ADR-0030) | 4, 8 |
 | D-089 | Remote engines use TLS with client certificates; SSH engine URLs are refused with a hint to forward the socket (ADR-0030) | 6 |
 | D-090 | Run groups start their containers before their JVM services and stop the JVMs first; a group can hold containers alone (ADR-0030) | 7, 9 |
+| D-091 | *Proposed:* the client stays a native Rust shell (Tauri 2) drawing with the system webview, SolidJS and CodeMirror 6 behind an `EditorSurface` contract; a fully native Rust UI is not chosen because of the editor, IME, accessibility and VDI effort. Confirmed or reversed by the measured U0 gate (§24.1, ADR-0031) | 2, 5, 7, 8 |
+| D-092 | *Proposed:* editor colours come from the daemon's tree-sitter tokens for the visible range; no Lezer grammars in the UI (§24.2, ADR-0031) | 2, 4 |
+| D-093 | The UI talks to the daemon only through the JSON-RPC API and events; Tauri IPC is used only for OS functions, so browser mode and tests use the same path (§24.2) | 3, 4 |
+| D-094 | The IDE is an MCP server (allow-listed tools through `daemon mcp`, writes ask first, every call recorded as `agent:<id>`) and an MCP client whose configured servers are passed to ACP agents (§24.5) | 4, 6 |
+| D-095 | Panels are separate chunks loaded on first open, hidden panels neither render nor subscribe, and the §24.6 refusal list applies to every frontend change | 2, 7 |
 
 ---
 
@@ -1134,6 +1206,8 @@ The search budget is asserted on every push by a release CI job.
 5. Which JDK versions do the services target today (17 / 21 / 25)?
 6. Are there corporate restrictions on installing JDKs, container engines or WSL2?
 7. Product name.
+8. Confirm D-091 and D-092 after the U0 measurements (webview shell with CodeMirror 6, or reconsider a native surface).
+9. One window per workspace, or one window that switches workspaces (current plan: one window)?
 
 ---
 
@@ -1153,4 +1227,136 @@ The search budget is asserted on every push by a release CI job.
 - **Dev JVM profile** — low-memory JVM and framework defaults for local runs.
 - **CRaC** — Coordinated Restore at Checkpoint; freezes a JVM to disk and restores it quickly.
 - **ACP** — Agent Client Protocol for integrating coding agents.
+- **MCP** — Model Context Protocol; how agents call tools. The IDE serves its own tools over it and passes configured servers to agents.
 - **ADR** — Architecture Decision Record.
+
+---
+
+## 24. The client: components, screens and interaction (UI stage plan)
+
+This section is the ground-up plan for everything a person or an agent touches: the app shell, the editor, every screen, and how people, MCP servers and ACP agents talk to the IDE. The backend for Phases 0–8 already exists (§20), so this plan is mostly about putting a lean, keyboard-first face on commands that are built. It is written so any agent can pick up one phase from §20 (U0–U8) and build it without this conversation's history. Read `AGENTS.md` first.
+
+### 24.1 What "native" means here, and the editor decision (D-091, proposed)
+
+The product owner asked whether CodeMirror 6 still fits an IDE that should be fully native, with nothing built that the motto does not need. There are two honest ways to read "native":
+
+- **A. Native app, system web engine for drawing (the current plan).** One Rust binary (Tauri 2 shell) plus the Rust daemon. The UI is drawn by the web engine the OS already ships (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux), using SolidJS and CodeMirror 6. No bundled browser, no Node.js at runtime, no Electron.
+- **B. Fully native drawing.** A Rust UI toolkit draws every pixel (candidates: GPUI from Zed, Floem from Lapce, Iced, Slint, egui), and we write our own code editor widget on a Rust text stack (for example `cosmic-text` or `parley` for shaping and AccessKit for screen readers).
+
+| Concern | A. Tauri + system webview + CodeMirror 6 | B. Fully native Rust UI and own editor |
+|---|---|---|
+| Binary and installer | Shell adds a few MB; the 20 MB installer budget is reachable | Similar or smaller |
+| Idle memory | The webview adds its own processes. Expect very roughly 60–150 MB on Windows (WebView2 is Chromium) and less on macOS. Fits the 200 MB total budget only with discipline (§24.6); **must be measured in U0** | Lowest floor, roughly 30–80 MB for the UI, no extra processes |
+| Cold start | Window and web engine start in a few hundred ms; the 1.5 s budget is reachable | Faster, roughly 100–300 ms |
+| Typing latency | CodeMirror 6 renders only the visible lines; keystroke-to-paint well inside 16 ms on modest machines | Can be excellent, but only after a lot of work on layout, caching and GPU drawing |
+| IME, accessibility, text | Inherited from the browser engine: input methods, screen readers, bidi text, font fallback, emoji, clipboard and drag and drop all work | We build or wire each one. Text-editing accessibility and IME are the weakest parts of today's Rust toolkits |
+| VDI and old GPUs (Ref-B) | Web engines fall back to software drawing cleanly | GPU-first toolkits need a software path; on VDI without a GPU this is a real risk |
+| LSP integration | No difference: the daemon owns every language server and the UI only renders results. CodeMirror 6 has extension points for completion, hover, diagnostics, code actions and decorations | No difference in protocol; every UI widget for it must be written |
+| Browser mode (§4.1) | Free: the same UI runs in a browser against the daemon | Lost |
+| Plugin panels (§16.5) | Web components in slots, as designed | Need a new native plugin UI contract |
+| Effort | Low to medium: the editor, diff view and text input exist | Very high: an editor widget of IDE quality took Zed and Lapce teams years |
+
+**Recommendation (proposed until the product owner confirms):** keep **A**, with hard lean rules (§24.6) so it stays light: one window, one webview, SolidJS without a component library, only the CodeMirror 6 packages we use, all logic in the Rust daemon, panels loaded only when opened. Put the editor behind an `EditorSurface` contract in the UI code, so a native surface could replace it later without touching panels or the daemon. Phase U0 is a measured gate: if the shell with CodeMirror 6 cannot meet the idle footprint (≤ 200 MB total, §4.3), cold start (≤ 1.5 s) and keystroke p99 (≤ 16 ms) on the reference machines, we stop and write an ADR to reconsider B before building more screens.
+
+Monaco is rejected outright: it is VS Code's editor, several MB of script, and brings VS Code's model rather than ours.
+
+### 24.2 Components
+
+```
+┌─────────────────────────────── app window ────────────────────────────────┐
+│ app/shell-tauri (Rust): window, native menus, dialogs, single instance,   │
+│   deep links, starts or attaches to the daemon, hands the UI its token    │
+│ ┌────────────────────────── system webview ─────────────────────────────┐ │
+│ │ app/ui (SolidJS + TypeScript)                                         │ │
+│ │  ui/kit     tokens, themes, primitives (list, tree, tabs, split,      │ │
+│ │             input, menu, dialog, toast), icons as one SVG sprite      │ │
+│ │  ui/core    RPC client, event store, command registry, keymaps,       │ │
+│ │             layout and focus manager, settings view model             │ │
+│ │  ui/editor  EditorSurface on CodeMirror 6 (+ merge view for diffs)    │ │
+│ │  ui/panels  one lazily loaded chunk per tool window                   │ │
+│ │  ui/plugins slot host for plugin web components (§16.5)               │ │
+│ └───────────────────────────────────────────────────────────────────────┘ │
+└──────────────┬───────────────────────────────────────┬────────────────────┘
+               │ JSON-RPC 2.0 over WebSocket (loopback, │ Tauri IPC: OS-only
+               │ session token), events.subscribe       │ (dialogs, window,
+               ▼                                        │ open external)
+         app/daemon (all state and logic, §5)  ◄────────┘
+           ├─ MCP server: `daemon mcp` (stdio bridge) for agents (§24.5)
+           ├─ MCP clients: servers the user or org configured (§24.5)
+           └─ ACP client: supervised agents (Copilot CLI, others) (§24.5)
+```
+
+- **Shell (`app/shell-tauri`).** Owns only what a web page cannot do: the window, native menus (the macOS menu bar), file and folder dialogs, single-instance handling, deep links on the scheme `core-product` defines, opening links in the system browser, and starting or attaching to the daemon. It passes the WebSocket URL and session token to the UI. It holds no feature logic.
+- **The UI talks to the daemon only through the JSON-RPC API** that every client uses (§17.2), never through Tauri commands, so the same UI runs in browser mode and in tests. Tauri IPC is used only for the OS functions above. Live updates come from `events.subscribe`; the UI never polls.
+- **Client state** mirrors daemon projections and events. The UI holds no business rules; the only optimistic state is the text being typed.
+- **Commands.** Every action is a command with a stable ID. Daemon commands keep their module IDs (`git.commit`, `run.group.start`, …); UI-only commands use the `ui.` prefix (`ui.palette.open`, `ui.editor.split.right`). Menus, buttons, the palette and keymaps all invoke commands; nothing calls a feature directly. Each command declares a title, a category, a `when` context (focus, selection, language, panel) and whether it is safe in read-only workspaces.
+- **Keymaps.** Presets map key sequences to command IDs: IntelliJ IDEA (default) and VS Code, each with Windows/Linux and macOS variants. Chords and multi-stroke sequences, `when` contexts, user overrides, import of VS Code `keybindings.json` and IntelliJ keymap XML, and a conflict view before saving (rule P4). Keymaps are data files, versioned like settings.
+- **Layout and focus.** IntelliJ-style tool window stripes on the left, right and bottom; an editor area with tabs and splits; a status bar. Layout persists per workspace. Every tool window is reachable from the keyboard, and Esc returns focus to the editor.
+- **Editor surface (`ui/editor`).** CodeMirror 6 shows and edits text. The daemon's `mod-editor` holds the authoritative document; the UI sends edits with versions (UTF-16 positions, ADR-0010) and the daemon reparses with tree-sitter. **Highlighting comes from the daemon's tree-sitter tokens for the visible range (D-092, proposed),** so there is one parser per language and no Lezer grammars in the bundle; CodeMirror maps the previous colours through each edit, so typing never waits for them. Completion, hover, signature help, diagnostics, code actions, rename, formatting, folding, outline and navigation call the existing `doc.*` (including `doc.tokens`), `lsp.*` and `nav.*` commands. Edit sets from refactors apply to open documents in the UI and to closed files in the daemon. Files over 8 MiB open without parsing; very large files open read-only in chunks.
+- **Diff and merge.** CodeMirror's merge view for side-by-side and unified diffs; the three-way conflict editor is built on it.
+- **Terminal.** `xterm.js` in the terminal panel, loaded only when a terminal opens, attached to the daemon's PTY sessions (ADR-0013).
+- **Lists, logs and graphs.** One virtualised list and tree in the UI kit, used by every panel. Git graphs and the Kafka Streams topology are drawn with our own small SVG code from the graph JSON the daemon already returns; no charting or diagram library.
+
+### 24.3 Screens
+
+Each screen lists what it shows and the backend it uses. Everything here is a view of commands that already exist unless marked *new backend*.
+
+1. **First run.** Keymap preset (IntelliJ IDEA or VS Code), theme, GitHub sign-in by device code, the first workspace and its repos, JDK detection with an install offer, an economy-mode suggestion on small machines. Target under 3 minutes (§19). Uses `catalog.*`, `workspace.*`, `jdk.*`.
+2. **Estate (home).** All workspaces with their repos, what is running, memory in use, recent work and the daily update. Workspace switch from here or the palette (≤ 300 ms). Uses `workspace.*`, `run.*`, `history.*`.
+3. **Catalog.** Every repo the user's credentials can see (170+), filter and search in ≤ 50 ms, clone or open with the decision flow of §8.3. Uses `catalog.*` and the workspace clone and worktree commands.
+4. **Repo dashboard.** Branches, worktrees, ghost refs, open pull requests (*new backend*, through the git host API), build model and modules, run profiles. Uses `git.*`, `build.model`, `run.profile.*`.
+5. **Main window.** Title bar (workspace, active repo and branch, identity in use), tool window stripes, editor area, status bar (language server state, economy mode, governor memory, background tasks with progress, notifications).
+6. **Project view.** One tree across the workspace's repos and worktrees, with modules from the build model, file operations, and scope filters (changed files, tests, production code).
+7. **Editor.** As in §24.2, with breadcrumbs, gutter (diagnostics, breakpoints, run lenses, git change bars), and inline AI completions when enabled.
+8. **Search.** One palette for commands, files, symbols, actions and settings, showing each command's binding (double Shift in the IntelliJ preset, Ctrl+Shift+P in the VS Code preset); a find-in-files tool window scoped to file, worktree, workspace, selected workspaces or all; a file finder; symbol search. Uses `search.*`.
+9. **Problems.** Diagnostics across the workspace, grouped by repo and file, with quick fixes. Uses `lsp.diagnostics` events.
+10. **Git.** Changes with hunk and line staging, the commit box with the rule check and an AI message draft, the log graph, branches, stashes, the three-way conflict editor, the visual interactive-rebase editor, identity settings and the undo list. Uses `git.*`.
+11. **History.** Timeline per workspace, repo or ticket, notes, and the daily update. Uses `history.*`.
+12. **Run.** Every supervised process (services, language servers, build daemons, brokers, containers, agents) with state, uptime, memory, CPU, ports and profile; start, stop, restart and freeze one or a group; live logs with level filter, search and jump to source; the env inspector with layers; memory hints; the governor's proposals. Containers appear here beside the JVMs, with the engine setup assistant. Uses `run.*`, `containers.*`.
+13. **Tests.** Test tree from discovery, run or debug a test, class, module or failed set, results with output and jump to source. Uses `test.*`.
+14. **Debugger.** Breakpoints in the gutter (conditions, logpoints), call stack, variables, watches, the debug console. Uses `debug.*`.
+15. **Kafka.** Cluster profiles with the production colour and write opt-in, topics, the message browser with filters, decoded views and export, the producer with templates and collections, groups with lag and the reset preview, the topology diagram, topic-to-code links, the local broker. Uses `kafka.*`.
+16. **AI.** The chat panel with an agent picker, streamed messages, tool calls, permission questions and diffs to accept or reject; the merged instructions view with locked and refused sections; the git agent's plan with confirm, step, continue and cancel. Uses `ai.*`; live push of chat updates is *new backend* (U7).
+17. **Terminal.** Tabs of PTY sessions per worktree. Uses `terminal.*`.
+18. **Settings and keymaps.** Layered settings (default, org, user, workspace) with org-locked values marked and explained; the keymap editor with search, conflicts and import; modules on or off (turning one off makes the IDE lighter, rule P3). Uses `settings.*`; keymap storage is *new backend* if not kept as settings.
+19. **Notifications.** Grouped and actionable, never a pop-up storm; a quiet history list.
+
+### 24.4 How people use it
+
+- **Keyboard first.** Every command has a keyboard path and appears in the palette with its binding. Focus is always visible. No action needs a mouse.
+- **Feedback rules.** Anything over 100 ms shows progress where it happens; anything over 2 s can be cancelled; typing and navigation are never blocked by background work (P2).
+- **Few dialogs.** Modal dialogs only for destructive or irreversible steps, and they say what will happen (for example a force-with-lease push, an offset reset applied, deleting a worktree with unpushed commits). Everything else is inline.
+- **Read-only and production guards** from the backend are shown, not re-implemented: the UI shows why a write is refused and how to opt in.
+- **Themes.** Light, dark and high contrast from one token set; switching never reloads.
+
+### 24.5 How agents and tools connect: MCP and ACP
+
+- **ACP: the IDE is the client, agents are supervised processes.** Coding agents that speak the Agent Client Protocol (the Copilot CLI's ACP mode today, others later) run as supervised services with memory caps and idle stops (D-076). The IDE answers their file reads and writes (inside the chat's worktree only, D-074), turns their permission requests into questions in the chat panel, and records every action in the ledger as `agent:<id>`. Agent edits arrive as diffs the person can accept or reject. Terminals for agents are planned for U7.
+- **MCP server: the IDE offers its tools to agents.** The daemon exposes an allow-listed subset of its commands as MCP tools: search, read file, symbols, diagnostics, a ledger slice, git status and diff, test runs, run profiles (start, stop, logs), Kafka read operations, container list and logs. Write tools (git commits, starting processes) ask the person first, refuse in read-only workspaces, and are recorded as `agent:<id>`. It is reached through `daemon mcp`, a stdio bridge to the running daemon (no new binary and no new open port), and it is offered automatically to every ACP agent session the IDE starts. External agents the person runs themselves can use the same bridge. The Rust MCP SDK (`rmcp`) is the likely library, decided in the U7 ADR.
+- **MCP clients: tools the person or org adds.** Settings list MCP servers (for example the team's ticket system or docs). They start on demand as supervised processes, secrets live in the keychain, an org policy can allow-list them, and they are passed to ACP agents in each new session's server list. The IDE itself never calls them on its own.
+- **Inline completions** stay on the Copilot language server (ADR-0027), not ACP.
+
+### 24.6 Staying lean as a native app
+
+**Client budgets** (added to §4.3 when confirmed in U0; measured on Ref-A):
+
+| Metric | Budget |
+|---|---|
+| Shell binary (without the daemon) | ≤ 15 MB |
+| UI assets shipped, uncompressed | ≤ 3 MB |
+| JavaScript needed for the first screen, compressed | ≤ 250 KB |
+| Each panel's chunk, compressed | ≤ 100 KB (terminal and merge view may take 200 KB) |
+| Webview and UI idle memory, one workspace, no panels beyond the editor | ≤ 120 MB of the 200 MB total |
+| Window visible with the last layout | ≤ 500 ms |
+| Palette open / results per keystroke | ≤ 50 ms / ≤ 50 ms |
+| Tool window open | ≤ 100 ms |
+
+**How it stays light:** one window and one webview; panels are separate chunks loaded when first opened, and a hidden panel neither renders nor keeps event subscriptions; every list is virtualised; events instead of polling; system fonts and one SVG icon sprite; the webview is asked to trim memory when the window is minimised (WebView2's memory target level, where available); all work happens in the daemon and its supervised children, never in the UI.
+
+**What we refuse to build or bundle:** Electron or any bundled browser; a Node.js runtime at run time; Monaco; React, Vue, Angular or a UI component library; runtime CSS-in-JS; charting or diagram libraries such as Mermaid; a second editor engine or Lezer grammars beside tree-sitter; VS Code extension compatibility; embedded browser tabs; telemetry SDKs; animations over 150 ms; splash screens. Adding any frontend dependency needs a line in `docs/dependencies.md` with its compressed size and licence (rule L6).
+
+**Build tools** (development only, never shipped): Node.js LTS with npm, Vite, TypeScript strict, Biome for lint and format, Vitest for unit tests, Playwright for end-to-end tests against browser mode with a test daemon.
+
+### 24.7 How a phase is handed to an agent
+
+Each UI phase in §20 has an entry check (what must already be true), a scope, and an exit check (tests and measured budgets). An agent picking one up reads `AGENTS.md`, this section, the phase entry in §20 and the ADRs it names; confirms the entry check; builds; records new decisions as ADRs and in §21; updates the build status in §20 and `docs/dependencies.md`; runs the local checks; and stops with a report. Screen mocks come before any screen is built, designed with the product owner (U1 entry).

@@ -5,13 +5,16 @@ repositories and microservices. The product name is not chosen yet; it
 lives in one place (`crates/core-product`, see ADR-0002).
 
 Design: [`docs/northstar.md`](docs/northstar.md). Decisions: [`docs/adr`](docs/adr).
+Agents and contributors: read [`AGENTS.md`](AGENTS.md) first.
 
 ## Status
 
 Backend of Phase 0 (kernel), Phase 1 (workspaces and repositories), Phase 2
 (syntax, search, navigation, files, diffs, terminals), Phase 3 (JDKs, builds,
 language servers, tests), Phase 4 (git, identities, history), Phase 5 (run
-manager, debugging) and Phase 6 (AI layer). No UI yet.
+manager, debugging), Phase 6 (AI layer), Phase 7 (Kafka) and Phase 8
+(containers). No UI yet; the UI stage is planned in northstar §24 as phases
+U0–U8.
 
 | Crate | Role |
 |---|---|
