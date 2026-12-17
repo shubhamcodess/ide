@@ -1,5 +1,5 @@
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { runCommand } from "./core/commands";
+import { createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
+import { page, runCommand, setPage } from "./core/commands";
 import { focusEditor } from "./core/focus";
 import { defineContext, resolveKeyDown, resolveKeyUp } from "./core/keymap";
 import { setLens, ws } from "./core/layout";
@@ -12,10 +12,33 @@ import { Toasts } from "./shell/Toasts";
 
 const PHONE = "(max-width: 760px)";
 
+const SettingsPage = lazy(async () => ({ default: (await import("./views/prefs")).Settings }));
+const KeymapPage = lazy(async () => ({ default: (await import("./views/prefs")).KeymapEditor }));
+
+/** Settings or Keymap as a full page while no folder is open. */
+function Page() {
+  return (
+    <div class="page">
+      <div class="page-bar">
+        <button type="button" class="btn ghost sm" onClick={() => setPage(null)}>
+          Back
+        </button>
+        <span class="strong">{page() === "keymap" ? "Keymap" : "Settings"}</span>
+      </div>
+      <Suspense>
+        <Show when={page() === "keymap"} fallback={<SettingsPage />}>
+          <KeymapPage />
+        </Show>
+      </Suspense>
+    </div>
+  );
+}
+
 const WELCOME = [
   { label: "Open folder", id: "workspace.openFolder" },
   { label: "Show all commands", id: "ui.palette.commands" },
-  { label: "Keymap", id: "ui.keymap.pick" },
+  { label: "Settings", id: "ui.settings.open" },
+  { label: "Keymap", id: "ui.keymap.open" },
   { label: "Colour theme", id: "ui.theme.pick" },
 ];
 
@@ -50,7 +73,8 @@ export default function App() {
     // The editor saves; never let the web engine's own save dialog open.
     if ((e.metaKey || e.ctrlKey) && e.code === "KeyS") e.preventDefault();
     if (e.key === "Escape" && !e.defaultPrevented) {
-      if (ws()?.lens) setLens(false);
+      if (page() && !ws()) setPage(null);
+      else if (ws()?.lens) setLens(false);
       else focusEditor();
       return;
     }
@@ -77,7 +101,7 @@ export default function App() {
     <div class="app" classList={{ phone: phone() }}>
       <TopStrip phone={phone()} />
       <main class="workarea">
-        <Show when={ws()} fallback={<Welcome />}>
+        <Show when={ws()} fallback={page() ? <Page /> : <Welcome />}>
           {(w) => (
             <Show when={!phone()} fallback={<PhoneShell ws={w()} />}>
               <Show when={!w().lens} fallback={<LensView ws={w()} />}>

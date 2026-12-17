@@ -162,7 +162,7 @@ export function FileTree(props: { root: string }) {
             class="row tree-row"
             classList={{ on: sel() === i }}
             style={{
-              "padding-left": `${12 + r.depth * 14 + (r.dir ? 0 : 16)}px`,
+              "padding-left": `${16 + r.depth * 14 + (r.dir ? 0 : 16)}px`,
               height: `${ROW_H}px`,
             }}
             onClick={() => {

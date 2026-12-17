@@ -28,6 +28,7 @@ export function fitMenu(el: HTMLElement) {
   requestAnimationFrame(() => {
     const r = el.getBoundingClientRect();
     if (r.bottom > window.innerHeight - 4) el.classList.add("up");
+    if (r.left < 4) el.classList.add("right");
   });
 }
 

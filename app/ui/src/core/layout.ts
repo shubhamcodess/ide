@@ -247,7 +247,7 @@ export function resize(splitId: string, a: number, b: number, deltaPx: number) {
       n.kind === "stack" ? undefined : n.id === splitId ? n : n.children.map(find).find(Boolean);
     const s = find(w.layout);
     if (!s) return;
-    const clamp = (v: number) => Math.max(140, Math.min(900, v));
+    const clamp = (v: number) => Math.max(200, Math.min(900, v));
     const sa = s.sizes[a];
     const sb = s.sizes[b];
     if (sa != null) s.sizes[a] = clamp(sa + deltaPx);

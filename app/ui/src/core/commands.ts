@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 /**
  * Command registry. Every action is a command with a stable id; buttons,
  * menus, the palette and keys all call commands. Keymap presets (IntelliJ,
@@ -195,6 +196,13 @@ async function measureTyping() {
   });
 }
 
+/** Settings and Keymap: a view in the workspace, or a full page when no folder is open. */
+export const [page, setPage] = createSignal<"settings" | "keymap" | null>(null);
+function openPage(which: "settings" | "keymap") {
+  if (ws()) openView(which, { singleton: true });
+  else setPage(which);
+}
+
 function notificationsPicker() {
   markRead();
   openPicker({
@@ -373,13 +381,13 @@ export function commands(): Command[] {
       id: "ui.settings.open",
       title: "Open settings",
       category: "Preferences",
-      run: () => openView("settings", { singleton: true }),
+      run: () => openPage("settings"),
     },
     {
       id: "ui.keymap.open",
       title: "Open keymap",
       category: "Preferences",
-      run: () => openView("keymap", { singleton: true }),
+      run: () => openPage("keymap"),
     },
     {
       id: "ui.notifications.show",
@@ -411,7 +419,8 @@ export function commands(): Command[] {
     { id: "ui.density.pick", title: "Density", category: "Preferences", run: densityPicker },
   ];
   for (const [type, t] of Object.entries(VIEW_TYPES)) {
-    if (!t.singleton) continue;
+    // Settings and Keymap have their own Preferences commands.
+    if (!t.singleton || type === "settings" || type === "keymap") continue;
     list.push({
       id: `ui.open.${type}`,
       title: `Open ${t.title.toLowerCase()}`,

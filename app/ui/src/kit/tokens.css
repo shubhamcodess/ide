@@ -28,7 +28,7 @@
   --control-h-sm: calc(22px * var(--density));
   --chip-h: 18px;
   --hit: 6px; /* invisible grab area around a 1 px resize line */
-  --min-stack: 160px;
+  --min-stack: 200px;
 
   /* Type (docs/ui.md §7): system fonts only. */
   --font-ui:

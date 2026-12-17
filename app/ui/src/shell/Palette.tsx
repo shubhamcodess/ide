@@ -171,9 +171,18 @@ export function Palette() {
   const mode = () => (picker() ? undefined : modeOf(paletteText()));
   const placeholder = () => picker()?.placeholder ?? mode()?.placeholder ?? "";
 
+  const [box, setBox] = createSignal({ left: 8, top: 8, width: 640 });
   createEffect(
     on(paletteOpen, (open) => {
-      if (open) setSel(0);
+      if (!open) return;
+      setSel(0);
+      // Open exactly over the title-bar search field, so the field expands into the palette.
+      const r = document.querySelector(".summon-trigger")?.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const width = Math.min(vw - 16, Math.max(r?.width ?? 0, Math.min(480, vw - 16)));
+      const centre = r ? r.left + r.width / 2 : vw / 2;
+      const left = Math.max(8, Math.min(centre - width / 2, vw - width - 8));
+      setBox({ left, top: r ? Math.max(4, r.top - 7) : 8, width });
     }),
   );
   createEffect(on(paletteText, () => setSel(firstEnabled(0, 1))));
@@ -224,6 +233,7 @@ export function Palette() {
       <div class="catcher" onPointerDown={() => closePalette(true)} />
       <div
         class="palette pop"
+        style={{ left: `${box().left}px`, top: `${box().top}px`, width: `${box().width}px` }}
         role="dialog"
         aria-label={picker()?.title ?? mode()?.name ?? "Palette"}
       >
