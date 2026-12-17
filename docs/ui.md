@@ -4,7 +4,7 @@ The single reference for how the IDE looks, reads and moves. Every UI change fol
 reviews check it (section 12). Layout *behaviour* (views, stacks, arrangements, Lens,
 scopes) is in ADR-0032 and northstar §24; this file is about the *look*.
 
-Status: v1.2 · 2026-12-18 · replaces the first look-and-feel spike, which was rejected as
+Status: v1.3 · 2026-12-18 · replaces the first look-and-feel spike, which was rejected as
 generic. Base reference: the product owner's "Delivery Desk" skeleton prototype (boxy,
 dense, one accent, semantic colour), minus the parts that break the bans below.
 
@@ -109,7 +109,8 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 - Text contrast: body ≥ 4.5:1, secondary ≥ 3:1 on its surface. `fg-3` is never used for
   text a person must read to act.
 - Syntax colours rotate from the seed at fixed offsets, with chroma ≤ 0.11 so code stays calm.
-- A high-contrast theme (pure lines, no soft fills) is part of U1.
+- High contrast: near-black surfaces, white lines and text, strong soft fills (`theme.ts`
+  `CONTRAST`); *Match system* follows the OS contrast setting.
 
 ## 5. Shape, lines, elevation
 
@@ -174,7 +175,9 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 | Command palette | One surface for everything, centred under the top strip (no dimming). One plain input row with a line under it: no second outline or focus ring inside the panel. Default mode searches files through the daemon; prefixes switch mode: `>` commands, `:` go to line, `?` help (`@` and `#` symbols arrive with U2). Commands read `Category: Title` with their keys. Recently used first when empty. Matched characters in accent. Pickers (theme, density, …) reuse it with live preview. Footer lists the prefixes. |
 | Agent changes | A review list above the agent's reply box: files to review with +/− counts, per-file Accept and Reject, and Accept all / Reject all for long sessions. |
 | kbd | Mono 10 px, 1 px `line`, 2 px radius. |
-| Status line | 24 px on `panel`, 11 px text, segments separated by space, clickable segments get hover fill. |
+| Status line | 24 px on `panel`, 11 px text, segments separated by space, clickable segments get hover fill. Shows the daemon state, a pending chord, the cursor, the keymap and the notifications bell with the unread count. |
+| Toast | Bottom right above the status line, at most three, `raised` with a 1 px line (`danger` line for errors), text and at most one or two actions, a close button. Info and success hide after 5 s; errors stay. History in the palette. |
+| Key caps | Always from the active keymap: one `kbd` per key, a small gap between chord strokes. Never hard-coded. |
 | Section label | 11 px, weight 550, `fg-3`, sentence case. |
 | Empty state | One sentence of what is missing and one action. No illustration. The centre with no file open lists the next steps with their keys; with no folder open the window shows a welcome list. |
 | Padding | Text never touches a border: rows, headers and cells keep at least `--sp-5` (12 px) from a vertical line. |

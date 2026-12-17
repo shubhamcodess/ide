@@ -1,0 +1,55 @@
+/**
+ * Notifications (northstar §24.3 item 19): grouped, actionable, never a storm.
+ * Toasts show at most three at a time; errors stay until dismissed; everything
+ * is kept in a quiet history the status line opens.
+ */
+import { createSignal } from "solid-js";
+
+export type NoteKind = "info" | "success" | "error";
+export interface NoteAction {
+  label: string;
+  run: () => void;
+}
+export interface Note {
+  id: number;
+  kind: NoteKind;
+  text: string;
+  at: Date;
+  actions?: NoteAction[];
+}
+
+const MAX_SHOWN = 3;
+const HISTORY = 50;
+const AUTO_HIDE_MS = 5000;
+let next = 1;
+
+const [shown, setShown] = createSignal<Note[]>([]);
+const [history, setHistory] = createSignal<Note[]>([]);
+const [unread, setUnread] = createSignal(0);
+
+export { history, shown, unread };
+
+export function dismiss(id: number) {
+  setShown((list) => list.filter((n) => n.id !== id));
+}
+
+export function notify(n: { kind?: NoteKind; text: string; actions?: NoteAction[] }) {
+  const last = shown().at(-1);
+  // The same message twice in a row is one notification.
+  if (last && last.text === n.text) return;
+  const note: Note = {
+    id: next++,
+    kind: n.kind ?? "info",
+    text: n.text,
+    at: new Date(),
+    actions: n.actions,
+  };
+  setShown((list) => [...list, note].slice(-MAX_SHOWN));
+  setHistory((list) => [note, ...list].slice(0, HISTORY));
+  setUnread((u) => u + 1);
+  if (note.kind !== "error") setTimeout(() => dismiss(note.id), AUTO_HIDE_MS);
+}
+
+export function markRead() {
+  setUnread(0);
+}

@@ -1,6 +1,6 @@
 # ADR-0031: Client shell and editor surface
 
-- Status: Proposed (confirmed or reversed by the Phase U0 measurements)
+- Status: Accepted (2026-12-18, after the Phase U0 measurements; see northstar §20, U0 status)
 - Date: 2026-12-17
 - Principles: 2 lean by default; 5 weakest machine; 7 fast feels better; 8 built deliberately; trades some of 2 (a web engine's memory) for 5 and 8 (IME, accessibility, VDI, effort)
 

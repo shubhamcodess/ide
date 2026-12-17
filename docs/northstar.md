@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.18 · 2026-12-18 (build status in §20, decisions D-024 onwards in §21, UI stage plan in §24, UI design guide in `docs/ui.md`)
+> Status: Living document · v0.19 · 2026-12-18 (build status in §20, decisions D-024 onwards in §21, UI stage plan in §24, UI design guide in `docs/ui.md`)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -243,9 +243,9 @@ Budgets are revisited only through an ADR.
 | Concern | Choice | Reason |
 |---|---|---|
 | Daemon language | Rust (stable), tokio | Small footprint, safety, cross-platform, strong async |
-| App shell | Tauri 2 | Uses system webview; ~10 MB vs 150 MB+ for Electron. Kept after the native-vs-webview review, *proposed* until the U0 gate (D-091, §24.1) |
+| App shell | Tauri 2 | Uses system webview; ~10 MB vs 150 MB+ for Electron. Confirmed by the U0 gate (D-091, §24.1) |
 | UI framework | SolidJS + TypeScript | Fine-grained reactivity, no virtual DOM, small bundle |
-| Editor component | CodeMirror 6 behind an `EditorSurface` contract | Modular library; include only what is needed; not a VS Code fork; Monaco rejected. *Proposed* until the U0 gate (D-091); colours come from the daemon's tree-sitter tokens (D-092) |
+| Editor component | CodeMirror 6 behind an `EditorSurface` contract | Modular library; include only what is needed; not a VS Code fork; Monaco rejected. Confirmed by the U0 gate (D-091); colours come from the daemon's tree-sitter tokens (D-092) |
 | Persistent state | SQLite (WAL mode) via `rusqlite` | Embedded, robust, zero admin |
 | Ledger | Append-only, checksummed JSONL segments | Human-readable, replayable, easy to back up |
 | Git reads | `gix` (gitoxide) | Fast in-process status, log, diff, refs |
@@ -852,7 +852,7 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
-### Build status (v0.18, 2026-12-18)
+### Build status (v0.19, 2026-12-18)
 
 Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). The UI stage is planned ground up in §24 and built as phases U0–U8 below. Just before the UI stage, every built feature gets a smoke test on the product owner's own microservice; until then public services stand in for it. Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
 
@@ -1023,7 +1023,7 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Backend gaps:** a way for the shell to start the daemon or attach to one already running and get its URL and token (`doc.tokens` already takes a line range).
 - **Exit:** on Linux, and on Windows with WebView2 if a machine is available: total idle footprint with one workspace ≤ 200 MB, cold start to an editable file ≤ 1.5 s, keystroke-to-paint p99 ≤ 16 ms on the 5,000-line file, shell binary ≤ 15 MB, first-screen JavaScript ≤ 250 KB compressed. Numbers recorded in the build status. If any budget fails, stop and write an ADR comparing a native surface (§24.1 option B) before U1. If all pass, the product owner confirms D-091 and D-092.
 
-**U0 status (2026-12-18): built; measured on macOS only; waiting for the product owner to confirm D-091 and D-092.**
+**U0 status (2026-12-18): done; measured on macOS only; D-091 and D-092 confirmed by the product owner.**
 
 - **Built:** `app/shell-tauri` (Tauri 2: window, native folder picker, single instance; finds the daemon through `run/api.json` or starts the `daemon` binary next to it; injects the endpoint before any script runs; `tauri.conf.json` generated from `core-product`); the RPC client (`app/ui/src/core/rpc.ts`: authentication, timeouts, `events.subscribe` kept across reconnects, backoff, module commands through `plugin.invoke`); the `EditorSurface` on CodeMirror 6 (`app/ui/src/editor/`) opening files through `file.read` and `doc.open`, sending ordered, versioned `doc.edit`s with a resync on a stale edit, colouring from `doc.tokens` for the lines in view and mapping colours through edits, saving with `doc.save`; real workspaces from *File: Open folder* and a welcome list when none is open (no sample data ships, D-111); the file tree through `file.list`; Go to file through `search.files`; Go to line; a status line with the daemon state and cursor; an empty centre with next steps; *Developer: Measure typing latency*.
 - **Measured (release build, macOS 15 on Apple silicon):**
@@ -1050,6 +1050,12 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Scope:** design tokens and light, dark and high-contrast themes; primitives (virtualised list and tree, tabs, splits, inputs, menus, dialogs, toasts, SVG icon sprite); the main window layout with tool window stripes and status bar, persisted per workspace; focus manager; the command registry with `when` contexts; the palette; keymap presets (IntelliJ IDEA and VS Code, Windows/Linux and macOS), overrides, chords, VS Code and IntelliJ import, conflict view; the settings screen with org-locked values; notifications.
 - **Backend gaps:** keymap and layout storage per user and workspace (settings or a small projection).
 - **Exit:** every command reachable from palette and keys; a user picks either preset and drives open, navigate, search, run and commit by keyboard (Phase 2's keymap criterion); palette ≤ 50 ms per keystroke; screen-reader names and focus order checked on every primitive.
+
+**U1 status (2026-12-18): split in two. U1a built; U1b (settings screen, keymap editor) waits for its mocks to be agreed (AGENTS rule 6).**
+
+- **U1a built:** the keymap engine (`app/ui/src/core/keymap.ts`): IntelliJ IDEA (default) and VS Code presets with macOS and Windows/Linux variants as data on stable command ids, two-stroke chords with a status-line hint, IntelliJ's double Shift, `when` expressions over context keys (`editorFocus`, `workspaceOpen`, `lens`, `phone`), user overrides with `-command` removal, and conflict detection; *Preferences: Keymap*; the focus manager (F6 / Shift+F6 cycle stacks, Esc returns to the editor or leaves Lens, roving focus and arrow keys in tab strips); a high-contrast theme and *Match system* following the OS contrast setting; preferences (keymap, overrides, theme) stored in the user's daemon settings and loaded on every connect, with org-locked keys refused and explained; notifications (at most three toasts, errors sticky, history in the palette, unread count in the status line); one virtualised list, with the file tree rebuilt on it (↑ ↓ ← → Enter Home End, `tree`/`treeitem` roles); key caps everywhere from the active keymap.
+- **Checked by hand in the browser:** double Shift, ⌘⇧A, ⌘1 (IntelliJ); ⌘K Z chord with hint, Esc leaving Lens (VS Code); the preset stored in the daemon and reloaded.
+- **Not done yet (U1b and gaps):** the settings screen with org-locked values, the keymap editor (search, overrides, conflict view, import of VS Code `keybindings.json` and IntelliJ keymap XML); arrangements are kept per window in local storage, not in the daemon (D-113); a screen-reader pass on every primitive; menus and dialogs as kit primitives (menus exist inline in stacks); tests.
 
 ### Phase U2 — Editor, navigation, search and terminal
 
@@ -1210,8 +1216,8 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-088 | Compose is a subset parsed in the module, not `docker compose`; `build` is refused and other unsupported keys are listed (ADR-0030) | 4, 8 |
 | D-089 | Remote engines use TLS with client certificates; SSH engine URLs are refused with a hint to forward the socket (ADR-0030) | 6 |
 | D-090 | Run groups start their containers before their JVM services and stop the JVMs first; a group can hold containers alone (ADR-0030) | 7, 9 |
-| D-091 | *Proposed:* the client stays a native Rust shell (Tauri 2) drawing with the system webview, SolidJS and CodeMirror 6 behind an `EditorSurface` contract; a fully native Rust UI is not chosen because of the editor, IME, accessibility and VDI effort. Confirmed or reversed by the measured U0 gate (§24.1, ADR-0031) | 2, 5, 7, 8 |
-| D-092 | *Proposed:* editor colours come from the daemon's tree-sitter tokens for the visible range; no Lezer grammars in the UI (§24.2, ADR-0031) | 2, 4 |
+| D-091 | Confirmed 2026-12-18 after the U0 measurements: the client stays a native Rust shell (Tauri 2) drawing with the system webview, SolidJS and CodeMirror 6 behind an `EditorSurface` contract; a fully native Rust UI is not chosen because of the editor, IME, accessibility and VDI effort. (§24.1, ADR-0031) | 2, 5, 7, 8 |
+| D-092 | Confirmed 2026-12-18: editor colours come from the daemon's tree-sitter tokens for the visible range; no Lezer grammars in the UI (§24.2, ADR-0031) | 2, 4 |
 | D-093 | The UI talks to the daemon only through the JSON-RPC API and events; Tauri IPC is used only for OS functions, so browser mode and tests use the same path (§24.2) | 3, 4 |
 | D-094 | The IDE is an MCP server (allow-listed tools through `daemon mcp`, writes ask first, every call recorded as `agent:<id>`) and an MCP client whose configured servers are passed to ACP agents (§24.5) | 4, 6 |
 | D-095 | Panels are separate chunks loaded on first open, hidden panels neither render nor subscribe, and the §24.6 refusal list applies to every frontend change | 2, 7 |
@@ -1231,6 +1237,10 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-110 | Until the catalog screens (U3), a workspace can be opened on any folder (*File: Open folder*); with none open the window shows a welcome list | 9 |
 | D-111 | The real app (`app/ui`) holds only views and commands with a working backend; no sample data ships. The look-and-feel prototype is frozen at tag `ui-prototype` and is run from a separate checkout as a design reference; new screens are drafted there before they are built | 8, 9 |
 | D-112 | Default theme: Harbor (slate blue `#7f9cc0`), with neutrals tinted at most 0.012 (dark) / 0.010 (light) chroma so no accent turns the surfaces brown (`docs/ui.md` §4) | 9 |
+| D-113 | Preferences (`editor.keymap`, `ui.keymap.overrides`, `ui.appearance`) are user settings in the daemon, so they follow the user between the window and browser mode; panel arrangements stay in each window's local storage for now, because every settings write is a ledger event and the ledger is the user's work history, not a layout log (a small daemon store for arrangements is a backend gap) | 3, 9 |
+| D-114 | Keymaps are data on stable command ids: one or two strokes (`mod` is ⌘ or Ctrl), IntelliJ's double Shift, `when` expressions, chords wait 1.5 s with a hint in the status line, overrides on top of the preset; F6 cycles stacks and Ctrl/⌘+Alt+1–9 switch workspaces in both presets | 9 |
+| D-115 | A high-contrast theme from the same tokens; *Match system* follows the OS dark and contrast settings | 9 |
+| D-116 | One virtualised list with a fixed row height serves every long list; trees are flattened into it and use `aria-activedescendant` for keyboard and screen readers | 2, 7, 9 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -1254,7 +1264,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 5. Which JDK versions do the services target today (17 / 21 / 25)?
 6. Are there corporate restrictions on installing JDKs, container engines or WSL2?
 7. Product name.
-8. Confirm D-091 and D-092 after the U0 measurements (webview shell with CodeMirror 6, or reconsider a native surface).
+8. ~~Confirm D-091 and D-092 after the U0 measurements.~~ Confirmed 2026-12-18.
 9. ~~One window per workspace, or one window that switches workspaces?~~ Decided: one window that switches workspaces, with global, workspace and project scopes (D-097, ADR-0032).
 
 ---

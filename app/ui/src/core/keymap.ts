@@ -1,0 +1,250 @@
+/**
+ * Keymaps (rule P4, northstar §24.2). Presets are data mapping key sequences to
+ * stable command ids: IntelliJ IDEA (default) and VS Code, each with a macOS and
+ * a Windows/Linux variant. User overrides come on top (`-id` removes a binding).
+ *
+ * - A key is one or two strokes separated by a space ("mod+k z"); "shift shift"
+ *   is IntelliJ's double Shift. "mod" is ⌘ on macOS and Ctrl elsewhere.
+ * - `when` is a small expression over context keys: `a && !b || c`.
+ * - The preset and overrides live in the user's settings in the daemon
+ *   (`editor.keymap`, `ui.keymap.overrides`), so they follow the user.
+ */
+import { createSignal } from "solid-js";
+
+export type PresetId = "intellij" | "vscode";
+export interface Binding {
+  key: string;
+  command: string;
+  when?: string;
+}
+
+export const PRESET_NAMES: Record<PresetId, string> = {
+  intellij: "IntelliJ IDEA",
+  vscode: "VS Code",
+};
+
+export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+const b = (key: string, command: string, when?: string): Binding => ({ key, command, when });
+
+/** Both presets: workspace switching and stack focus are this product's own. */
+function shared(): Binding[] {
+  const out = [b("f6", "ui.focus.nextStack"), b("shift+f6", "ui.focus.prevStack")];
+  for (let i = 1; i <= 9; i++) out.push(b(`mod+alt+${i}`, `workspace.switch.${i}`));
+  return out;
+}
+
+export function presetBindings(id: PresetId, mac: boolean): Binding[] {
+  if (id === "vscode") {
+    return [
+      b("mod+p", "ui.palette.files"),
+      b("mod+shift+p", "ui.palette.commands"),
+      b("f1", "ui.palette.commands"),
+      b("ctrl+g", "ui.palette.line"),
+      b("mod+o", "workspace.openFolder"),
+      b("mod+b", "ui.stack.left.toggle"),
+      b("mod+j", "ui.stack.bottom.toggle"),
+      b("mod+alt+b", "ui.stack.right.toggle"),
+      b("mod+\\", "ui.view.splitRight"),
+      b("mod+k z", "ui.lens.toggle"),
+      b("mod+k mod+t", "ui.theme.pick"),
+      b("mod+k f", "workspace.close"),
+      ...shared(),
+    ];
+  }
+  return [
+    b("shift shift", "ui.palette.open"),
+    b(mac ? "mod+shift+o" : "ctrl+shift+n", "ui.palette.files"),
+    b("mod+shift+a", "ui.palette.commands"),
+    b(mac ? "mod+l" : "ctrl+g", "ui.palette.line"),
+    b(mac ? "mod+1" : "alt+1", "ui.stack.left.toggle"),
+    b("alt+f12", "ui.stack.bottom.toggle"),
+    b("mod+shift+f12", "ui.lens.toggle"),
+    b("ctrl+`", "ui.theme.pick"),
+    ...shared(),
+  ];
+}
+
+// ---- strokes ------------------------------------------------------------
+
+const MOD_ORDER = ["ctrl", "alt", "shift", "meta"] as const;
+const CODE_KEYS: Record<string, string> = {
+  Backquote: "`",
+  Backslash: "\\",
+  Slash: "/",
+  Comma: ",",
+  Period: ".",
+  Semicolon: ";",
+  Quote: "'",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Minus: "-",
+  Equal: "=",
+  Space: "space",
+};
+
+/** "mod+Shift+P" -> "shift+meta+p" on macOS: lower case, platform modifier, fixed order. */
+export function normalizeStroke(stroke: string): string {
+  const parts = stroke.toLowerCase().split("+");
+  const key = parts.pop() ?? "";
+  const mods = new Set(parts.map((p) => (p === "mod" ? (isMac ? "meta" : "ctrl") : p)));
+  return [...MOD_ORDER.filter((m) => mods.has(m)), key].join("+");
+}
+
+export const normalizeKey = (key: string) => key.split(" ").map(normalizeStroke).join(" ");
+
+/** The stroke a key event makes, in normal form. */
+export function strokeOf(e: KeyboardEvent): string {
+  let key: string;
+  if (e.code.startsWith("Key")) key = e.code.slice(3).toLowerCase();
+  else if (e.code.startsWith("Digit")) key = e.code.slice(5);
+  else key = CODE_KEYS[e.code] ?? e.key.toLowerCase();
+  const mods = [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift", e.metaKey && "meta"];
+  return [...mods.filter(Boolean), key].join("+");
+}
+
+const MAC_MOD: Record<string, string> = { ctrl: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" };
+const PC_MOD: Record<string, string> = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", meta: "Win" };
+const NAMED: Record<string, string> = {
+  escape: "Esc",
+  arrowup: "↑",
+  arrowdown: "↓",
+  arrowleft: "←",
+  arrowright: "→",
+  enter: "Enter",
+  space: "Space",
+  tab: "Tab",
+};
+
+/** Key caps for display: one array per stroke. */
+export function keyCaps(key: string): string[][] {
+  if (key === "shift shift") return [["⇧"], ["⇧"]].map((s) => (isMac ? s : ["Shift"]));
+  return normalizeKey(key)
+    .split(" ")
+    .map((stroke) =>
+      stroke.split("+").map((p) => {
+        const mod = (isMac ? MAC_MOD : PC_MOD)[p];
+        return mod ?? NAMED[p] ?? p.toUpperCase();
+      }),
+    );
+}
+
+// ---- when ---------------------------------------------------------------
+
+const contexts = new Map<string, () => boolean>();
+
+/** Make a context key available to `when` expressions. */
+export function defineContext(name: string, read: () => boolean) {
+  contexts.set(name, read);
+}
+
+export function evalWhen(when: string | undefined): boolean {
+  if (!when) return true;
+  return when.split("||").some((any) =>
+    any.split("&&").every((term) => {
+      const t = term.trim();
+      const neg = t.startsWith("!");
+      const v = contexts.get(neg ? t.slice(1).trim() : t)?.() ?? false;
+      return neg ? !v : v;
+    }),
+  );
+}
+
+// ---- state --------------------------------------------------------------
+
+const [preset, setPresetSignal] = createSignal<PresetId>("intellij");
+const [overrides, setOverridesSignal] = createSignal<Binding[]>([]);
+
+export { overrides, preset };
+
+export function setKeymap(p: PresetId, o: Binding[]) {
+  setPresetSignal(p);
+  setOverridesSignal(o);
+}
+
+/** Preset plus overrides, normalized. `-command` in an override removes that command's bindings. */
+export function bindings(): Binding[] {
+  const removed = new Set(
+    overrides()
+      .filter((o) => o.command.startsWith("-"))
+      .map((o) => o.command.slice(1)),
+  );
+  const base = presetBindings(preset(), isMac).filter((x) => !removed.has(x.command));
+  const added = overrides().filter((o) => !o.command.startsWith("-"));
+  return [...added, ...base].map((x) => ({
+    ...x,
+    key: x.key === "shift shift" ? x.key : normalizeKey(x.key),
+  }));
+}
+
+/** The first binding of a command, for display next to it. */
+export function keyFor(command: string): string | undefined {
+  return bindings().find((x) => x.command === command)?.key;
+}
+
+// ---- dispatch -----------------------------------------------------------
+
+const CHORD_MS = 1500;
+const DOUBLE_SHIFT_MS = 350;
+export const [pendingChord, setPendingChord] = createSignal<string | null>(null);
+let chordTimer: ReturnType<typeof setTimeout> | undefined;
+let lastShiftUp = 0;
+let shiftClean = false;
+
+function clearChord() {
+  clearTimeout(chordTimer);
+  setPendingChord(null);
+}
+
+/**
+ * Handle a key event against the keymap. Returns the command id to run, or
+ * undefined. Events already handled (the editor's own keys) are left alone.
+ */
+export function resolveKeyDown(e: KeyboardEvent): string | undefined {
+  if (e.key === "Shift") {
+    shiftClean = true;
+    return undefined;
+  }
+  shiftClean = false;
+  if (e.defaultPrevented || ["Control", "Alt", "Meta"].includes(e.key)) return undefined;
+  const stroke = strokeOf(e);
+  const all = bindings().filter((x) => evalWhen(x.when));
+  const pending = pendingChord();
+  if (pending) {
+    clearChord();
+    e.preventDefault();
+    return all.find((x) => x.key === `${pending} ${stroke}`)?.command;
+  }
+  const hit = all.find((x) => x.key === stroke);
+  if (hit) {
+    e.preventDefault();
+    return hit.command;
+  }
+  if (all.some((x) => x.key.startsWith(`${stroke} `))) {
+    e.preventDefault();
+    setPendingChord(stroke);
+    chordTimer = setTimeout(clearChord, CHORD_MS);
+  }
+  return undefined;
+}
+
+/** IntelliJ's double Shift: two clean Shift presses in quick succession. */
+export function resolveKeyUp(e: KeyboardEvent): string | undefined {
+  if (e.key !== "Shift" || !shiftClean) return undefined;
+  shiftClean = false;
+  const now = performance.now();
+  const double = now - lastShiftUp < DOUBLE_SHIFT_MS;
+  lastShiftUp = double ? 0 : now;
+  if (!double) return undefined;
+  return bindings().find((x) => x.key === "shift shift" && evalWhen(x.when))?.command;
+}
+
+/** Key sequences bound to more than one command whose `when` could both hold. */
+export function conflicts(list: Binding[] = bindings()): [string, string[]][] {
+  const by = new Map<string, Binding[]>();
+  for (const x of list)
+    by.set(`${x.key}|${x.when ?? ""}`, [...(by.get(`${x.key}|${x.when ?? ""}`) ?? []), x]);
+  return [...by.entries()]
+    .filter(([, v]) => new Set(v.map((x) => x.command)).size > 1)
+    .map(([k, v]) => [k.split("|")[0] ?? k, [...new Set(v.map((x) => x.command))]]);
+}

@@ -1,17 +1,22 @@
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { comboOf, commands, handleKey, prettyKeys } from "./core/commands";
+import { runCommand } from "./core/commands";
+import { focusEditor } from "./core/focus";
+import { defineContext, resolveKeyDown, resolveKeyUp } from "./core/keymap";
 import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
+import { Keys } from "./kit/Keys";
 import { StatusLine, TopStrip } from "./shell/Chrome";
 import { LensView, NodeView, PhoneShell } from "./shell/Layout";
 import { Palette } from "./shell/Palette";
+import { Toasts } from "./shell/Toasts";
 
 const PHONE = "(max-width: 760px)";
 
 const WELCOME = [
-  { label: "Open folder", id: "workspace.openFolder", keys: "mod+o" },
-  { label: "Show all commands", id: "ui.palette.commands", keys: "mod+shift+p" },
-  { label: "Colour theme", id: "ui.theme.pick", keys: "" },
+  { label: "Open folder", id: "workspace.openFolder" },
+  { label: "Show all commands", id: "ui.palette.commands" },
+  { label: "Keymap", id: "ui.keymap.pick" },
+  { label: "Colour theme", id: "ui.theme.pick" },
 ];
 
 /** No workspace yet: the first steps and their keys. */
@@ -21,21 +26,9 @@ function Welcome() {
       <div class="welcome-title">No folder open</div>
       <For each={WELCOME}>
         {(w) => (
-          <button
-            type="button"
-            class="empty-row"
-            onClick={() =>
-              commands()
-                .find((c) => c.id === w.id)
-                ?.run()
-            }
-          >
+          <button type="button" class="empty-row" onClick={() => runCommand(w.id)}>
             <span>{w.label}</span>
-            <Show when={w.keys}>
-              <span class="keys">
-                <For each={prettyKeys(w.keys)}>{(k) => <kbd>{k}</kbd>}</For>
-              </span>
-            </Show>
+            <Keys command={w.id} />
           </button>
         )}
       </For>
@@ -47,23 +40,37 @@ export default function App() {
   const mq = matchMedia(PHONE);
   const [phone, setPhone] = createSignal(mq.matches);
   const onMq = () => setPhone(mq.matches);
+  defineContext("workspaceOpen", () => !!ws());
+  defineContext("lens", () => !!ws()?.lens);
+  defineContext("editorFocus", () => !!document.activeElement?.closest(".cm-editor"));
+  defineContext("phone", phone);
+
   const onKey = (e: KeyboardEvent) => {
     if (paletteOpen()) return;
     // The editor saves; never let the web engine's own save dialog open.
-    if (comboOf(e) === "mod+s") e.preventDefault();
-    if (e.key === "Escape") {
+    if ((e.metaKey || e.ctrlKey) && e.code === "KeyS") e.preventDefault();
+    if (e.key === "Escape" && !e.defaultPrevented) {
       if (ws()?.lens) setLens(false);
+      else focusEditor();
       return;
     }
-    handleKey(e);
+    const id = resolveKeyDown(e);
+    if (id) runCommand(id);
+  };
+  const onKeyUp = (e: KeyboardEvent) => {
+    if (paletteOpen()) return;
+    const id = resolveKeyUp(e);
+    if (id) runCommand(id);
   };
   onMount(() => {
     mq.addEventListener("change", onMq);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
   });
   onCleanup(() => {
     mq.removeEventListener("change", onMq);
     window.removeEventListener("keydown", onKey);
+    window.removeEventListener("keyup", onKeyUp);
   });
 
   return (
@@ -82,6 +89,7 @@ export default function App() {
       </main>
       <StatusLine />
       <Palette />
+      <Toasts />
     </div>
   );
 }

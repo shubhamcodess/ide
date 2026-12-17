@@ -1,7 +1,7 @@
 /** Renders an arrangement: splits, gutters and stacks. Knows nothing about views. */
 import { createSignal, For, type JSX, Show, Suspense } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { commands, prettyKeys } from "../core/commands";
+import { runCommand } from "../core/commands";
 import {
   activate,
   BASE_STACKS,
@@ -20,6 +20,7 @@ import {
   type Workspace,
 } from "../core/layout";
 import { Icon } from "../kit/icons";
+import { Keys } from "../kit/Keys";
 import { VIEW_TYPES, viewTitle } from "../views/registry";
 
 /** Open a menu upward when it would run past the bottom of the window. */
@@ -127,6 +128,7 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
     // biome-ignore lint/a11y/noStaticElementInteractions: a stack is a drop target and focus region, its tabs are the controls
     <section
       class="stack"
+      data-stack={props.stack.id}
       classList={{ focused: focused(), over: over(), ghost: props.stack.views.length === 0 }}
       onPointerDown={() => focusStack(props.stack.id)}
       onDragOver={(e) => {
@@ -162,7 +164,7 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                         classList={{ on: props.stack.active === id }}
                         role="tab"
                         aria-selected={props.stack.active === id}
-                        tabIndex={0}
+                        tabIndex={props.stack.active === id ? 0 : -1}
                         draggable={true}
                         onDragStart={(e) => {
                           e.dataTransfer?.setData("text/plain", id);
@@ -170,7 +172,26 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                         }}
                         onDragEnd={() => setDragging(null)}
                         onClick={() => activate(id)}
-                        onKeyDown={(e) => e.key === "Enter" && activate(id)}
+                        onKeyDown={(e) => {
+                          const list = props.stack.views;
+                          const at = list.indexOf(id);
+                          const go = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+                          if (e.key === "Enter") activate(id);
+                          else if (go) {
+                            e.preventDefault();
+                            const to = list[(at + go + list.length) % list.length];
+                            if (to) {
+                              activate(to);
+                              queueMicrotask(() =>
+                                (
+                                  e.currentTarget.parentElement?.querySelector(
+                                    ".tab.on",
+                                  ) as HTMLElement | null
+                                )?.focus(),
+                              );
+                            }
+                          }
+                        }}
                         onAuxClick={(e) => e.button === 1 && closeView(id)}
                       >
                         <Icon name={VIEW_TYPES[view().type]?.icon ?? "file"} size={14} />
@@ -276,10 +297,10 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
 }
 
 const START = [
-  { label: "Go to file", keys: "mod+p", id: "ui.palette.files" },
-  { label: "Show all commands", keys: "mod+shift+p", id: "ui.palette.commands" },
-  { label: "Open folder", keys: "mod+o", id: "workspace.openFolder" },
-  { label: "Show or hide tray", keys: "mod+j", id: "ui.stack.bottom.toggle" },
+  { label: "Go to file", id: "ui.palette.files" },
+  { label: "Search everything", id: "ui.palette.open" },
+  { label: "Show all commands", id: "ui.palette.commands" },
+  { label: "Show or hide the files", id: "ui.stack.left.toggle" },
 ];
 
 /** What the centre shows with nothing open: the next steps and their keys. */
@@ -288,19 +309,9 @@ function EmptyCentre() {
     <div class="empty-centre">
       <For each={START}>
         {(s) => (
-          <button
-            type="button"
-            class="empty-row"
-            onClick={() =>
-              commands()
-                .find((c) => c.id === s.id)
-                ?.run()
-            }
-          >
+          <button type="button" class="empty-row" onClick={() => runCommand(s.id)}>
             <span>{s.label}</span>
-            <span class="keys">
-              <For each={prettyKeys(s.keys)}>{(k) => <kbd>{k}</kbd>}</For>
-            </span>
+            <Keys command={s.id} />
           </button>
         )}
       </For>

@@ -1,23 +1,14 @@
 /** Top strip and status line (docs/ui.md §10). The palette is in Palette.tsx. */
 import { createSignal, For, Show } from "solid-js";
-import { prettyKeys } from "../core/commands";
+import { runCommand } from "../core/commands";
+import { PRESET_NAMES, pendingChord, preset } from "../core/keymap";
 import { findStack, setLens, state, switchWorkspace, toggleStack, ws } from "../core/layout";
+import { unread } from "../core/notify";
 import { openPalette } from "../core/palette";
 import { status } from "../core/rpc";
 import { cursor } from "../editor/state";
 import { Icon, type IconName } from "../kit/icons";
-
-function Keys(props: { keys?: string }) {
-  return (
-    <Show when={props.keys}>
-      {(k) => (
-        <span class="keys">
-          <For each={prettyKeys(k())}>{(p) => <kbd>{p}</kbd>}</For>
-        </span>
-      )}
-    </Show>
-  );
-}
+import { Keys } from "../kit/Keys";
 
 export function TopStrip(props: { phone: boolean }) {
   const [wsMenu, setWsMenu] = createSignal(false);
@@ -70,7 +61,7 @@ export function TopStrip(props: { phone: boolean }) {
                     <br />
                     <span class="fg3">{w.projects.length} projects</span>
                   </span>
-                  <Keys keys={`mod+alt+${i() + 1}`} />
+                  <Keys command={`workspace.switch.${i() + 1}`} />
                 </button>
               )}
             </For>
@@ -100,7 +91,7 @@ export function TopStrip(props: { phone: boolean }) {
           {props.phone ? "Search" : "Search files, views, commands, or ask the agent"}
         </span>
         <Show when={!props.phone}>
-          <Keys keys="mod+k" />
+          <Keys command="ui.palette.open" />
         </Show>
       </button>
 
@@ -145,6 +136,13 @@ export function StatusLine() {
           {DAEMON_LABEL[status()]}
         </span>
       </span>
+      <Show when={pendingChord()}>
+        {(k) => (
+          <span class="st">
+            <Keys keys={k()} /> pressed, waiting for the next key
+          </span>
+        )}
+      </Show>
       <span class="grow" />
       <Show when={cursor()}>
         {(c) => (
@@ -153,6 +151,24 @@ export function StatusLine() {
           </span>
         )}
       </Show>
+      <button
+        type="button"
+        class="st st-btn"
+        onClick={() => runCommand("ui.keymap.pick")}
+        title="Keymap"
+      >
+        {PRESET_NAMES[preset()]}
+      </button>
+      <button
+        type="button"
+        class="st st-btn num"
+        onClick={() => runCommand("ui.notifications.show")}
+        aria-label={`Notifications, ${unread()} unread`}
+        title="Notifications"
+      >
+        <Icon name="bell" size={13} />
+        <Show when={unread() > 0}>{unread()}</Show>
+      </button>
     </footer>
   );
 }

@@ -4,7 +4,8 @@
  * field expanding rather than a dialog. No dimming; a click outside closes it.
  */
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
-import { commands, prettyKeys } from "../core/commands";
+import { commands } from "../core/commands";
+import { keyFor } from "../core/keymap";
 import { openView, ws } from "../core/layout";
 import {
   closePalette,
@@ -22,6 +23,7 @@ import {
 import { call } from "../core/rpc";
 import { activeSurface } from "../editor/state";
 import { Icon } from "../kit/icons";
+import { Keys } from "../kit/Keys";
 
 interface Row extends PickItem {
   hits: number[];
@@ -71,7 +73,7 @@ function commandItems(): PickItem[] {
   return commands().map((c) => ({
     id: `cmd:${c.id}`,
     label: `${c.category}: ${c.title}`,
-    keys: c.keys,
+    keys: keyFor(c.id),
     icon: "command",
     group: "Commands",
     run: c.run,
@@ -280,13 +282,7 @@ export function Palette() {
                     <span class="pl-desc truncate">{row.description}</span>
                   </Show>
                   <span class="grow" />
-                  <Show when={row.keys}>
-                    {(k) => (
-                      <span class="keys">
-                        <For each={prettyKeys(k())}>{(p) => <kbd>{p}</kbd>}</For>
-                      </span>
-                    )}
-                  </Show>
+                  <Keys keys={row.keys} />
                 </div>
               </>
             )}

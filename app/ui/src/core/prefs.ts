@@ -1,0 +1,70 @@
+/**
+ * User preferences kept in the daemon's settings (layered: default, org, user,
+ * workspace), so they follow the user between the desktop window and browser
+ * mode. The theme is also cached locally so the first paint has no flash.
+ */
+import { createSignal } from "solid-js";
+import { type Appearance, applyTheme, loadAppearance, saveAppearance } from "../kit/theme";
+import { type Binding, overrides, type PresetId, setKeymap } from "./keymap";
+import { notify } from "./notify";
+import { call } from "./rpc";
+
+const [locked, setLocked] = createSignal<string[]>([]);
+
+export { locked };
+
+type Tree = Record<string, unknown>;
+function read(tree: Tree, key: string): unknown {
+  if (key in tree) return tree[key];
+  return key.split(".").reduce<unknown>((at, part) => (at as Tree | undefined)?.[part], tree);
+}
+
+/** Load preferences once the daemon is connected. */
+export async function loadPrefs() {
+  try {
+    const s = await call<{ effective: Tree; locked: string[] }>("settings.get", {});
+    setLocked(s.locked ?? []);
+    const keymap = read(s.effective, "editor.keymap");
+    const extra = read(s.effective, "ui.keymap.overrides");
+    setKeymap(
+      keymap === "vscode" ? "vscode" : "intellij",
+      Array.isArray(extra) ? (extra as Binding[]) : [],
+    );
+    const look = read(s.effective, "ui.appearance") as Partial<Appearance> | undefined;
+    if (look && typeof look === "object") {
+      const a = { ...loadAppearance(), ...look };
+      saveAppearance(a);
+      applyTheme(a);
+    }
+  } catch {
+    // Defaults stay in place; the status line shows the daemon state.
+  }
+}
+
+/** Save one user setting; says why when the organisation has locked it. */
+export async function savePref(key: string, value: unknown): Promise<boolean> {
+  if (locked().includes(key)) {
+    notify({
+      kind: "error",
+      text: `${key} is set by your organisation and cannot be changed here.`,
+    });
+    return false;
+  }
+  try {
+    await call("settings.set", { key, value });
+    return true;
+  } catch (e) {
+    notify({ kind: "error", text: `Could not save ${key}: ${e instanceof Error ? e.message : e}` });
+    return false;
+  }
+}
+
+export async function savePreset(id: PresetId) {
+  setKeymap(id, overrides());
+  if (await savePref("editor.keymap", id))
+    notify({ kind: "success", text: `Keymap: ${id === "vscode" ? "VS Code" : "IntelliJ IDEA"}` });
+}
+
+export function saveAppearancePref(a: Appearance) {
+  void savePref("ui.appearance", a);
+}

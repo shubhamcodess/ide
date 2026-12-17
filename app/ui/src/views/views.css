@@ -192,3 +192,24 @@
   background: var(--c-control);
   color: var(--c-fg);
 }
+
+/* Virtualised lists */
+.vlist {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-2) 0;
+}
+.vlist:focus-visible {
+  outline: none;
+}
+.vlist:focus-visible .row.on {
+  outline: var(--line-w) solid var(--c-accent);
+  outline-offset: -1px;
+}
+.row.on {
+  background: var(--c-accent-soft);
+}
+.tree-row {
+  cursor: default;
+}

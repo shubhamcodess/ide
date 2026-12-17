@@ -1,14 +1,26 @@
-/** File tree of a folder, read lazily through `file.list`. */
-import { createResource, createSignal, For, Show } from "solid-js";
+/**
+ * File tree of a folder, read lazily through `file.list` and drawn with the
+ * virtualised list. Keyboard: ↑ ↓ move, → opens a folder or steps in, ← closes
+ * or steps out, Enter opens, Home/End jump.
+ */
+import { createMemo, createSignal, Show } from "solid-js";
+import { createStore } from "solid-js/store";
 import { openView } from "../core/layout";
 import { call } from "../core/rpc";
 import { Icon } from "../kit/icons";
+import { revealRow, VirtualList } from "../kit/VirtualList";
 import type { ViewProps } from "./registry";
 
 interface Entry {
   name: string;
   dir: boolean;
   size: number;
+}
+interface Row {
+  path: string;
+  name: string;
+  dir: boolean;
+  depth: number;
 }
 
 const HIDDEN = new Set([
@@ -20,71 +32,127 @@ const HIDDEN = new Set([
   "build",
   ".DS_Store",
 ]);
-
-function Dir(props: { root: string; path: string; depth: number }) {
-  const [entries] = createResource(
-    () => props.path,
-    async (path) =>
-      (await call<{ entries: Entry[] }>("file.list", { root: props.root, path })).entries.filter(
-        (e) => !HIDDEN.has(e.name),
-      ),
-  );
-  return (
-    <>
-      <Show when={entries.error}>
-        <div class="row fg3" style={{ "padding-left": `${12 + props.depth * 14}px` }}>
-          Cannot read this folder
-        </div>
-      </Show>
-      <For each={entries()}>
-        {(e) => {
-          const path = props.path ? `${props.path}/${e.name}` : e.name;
-          return e.dir ? (
-            <Folder root={props.root} path={path} name={e.name} depth={props.depth} />
-          ) : (
-            <button
-              type="button"
-              class="row tree-row"
-              style={{ "padding-left": `${12 + props.depth * 14 + 16}px` }}
-              onClick={() => openView("editor", { props: { root: props.root, path } })}
-            >
-              <Icon name="file" size={14} />
-              <span class="truncate">{e.name}</span>
-            </button>
-          );
-        }}
-      </For>
-    </>
-  );
-}
-
-function Folder(props: { root: string; path: string; name: string; depth: number }) {
-  const [open, setOpen] = createSignal(false);
-  return (
-    <>
-      <button
-        type="button"
-        class="row tree-row"
-        aria-expanded={open()}
-        style={{ "padding-left": `${12 + props.depth * 14}px` }}
-        onClick={() => setOpen(!open())}
-      >
-        <Icon name="chevron" size={12} class={open() ? "" : "rot"} />
-        <Icon name="folder" size={14} />
-        <span class="truncate">{props.name}</span>
-      </button>
-      <Show when={open()}>
-        <Dir root={props.root} path={props.path} depth={props.depth + 1} />
-      </Show>
-    </>
-  );
-}
+const ROW_H = 24;
 
 export function FileTree(props: { root: string }) {
+  const [children, setChildren] = createStore<Record<string, Entry[] | "loading" | "error">>({});
+  const [open, setOpen] = createStore<Record<string, boolean>>({});
+  const [sel, setSel] = createSignal(0);
+  let box: HTMLDivElement | undefined;
+
+  const load = (path: string) => {
+    if (children[path]) return;
+    setChildren(path, "loading");
+    call<{ entries: Entry[] }>("file.list", { root: props.root, path })
+      .then((r) =>
+        setChildren(
+          path,
+          r.entries.filter((e) => !HIDDEN.has(e.name)),
+        ),
+      )
+      .catch(() => setChildren(path, "error"));
+  };
+  load("");
+
+  const rows = createMemo(() => {
+    const out: Row[] = [];
+    const walk = (path: string, depth: number) => {
+      const list = children[path];
+      if (!Array.isArray(list)) return;
+      for (const e of list) {
+        const p = path ? `${path}/${e.name}` : e.name;
+        out.push({ path: p, name: e.name, dir: e.dir, depth });
+        if (e.dir && open[p]) walk(p, depth + 1);
+      }
+    };
+    walk("", 0);
+    return out;
+  });
+
+  const toggle = (r: Row, to = !open[r.path]) => {
+    setOpen(r.path, to);
+    if (to) load(r.path);
+  };
+  const activate = (r: Row) =>
+    r.dir ? toggle(r) : openView("editor", { props: { root: props.root, path: r.path } });
+  const move = (i: number) => {
+    const n = Math.max(0, Math.min(i, rows().length - 1));
+    setSel(n);
+    revealRow(box, n, ROW_H);
+  };
+
+  const key = (e: KeyboardEvent) => {
+    const r = rows()[sel()];
+    const keys: Record<string, () => void> = {
+      ArrowDown: () => move(sel() + 1),
+      ArrowUp: () => move(sel() - 1),
+      Home: () => move(0),
+      End: () => move(rows().length - 1),
+      Enter: () => r && activate(r),
+      ArrowRight: () => {
+        if (r?.dir && !open[r.path]) toggle(r, true);
+        else move(sel() + 1);
+      },
+      ArrowLeft: () => {
+        if (r?.dir && open[r.path]) return toggle(r, false);
+        const parent = r?.path.split("/").slice(0, -1).join("/");
+        const at = rows().findIndex((x) => x.path === parent);
+        if (at >= 0) move(at);
+      },
+    };
+    const run = keys[e.key];
+    if (run) {
+      e.preventDefault();
+      run();
+    }
+  };
+
   return (
-    <div class="list scroll" role="tree">
-      <Dir root={props.root} path="" depth={0} />
-    </div>
+    <>
+      <Show when={children[""] === "error"}>
+        <div class="editor-error">This folder cannot be read.</div>
+      </Show>
+      <VirtualList
+        items={rows()}
+        rowHeight={ROW_H}
+        class="tree"
+        role="tree"
+        label="Files"
+        ref={(e) => {
+          box = e;
+        }}
+        onKeyDown={key}
+        activeId={`tree-${sel()}`}
+      >
+        {(r, i) => (
+          // biome-ignore lint/a11y/useKeyWithClickEvents: the tree handles keys for its active row (aria-activedescendant)
+          <div
+            id={`tree-${i}`}
+            tabIndex={-1}
+            role="treeitem"
+            aria-level={r.depth + 1}
+            aria-expanded={r.dir ? !!open[r.path] : undefined}
+            aria-selected={sel() === i}
+            class="row tree-row"
+            classList={{ on: sel() === i }}
+            style={{
+              "padding-left": `${12 + r.depth * 14 + (r.dir ? 0 : 16)}px`,
+              height: `${ROW_H}px`,
+            }}
+            onClick={() => {
+              setSel(i);
+              activate(r);
+            }}
+          >
+            <Show when={r.dir}>
+              <Icon name="chevron" size={12} class={open[r.path] ? "" : "rot"} />
+            </Show>
+            <Icon name={r.dir ? "folder" : "file"} size={14} />
+            <span class="truncate">{r.name}</span>
+          </div>
+        )}
+      </VirtualList>
+    </>
   );
 }
 

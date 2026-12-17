@@ -16,6 +16,8 @@ import {
   saveAppearance,
 } from "../kit/theme";
 import { VIEW_TYPES } from "../views/registry";
+import { cycleFocus, focusEditor } from "./focus";
+import { isMac, PRESET_NAMES, type PresetId, preset } from "./keymap";
 import {
   closeWorkspace,
   focusedView,
@@ -30,15 +32,16 @@ import {
   toggleStack,
   ws,
 } from "./layout";
+import { history, markRead, notify } from "./notify";
 import { pickFolder } from "./os";
 import { openPalette, openPicker, type PickItem } from "./palette";
+import { saveAppearancePref, savePreset } from "./prefs";
 import { call } from "./rpc";
 
 export interface Command {
   id: string;
   title: string;
   category: string;
-  keys?: string; // "mod+k", "mod+shift+l"
   run: () => void;
 }
 
@@ -51,11 +54,19 @@ const moveTo = (where: string) => () => {
 function setAppearance(patch: Partial<Appearance>, commit: boolean) {
   const next = { ...loadAppearance(), ...patch };
   applyTheme(next);
-  if (commit) saveAppearance(next);
+  if (commit) {
+    saveAppearance(next);
+    saveAppearancePref(next);
+  }
 }
 const restore = () => applyTheme(loadAppearance());
 
-const MODE_NAME: Record<Mode, string> = { dark: "Dark", light: "Light", system: "Match system" };
+const MODE_NAME: Record<Mode, string> = {
+  dark: "Dark",
+  light: "Light",
+  contrast: "High contrast",
+  system: "Match system",
+};
 
 function themePicker() {
   const current = loadAppearance();
@@ -77,6 +88,13 @@ function themePicker() {
           });
         }
       }
+      out.push({
+        id: "contrast",
+        label: `${MODE_NAME.contrast} · keep accent`,
+        group: "Other",
+        preview: () => setAppearance({ mode: "contrast" }, false),
+        run: () => setAppearance({ mode: "contrast" }, true),
+      });
       out.push({
         id: "system",
         label: `${MODE_NAME.system} · keep accent`,
@@ -147,11 +165,7 @@ async function openFolderCommand() {
             call("file.list", { root: path, path: "" })
               .then(() => openFolder(path))
               .catch(() =>
-                openPicker({
-                  title: "Open folder",
-                  placeholder: "That folder cannot be read. Try another path",
-                  items: () => [],
-                }),
+                notify({ kind: "error", text: `Cannot open ${path}: the folder cannot be read.` }),
               );
           },
         },
@@ -181,6 +195,41 @@ async function measureTyping() {
   });
 }
 
+function notificationsPicker() {
+  markRead();
+  openPicker({
+    title: "Notifications",
+    placeholder: "Recent notifications, newest first",
+    items: () => {
+      const list = history();
+      if (!list.length)
+        return [{ id: "none", label: "No notifications", disabled: true, run: () => {} }];
+      return list.map((n) => ({
+        id: String(n.id),
+        label: n.text,
+        description: n.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        group: n.kind === "error" ? "Errors" : "Messages",
+        run: () => n.actions?.[0]?.run(),
+      }));
+    },
+  });
+}
+
+function keymapPicker() {
+  const current = preset();
+  openPicker({
+    title: "Keymap",
+    placeholder: "Pick the shortcuts you already know",
+    items: () =>
+      (Object.keys(PRESET_NAMES) as PresetId[]).map((id) => ({
+        id,
+        label: PRESET_NAMES[id],
+        description: id === current ? "current" : isMac ? "macOS keys" : "Windows and Linux keys",
+        run: () => void savePreset(id),
+      })),
+  });
+}
+
 function densityPicker() {
   const opts: [Density, string, string][] = [
     ["compact", "Compact", "26 px rows"],
@@ -207,28 +256,24 @@ export function commands(): Command[] {
       id: "ui.palette.files",
       title: "Go to file",
       category: "Go",
-      keys: "mod+p",
       run: () => openPalette(""),
     },
     {
       id: "ui.palette.commands",
       title: "Show all commands",
       category: "View",
-      keys: "mod+shift+p",
       run: () => openPalette(">"),
     },
     {
       id: "ui.palette.line",
       title: "Go to line",
       category: "Go",
-      keys: isMac ? "ctrl+g" : "mod+g",
       run: () => openPalette(":"),
     },
     {
       id: "ui.palette.open",
       title: "Search everything",
       category: "Go",
-      keys: "mod+k",
       run: () => openPalette(""),
     },
     {
@@ -241,42 +286,36 @@ export function commands(): Command[] {
       id: "workspace.openFolder",
       title: "Open folder…",
       category: "File",
-      keys: "mod+o",
       run: () => void openFolderCommand(),
     },
     {
       id: "ui.lens.toggle",
       title: "Lens: keep only what this task needs",
       category: "View",
-      keys: "mod+shift+l",
       run: () => setLens(),
     },
     {
       id: "ui.stack.left.toggle",
       title: "Show or hide left stack",
       category: "View",
-      keys: "mod+b",
       run: () => toggleStack("left"),
     },
     {
       id: "ui.stack.right.toggle",
       title: "Show or hide right stack",
       category: "View",
-      keys: "mod+alt+b",
       run: () => toggleStack("right"),
     },
     {
       id: "ui.stack.bottom.toggle",
       title: "Show or hide tray",
       category: "View",
-      keys: "mod+j",
       run: () => toggleStack("bottom"),
     },
     {
       id: "ui.view.toMain",
       title: "Move focused view to the centre",
       category: "View",
-      keys: "mod+shift+m",
       run: moveTo("main"),
     },
     {
@@ -301,7 +340,6 @@ export function commands(): Command[] {
       id: "ui.view.splitRight",
       title: "Split focused view right",
       category: "View",
-      keys: "mod+\\",
       run: () => {
         const v = focusedView();
         if (v) splitView(v.id, "row");
@@ -322,6 +360,26 @@ export function commands(): Command[] {
         if (w) closeWorkspace(w.id);
       },
     },
+    {
+      id: "ui.notifications.show",
+      title: "Show notifications",
+      category: "View",
+      run: notificationsPicker,
+    },
+    { id: "ui.keymap.pick", title: "Keymap", category: "Preferences", run: keymapPicker },
+    {
+      id: "ui.focus.nextStack",
+      title: "Focus next stack",
+      category: "View",
+      run: () => cycleFocus(1),
+    },
+    {
+      id: "ui.focus.prevStack",
+      title: "Focus previous stack",
+      category: "View",
+      run: () => cycleFocus(-1),
+    },
+    { id: "ui.focus.editor", title: "Focus the editor", category: "View", run: focusEditor },
     { id: "ui.theme.pick", title: "Colour theme", category: "Preferences", run: themePicker },
     {
       id: "ui.theme.accent",
@@ -340,54 +398,22 @@ export function commands(): Command[] {
       run: () => openView(type, { singleton: true }),
     });
   }
-  state.workspaces.forEach((w, i) => {
+  for (let i = 1; i <= 9; i++) {
+    const w = state.workspaces[i - 1];
+    if (!w) break;
     list.push({
-      id: `workspace.switch.${w.id}`,
+      id: `workspace.switch.${i}`,
       title: `Switch to ${w.name}`,
       category: "Workspace",
-      keys: `mod+alt+${i + 1}`,
       run: () => switchWorkspace(w.id),
     });
-  });
+  }
   return list;
 }
 
-const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-
-export function comboOf(e: KeyboardEvent): string {
-  const parts: string[] = [];
-  if (isMac ? e.metaKey : e.ctrlKey) parts.push("mod");
-  if (isMac && e.ctrlKey) parts.push("ctrl");
-  if (e.altKey) parts.push("alt");
-  if (e.shiftKey) parts.push("shift");
-  const key = e.code.startsWith("Digit")
-    ? e.code.slice(5)
-    : e.code.startsWith("Key")
-      ? e.code.slice(3).toLowerCase()
-      : e.key.toLowerCase();
-  parts.push(key);
-  return parts.join("+");
-}
-
-const KEY_NAME: Record<string, [string, string]> = {
-  mod: ["⌘", "Ctrl"],
-  ctrl: ["⌃", "Ctrl"],
-  alt: ["⌥", "Alt"],
-  shift: ["⇧", "Shift"],
-};
-
-export function prettyKeys(keys: string): string[] {
-  return keys.split("+").map((k) => {
-    const named = KEY_NAME[k];
-    return named ? (isMac ? named[0] : named[1]) : k.toUpperCase();
-  });
-}
-
-export function handleKey(e: KeyboardEvent): boolean {
-  const combo = comboOf(e);
-  const cmd = commands().find((c) => c.keys === combo);
-  if (!cmd) return false;
-  e.preventDefault();
-  cmd.run();
-  return true;
+/** Run a command by id (keymaps, buttons, menus). */
+export function runCommand(id: string): boolean {
+  const cmd = commands().find((c) => c.id === id);
+  cmd?.run();
+  return !!cmd;
 }

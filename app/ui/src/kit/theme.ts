@@ -7,7 +7,7 @@
  * agent hues rotate from it. Lightness steps per mode are in STEPS.
  */
 
-export type Mode = "dark" | "light" | "system";
+export type Mode = "dark" | "light" | "contrast" | "system";
 export type Density = "compact" | "cozy";
 
 export interface Appearance {
@@ -67,6 +67,26 @@ export function hexToOklch(hex: string): [number, number, number] {
 const ok = (l: number, c: number, h: number, a?: number) =>
   `oklch(${l.toFixed(3)} ${c.toFixed(3)} ${(((h % 360) + 360) % 360).toFixed(1)}${a === undefined ? "" : ` / ${a}`})`;
 
+const CONTRAST = {
+  nc: 0,
+  canvas: 0.1,
+  panel: 0.12,
+  raised: 0.16,
+  control: 0.2,
+  controlHover: 0.28,
+  controlActive: 0.34,
+  line: 0.72,
+  lineStrong: 0.95,
+  fg: 0.99,
+  fg2: 0.92,
+  fg3: 0.82,
+  accent: 0.86,
+  onAccent: 0.1,
+  soft: 0.32,
+  shadow: 0,
+  shadowA: 0,
+};
+
 const STEPS = {
   dark: {
     nc: 0.012,
@@ -110,9 +130,10 @@ const STEPS = {
 
 const STATUS = { ok: 150, warn: 65, danger: 25, info: 210 };
 
-export function palette(seed: string, dark: boolean): Record<string, string> {
+export function palette(seed: string, mode: "dark" | "light" | "contrast"): Record<string, string> {
   const [, sc, h] = hexToOklch(seed);
-  const s = dark ? STEPS.dark : STEPS.light;
+  const dark = mode !== "light";
+  const s = mode === "contrast" ? CONTRAST : dark ? STEPS.dark : STEPS.light;
   const tint = Math.min(sc * 0.12, s.nc);
   const n = (l: number) => ok(l, tint, h);
   const ac = Math.min(sc, 0.15);
@@ -153,16 +174,19 @@ export function palette(seed: string, dark: boolean): Record<string, string> {
   return out;
 }
 
-export function isDark(mode: Mode): boolean {
-  if (mode === "system") return matchMedia("(prefers-color-scheme: dark)").matches;
-  return mode === "dark";
+/** The concrete scheme a mode resolves to (system follows the OS, including its contrast setting). */
+export function resolveMode(mode: Mode): "dark" | "light" | "contrast" {
+  if (mode !== "system") return mode;
+  if (matchMedia("(prefers-contrast: more)").matches) return "contrast";
+  return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 export function applyTheme(a: Appearance): void {
   const root = document.documentElement;
-  const dark = isDark(a.mode);
-  for (const [k, v] of Object.entries(palette(a.seed, dark))) root.style.setProperty(`--c-${k}`, v);
+  const mode = resolveMode(a.mode);
+  const dark = mode !== "light";
+  for (const [k, v] of Object.entries(palette(a.seed, mode))) root.style.setProperty(`--c-${k}`, v);
   root.style.setProperty("--density", String(DENSITY[a.density]));
   root.style.colorScheme = dark ? "dark" : "light";
-  root.dataset.mode = dark ? "dark" : "light";
+  root.dataset.mode = mode;
 }
