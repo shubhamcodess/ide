@@ -5,7 +5,7 @@
  * "Category: Title".
  */
 
-import { activeSurface } from "../editor/state";
+import { activeSurface, setRevealTick } from "../editor/state";
 import {
   type Appearance,
   applyTheme,
@@ -359,6 +359,27 @@ export function commands(): Command[] {
         const w = ws();
         if (w) closeWorkspace(w.id);
       },
+    },
+    {
+      id: "ui.files.reveal",
+      title: "Select opened file in the files",
+      category: "View",
+      run: () => {
+        openView("files", { singleton: true });
+        setRevealTick((n) => n + 1);
+      },
+    },
+    {
+      id: "ui.settings.open",
+      title: "Open settings",
+      category: "Preferences",
+      run: () => openView("settings", { singleton: true }),
+    },
+    {
+      id: "ui.keymap.open",
+      title: "Open keymap",
+      category: "Preferences",
+      run: () => openView("keymap", { singleton: true }),
     },
     {
       id: "ui.notifications.show",

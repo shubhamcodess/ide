@@ -3,10 +3,11 @@
  * virtualised list. Keyboard: ↑ ↓ move, → opens a folder or steps in, ← closes
  * or steps out, Enter opens, Home/End jump.
  */
-import { createMemo, createSignal, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { openView } from "../core/layout";
 import { call } from "../core/rpc";
+import { activeFile, revealTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { revealRow, VirtualList } from "../kit/VirtualList";
 import type { ViewProps } from "./registry";
@@ -40,19 +41,27 @@ export function FileTree(props: { root: string }) {
   const [sel, setSel] = createSignal(0);
   let box: HTMLDivElement | undefined;
 
-  const load = (path: string) => {
-    if (children[path]) return;
+  const pendingLoads = new Map<string, Promise<void>>();
+  const load = (path: string): Promise<void> => {
+    if (Array.isArray(children[path])) return Promise.resolve();
+    const going = pendingLoads.get(path);
+    if (going) return going;
     setChildren(path, "loading");
-    call<{ entries: Entry[] }>("file.list", { root: props.root, path })
-      .then((r) =>
+    const p = call<{ entries: Entry[] }>("file.list", { root: props.root, path })
+      .then((r) => {
         setChildren(
           path,
           r.entries.filter((e) => !HIDDEN.has(e.name)),
-        ),
-      )
-      .catch(() => setChildren(path, "error"));
+        );
+      })
+      .catch(() => {
+        setChildren(path, "error");
+      })
+      .finally(() => pendingLoads.delete(path));
+    pendingLoads.set(path, p);
+    return p;
   };
-  load("");
+  void load("");
 
   const rows = createMemo(() => {
     const out: Row[] = [];
@@ -71,7 +80,7 @@ export function FileTree(props: { root: string }) {
 
   const toggle = (r: Row, to = !open[r.path]) => {
     setOpen(r.path, to);
-    if (to) load(r.path);
+    if (to) void load(r.path);
   };
   const activate = (r: Row) =>
     r.dir ? toggle(r) : openView("editor", { props: { root: props.root, path: r.path } });
@@ -80,6 +89,23 @@ export function FileTree(props: { root: string }) {
     setSel(n);
     revealRow(box, n, ROW_H);
   };
+
+  /** Open every folder above a file, then select and show it. */
+  const reveal = async (path: string) => {
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      await load(parts.slice(0, i - 1).join("/"));
+      setOpen(parts.slice(0, i).join("/"), true);
+    }
+    await load(parts.slice(0, -1).join("/"));
+    const at = rows().findIndex((r) => r.path === path);
+    if (at >= 0) move(at);
+  };
+  createEffect(
+    on([activeFile, revealTick], ([f]) => {
+      if (f && f.root === props.root) void reveal(f.path);
+    }),
+  );
 
   const key = (e: KeyboardEvent) => {
     const r = rows()[sel()];

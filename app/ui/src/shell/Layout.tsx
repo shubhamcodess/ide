@@ -215,6 +215,19 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
             </For>
           </div>
           <div class="tabbar-actions">
+            <For each={(active() && VIEW_TYPES[active()?.type ?? ""]?.actions) || []}>
+              {(a) => (
+                <button
+                  type="button"
+                  class="icon-btn"
+                  aria-label={a.label}
+                  title={a.label}
+                  onClick={() => runCommand(a.command)}
+                >
+                  <Icon name={a.icon} size={15} />
+                </button>
+              )}
+            </For>
             <button
               type="button"
               class="icon-btn"

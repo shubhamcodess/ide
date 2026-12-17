@@ -20,6 +20,8 @@ export interface ViewType {
   /** Views kept beside this one in Lens. */
   related?: string[];
   component: Component<ViewProps>;
+  /** Buttons in the stack header while this view is active: each runs a command. */
+  actions?: { icon: IconName; label: string; command: string }[];
 }
 
 const pick = <K extends string>(load: () => Promise<Record<K, Component<ViewProps>>>, key: K) =>
@@ -27,6 +29,7 @@ const pick = <K extends string>(load: () => Promise<Record<K, Component<ViewProp
 
 const tree = () => import("./tree");
 const code = () => import("./code");
+const prefs = () => import("./prefs");
 
 /**
  * Only view types with a working backend are registered. The rest (agent
@@ -39,7 +42,22 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     icon: "folder",
     home: "left",
     singleton: true,
+    actions: [{ icon: "target", label: "Select opened file", command: "ui.files.reveal" }],
     component: pick(tree, "Files"),
+  },
+  settings: {
+    title: "Settings",
+    icon: "settings",
+    home: "main",
+    singleton: true,
+    component: pick(prefs, "Settings"),
+  },
+  keymap: {
+    title: "Keymap",
+    icon: "keyboard",
+    home: "main",
+    singleton: true,
+    component: pick(prefs, "KeymapEditor"),
   },
   editor: {
     title: "Editor",

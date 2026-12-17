@@ -10,3 +10,10 @@ export const [docInfo, setDocInfo] = createSignal<{
 
 /** The editor that last had focus, for commands that act on it. */
 export const [activeSurface, setActiveSurface] = createSignal<EditorSurface | null>(null);
+
+/** The file in the editor that was opened or focused last; the tree follows it. */
+export const [activeFile, setActiveFile] = createSignal<{ root: string; path: string } | null>(
+  null,
+);
+/** Bumped by "Select opened file" to reveal even when the file did not change. */
+export const [revealTick, setRevealTick] = createSignal(0);

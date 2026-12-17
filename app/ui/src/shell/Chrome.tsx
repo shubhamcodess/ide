@@ -117,24 +117,29 @@ export function TopStrip(props: { phone: boolean }) {
 }
 
 const DAEMON_LABEL = {
-  connected: "Daemon connected",
-  connecting: "Connecting to daemon",
-  offline: "Daemon offline",
+  connected: "Connected to the local service",
+  connecting: "Reconnecting to the local service",
+  offline: "The local service is not running",
 };
 
 export function StatusLine() {
   return (
     <footer class="statusbar">
-      <span class="st">
-        <span
-          classList={{
-            "s-ok": status() === "connected",
-            "s-warn": status() === "connecting",
-            "s-danger": status() === "offline",
-          }}
-        >
-          {DAEMON_LABEL[status()]}
-        </span>
+      <span
+        class="st"
+        role="status"
+        classList={{
+          "s-ok": status() === "connected",
+          "s-warn": status() === "connecting",
+          "s-danger": status() === "offline",
+        }}
+        title={DAEMON_LABEL[status()]}
+        aria-label={DAEMON_LABEL[status()]}
+      >
+        <Icon name="plug" size={13} />
+        <Show when={status() !== "connected"}>
+          {status() === "offline" ? "Offline" : "Reconnecting"}
+        </Show>
       </span>
       <Show when={pendingChord()}>
         {(k) => (
@@ -154,10 +159,11 @@ export function StatusLine() {
       <button
         type="button"
         class="st st-btn"
-        onClick={() => runCommand("ui.keymap.pick")}
-        title="Keymap"
+        onClick={() => runCommand("ui.keymap.open")}
+        title={`Keymap: ${PRESET_NAMES[preset()]} keys`}
+        aria-label={`Keymap: ${PRESET_NAMES[preset()]} keys`}
       >
-        {PRESET_NAMES[preset()]}
+        <Icon name="keyboard" size={14} />
       </button>
       <button
         type="button"

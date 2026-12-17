@@ -1,7 +1,7 @@
 /** The editor view: an EditorSurface bound to one file of a root folder. */
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { notify } from "../core/notify";
-import { activeSurface, setActiveSurface, setCursor } from "./state";
+import { activeSurface, setActiveFile, setActiveSurface, setCursor } from "./state";
 import { type EditorSurface, openSurface } from "./surface";
 
 export function RealEditor(props: { root: string; path: string; onDirty?: (d: boolean) => void }) {
@@ -24,6 +24,7 @@ export function RealEditor(props: { root: string; path: string; onDirty?: (d: bo
       if (gone) surface.destroy();
       else {
         setActiveSurface(surface);
+        setActiveFile({ root: props.root, path: props.path });
         surface.focus();
       }
     } catch (e) {

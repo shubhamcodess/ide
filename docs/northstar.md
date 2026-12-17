@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.19 · 2026-12-18 (build status in §20, decisions D-024 onwards in §21, UI stage plan in §24, UI design guide in `docs/ui.md`)
+> Status: Living document · v0.20 · 2026-12-18 (build status in §20, decisions D-024 onwards in §21, UI stage plan in §24, UI design guide in `docs/ui.md`)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -852,7 +852,7 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
-### Build status (v0.19, 2026-12-18)
+### Build status (v0.20, 2026-12-18)
 
 Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). The UI stage is planned ground up in §24 and built as phases U0–U8 below. Just before the UI stage, every built feature gets a smoke test on the product owner's own microservice; until then public services stand in for it. Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
 
@@ -1051,11 +1051,13 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Backend gaps:** keymap and layout storage per user and workspace (settings or a small projection).
 - **Exit:** every command reachable from palette and keys; a user picks either preset and drives open, navigate, search, run and commit by keyboard (Phase 2's keymap criterion); palette ≤ 50 ms per keystroke; screen-reader names and focus order checked on every primitive.
 
-**U1 status (2026-12-18): split in two. U1a built; U1b (settings screen, keymap editor) waits for its mocks to be agreed (AGENTS rule 6).**
+**U1 status (2026-12-18): U1a and U1b built (U1b layout agreed in text by the product owner).**
 
 - **U1a built:** the keymap engine (`app/ui/src/core/keymap.ts`): IntelliJ IDEA (default) and VS Code presets with macOS and Windows/Linux variants as data on stable command ids, two-stroke chords with a status-line hint, IntelliJ's double Shift, `when` expressions over context keys (`editorFocus`, `workspaceOpen`, `lens`, `phone`), user overrides with `-command` removal, and conflict detection; *Preferences: Keymap*; the focus manager (F6 / Shift+F6 cycle stacks, Esc returns to the editor or leaves Lens, roving focus and arrow keys in tab strips); a high-contrast theme and *Match system* following the OS contrast setting; preferences (keymap, overrides, theme) stored in the user's daemon settings and loaded on every connect, with org-locked keys refused and explained; notifications (at most three toasts, errors sticky, history in the palette, unread count in the status line); one virtualised list, with the file tree rebuilt on it (↑ ↓ ← → Enter Home End, `tree`/`treeitem` roles); key caps everywhere from the active keymap.
 - **Checked by hand in the browser:** double Shift, ⌘⇧A, ⌘1 (IntelliJ); ⌘K Z chord with hint, Esc leaving Lens (VS Code); the preset stored in the daemon and reloaded.
-- **Not done yet (U1b and gaps):** the settings screen with org-locked values, the keymap editor (search, overrides, conflict view, import of VS Code `keybindings.json` and IntelliJ keymap XML); arrangements are kept per window in local storage, not in the daemon (D-113); a screen-reader pass on every primitive; menus and dialogs as kit primitives (menus exist inline in stacks); tests.
+- **U1b built:** *Settings* as a view (⌘, / Ctrl+Alt+S): sections (Appearance, Keymap, Advanced, Organisation), search, inline controls, values the organisation set shown with a lock and not editable, every other daemon setting editable as a value; *Keymap* as a view (⌘K ⌘S, or the keyboard icon in the status line): preset choice, search by command or key, *Change* records one or two strokes and shows clashes before saving, *Remove*, *Reset*, a *Conflicts* filter, import of VS Code `keybindings.json` and IntelliJ keymap XML for the commands that have an equivalent (the rest are counted and reported). Also from review: the status line uses icons (connection, keymap, notifications) with text only when something is wrong and no product names; the file tree follows the open file (opens its folders and selects it), and a *Select opened file* button on the Files tab does it on demand (views can now put command buttons in their stack header).
+- **Checked by hand:** the tree reveal, ⌘, opening Settings, the keymap editor listing commands and recording ⇧⌘P with its clash shown; import was not tried with real files.
+- **Gaps:** Settings and Keymap need an open workspace to open (with none, the welcome list offers the keymap and theme pickers); arrangements are kept per window in local storage, not in the daemon (D-113); a screen-reader pass on every primitive; menus and dialogs as kit primitives (menus exist inline in stacks); tests.
 
 ### Phase U2 — Editor, navigation, search and terminal
 
@@ -1241,6 +1243,9 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-114 | Keymaps are data on stable command ids: one or two strokes (`mod` is ⌘ or Ctrl), IntelliJ's double Shift, `when` expressions, chords wait 1.5 s with a hint in the status line, overrides on top of the preset; F6 cycles stacks and Ctrl/⌘+Alt+1–9 switch workspaces in both presets | 9 |
 | D-115 | A high-contrast theme from the same tokens; *Match system* follows the OS dark and contrast settings | 9 |
 | D-116 | One virtualised list with a fixed row height serves every long list; trees are flattened into it and use `aria-activedescendant` for keyboard and screen readers | 2, 7, 9 |
+| D-117 | Settings and the keymap editor are ordinary views; organisation-locked values are shown with a lock and never editable; imported keymaps map only commands with an equivalent here and report the rest | 6, 9 |
+| D-118 | The status line carries no product names: state is an icon with a tooltip, and words appear only when something needs attention | 9 |
+| D-119 | The file tree follows the open file by default; *Select opened file* does it on demand | 9 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

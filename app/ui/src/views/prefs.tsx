@@ -1,0 +1,626 @@
+/**
+ * Settings and the keymap editor (U1b, northstar §24.3 item 18). Both are
+ * ordinary views. Values come from the daemon's layered settings; a value the
+ * organisation set is shown with a lock and cannot be changed here.
+ */
+import { createMemo, createResource, createSignal, For, type JSX, Show } from "solid-js";
+import { commands } from "../core/commands";
+import {
+  type Binding,
+  bindings,
+  conflicts,
+  isMac,
+  normalizeKey,
+  overrides,
+  PRESET_NAMES,
+  type PresetId,
+  preset,
+  presetBindings,
+  setRecording,
+  strokeOf,
+} from "../core/keymap";
+import { notify } from "../core/notify";
+import {
+  locked,
+  readSettings,
+  saveAppearancePref,
+  saveOverrides,
+  savePref,
+  savePreset,
+} from "../core/prefs";
+import { status } from "../core/rpc";
+import { Icon } from "../kit/icons";
+import { Keys } from "../kit/Keys";
+import {
+  type Appearance,
+  applyTheme,
+  DEFAULT_APPEARANCE,
+  loadAppearance,
+  SEEDS,
+  saveAppearance,
+} from "../kit/theme";
+
+type Tree = Record<string, unknown>;
+
+function flatten(tree: Tree, prefix = "", out: [string, unknown][] = []): [string, unknown][] {
+  for (const [k, v] of Object.entries(tree)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v)) flatten(v as Tree, key, out);
+    else out.push([key, v]);
+  }
+  return out;
+}
+
+function Choice<T extends string>(props: {
+  value: T;
+  options: [T, string][];
+  disabled?: boolean;
+  onPick: (v: T) => void;
+}) {
+  return (
+    <div class="segmented">
+      <For each={props.options}>
+        {([v, label]) => (
+          <button
+            type="button"
+            class="btn sm"
+            aria-pressed={props.value === v}
+            classList={{ on: props.value === v }}
+            disabled={props.disabled}
+            onClick={() => props.onPick(v)}
+          >
+            {label}
+          </button>
+        )}
+      </For>
+    </div>
+  );
+}
+
+interface Row {
+  key: string;
+  section: string;
+  title: string;
+  description: string;
+  control: () => JSX.Element;
+}
+
+const SECTIONS = ["Appearance", "Keymap", "Advanced", "Organisation"] as const;
+
+export function Settings() {
+  const [section, setSection] = createSignal<string>("Appearance");
+  const [query, setQuery] = createSignal("");
+  const [look, setLook] = createSignal<Appearance>(loadAppearance());
+  const [data, { refetch }] = createResource(
+    () => status() === "connected",
+    () => readSettings(),
+  );
+  const isLocked = (k: string) => locked().some((l) => l === k || k.startsWith(`${l}.`));
+
+  const setAppearance = (patch: Partial<Appearance>) => {
+    const next = { ...look(), ...patch };
+    setLook(next);
+    applyTheme(next);
+    saveAppearance(next);
+    saveAppearancePref(next);
+  };
+
+  const known: Row[] = [
+    {
+      key: "ui.appearance.mode",
+      section: "Appearance",
+      title: "Mode",
+      description: "Dark, light, high contrast, or follow the operating system.",
+      control: () => (
+        <Choice
+          value={look().mode}
+          disabled={isLocked("ui.appearance")}
+          options={[
+            ["dark", "Dark"],
+            ["light", "Light"],
+            ["contrast", "High contrast"],
+            ["system", "System"],
+          ]}
+          onPick={(mode) => setAppearance({ mode })}
+        />
+      ),
+    },
+    {
+      key: "ui.appearance.seed",
+      section: "Appearance",
+      title: "Accent colour",
+      description: "One colour builds the whole theme.",
+      control: () => (
+        <div class="swatches">
+          <For each={SEEDS}>
+            {(s) => (
+              <button
+                type="button"
+                class="swatch"
+                classList={{ on: look().seed === s.hex }}
+                style={{ background: s.hex }}
+                title={s.name}
+                aria-label={s.name}
+                disabled={isLocked("ui.appearance")}
+                onClick={() => setAppearance({ seed: s.hex })}
+              />
+            )}
+          </For>
+          <input
+            class="input mono hex"
+            value={look().seed}
+            aria-label="Accent colour as hex"
+            disabled={isLocked("ui.appearance")}
+            onChange={(e) => {
+              const v = e.currentTarget.value.trim().toLowerCase();
+              if (/^#[0-9a-f]{6}$/.test(v)) setAppearance({ seed: v });
+              else e.currentTarget.value = look().seed;
+            }}
+          />
+        </div>
+      ),
+    },
+    {
+      key: "ui.appearance.density",
+      section: "Appearance",
+      title: "Density",
+      description: "Row and control height.",
+      control: () => (
+        <Choice
+          value={look().density}
+          disabled={isLocked("ui.appearance")}
+          options={[
+            ["compact", "Compact"],
+            ["cozy", "Cozy"],
+          ]}
+          onPick={(density) => setAppearance({ density })}
+        />
+      ),
+    },
+    {
+      key: "editor.keymap",
+      section: "Keymap",
+      title: "Keymap",
+      description: "Shortcuts from the IDE you already know. Change single keys in Open keymap.",
+      control: () => (
+        <Choice
+          value={preset()}
+          disabled={isLocked("editor.keymap")}
+          options={(Object.keys(PRESET_NAMES) as PresetId[]).map((id) => [id, PRESET_NAMES[id]])}
+          onPick={(id) => void savePreset(id)}
+        />
+      ),
+    },
+  ];
+
+  const advanced = createMemo<Row[]>(() => {
+    const eff = data()?.effective;
+    if (!eff) return [];
+    return flatten(eff)
+      .filter(([k]) => !k.startsWith("ui.") && k !== "editor.keymap")
+      .map(([key, value]) => ({
+        key,
+        section: isLocked(key) ? "Organisation" : "Advanced",
+        title: key,
+        description: "",
+        control: () => (
+          <input
+            class="input mono value"
+            value={JSON.stringify(value)}
+            aria-label={key}
+            disabled={isLocked(key)}
+            onChange={async (e) => {
+              const raw = e.currentTarget.value;
+              let v: unknown = raw;
+              try {
+                v = JSON.parse(raw);
+              } catch {
+                // Plain text is a string value.
+              }
+              if (await savePref(key, v)) {
+                notify({ kind: "success", text: `${key} saved` });
+                void refetch();
+              }
+            }}
+          />
+        ),
+      }));
+  });
+
+  const rows = createMemo(() => {
+    const q = query().trim().toLowerCase();
+    const all = [...known, ...advanced()];
+    if (q)
+      return all.filter((r) => `${r.title} ${r.key} ${r.description}`.toLowerCase().includes(q));
+    return all.filter((r) => r.section === section());
+  });
+
+  return (
+    <div class="prefs">
+      <nav class="prefs-nav" aria-label="Settings sections">
+        <For each={SECTIONS}>
+          {(s) => (
+            <button
+              type="button"
+              class="row"
+              classList={{ on: !query() && section() === s }}
+              onClick={() => {
+                setQuery("");
+                setSection(s);
+              }}
+            >
+              {s}
+            </button>
+          )}
+        </For>
+      </nav>
+      <div class="prefs-main">
+        <div class="prefs-bar">
+          <Icon name="search" size={14} />
+          <input
+            class="prefs-search"
+            placeholder="Search settings"
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+          />
+        </div>
+        <div class="prefs-list scroll">
+          <For
+            each={rows()}
+            fallback={
+              <div class="prefs-empty">
+                {section() === "Organisation" && !query()
+                  ? "Your organisation has not locked any settings."
+                  : "No settings match."}
+              </div>
+            }
+          >
+            {(r) => (
+              <div class="pref">
+                <div class="pref-text">
+                  <div class="pref-title">
+                    <span class={r.description ? "" : "mono"}>{r.title}</span>
+                    <Show when={isLocked(r.key)}>
+                      <span class="pref-lock" title="Set by your organisation">
+                        <Icon name="lock" size={12} /> Set by your organisation
+                      </span>
+                    </Show>
+                  </div>
+                  <Show when={r.description}>
+                    <div class="pref-desc">{r.description}</div>
+                  </Show>
+                </div>
+                <div class="pref-control">{r.control()}</div>
+                <Show when={r.section === "Appearance" && !isLocked("ui.appearance")}>
+                  <button
+                    type="button"
+                    class="btn ghost sm"
+                    onClick={() =>
+                      setAppearance({
+                        [r.key.split(".").pop() ?? ""]: (DEFAULT_APPEARANCE as unknown as Tree)[
+                          r.key.split(".").pop() ?? ""
+                        ],
+                      } as Partial<Appearance>)
+                    }
+                  >
+                    Reset
+                  </button>
+                </Show>
+              </div>
+            )}
+          </For>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---- keymap editor --------------------------------------------------------
+
+/** VS Code and IntelliJ action ids this product has an equivalent for. */
+const VSCODE_IDS: Record<string, string> = {
+  "workbench.action.quickOpen": "ui.palette.files",
+  "workbench.action.showCommands": "ui.palette.commands",
+  "workbench.action.gotoLine": "ui.palette.line",
+  "workbench.action.toggleSidebarVisibility": "ui.stack.left.toggle",
+  "workbench.action.togglePanel": "ui.stack.bottom.toggle",
+  "workbench.action.toggleAuxiliaryBar": "ui.stack.right.toggle",
+  "workbench.action.toggleZenMode": "ui.lens.toggle",
+  "workbench.action.splitEditor": "ui.view.splitRight",
+  "workbench.action.files.openFolder": "workspace.openFolder",
+  "workbench.action.closeFolder": "workspace.close",
+  "workbench.action.selectTheme": "ui.theme.pick",
+  "workbench.action.openSettings": "ui.settings.open",
+  "workbench.action.openGlobalKeybindings": "ui.keymap.open",
+  "workbench.files.action.showActiveFileInExplorer": "ui.files.reveal",
+};
+const INTELLIJ_IDS: Record<string, string> = {
+  SearchEverywhere: "ui.palette.open",
+  GotoFile: "ui.palette.files",
+  GotoAction: "ui.palette.commands",
+  GotoLine: "ui.palette.line",
+  ActivateProjectToolWindow: "ui.stack.left.toggle",
+  ActivateTerminalToolWindow: "ui.stack.bottom.toggle",
+  HideAllWindows: "ui.lens.toggle",
+  QuickChangeScheme: "ui.theme.pick",
+  ShowSettings: "ui.settings.open",
+  SelectInProjectView: "ui.files.reveal",
+};
+
+const vscodeStroke = (k: string) =>
+  k
+    .split(" ")
+    .map((s) => s.replace(/\bcmd\b/g, "meta").replace(/\bwin\b/g, "meta"))
+    .join(" ");
+const intellijStroke = (k: string) => {
+  const t = k.trim().split(/\s+/);
+  const key = (t.pop() ?? "").toLowerCase().replace(/^back_quote$/, "`");
+  const mods = t.map((m) => (m === "control" ? "ctrl" : m.toLowerCase()));
+  return [...mods, key].join("+");
+};
+
+function parseImport(name: string, text: string): { added: Binding[]; skipped: number } {
+  const added: Binding[] = [];
+  let skipped = 0;
+  if (name.endsWith(".xml")) {
+    const doc = new DOMParser().parseFromString(text, "application/xml");
+    for (const action of doc.querySelectorAll("action")) {
+      const id = INTELLIJ_IDS[action.getAttribute("id") ?? ""];
+      for (const ks of action.querySelectorAll("keyboard-shortcut")) {
+        const first = ks.getAttribute("first-keystroke");
+        if (!id || !first) {
+          skipped++;
+          continue;
+        }
+        const second = ks.getAttribute("second-keystroke");
+        added.push({
+          key: [first, second]
+            .filter(Boolean)
+            .map((x) => intellijStroke(x ?? ""))
+            .join(" "),
+          command: id,
+        });
+      }
+    }
+  } else {
+    const clean = text.replace(/^\s*\/\/.*$/gm, "");
+    const list = JSON.parse(clean) as { key: string; command: string; when?: string }[];
+    for (const e of list) {
+      const removal = e.command.startsWith("-");
+      const id = VSCODE_IDS[removal ? e.command.slice(1) : e.command];
+      if (!id) {
+        skipped++;
+        continue;
+      }
+      added.push({ key: vscodeStroke(e.key), command: removal ? `-${id}` : id });
+    }
+  }
+  return { added, skipped };
+}
+
+export function KeymapEditor() {
+  const [query, setQuery] = createSignal("");
+  const [onlyConflicts, setOnlyConflicts] = createSignal(false);
+  const [rec, setRec] = createSignal<{ command: string; strokes: string[] } | null>(null);
+  let recTimer: ReturnType<typeof setTimeout> | undefined;
+  let fileInput: HTMLInputElement | undefined;
+
+  const clashKeys = createMemo(() => new Set(conflicts().map(([k]) => k)));
+  const defaults = createMemo(() => presetBindings(preset(), isMac).map((b) => b.command));
+  const mine = (id: string) =>
+    overrides().filter((o) => o.command === id || o.command === `-${id}`);
+
+  const rows = createMemo(() => {
+    const q = query().trim().toLowerCase();
+    return commands()
+      .map((c) => {
+        const keys = bindings().filter((x) => x.command === c.id);
+        return { id: c.id, title: `${c.category}: ${c.title}`, keys };
+      })
+      .filter(
+        (r) =>
+          !q ||
+          `${r.title} ${r.id} ${r.keys.map((k) => k.key).join(" ")}`.toLowerCase().includes(q),
+      )
+      .filter((r) => !onlyConflicts() || r.keys.some((k) => clashKeys().has(k.key)));
+  });
+
+  const startRecording = (command: string) => {
+    setRec({ command, strokes: [] });
+    setRecording(true);
+  };
+  const stopRecording = () => {
+    clearTimeout(recTimer);
+    setRec(null);
+    setRecording(false);
+  };
+  const onRecordKey = (e: KeyboardEvent) => {
+    const r = rec();
+    if (!r) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
+    if (e.key === "Escape") return stopRecording();
+    const strokes = [...r.strokes, strokeOf(e)].slice(-2);
+    setRec({ ...r, strokes });
+  };
+  const recordedKey = () => rec()?.strokes.join(" ") ?? "";
+  const clashWith = () =>
+    bindings()
+      .filter((b) => b.key === normalizeKey(recordedKey()) && b.command !== rec()?.command)
+      .map((b) => {
+        const c = commands().find((x) => x.id === b.command);
+        return c ? `${c.category}: ${c.title}` : b.command;
+      });
+
+  const saveRecorded = async () => {
+    const r = rec();
+    if (!r?.strokes.length) return;
+    const rest = overrides().filter(
+      (o) => o.command !== r.command && o.command !== `-${r.command}`,
+    );
+    const list = [
+      ...rest,
+      { key: r.strokes.join(" "), command: `-${r.command}` },
+      { key: r.strokes.join(" "), command: r.command },
+    ];
+    stopRecording();
+    await saveOverrides(list);
+  };
+  const removeKeys = (id: string) =>
+    void saveOverrides([
+      ...overrides().filter((o) => o.command !== id && o.command !== `-${id}`),
+      { key: "", command: `-${id}` },
+    ]);
+  const reset = (id: string) =>
+    void saveOverrides(overrides().filter((o) => o.command !== id && o.command !== `-${id}`));
+
+  const importFile = async (f: File) => {
+    try {
+      const { added, skipped } = parseImport(f.name.toLowerCase(), await f.text());
+      const ids = new Set(added.map((a) => a.command.replace(/^-/, "")));
+      const keep = overrides().filter((o) => !ids.has(o.command.replace(/^-/, "")));
+      const removals = [...ids].map((id) => ({ key: "", command: `-${id}` }));
+      await saveOverrides([
+        ...keep,
+        ...removals,
+        ...added.filter((a) => !a.command.startsWith("-")),
+      ]);
+      notify({
+        kind: "success",
+        text: `Imported ${added.length} bindings from ${f.name}${skipped ? `; ${skipped} have no equivalent here` : ""}.`,
+      });
+    } catch (e) {
+      notify({
+        kind: "error",
+        text: `Cannot import ${f.name}: ${e instanceof Error ? e.message : e}`,
+      });
+    }
+  };
+
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: while a row records keys, the view catches the keys pressed inside it
+    <div class="keymap" onKeyDown={onRecordKey}>
+      <div class="prefs-bar">
+        <Choice
+          value={preset()}
+          disabled={locked().includes("editor.keymap")}
+          options={(Object.keys(PRESET_NAMES) as PresetId[]).map((id) => [id, PRESET_NAMES[id]])}
+          onPick={(id) => void savePreset(id)}
+        />
+        <Icon name="search" size={14} />
+        <input
+          class="prefs-search"
+          placeholder="Search commands or keys"
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+        />
+        <button
+          type="button"
+          class="btn sm"
+          classList={{ on: onlyConflicts() }}
+          onClick={() => setOnlyConflicts(!onlyConflicts())}
+        >
+          Conflicts {conflicts().length ? `(${conflicts().length})` : ""}
+        </button>
+        <button type="button" class="btn sm" onClick={() => fileInput?.click()}>
+          Import
+        </button>
+        <input
+          type="file"
+          accept=".json,.xml"
+          hidden
+          ref={(el) => {
+            fileInput = el;
+          }}
+          onChange={(e) => {
+            const f = e.currentTarget.files?.[0];
+            if (f) void importFile(f);
+            e.currentTarget.value = "";
+          }}
+        />
+      </div>
+      <div class="km-head section-label">
+        <span class="grow">Command</span>
+        <span class="km-keys">Keys</span>
+        <span class="km-src">Source</span>
+        <span class="km-act" />
+      </div>
+      <div class="prefs-list scroll">
+        <For each={rows()}>
+          {(r) => (
+            <div class="km-row" classList={{ editing: rec()?.command === r.id }}>
+              <span class="grow truncate">{r.title}</span>
+              <span class="km-keys">
+                <Show
+                  when={rec()?.command === r.id}
+                  fallback={
+                    <For each={r.keys} fallback={<span class="fg3">none</span>}>
+                      {(k) => (
+                        <span class="km-key" classList={{ clash: clashKeys().has(k.key) }}>
+                          <Keys keys={k.key} />
+                        </span>
+                      )}
+                    </For>
+                  }
+                >
+                  <span class="km-rec" aria-live="polite">
+                    {recordedKey() ? (
+                      <Keys keys={recordedKey()} />
+                    ) : (
+                      "Press the keys, Esc to cancel"
+                    )}
+                  </span>
+                </Show>
+              </span>
+              <span class="km-src fg3">
+                {mine(r.id).length ? "yours" : defaults().includes(r.id) ? "preset" : ""}
+              </span>
+              <span class="km-act">
+                <Show
+                  when={rec()?.command === r.id}
+                  fallback={
+                    <>
+                      <button
+                        type="button"
+                        class="btn ghost sm"
+                        onClick={() => startRecording(r.id)}
+                      >
+                        Change
+                      </button>
+                      <Show when={r.keys.length}>
+                        <button type="button" class="btn ghost sm" onClick={() => removeKeys(r.id)}>
+                          Remove
+                        </button>
+                      </Show>
+                      <Show when={mine(r.id).length}>
+                        <button type="button" class="btn ghost sm" onClick={() => reset(r.id)}>
+                          Reset
+                        </button>
+                      </Show>
+                    </>
+                  }
+                >
+                  <Show when={clashWith().length}>
+                    <span class="s-warn km-clash">Also on: {clashWith().join(", ")}</span>
+                  </Show>
+                  <button
+                    type="button"
+                    class="btn sm primary"
+                    disabled={!recordedKey()}
+                    onClick={() => void saveRecorded()}
+                  >
+                    Save
+                  </button>
+                  <button type="button" class="btn ghost sm" onClick={stopRecording}>
+                    Cancel
+                  </button>
+                </Show>
+              </span>
+            </div>
+          )}
+        </For>
+      </div>
+    </div>
+  );
+}

@@ -5,7 +5,7 @@
  */
 import { createSignal } from "solid-js";
 import { type Appearance, applyTheme, loadAppearance, saveAppearance } from "../kit/theme";
-import { type Binding, overrides, type PresetId, setKeymap } from "./keymap";
+import { type Binding, overrides, type PresetId, preset, setKeymap } from "./keymap";
 import { notify } from "./notify";
 import { call } from "./rpc";
 
@@ -63,6 +63,19 @@ export async function savePreset(id: PresetId) {
   setKeymap(id, overrides());
   if (await savePref("editor.keymap", id))
     notify({ kind: "success", text: `Keymap: ${id === "vscode" ? "VS Code" : "IntelliJ IDEA"}` });
+}
+
+export async function saveOverrides(list: Binding[]) {
+  const p = preset();
+  setKeymap(p, list);
+  await savePref("ui.keymap.overrides", list);
+}
+
+/** Reload everything, for screens that show the settings tree. */
+export async function readSettings(): Promise<{ effective: Tree; locked: string[] }> {
+  const s = await call<{ effective: Tree; locked: string[] }>("settings.get", {});
+  setLocked(s.locked ?? []);
+  return s;
 }
 
 export function saveAppearancePref(a: Appearance) {

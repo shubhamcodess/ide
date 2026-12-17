@@ -49,6 +49,8 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
       b("mod+k z", "ui.lens.toggle"),
       b("mod+k mod+t", "ui.theme.pick"),
       b("mod+k f", "workspace.close"),
+      b("mod+,", "ui.settings.open"),
+      b("mod+k mod+s", "ui.keymap.open"),
       ...shared(),
     ];
   }
@@ -61,6 +63,7 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
     b("alt+f12", "ui.stack.bottom.toggle"),
     b("mod+shift+f12", "ui.lens.toggle"),
     b("ctrl+`", "ui.theme.pick"),
+    b(mac ? "mod+," : "ctrl+alt+s", "ui.settings.open"),
     ...shared(),
   ];
 }
@@ -187,6 +190,8 @@ export function keyFor(command: string): string | undefined {
 const CHORD_MS = 1500;
 const DOUBLE_SHIFT_MS = 350;
 export const [pendingChord, setPendingChord] = createSignal<string | null>(null);
+/** True while the keymap editor records keys: shortcuts must not fire. */
+export const [recording, setRecording] = createSignal(false);
 let chordTimer: ReturnType<typeof setTimeout> | undefined;
 let lastShiftUp = 0;
 let shiftClean = false;
@@ -206,6 +211,7 @@ export function resolveKeyDown(e: KeyboardEvent): string | undefined {
     return undefined;
   }
   shiftClean = false;
+  if (recording()) return undefined;
   if (e.defaultPrevented || ["Control", "Alt", "Meta"].includes(e.key)) return undefined;
   const stroke = strokeOf(e);
   const all = bindings().filter((x) => evalWhen(x.when));
@@ -230,7 +236,7 @@ export function resolveKeyDown(e: KeyboardEvent): string | undefined {
 
 /** IntelliJ's double Shift: two clean Shift presses in quick succession. */
 export function resolveKeyUp(e: KeyboardEvent): string | undefined {
-  if (e.key !== "Shift" || !shiftClean) return undefined;
+  if (e.key !== "Shift" || !shiftClean || recording()) return undefined;
   shiftClean = false;
   const now = performance.now();
   const double = now - lastShiftUp < DOUBLE_SHIFT_MS;

@@ -30,6 +30,11 @@ const PATHS = {
   grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   command: "M5 7h14M5 12h14M5 17h14",
   dock: "M12 4v10M8 10l4 4 4-4M4 20h16",
+  keyboard: "M3 6h18v12H3zM7 10h1M11 10h1M15 10h1M7 14h10",
+  plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
+  target: "M12 3v4M12 17v4M3 12h4M17 12h4M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6",
+  settings: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
+  lock: "M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3",
   user: "M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7zM5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2",
 } as const;
 
