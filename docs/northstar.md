@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.16 · 2026-12-17 (build status in §20, decisions D-024 onwards in §21, UI stage plan in §24)
+> Status: Living document · v0.17 · 2026-12-18 (build status in §20, decisions D-024 onwards in §21, UI stage plan in §24, UI design guide in `docs/ui.md`)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -852,7 +852,7 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
-### Build status (v0.16, 2026-12-17)
+### Build status (v0.17, 2026-12-18)
 
 Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). The UI stage is planned ground up in §24 and built as phases U0–U8 below. Just before the UI stage, every built feature gets a smoke test on the product owner's own microservice; until then public services stand in for it. Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
 
@@ -1005,6 +1005,16 @@ The search budget is asserted on every push by a release CI job.
 ### UI stage — how the phases work
 
 The UI stage turns the built backend into the product, one phase at a time (§24). Every UI phase follows the same rules: screen mocks for its screens are agreed with the product owner before they are built; the backend commands it needs exist or are named under *backend gaps*; no screen holds feature logic; the exit check passes as automated tests (Vitest for UI units, Playwright end-to-end in browser mode against a test daemon) plus the budgets measured where stated; local checks only while CI is paused; stop and report at the end of each phase (`AGENTS.md`).
+
+### Phase UD — Design language and layout spike (added 2026-12-18, D-103)
+
+- **Why first:** the product owner wants to agree the look and the layout model before building screens. Runs on mock data in browser mode; no daemon, no Tauri yet.
+- **First pass rejected (2026-12-18):** floating rounded cards, gradients, a sparkle agent icon and status dots read as generic AI output. Replaced by the design guide `docs/ui.md`, based on the product owner's boxy reference prototype.
+- **Built:** `app/ui` (Vite, SolidJS 1.9, TypeScript strict, Biome); the design guide `docs/ui.md`; design tokens in one file and the one-colour OKLCH theme generator (accent from the seed, fixed graphite or paper neutrals) with dark, light and system modes and density (compact, cozy) chosen live from an Appearance popover; the layout engine (views, stacks, splits with resizable gutters, arrangements per workspace saved locally, move, split, dock, close, drag a tab to any stack, empty dock targets shown while dragging); workspace switching; the summon bar (files, views, commands, workspaces, "ask the agent") with key hints; Lens; the phone layout; mock views: work rail, files, editor with agent presence and a pending agent hunk, structure, agent session, trail, terminal, services, problems.
+- **Measured (production build, not a budget run):** first-screen JavaScript 23 KB gzip; each view chunk 1.1–1.5 KB gzip; CSS 4.5 KB gzip.
+- **Not done here:** real data (daemon RPC is U0), keymap presets, accessibility pass, tests, Tauri shell, light-mode review of every view, the high-contrast theme (U1), a check of every view against the `docs/ui.md` checklist at phone width.
+- **Second pass (2026-12-18), signed off by the product owner:** the seed tints the whole theme; one command palette with prefix modes replaces the search dialog and the appearance panel; menus never spill past the window; bulk accept and reject of agent changes.
+- **Exit:** passed 2026-12-18 (look signed off). Next: U0 with production code, the mock data replaced by the daemon.
 
 ### Phase U0 — Shell spike and the editor gate
 
@@ -1184,6 +1194,16 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-093 | The UI talks to the daemon only through the JSON-RPC API and events; Tauri IPC is used only for OS functions, so browser mode and tests use the same path (§24.2) | 3, 4 |
 | D-094 | The IDE is an MCP server (allow-listed tools through `daemon mcp`, writes ask first, every call recorded as `agent:<id>`) and an MCP client whose configured servers are passed to ACP agents (§24.5) | 4, 6 |
 | D-095 | Panels are separate chunks loaded on first open, hidden panels neither render nor subscribe, and the §24.6 refusal list applies to every frontend change | 2, 7 |
+| D-096 | Layout model: views in stacks in an arrangement stored as data per workspace; any view can live in any stack; left, main, right and bottom are ordinary stacks kept as dock targets; IntelliJ-style tool window stripes dropped (ADR-0032) | 7, 9, 4 |
+| D-097 | One window that switches workspaces; scopes are global, workspace and project; switching swaps arrangement and view state, other workspaces keep running under the governor (ADR-0032, answers open question 9) | 2, 7, 9 |
+| D-098 | Lens: one key keeps only the focused view and its declared related views and restores the arrangement; future *moments* only suggest arrangements and never take focus (ADR-0032) | 7, 9 |
+| D-099 | *Proposed until U7:* the agent is a participant in the editor (live cursor, pending-edit layer accepted per change while it works, trail view with follow, pause when the person types in the same region, questions at the change); the chat is an ordinary view (ADR-0032) | 1, 9 |
+| D-100 | Design language is defined in `docs/ui.md`: square (containers 0, controls 2 px), dense, flush panels on 1 px lines, no shadows except overlays, graphite and amber by default; one seed colour sets the accent and tints every neutral through an OKLCH formula; tokens only in `app/ui/src/kit/tokens.css`; a ban list of AI markers (no sparkle icons, gradients, glow, blur, pulsing or decorative dots, side stripes, pills, eyebrow labels, marketing words). The first floating-card spike was rejected by the product owner (ADR-0032) | 9, 2 |
+| D-101 | Responsive from day one: below 760 px the same arrangement shows one stack at a time with a bottom bar; touch pointers get larger controls; phone use is part of every UI phase's done, checked in batches (ADR-0032) | 9 |
+| D-102 | SolidJS 1.9 for now: Solid 2.0 is released but its Vite plugin is not stable yet; revisit at U1 | 7, 8 |
+| D-104 | One command palette for everything (VS Code-style prefixes: none for files, `>` commands, `@` file symbols, `#` workspace symbols, `:` line, `?` help), opened over the title-bar search field; settings such as theme, accent and density are palette pickers with live preview, with no appearance button (`docs/ui.md` §10) | 7, 9 |
+| D-105 | The agent's changes are reviewed per change in the editor and in bulk in the agent panel (per-file and all-at-once accept and reject) | 1, 9 |
+| D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
 
@@ -1207,7 +1227,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 6. Are there corporate restrictions on installing JDKs, container engines or WSL2?
 7. Product name.
 8. Confirm D-091 and D-092 after the U0 measurements (webview shell with CodeMirror 6, or reconsider a native surface).
-9. One window per workspace, or one window that switches workspaces (current plan: one window)?
+9. ~~One window per workspace, or one window that switches workspaces?~~ Decided: one window that switches workspaces, with global, workspace and project scopes (D-097, ADR-0032).
 
 ---
 
@@ -1291,7 +1311,7 @@ Monaco is rejected outright: it is VS Code's editor, several MB of script, and b
 - **Client state** mirrors daemon projections and events. The UI holds no business rules; the only optimistic state is the text being typed.
 - **Commands.** Every action is a command with a stable ID. Daemon commands keep their module IDs (`git.commit`, `run.group.start`, …); UI-only commands use the `ui.` prefix (`ui.palette.open`, `ui.editor.split.right`). Menus, buttons, the palette and keymaps all invoke commands; nothing calls a feature directly. Each command declares a title, a category, a `when` context (focus, selection, language, panel) and whether it is safe in read-only workspaces.
 - **Keymaps.** Presets map key sequences to command IDs: IntelliJ IDEA (default) and VS Code, each with Windows/Linux and macOS variants. Chords and multi-stroke sequences, `when` contexts, user overrides, import of VS Code `keybindings.json` and IntelliJ keymap XML, and a conflict view before saving (rule P4). Keymaps are data files, versioned like settings.
-- **Layout and focus.** IntelliJ-style tool window stripes on the left, right and bottom; an editor area with tabs and splits; a status bar. Layout persists per workspace. Every tool window is reachable from the keyboard, and Esc returns focus to the editor.
+- **Layout and focus (ADR-0032, D-096).** No fixed tool window stripes. Every tool is a *view*; views live in *stacks* (tabbed containers); an *arrangement* is a tree of splits and stacks kept as data per workspace. Left, main, right and bottom are ordinary stacks kept as dock targets, so any view can sit anywhere: a terminal can become the main view, the agent session can sit left, right, bottom or centre. Moving, splitting and docking are commands (keys, menus, drag and drop). **Lens** keeps only the focused view and its related views and restores the arrangement with the same key (D-098). One **summon bar** opens any file, view, command, workspace or agent request. Every view is reachable from the keyboard, and Esc returns focus to the editor.
 - **Editor surface (`ui/editor`).** CodeMirror 6 shows and edits text. The daemon's `mod-editor` holds the authoritative document; the UI sends edits with versions (UTF-16 positions, ADR-0010) and the daemon reparses with tree-sitter. **Highlighting comes from the daemon's tree-sitter tokens for the visible range (D-092, proposed),** so there is one parser per language and no Lezer grammars in the bundle; CodeMirror maps the previous colours through each edit, so typing never waits for them. Completion, hover, signature help, diagnostics, code actions, rename, formatting, folding, outline and navigation call the existing `doc.*` (including `doc.tokens`), `lsp.*` and `nav.*` commands. Edit sets from refactors apply to open documents in the UI and to closed files in the daemon. Files over 8 MiB open without parsing; very large files open read-only in chunks.
 - **Diff and merge.** CodeMirror's merge view for side-by-side and unified diffs; the three-way conflict editor is built on it.
 - **Terminal.** `xterm.js` in the terminal panel, loaded only when a terminal opens, attached to the daemon's PTY sessions (ADR-0013).

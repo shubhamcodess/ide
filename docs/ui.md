@@ -1,0 +1,204 @@
+# UI design guide
+
+The single reference for how the IDE looks, reads and moves. Every UI change follows it;
+reviews check it (section 12). Layout *behaviour* (views, stacks, arrangements, Lens,
+scopes) is in ADR-0032 and northstar §24; this file is about the *look*.
+
+Status: v1.1 · 2026-12-18 · replaces the first look-and-feel spike, which was rejected as
+generic. Base reference: the product owner's "Delivery Desk" skeleton prototype (boxy,
+dense, one accent, semantic colour), minus the parts that break the bans below.
+
+---
+
+## 1. Character
+
+An instrument, not a website. Five words decide every argument:
+
+- **Square.** Edges are straight. Containers have no radius; controls have 2 px at most.
+- **Dense.** Developers want information, not air. Rows are 24–28 px; chrome stays thin.
+- **Quiet.** Neutral surfaces, one accent, colour only when it means something.
+- **Flush.** One grid. Panels meet on 1 px lines; nothing floats, nothing casts a shadow.
+- **Fast.** Nothing animates for show. State changes are instant or ≤ 120 ms colour fades.
+
+## 2. Bans (no AI markers)
+
+These are refused in code review. Sources: Hallmark, Pixelslop, Impeccable (section 13), and
+the product owner's own list.
+
+**Decoration**
+- No sparkle, star, magic-wand, robot or "AI" glyphs anywhere, including for the agent.
+- No gradients of any kind: backgrounds, text, borders, brand mark, buttons, halos.
+- No glow, no coloured shadows, no soft spotlight or radial wash behind content.
+- No glassmorphism or backdrop blur. Scrims are a flat colour.
+- No decorative grid, dot or stripe (hatch) backgrounds.
+- No emoji or Unicode glyphs used as icons. One icon set (section 8).
+- No orbs, blobs, avatars-with-rings, or icons sitting in coloured tiles or circles.
+
+**Shapes and surfaces**
+- No rounded corners above 2 px; no pill shapes, no circles except where a circle *is* the
+  meaning (a breakpoint, a radio).
+- No accent stripe down one side of a box, row or selected line. Selection is a background.
+- No floating cards with gaps and shadows; no cards inside cards; no card per item.
+- No hard offset ("neo-brutalist") shadows. No shadows at all except one for overlays.
+- No 1 px hairline combined with a wide soft shadow.
+
+**Status and motion**
+- No pulsing, blinking, bouncing or looping animation. A status never moves on its own.
+- No decorative status dots or "live" dots. State is a word, coloured when it matters
+  (`running`, `failed`, `frozen`). A coloured glyph is allowed only where a glyph *is* the
+  state in a dense column (test pass/fail), and it is square.
+- No chip soup: a row carries at most one chip, and only for a real state or count.
+- No spring, bounce or overshoot easing. No entrance animations.
+
+**Type and copy**
+- No uppercase, letter-spaced "eyebrow" labels above headings. Section labels are sentence
+  case.
+- No monospace as a "technical" costume. Mono is for code, paths, ids, numbers in columns,
+  keys and terminal output only.
+- No italic headings. No gradient or oversized display text.
+- No marketing words: magic, supercharge, seamless, AI-powered, smart, effortless,
+  unleash, revolutionary. No exclamation marks. No invented metrics.
+- No hero-metric tiles (big number, tiny label, row of stats).
+- Not every button is primary: at most one primary action per region.
+
+## 3. The agent without AI markers
+
+The agent is a participant, like a colleague in a shared editor (ADR-0032). It is shown the
+way a person would be, never as magic:
+
+- It is named in text: `agent:copilot`, or the session title. No icon beyond the plain
+  *agent* glyph from the icon set (a simple head-and-shoulders outline shared with people).
+- It owns one semantic colour, `--c-agent`, used only for its marks:
+  - its caret, with a square name tag (`agent`) like any collaborator's cursor;
+  - its pending edits: a background tint on the lines and the line numbers in agent colour.
+    No stripe, no border;
+  - the proposal bar above a pending hunk: a plain row with a 1 px agent-coloured top and
+    bottom line, text, and Accept / Reject buttons;
+  - the state word in its trail (`editing`, `waiting for you`, `accepted`).
+- Its work is never celebrated: no "thinking…" shimmer, no typing dots, no progress glow.
+  Progress is a step list and a counter.
+
+## 4. Colour
+
+One seed colour builds the whole theme (`app/ui/src/kit/theme.ts`, OKLCH, so every seed gets
+the same contrast). The seed is the **accent**, and its hue also tints every neutral surface
+and line at low chroma (seed chroma × 0.2, capped at 0.022 dark and 0.018 light), so the
+whole window shifts with it; a grey seed gives plain greys. Lightness steps are fixed:
+
+| Role | Dark (graphite) | Light (paper and ink) |
+|---|---|---|
+| Neutral hue / chroma | seed hue / ≤ 0.022 | seed hue / ≤ 0.018 |
+| `canvas` (editor, work area) | L 0.155 | L 0.975 |
+| `panel` (chrome: rail, tabs, tray, status) | L 0.185 | L 0.945 |
+| `raised` (headers, menus, summon) | L 0.215 | L 0.99 |
+| `control` / `control-hover` / `control-active` | L 0.235 / 0.27 / 0.31 | L 0.915 / 0.885 / 0.855 |
+| `line` / `line-strong` | L 0.265 / 0.36 | L 0.86 / 0.74 |
+| `fg` / `fg-2` / `fg-3` | L 0.91 / 0.72 / 0.56 | L 0.22 / 0.42 / 0.56 |
+| `accent` | L 0.80, chroma ≤ 0.15 | L 0.55, chroma ≤ 0.15 |
+| `agent` | seed hue + 200°, L as accent, chroma 0.10 | same rule |
+| `ok` / `warn` / `danger` / `info` | fixed hues 150 / 65 / 25 / 210 | same rule, light L |
+
+- Default seed: amber `#f2b544`.
+- Theme, accent and density are chosen in the command palette (`Preferences: Colour theme`,
+  `Preferences: Accent colour from hex`, `Preferences: Density`) with live preview; Esc
+  restores. There is no appearance button in the window.
+- Accent is for: the primary action, the focused tab, selection, focus rings, the active
+  item's text or icon. Never for decoration or large fills.
+- `*-soft` variants (12–16 % alpha) are for selection and state backgrounds only.
+- Text contrast: body ≥ 4.5:1, secondary ≥ 3:1 on its surface. `fg-3` is never used for
+  text a person must read to act.
+- Syntax colours rotate from the seed at fixed offsets, with chroma ≤ 0.11 so code stays calm.
+- A high-contrast theme (pure lines, no soft fills) is part of U1.
+
+## 5. Shape, lines, elevation
+
+- `--radius` 0 for every container (stacks, panels, menus, summon, tables, inputs' wells).
+- `--radius-control` 2 px for buttons, inputs, tabs' hover, chips, kbd. One token each, in
+  `tokens.css`; nothing else sets a radius.
+- Lines are 1 px `line`; `line-strong` marks the edge of the focused stack and overlays.
+- Elevation is lightness (`canvas` < `panel` < `raised`), never shadow. The one exception:
+  overlays (menus, summon) get `--shadow-overlay`, a short offset shadow with no colour.
+
+## 6. Layout
+
+- One grid: top strip, work area, status line. The work area is the arrangement (ADR-0032):
+  stacks meet flush on 1 px lines; the line between two stacks is the resize handle (with a
+  6 px invisible hit area).
+- Sizes (tokens): top strip 40 px, tab bar 30 px, status line 24 px, list rows 26 px,
+  controls 26 px (22 px small), editor line height 1.6.
+- Editor and content sit on `canvas`; chrome (rail, tab bars, tray header, status) on
+  `panel`. The difference in lightness is the structure.
+- Spacing scale: 2, 4, 6, 8, 12, 16, 24 px. Tight inside a group, wider between groups.
+  Never the same padding everywhere.
+- Alignment is to the left edge; centred text only in empty states.
+
+## 7. Typography
+
+- System UI font (lean rule: no web fonts). Mono: `ui-monospace, SF Mono, Cascadia Code,
+  JetBrains Mono, Menlo, Consolas`.
+- Scale: 10 (kbd, meta) · 11 (secondary, status) · 12 (rows, buttons) · 12.5 (body) ·
+  14 (view titles) · 16 (dialog titles). Code 12 px.
+- Weights: 400 body, 550 labels and buttons, 650 titles. Hierarchy comes from size and
+  weight, never from colour alone.
+- Numbers in tables, sizes and counters use `font-variant-numeric: tabular-nums`.
+- Sentence case everywhere: titles, buttons, menu items, section labels.
+- Truncate with an ellipsis; never let a button or tab label wrap.
+
+## 8. Icons
+
+- One inline SVG set (`app/ui/src/kit/icons.tsx`), 24-unit grid, stroke 1.6, **square caps,
+  miter joins** to match the square language. Drawn at 14 px in rows, 16 px in toolbars.
+- An icon always sits next to a label, or has an `aria-label` and a tooltip.
+- Icons are `fg-3`; the active item's icon takes `accent`. No coloured icon backgrounds.
+
+## 9. Motion
+
+- Only `background-color`, `color` and `border-color` transition, 100 ms, ease-out.
+- Opening a menu, the summon bar or a tool window is instant (budget ≤ 100 ms to paint).
+- No loops. A caret in a terminal or editor is static unless the person is typing in it
+  (then the platform's own caret is used).
+
+## 10. Components
+
+| Component | Rules |
+|---|---|
+| Button | 26 px, 2 px radius, 1 px `line-strong`, `control` fill. Variants: default, primary (accent fill, `on-accent` text, one per region), ghost (no border until hover), danger (danger text and border). `sm` 22 px. |
+| Icon button | 24 px square, ghost by default; `on` state = `control-active` fill + accent icon. |
+| Tab | Flush cells divided by 1 px lines. Active tab takes the content's surface (`canvas`) and loses its bottom line, so it joins the content; inactive tabs sit on `panel`. No top or bottom accent bar. |
+| Stack | No radius, no shadow. Focused stack: its tab bar's active tab text in `fg`, others `fg-2`; no glowing outline. |
+| Row (list, tree, table) | 26 px, full width, hover `control`, selected `accent-soft` background with `fg` text. No left stripe. |
+| Chip | 18 px, 2 px radius, 1 px line, 10.5 px text. Only for a real state or count; at most one per row. |
+| Input | 26 px, `canvas` well, 1 px `line`, focus = `accent` line. |
+| Menu | `raised`, 1 px `line-strong`, `--shadow-overlay`, no radius. Rows 26 px, selected row `accent-soft`. Never runs past the window: it opens upward or scrolls. |
+| Command palette | One surface for everything, opened over the title-bar search field (no dimming). Default mode searches files; prefixes switch mode: `>` commands, `@` symbols in file, `#` workspace symbols, `:` go to line, `?` help. Commands read `Category: Title` with their keys. Recently used first when empty. Matched characters in accent. Pickers (theme, density, …) reuse it with live preview. Footer lists the prefixes. |
+| Agent changes | A review list above the agent's reply box: files to review with +/− counts, per-file Accept and Reject, and Accept all / Reject all for long sessions. |
+| kbd | Mono 10 px, 1 px `line`, 2 px radius. |
+| Status line | 24 px on `panel`, 11 px text, segments separated by space, clickable segments get hover fill. |
+| Section label | 11 px, weight 550, `fg-3`, sentence case. |
+| Empty state | One sentence of what is missing and one action. No illustration. |
+
+## 11. Responsive
+
+- First-class from day one (D-101). Under 760 px: one stack at a time with a bottom bar of
+  stacks (Work, Code, Agent, Tray), same arrangement data.
+- Coarse pointers: controls and rows grow to 36–40 px; close buttons always visible.
+- Every component is built to work at 360 px wide and with touch; this is checked in
+  batches at milestones, not on every change.
+
+## 12. Review checklist (every UI change)
+
+1. Any item from section 2 present? Remove it.
+2. Every colour, size, radius and duration comes from a token (`tokens.css`, `--c-*`).
+3. At most one primary button per region; at most one chip per row.
+4. Mono only on code, paths, ids, keys, numbers.
+5. Labels sentence case, plain verbs, no marketing words.
+6. Works at 360 px and with keyboard only; focus visible.
+7. Light and dark both checked.
+
+## 13. Sources
+
+- Hallmark anti-patterns (Nutlope/hallmark), as summarised at instagit.com.
+- Pixelslop AI slop pattern catalog (npm `pixelslop`, `ai-slop-patterns.md`).
+- Impeccable by pbakaus: `reference/craft-floor.md`, `reference/colorize.md`, and the
+  catalogue at impeccable.style/slop.
+- The product owner's "Delivery Desk" UI skeleton (tokens, layout and component kit).

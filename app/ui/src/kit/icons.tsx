@@ -1,0 +1,55 @@
+// One inline icon set: 24-unit grid, stroke 1.6, square caps, miter joins (docs/ui.md §8).
+const PATHS = {
+  search: "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20",
+  layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
+  file: "M14 3H6v18h12V7zM14 3v4h4",
+  folder: "M3 6h6l2 2h10v11H3z",
+  terminal: "M4 5h16v14H4zM7 9l3 3-3 3M12 15h5",
+  agent: "M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7zM5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2",
+  list: "M4 6h16M4 12h16M4 18h10",
+  outline: "M4 6h16M8 12h12M8 18h12",
+  alert: "M12 4l9 16H3zM12 10v4M12 17v1",
+  play: "M7 4l12 8-12 8z",
+  stop: "M6 6h12v12H6z",
+  server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h2M8 17h2",
+  branch: "M6 3v18M18 3v5a5 5 0 0 1-5 5H6",
+  close: "M7 7l10 10M17 7L7 17",
+  more: "M5 11h2v2H5zM11 11h2v2h-2zM17 11h2v2h-2z",
+  chevron: "M6 9l6 6 6-6",
+  palette: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  lens: "M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5",
+  panelLeft: "M3 4h18v16H3zM9 4v16",
+  panelRight: "M3 4h18v16H3zM15 4v16",
+  panelBottom: "M3 4h18v16H3zM3 15h18",
+  bell: "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4",
+  check: "M5 12l5 5 9-10",
+  memory: "M7 7h10v10H7zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4",
+  plus: "M12 5v14M5 12h14",
+  send: "M4 12h15M13 6l6 6-6 6",
+  follow: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6",
+  grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  command: "M5 7h14M5 12h14M5 17h14",
+  dock: "M12 4v10M8 10l4 4 4-4M4 20h16",
+  user: "M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7zM5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2",
+} as const;
+
+export type IconName = keyof typeof PATHS;
+
+export function Icon(props: { name: IconName; size?: number; class?: string }) {
+  return (
+    <svg
+      class={`icon ${props.class ?? ""}`}
+      width={props.size ?? 16}
+      height={props.size ?? 16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="square"
+      stroke-linejoin="miter"
+      aria-hidden="true"
+    >
+      <path d={PATHS[props.name]} />
+    </svg>
+  );
+}

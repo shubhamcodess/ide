@@ -1,0 +1,61 @@
+/*
+ * Design tokens: the ONE place for shape, size, type and motion (docs/ui.md).
+ * Colours are generated from one seed by src/kit/theme.ts and set as --c-* vars.
+ */
+:root {
+  /* Shape (docs/ui.md §5): square containers, 2 px controls. */
+  --radius: 0;
+  --radius-control: 2px;
+  --line-w: 1px;
+  --shadow-overlay: 0 6px 16px -4px var(--c-shadow);
+
+  /* Density: 1 compact (default), 1.15 cozy, set by theme.ts. */
+  --density: 1;
+  --sp-1: calc(2px * var(--density));
+  --sp-2: calc(4px * var(--density));
+  --sp-3: calc(6px * var(--density));
+  --sp-4: calc(8px * var(--density));
+  --sp-5: calc(12px * var(--density));
+  --sp-6: calc(16px * var(--density));
+  --sp-7: calc(24px * var(--density));
+
+  /* Sizes (docs/ui.md §6). */
+  --topbar-h: 40px;
+  --tabbar-h: calc(30px * var(--density));
+  --statusbar-h: 24px;
+  --row-h: calc(26px * var(--density));
+  --control-h: calc(26px * var(--density));
+  --control-h-sm: calc(22px * var(--density));
+  --chip-h: 18px;
+  --hit: 6px; /* invisible grab area around a 1 px resize line */
+  --min-stack: 160px;
+
+  /* Type (docs/ui.md §7): system fonts only. */
+  --font-ui:
+    -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono:
+    ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+  --fs-meta: 10px;
+  --fs-2: 11px;
+  --fs-3: 12px;
+  --fs-body: 12.5px;
+  --fs-title: 14px;
+  --fs-dialog: 16px;
+  --fs-code: 12px;
+  --lh-code: 1.6;
+  --w-label: 550;
+  --w-title: 650;
+
+  /* Motion (docs/ui.md §9): colour fades only. */
+  --dur: 100ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --row-h: 40px;
+    --control-h: 36px;
+    --control-h-sm: 32px;
+    --tabbar-h: 40px;
+  }
+}

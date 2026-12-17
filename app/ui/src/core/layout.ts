@@ -1,0 +1,284 @@
+/**
+ * The layout model: views, stacks and arrangements (ADR-0032).
+ *
+ * - A View is any content (file, terminal, agent session…). It only shows state;
+ *   moving or hiding it never stops the work behind it.
+ * - A Stack is a tabbed container. Left, main, right and bottom are all stacks;
+ *   any view can live in any stack.
+ * - An Arrangement is a tree of splits and stacks kept as data, per workspace.
+ *
+ * Everything that changes the layout is a function here, called by commands.
+ */
+import { createSignal } from "solid-js";
+import { createStore, produce } from "solid-js/store";
+import { seedWorkspaces } from "./mock";
+
+export type Size = number | null; // px, or null = take the rest
+export interface StackNode {
+  kind: "stack";
+  id: string;
+  views: string[];
+  active: string | null;
+  hidden?: boolean;
+}
+export interface SplitNode {
+  kind: "split";
+  id: string;
+  dir: "row" | "col";
+  children: LayoutNode[];
+  sizes: Size[];
+}
+export type LayoutNode = StackNode | SplitNode;
+
+export interface ViewInst {
+  id: string;
+  type: string;
+  props?: Record<string, string>;
+}
+export interface Project {
+  id: string;
+  name: string;
+  branch: string;
+  dirty: number;
+}
+export interface Workspace {
+  id: string;
+  name: string;
+  projects: Project[];
+  activeProject: string;
+  views: Record<string, ViewInst>;
+  layout: LayoutNode;
+  focus: string; // stack id
+  lens: boolean;
+}
+
+/** Stacks every arrangement keeps, even when empty (they are the dock targets). */
+export const BASE_STACKS = ["left", "main", "right", "bottom"] as const;
+const KEY = "ui.workspaces.v1";
+
+function load(): { workspaces: Workspace[]; active: string } {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return JSON.parse(raw) as { workspaces: Workspace[]; active: string };
+  } catch {
+    // A broken saved layout falls back to the defaults (layouts are rebuildable).
+  }
+  const workspaces = seedWorkspaces();
+  return { workspaces, active: workspaces[0]?.id ?? "" };
+}
+
+const [state, setState] = createStore(load());
+
+export { state };
+
+/** The tab being dragged, so empty stacks can show themselves as drop targets. */
+export const [dragging, setDragging] = createSignal<string | null>(null);
+
+export const ws = (): Workspace => {
+  const found = state.workspaces.find((w) => w.id === state.active) ?? state.workspaces[0];
+  if (!found) throw new Error("no workspace"); // unreachable: seeds always exist
+  return found;
+};
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+function update(fn: (w: Workspace) => void) {
+  const id = state.active;
+  setState(
+    "workspaces",
+    (w) => w.id === id,
+    produce((w) => fn(w)),
+  );
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => localStorage.setItem(KEY, JSON.stringify(state)), 250);
+}
+
+export const uid = () => Math.random().toString(36).slice(2, 9);
+
+export function stacks(n: LayoutNode): StackNode[] {
+  return n.kind === "stack" ? [n] : n.children.flatMap(stacks);
+}
+export function findStack(n: LayoutNode, id: string): StackNode | undefined {
+  return stacks(n).find((s) => s.id === id);
+}
+export function stackOf(n: LayoutNode, viewId: string): StackNode | undefined {
+  return stacks(n).find((s) => s.views.includes(viewId));
+}
+function parentOf(n: LayoutNode, id: string): SplitNode | undefined {
+  if (n.kind === "stack") return undefined;
+  for (const c of n.children) {
+    if (c.id === id) return n;
+    const p = parentOf(c, id);
+    if (p) return p;
+  }
+  return undefined;
+}
+
+/** Drop empty extra stacks and splits left with one child. Base stacks stay. */
+function prune(n: LayoutNode): LayoutNode {
+  if (n.kind === "stack") return n;
+  const keep: LayoutNode[] = [];
+  const sizes: Size[] = [];
+  n.children.forEach((c, i) => {
+    const p = prune(c);
+    const emptyExtra =
+      p.kind === "stack" &&
+      p.views.length === 0 &&
+      !(BASE_STACKS as readonly string[]).includes(p.id);
+    if (!emptyExtra) {
+      keep.push(p);
+      sizes.push(n.sizes[i] ?? null);
+    }
+  });
+  if (keep.length === 1 && keep[0]) return keep[0];
+  n.children = keep;
+  n.sizes = sizes.some((s) => s === null) ? sizes : [...sizes.slice(0, -1), null];
+  return n;
+}
+
+function detach(w: Workspace, viewId: string) {
+  const from = stackOf(w.layout, viewId);
+  if (!from) return;
+  const i = from.views.indexOf(viewId);
+  from.views.splice(i, 1);
+  if (from.active === viewId) from.active = from.views[Math.min(i, from.views.length - 1)] ?? null;
+}
+
+export function activate(viewId: string) {
+  update((w) => {
+    const s = stackOf(w.layout, viewId);
+    if (!s) return;
+    s.active = viewId;
+    s.hidden = false;
+    w.focus = s.id;
+  });
+}
+
+export function focusStack(id: string) {
+  if (ws().focus !== id)
+    update((w) => {
+      w.focus = id;
+    });
+}
+
+export function moveView(viewId: string, toStack: string, index?: number) {
+  update((w) => {
+    const to = findStack(w.layout, toStack);
+    if (!to) return;
+    detach(w, viewId);
+    to.views.splice(index ?? to.views.length, 0, viewId);
+    to.active = viewId;
+    to.hidden = false;
+    w.focus = to.id;
+    w.layout = prune(w.layout);
+  });
+}
+
+export function closeView(viewId: string) {
+  update((w) => {
+    detach(w, viewId);
+    delete w.views[viewId];
+    w.layout = prune(w.layout);
+  });
+}
+
+/** Open a view, or bring it forward if a matching one is already open. */
+export function openView(
+  type: string,
+  opts: { props?: Record<string, string>; where?: string; singleton?: boolean } = {},
+) {
+  const w = ws();
+  const match = Object.values(w.views).find(
+    (v) =>
+      v.type === type &&
+      (opts.singleton || (opts.props?.path !== undefined && v.props?.path === opts.props.path)),
+  );
+  if (match) {
+    if (opts.where && stackOf(w.layout, match.id)?.id !== opts.where)
+      moveView(match.id, opts.where);
+    else activate(match.id);
+    return;
+  }
+  const id = uid();
+  update((d) => {
+    d.views[id] = { id, type, props: opts.props };
+    const to = findStack(d.layout, opts.where ?? "main") ?? findStack(d.layout, "main");
+    if (!to) return;
+    to.views.push(id);
+    to.active = id;
+    to.hidden = false;
+    d.focus = to.id;
+  });
+}
+
+/** Split the stack holding a view and move the view into the new half. */
+export function splitView(viewId: string, dir: "row" | "col") {
+  update((w) => {
+    const from = stackOf(w.layout, viewId);
+    if (!from || from.views.length < 2) return;
+    detach(w, viewId);
+    const fresh: StackNode = { kind: "stack", id: `s-${uid()}`, views: [viewId], active: viewId };
+    const pair: SplitNode = {
+      kind: "split",
+      id: `p-${uid()}`,
+      dir,
+      children: [{ ...from, views: [...from.views] }, fresh],
+      sizes: [null, null],
+    };
+    const parent = parentOf(w.layout, from.id);
+    if (!parent) w.layout = pair;
+    else parent.children[parent.children.findIndex((c) => c.id === from.id)] = pair;
+    w.focus = fresh.id;
+  });
+}
+
+export function toggleStack(id: string) {
+  update((w) => {
+    const s = findStack(w.layout, id);
+    if (s) s.hidden = !s.hidden;
+  });
+}
+
+/** Drag a gutter between visible children a and b of a split. */
+export function resize(splitId: string, a: number, b: number, deltaPx: number) {
+  update((w) => {
+    const find = (n: LayoutNode): SplitNode | undefined =>
+      n.kind === "stack" ? undefined : n.id === splitId ? n : n.children.map(find).find(Boolean);
+    const s = find(w.layout);
+    if (!s) return;
+    const clamp = (v: number) => Math.max(140, Math.min(900, v));
+    const sa = s.sizes[a];
+    const sb = s.sizes[b];
+    if (sa != null) s.sizes[a] = clamp(sa + deltaPx);
+    else if (sb != null) s.sizes[b] = clamp(sb - deltaPx);
+  });
+}
+
+export function setLens(on?: boolean) {
+  update((w) => {
+    w.lens = on ?? !w.lens;
+  });
+}
+
+export function switchWorkspace(id: string) {
+  setState("active", id);
+  localStorage.setItem(KEY, JSON.stringify(state));
+}
+
+export function setProject(id: string) {
+  update((w) => {
+    w.activeProject = id;
+  });
+}
+
+export function resetLayouts() {
+  const workspaces = seedWorkspaces();
+  setState({ workspaces, active: workspaces[0]?.id ?? "" });
+  localStorage.removeItem(KEY);
+}
+
+/** The view that has focus: the active view of the focused stack. */
+export function focusedView(): ViewInst | undefined {
+  const w = ws();
+  const s = findStack(w.layout, w.focus);
+  return s?.active ? w.views[s.active] : undefined;
+}

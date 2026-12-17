@@ -11,6 +11,8 @@ what order.
 - `docs/northstar.md` — principles (§2), hard rules (§3), budgets (§4.3),
   architecture (§5), every module (§6–§17), the phased plan and build status
   (§20), the decision log (§21), and the client plan for the UI stage (§24).
+- `docs/ui.md` — the UI design guide: look, tokens, components and the ban list of
+  AI markers. Every UI change follows it and its review checklist.
 - `docs/adr/` — one Architecture Decision Record per architectural choice,
   numbered, never edited once accepted (superseded instead).
 - `docs/dependencies.md` — every third-party dependency with its reason and

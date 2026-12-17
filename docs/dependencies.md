@@ -50,3 +50,15 @@ used in its ACP mode), both under GitHub's own terms and the user's own subscrip
 any other ACP agent an org or user configures (ADR-0027).
 
 Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.
+
+## Frontend packages (`app/ui`)
+
+Compressed sizes are what ships in the production build (gzip). Dev-only packages never ship.
+
+| Package | Why | Licence | Shipped size |
+|---|---|---|---|
+| solid-js 1.9 | UI framework: fine-grained reactivity, no virtual DOM (§5.3, D-102) | MIT | inside the 23 KB first-screen bundle |
+| vite (dev) | dev server and bundler | MIT | — |
+| vite-plugin-solid (dev) | compiles Solid JSX | MIT | — |
+| typescript (dev) | strict type checking | Apache-2.0 | — |
+| @biomejs/biome (dev) | lint and format | MIT | — |

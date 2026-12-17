@@ -138,6 +138,17 @@ on `PATH` or set `lsp.kotlin.download` to `{version, url, sha256}`.
 
 Requires git 2.31 or newer.
 
+## UI (look-and-feel spike, phase UD)
+
+```sh
+cd app/ui && npm install && npm run dev   # http://localhost:5174
+```
+
+Mock data only for now; it does not talk to the daemon yet. Checks:
+`npm run typecheck`, `npm run lint`. Design guide: `docs/ui.md`. Design tokens live in
+`app/ui/src/kit/tokens.css`; the one-colour theme formula in
+`app/ui/src/kit/theme.ts` (ADR-0032).
+
 ## Platform notes
 
 Linux is tested. macOS and Windows code paths compile in CI, but
