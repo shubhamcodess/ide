@@ -7,6 +7,7 @@ import { paletteOpen } from "./core/palette";
 import { Keys } from "./kit/Keys";
 import { StatusLine, TopStrip } from "./shell/Chrome";
 import { ContextMenu } from "./shell/ContextMenu";
+import { Dock } from "./shell/Dock";
 import { LensView, NodeView, PhoneShell } from "./shell/Layout";
 import { Palette } from "./shell/Palette";
 import { SignatureSheet } from "./shell/SignatureSheet";
@@ -106,9 +107,15 @@ export default function App() {
         <Show when={ws()} fallback={page() ? <Page /> : <Welcome />}>
           {(w) => (
             <Show when={!phone()} fallback={<PhoneShell ws={w()} />}>
-              <Show when={!w().lens} fallback={<LensView ws={w()} />}>
-                <NodeView node={w().layout} ws={w()} />
-              </Show>
+              <div class="desk">
+                <Dock side="left" ws={w()} />
+                <div class="desk-main">
+                  <Show when={!w().lens} fallback={<LensView ws={w()} />}>
+                    <NodeView node={w().layout} ws={w()} />
+                  </Show>
+                </div>
+                <Dock side="right" ws={w()} />
+              </div>
             </Show>
           )}
         </Show>

@@ -748,3 +748,95 @@
   margin-right: auto;
   color: var(--c-warn);
 }
+
+/* Tool dock (D-127): always-present icon strips on the window edges */
+.desk {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+.desk-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.dock {
+  flex: none;
+  width: 36px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: var(--sp-2) 0;
+  background: var(--c-panel);
+  border-right: var(--line-w) solid var(--c-line);
+}
+.dock.right {
+  border-right: 0;
+  border-left: var(--line-w) solid var(--c-line);
+}
+.dock-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.dock-tool {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--c-fg-3);
+}
+.dock-tool:hover {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+.dock-tool.open {
+  color: var(--c-fg-2);
+}
+.dock-tool.on {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+/* The edge bar marks the tool in front, on the side facing the panel. */
+.dock-tool.on::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: -3px;
+  width: 2px;
+  background: var(--c-accent);
+}
+.dock.right .dock-tool.on::before {
+  left: auto;
+  right: -3px;
+}
+.dock-tool:focus-visible {
+  outline: 1px solid var(--c-accent);
+  outline-offset: -1px;
+}
+.dock-badge {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--c-fg-3);
+  color: var(--c-canvas);
+  font-size: 9px;
+  line-height: 14px;
+  font-weight: 600;
+  text-align: center;
+}
+.dock-tool.on .dock-badge {
+  background: var(--c-accent);
+  color: var(--c-on-accent);
+}

@@ -51,6 +51,14 @@ export interface Workspace {
   lens: boolean;
   /** Folder on disk this workspace is opened on (absent for the samples). */
   root?: string;
+  /** Where each tool's icon sits in the dock, when moved from its default (D-127). */
+  dock?: Record<string, DockPlace>;
+}
+
+/** A dock icon's place: which edge, and the upper or lower group. */
+export interface DockPlace {
+  side: "left" | "right";
+  group: "top" | "bottom";
 }
 
 /** Stacks every arrangement keeps, even when empty (they are the dock targets). */
@@ -229,6 +237,12 @@ export function splitView(viewId: string, dir: "row" | "col") {
     if (!parent) w.layout = pair;
     else parent.children[parent.children.findIndex((c) => c.id === from.id)] = pair;
     w.focus = fresh.id;
+  });
+}
+
+export function setDockPlace(type: string, place: DockPlace) {
+  update((w) => {
+    w.dock = { ...(w.dock ?? {}), [type]: place };
   });
 }
 

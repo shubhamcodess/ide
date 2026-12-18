@@ -86,7 +86,7 @@ export const VIEW_TYPES: Record<string, ViewType> = {
   },
   refactoring: {
     title: "Refactoring",
-    icon: "list",
+    icon: "layers",
     home: "bottom",
     singleton: true,
     component: pick(refactoring, "Refactoring"),
