@@ -6,6 +6,7 @@ import { createSignal } from "solid-js";
  * "Category: Title".
  */
 
+import { install, LSP_LABEL, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { activeSurface, setRevealTick } from "../editor/state";
 import {
   type Appearance,
@@ -203,6 +204,42 @@ function openPage(which: "settings" | "keymap") {
   else setPage(which);
 }
 
+function javaPicker() {
+  const st = lspState();
+  const items: PickItem[] = [
+    {
+      id: "state",
+      label: `Java language server: ${LSP_LABEL[st]}`,
+      description: "Eclipse JDT LS, started on demand, stopped when idle",
+      disabled: true,
+      run: () => {},
+    },
+  ];
+  if (st === "missing" || st === "error")
+    items.push({
+      id: "install",
+      label: "Install language server",
+      description: "about 50 MB",
+      run: () => void install(),
+    });
+  if (st === "off" || st === "stopped")
+    items.push({ id: "start", label: "Start language server", run: () => void startAll() });
+  if (st === "ready" || st === "starting") {
+    items.push({ id: "restart", label: "Restart language server", run: () => void restartAll() });
+    items.push({
+      id: "stop",
+      label: "Stop language server",
+      description: "frees its memory now",
+      run: () => void stopAll(),
+    });
+  }
+  openPicker({
+    title: "Java language server",
+    placeholder: "Choose an action",
+    items: () => items,
+  });
+}
+
 function notificationsPicker() {
   markRead();
   openPicker({
@@ -394,6 +431,30 @@ export function commands(): Command[] {
       title: "Open keymap",
       category: "Preferences",
       run: () => openPage("keymap"),
+    },
+    {
+      id: "java.server.menu",
+      title: "Language server status and actions",
+      category: "Java",
+      run: javaPicker,
+    },
+    {
+      id: "java.server.start",
+      title: "Start language server",
+      category: "Java",
+      run: () => void startAll(),
+    },
+    {
+      id: "java.server.stop",
+      title: "Stop language server",
+      category: "Java",
+      run: () => void stopAll(),
+    },
+    {
+      id: "java.server.restart",
+      title: "Restart language server",
+      category: "Java",
+      run: () => void restartAll(),
     },
     {
       id: "ui.notifications.show",

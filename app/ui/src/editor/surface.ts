@@ -236,10 +236,14 @@ export async function openSurface(
   };
   const lsp =
     doc.snap.language === "java"
-      ? new LspFile(`${root.replace(/[\\/]+$/, "")}/${path}`, (d) => {
-          semantic = d;
-          showIssues();
-        })
+      ? new LspFile(
+          `${root.replace(/[\\/]+$/, "")}/${path}`,
+          (d) => {
+            semantic = d;
+            showIssues();
+          },
+          () => view.state.doc.toString(),
+        )
       : null;
 
   let structureTimer: ReturnType<typeof setTimeout> | undefined;

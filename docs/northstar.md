@@ -1074,6 +1074,16 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 
 - **U2b, first slice (2026-12-18):** Java files start Eclipse JDT LS on demand through the daemon (`lsp.open`; the server runs under the supervisor's memory cap and idle stop); when it is not installed, a notification and the status line offer the install (about 50 MB, `lsp.install`, hash-checked) and nothing is downloaded without the person's click; the full text goes to the server after edits (`lsp.change`, debounced 350 ms); server diagnostics (errors, warnings, info) are merged with the syntax issues in the editor, Problems and the status count; hover shows the server's text. Checked: the install prompt with no server installed. Not checked yet: diagnostics and hover against a real JDT LS (needs the download). **Over budget:** the editor chunk is 103.2 KB compressed (budget 100 KB); a decision is needed (raise the editor chunk budget, or load language-server features as their own chunk). Next: completion (`@codemirror/autocomplete`, its own lazy chunk), signature help, go to definition and the rest, quick fixes, rename, format.
 
+- **U2b, language-server control (2026-12-18):** the status line always shows the Java language server's state once a Java file was opened (not loaded, starting, ready, stopped, not installed, installing, failed); clicking it opens its actions (start, stop, which frees its memory at once, restart, install); *Java: Start / Stop / Restart language server* in the palette. Checked: ready, then Stop ends the JDT LS process and shows stopped. Found: a clean JDT LS shutdown takes a few seconds and the UI shows the old state until it ends (a *stopping* state is a small follow-up); the daemon's own idle stop is not yet pushed to the UI (it needs an `lsp.*` event).
+
+**U2 remaining, as small chunks (each built, checked by hand, committed, then the next):**
+1. *Navigation:* ⌘/Ctrl+click and F12 / ⌘B go to definition (across files); go to implementation and type definition; back and forward through positions (`nav.*`); find usages in a references view (`lsp.references`), grouped by file with previews.
+2. *Find and replace in a file:* search bar in the editor (match case, whole word, regex, replace one or all), highlight all matches; its own lazy chunk.
+3. *Completion and signature help:* `@codemirror/autocomplete` as a lazy chunk loaded only once a language server is ready (keeps the editor chunk within budget).
+4. *Change code:* rename, quick fixes and code actions (light bulb in the gutter), organise imports, format file and selection, applied as edit sets across files.
+5. *Language-server footprint:* heap limit by machine class, lightweight mode in economy, idle stop pushed to the status line.
+6. *Then U2c* after its mocks: find in files (all scopes), diff viewer, terminal.
+
 ### Phase U3 — Workspaces, catalog and first run
 
 - **Entry:** U2 done; mocks for first run, Estate, catalog and repo dashboard.

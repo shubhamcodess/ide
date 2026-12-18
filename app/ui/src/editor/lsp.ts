@@ -10,7 +10,9 @@ import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import type { Issue } from "./doc";
 
-export type LspState = "off" | "starting" | "ready" | "missing" | "installing" | "error";
+/** off: no Java file opened yet; stopped: stopped by the person (or idle). */
+export type LspState =
+  "off" | "starting" | "ready" | "stopped" | "missing" | "installing" | "error";
 export const [lspState, setLspState] = createSignal<LspState>("off");
 
 interface LspDiagnostic {
@@ -21,6 +23,7 @@ interface LspDiagnostic {
 
 const NOT_INSTALLED = /not installed/i;
 let asked = false;
+const live = new Set<LspFile>();
 let installing: Promise<void> | null = null;
 
 function askInstall(retry: () => void) {
@@ -73,7 +76,16 @@ export class LspFile {
   constructor(
     readonly path: string,
     private readonly onDiagnostics: (issues: Issue[]) => void,
-  ) {}
+    readonly text: () => string,
+  ) {
+    live.add(this);
+  }
+
+  /** The server was stopped: forget the open state and clear its diagnostics. */
+  detach() {
+    this.open = false;
+    this.onDiagnostics([]);
+  }
 
   /** Open the file in the server (starts it on demand). */
   async start(text: string) {
@@ -127,8 +139,41 @@ export class LspFile {
   }
 
   dispose() {
+    live.delete(this);
     this.disposed = true;
     clearTimeout(this.timer);
     if (this.open) void call("lsp.close", { path: this.path }).catch(() => {});
   }
 }
+
+/** Start (or restart after a stop) the server for every open Java file. */
+export async function startAll() {
+  for (const f of live) await f.start(f.text());
+  if (!live.size) notify({ kind: "info", text: "Open a Java file to start its language server." });
+}
+
+/** Stop every running server; its memory is released at once. */
+export async function stopAll() {
+  try {
+    await call("lsp.stop", {});
+  } catch {
+    // Already stopped.
+  }
+  for (const f of live) f.detach();
+  setLspState("stopped");
+}
+
+export async function restartAll() {
+  await stopAll();
+  await startAll();
+}
+
+export const LSP_LABEL: Record<LspState, string> = {
+  off: "not loaded",
+  starting: "starting",
+  ready: "ready",
+  stopped: "stopped",
+  missing: "not installed",
+  installing: "installing",
+  error: "failed",
+};

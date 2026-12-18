@@ -6,7 +6,7 @@ import { findStack, setLens, state, switchWorkspace, toggleStack, ws } from "../
 import { unread } from "../core/notify";
 import { openPalette } from "../core/palette";
 import { status } from "../core/rpc";
-import { install, lspState } from "../editor/lsp";
+import { LSP_LABEL, lspState } from "../editor/lsp";
 import { cursor } from "../editor/state";
 import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
@@ -118,13 +118,6 @@ export function TopStrip(props: { phone: boolean }) {
   );
 }
 
-const LSP_LABEL: Record<string, string> = {
-  starting: "Java: starting",
-  installing: "Java: installing",
-  missing: "Java: install language server",
-  error: "Java: language server failed",
-};
-
 const DAEMON_LABEL = {
   connected: "Connected to the local service",
   connecting: "Reconnecting to the local service",
@@ -165,16 +158,19 @@ export function StatusLine() {
           </span>
         )}
       </Show>
-      <Show when={["starting", "installing", "missing", "error"].includes(lspState())}>
+      <Show when={lspState() !== "off"}>
         <button
           type="button"
           class="st st-btn"
-          classList={{ "s-danger": lspState() === "error" || lspState() === "missing" }}
-          disabled={lspState() !== "missing"}
-          onClick={() => void install()}
-          title="Java language server"
+          classList={{
+            "s-danger": lspState() === "error" || lspState() === "missing",
+            "s-warn": lspState() === "starting" || lspState() === "installing",
+          }}
+          onClick={() => runCommand("java.server.menu")}
+          title="Java language server: status and actions"
+          aria-label={`Java language server: ${LSP_LABEL[lspState()]}`}
         >
-          {LSP_LABEL[lspState()]}
+          <Icon name="memory" size={13} /> Java: {LSP_LABEL[lspState()]}
         </button>
       </Show>
       <Show when={problemCount() > 0}>
