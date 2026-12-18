@@ -177,6 +177,7 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 | kbd | Mono 10 px, 1 px `line`, 2 px radius. |
 | Status line | 24 px on `panel`, 11 px text, segments separated by space, clickable segments get hover fill. Icons with tooltips: connection (words only when offline or reconnecting), a pending chord, the cursor, the keymap (keyboard icon, opens the keymap editor) and the notifications bell with the unread count. No product names. |
 | Toast | Bottom right above the status line, at most three, `raised` with a 1 px line (`danger` line for errors), text and at most one or two actions, a close button. Info and success hide after 5 s; errors stay. History in the palette. |
+| Hover card | One box (`raised`, 1 px `line-strong`, overlay shadow, no radius). Sections divided by a 1 px line: problems at the pointer first (severity word in its colour, message, source such as "Java"), then the signature in mono, then docs in `fg-2`. Never the browser's native tooltip. |
 | Key caps | Always from the active keymap: one `kbd` per key, a small gap between chord strokes. Never hard-coded. |
 | Section label | 11 px, weight 550, `fg-3`, sentence case. |
 | Empty state | One sentence of what is missing and one action. No illustration. The centre with no file open lists the next steps with their keys; with no folder open the window shows a welcome list. |

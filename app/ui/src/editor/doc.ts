@@ -25,6 +25,8 @@ export interface Issue {
   message: string;
   /** Syntax issues are errors; language-server diagnostics carry their own severity. */
   severity?: "error" | "warning" | "info";
+  /** Where it came from: the syntax check or the language server ("Java"). */
+  source?: string;
 }
 /** One symbol of the file's structure (core-syntax OutlineItem). */
 export interface OutlineItem {

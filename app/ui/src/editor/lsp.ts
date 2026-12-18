@@ -60,6 +60,7 @@ const toIssue = (d: LspDiagnostic): Issue => ({
     end: { line: d.range.end.line, col: d.range.end.character },
   },
   message: d.message,
+  source: "Java",
   severity: d.severity === 2 ? "warning" : d.severity && d.severity > 2 ? "info" : "error",
 });
 

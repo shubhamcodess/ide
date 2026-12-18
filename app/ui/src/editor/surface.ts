@@ -24,7 +24,6 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { render } from "solid-js/web";
-import { Markdown } from "../kit/Markdown";
 import {
   DocSession,
   type Fold,
@@ -34,6 +33,7 @@ import {
   type TextEdit,
   TOKEN_KINDS,
 } from "./doc";
+import { HoverCard } from "./HoverCard";
 import { LspFile } from "./lsp";
 
 export interface Cursor {
@@ -82,17 +82,19 @@ function issueMarks(state: EditorState, issues: Issue[]): DecorationSet {
       const from = offset(state, i.range.start);
       let to = offset(state, i.range.end);
       if (to <= from) to = Math.min(from + 1, state.doc.lineAt(from).to);
-      return { from, to, message: i.message, severity: i.severity ?? "error" };
+      return {
+        from,
+        to,
+        message: i.message,
+        severity: i.severity ?? "error",
+        source: i.source ?? "syntax",
+      };
     })
     .filter((m) => m.to > m.from)
     .sort((a, b) => a.from - b.from);
   const b = new RangeSetBuilder<Decoration>();
   for (const m of marks) {
-    b.add(
-      m.from,
-      m.to,
-      Decoration.mark({ class: `cm-issue ${m.severity}`, attributes: { title: m.message } }),
-    );
+    b.add(m.from, m.to, Decoration.mark({ class: `cm-issue ${m.severity}`, issue: m }));
   }
   return b.finish();
 }
@@ -285,17 +287,24 @@ export async function openSurface(
         codeFolding(),
         foldGutter({ markerDOM: foldMarker }),
         hoverTooltip(async (v, pos) => {
-          if (!lsp) return null;
+          // Problems under the pointer first, then the server's type and docs.
+          const here: { message: string; severity: string; source: string }[] = [];
+          v.state.field(issueField).between(pos, pos + 1, (_f, _t, d) => {
+            const issue = (
+              d.spec as { issue?: { message: string; severity: string; source: string } }
+            ).issue;
+            if (issue) here.push(issue);
+          });
           const line = v.state.doc.lineAt(pos);
-          const text = await lsp.hover(line.number - 1, pos - line.from);
-          if (!text) return null;
+          const text = lsp ? await lsp.hover(line.number - 1, pos - line.from) : null;
+          if (!here.length && !text) return null;
           return {
             pos,
             above: true,
             create: () => {
               const dom = document.createElement("div");
-              dom.className = "cm-hover-text";
-              const dispose = render(() => Markdown({ text }), dom);
+              dom.className = "hover-card";
+              const dispose = render(() => HoverCard({ issues: here, text }), dom);
               return { dom, destroy: dispose };
             },
           };

@@ -472,17 +472,6 @@
   box-shadow: var(--shadow-overlay);
   color: var(--c-fg);
 }
-.cm-hover-text {
-  max-width: 560px;
-  max-height: 320px;
-  overflow: auto;
-  padding: var(--sp-4) var(--sp-5);
-  font: var(--fs-3) / 1.5 var(--font-ui);
-  white-space: pre-wrap;
-}
-.cm-hover-text {
-  white-space: normal;
-}
 .md p {
   margin: 0 0 var(--sp-3);
 }
@@ -490,19 +479,62 @@
   margin-bottom: 0;
 }
 .md code,
-.md-code {
-  font-family: var(--font-mono);
-  font-size: var(--fs-2);
-}
 .md code {
   padding: 0 var(--sp-1);
   background: var(--c-control);
   border-radius: var(--radius-control);
 }
+
+/* Hover card: one box, sections divided by a line (docs/ui.md §10) */
+.hover-card {
+  max-width: 560px;
+  max-height: 360px;
+  overflow: auto;
+  font: var(--fs-3) / 1.5 var(--font-ui);
+  color: var(--c-fg);
+}
+.hc-section {
+  padding: var(--sp-4) var(--sp-5);
+}
+.hc-section + .hc-section {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.hc-issue {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-4);
+}
+.hc-issue + .hc-issue {
+  margin-top: var(--sp-3);
+}
+.hc-sev {
+  flex: none;
+  font-size: var(--fs-2);
+  font-weight: var(--w-label);
+}
+.hc-msg {
+  flex: 1;
+  min-width: 0;
+}
+.hc-src {
+  flex: none;
+  font-size: var(--fs-2);
+  color: var(--c-fg-3);
+}
 .md-code {
-  margin: 0 0 var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
-  background: var(--c-canvas);
-  border: var(--line-w) solid var(--c-line);
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+  line-height: 1.5;
   white-space: pre-wrap;
+  color: var(--c-fg);
+}
+.md-code + p,
+.md p + .md-code {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.md p {
+  color: var(--c-fg-2);
 }
