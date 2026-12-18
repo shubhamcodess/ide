@@ -34,6 +34,7 @@ const structure = () => import("./structure");
 const problemsView = () => import("./problems");
 const refs = () => import("./references");
 const refactoring = () => import("./refactoring");
+const findView = () => import("./find");
 
 /**
  * Only view types with a working backend are registered. The rest (agent
@@ -83,6 +84,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     home: "bottom",
     singleton: true,
     component: pick(refs, "References"),
+  },
+  find: {
+    title: "Find in files",
+    icon: "search",
+    home: "left",
+    singleton: true,
+    component: pick(findView, "Find"),
   },
   refactoring: {
     title: "Refactoring",

@@ -887,3 +887,68 @@
 .rf-dl.ad {
   background: color-mix(in srgb, var(--c-ok) 16%, transparent);
 }
+
+/* Find in files */
+.find {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.find-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.find-gap {
+  width: 22px;
+  flex: none;
+}
+.find-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 var(--sp-3);
+  border: var(--line-w) solid var(--c-line-strong);
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  font-size: var(--fs-3);
+}
+.find-input:focus {
+  outline: none;
+  border-color: var(--c-accent);
+}
+.find-toggle {
+  flex: none;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 var(--sp-1);
+  border: var(--line-w) solid transparent;
+  background: transparent;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.find-toggle:hover {
+  background: var(--c-control-hover);
+}
+.find-toggle.on {
+  border-color: var(--c-accent-line);
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.find-count {
+  padding-left: calc(22px + var(--sp-2));
+  min-height: 16px;
+}
+.find-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}

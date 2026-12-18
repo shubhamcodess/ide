@@ -81,6 +81,8 @@ export interface EditorSurface {
   save(): Promise<void>;
   /** The text as last saved or loaded. */
   savedText(): string;
+  /** The main selection's text ("" when empty). */
+  selectedText(): string;
   /** The language-server session of this file, if any. */
   lsp(): LspFile | null;
   /** Cursor as a 0-based line and UTF-16 column. */
@@ -647,6 +649,10 @@ export async function openSurface(
     },
     save: saveNow,
     savedText: () => saved.toString(),
+    selectedText: () => {
+      const r = view.state.selection.main;
+      return view.state.sliceDoc(r.from, r.to);
+    },
     focus: () => view.focus(),
     gotoLine(line, col = 1) {
       const l = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));

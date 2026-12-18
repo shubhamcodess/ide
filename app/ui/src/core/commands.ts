@@ -10,6 +10,7 @@ import { createSignal } from "solid-js";
 import { undoRefactoring } from "../editor/apply";
 import { changeSignature } from "../editor/changeSignature";
 import { copyReference, runTestAtCursor } from "../editor/codeTools";
+import { openFind } from "../editor/find";
 import { goBack, goForward } from "../editor/goto";
 import { install, lspLabel, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { navigate } from "../editor/navigate";
@@ -331,6 +332,13 @@ export function commands(): Command[] {
       run: () => void organizeImports(),
     },
     { id: "code.rename", title: "Rename symbol", category: "Code", run: renameSymbol },
+    { id: "search.inFiles", title: "Find in files", category: "Search", run: () => openFind() },
+    {
+      id: "search.replaceInFiles",
+      title: "Replace in files",
+      category: "Search",
+      run: () => openFind(true),
+    },
     { id: "code.generate", title: "Generate", category: "Code", run: () => void generate() },
     {
       id: "code.runTest",
