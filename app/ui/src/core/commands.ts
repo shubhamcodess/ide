@@ -10,6 +10,7 @@ import { createSignal } from "solid-js";
 import { goBack, goForward } from "../editor/goto";
 import { install, LSP_LABEL, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { navigate } from "../editor/navigate";
+import { formatFile, organizeImports, renameSymbol } from "../editor/refactor";
 import { activeSurface, setRevealTick } from "../editor/state";
 import {
   type Appearance,
@@ -312,6 +313,14 @@ export function commands(): Command[] {
       category: "View",
       run: () => openPalette(">"),
     },
+    { id: "code.format", title: "Format file", category: "Code", run: () => void formatFile() },
+    {
+      id: "code.organizeImports",
+      title: "Organise imports",
+      category: "Code",
+      run: () => void organizeImports(),
+    },
+    { id: "code.rename", title: "Rename symbol", category: "Code", run: renameSymbol },
     {
       id: "edit.find",
       title: "Find in file",

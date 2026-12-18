@@ -1080,6 +1080,8 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 
 - **U2b, completion (2026-12-18):** completion from JDT LS as its own 10 KB chunk, loaded once the server is ready; on typing after a dot or a word, or Ctrl+Space; the current text is sent first so results match what was just typed; snippet syntax inserted as plain text; each option shows its kind as a word and its owning type (no glyph icons). Checked: `label.len` offers `length() : int`, method, String. Not yet: signature help, auto-import edits that come with an item.
 
+- **U2b, changing code (2026-12-18):** rename (IntelliJ ⇧F6, VS Code F2; the new name is typed in the palette), format file (⌘⌥L / Ctrl+Alt+L; VS Code ⇧⌥F), organise imports (⌃⌥O; VS Code ⇧⌥O); edit sets apply to the open file as one undoable change and to other files through `lsp.apply_edit`; results may be wrapped (`{ edit, range }`). Shift+F6 no longer also moves focus in the IntelliJ preset. Checked on JDT LS: renaming `total` to `sum` changes all four uses; format joins a split brace. Not yet: quick fixes and code actions (light bulb), signature help, a preview before multi-file renames.
+
 **U2 remaining, as small chunks (each built, checked by hand, committed, then the next):**
 1. *Navigation:* ⌘/Ctrl+click and F12 / ⌘B go to definition (across files); go to implementation and type definition; back and forward through positions (`nav.*`); find usages in a references view (`lsp.references`), grouped by file with previews.
 2. *Find and replace in a file:* search bar in the editor (match case, whole word, regex, replace one or all), highlight all matches; its own lazy chunk.

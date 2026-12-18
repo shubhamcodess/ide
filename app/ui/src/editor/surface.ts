@@ -54,6 +54,12 @@ export interface EditorSurface {
   measureTyping(n: number): Promise<number[]>;
   /** Language-server locations for the symbol at the cursor. */
   locate(kind: LocateKind): Promise<Location[]>;
+  /** Apply text edits (daemon positions) as one undoable change. */
+  applyEdits(edits: { range: { start: Pos; end: Pos }; text: string }[]): void;
+  /** The language-server session of this file, if any. */
+  lsp(): LspFile | null;
+  /** Cursor as a 0-based line and UTF-16 column. */
+  at(): Pos;
   /** Open the find bar (with replace focused when asked); loads search on first use. */
   find(replace: boolean): Promise<void>;
   gotoLine(line: number, col?: number): void;
@@ -491,6 +497,23 @@ export async function openSurface(
       const pos = Math.min(l.from + col - 1, l.to);
       view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
       view.focus();
+    },
+    applyEdits(edits) {
+      const st = view.state;
+      view.dispatch({
+        changes: edits.map((e) => ({
+          from: offset(st, e.range.start),
+          to: offset(st, e.range.end),
+          insert: e.text,
+        })),
+        userEvent: "input.refactor",
+      });
+    },
+    lsp: () => lsp,
+    at() {
+      const head = view.state.selection.main.head;
+      const line = view.state.doc.lineAt(head);
+      return { line: line.number - 1, col: head - line.from };
     },
     async find(replace) {
       const m = await import("@codemirror/search");

@@ -28,8 +28,9 @@ export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const b = (key: string, command: string, when?: string): Binding => ({ key, command, when });
 
 /** Both presets: workspace switching and stack focus are this product's own. */
-function shared(): Binding[] {
-  const out = [b("f6", "ui.focus.nextStack"), b("shift+f6", "ui.focus.prevStack")];
+function shared(prevStack = true): Binding[] {
+  const out = [b("f6", "ui.focus.nextStack")];
+  if (prevStack) out.push(b("shift+f6", "ui.focus.prevStack"));
   for (let i = 1; i <= 9; i++) out.push(b(`mod+alt+${i}`, `workspace.switch.${i}`));
   return out;
 }
@@ -52,6 +53,9 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
       b("mod+,", "ui.settings.open"),
       b("f12", "nav.definition"),
       b("mod+f", "edit.find"),
+      b("shift+alt+f", "code.format"),
+      b("shift+alt+o", "code.organizeImports"),
+      b("f2", "code.rename"),
       b(mac ? "mod+alt+f" : "ctrl+h", "edit.replace"),
       b(mac ? "ctrl+-" : "alt+arrowleft", "nav.back"),
       b(mac ? "ctrl+shift+-" : "alt+arrowright", "nav.forward"),
@@ -76,6 +80,9 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
     b("mod+b", "nav.definition"),
     b("mod+f", "edit.find"),
     b("mod+r", "edit.replace"),
+    b(mac ? "mod+alt+l" : "ctrl+alt+l", "code.format"),
+    b("ctrl+alt+o", "code.organizeImports"),
+    b("shift+f6", "code.rename"),
     b(mac ? "mod+[" : "ctrl+alt+arrowleft", "nav.back"),
     b(mac ? "mod+]" : "ctrl+alt+arrowright", "nav.forward"),
     b("mod+alt+b", "nav.implementation"),
@@ -84,7 +91,8 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
     b(mac ? "mod+f12" : "ctrl+f12", "ui.palette.symbols"),
     b(mac ? "mod+7" : "alt+7", "ui.open.structure"),
     b(mac ? "mod+6" : "alt+6", "ui.open.problems"),
-    ...shared(),
+    // Shift+F6 is Rename in IntelliJ, so it does not also move focus here.
+    ...shared(false),
   ];
 }
 
