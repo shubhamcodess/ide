@@ -742,3 +742,148 @@
   font: var(--fs-2) var(--font-ui);
   color: var(--c-fg-3);
 }
+
+/* Refactoring preview (docs/mocks/refactor.html, step 3) */
+.rf {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.rf-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: var(--row-h);
+  padding: var(--sp-2) var(--sp-6);
+  border-bottom: var(--line-w) solid var(--c-line);
+  font-size: var(--fs-3);
+}
+.rf-head b {
+  font-weight: 600;
+  flex: none;
+}
+.rf-actions {
+  margin-left: auto;
+  display: flex;
+  gap: var(--sp-3);
+  flex: none;
+}
+.rf-actions .keys {
+  margin-left: var(--sp-3);
+}
+.rf-body {
+  display: grid;
+  grid-template-columns: minmax(280px, 40%) 1fr;
+  flex: 1;
+  min-height: 0;
+}
+.rf-list {
+  overflow: auto;
+  border-right: var(--line-w) solid var(--c-line);
+}
+.rf-box {
+  accent-color: var(--c-accent);
+  margin: 0;
+  flex: none;
+}
+.rf-file {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--row-h);
+  padding: 0 var(--sp-6);
+  font-size: var(--fs-3);
+  color: var(--c-fg);
+}
+.rf-op {
+  font-style: italic;
+}
+.rf-n {
+  margin-left: auto;
+}
+.rf-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--row-h);
+  padding: 0 var(--sp-6) 0 calc(var(--sp-6) + var(--sp-7));
+  cursor: default;
+  outline: none;
+}
+.rf-row:hover {
+  background: var(--c-control-hover);
+}
+.rf-row.on,
+.rf-row:focus-visible {
+  background: var(--c-accent-soft);
+}
+.rf-line {
+  width: 32px;
+  flex: none;
+  text-align: right;
+}
+.rf-code {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-code);
+  color: var(--c-fg-2);
+  white-space: pre;
+}
+.rf-del {
+  background: color-mix(in srgb, var(--c-danger) 16%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: var(--c-danger);
+}
+.rf-ins {
+  background: color-mix(in srgb, var(--c-ok) 18%, transparent);
+  text-decoration: none;
+}
+.rf-row.off .rf-code {
+  color: var(--c-fg-3);
+}
+.rf-row.off .rf-del,
+.rf-row.off .rf-ins {
+  background: none;
+  text-decoration: none;
+}
+.rf-row.off .rf-ins {
+  display: none;
+}
+.rf-diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 0;
+  font-size: var(--fs-code);
+  line-height: 20px;
+}
+.rf-side {
+  overflow: auto;
+  padding: var(--sp-3) 0;
+}
+.rf-side + .rf-side {
+  border-left: var(--line-w) solid var(--c-line);
+}
+.rf-side-head {
+  font-family: var(--font-ui);
+  padding: 0 var(--sp-6) var(--sp-2);
+}
+.rf-dl {
+  display: flex;
+  white-space: pre;
+  padding-right: var(--sp-6);
+}
+.rf-dl i {
+  font-style: normal;
+  width: 40px;
+  flex: none;
+  text-align: right;
+  padding-right: var(--sp-5);
+  color: var(--c-fg-3);
+}
+.rf-dl.rm {
+  background: color-mix(in srgb, var(--c-danger) 14%, transparent);
+}
+.rf-dl.ad {
+  background: color-mix(in srgb, var(--c-ok) 16%, transparent);
+}

@@ -38,3 +38,10 @@ export const [pendingGoto, setPendingGoto] = createSignal<{
 
 /** Open editors by absolute file path (refactorings change these in place). */
 export const openEditors = new Map<string, EditorSurface>();
+
+/**
+ * Unsaved text of files whose editor is not mounted (a hidden tab), by
+ * absolute path, with the saved text it was based on. The editor puts it back
+ * when the file is shown again.
+ */
+export const unsavedText = new Map<string, { text: string; saved: string }>();

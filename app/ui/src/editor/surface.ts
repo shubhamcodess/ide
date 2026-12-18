@@ -30,6 +30,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { render } from "solid-js/web";
+import { notify } from "../core/notify";
 import {
   DocSession,
   type Fold,
@@ -42,7 +43,7 @@ import {
 import { HoverCard } from "./HoverCard";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { openLocations } from "./navigate";
-import { openEditors } from "./state";
+import { openEditors, unsavedText } from "./state";
 
 export interface Cursor {
   line: number;
@@ -63,6 +64,8 @@ export interface EditorSurface {
   text(): string;
   /** Replace the whole text as one undoable change (undoing a refactoring). */
   setText(text: string): void;
+  /** Save to disk (the editor's version check applies). */
+  save(): Promise<void>;
   /** The language-server session of this file, if any. */
   lsp(): LspFile | null;
   /** Cursor as a 0-based line and UTF-16 column. */
@@ -371,15 +374,14 @@ export async function openSurface(
     }, 400);
   };
 
-  const save = () => {
+  const saveNow = async () => {
     const at = view.state.doc;
-    doc
-      .save()
-      .then(() => {
-        saved = at;
-        opts.onDirty?.(!view.state.doc.eq(saved));
-      })
-      .catch((e: Error) => opts.onError?.(e.message));
+    await doc.save();
+    saved = at;
+    opts.onDirty?.(!view.state.doc.eq(saved));
+  };
+  const save = () => {
+    saveNow().catch((e: Error) => opts.onError?.(e.message));
     return true;
   };
 
@@ -495,13 +497,24 @@ export async function openSurface(
     view.dispatch({ effects: setTokens.of({ from: 0, to: s.doc.length, set: first.finish() }) });
   }
   opts.onCursor?.({ line: 1, col: 1 });
+  const file = `${root.replace(/[\\/]+$/, "")}/${path}`;
+  // Unsaved text from when this file's tab was last hidden comes back.
+  const kept = unsavedText.get(file);
+  unsavedText.delete(file);
+  if (kept && kept.text !== doc.text) {
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: kept.text } });
+    if (kept.saved !== doc.text)
+      notify({
+        kind: "error",
+        text: `${path} changed on disk while its tab was hidden; your unsaved text is kept (save to overwrite).`,
+      });
+  }
   syntax = doc.snap.issues ?? [];
   view.dispatch({ effects: setFolds.of(doc.snap.folding ?? []) });
   showIssues();
   if (lsp) void lsp.start(doc.text).then(enableCompletion);
   opts.onOutline?.(doc.snap.outline ?? []);
 
-  const file = `${root.replace(/[\\/]+$/, "")}/${path}`;
   const surface: EditorSurface = {
     file,
     text: () => view.state.doc.toString(),
@@ -522,6 +535,7 @@ export async function openSurface(
         userEvent: "input.refactor",
       });
     },
+    save: saveNow,
     focus: () => view.focus(),
     gotoLine(line, col = 1) {
       const l = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
@@ -605,7 +619,12 @@ export async function openSurface(
       clearTimeout(tokenTimer);
       clearTimeout(structureTimer);
       lsp?.dispose();
-      if (openEditors.get(file) === surface) openEditors.delete(file);
+      if (openEditors.get(file) === surface) {
+        openEditors.delete(file);
+        // Keep unsaved text for when the tab is shown again (tabs unmount when hidden).
+        if (!view.state.doc.eq(saved))
+          unsavedText.set(file, { text: view.state.doc.toString(), saved: saved.toString() });
+      }
       view.destroy();
       doc.close();
     },

@@ -8,6 +8,7 @@ import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
 import { applyEditSet, type EditSet } from "./apply";
+import { offerEditSet } from "./preview";
 import { activeSurface } from "./state";
 
 function session() {
@@ -23,6 +24,9 @@ function session() {
 /** Some commands wrap the edit set (`{ edit, range }`); others return it directly. */
 const apply = (result: EditSet & { edit?: EditSet }, label: string) =>
   applyEditSet(result.edit ?? result, label);
+/** Like `apply`, but an edit set across files opens the preview first. */
+const offer = (result: EditSet & { edit?: EditSet }, label: string) =>
+  offerEditSet(result.edit ?? result, label);
 
 export async function formatFile() {
   const ctx = session();
@@ -78,7 +82,7 @@ export function renameSymbol() {
                 character: at.col,
                 new_name: name,
               });
-              await apply(set, "Rename");
+              await offer(set, "Rename");
             } catch (e) {
               notify({
                 kind: "error",
@@ -165,7 +169,7 @@ async function runAction(a: Action) {
     );
     if (r.client_command)
       notify({ kind: "info", text: `${a.title}: this action is not supported yet.` });
-    else if (r.edit) await apply(r.edit, a.title);
+    else if (r.edit) await offer(r.edit, a.title);
   } catch (e) {
     notify({ kind: "error", text: `${a.title} failed: ${e instanceof Error ? e.message : e}` });
   }

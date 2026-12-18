@@ -17,7 +17,7 @@ import { closeView, openView, ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import type { Pos } from "./doc";
-import { openEditors } from "./state";
+import { openEditors, unsavedText } from "./state";
 
 export interface TextEdit {
   range: { start: Pos; end: Pos };
@@ -43,7 +43,14 @@ interface Preview {
 
 type Step =
   | { kind: "editor"; file: string; before: string; after: string }
-  | { kind: "write"; root: string; rel: string; before: string | null; version: string }
+  | {
+      kind: "write";
+      root: string;
+      rel: string;
+      before: string | null;
+      after: string;
+      version: string;
+    }
   | { kind: "rename"; root: string; from: string; to: string }
   | { kind: "delete"; trash: string };
 
@@ -84,19 +91,14 @@ function followMove(from: string, to: string) {
 }
 
 /**
- * Applies an edit set; resolves with the number of files changed (0 when
- * nothing was changed). Errors are shown to the person, never thrown.
+ * The current text of every file a change set touches: an open editor's text,
+ * else the file on disk with its version. Files the set creates may be missing.
+ *
+ * @throws when a file is outside the workspace, not text, or moves while its
+ * editor holds unsaved text.
  */
-export async function applyEditSet(set: EditSet, label: string): Promise<number> {
-  const changes = set.changes ?? [];
-  if (!changes.length || !(set.edits ?? 1)) {
-    notify({ kind: "info", text: `${label}: nothing to change.` });
-    return 0;
-  }
+export async function readTexts(changes: Change[]) {
   const renamedFrom = new Set(changes.filter((c) => c.kind === "rename").map((c) => c.from ?? ""));
-  const inEditor = (p: string) => openEditors.has(p) && !renamedFrom.has(p);
-
-  // 1. Read what is not in an editor, then check the whole set against it.
   const texts: Record<string, string> = {};
   const versions = new Map<string, string>();
   const paths = new Set<string>();
@@ -104,31 +106,65 @@ export async function applyEditSet(set: EditSet, label: string): Promise<number>
     if (c.path) paths.add(c.path);
     if (c.from) paths.add(c.from);
   }
+  for (const p of paths) {
+    const ed = openEditors.get(p);
+    const kept = unsavedText.get(p);
+    if (!renamedFrom.has(p) && (ed || kept)) {
+      texts[p] = ed ? ed.text() : (kept?.text ?? "");
+      continue;
+    }
+    const at = locate(p);
+    if (!at) throw new Error(`${p} is outside this workspace`);
+    if (kept) throw new Error(`save ${at.path} first`);
+    try {
+      const f = await call<{ text: string | null; version: string }>("file.read", at);
+      if (f.text == null) throw new Error(`${at.path} is too large or not text`);
+      // A file that moves is moved on disk: its editor must hold no unsaved text.
+      if (ed && f.text !== ed.text()) throw new Error(`save ${at.path} first`);
+      texts[p] = f.text;
+      versions.set(p, f.version);
+    } catch (e) {
+      // A file the set creates does not exist yet.
+      if (!changes.some((c) => c.kind === "create" && c.path === p)) throw e;
+    }
+  }
+  return { texts, versions, renamedFrom };
+}
+
+/**
+ * Applies an edit set; resolves with the number of files changed (0 when
+ * nothing was changed). Errors are shown to the person, never thrown.
+ * `expect` holds the texts a preview showed: if a file differs now, nothing
+ * is changed.
+ */
+export async function applyEditSet(
+  set: EditSet,
+  label: string,
+  opts: { expect?: Record<string, string> } = {},
+): Promise<number> {
+  const changes = set.changes ?? [];
+  if (!changes.length || !(set.edits ?? 1)) {
+    notify({ kind: "info", text: `${label}: nothing to change.` });
+    return 0;
+  }
+
+  // 1. Read what is not in an editor, then check the whole set against it.
+  let read: Awaited<ReturnType<typeof readTexts>>;
   try {
-    for (const p of paths) {
-      const ed = openEditors.get(p);
-      if (ed && !renamedFrom.has(p)) {
-        texts[p] = ed.text();
-        continue;
-      }
-      const at = locate(p);
-      if (!at) throw new Error(`${p} is outside this workspace`);
-      try {
-        const f = await call<{ text: string | null; version: string }>("file.read", at);
-        if (f.text == null) throw new Error(`${at.path} is too large or not text`);
-        // A file that moves is moved on disk: its editor must hold no unsaved text.
-        if (ed && f.text !== ed.text()) throw new Error(`save ${at.path} first`);
-        texts[p] = f.text;
-        versions.set(p, f.version);
-      } catch (e) {
-        // A file the set creates does not exist yet.
-        if (!changes.some((c) => c.kind === "create" && c.path === p)) throw e;
+    read = await readTexts(changes);
+    for (const [p, t] of Object.entries(opts.expect ?? {})) {
+      if (p in read.texts && read.texts[p] !== t) {
+        const name = p.split("/").pop();
+        throw new Error(`${name} changed since the preview; run the refactoring again`);
       }
     }
   } catch (e) {
     notify({ kind: "error", text: `${label}: nothing was changed: ${message(e)}` });
     return 0;
   }
+  const { texts, versions, renamedFrom } = read;
+  // Open editors and hidden tabs with unsaved text take edits in place, unsaved.
+  const inEditor = (p: string) => (openEditors.has(p) || unsavedText.has(p)) && !renamedFrom.has(p);
   let preview: Preview;
   try {
     preview = await call<Preview>("lsp.apply_edit", { edit: { changes }, texts });
@@ -156,10 +192,16 @@ export async function applyEditSet(set: EditSet, label: string): Promise<number>
     for (const c of changes) {
       if (c.kind !== "text" || !c.path || !inEditor(c.path) || !c.edits?.length) continue;
       const ed = openEditors.get(c.path);
-      if (!ed) continue;
-      const before = ed.text();
-      ed.applyEdits(c.edits);
-      steps.push({ kind: "editor", file: c.path, before, after: ed.text() });
+      const kept = unsavedText.get(c.path);
+      const after = preview.files.find((f) => f.path === c.path)?.text;
+      if (ed) {
+        const before = ed.text();
+        ed.applyEdits(c.edits);
+        steps.push({ kind: "editor", file: c.path, before, after: ed.text() });
+      } else if (kept && after !== undefined) {
+        steps.push({ kind: "editor", file: c.path, before: kept.text, after });
+        kept.text = after;
+      }
     }
     for (const f of preview.files) {
       if (inEditor(f.path) || f.text === texts[f.path]) continue;
@@ -176,6 +218,7 @@ export async function applyEditSet(set: EditSet, label: string): Promise<number>
         root: at.root,
         rel: at.path,
         before: known === undefined ? null : (texts[f.path] ?? null),
+        after: f.text,
         version: w.version,
       });
       written.add(f.path);
@@ -225,6 +268,9 @@ export async function applyEditSet(set: EditSet, label: string): Promise<number>
   return files;
 }
 
+/** The mounted editor of a written file, if one was opened since. */
+const shownAt = (s: { root: string; rel: string }) => openEditors.get(`${s.root}/${s.rel}`);
+
 /** Puts files back in reverse order; returns the files it could not restore. */
 async function revert(steps: Step[]): Promise<string[]> {
   const skipped: string[] = [];
@@ -232,8 +278,20 @@ async function revert(steps: Step[]): Promise<string[]> {
     try {
       if (s.kind === "editor") {
         const ed = openEditors.get(s.file);
-        if (!ed || ed.text() !== s.after) skipped.push(s.file);
-        else ed.setText(s.before);
+        const kept = unsavedText.get(s.file);
+        if (ed && ed.text() === s.after) ed.setText(s.before);
+        else if (!ed && kept?.text === s.after) {
+          if (s.before === kept.saved) unsavedText.delete(s.file);
+          else kept.text = s.before;
+        } else skipped.push(s.file);
+      } else if (s.kind === "write" && s.before !== null && shownAt(s)) {
+        // An editor opened on the written file since: undo through it, then save.
+        const ed = shownAt(s);
+        if (ed?.text() !== s.after) skipped.push(s.rel);
+        else {
+          ed.setText(s.before);
+          await ed.save();
+        }
       } else if (s.kind === "write") {
         if (s.before === null) await call("file.delete", { root: s.root, path: s.rel });
         else
