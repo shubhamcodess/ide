@@ -459,3 +459,24 @@
   flex: none;
   font-size: var(--fs-2);
 }
+.cm-host .cm-issue.warning {
+  text-decoration-color: var(--c-warn);
+}
+.cm-host .cm-issue.info {
+  text-decoration: underline dotted var(--c-fg-3);
+}
+.cm-host .cm-tooltip {
+  background: var(--c-raised);
+  border: var(--line-w) solid var(--c-line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-overlay);
+  color: var(--c-fg);
+}
+.cm-hover-text {
+  max-width: 560px;
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--sp-4) var(--sp-5);
+  font: var(--fs-3) / 1.5 var(--font-ui);
+  white-space: pre-wrap;
+}

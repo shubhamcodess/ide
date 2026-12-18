@@ -1,4 +1,4 @@
-/** Problems in the open files, grouped by file (syntax issues now; LSP diagnostics join in U2). */
+/** Problems in the open files, grouped by file: syntax issues and language-server diagnostics. */
 import { createMemo, For, Show } from "solid-js";
 import { goTo } from "../editor/goto";
 import { problems } from "../editor/state";
@@ -38,7 +38,11 @@ export function Problems() {
                       goTo(f.root, f.path, i.range.start.line + 1, i.range.start.col + 1)
                     }
                   >
-                    <span class="s-danger prob-kind">error</span>
+                    <span
+                      class={`prob-kind ${i.severity === "warning" ? "s-warn" : i.severity === "info" ? "fg3" : "s-danger"}`}
+                    >
+                      {i.severity ?? "error"}
+                    </span>
                     <span class="truncate grow">{i.message}</span>
                     <span class="meta mono num">
                       {i.range.start.line + 1}:{i.range.start.col + 1}

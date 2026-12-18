@@ -1,0 +1,132 @@
+/**
+ * Tier 1 code intelligence (northstar §10): the daemon starts the language
+ * server on demand under the supervisor (memory cap, idle stop). The UI opens a
+ * file with `lsp.open`, sends the full text after edits with `lsp.change`
+ * (debounced), and asks for diagnostics and hover. If the server is missing,
+ * the person is asked before it is downloaded.
+ */
+import { createSignal } from "solid-js";
+import { notify } from "../core/notify";
+import { call } from "../core/rpc";
+import type { Issue } from "./doc";
+
+export type LspState = "off" | "starting" | "ready" | "missing" | "installing" | "error";
+export const [lspState, setLspState] = createSignal<LspState>("off");
+
+interface LspDiagnostic {
+  range: { start: { line: number; character: number }; end: { line: number; character: number } };
+  severity?: number;
+  message: string;
+}
+
+const NOT_INSTALLED = /not installed/i;
+let asked = false;
+let installing: Promise<void> | null = null;
+
+function askInstall(retry: () => void) {
+  if (asked) return;
+  asked = true;
+  setLspState("missing");
+  notify({
+    kind: "error",
+    text: "Java code intelligence needs Eclipse JDT LS (about 50 MB, downloaded from eclipse.org and checked by hash).",
+    actions: [{ label: "Install", run: () => void install().then(retry) }],
+  });
+}
+
+export function install(): Promise<void> {
+  if (installing) return installing;
+  setLspState("installing");
+  installing = call("lsp.install", { language: "java" })
+    .then(() => {
+      notify({ kind: "success", text: "Eclipse JDT LS installed." });
+      setLspState("starting");
+    })
+    .catch((e: Error) => {
+      setLspState("error");
+      notify({ kind: "error", text: `Could not install JDT LS: ${e.message}` });
+    })
+    .finally(() => {
+      installing = null;
+      asked = false;
+    });
+  return installing;
+}
+
+const toIssue = (d: LspDiagnostic): Issue => ({
+  range: {
+    start: { line: d.range.start.line, col: d.range.start.character },
+    end: { line: d.range.end.line, col: d.range.end.character },
+  },
+  message: d.message,
+  severity: d.severity === 2 ? "warning" : d.severity && d.severity > 2 ? "info" : "error",
+});
+
+/** One file's session with the language server. */
+export class LspFile {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private open = false;
+  private disposed = false;
+
+  constructor(
+    readonly path: string,
+    private readonly onDiagnostics: (issues: Issue[]) => void,
+  ) {}
+
+  /** Open the file in the server (starts it on demand). */
+  async start(text: string) {
+    try {
+      if (lspState() !== "ready") setLspState("starting");
+      await call("lsp.open", { path: this.path, text });
+      this.open = true;
+      setLspState("ready");
+      void this.pull(8000);
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      if (NOT_INSTALLED.test(m)) askInstall(() => void this.start(text));
+      else setLspState("error");
+    }
+  }
+
+  /** Full text after edits, debounced; then fresh diagnostics. */
+  changed(text: () => string) {
+    if (!this.open) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(async () => {
+      try {
+        await call("lsp.change", { path: this.path, text: text() });
+        void this.pull(2000);
+      } catch {
+        // The next edit sends the whole text again.
+      }
+    }, 350);
+  }
+
+  private async pull(waitMs: number) {
+    try {
+      const r = await call<{ diagnostics: LspDiagnostic[] }>("lsp.diagnostics", {
+        path: this.path,
+        wait_ms: waitMs,
+      });
+      if (!this.disposed) this.onDiagnostics((r.diagnostics ?? []).map(toIssue));
+    } catch {
+      // Diagnostics are a convenience.
+    }
+  }
+
+  async hover(line: number, character: number): Promise<string | null> {
+    if (!this.open) return null;
+    try {
+      const r = await call<{ text?: string }>("lsp.hover", { path: this.path, line, character });
+      return r.text?.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  dispose() {
+    this.disposed = true;
+    clearTimeout(this.timer);
+    if (this.open) void call("lsp.close", { path: this.path }).catch(() => {});
+  }
+}

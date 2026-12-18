@@ -23,6 +23,8 @@ export interface Range {
 export interface Issue {
   range: Range;
   message: string;
+  /** Syntax issues are errors; language-server diagnostics carry their own severity. */
+  severity?: "error" | "warning" | "info";
 }
 /** One symbol of the file's structure (core-syntax OutlineItem). */
 export interface OutlineItem {

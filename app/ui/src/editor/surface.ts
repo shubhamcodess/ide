@@ -18,6 +18,7 @@ import {
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
+  hoverTooltip,
   keymap,
   lineNumbers,
   type ViewUpdate,
@@ -31,6 +32,7 @@ import {
   type TextEdit,
   TOKEN_KINDS,
 } from "./doc";
+import { LspFile } from "./lsp";
 
 export interface Cursor {
   line: number;
@@ -78,13 +80,17 @@ function issueMarks(state: EditorState, issues: Issue[]): DecorationSet {
       const from = offset(state, i.range.start);
       let to = offset(state, i.range.end);
       if (to <= from) to = Math.min(from + 1, state.doc.lineAt(from).to);
-      return { from, to, message: i.message };
+      return { from, to, message: i.message, severity: i.severity ?? "error" };
     })
     .filter((m) => m.to > m.from)
     .sort((a, b) => a.from - b.from);
   const b = new RangeSetBuilder<Decoration>();
   for (const m of marks) {
-    b.add(m.from, m.to, Decoration.mark({ class: "cm-issue", attributes: { title: m.message } }));
+    b.add(
+      m.from,
+      m.to,
+      Decoration.mark({ class: `cm-issue ${m.severity}`, attributes: { title: m.message } }),
+    );
   }
   return b.finish();
 }
@@ -216,6 +222,22 @@ export async function openSurface(
     }, 40);
   };
 
+  // Syntax issues (tree-sitter, instant) and server diagnostics (JDT LS) are shown together.
+  let syntax: Issue[] = [];
+  let semantic: Issue[] = [];
+  const showIssues = () => {
+    const all = [...syntax, ...semantic];
+    view.dispatch({ effects: setIssues.of(issueMarks(view.state, all)) });
+    opts.onIssues?.(all);
+  };
+  const lsp =
+    doc.snap.language === "java"
+      ? new LspFile(`${root.replace(/[\\/]+$/, "")}/${path}`, (d) => {
+          semantic = d;
+          showIssues();
+        })
+      : null;
+
   let structureTimer: ReturnType<typeof setTimeout> | undefined;
   const refreshStructure = () => {
     clearTimeout(structureTimer);
@@ -260,6 +282,22 @@ export async function openSurface(
         daemonFolds,
         codeFolding(),
         foldGutter({ markerDOM: foldMarker }),
+        hoverTooltip(async (v, pos) => {
+          if (!lsp) return null;
+          const line = v.state.doc.lineAt(pos);
+          const text = await lsp.hover(line.number - 1, pos - line.from);
+          if (!text) return null;
+          return {
+            pos,
+            above: true,
+            create: () => {
+              const dom = document.createElement("div");
+              dom.className = "cm-hover-text";
+              dom.textContent = text;
+              return { dom };
+            },
+          };
+        }),
         keymap.of([
           { key: "Mod-s", run: save },
           indentWithTab,
@@ -270,11 +308,12 @@ export async function openSurface(
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
             const edits = toEdits(u);
+            lsp?.changed(() => view.state.doc.toString());
             void doc
               .edit(edits, () => view.state.doc.toString())
               .then((issues) => {
-                view.dispatch({ effects: setIssues.of(issueMarks(view.state, issues)) });
-                opts.onIssues?.(issues);
+                syntax = issues;
+                showIssues();
                 refreshTokens();
                 refreshStructure();
               });
@@ -312,13 +351,10 @@ export async function openSurface(
     view.dispatch({ effects: setTokens.of({ from: 0, to: s.doc.length, set: first.finish() }) });
   }
   opts.onCursor?.({ line: 1, col: 1 });
-  view.dispatch({
-    effects: [
-      setIssues.of(issueMarks(view.state, doc.snap.issues ?? [])),
-      setFolds.of(doc.snap.folding ?? []),
-    ],
-  });
-  opts.onIssues?.(doc.snap.issues ?? []);
+  syntax = doc.snap.issues ?? [];
+  view.dispatch({ effects: setFolds.of(doc.snap.folding ?? []) });
+  showIssues();
+  if (lsp) void lsp.start(doc.text);
   opts.onOutline?.(doc.snap.outline ?? []);
 
   return {
@@ -349,6 +385,7 @@ export async function openSurface(
     destroy() {
       clearTimeout(tokenTimer);
       clearTimeout(structureTimer);
+      lsp?.dispose();
       view.destroy();
       doc.close();
     },
