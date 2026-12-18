@@ -8,6 +8,7 @@ import { createSignal } from "solid-js";
  */
 
 import { undoRefactoring } from "../editor/apply";
+import { changeSignature } from "../editor/changeSignature";
 import { goBack, goForward } from "../editor/goto";
 import { install, LSP_LABEL, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { navigate } from "../editor/navigate";
@@ -328,6 +329,12 @@ export function commands(): Command[] {
       run: () => void organizeImports(),
     },
     { id: "code.rename", title: "Rename symbol", category: "Code", run: renameSymbol },
+    {
+      id: "code.changeSignature",
+      title: "Change signature",
+      category: "Code",
+      run: () => void changeSignature(),
+    },
     {
       id: "code.refactorThis",
       title: "Refactor this",

@@ -9,6 +9,7 @@ import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
 import { applyEditSet, type EditSet } from "./apply";
+import { changeSignature } from "./changeSignature";
 import { offerEditSet } from "./preview";
 import { activeSurface } from "./state";
 
@@ -149,8 +150,7 @@ async function actionPicker(title: string, only?: string[]) {
       end_character: end.col,
       ...(only ? { only } : {}),
     });
-    // The change-signature dialog is not built yet: its action would do nothing.
-    actions = (r.actions ?? []).filter((a) => !only || !/^change signature/i.test(a.title));
+    actions = r.actions ?? [];
   } catch (e) {
     notify({ kind: "error", text: `Fixes failed: ${e instanceof Error ? e.message : e}` });
     return;
@@ -202,7 +202,8 @@ async function runAction(a: Action) {
       "lsp.resolve_action",
       { path: ctx.lsp.path, action: a.action },
     );
-    if (r.client_command)
+    if (r.client_command?.command === "changeSignature") await changeSignature();
+    else if (r.client_command)
       notify({ kind: "info", text: `${a.title}: this action is not supported yet.` });
     else if (r.edit) await offer(r.edit, a.title);
   } catch (e) {

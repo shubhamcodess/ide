@@ -9,6 +9,7 @@ import { StatusLine, TopStrip } from "./shell/Chrome";
 import { ContextMenu } from "./shell/ContextMenu";
 import { LensView, NodeView, PhoneShell } from "./shell/Layout";
 import { Palette } from "./shell/Palette";
+import { SignatureSheet } from "./shell/SignatureSheet";
 import { Toasts } from "./shell/Toasts";
 
 const PHONE = "(max-width: 760px)";
@@ -116,6 +117,7 @@ export default function App() {
       <Palette />
       <Toasts />
       <ContextMenu />
+      <SignatureSheet />
     </div>
   );
 }

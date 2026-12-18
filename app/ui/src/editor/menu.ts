@@ -40,6 +40,7 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
     "-",
     code("Refactor this…", "code.refactorThis"),
     code("Rename…", "code.rename"),
+    code("Change signature…", "code.changeSignature"),
     code("Show fixes and actions", "code.actions"),
     "-",
     {

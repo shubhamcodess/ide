@@ -619,3 +619,132 @@
   outline: none;
   background: var(--c-accent-soft);
 }
+
+/* Change-signature sheet (docs/mocks/refactor.html, step 2) */
+.scrim.dim {
+  background: color-mix(in srgb, var(--c-canvas) 40%, transparent);
+}
+.sheet {
+  position: fixed;
+  left: 50%;
+  top: 56px;
+  transform: translateX(-50%);
+  z-index: 30;
+  width: min(680px, calc(100vw - 32px));
+  max-height: calc(100vh - 80px);
+  overflow: auto;
+  background: var(--c-raised);
+  border: var(--line-w) solid var(--c-line-strong);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--fs-3);
+}
+.sheet-title {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-6);
+  font-size: var(--fs-3);
+  font-weight: 600;
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.sheet .field {
+  height: 26px;
+  min-width: 0;
+  padding: 0 var(--sp-3);
+  border: var(--line-w) solid var(--c-line-strong);
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  font-size: var(--fs-code);
+}
+.sheet select.field {
+  font-family: var(--font-ui);
+}
+.sheet .field:focus {
+  outline: none;
+  border-color: var(--c-accent);
+}
+.sig-fields {
+  display: grid;
+  grid-template-columns: 96px 1fr 96px 1fr;
+  gap: var(--sp-3) var(--sp-5);
+  align-items: center;
+  padding: var(--sp-5) var(--sp-6);
+}
+.sig-fields label {
+  color: var(--c-fg-2);
+}
+.sig-table {
+  min-width: 0;
+  padding: 0;
+  margin: 0 var(--sp-6);
+  border: var(--line-w) solid var(--c-line);
+}
+.sig-head,
+.sig-row {
+  display: grid;
+  grid-template-columns: 28px 1.2fr 1fr 1.2fr 40px;
+  gap: var(--sp-3);
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--sp-3);
+}
+.sig-head {
+  background: var(--c-panel);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.sig-row + .sig-row {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.sig-row.on {
+  background: var(--c-accent-soft);
+}
+.sig-row .num {
+  text-align: center;
+}
+.sig-empty {
+  padding: var(--sp-4);
+}
+.sig-tools {
+  display: flex;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-6);
+}
+.sig-tools .keys {
+  margin-left: var(--sp-2);
+}
+.sig-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0 var(--sp-6);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--c-panel);
+  border: var(--line-w) solid var(--c-line);
+  font-size: var(--fs-code);
+  overflow-wrap: anywhere;
+}
+.sig-preview .meta {
+  font-family: var(--font-ui);
+}
+.sig-opt {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-6);
+}
+.sig-opt input {
+  accent-color: var(--c-accent);
+  margin: 0;
+}
+.sheet-foot {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+  padding: var(--sp-4) var(--sp-6);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.sheet-foot .keys {
+  margin-left: var(--sp-3);
+}
+.sig-problem {
+  margin-right: auto;
+  color: var(--c-warn);
+}
