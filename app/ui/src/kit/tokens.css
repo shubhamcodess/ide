@@ -27,6 +27,7 @@
   --control-h: calc(26px * var(--density));
   --control-h-sm: calc(22px * var(--density));
   --chip-h: 18px;
+  --scrollbar: 10px;
   --hit: 6px; /* invisible grab area around a 1 px resize line */
   --min-stack: 200px;
 

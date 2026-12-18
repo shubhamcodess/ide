@@ -36,9 +36,36 @@ button {
   background: var(--c-accent-soft);
   color: var(--c-fg);
 }
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--c-control-hover) transparent;
+/* Scrollbars (docs/ui.md §10): slim, no border or arrows, theme coloured. */
+::-webkit-scrollbar {
+  width: var(--scrollbar);
+  height: var(--scrollbar);
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--c-control-hover);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: var(--radius-control);
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--c-line-strong);
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--c-fg-3);
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+/* Engines without the selectors above (Firefox) get the standard properties. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--c-control-hover) transparent;
+  }
 }
 .icon {
   flex: none;
