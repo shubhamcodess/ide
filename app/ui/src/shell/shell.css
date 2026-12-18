@@ -602,3 +602,20 @@
   border-bottom: var(--line-w) solid var(--c-line);
   font-size: var(--fs-3);
 }
+.context-menu {
+  position: fixed;
+  right: auto;
+  min-width: 240px;
+  max-height: calc(100vh - 8px);
+}
+.context-menu .menu-item {
+  justify-content: space-between;
+}
+.context-menu .menu-item .keys {
+  flex: none;
+  color: var(--c-fg-3);
+}
+.context-menu .menu-item:focus-visible {
+  outline: none;
+  background: var(--c-accent-soft);
+}

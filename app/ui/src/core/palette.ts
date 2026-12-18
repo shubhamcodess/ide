@@ -24,6 +24,8 @@ export interface Picker {
   placeholder: string;
   items: (query: string) => PickItem[];
   onCancel?: () => void;
+  /** Text the field starts with (renaming starts from the current name). */
+  initial?: string;
 }
 
 export interface Mode {
@@ -57,7 +59,7 @@ export function openPalette(prefix = "") {
 
 export function openPicker(p: Picker) {
   setPicker(p);
-  setPaletteText("");
+  setPaletteText(p.initial ?? "");
   setPaletteOpen(true);
 }
 

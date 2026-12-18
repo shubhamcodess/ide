@@ -6,6 +6,7 @@ import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
 import { Keys } from "./kit/Keys";
 import { StatusLine, TopStrip } from "./shell/Chrome";
+import { ContextMenu } from "./shell/ContextMenu";
 import { LensView, NodeView, PhoneShell } from "./shell/Layout";
 import { Palette } from "./shell/Palette";
 import { Toasts } from "./shell/Toasts";
@@ -114,6 +115,7 @@ export default function App() {
       <StatusLine />
       <Palette />
       <Toasts />
+      <ContextMenu />
     </div>
   );
 }

@@ -262,7 +262,17 @@ export function Palette() {
             size={14}
           />
           <input
-            ref={(el) => queueMicrotask(() => el.focus())}
+            ref={(el) =>
+              queueMicrotask(() => {
+                el.focus();
+                // A starting name (renaming) is selected up to its extension.
+                const init = picker()?.initial;
+                if (init) {
+                  const dot = init.lastIndexOf(".");
+                  el.setSelectionRange(0, dot > 0 ? dot : init.length);
+                }
+              })
+            }
             value={paletteText()}
             placeholder={placeholder()}
             spellcheck={false}

@@ -76,8 +76,23 @@ function locate(abs: string): { root: string; path: string } | null {
   return { root: r, path: abs.slice(r.length + 1) };
 }
 
+/** Close editors of a deleted file or folder that hold no unsaved text. */
+export function closeDeleted(path: string) {
+  const w = ws();
+  if (!w) return;
+  for (const [id, v] of Object.entries(w.views)) {
+    const p = v.props as { root?: string; path?: string } | undefined;
+    if (v.type !== "editor" || !p?.root || !p.path) continue;
+    const f = `${trim(p.root)}/${p.path}`;
+    if (f !== path && !f.startsWith(`${path}/`)) continue;
+    const ed = openEditors.get(f);
+    if (unsavedText.has(f) || (ed && ed.text() !== ed.savedText())) continue;
+    closeView(id);
+  }
+}
+
 /** Close editors showing `from` and open `to` in their place. */
-function followMove(from: string, to: string) {
+export function followMove(from: string, to: string) {
   const w = ws();
   const at = locate(to);
   if (!w || !at) return;

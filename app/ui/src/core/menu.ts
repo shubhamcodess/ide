@@ -1,0 +1,34 @@
+/**
+ * Right-click menus. Whoever opens one passes the items for what is under the
+ * pointer; items run commands (shown with their keys) or a function.
+ */
+import { createSignal } from "solid-js";
+
+export interface MenuItem {
+  label: string;
+  /** A command id: runs it and shows its key. */
+  command?: string;
+  run?: () => void;
+  disabled?: boolean;
+  /** Why it is disabled, shown on hover. */
+  reason?: string;
+  danger?: boolean;
+}
+/** Items, with `"-"` between groups. */
+export type MenuEntry = MenuItem | "-";
+
+export const [contextMenu, setContextMenu] = createSignal<{
+  x: number;
+  y: number;
+  items: MenuEntry[];
+} | null>(null);
+
+export function openContextMenu(x: number, y: number, items: MenuEntry[]) {
+  // No separators at the ends or twice in a row.
+  const clean = items.filter(
+    (e, i, a) => e !== "-" || (i > 0 && i < a.length - 1 && a[i - 1] !== "-"),
+  );
+  setContextMenu({ x, y, items: clean });
+}
+
+export const closeContextMenu = () => setContextMenu(null);

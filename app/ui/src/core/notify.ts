@@ -20,6 +20,8 @@ export interface Note {
 
 const MAX_SHOWN = 3;
 const HISTORY = 50;
+/** Notices with an action stay this long. */
+const ACTION_HIDE_MS = 12_000;
 const AUTO_HIDE_MS = 5000;
 let next = 1;
 
@@ -47,7 +49,9 @@ export function notify(n: { kind?: NoteKind; text: string; actions?: NoteAction[
   setShown((list) => [...list, note].slice(-MAX_SHOWN));
   setHistory((list) => [note, ...list].slice(0, HISTORY));
   setUnread((u) => u + 1);
-  if (note.kind !== "error") setTimeout(() => dismiss(note.id), AUTO_HIDE_MS);
+  // A notice with an action (Undo, Restore) stays long enough to use it.
+  if (note.kind !== "error")
+    setTimeout(() => dismiss(note.id), note.actions?.length ? ACTION_HIDE_MS : AUTO_HIDE_MS);
 }
 
 export function markRead() {

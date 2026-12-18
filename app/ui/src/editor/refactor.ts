@@ -4,6 +4,7 @@
  * changes every file they touch and keeps one undo for all of them.
  */
 
+import { keyFor } from "../core/keymap";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
@@ -114,6 +115,26 @@ const kindWord = (k?: string | null) => (k ? (KIND_WORD[k.split(".")[0] ?? ""] ?
 
 /** Fixes and refactorings the server offers at the cursor or selection. */
 export async function codeActions() {
+  await actionPicker("Fixes and refactorings");
+}
+
+/** What a refactoring kind is called in the list. */
+const REFACTOR_WORD: Record<string, string> = {
+  "refactor.extract": "extract",
+  "refactor.inline": "inline",
+  "refactor.move": "move",
+  "refactor.rewrite": "rewrite",
+};
+
+/**
+ * Refactor this (IntelliJ ⌃T, VS Code ⌃⇧R): rename, then every refactoring the
+ * server offers at the cursor or selection.
+ */
+export async function refactorThis() {
+  await actionPicker("Refactor this", ["refactor"]);
+}
+
+async function actionPicker(title: string, only?: string[]) {
   const ctx = session();
   if (!ctx) return;
   const { start, end } = ctx.s.selection();
@@ -126,13 +147,15 @@ export async function codeActions() {
       character: start.col,
       end_line: end.line,
       end_character: end.col,
+      ...(only ? { only } : {}),
     });
-    actions = r.actions ?? [];
+    // The change-signature dialog is not built yet: its action would do nothing.
+    actions = (r.actions ?? []).filter((a) => !only || !/^change signature/i.test(a.title));
   } catch (e) {
     notify({ kind: "error", text: `Fixes failed: ${e instanceof Error ? e.message : e}` });
     return;
   }
-  if (!actions.length) {
+  if (!actions.length && !only) {
     notify({ kind: "info", text: "No fixes or refactorings here." });
     return;
   }
@@ -142,19 +165,31 @@ export async function codeActions() {
     .map((a, i) => ({ a, i }))
     .sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i);
   openPicker({
-    title: "Fixes and refactorings",
+    title,
     placeholder: "Filter",
     items: (q) => {
       const needle = q.trim().toLowerCase();
-      return sorted
+      const word = (k?: string | null) =>
+        only
+          ? (REFACTOR_WORD[(k ?? "").split(".").slice(0, 2).join(".")] ?? "refactor")
+          : kindWord(k);
+      const rename = {
+        id: "rename",
+        label: "Rename…",
+        description: "symbol and its usages",
+        keys: keyFor("code.rename"),
+        run: renameSymbol,
+      };
+      const list = sorted
         .filter(({ a }) => !needle || a.title.toLowerCase().includes(needle))
         .map(({ a, i }) => ({
           id: String(i),
           label: a.title,
-          description: a.disabled ?? kindWord(a.kind),
+          description: a.disabled ?? word(a.kind),
           disabled: Boolean(a.disabled),
           run: () => void runAction(a),
         }));
+      return only && (!needle || "rename".includes(needle)) ? [rename, ...list] : list;
     },
   });
 }

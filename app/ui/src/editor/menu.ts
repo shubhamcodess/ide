@@ -1,0 +1,81 @@
+/**
+ * The editor's right-click menu: what can be done with the code under the
+ * pointer. Language-server items are listed but disabled until the server is
+ * ready, so the menu keeps its shape.
+ */
+import type { EditorView } from "@codemirror/view";
+import type { MenuEntry } from "../core/menu";
+import { notify } from "../core/notify";
+import type { LspFile } from "./lsp";
+
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    notify({ kind: "error", text: "Copy is not allowed here; use the keyboard (⌘/Ctrl+C)." });
+    return false;
+  }
+}
+
+export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
+  const sel = view.state.selection.main;
+  const text = view.state.sliceDoc(sel.from, sel.to);
+  const java = lsp !== null;
+  const ready = Boolean(lsp?.ready);
+  const why = java
+    ? "The Java language server is not ready yet"
+    : "No language server for this file";
+  const code = (label: string, command: string): MenuEntry => ({
+    label,
+    command,
+    disabled: !ready,
+    reason: why,
+  });
+  return [
+    code("Go to definition", "nav.definition"),
+    code("Go to implementation", "nav.implementation"),
+    code("Go to type definition", "nav.typeDefinition"),
+    code("Find usages", "nav.usages"),
+    "-",
+    code("Refactor this…", "code.refactorThis"),
+    code("Rename…", "code.rename"),
+    code("Show fixes and actions", "code.actions"),
+    "-",
+    {
+      label: "Cut",
+      disabled: !text,
+      run: () =>
+        void copy(text).then((ok) => {
+          if (ok)
+            view.dispatch({ changes: { from: sel.from, to: sel.to }, userEvent: "delete.cut" });
+        }),
+    },
+    { label: "Copy", disabled: !text, run: () => void copy(text) },
+    {
+      label: "Paste",
+      run: () =>
+        void navigator.clipboard
+          .readText()
+          .then((t) => {
+            const s = view.state.selection.main;
+            view.dispatch({
+              changes: { from: s.from, to: s.to, insert: t },
+              selection: { anchor: s.from + t.length },
+              userEvent: "input.paste",
+            });
+            view.focus();
+          })
+          .catch(() =>
+            notify({
+              kind: "error",
+              text: "Paste is not allowed here; use the keyboard (⌘/Ctrl+V).",
+            }),
+          ),
+    },
+    "-",
+    code("Format file", "code.format"),
+    code("Organise imports", "code.organizeImports"),
+    { label: "Find in file", command: "edit.find" },
+  ];
+}

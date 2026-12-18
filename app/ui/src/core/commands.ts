@@ -11,7 +11,13 @@ import { undoRefactoring } from "../editor/apply";
 import { goBack, goForward } from "../editor/goto";
 import { install, LSP_LABEL, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { navigate } from "../editor/navigate";
-import { codeActions, formatFile, organizeImports, renameSymbol } from "../editor/refactor";
+import {
+  codeActions,
+  formatFile,
+  organizeImports,
+  refactorThis,
+  renameSymbol,
+} from "../editor/refactor";
 import { activeSurface, setRevealTick } from "../editor/state";
 import {
   type Appearance,
@@ -322,6 +328,12 @@ export function commands(): Command[] {
       run: () => void organizeImports(),
     },
     { id: "code.rename", title: "Rename symbol", category: "Code", run: renameSymbol },
+    {
+      id: "code.refactorThis",
+      title: "Refactor this",
+      category: "Code",
+      run: () => void refactorThis(),
+    },
     {
       id: "code.actions",
       title: "Fixes and refactorings",

@@ -6,11 +6,13 @@
 import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { openView } from "../core/layout";
+import { openContextMenu } from "../core/menu";
 import { call } from "../core/rpc";
 import { activeFile, revealTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { revealRow, VirtualList } from "../kit/VirtualList";
 import type { ViewProps } from "./registry";
+import { treeMenu } from "./treeMenu";
 
 interface Entry {
   name: string;
@@ -62,6 +64,18 @@ export function FileTree(props: { root: string }) {
     return p;
   };
   void load("");
+
+  /** Re-reads a folder after a change made here (create, rename, delete). */
+  const reload = (dir: string) => {
+    setChildren(dir, "loading");
+    if (dir) setOpen(dir, true);
+    void load(dir);
+  };
+  const menuAt = (e: MouseEvent, path: string, dir: boolean) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openContextMenu(e.clientX, e.clientY, treeMenu({ root: props.root, path, dir }, reload));
+  };
 
   const rows = createMemo(() => {
     const out: Row[] = [];
@@ -146,6 +160,10 @@ export function FileTree(props: { root: string }) {
         label="Files"
         ref={(e) => {
           box = e;
+          // Below the last row: the workspace folder itself.
+          e.addEventListener("contextmenu", (ev) => {
+            if (!(ev.target as Element).closest(".tree-row")) menuAt(ev, "", true);
+          });
         }}
         onKeyDown={key}
         activeId={`tree-${sel()}`}
@@ -168,6 +186,10 @@ export function FileTree(props: { root: string }) {
             onClick={() => {
               setSel(i);
               activate(r);
+            }}
+            onContextMenu={(e) => {
+              setSel(i);
+              menuAt(e, r.path, r.dir);
             }}
           >
             <Show when={r.dir}>

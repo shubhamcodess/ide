@@ -31,6 +31,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { render } from "solid-js/web";
+import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import {
@@ -44,8 +45,9 @@ import {
 } from "./doc";
 import { HoverCard } from "./HoverCard";
 import { type LocateKind, type Location, LspFile } from "./lsp";
+import { editorMenu } from "./menu";
 import { openLocations } from "./navigate";
-import { openEditors, unsavedText } from "./state";
+import { openEditors, setActiveSurface, unsavedText } from "./state";
 
 export interface Cursor {
   line: number;
@@ -68,6 +70,8 @@ export interface EditorSurface {
   setText(text: string, history?: boolean): void;
   /** Save to disk (the editor's version check applies). */
   save(): Promise<void>;
+  /** The text as last saved or loaded. */
+  savedText(): string;
   /** The language-server session of this file, if any. */
   lsp(): LspFile | null;
   /** Cursor as a 0-based line and UTF-16 column. */
@@ -410,6 +414,18 @@ export async function openSurface(
         completionSlot.of([]),
         // ⌘/Ctrl+click goes to the definition.
         EditorView.domEventHandlers({
+          contextmenu(e, v) {
+            // The menu acts where the pointer is, unless that is inside the selection.
+            const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+            const sel = v.state.selection.main;
+            if (pos != null && (pos < sel.from || pos > sel.to))
+              v.dispatch({ selection: { anchor: pos } });
+            v.focus();
+            setActiveSurface(surface);
+            e.preventDefault();
+            openContextMenu(e.clientX, e.clientY, editorMenu(v, lsp));
+            return true;
+          },
           mousedown(e, v) {
             if (!lsp || !(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
             const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
@@ -573,6 +589,7 @@ export async function openSurface(
       });
     },
     save: saveNow,
+    savedText: () => saved.toString(),
     focus: () => view.focus(),
     gotoLine(line, col = 1) {
       const l = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
