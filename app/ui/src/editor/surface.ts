@@ -121,6 +121,64 @@ const daemonFolds = foldService.of((state, from) => {
   return to > line.to ? { from: line.to, to } : null;
 });
 
+/**
+ * With ⌘/Ctrl held, the word under the pointer reads as a link: a hand cursor and
+ * a soft accent background (no underline; docs/ui.md §10).
+ */
+const setLink = StateEffect.define<{ from: number; to: number } | null>();
+const linkField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    let next = deco.map(tr.changes);
+    for (const e of tr.effects) {
+      if (!e.is(setLink)) continue;
+      next = e.value
+        ? Decoration.set([
+            Decoration.mark({ class: "cm-goto-link" }).range(e.value.from, e.value.to),
+          ])
+        : Decoration.none;
+    }
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+let lastX = 0;
+let lastY = 0;
+function updateLink(v: EditorView, on: boolean, x = lastX, y = lastY) {
+  let range: { from: number; to: number } | null = null;
+  if (on) {
+    const pos = v.posAtCoords({ x, y });
+    const word = pos == null ? null : v.state.wordAt(pos);
+    if (word) range = { from: word.from, to: word.to };
+  }
+  v.dom.classList.toggle("cm-mod-link", !!range);
+  const cur = v.state.field(linkField);
+  let same = false;
+  cur.between(0, v.state.doc.length, (f, t) => {
+    same = !!range && f === range.from && t === range.to;
+  });
+  if (!same && (range || cur.size)) v.dispatch({ effects: setLink.of(range) });
+}
+const linkHover = [
+  linkField,
+  EditorView.domEventHandlers({
+    mousemove(e, v) {
+      lastX = e.clientX;
+      lastY = e.clientY;
+      updateLink(v, e.metaKey || e.ctrlKey);
+    },
+    mouseleave(_e, v) {
+      updateLink(v, false);
+    },
+    keydown(e, v) {
+      if (e.key === "Meta" || e.key === "Control") updateLink(v, true);
+    },
+    keyup(e, v) {
+      if (e.key === "Meta" || e.key === "Control") updateLink(v, false);
+    },
+  }),
+];
+
 const SVG = "http://www.w3.org/2000/svg";
 /** Gutter chevron drawn as SVG (docs/ui.md §8: no glyph characters as icons). */
 function foldMarker(open: boolean): HTMLElement {
@@ -293,6 +351,7 @@ export async function openSurface(
         daemonFolds,
         codeFolding(),
         foldGutter({ markerDOM: foldMarker }),
+        linkHover,
         // ⌘/Ctrl+click goes to the definition.
         EditorView.domEventHandlers({
           mousedown(e, v) {
@@ -335,7 +394,7 @@ export async function openSurface(
           { key: "Mod-s", run: save },
           indentWithTab,
           ...foldKeymap,
-          ...defaultKeymap,
+          ...defaultKeymap.filter((k) => k.key !== "Mod-[" && k.key !== "Mod-]"),
           ...historyKeymap,
         ]),
         EditorView.updateListener.of((u) => {

@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+
 /**
  * Command registry. Every action is a command with a stable id; buttons,
  * menus, the palette and keys all call commands. Keymap presets (IntelliJ,
@@ -6,6 +7,7 @@ import { createSignal } from "solid-js";
  * "Category: Title".
  */
 
+import { goBack, goForward } from "../editor/goto";
 import { install, LSP_LABEL, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { navigate } from "../editor/navigate";
 import { activeSurface, setRevealTick } from "../editor/state";
@@ -310,6 +312,8 @@ export function commands(): Command[] {
       category: "View",
       run: () => openPalette(">"),
     },
+    { id: "nav.back", title: "Back", category: "Go", run: goBack },
+    { id: "nav.forward", title: "Forward", category: "Go", run: goForward },
     {
       id: "nav.definition",
       title: "Go to definition",

@@ -560,3 +560,13 @@
 .ref-head {
   padding: var(--sp-2) var(--sp-6) var(--sp-3);
 }
+
+/* ⌘/Ctrl over a symbol: a link of our own, no underline */
+.cm-host .cm-mod-link .cm-content {
+  cursor: pointer;
+}
+.cm-host .cm-goto-link {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  border-radius: var(--radius-control);
+}
