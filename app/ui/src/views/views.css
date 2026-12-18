@@ -480,3 +480,29 @@
   font: var(--fs-3) / 1.5 var(--font-ui);
   white-space: pre-wrap;
 }
+.cm-hover-text {
+  white-space: normal;
+}
+.md p {
+  margin: 0 0 var(--sp-3);
+}
+.md p:last-child {
+  margin-bottom: 0;
+}
+.md code,
+.md-code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+}
+.md code {
+  padding: 0 var(--sp-1);
+  background: var(--c-control);
+  border-radius: var(--radius-control);
+}
+.md-code {
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--c-canvas);
+  border: var(--line-w) solid var(--c-line);
+  white-space: pre-wrap;
+}

@@ -78,6 +78,16 @@ fn attach_or_start(paths: &Paths) -> Result<Endpoint, String> {
     ))
 }
 
+/// The current daemon endpoint, starting the daemon if it is not running. The
+/// page calls this when its connection stays down (OS-level process control,
+/// D-093), so a restarted daemon heals without relaunching the window.
+#[tauri::command]
+fn daemon_endpoint() -> Result<Value, String> {
+    let paths = Paths::resolve().map_err(|e| e.to_string())?;
+    let ep = attach_or_start(&paths)?;
+    Ok(json!({ "url": ep.url, "token": ep.token }))
+}
+
 fn run() -> Result<(), String> {
     let started = Instant::now();
     let perf = std::env::var_os("SHELL_PERF").is_some();
@@ -96,6 +106,7 @@ fn run() -> Result<(), String> {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![daemon_endpoint])
         .on_page_load(move |_, load| {
             if perf && load.event() == tauri::webview::PageLoadEvent::Finished {
                 eprintln!(

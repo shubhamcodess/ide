@@ -23,6 +23,8 @@ import {
   lineNumbers,
   type ViewUpdate,
 } from "@codemirror/view";
+import { render } from "solid-js/web";
+import { Markdown } from "../kit/Markdown";
 import {
   DocSession,
   type Fold,
@@ -293,8 +295,8 @@ export async function openSurface(
             create: () => {
               const dom = document.createElement("div");
               dom.className = "cm-hover-text";
-              dom.textContent = text;
-              return { dom };
+              const dispose = render(() => Markdown({ text }), dom);
+              return { dom, destroy: dispose };
             },
           };
         }),

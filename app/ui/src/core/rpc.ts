@@ -132,7 +132,15 @@ function open() {
     if (status() === "connected") resetReady();
     setStatus("offline");
     const wait = BACKOFF_MS[Math.min(attempt++, BACKOFF_MS.length - 1)] ?? 5000;
-    setTimeout(open, wait);
+    // After two failures the daemon may have restarted on a new port: ask again.
+    setTimeout(() => {
+      if (attempt >= 2) {
+        void rediscover().then((ep) => {
+          if (ep) endpoint = ep;
+          open();
+        });
+      } else open();
+    }, wait);
   };
 }
 
@@ -179,6 +187,22 @@ export async function subscribe(want: string[], fn: (e: DaemonEvent) => void): P
  * page loads; in development the Vite server answers `/__daemon` from the
  * daemon's `run/api.json` (loopback only, never shipped).
  */
+/** Ask the shell (which starts the daemon if needed) or the dev server for the current endpoint. */
+async function rediscover(): Promise<Endpoint | undefined> {
+  const tauri = (window as { __TAURI__?: { core?: { invoke<T>(cmd: string): Promise<T> } } })
+    .__TAURI__;
+  try {
+    if (tauri?.core) return await tauri.core.invoke<Endpoint>("daemon_endpoint");
+    if (import.meta.env.DEV) {
+      const r = await fetch("/__daemon");
+      return r.ok ? ((await r.json()) as Endpoint) : undefined;
+    }
+  } catch {
+    // Keep retrying the last known endpoint.
+  }
+  return undefined;
+}
+
 export async function discover(): Promise<Endpoint | undefined> {
   const injected = (window as { __DAEMON__?: Endpoint }).__DAEMON__;
   if (injected) return injected;
