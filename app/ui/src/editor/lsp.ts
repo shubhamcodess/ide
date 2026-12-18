@@ -22,6 +22,18 @@ interface LspDiagnostic {
 }
 
 const NOT_INSTALLED = /not installed/i;
+/** Parameter hints as `lsp.signature_help` returns them (spans are UTF-16 offsets into the label). */
+export interface SignatureHelp {
+  signatures: {
+    label: string;
+    documentation?: string | null;
+    parameters: { label?: string | null; span?: [number, number] | null }[];
+    active_parameter?: number | null;
+  }[];
+  active_signature: number;
+  active_parameter?: number | null;
+}
+
 export interface CompletionItem {
   label: string;
   kind?: number;
@@ -194,6 +206,22 @@ export class LspFile {
     try {
       const r = await call<{ text?: string }>("lsp.hover", { path: this.path, line, character });
       return r.text?.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Parameter hints for the call around a position; null when not in a call. */
+  async signature(line: number, character: number): Promise<SignatureHelp | null> {
+    if (!this.open) return null;
+    try {
+      await this.flush();
+      const r = await call<SignatureHelp>("lsp.signature_help", {
+        path: this.path,
+        line,
+        character,
+      });
+      return r.signatures?.length ? r : null;
     } catch {
       return null;
     }

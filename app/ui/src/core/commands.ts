@@ -10,7 +10,7 @@ import { createSignal } from "solid-js";
 import { goBack, goForward } from "../editor/goto";
 import { install, LSP_LABEL, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { navigate } from "../editor/navigate";
-import { formatFile, organizeImports, renameSymbol } from "../editor/refactor";
+import { codeActions, formatFile, organizeImports, renameSymbol } from "../editor/refactor";
 import { activeSurface, setRevealTick } from "../editor/state";
 import {
   type Appearance,
@@ -321,6 +321,18 @@ export function commands(): Command[] {
       run: () => void organizeImports(),
     },
     { id: "code.rename", title: "Rename symbol", category: "Code", run: renameSymbol },
+    {
+      id: "code.actions",
+      title: "Fixes and refactorings",
+      category: "Code",
+      run: () => void codeActions(),
+    },
+    {
+      id: "code.parameterInfo",
+      title: "Parameter hints",
+      category: "Code",
+      run: () => void activeSurface()?.parameterHints(),
+    },
     {
       id: "edit.find",
       title: "Find in file",

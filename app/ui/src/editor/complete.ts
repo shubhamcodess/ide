@@ -11,6 +11,9 @@ import {
 import { Prec } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import type { CompletionItem, LspFile } from "./lsp";
+import { signatures } from "./signature";
+
+export { showSignature } from "./signature";
 
 /** LSP CompletionItemKind numbers to the words shown in the list. */
 const KIND: Record<number, string> = {
@@ -80,5 +83,6 @@ export function completion(lsp: LspFile) {
       ],
     }),
     Prec.high(keymap.of(completionKeymap)),
+    signatures(lsp),
   ];
 }

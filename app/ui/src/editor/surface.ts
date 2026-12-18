@@ -60,6 +60,10 @@ export interface EditorSurface {
   lsp(): LspFile | null;
   /** Cursor as a 0-based line and UTF-16 column. */
   at(): Pos;
+  /** The main selection as 0-based lines and UTF-16 columns (start = end when empty). */
+  selection(): { start: Pos; end: Pos };
+  /** Show parameter hints for the call around the cursor. */
+  parameterHints(): Promise<void>;
   /** Open the find bar (with replace focused when asked); loads search on first use. */
   find(replace: boolean): Promise<void>;
   gotoLine(line: number, col?: number): void;
@@ -514,6 +518,19 @@ export async function openSurface(
       const head = view.state.selection.main.head;
       const line = view.state.doc.lineAt(head);
       return { line: line.number - 1, col: head - line.from };
+    },
+    selection() {
+      const pos = (o: number) => {
+        const line = view.state.doc.lineAt(o);
+        return { line: line.number - 1, col: o - line.from };
+      };
+      const { from, to } = view.state.selection.main;
+      return { start: pos(from), end: pos(to) };
+    },
+    async parameterHints() {
+      if (!lsp?.ready) return;
+      const m = await import("./complete");
+      m.showSignature(view, lsp);
     },
     async find(replace) {
       const m = await import("@codemirror/search");

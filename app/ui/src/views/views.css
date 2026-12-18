@@ -721,3 +721,24 @@
   font: var(--fs-2) var(--font-ui);
   color: var(--c-fg-3);
 }
+
+/* Parameter hints: the signature muted, the current parameter at full strength */
+.sig-card {
+  max-width: 640px;
+  padding: var(--sp-3) var(--sp-4);
+  font: var(--fs-code) / 1.5 var(--font-mono);
+  color: var(--c-fg-3);
+}
+.sig-label {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sig-active {
+  color: var(--c-fg);
+  font-weight: var(--w-title);
+}
+.sig-count {
+  margin-top: var(--sp-2);
+  font: var(--fs-2) var(--font-ui);
+  color: var(--c-fg-3);
+}
