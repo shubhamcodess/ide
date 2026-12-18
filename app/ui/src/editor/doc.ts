@@ -187,6 +187,12 @@ export class DocSession {
     if (release(id)) void this.queue.then(() => call("doc.close", { id }).catch(() => {}));
   }
 
+  /** Starts over from `text`, the file as it is on disk now (reload). */
+  async reopen(text: string): Promise<void> {
+    await this.queue;
+    await this.resync(text);
+  }
+
   private async resync(text: string) {
     const old = this.snap.id;
     this.snap = await call<Snapshot>("doc.open", {

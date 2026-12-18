@@ -21,6 +21,7 @@ pub mod java;
 mod module;
 pub mod nav;
 pub mod servers;
+pub mod watch;
 
 pub use module::{COMMANDS, LspModule, find_root};
 pub use servers::{Language, Probe};

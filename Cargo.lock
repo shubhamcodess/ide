@@ -3264,6 +3264,7 @@ dependencies = [
  "flate2",
  "mod-build",
  "mod-toolchains",
+ "notify-debouncer-mini",
  "plugin-sdk",
  "semver",
  "serde",

@@ -15,6 +15,7 @@ import {
   RangeSetBuilder,
   StateEffect,
   StateField,
+  Transaction,
 } from "@codemirror/state";
 import {
   Decoration,
@@ -31,6 +32,7 @@ import {
 } from "@codemirror/view";
 import { render } from "solid-js/web";
 import { notify } from "../core/notify";
+import { call } from "../core/rpc";
 import {
   DocSession,
   type Fold,
@@ -62,8 +64,8 @@ export interface EditorSurface {
   readonly file: string;
   /** The editor's current text (may be unsaved). */
   text(): string;
-  /** Replace the whole text as one undoable change (undoing a refactoring). */
-  setText(text: string): void;
+  /** Replace the text as one change (undoable unless `history` is false). */
+  setText(text: string, history?: boolean): void;
   /** Save to disk (the editor's version check applies). */
   save(): Promise<void>;
   /** The language-server session of this file, if any. */
@@ -452,7 +454,10 @@ export async function openSurface(
           ...historyKeymap,
         ]),
         EditorView.updateListener.of((u) => {
-          if (u.docChanged) {
+          if (u.docChanged && reloading) {
+            // Reloaded from disk: the document reopens instead of taking edits.
+            lsp?.changed(() => view.state.doc.toString());
+          } else if (u.docChanged) {
             const edits = toEdits(u);
             lsp?.changed(() => view.state.doc.toString());
             void doc
@@ -478,6 +483,37 @@ export async function openSurface(
   });
 
   let saved = view.state.doc;
+  let reloading = false;
+
+  /** Takes the file from disk if it changed outside and nothing here is unsaved. */
+  const reloadFromDisk = async () => {
+    if (!view.state.doc.eq(saved)) return;
+    let disk: string | null;
+    try {
+      disk = (await call<{ text: string | null }>("file.read", { root, path })).text;
+    } catch {
+      return; // deleted or unreadable: keep what is shown
+    }
+    const cur = view.state.doc.toString();
+    if (disk == null || disk === cur || !view.state.doc.eq(saved)) return;
+    reloading = true;
+    try {
+      surface.setText(disk, false);
+    } finally {
+      reloading = false;
+    }
+    await doc.reopen(disk);
+    saved = view.state.doc;
+    opts.onDirty?.(false);
+    refreshTokens();
+    refreshStructure();
+  };
+  const onFocus = () => void reloadFromDisk();
+  const onVisible = () => {
+    if (document.visibilityState === "visible") void reloadFromDisk();
+  };
+  window.addEventListener("focus", onFocus);
+  document.addEventListener("visibilitychange", onVisible);
 
   // First colours straight from the open snapshot (whole file).
   const first = new RangeSetBuilder<Decoration>();
@@ -518,7 +554,7 @@ export async function openSurface(
   const surface: EditorSurface = {
     file,
     text: () => view.state.doc.toString(),
-    setText(text) {
+    setText(text, history = true) {
       // Replace only what differs, so the cursor and scroll stay where they are.
       const cur = view.state.doc.toString();
       let a = 0;
@@ -532,7 +568,8 @@ export async function openSurface(
         b++;
       view.dispatch({
         changes: { from: a, to: cur.length - b, insert: text.slice(a, text.length - b) },
-        userEvent: "input.refactor",
+        userEvent: history ? "input.refactor" : "reload",
+        annotations: Transaction.addToHistory.of(history),
       });
     },
     save: saveNow,
@@ -616,6 +653,8 @@ export async function openSurface(
       return times;
     },
     destroy() {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(tokenTimer);
       clearTimeout(structureTimer);
       lsp?.dispose();

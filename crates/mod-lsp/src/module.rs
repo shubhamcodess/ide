@@ -204,6 +204,8 @@ struct Server {
     caps: Value,
     /// Serialises server commands so captured edits are not mixed.
     exec: tokio::sync::Mutex<()>,
+    /// Watches the server's folder for changes made outside the editor.
+    watch: Mutex<Option<crate::watch::RootWatch>>,
 }
 
 impl Server {
@@ -538,6 +540,7 @@ impl Inner {
         let gate = self.service_gate(&server.service);
         let _stopping = gate.lock().await;
         lock(&self.servers).remove(&server.key);
+        lock(&server.watch).take();
         if !server.client.is_closed() {
             let _ = server
                 .client
@@ -619,6 +622,17 @@ impl Inner {
             self.stop(&lru).await;
         }
         let server = Arc::new(self.start(key.clone()).await?);
+        // Outside changes reach the server; the watch ends with it. It does not
+        // count as use, so build churn never keeps an idle server alive.
+        let weak = Arc::downgrade(&server);
+        *lock(&server.watch) = crate::watch::start(&server.key.root, move |changes| {
+            if let Some(s) = weak.upgrade() {
+                let _ = s.client.notify(
+                    "workspace/didChangeWatchedFiles",
+                    json!({ "changes": changes }),
+                );
+            }
+        });
         lock(&self.servers).insert(key, Arc::clone(&server));
         Ok(server)
     }
@@ -779,6 +793,7 @@ impl Inner {
                 .cloned()
                 .unwrap_or(Value::Null),
             exec: tokio::sync::Mutex::new(()),
+            watch: Mutex::new(None),
         })
     }
 

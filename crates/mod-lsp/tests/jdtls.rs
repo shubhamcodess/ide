@@ -624,5 +624,32 @@ async fn code_changes(k: &Kernel, root: &Path, file: &Path, text: &str, greeter:
         text,
         "nothing is written"
     );
+    // Files changed outside the editor reach the server through its watch:
+    // a new caller is renamed too, and a later outside edit is not "out of sync".
+    let other = file.with_file_name("Other.java");
+    std::fs::write(
+        &other,
+        "package a;\nclass Other {\n    int x() { return new Edit().total(1, 2); }\n}\n",
+    )
+    .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    let (l, c) = pos(text, "total", 0);
+    let at = json!({ "path": file, "line": l, "character": c + 1, "new_name": "sumUp" });
+    let ren = call(k, "lsp.rename", at.clone()).await;
+    let after = preview(k, &ren["edit"], &other).await;
+    assert!(after.contains("new Edit().sumUp(1, 2)"), "{after}");
+    std::fs::write(
+        &other,
+        "package a;\nclass Other {\n    // edited outside\n    int x() { return new Edit().total(3, 4); }\n}\n",
+    )
+    .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    let ren = call(k, "lsp.rename", at).await;
+    let after = preview(k, &ren["edit"], &other).await;
+    assert!(
+        after.contains("// edited outside") && after.contains("sumUp(3, 4)"),
+        "{after}"
+    );
+    std::fs::remove_file(&other).unwrap();
     eprintln!("code changes answered in {:?}", t0.elapsed());
 }
