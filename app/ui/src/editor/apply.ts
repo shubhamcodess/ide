@@ -17,7 +17,7 @@ import { closeView, openView, ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import type { Pos } from "./doc";
-import { openEditors, unsavedText } from "./state";
+import { filesChanged, openEditors, unsavedText } from "./state";
 
 export interface TextEdit {
   range: { start: Pos; end: Pos };
@@ -265,6 +265,8 @@ export async function applyEditSet(
     }
   }
   for (const r of preview.renamed) followMove(r.from, r.to);
+  if (preview.renamed.length || preview.deleted.length || preview.files.some((f) => f.created))
+    filesChanged();
 
   const files = new Set([
     ...steps.filter((s) => s.kind === "editor").map((s) => (s as { file: string }).file),

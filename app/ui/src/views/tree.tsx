@@ -3,12 +3,12 @@
  * virtualised list. Keyboard: ↑ ↓ move, → opens a folder or steps in, ← closes
  * or steps out, Enter opens, Home/End jump.
  */
-import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { openView } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { call } from "../core/rpc";
-import { activeFile, revealTick } from "../editor/state";
+import { activeFile, filesTick, revealTick, setFilesTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { revealRow, VirtualList } from "../kit/VirtualList";
 import type { ViewProps } from "./registry";
@@ -64,6 +64,42 @@ export function FileTree(props: { root: string }) {
     return p;
   };
   void load("");
+
+  /**
+   * Re-reads every folder already read, in place (no loading state), so
+   * changes made outside the app appear without closing anything.
+   */
+  const resync = async () => {
+    const dirs = Object.keys(children).filter((d) => Array.isArray(children[d]));
+    await Promise.all(
+      dirs.map(async (d) => {
+        try {
+          const r = await call<{ entries: Entry[] }>("file.list", { root: props.root, path: d });
+          const next = r.entries.filter((e) => !HIDDEN.has(e.name));
+          const cur = children[d];
+          const same =
+            Array.isArray(cur) &&
+            cur.length === next.length &&
+            cur.every((e, i) => e.name === next[i]?.name && e.dir === next[i]?.dir);
+          if (!same) setChildren(d, next);
+        } catch {
+          // The folder is gone: forget it (its parent no longer lists it).
+          if (d) setChildren(d, undefined as unknown as Entry[]);
+        }
+      }),
+    );
+  };
+  createEffect(on(filesTick, () => void resync(), { defer: true }));
+  const onFocus = () => setFilesTick((n) => n + 1);
+  const onVisible = () => {
+    if (document.visibilityState === "visible") onFocus();
+  };
+  window.addEventListener("focus", onFocus);
+  document.addEventListener("visibilitychange", onVisible);
+  onCleanup(() => {
+    window.removeEventListener("focus", onFocus);
+    document.removeEventListener("visibilitychange", onVisible);
+  });
 
   /** Re-reads a folder after a change made here (create, rename, delete). */
   const reload = (dir: string) => {

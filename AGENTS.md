@@ -40,7 +40,7 @@ what order.
 4. **One phase at a time, then stop.** Build the phase (or the batch) you
    were given, report, and wait for the product owner's go-ahead before the
    next one.
-5. **Usage guard.** If the product owner's weekly plan usage passes 60% (raised from 45% by the product owner on 2026-12-18),
+5. **Usage guard.** If the product owner's weekly plan usage passes 60% (raised from 45% by the product owner on 2026-12-18; on 2026-12-19 the product owner said to keep building past it: report usage, do not stop for it),
    stop work, even mid-phase, and say where you stopped.
 6. **UI only in the UI stage.** Screens are built only in phases U0–U8, and
    only after their mocks are agreed with the product owner.

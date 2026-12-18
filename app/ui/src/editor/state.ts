@@ -45,3 +45,7 @@ export const openEditors = new Map<string, EditorSurface>();
  * when the file is shown again.
  */
 export const unsavedText = new Map<string, { text: string; saved: string }>();
+
+/** Bumped when files may have changed on disk (window focus, a refactoring); the tree re-reads. */
+export const [filesTick, setFilesTick] = createSignal(0);
+export const filesChanged = () => setFilesTick((n) => n + 1);
