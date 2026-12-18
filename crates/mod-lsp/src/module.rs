@@ -30,6 +30,7 @@ pub const COMMANDS: &[&str] = &[
     "lsp.references",
     "lsp.hover",
     "lsp.completion",
+    "lsp.completion_resolve",
     "lsp.implementation",
     "lsp.type_definition",
     "lsp.call_hierarchy",
@@ -206,6 +207,8 @@ struct Server {
     exec: tokio::sync::Mutex<()>,
     /// Watches the server's folder for changes made outside the editor.
     watch: Mutex<Option<crate::watch::RootWatch>>,
+    /// The latest completion list, as sent, for `lsp.completion_resolve`.
+    completions: Mutex<Vec<Value>>,
 }
 
 impl Server {
@@ -729,7 +732,11 @@ impl Inner {
                         "contextSupport": true,
                     },
                     "completion": {
-                        "completionItem": { "snippetSupport": false, "documentationFormat": ["markdown", "plaintext"] },
+                        "completionItem": {
+                            "snippetSupport": false,
+                            "documentationFormat": ["markdown", "plaintext"],
+                            "resolveSupport": { "properties": ["additionalTextEdits", "detail", "documentation"] },
+                        },
                         "contextSupport": true,
                     },
                     "codeAction": {
@@ -794,6 +801,7 @@ impl Inner {
                 .unwrap_or(Value::Null),
             exec: tokio::sync::Mutex::new(()),
             watch: Mutex::new(None),
+            completions: Mutex::new(Vec::new()),
         })
     }
 
@@ -1485,11 +1493,14 @@ impl Module for LspModule {
                 };
                 let limit = q.limit.unwrap_or(100);
                 let total = items.len();
-                let items: Vec<Value> = items
+                let shown: Vec<Value> = items.iter().take(limit).cloned().collect();
+                *lock(&server.completions) = shown.clone();
+                let items: Vec<Value> = shown
                     .iter()
-                    .take(limit)
-                    .map(|i| {
+                    .enumerate()
+                    .map(|(index, i)| {
                         json!({
+                            "index": index,
                             "label": i.get("label"),
                             "kind": i.get("kind"),
                             "detail": i.get("detail"),
@@ -1502,6 +1513,7 @@ impl Module for LspModule {
                     json!({ "items": items, "total": total, "incomplete": incomplete || total > limit }),
                 )
             }
+            "lsp.completion_resolve" => inner.completion_resolve(params(p)?).await,
             "lsp.code_actions" => inner.code_actions(params(p)?).await,
             "lsp.resolve_action" => inner.resolve_action(params(p)?).await,
             "lsp.rename" => inner.rename(params(p)?).await,

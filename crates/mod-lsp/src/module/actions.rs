@@ -103,6 +103,13 @@ pub(super) struct SignatureParam {
     original_index: Option<u32>,
 }
 
+/// `lsp.completion_resolve`: an item of the latest `lsp.completion` list.
+#[derive(Debug, Deserialize)]
+pub(super) struct CompletionPick {
+    path: PathBuf,
+    index: usize,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct FileParams {
     path: PathBuf,
@@ -324,6 +331,42 @@ impl Inner {
             // JDT LS may ask to rename what it just made (`java.action.rename`).
             "follow_up": r.get("command").cloned().unwrap_or(Value::Null),
         }))
+    }
+
+    /// What else a completion changes when it is picked: usually the import
+    /// of the type it names (`additionalTextEdits`, filled in by
+    /// `completionItem/resolve`), as `doc.edit` edits from the end of the file.
+    pub(super) async fn completion_resolve(&self, q: CompletionPick) -> Result<Value, PluginError> {
+        let (server, uri) = self.ensure_open(&q.path).await?;
+        let item = lock(&server.completions)
+            .get(q.index)
+            .cloned()
+            .ok_or_else(|| fail("that completion is no longer offered; complete again"))?;
+        let resolves = server
+            .caps
+            .pointer("/completionProvider/resolveProvider")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let item = if item.get("additionalTextEdits").is_none() && resolves {
+            self.request(&server, "completionItem/resolve", item)
+                .await?
+        } else {
+            item
+        };
+        let extra = item
+            .get("additionalTextEdits")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if extra.is_empty() {
+            return Ok(json!({ "edits": [] }));
+        }
+        let set = edit::normalize(&json!({ "changes": { uri: extra } })).map_err(edit_err)?;
+        let edits = set
+            .pointer("/changes/0/edits")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        Ok(json!({ "edits": edits }))
     }
 
     /// The method's current signature, or the edit for a new one.

@@ -8,7 +8,7 @@
 import { createSignal } from "solid-js";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
-import type { Issue } from "./doc";
+import type { Issue, TextEdit } from "./doc";
 
 /** off: no Java file opened yet; stopped: stopped by the person (or idle). */
 export type LspState =
@@ -35,6 +35,8 @@ export interface SignatureHelp {
 }
 
 export interface CompletionItem {
+  /** Position in the latest list, for `resolveCompletion`. */
+  index?: number;
   label: string;
   kind?: number;
   detail?: string;
@@ -181,6 +183,20 @@ export class LspFile {
         limit: 200,
       });
       return r.items ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Edits a picked completion also needs, such as its import (`doc.edit` shape). */
+  async resolveCompletion(index: number): Promise<TextEdit[]> {
+    if (!this.open) return [];
+    try {
+      const r = await call<{ edits?: TextEdit[] }>("lsp.completion_resolve", {
+        path: this.path,
+        index,
+      });
+      return r.edits ?? [];
     } catch {
       return [];
     }

@@ -7,9 +7,10 @@ import {
   type Completion,
   type CompletionContext,
   completionKeymap,
+  insertCompletionText,
 } from "@codemirror/autocomplete";
 import { Prec } from "@codemirror/state";
-import { keymap } from "@codemirror/view";
+import { type EditorView, keymap } from "@codemirror/view";
 import type { CompletionItem, LspFile } from "./lsp";
 import { signatures } from "./signature";
 
@@ -37,11 +38,42 @@ const KIND: Record<number, string> = {
 /** The server may send snippet syntax; insert plain text. */
 const plain = (s: string) => s.replace(/\$\{\d+:([^}]*)\}/g, "$1").replace(/\$\{\d+\}|\$\d+/g, "");
 
-function toOption(i: CompletionItem): Completion {
+/** Offset of a line/column in the view's text, or null when it is gone. */
+function offset(view: EditorView, line: number, col: number): number | null {
+  if (line >= view.state.doc.lines) return null;
+  const l = view.state.doc.line(line + 1);
+  return Math.min(l.from + col, l.to);
+}
+
+/**
+ * Inserts the completion, then adds what else it needs (its import) once the
+ * server says. Those edits sit above the insertion, so the cursor stays put;
+ * any that would land at or after it are left out.
+ */
+function applyWithImports(lsp: LspFile, i: CompletionItem, text: string) {
+  return (view: EditorView, _c: Completion, from: number, to: number) => {
+    view.dispatch(insertCompletionText(view.state, text, from, to));
+    if (i.index === undefined) return;
+    void lsp.resolveCompletion(i.index).then((edits) => {
+      if (!edits.length || !view.dom.isConnected) return;
+      const changes = [];
+      for (const e of edits) {
+        const a = offset(view, e.range.start.line, e.range.start.col);
+        const b = offset(view, e.range.end.line, e.range.end.col);
+        if (a === null || b === null || b > from) return;
+        changes.push({ from: a, to: b, insert: e.text });
+      }
+      view.dispatch({ changes, userEvent: "input.complete" });
+    });
+  };
+}
+
+function toOption(lsp: LspFile, i: CompletionItem): Completion {
   const kind = KIND[i.kind ?? 0] ?? "text";
+  const text = plain(i.insert ?? i.label);
   return {
     label: i.label,
-    apply: plain(i.insert ?? i.label),
+    apply: applyWithImports(lsp, i, text),
     // "String.length() : int" repeats the label: show the owning type only.
     detail: i.detail?.match(/^(.+?)\.[\w$]+\(/)?.[1] ?? i.detail ?? undefined,
     type: kind.replace(/\s/g, "-"),
@@ -61,7 +93,7 @@ export function completion(lsp: LspFile) {
     if (ctx.aborted || !items.length) return null;
     return {
       from: word?.from ?? ctx.pos,
-      options: items.map(toOption),
+      options: items.map((i) => toOption(lsp, i)),
       validFor: /^[\w$]*$/,
     };
   };

@@ -651,5 +651,44 @@ async fn code_changes(k: &Kernel, root: &Path, file: &Path, text: &str, greeter:
         "{after}"
     );
     std::fs::remove_file(&other).unwrap();
+
+    // Picking a type from completion brings its import.
+    let imp = file.with_file_name("Imp.java");
+    let imp_text = "package a;\nclass Imp {\n    void f() { ArrayLis }\n}\n";
+    std::fs::write(&imp, imp_text).unwrap();
+    call(k, "lsp.open", json!({ "path": imp, "text": imp_text })).await;
+    let col = "    void f() { ArrayLis".len();
+    let mut found = None;
+    for _ in 0..100 {
+        let c = call(
+            k,
+            "lsp.completion",
+            json!({ "path": imp, "line": 2, "character": col }),
+        )
+        .await;
+        found = c["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|i| {
+                let l = i["label"].as_str().unwrap_or_default();
+                l.starts_with("ArrayList") && l.contains("java.util")
+            })
+            .cloned();
+        if found.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let item = found.expect("ArrayList offered");
+    let r = call(
+        k,
+        "lsp.completion_resolve",
+        json!({ "path": imp, "index": item["index"] }),
+    )
+    .await;
+    let edits = r["edits"].to_string();
+    assert!(edits.contains("import java.util.ArrayList;"), "{r}");
+    std::fs::remove_file(&imp).unwrap();
     eprintln!("code changes answered in {:?}", t0.elapsed());
 }
