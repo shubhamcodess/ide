@@ -67,13 +67,13 @@ function send(method: string, params: unknown, id?: number) {
   socket?.send(JSON.stringify({ jsonrpc: "2.0", method, params, ...(id ? { id } : {}) }));
 }
 
-function raw<T>(method: string, params: unknown): Promise<T> {
+function raw<T>(method: string, params: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id);
       reject(new RpcError(-32000, `${method} timed out`));
-    }, REQUEST_TIMEOUT_MS);
+    }, timeoutMs);
     pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
     send(method, params, id);
   });
@@ -155,10 +155,14 @@ const KERNEL = /^(kernel|ledger|settings|process|plugin|session|events)\./;
  * through `plugin.invoke`, which starts their module on first use (rule L1).
  * Waits for the connection if it is not up yet.
  */
-export async function call<T = unknown>(method: string, params: unknown = {}): Promise<T> {
+export async function call<T = unknown>(
+  method: string,
+  params: unknown = {},
+  timeoutMs?: number,
+): Promise<T> {
   await ready;
-  if (KERNEL.test(method)) return raw<T>(method, params);
-  return raw<T>("plugin.invoke", { command: method, params });
+  if (KERNEL.test(method)) return raw<T>(method, params, timeoutMs);
+  return raw<T>("plugin.invoke", { command: method, params }, timeoutMs);
 }
 
 /** Receive bus events whose kind starts with one of `prefixes`. */

@@ -41,6 +41,9 @@ impl Paths {
     #[must_use]
     pub fn under(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
+        // Child processes (language servers, builds) run in other folders, so a
+        // relative data home must not leak into the paths they are given.
+        let root = std::path::absolute(&root).unwrap_or(root);
         let j = |p: &str| root.join(p);
         Self {
             ledger: j("ledger"),
@@ -106,5 +109,18 @@ impl Paths {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+}
+
+#[cfg(test)]
+mod relative_home {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::Paths;
+
+    #[test]
+    fn a_relative_home_becomes_absolute() {
+        let p = Paths::under("some/relative/home");
+        assert!(p.ledger.is_absolute(), "{}", p.ledger.display());
+        assert!(p.ledger.ends_with("some/relative/home/ledger"));
     }
 }

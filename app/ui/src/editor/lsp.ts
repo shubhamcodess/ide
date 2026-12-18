@@ -37,7 +37,8 @@ function askInstall(retry: () => void) {
 export function install(): Promise<void> {
   if (installing) return installing;
   setLspState("installing");
-  installing = call("lsp.install", { language: "java" })
+  // Downloads and unpacks about 50 MB: allow up to ten minutes.
+  installing = call("lsp.install", { language: "java" }, 600_000)
     .then(() => {
       notify({ kind: "success", text: "Eclipse JDT LS installed." });
       setLspState("starting");
