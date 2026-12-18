@@ -1076,7 +1076,7 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 
 - **U2b, language-server control (2026-12-18):** the status line always shows the Java language server's state once a Java file was opened (not loaded, starting, ready, stopped, not installed, installing, failed); clicking it opens its actions (start, stop, which frees its memory at once, restart, install); *Java: Start / Stop / Restart language server* in the palette. Checked: ready, then Stop ends the JDT LS process and shows stopped. Found: a clean JDT LS shutdown takes a few seconds and the UI shows the old state until it ends (a *stopping* state is a small follow-up); the daemon's own idle stop is not yet pushed to the UI (it needs an `lsp.*` event).
 
-- **U2b, navigation (2026-12-18):** go to definition (⌘/Ctrl+click; IntelliJ ⌘B, VS Code F12), implementation (⌘⌥B / ⌘F12), type definition (⌘⇧B), find usages (⌥F7 / ⇧F12) into a *Usages* view grouped by file; one result jumps, several open the view; results outside the workspace (libraries) say so. Checked on JDT LS: ⌘B from line 15 to the declaration at 12:13; ⌥F7 lists 4 usages. Back and forward through jumps (IntelliJ ⌘[ / ⌘] or Ctrl+Alt+←/→, VS Code ⌃- / ⌃⇧- or Alt+←/→; the editor's own ⌘[ / ⌘] indent keys give way, Tab / ⇧Tab indent); with ⌘/Ctrl held, the symbol under the pointer shows a hand cursor and an accent background (no underline). Each usage shows its line of code with the symbol marked. *Find and replace in a file* (⌘/Ctrl+F; replace: IntelliJ ⌘R, VS Code ⌥⌘F / Ctrl+H): match case, regex, whole word, next, previous, select all, replace one or all, matches highlighted; `@codemirror/search` is its own 7 KB chunk loaded on first use. Checked: 12 matches for `total`. Not yet: library sources. **Editor chunk now 106 KB compressed (budget 100 KB):** decision still needed. Also: theme-coloured slim scrollbars everywhere.
+- **U2b, navigation (2026-12-18):** go to definition (⌘/Ctrl+click; IntelliJ ⌘B, VS Code F12), implementation (⌘⌥B / ⌘F12), type definition (⌘⇧B), find usages (⌥F7 / ⇧F12) into a *Usages* view grouped by file; one result jumps, several open the view; results outside the workspace (libraries) say so. Checked on JDT LS: ⌘B from line 15 to the declaration at 12:13; ⌥F7 lists 4 usages. Back and forward through jumps (IntelliJ ⌘[ / ⌘] or Ctrl+Alt+←/→, VS Code ⌃- / ⌃⇧- or Alt+←/→; the editor's own ⌘[ / ⌘] indent keys give way, Tab / ⇧Tab indent); with ⌘/Ctrl held, the symbol under the pointer shows a hand cursor and an accent background (no underline). Each usage shows its line of code with the symbol marked. *Find and replace in a file* (⌘/Ctrl+F; replace: IntelliJ ⌘R, VS Code ⌥⌘F / Ctrl+H): match case, regex, whole word, next, previous, select all, replace one or all, matches highlighted; `@codemirror/search` is its own 7 KB chunk loaded on first use. Checked: 12 matches for `total`. Not yet: library sources. Editor chunk 106 KB compressed, within its 120 KB budget (D-122). Also: theme-coloured slim scrollbars everywhere.
 
 **U2 remaining, as small chunks (each built, checked by hand, committed, then the next):**
 1. *Navigation:* ⌘/Ctrl+click and F12 / ⌘B go to definition (across files); go to implementation and type definition; back and forward through positions (`nav.*`); find usages in a references view (`lsp.references`), grouped by file with previews.
@@ -1269,6 +1269,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-119 | The file tree follows the open file by default; *Select opened file* does it on demand | 9 |
 | D-120 | Editor features that need no language server come from the daemon's tree-sitter views (`doc.issues`, `doc.folding`, `doc.outline`) and are shown as soon as a file opens; language-server results are added on top in U2b | 2, 7 |
 | D-121 | Opening a view brings an existing one forward where it is; only a new view goes to its home stack | 9 |
+| D-122 | The editor chunk may take 120 KB compressed (from 100 KB), approved by the product owner; features beyond the core editor (search, completion, merge) load as their own chunks on first use | 2, 9 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -1431,7 +1432,7 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 | Shell binary (without the daemon) | ≤ 15 MB |
 | UI assets shipped, uncompressed | ≤ 3 MB |
 | JavaScript needed for the first screen, compressed | ≤ 250 KB |
-| Each panel's chunk, compressed | ≤ 100 KB (terminal and merge view may take 200 KB) |
+| Each panel's chunk, compressed | ≤ 100 KB (the editor 120 KB, D-122; terminal and merge view may take 200 KB) |
 | Webview and UI idle memory, one workspace, no panels beyond the editor | ≤ 120 MB of the 200 MB total |
 | Window visible with the last layout | ≤ 500 ms |
 | Palette open / results per keystroke | ≤ 50 ms / ≤ 50 ms |
