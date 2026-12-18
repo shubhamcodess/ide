@@ -936,7 +936,8 @@ impl Inner {
             .setting("lsp.java.heap_mb")
             .and_then(|v| v.as_u64())
             .and_then(|v| u32::try_from(v).ok());
-        let heap = explicit.unwrap_or_else(|| default_heap_mb(mod_toolchains::machine::physical_mb()));
+        let heap =
+            explicit.unwrap_or_else(|| default_heap_mb(mod_toolchains::machine::physical_mb()));
         let heap = if self.limits().economy {
             heap.min(ECONOMY_HEAP_MB)
         } else {
