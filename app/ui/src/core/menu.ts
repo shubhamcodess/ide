@@ -13,6 +13,8 @@ export interface MenuItem {
   /** Why it is disabled, shown on hover. */
   reason?: string;
   danger?: boolean;
+  /** A submenu (opens to the side on hover, →, or Enter). */
+  items?: MenuEntry[];
 }
 /** Items, with `"-"` between groups. */
 export type MenuEntry = MenuItem | "-";
@@ -23,12 +25,12 @@ export const [contextMenu, setContextMenu] = createSignal<{
   items: MenuEntry[];
 } | null>(null);
 
+/** No separators at the ends or twice in a row. */
+export const cleanMenu = (items: MenuEntry[]) =>
+  items.filter((e, i, a) => e !== "-" || (i > 0 && i < a.length - 1 && a[i - 1] !== "-"));
+
 export function openContextMenu(x: number, y: number, items: MenuEntry[]) {
-  // No separators at the ends or twice in a row.
-  const clean = items.filter(
-    (e, i, a) => e !== "-" || (i > 0 && i < a.length - 1 && a[i - 1] !== "-"),
-  );
-  setContextMenu({ x, y, items: clean });
+  setContextMenu({ x, y, items: cleanMenu(items) });
 }
 
 export const closeContextMenu = () => setContextMenu(null);

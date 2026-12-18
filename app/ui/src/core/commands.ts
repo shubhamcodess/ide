@@ -9,12 +9,14 @@ import { createSignal } from "solid-js";
 
 import { undoRefactoring } from "../editor/apply";
 import { changeSignature } from "../editor/changeSignature";
+import { copyReference, runTestAtCursor } from "../editor/codeTools";
 import { goBack, goForward } from "../editor/goto";
 import { install, lspLabel, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { navigate } from "../editor/navigate";
 import {
   codeActions,
   formatFile,
+  generate,
   organizeImports,
   refactorThis,
   renameSymbol,
@@ -329,6 +331,19 @@ export function commands(): Command[] {
       run: () => void organizeImports(),
     },
     { id: "code.rename", title: "Rename symbol", category: "Code", run: renameSymbol },
+    { id: "code.generate", title: "Generate", category: "Code", run: () => void generate() },
+    {
+      id: "code.runTest",
+      title: "Run test at cursor",
+      category: "Code",
+      run: () => void runTestAtCursor(),
+    },
+    {
+      id: "code.copyReference",
+      title: "Copy reference",
+      category: "Code",
+      run: () => void copyReference(),
+    },
     {
       id: "code.changeSignature",
       title: "Change signature",

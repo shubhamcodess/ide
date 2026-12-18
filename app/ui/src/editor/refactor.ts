@@ -135,6 +135,15 @@ export async function refactorThis() {
   await actionPicker("Refactor this", ["refactor"]);
 }
 
+/**
+ * Generate (IntelliJ ⌘N / Alt+Insert): the server's source actions at the
+ * cursor (constructors, getters and setters, toString, equals and hashCode,
+ * override or implement methods); organise imports has its own key.
+ */
+export async function generate() {
+  await actionPicker("Generate", ["source"]);
+}
+
 async function actionPicker(title: string, only?: string[]) {
   const ctx = session();
   if (!ctx) return;
@@ -150,13 +159,18 @@ async function actionPicker(title: string, only?: string[]) {
       end_character: end.col,
       ...(only ? { only } : {}),
     });
-    actions = r.actions ?? [];
+    actions = (r.actions ?? []).filter(
+      (a) => !(only?.[0] === "source" && (a.kind ?? "").startsWith("source.organizeImports")),
+    );
   } catch (e) {
     notify({ kind: "error", text: `Fixes failed: ${e instanceof Error ? e.message : e}` });
     return;
   }
-  if (!actions.length && !only) {
-    notify({ kind: "info", text: "No fixes or refactorings here." });
+  if (!actions.length && only?.[0] !== "refactor") {
+    notify({
+      kind: "info",
+      text: only ? `Nothing to ${title.toLowerCase()} here.` : "No fixes or refactorings here.",
+    });
     return;
   }
   // Preferred fixes first, then fixes, then the rest; the server's order within each.
@@ -169,10 +183,13 @@ async function actionPicker(title: string, only?: string[]) {
     placeholder: "Filter",
     items: (q) => {
       const needle = q.trim().toLowerCase();
+      const refactoring = only?.[0] === "refactor";
       const word = (k?: string | null) =>
-        only
+        refactoring
           ? (REFACTOR_WORD[(k ?? "").split(".").slice(0, 2).join(".")] ?? "refactor")
-          : kindWord(k);
+          : only
+            ? ""
+            : kindWord(k);
       const rename = {
         id: "rename",
         label: "Rename…",
@@ -189,7 +206,7 @@ async function actionPicker(title: string, only?: string[]) {
           disabled: Boolean(a.disabled),
           run: () => void runAction(a),
         }));
-      return only && (!needle || "rename".includes(needle)) ? [rename, ...list] : list;
+      return refactoring && (!needle || "rename".includes(needle)) ? [rename, ...list] : list;
     },
   });
 }

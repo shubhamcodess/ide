@@ -33,15 +33,28 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
     reason: why,
   });
   return [
-    code("Go to definition", "nav.definition"),
-    code("Go to implementation", "nav.implementation"),
-    code("Go to type definition", "nav.typeDefinition"),
-    code("Find usages", "nav.usages"),
-    "-",
-    code("Refactor this…", "code.refactorThis"),
-    code("Rename…", "code.rename"),
-    code("Change signature…", "code.changeSignature"),
+    {
+      label: "Go to",
+      items: [
+        code("Definition", "nav.definition"),
+        code("Implementation", "nav.implementation"),
+        code("Type definition", "nav.typeDefinition"),
+        code("Usages", "nav.usages"),
+      ],
+    },
+    {
+      label: "Refactor",
+      items: [
+        code("Refactor this…", "code.refactorThis"),
+        "-",
+        code("Rename…", "code.rename"),
+        code("Change signature…", "code.changeSignature"),
+      ],
+    },
+    code("Generate…", "code.generate"),
     code("Show fixes and actions", "code.actions"),
+    "-",
+    code("Run test", "code.runTest"),
     "-",
     {
       label: "Cut",
@@ -53,6 +66,7 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
         }),
     },
     { label: "Copy", disabled: !text, run: () => void copy(text) },
+    { label: "Copy reference", command: "code.copyReference" },
     {
       label: "Paste",
       run: () =>

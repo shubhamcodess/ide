@@ -8,7 +8,16 @@
  *   typing never waits for the daemon.
  */
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { codeFolding, foldGutter, foldKeymap, foldService } from "@codemirror/language";
+import {
+  codeFolding,
+  foldGutter,
+  foldKeymap,
+  foldService,
+  getIndentUnit,
+  indentOnInput,
+  indentService,
+  indentUnit,
+} from "@codemirror/language";
 import {
   Compartment,
   EditorState,
@@ -295,6 +304,50 @@ function toEdits(update: ViewUpdate): TextEdit[] {
   return out;
 }
 
+/** The file's own indentation: tabs, else the smallest step of leading spaces (4 if none). */
+export function detectIndent(text: string): string {
+  let tabs = 0;
+  let spaced = 0;
+  const steps = new Map<number, number>();
+  for (const line of text.split("\n", 2000)) {
+    const lead = /^[\t ]*/.exec(line)?.[0] ?? "";
+    if (!lead || lead.length === line.length) continue;
+    if (lead.startsWith("\t")) tabs++;
+    else {
+      spaced++;
+      for (const n of [2, 4, 8]) if (lead.length % n === 0) steps.set(n, (steps.get(n) ?? 0) + 1);
+    }
+  }
+  if (tabs > spaced) return "\t";
+  if (!spaced) return "    ";
+  // The largest step that fits nearly every indented line.
+  const fit = [8, 4, 2].find((n) => (steps.get(n) ?? 0) >= spaced * 0.9) ?? 4;
+  return " ".repeat(fit);
+}
+
+/**
+ * Indentation for brace languages without a parser in the editor: a new line
+ * keeps the previous line's indent, one more after an opening bracket, one
+ * less before a closing one.
+ */
+const braceIndent = indentService.of((ctx, pos) => {
+  const unit = getIndentUnit(ctx.state);
+  // The text before `pos` on its line (Enter asks before the line is split),
+  // else the nearest non-blank line above.
+  let line = ctx.lineAt(pos, -1);
+  let prev = line.from < pos ? line.text : "";
+  while (!prev.trim() && line.from > 0) {
+    line = ctx.lineAt(line.from - 1, -1);
+    prev = line.text;
+  }
+  let lead = 0;
+  for (const ch of /^[\t ]*/.exec(prev)?.[0] ?? "") lead += ch === "\t" ? ctx.state.tabSize : 1;
+  let col = lead;
+  if (/[{([]\s*(\/\/.*)?$/.test(prev.trimEnd())) col += unit;
+  if (/^\s*[}\])]/.test(ctx.textAfterPos(pos, 1))) col -= unit;
+  return Math.max(0, col);
+});
+
 export async function openSurface(
   parent: HTMLElement,
   root: string,
@@ -397,6 +450,10 @@ export async function openSurface(
       doc: doc.text,
       extensions: [
         crlf ? EditorState.lineSeparator.of("\r\n") : [],
+        indentUnit.of(detectIndent(doc.text)),
+        braceIndent,
+        indentOnInput(),
+        EditorState.languageData.of(() => [{ indentOnInput: /^\s*[}\])]$/ }]),
         lineNumbers(),
         highlightActiveLineGutter(),
         highlightSpecialChars(),

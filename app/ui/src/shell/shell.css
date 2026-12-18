@@ -840,3 +840,8 @@
   background: var(--c-accent);
   color: var(--c-on-accent);
 }
+.context-menu .menu-sub {
+  flex: none;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}

@@ -1,44 +1,156 @@
-/** The right-click menu (docs/ui.md "Menu"): keys beside each item, arrows and Enter. */
-import { createEffect, For, onCleanup, Show } from "solid-js";
+/**
+ * The right-click menu (docs/ui.md "Context menu"): keys beside each item,
+ * submenus to the side, ↑ ↓ Home End to move, → or Enter to open a submenu,
+ * ← or Esc to close it.
+ */
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { runCommand } from "../core/commands";
-import { closeContextMenu, contextMenu, type MenuItem } from "../core/menu";
+import {
+  cleanMenu,
+  closeContextMenu,
+  contextMenu,
+  type MenuEntry,
+  type MenuItem,
+} from "../core/menu";
 import { Keys } from "../kit/Keys";
 
-export function ContextMenu() {
-  let el: HTMLDivElement | undefined;
+/** Keeps a menu inside the window; `side` is the item it opened from. */
+function place(el: HTMLElement, x: number, y: number, side?: DOMRect) {
+  const r = el.getBoundingClientRect();
+  let left = x;
+  if (left + r.width > window.innerWidth - 4)
+    left = side ? Math.max(4, side.left - r.width) : window.innerWidth - r.width - 4;
+  const top =
+    y + r.height > window.innerHeight - 4 ? Math.max(4, window.innerHeight - r.height - 4) : y;
+  el.style.left = `${Math.max(4, left)}px`;
+  el.style.top = `${top}px`;
+}
 
-  const run = (item: MenuItem) => {
+function Panel(props: {
+  items: MenuEntry[];
+  x: number;
+  y: number;
+  side?: DOMRect;
+  depth: number;
+  onBack?: () => void;
+}) {
+  let el: HTMLDivElement | undefined;
+  const [sub, setSub] = createSignal<{ i: number; items: MenuEntry[]; rect: DOMRect } | null>(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+
+  createEffect(() => {
+    if (!el) return;
+    place(el, props.x, props.y, props.side);
+    el.querySelector<HTMLElement>(".menu-item:not(:disabled)")?.focus();
+  });
+
+  const open = (i: number, item: MenuItem, target: HTMLElement, focus: boolean) => {
+    if (!item.items || item.disabled) return;
+    setSub({ i, items: cleanMenu(item.items), rect: target.getBoundingClientRect() });
+    // Opened by hover, the pointer keeps the parent menu's keyboard.
+    if (!focus) queueMicrotask(() => target.focus());
+  };
+  const run = (i: number, item: MenuItem, target: HTMLElement) => {
     if (item.disabled) return;
+    if (item.items) {
+      open(i, item, target, true);
+      return;
+    }
     closeContextMenu();
     if (item.command) runCommand(item.command);
     else item.run?.();
   };
 
-  // Keep the menu inside the window and give it the keyboard.
-  createEffect(() => {
-    const m = contextMenu();
-    if (!m || !el) return;
-    const r = el.getBoundingClientRect();
-    const x = Math.max(4, Math.min(m.x, window.innerWidth - r.width - 4));
-    const y = m.y + r.height > window.innerHeight - 4 ? Math.max(4, m.y - r.height) : m.y;
-    el.style.left = `${x}px`;
-    el.style.top = `${y}px`;
-    el.querySelector<HTMLElement>(".menu-item:not(:disabled)")?.focus();
-  });
-
   const onKey = (e: KeyboardEvent) => {
-    const items = [...(el?.querySelectorAll<HTMLElement>(".menu-item:not(:disabled)") ?? [])];
+    const items = [
+      ...(el?.querySelectorAll<HTMLElement>(":scope > .menu-item:not(:disabled)") ?? []),
+    ];
     const at = items.indexOf(document.activeElement as HTMLElement);
-    if (e.key === "Escape") closeContextMenu();
+    if (e.key === "Escape") {
+      if (props.onBack) props.onBack();
+      else closeContextMenu();
+    } else if (e.key === "ArrowLeft" && props.onBack) props.onBack();
     else if (e.key === "ArrowDown") items[(at + 1) % items.length]?.focus();
     else if (e.key === "ArrowUp") items[(at - 1 + items.length) % items.length]?.focus();
     else if (e.key === "Home") items[0]?.focus();
     else if (e.key === "End") items.at(-1)?.focus();
+    else if (e.key === "ArrowRight") (document.activeElement as HTMLElement | null)?.click();
     else return;
     e.preventDefault();
     e.stopPropagation();
   };
 
+  return (
+    <>
+      <div
+        class="menu pop context-menu"
+        role="menu"
+        ref={el}
+        onKeyDown={onKey}
+        style={{ left: `${props.x}px`, top: `${props.y}px`, "z-index": 22 + props.depth }}
+      >
+        <For each={props.items}>
+          {(item, i) =>
+            item === "-" ? (
+              <hr />
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                class="menu-item"
+                classList={{ danger: item.danger, on: sub()?.i === i() }}
+                aria-haspopup={item.items ? "menu" : undefined}
+                aria-expanded={item.items ? sub()?.i === i() : undefined}
+                disabled={item.disabled}
+                title={item.disabled ? item.reason : undefined}
+                onClick={(e) => run(i(), item, e.currentTarget)}
+                onPointerEnter={(e) => {
+                  clearTimeout(timer);
+                  const t = e.currentTarget;
+                  timer = setTimeout(() => {
+                    if (item.items) open(i(), item, t, false);
+                    else setSub(null);
+                  }, 120);
+                }}
+              >
+                <span class="truncate">{item.label}</span>
+                <Show when={item.items}>
+                  <span class="menu-sub" aria-hidden="true">
+                    ›
+                  </span>
+                </Show>
+                <Show when={!item.items && item.command}>
+                  {(c) => <Keys command={c() as string} />}
+                </Show>
+              </button>
+            )
+          }
+        </For>
+      </div>
+      <Show when={sub()}>
+        {(s) => (
+          <Panel
+            items={s().items}
+            x={s().rect.right}
+            y={s().rect.top - 4}
+            side={s().rect}
+            depth={props.depth + 1}
+            onBack={() => {
+              const i = s().i;
+              setSub(null);
+              el?.querySelectorAll<HTMLElement>(":scope > .menu-item")[
+                props.items.slice(0, i).filter((x) => x !== "-").length
+              ]?.focus();
+            }}
+          />
+        )}
+      </Show>
+    </>
+  );
+}
+
+export function ContextMenu() {
   const onBlur = () => closeContextMenu();
   window.addEventListener("blur", onBlur);
   window.addEventListener("resize", onBlur);
@@ -46,9 +158,8 @@ export function ContextMenu() {
     window.removeEventListener("blur", onBlur);
     window.removeEventListener("resize", onBlur);
   });
-
   return (
-    <Show when={contextMenu()}>
+    <Show when={contextMenu()} keyed>
       {(m) => (
         <>
           {/* biome-ignore lint/a11y/noStaticElementInteractions: closes the menu; Escape does the same */}
@@ -60,34 +171,7 @@ export function ContextMenu() {
               closeContextMenu();
             }}
           />
-          <div
-            class="menu pop context-menu"
-            role="menu"
-            ref={el}
-            onKeyDown={onKey}
-            style={{ left: `${m().x}px`, top: `${m().y}px` }}
-          >
-            <For each={m().items}>
-              {(item) =>
-                item === "-" ? (
-                  <hr />
-                ) : (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    class="menu-item"
-                    classList={{ danger: item.danger }}
-                    disabled={item.disabled}
-                    title={item.disabled ? item.reason : undefined}
-                    onClick={() => run(item)}
-                  >
-                    <span class="truncate">{item.label}</span>
-                    <Show when={item.command}>{(c) => <Keys command={c()} />}</Show>
-                  </button>
-                )
-              }
-            </For>
-          </div>
+          <Panel items={m.items} x={m.x} y={m.y} depth={0} />
         </>
       )}
     </Show>
