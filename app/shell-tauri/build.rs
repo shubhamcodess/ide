@@ -30,5 +30,7 @@ fn main() {
         return;
     }
     println!("cargo::rerun-if-changed=build.rs");
+    // The built UI is embedded: rebuild the shell whenever it changes.
+    println!("cargo::rerun-if-changed=../ui/dist");
     tauri_build::build();
 }
