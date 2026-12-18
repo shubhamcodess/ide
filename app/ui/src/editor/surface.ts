@@ -331,6 +331,13 @@ export async function openSurface(
       : null;
 
   const searchSlot = new Compartment();
+  const completionSlot = new Compartment();
+  /** Completion loads as its own chunk once the language server is ready. */
+  const enableCompletion = async () => {
+    if (!lsp?.ready) return;
+    const m = await import("./complete");
+    view.dispatch({ effects: completionSlot.reconfigure(m.completion(lsp)) });
+  };
   let searchLoaded = false;
 
   let structureTimer: ReturnType<typeof setTimeout> | undefined;
@@ -379,6 +386,7 @@ export async function openSurface(
         foldGutter({ markerDOM: foldMarker }),
         linkHover,
         searchSlot.of([]),
+        completionSlot.of([]),
         // ⌘/Ctrl+click goes to the definition.
         EditorView.domEventHandlers({
           mousedown(e, v) {
@@ -473,7 +481,7 @@ export async function openSurface(
   syntax = doc.snap.issues ?? [];
   view.dispatch({ effects: setFolds.of(doc.snap.folding ?? []) });
   showIssues();
-  if (lsp) void lsp.start(doc.text);
+  if (lsp) void lsp.start(doc.text).then(enableCompletion);
   opts.onOutline?.(doc.snap.outline ?? []);
 
   return {

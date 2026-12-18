@@ -22,6 +22,14 @@ interface LspDiagnostic {
 }
 
 const NOT_INSTALLED = /not installed/i;
+export interface CompletionItem {
+  label: string;
+  kind?: number;
+  detail?: string;
+  insert?: string;
+  sort?: string;
+}
+
 export type LocateKind = "definition" | "implementation" | "type_definition" | "references";
 export interface Location {
   uri: string;
@@ -132,6 +140,37 @@ export class LspFile {
       if (!this.disposed) this.onDiagnostics((r.diagnostics ?? []).map(toIssue));
     } catch {
       // Diagnostics are a convenience.
+    }
+  }
+
+  get ready() {
+    return this.open;
+  }
+
+  /** Send the current text now (completion must see what was just typed). */
+  async flush() {
+    if (!this.open) return;
+    clearTimeout(this.timer);
+    try {
+      await call("lsp.change", { path: this.path, text: this.text() });
+    } catch {
+      // The next edit resends the text.
+    }
+  }
+
+  async complete(line: number, character: number): Promise<CompletionItem[]> {
+    if (!this.open) return [];
+    try {
+      await this.flush();
+      const r = await call<{ items?: CompletionItem[] }>("lsp.completion", {
+        path: this.path,
+        line,
+        character,
+        limit: 200,
+      });
+      return r.items ?? [];
+    } catch {
+      return [];
     }
   }
 
