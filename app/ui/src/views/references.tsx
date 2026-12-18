@@ -1,6 +1,33 @@
 /** Usages and other multi-location results, grouped by file; click to go there. */
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createResource, For, Show } from "solid-js";
+import { call } from "../core/rpc";
 import { references, relative, show } from "../editor/navigate";
+
+/** Lines of a workspace file, read once per result group (files outside the workspace: none). */
+function useLines(path: () => string | null) {
+  const [lines] = createResource(
+    () => relative(path())?.path ?? null,
+    async (rel) => {
+      const root = relative(path())?.root;
+      if (!root) return [];
+      const r = await call<{ text?: string | null }>("file.read", { root, path: rel });
+      return (r.text ?? "").split(/\r?\n/);
+    },
+  );
+  return lines;
+}
+
+function Preview(props: { text: string | undefined; from: number; to: number }) {
+  const t = () => props.text ?? "";
+  const lead = () => t().length - t().trimStart().length;
+  return (
+    <span class="ref-code mono truncate">
+      {t().slice(lead(), props.from)}
+      <mark>{t().slice(props.from, props.to)}</mark>
+      {t().slice(props.to)}
+    </span>
+  );
+}
 
 export function References() {
   const groups = createMemo(() => {
@@ -38,21 +65,33 @@ export function References() {
                   <span class="meta truncate">{file.split("/").slice(0, -1).join("/")}</span>
                   <span class="meta num">{items.length}</span>
                 </div>
-                <For each={items}>
-                  {(l) => (
-                    <button
-                      type="button"
-                      role="treeitem"
-                      aria-level={2}
-                      class="row prob-row"
-                      onClick={() => show(l)}
-                    >
-                      <span class="meta mono num">
-                        {l.range.start.line + 1}:{l.range.start.character + 1}
-                      </span>
-                    </button>
-                  )}
-                </For>
+                {(() => {
+                  const lines = useLines(() => items[0]?.path ?? null);
+                  return (
+                    <For each={items}>
+                      {(l) => (
+                        <button
+                          type="button"
+                          role="treeitem"
+                          aria-level={2}
+                          class="row prob-row ref-row"
+                          onClick={() => show(l)}
+                        >
+                          <span class="meta mono num ref-pos">{l.range.start.line + 1}</span>
+                          <Preview
+                            text={lines()?.[l.range.start.line]}
+                            from={l.range.start.character}
+                            to={
+                              l.range.start.line === l.range.end.line
+                                ? l.range.end.character
+                                : l.range.start.character
+                            }
+                          />
+                        </button>
+                      )}
+                    </For>
+                  );
+                })()}
               </>
             )}
           </For>

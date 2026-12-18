@@ -312,6 +312,18 @@ export function commands(): Command[] {
       category: "View",
       run: () => openPalette(">"),
     },
+    {
+      id: "edit.find",
+      title: "Find in file",
+      category: "Edit",
+      run: () => void activeSurface()?.find(false),
+    },
+    {
+      id: "edit.replace",
+      title: "Replace in file",
+      category: "Edit",
+      run: () => void activeSurface()?.find(true),
+    },
     { id: "nav.back", title: "Back", category: "Go", run: goBack },
     { id: "nav.forward", title: "Forward", category: "Go", run: goForward },
     {

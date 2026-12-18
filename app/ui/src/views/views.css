@@ -570,3 +570,115 @@
   color: var(--c-accent);
   border-radius: var(--radius-control);
 }
+.ref-pos {
+  width: 40px;
+  flex: none;
+  text-align: right;
+}
+.ref-code {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-code);
+  color: var(--c-fg-2);
+}
+.ref-code mark {
+  background: var(--c-accent-soft);
+  color: var(--c-fg);
+  border-radius: var(--radius-control);
+}
+
+/* Find bar (CodeMirror search panel), styled to docs/ui.md */
+.cm-host .cm-panels {
+  background: var(--c-panel);
+  color: var(--c-fg);
+  border-color: var(--c-line);
+}
+.cm-host .cm-panels-top {
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.cm-host .cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-9, 40px) var(--sp-3) var(--sp-5);
+  font: var(--fs-3) var(--font-ui);
+  position: relative;
+}
+.cm-host .cm-search br {
+  flex-basis: 100%;
+  height: 0;
+  content: "";
+}
+.cm-host .cm-search .cm-textfield {
+  height: var(--control-h);
+  min-width: 220px;
+  margin: 0;
+  padding: 0 var(--sp-4);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  font: var(--fs-3) var(--font-mono);
+}
+.cm-host .cm-search .cm-textfield:focus {
+  outline: none;
+  border-color: var(--c-accent);
+}
+.cm-host .cm-search .cm-button {
+  height: var(--control-h-sm);
+  margin: 0;
+  padding: 0 var(--sp-4);
+  border: var(--line-w) solid var(--c-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--c-control);
+  background-image: none;
+  color: var(--c-fg);
+  font: var(--w-label) var(--fs-2) var(--font-ui);
+  text-transform: none;
+}
+.cm-host .cm-search .cm-button:hover {
+  background: var(--c-control-hover);
+}
+.cm-host .cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-2);
+  color: var(--c-fg-2);
+}
+.cm-host .cm-search input[type="checkbox"] {
+  accent-color: var(--c-accent);
+  margin: 0;
+}
+.cm-host .cm-search button[name="close"] {
+  position: absolute;
+  top: var(--sp-3);
+  right: var(--sp-4);
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: currentColor;
+  color: var(--c-fg-3);
+  font-size: 0;
+  -webkit-mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 7l10 10M17 7L7 17' stroke='black' stroke-width='1.6' stroke-linecap='square'/%3E%3C/svg%3E")
+    center / 14px no-repeat;
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 7l10 10M17 7L7 17' stroke='black' stroke-width='1.6' stroke-linecap='square'/%3E%3C/svg%3E")
+    center / 14px no-repeat;
+}
+.cm-host .cm-search button[name="close"]:hover {
+  color: var(--c-fg);
+}
+.cm-host .cm-searchMatch {
+  background: var(--c-warn-soft);
+  outline: var(--line-w) solid var(--c-warn);
+  outline-offset: -1px;
+}
+.cm-host .cm-searchMatch-selected {
+  background: var(--c-accent-soft);
+  outline-color: var(--c-accent);
+}

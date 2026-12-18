@@ -9,7 +9,13 @@
  */
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { codeFolding, foldGutter, foldKeymap, foldService } from "@codemirror/language";
-import { EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import {
+  Compartment,
+  EditorState,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+} from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -48,6 +54,8 @@ export interface EditorSurface {
   measureTyping(n: number): Promise<number[]>;
   /** Language-server locations for the symbol at the cursor. */
   locate(kind: LocateKind): Promise<Location[]>;
+  /** Open the find bar (with replace focused when asked); loads search on first use. */
+  find(replace: boolean): Promise<void>;
   gotoLine(line: number, col?: number): void;
   destroy(): void;
 }
@@ -179,6 +187,21 @@ const linkHover = [
   }),
 ];
 
+/** Labels of the find bar in sentence case (docs/ui.md §7). */
+const SEARCH_PHRASES = {
+  Find: "Find",
+  Replace: "Replace",
+  next: "Next",
+  previous: "Previous",
+  all: "Select all",
+  "match case": "Match case",
+  regexp: "Regex",
+  "by word": "Whole word",
+  replace: "Replace",
+  "replace all": "Replace all",
+  close: "Close",
+};
+
 const SVG = "http://www.w3.org/2000/svg";
 /** Gutter chevron drawn as SVG (docs/ui.md §8: no glyph characters as icons). */
 function foldMarker(open: boolean): HTMLElement {
@@ -307,6 +330,9 @@ export async function openSurface(
         )
       : null;
 
+  const searchSlot = new Compartment();
+  let searchLoaded = false;
+
   let structureTimer: ReturnType<typeof setTimeout> | undefined;
   const refreshStructure = () => {
     clearTimeout(structureTimer);
@@ -352,6 +378,7 @@ export async function openSurface(
         codeFolding(),
         foldGutter({ markerDOM: foldMarker }),
         linkHover,
+        searchSlot.of([]),
         // ⌘/Ctrl+click goes to the definition.
         EditorView.domEventHandlers({
           mousedown(e, v) {
@@ -456,6 +483,25 @@ export async function openSurface(
       const pos = Math.min(l.from + col - 1, l.to);
       view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
       view.focus();
+    },
+    async find(replace) {
+      const m = await import("@codemirror/search");
+      if (!searchLoaded) {
+        searchLoaded = true;
+        view.dispatch({
+          effects: searchSlot.reconfigure([
+            m.search({ top: true }),
+            keymap.of(m.searchKeymap),
+            EditorState.phrases.of(SEARCH_PHRASES),
+          ]),
+        });
+      }
+      m.openSearchPanel(view);
+      if (replace) {
+        requestAnimationFrame(() =>
+          view.dom.querySelector<HTMLInputElement>(".cm-search input[name=replace]")?.focus(),
+        );
+      }
     },
     async locate(kind) {
       if (!lsp) return [];
