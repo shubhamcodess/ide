@@ -6,41 +6,11 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::Command;
 use std::time::Duration;
 
-/// Physical memory in MB, if it can be read.
+/// Physical memory in MB, if it can be read (shared with the
+/// language-server module through `mod-toolchains`).
 #[must_use]
 pub fn physical_mb() -> Option<u64> {
-    if cfg!(target_os = "linux") {
-        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-        return meminfo_total_mb(&text);
-    }
-    if cfg!(target_os = "macos") {
-        let out = Command::new("sysctl")
-            .args(["-n", "hw.memsize"])
-            .output()
-            .ok()?;
-        let bytes: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
-        return Some(bytes / (1024 * 1024));
-    }
-    if cfg!(windows) {
-        let out = Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
-            ])
-            .output()
-            .ok()?;
-        let bytes: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
-        return Some(bytes / (1024 * 1024));
-    }
-    None
-}
-
-fn meminfo_total_mb(text: &str) -> Option<u64> {
-    let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
-    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
-    Some(kb / 1024)
+    mod_toolchains::machine::physical_mb()
 }
 
 /// Memory and CPU of one process tree.
@@ -246,10 +216,6 @@ mod tests {
 
     #[test]
     fn parses_probes() {
-        assert_eq!(
-            meminfo_total_mb("MemTotal:       16473600 kB\nMemFree: 1 kB\n"),
-            Some(16_087)
-        );
         let rows =
             parse_ps("  10     1  2048  1.5\n  11    10  1024  0.5\n  12    99  4096  9.0\n");
         let u = tree_usage(&rows, 10);

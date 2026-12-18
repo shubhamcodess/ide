@@ -22,6 +22,7 @@ tracing.workspace = true
 notify-debouncer-mini.workspace = true
 
 [dev-dependencies]
+rusqlite.workspace = true
 core-fetch = { workspace = true, features = ["test-server"] }
 flate2.workspace = true
 tar.workspace = true

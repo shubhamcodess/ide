@@ -155,6 +155,28 @@ async fn start_on_open_requests_idle_stop_and_warm_start() {
         }
     }
     assert!(stopped, "idle server was not stopped");
+    // The stop is recorded, so the editor's status line can say why.
+    let mut recorded = false;
+    for _ in 0..50 {
+        let n: i64 = k
+            .query(|s| {
+                s.conn()
+                    .query_row(
+                        "SELECT count(*) FROM core_events WHERE type = 'lsp.stopped'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(Into::into)
+            })
+            .await
+            .unwrap();
+        if n > 0 {
+            recorded = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(recorded, "the idle stop was not recorded");
 
     // Using the file again starts it again.
     call(&k, "lsp.configure", json!({ "idle_ms": 600_000 })).await;

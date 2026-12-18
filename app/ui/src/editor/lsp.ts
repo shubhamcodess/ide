@@ -7,13 +7,42 @@
  */
 import { createSignal } from "solid-js";
 import { notify } from "../core/notify";
-import { call } from "../core/rpc";
+import { call, subscribe } from "../core/rpc";
 import type { Issue, TextEdit } from "./doc";
 
 /** off: no Java file opened yet; stopped: stopped by the person (or idle). */
 export type LspState =
   "off" | "starting" | "ready" | "stopped" | "missing" | "installing" | "error";
 export const [lspState, setLspState] = createSignal<LspState>("off");
+/** Why the server last stopped when the daemon stopped it (idle, cap, exited). */
+export const [stopReason, setStopReason] = createSignal<string | null>(null);
+
+const REASON: Record<string, string> = {
+  idle: "stopped (idle)",
+  cap: "stopped (limit)",
+  exited: "stopped (exited)",
+};
+/** The status line's word for the server's state. */
+export const lspLabel = () =>
+  lspState() === "stopped" ? (REASON[stopReason() ?? ""] ?? "stopped") : LSP_LABEL[lspState()];
+
+let watching = false;
+/** The daemon stops idle servers on its own; the status line follows. */
+function watchStops() {
+  if (watching) return;
+  watching = true;
+  void subscribe(["lsp.stopped"], (e) => {
+    if (e.topic !== "lsp.stopped") return;
+    const p = e.payload as { data?: { reason?: string }; reason?: string } | undefined;
+    const reason = p?.data?.reason ?? p?.reason;
+    if (!reason || reason === "request") return;
+    for (const f of live) f.detach();
+    setStopReason(reason);
+    setLspState("stopped");
+  }).catch(() => {
+    watching = false;
+  });
+}
 
 interface LspDiagnostic {
   range: { start: { line: number; character: number }; end: { line: number; character: number } };
@@ -108,6 +137,7 @@ export class LspFile {
     readonly text: () => string,
   ) {
     live.add(this);
+    watchStops();
   }
 
   /** The server was stopped: forget the open state and clear its diagnostics. */
@@ -122,6 +152,7 @@ export class LspFile {
       if (lspState() !== "ready") setLspState("starting");
       await call("lsp.open", { path: this.path, text });
       this.open = true;
+      setStopReason(null);
       setLspState("ready");
       void this.pull(8000);
     } catch (e) {
@@ -133,7 +164,11 @@ export class LspFile {
 
   /** Full text after edits, debounced; then fresh diagnostics. */
   changed(text: () => string) {
-    if (!this.open) return;
+    if (!this.open) {
+      // Stopped by the daemon (idle): typing starts it again, quietly.
+      if (lspState() === "stopped" && stopReason()) void this.start(text());
+      return;
+    }
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
       try {

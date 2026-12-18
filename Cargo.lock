@@ -3266,6 +3266,7 @@ dependencies = [
  "mod-toolchains",
  "notify-debouncer-mini",
  "plugin-sdk",
+ "rusqlite",
  "semver",
  "serde",
  "serde_json",

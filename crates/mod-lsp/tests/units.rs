@@ -182,3 +182,12 @@ fn shadow_project_links_sources_and_lists_jars() {
     assert_eq!(compliance(8), "1.8");
     assert_eq!(compliance(21), "21");
 }
+
+#[test]
+fn heap_follows_the_machine() {
+    assert_eq!(mod_lsp::default_heap_mb(Some(8 * 1024)), 768);
+    assert_eq!(mod_lsp::default_heap_mb(Some(16 * 1024)), 1024);
+    assert_eq!(mod_lsp::default_heap_mb(Some(32 * 1024)), 2048);
+    assert_eq!(mod_lsp::default_heap_mb(Some(64 * 1024)), 3072);
+    assert_eq!(mod_lsp::default_heap_mb(None), 1024);
+}

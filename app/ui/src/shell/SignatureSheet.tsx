@@ -47,7 +47,7 @@ export function SignatureSheet() {
   };
   const remove = () => {
     const s = sig();
-    if (!s || !s.params.length) return;
+    if (!s?.params.length) return;
     const list = s.params.filter((_, i) => i !== s.selected);
     setSig("s", { params: list, selected: Math.max(0, Math.min(s.selected, list.length - 1)) });
   };
@@ -67,7 +67,6 @@ export function SignatureSheet() {
       {(s) => (
         <>
           <div class="scrim dim" onPointerDown={closeSignature} />
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: keys for the whole sheet */}
           <div
             class="sheet"
             role="dialog"

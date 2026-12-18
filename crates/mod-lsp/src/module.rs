@@ -68,7 +68,18 @@ pub const COMMANDS: &[&str] = &[
 
 const DEFAULT_IDLE: Duration = Duration::from_secs(30 * 60);
 const DEFAULT_MAX_SERVERS: usize = 4;
-const DEFAULT_HEAP_MB: u32 = 1024;
+/// JDT LS heap by machine class (northstar §20, U2 item 5): large enterprise
+/// workspaces need more than 1 GB, small laptops cannot spare it.
+#[must_use]
+pub fn default_heap_mb(physical_mb: Option<u64>) -> u32 {
+    use mod_toolchains::machine::{Class, class};
+    match class(physical_mb) {
+        Class::Small => 768,
+        Class::Medium => 1024,
+        Class::Large => 2048,
+        Class::Huge => 3072,
+    }
+}
 /// Economy mode (northstar §7.2, §7.4): one Tier 1 server, 3 minutes idle,
 /// a 768 MB heap cap.
 const ECONOMY_IDLE: Duration = Duration::from_secs(3 * 60);
@@ -534,6 +545,18 @@ impl Inner {
         lock(&self.servers).values().cloned().collect()
     }
 
+    /// Stops a server and tells the editor why (`idle`, `cap`, `exited`,
+    /// `request`), so the status line can say so (U2 item 5).
+    async fn stop_for(&self, server: &Server, reason: &str) {
+        self.stop(server).await;
+        if let Ok(ctx) = self.ctx() {
+            let _ = ctx.emit(
+                "lsp.stopped",
+                json!({ "service": server.service, "root": server.key.root, "reason": reason }),
+            );
+        }
+    }
+
     /// Shuts a server down politely, then makes sure its process is gone.
     fn service_gate(&self, service: &str) -> Arc<tokio::sync::Mutex<()>> {
         Arc::clone(lock(&self.stopping).entry(service.to_owned()).or_default())
@@ -566,8 +589,10 @@ impl Inner {
         for s in self.running() {
             // A server a debug session runs in is not idle (ADR-0025).
             let debugging = self.debug.uses(&s.key.root);
-            if (s.idle() >= idle && !debugging) || !self.alive(&s) {
-                self.stop(&s).await;
+            if !self.alive(&s) {
+                self.stop_for(&s, "exited").await;
+            } else if s.idle() >= idle && !debugging {
+                self.stop_for(&s, "idle").await;
             }
         }
         // A lower cap (economy mode turned on) stops the least recently used
@@ -581,7 +606,7 @@ impl Inner {
                 .filter(|s| !self.debug.uses(&s.key.root))
             {
                 tracing::info!(service = %s.service, "stopping language server over the cap ({max_servers})");
-                self.stop(&s).await;
+                self.stop_for(&s, "cap").await;
             }
         }
     }
@@ -622,7 +647,7 @@ impl Inner {
                 break;
             };
             tracing::info!(service = %lru.service, "stopping least recently used language server (cap {max})");
-            self.stop(&lru).await;
+            self.stop_for(&lru, "cap").await;
         }
         let server = Arc::new(self.start(key.clone()).await?);
         // Outside changes reach the server; the watch ends with it. It does not
@@ -907,11 +932,11 @@ impl Inner {
                 servers::JDTLS_MIN_JAVA
             ))
         })?;
-        let heap = ctx
+        let explicit = ctx
             .setting("lsp.java.heap_mb")
             .and_then(|v| v.as_u64())
-            .and_then(|v| u32::try_from(v).ok())
-            .unwrap_or(DEFAULT_HEAP_MB);
+            .and_then(|v| u32::try_from(v).ok());
+        let heap = explicit.unwrap_or_else(|| default_heap_mb(mod_toolchains::machine::physical_mb()));
         let heap = if self.limits().economy {
             heap.min(ECONOMY_HEAP_MB)
         } else {
@@ -919,6 +944,13 @@ impl Inner {
         };
         let mut detail = detail;
         detail["heap_mb"] = json!(heap);
+        detail["heap_from"] = json!(if explicit.is_some() {
+            "setting"
+        } else if self.limits().economy {
+            "economy"
+        } else {
+            "machine"
+        });
         let mut command = vec![servers::java_bin(&runtime).to_string_lossy().into_owned()];
         // One archive per runtime and JDT LS build, shared by every worktree.
         let class_cache = dir.parent().map(|p| {
@@ -1245,7 +1277,7 @@ impl Module for LspModule {
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
-                ledger_events: strings(&["lsp.installed"]),
+                ledger_events: strings(&["lsp.installed", "lsp.stopped"]),
             },
         }
     }
@@ -1537,7 +1569,7 @@ impl Module for LspModule {
                 };
                 let mut stopped = Vec::new();
                 for s in targets {
-                    inner.stop(&s).await;
+                    inner.stop_for(&s, "request").await;
                     stopped.push(s.service.clone());
                 }
                 Ok(json!({ "stopped": stopped }))

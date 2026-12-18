@@ -6,7 +6,7 @@ import { findStack, setLens, state, switchWorkspace, toggleStack, ws } from "../
 import { unread } from "../core/notify";
 import { openPalette } from "../core/palette";
 import { status } from "../core/rpc";
-import { LSP_LABEL, lspState } from "../editor/lsp";
+import { lspLabel, lspState } from "../editor/lsp";
 import { cursor } from "../editor/state";
 import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
@@ -168,9 +168,9 @@ export function StatusLine() {
           }}
           onClick={() => runCommand("java.server.menu")}
           title="Java language server: status and actions"
-          aria-label={`Java language server: ${LSP_LABEL[lspState()]}`}
+          aria-label={`Java language server: ${lspLabel()}`}
         >
-          <Icon name="memory" size={13} /> Java: {LSP_LABEL[lspState()]}
+          <Icon name="memory" size={13} /> Java: {lspLabel()}
         </button>
       </Show>
       <Show when={problemCount() > 0}>

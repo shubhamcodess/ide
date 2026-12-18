@@ -10,7 +10,7 @@ import { createSignal } from "solid-js";
 import { undoRefactoring } from "../editor/apply";
 import { changeSignature } from "../editor/changeSignature";
 import { goBack, goForward } from "../editor/goto";
-import { install, LSP_LABEL, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
+import { install, lspLabel, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { navigate } from "../editor/navigate";
 import {
   codeActions,
@@ -221,7 +221,7 @@ function javaPicker() {
   const items: PickItem[] = [
     {
       id: "state",
-      label: `Java language server: ${LSP_LABEL[st]}`,
+      label: `Java language server: ${lspLabel()}`,
       description: "Eclipse JDT LS, started on demand, stopped when idle",
       disabled: true,
       run: () => {},

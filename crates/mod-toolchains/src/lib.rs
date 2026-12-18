@@ -8,6 +8,7 @@
 
 pub mod install;
 pub mod jdk;
+pub mod machine;
 pub mod pin;
 pub mod registry;
 
