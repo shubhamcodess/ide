@@ -42,6 +42,7 @@ import {
 import { HoverCard } from "./HoverCard";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { openLocations } from "./navigate";
+import { openEditors } from "./state";
 
 export interface Cursor {
   line: number;
@@ -56,6 +57,12 @@ export interface EditorSurface {
   locate(kind: LocateKind): Promise<Location[]>;
   /** Apply text edits (daemon positions) as one undoable change. */
   applyEdits(edits: { range: { start: Pos; end: Pos }; text: string }[]): void;
+  /** Absolute path of the file. */
+  readonly file: string;
+  /** The editor's current text (may be unsaved). */
+  text(): string;
+  /** Replace the whole text as one undoable change (undoing a refactoring). */
+  setText(text: string): void;
   /** The language-server session of this file, if any. */
   lsp(): LspFile | null;
   /** Cursor as a 0-based line and UTF-16 column. */
@@ -494,7 +501,27 @@ export async function openSurface(
   if (lsp) void lsp.start(doc.text).then(enableCompletion);
   opts.onOutline?.(doc.snap.outline ?? []);
 
-  return {
+  const file = `${root.replace(/[\\/]+$/, "")}/${path}`;
+  const surface: EditorSurface = {
+    file,
+    text: () => view.state.doc.toString(),
+    setText(text) {
+      // Replace only what differs, so the cursor and scroll stay where they are.
+      const cur = view.state.doc.toString();
+      let a = 0;
+      while (a < cur.length && a < text.length && cur[a] === text[a]) a++;
+      let b = 0;
+      while (
+        b < cur.length - a &&
+        b < text.length - a &&
+        cur[cur.length - 1 - b] === text[text.length - 1 - b]
+      )
+        b++;
+      view.dispatch({
+        changes: { from: a, to: cur.length - b, insert: text.slice(a, text.length - b) },
+        userEvent: "input.refactor",
+      });
+    },
     focus: () => view.focus(),
     gotoLine(line, col = 1) {
       const l = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
@@ -578,8 +605,11 @@ export async function openSurface(
       clearTimeout(tokenTimer);
       clearTimeout(structureTimer);
       lsp?.dispose();
+      if (openEditors.get(file) === surface) openEditors.delete(file);
       view.destroy();
       doc.close();
     },
   };
+  if (!openEditors.has(file)) openEditors.set(file, surface);
+  return surface;
 }

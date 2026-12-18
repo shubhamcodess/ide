@@ -189,7 +189,7 @@ fn offset(text: &str, line: u64, col: u64) -> Option<usize> {
         start += text.get(start..)?.find('\n')? + 1;
     }
     let rest = text.get(start..)?;
-    let line_end = rest.find('\n').map_or(rest.len(), |i| i);
+    let line_end = rest.find('\n').unwrap_or(rest.len());
     let line_text = rest.get(..line_end)?;
     let line_text = line_text.strip_suffix('\r').unwrap_or(line_text);
     let mut units = 0u64;

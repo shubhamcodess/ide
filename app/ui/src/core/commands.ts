@@ -7,6 +7,7 @@ import { createSignal } from "solid-js";
  * "Category: Title".
  */
 
+import { undoRefactoring } from "../editor/apply";
 import { goBack, goForward } from "../editor/goto";
 import { install, LSP_LABEL, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { navigate } from "../editor/navigate";
@@ -326,6 +327,12 @@ export function commands(): Command[] {
       title: "Fixes and refactorings",
       category: "Code",
       run: () => void codeActions(),
+    },
+    {
+      id: "code.undoRefactoring",
+      title: "Undo last refactoring (every file)",
+      category: "Code",
+      run: () => void undoRefactoring(),
     },
     {
       id: "code.parameterInfo",

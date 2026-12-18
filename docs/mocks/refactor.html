@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Mock: refactoring</title>
+<!-- tokens.css and base.css copied from app/ui/src/kit -->
+<style>
+/*
+ * Design tokens: the ONE place for shape, size, type and motion (docs/ui.md).
+ * Colours are generated from one seed by src/kit/theme.ts and set as --c-* vars.
+ */
+:root {
+  /* Shape (docs/ui.md §5): square containers, 2 px controls. */
+  --radius: 0;
+  --radius-control: 2px;
+  --line-w: 1px;
+  --shadow-overlay: 0 6px 16px -4px var(--c-shadow);
+
+  /* Density: 1 compact (default), 1.15 cozy, set by theme.ts. */
+  --density: 1;
+  --sp-1: calc(2px * var(--density));
+  --sp-2: calc(4px * var(--density));
+  --sp-3: calc(6px * var(--density));
+  --sp-4: calc(8px * var(--density));
+  --sp-5: calc(12px * var(--density));
+  --sp-6: calc(16px * var(--density));
+  --sp-7: calc(24px * var(--density));
+
+  /* Sizes (docs/ui.md §6). */
+  --topbar-h: 40px;
+  --tabbar-h: calc(30px * var(--density));
+  --statusbar-h: 24px;
+  --row-h: calc(26px * var(--density));
+  --control-h: calc(26px * var(--density));
+  --control-h-sm: calc(22px * var(--density));
+  --chip-h: 18px;
+  --scrollbar: 10px;
+  --hit: 6px; /* invisible grab area around a 1 px resize line */
+  --min-stack: 200px;
+
+  /* Type (docs/ui.md §7): system fonts only. */
+  --font-ui:
+    -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono:
+    ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+  --fs-meta: 10px;
+  --fs-2: 11px;
+  --fs-3: 12px;
+  --fs-body: 12.5px;
+  --fs-title: 14px;
+  --fs-dialog: 16px;
+  --fs-code: 12px;
+  --lh-code: 1.6;
+  --w-label: 550;
+  --w-title: 650;
+
+  /* Motion (docs/ui.md §9): colour fades only. */
+  --dur: 100ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --row-h: 40px;
+    --control-h: 36px;
+    --control-h-sm: 32px;
+    --tabbar-h: 40px;
+  }
+}
+
+/* Reset and kit primitives (docs/ui.md §10). Values only from tokens.css and --c-*. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  font: var(--fs-body) / 1.45 var(--font-ui);
+  color: var(--c-fg);
+  background: var(--c-canvas);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: var(--line-w) solid var(--c-accent);
+  outline-offset: -1px;
+}
+::selection {
+  background: var(--c-accent-soft);
+  color: var(--c-fg);
+}
+/* Scrollbars (docs/ui.md §10): slim, no border or arrows, theme coloured. */
+::-webkit-scrollbar {
+  width: var(--scrollbar);
+  height: var(--scrollbar);
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--c-control-hover);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: var(--radius-control);
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--c-line-strong);
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--c-fg-3);
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+/* Engines without the selectors above (Firefox) get the standard properties. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--c-control-hover) transparent;
+  }
+}
+.icon {
+  flex: none;
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.fg2 {
+  color: var(--c-fg-2);
+}
+.fg3 {
+  color: var(--c-fg-3);
+}
+.strong {
+  font-weight: var(--w-title);
+  color: var(--c-fg);
+}
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.scroll {
+  overflow: auto;
+  min-height: 0;
+}
+.section-label {
+  font-size: var(--fs-2);
+  font-weight: var(--w-label);
+  color: var(--c-fg-3);
+}
+.s-ok {
+  color: var(--c-ok);
+}
+.s-warn {
+  color: var(--c-warn);
+}
+.s-danger {
+  color: var(--c-danger);
+}
+.s-info {
+  color: var(--c-info);
+}
+.s-agent {
+  color: var(--c-agent);
+}
+.s-accent {
+  color: var(--c-accent);
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  height: var(--control-h);
+  padding: 0 10px;
+  border: var(--line-w) solid var(--c-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--c-control);
+  color: var(--c-fg);
+  font-size: var(--fs-3);
+  font-weight: var(--w-label);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+.btn:hover {
+  background: var(--c-control-hover);
+}
+.btn:active {
+  background: var(--c-control-active);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.btn.primary {
+  background: var(--c-accent);
+  border-color: var(--c-accent);
+  color: var(--c-on-accent);
+}
+.btn.primary:hover {
+  filter: brightness(1.06);
+}
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--c-fg-2);
+}
+.btn.ghost:hover {
+  background: var(--c-control);
+  color: var(--c-fg);
+}
+.btn.danger {
+  background: transparent;
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+}
+.btn.sm {
+  height: var(--control-h-sm);
+  padding: 0 7px;
+  font-size: var(--fs-2);
+}
+.btn.on {
+  background: var(--c-accent-soft);
+  border-color: var(--c-accent-line);
+  color: var(--c-accent);
+}
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--c-fg-2);
+  flex: none;
+  transition: background-color var(--dur) var(--ease);
+}
+.icon-btn:hover {
+  background: var(--c-control);
+  color: var(--c-fg);
+}
+.icon-btn.on {
+  background: var(--c-control-active);
+  color: var(--c-accent);
+}
+
+/* Chips: only for a real state or count, one per row. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--chip-h);
+  padding: 0 6px;
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  background: var(--c-raised);
+  color: var(--c-fg-2);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.chip.warn {
+  color: var(--c-warn);
+  border-color: var(--c-warn);
+  background: var(--c-warn-soft);
+}
+.chip.agent {
+  color: var(--c-agent);
+  border-color: var(--c-agent-line);
+  background: var(--c-agent-soft);
+}
+kbd {
+  font: var(--fs-meta) / 1 var(--font-mono);
+  padding: 2px 4px;
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  color: var(--c-fg-3);
+  background: var(--c-panel);
+}
+
+/* Inputs */
+.input {
+  height: var(--control-h);
+  padding: 0 var(--sp-4);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  background: var(--c-canvas);
+}
+.input:focus {
+  border-color: var(--c-accent);
+}
+
+/* Overlays */
+.pop {
+  background: var(--c-raised);
+  border: var(--line-w) solid var(--c-line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-overlay);
+}
+.segmented {
+  display: inline-flex;
+}
+.segmented .btn {
+  border-radius: 0;
+}
+.segmented .btn + .btn {
+  margin-left: -1px;
+}
+
+</style>
+<style>
+:root{--c-canvas:oklch(0.975 0.008 254.1);--c-panel:oklch(0.945 0.008 254.1);--c-raised:oklch(0.990 0.008 254.1);--c-control:oklch(0.915 0.008 254.1);--c-control-hover:oklch(0.885 0.008 254.1);--c-line:oklch(0.860 0.008 254.1);--c-line-strong:oklch(0.740 0.008 254.1);--c-fg:oklch(0.220 0.008 254.1);--c-fg-2:oklch(0.420 0.008 254.1);--c-fg-3:oklch(0.560 0.008 254.1);--c-accent:oklch(0.550 0.063 254.1);--c-accent-soft:oklch(0.550 0.063 254.1 / 0.12);--c-accent-line:oklch(0.550 0.063 254.1 / 0.45);--c-on-accent:oklch(0.985 0.016 254.1);--c-scrim:oklch(0.300 0.008 254.1 / 0.3);--c-shadow:oklch(0.300 0.008 254.1 / 0.2);--c-syn-keyword:oklch(0.510 0.100 154.1);--c-syn-type:oklch(0.550 0.080 34.1);--c-syn-fn:oklch(0.550 0.100 254.1);--c-ok:oklch(0.550 0.130 150.0);--c-ok-soft:oklch(0.550 0.130 150.0 / 0.12);--c-warn:oklch(0.550 0.130 65.0);--c-warn-soft:oklch(0.550 0.130 65.0 / 0.12);--c-danger:oklch(0.550 0.130 25.0);--c-danger-soft:oklch(0.550 0.130 25.0 / 0.12);--density:1}
+body{margin:0;background:var(--c-canvas);color:var(--c-fg);font:var(--fs-3) var(--font-ui)}
+.switch{display:flex;gap:0;border-bottom:1px solid var(--c-line);background:var(--c-panel);padding:0 12px;font-size:12px}
+.switch button{all:unset;cursor:pointer;padding:8px 12px;color:var(--c-fg-2);border-bottom:2px solid transparent}
+.switch button.on{color:var(--c-fg);border-bottom-color:var(--c-accent)}
+.note{padding:8px 16px;color:var(--c-fg-3);font-size:12px;border-bottom:1px solid var(--c-line)}
+.app{position:relative;height:640px;min-width:1100px;display:grid;grid-template-rows:1fr 230px;border-bottom:1px solid var(--c-line)}
+.ed{font:13px/20px var(--font-mono);padding:8px 0;overflow:hidden;background:var(--c-canvas)}
+.ln{display:flex}.ln i{font-style:normal;width:44px;text-align:right;padding-right:16px;color:var(--c-fg-3)}
+.k{color:var(--c-syn-keyword)}.t{color:var(--c-syn-type)}.f{color:var(--c-syn-fn)}
+.cur{background:var(--c-accent-soft)}
+.bottom{border-top:1px solid var(--c-line);background:var(--c-panel);display:flex;flex-direction:column;min-height:0}
+.tabs{display:flex;align-items:center;height:30px;border-bottom:1px solid var(--c-line);padding:0 8px;gap:4px;font-size:12px}
+.tab{padding:0 10px;height:30px;display:flex;align-items:center;color:var(--c-fg-2)}
+.tab.on{color:var(--c-fg);box-shadow:inset 0 -2px 0 var(--c-accent)}
+.btn{all:unset;cursor:pointer;height:24px;padding:0 10px;border:1px solid var(--c-line-strong);border-radius:2px;font-size:12px;display:inline-flex;align-items:center;gap:6px;color:var(--c-fg)}
+.btn.primary{background:var(--c-accent);border-color:var(--c-accent);color:var(--c-on-accent)}
+.kbd{font:11px var(--font-mono);color:inherit;opacity:.75}
+.scrim{position:absolute;inset:0;background:var(--c-scrim)}
+/* refactor menu */
+.menu{position:absolute;left:50%;top:40px;transform:translateX(-50%);width:520px;background:var(--c-raised);border:1px solid var(--c-line-strong);box-shadow:0 8px 24px var(--c-shadow)}
+.menu .head{padding:8px 12px;font-size:12px;color:var(--c-fg-3);border-bottom:1px solid var(--c-line)}
+.menu input{all:unset;display:block;width:calc(100% - 24px);padding:8px 12px;border-bottom:1px solid var(--c-line)}
+.grp{padding:6px 12px 2px;font-size:11px;color:var(--c-fg-3);text-transform:uppercase;letter-spacing:.04em}
+.it{display:flex;align-items:center;padding:0 12px;height:26px;gap:12px}
+.it.on{background:var(--c-accent-soft)}
+.it .d{color:var(--c-fg-3);font-size:12px}.it .kbd{margin-left:auto;color:var(--c-fg-3)}
+.it.off{color:var(--c-fg-3)}
+/* sheet */
+.sheet{position:absolute;left:50%;top:30px;transform:translateX(-50%);width:640px;background:var(--c-raised);border:1px solid var(--c-line-strong);box-shadow:0 8px 24px var(--c-shadow)}
+.sheet h3{margin:0;padding:10px 14px;font-size:13px;font-weight:600;border-bottom:1px solid var(--c-line)}
+.row{display:grid;grid-template-columns:110px 1fr 110px 1fr;gap:8px 12px;padding:12px 14px;align-items:center;font-size:12px}
+.row label{color:var(--c-fg-2)}
+.field{border:1px solid var(--c-line-strong);border-radius:2px;height:24px;padding:0 8px;display:flex;align-items:center;font:12px var(--font-mono);background:var(--c-canvas)}
+.tbl{margin:0 14px;border:1px solid var(--c-line)}
+.tbl .h,.tbl .r{display:grid;grid-template-columns:28px 1.2fr 1fr 1fr 56px;align-items:center;height:28px;font-size:12px}
+.tbl .h{background:var(--c-panel);color:var(--c-fg-3);border-bottom:1px solid var(--c-line)}
+.tbl .r{border-bottom:1px solid var(--c-line);font-family:var(--font-mono)}
+.tbl .r.on{background:var(--c-accent-soft)}
+.tbl .r.new span:nth-child(2){color:var(--c-ok)}
+.tbl span{padding:0 8px}.tbl .g{color:var(--c-fg-3);text-align:center}
+.tools{display:flex;gap:6px;padding:8px 14px}
+.sig{margin:8px 14px;padding:8px 10px;background:var(--c-panel);border:1px solid var(--c-line);font:12px/18px var(--font-mono)}
+.sig .lbl{font:11px var(--font-ui);color:var(--c-fg-3);display:block;margin-bottom:2px}
+.add{background:var(--c-ok-soft)}
+.opt{padding:4px 14px;font-size:12px;color:var(--c-fg-2);display:flex;gap:16px}
+.box{flex:none;display:inline-block;width:11px;height:11px;border:1px solid var(--c-line-strong);vertical-align:-1px;margin-right:6px;background:var(--c-canvas)}
+.box.x{background:var(--c-accent);border-color:var(--c-accent)}
+.foot{display:flex;gap:8px;justify-content:flex-end;padding:10px 14px;border-top:1px solid var(--c-line);margin-top:10px}
+.foot .left{margin-right:auto;color:var(--c-fg-3);font-size:12px;align-self:center}
+/* preview */
+.pv{display:grid;grid-template-columns:360px 1fr;min-height:0;flex:1}
+.pvh{display:flex;align-items:center;gap:10px;padding:0 10px;height:32px;border-bottom:1px solid var(--c-line);font-size:12px}
+.pvh b{font-weight:600;white-space:nowrap}.pvh .s{white-space:nowrap}.btn{white-space:nowrap}.pvh .s{color:var(--c-fg-3)}
+.pvh .sp{margin-left:auto;display:flex;gap:6px}
+.list{overflow:auto;border-right:1px solid var(--c-line);font-size:12px}
+.fi{display:flex;align-items:center;height:24px;padding:0 8px;gap:6px}
+.fi .p{color:var(--c-fg-3);font-size:11px}.fi .n{margin-left:auto;color:var(--c-fg-3);font-size:11px}
+.ch{display:flex;align-items:center;height:22px;padding:0 8px 0 28px;gap:0;font:12px var(--font-mono);white-space:nowrap;overflow:hidden}
+.ch.on{background:var(--c-accent-soft)}
+.ch .l{flex:none;margin-right:8px;color:var(--c-fg-3);width:28px;text-align:right;font-family:var(--font-ui);font-size:11px}
+.ch.off{color:var(--c-fg-3)}
+.ch.off .del,.ch.off .ins{background:none;text-decoration:none}
+.del{background:var(--c-danger-soft);text-decoration:line-through;text-decoration-color:var(--c-danger)}
+.ins{background:var(--c-ok-soft)}
+.diff{display:grid;grid-template-columns:1fr 1fr;font:12px/20px var(--font-mono);min-height:0;overflow:hidden}
+.diff>div{padding:6px 0;overflow:hidden}
+.diff>div+div{border-left:1px solid var(--c-line)}
+.dh{font:11px var(--font-ui);color:var(--c-fg-3);padding:0 10px 4px}
+.dl{display:flex;white-space:pre}.dl i{font-style:normal;width:36px;text-align:right;padding-right:10px;color:var(--c-fg-3)}
+.dl.rm{background:var(--c-danger-soft)}.dl.ad{background:var(--c-ok-soft)}
+.warn{display:flex;gap:8px;align-items:center;padding:0 10px;height:26px;background:var(--c-warn-soft);border-bottom:1px solid var(--c-line);font-size:12px}
+.warn b{color:var(--c-warn);font-weight:600}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="switch">
+  <button class="on" data-s="menu">1. Refactor this</button>
+  <button data-s="sheet">2. Change signature</button>
+  <button data-s="preview">3. Preview across files</button>
+</div>
+<div class="note" id="note"></div>
+<div class="app">
+  <div class="ed">
+    <div class="ln"><i>12</i><span><span class="k">public</span> <span class="k">final class</span> <span class="t">RefundService</span> {</span></div>
+    <div class="ln"><i>13</i><span></span></div>
+    <div class="ln cur"><i>14</i><span>    <span class="k">public</span> <span class="t">Refund</span> <span class="f">issue</span>(<span class="t">String</span> orderId, <span class="t">long</span> amount) {</span></div>
+    <div class="ln"><i>15</i><span>        <span class="k">return</span> policy.<span class="f">apply</span>(orderId, amount);</span></div>
+    <div class="ln"><i>16</i><span>    }</span></div>
+    <div class="ln"><i>17</i><span>}</span></div>
+  </div>
+  <div class="bottom">
+    <div class="tabs"><span class="tab">Problems</span><span class="tab">Usages</span><span class="tab on" id="pvtab">Refactoring</span></div>
+    <div id="pvbody" style="display:flex;flex-direction:column;flex:1;min-height:0">
+      <div class="pvh"><b>Change signature of issue</b><span class="s">7 changes in 4 files · 1 excluded</span>
+        <span class="sp"><button class="btn">Discard</button><button class="btn primary">Apply 6 changes <span class="kbd">⌘⏎</span></button></span></div>
+      <div class="warn"><b>Check</b> RefundJob.java calls issue through reflection; it is not changed.</div>
+      <div class="pv">
+        <div class="list">
+          <div class="fi"><span class="box x"></span>RefundService.java <span class="p">billing/refund</span><span class="n">1</span></div>
+          <div class="ch"><span class="box x"></span><span class="l">14</span>Refund issue(String orderId, long amount<span class="ins">, Currency currency</span>)</div>
+          <div class="fi"><span class="box x"></span>RefundController.java <span class="p">billing/api</span><span class="n">2</span></div>
+          <div class="ch on"><span class="box x"></span><span class="l">41</span>service.issue(id, body.amount()<span class="ins">, Currency.EUR</span>);</div>
+          <div class="ch"><span class="box x"></span><span class="l">58</span>service.issue(id, total<span class="ins">, Currency.EUR</span>);</div>
+          <div class="fi"><span class="box x"></span>RetryConsumer.java <span class="p">billing/kafka</span><span class="n">2</span></div>
+          <div class="ch"><span class="box x"></span><span class="l">22</span>refunds.issue(event.orderId(), event.cents()<span class="ins">, Currency.EUR</span>)</div>
+          <div class="ch off"><span class="box"></span><span class="l">30</span>refunds.issue(retry.id(), retry.cents()<span class="ins">, Currency.EUR</span>)</div>
+          <div class="fi"><span class="box x"></span>RefundServiceTest.java <span class="p">billing/test</span><span class="n">2</span></div>
+        </div>
+        <div class="diff">
+          <div><div class="dh">Before · RefundController.java</div>
+            <div class="dl"><i>40</i>    var body = request.body();</div>
+            <div class="dl rm"><i>41</i>    service.issue(id, body.amount());</div>
+            <div class="dl"><i>42</i>    return ok();</div></div>
+          <div><div class="dh">After</div>
+            <div class="dl"><i>40</i>    var body = request.body();</div>
+            <div class="dl ad"><i>41</i>    service.issue(id, body.amount(), Currency.EUR);</div>
+            <div class="dl"><i>42</i>    return ok();</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="scrim" id="scrim"></div>
+
+  <div class="menu" id="menu">
+    <div class="head">Refactor · issue(String, long)</div>
+    <input value="" placeholder="Filter refactorings" />
+    <div class="grp">Rename and signature</div>
+    <div class="it on">Rename<span class="d">symbol, file and usages</span><span class="kbd">⇧F6</span></div>
+    <div class="it">Change signature<span class="d">name, parameters, return type, visibility</span><span class="kbd">⌘F6</span></div>
+    <div class="grp">Extract</div>
+    <div class="it">Variable<span class="kbd">⌘⌥V</span></div>
+    <div class="it">Constant<span class="kbd">⌘⌥C</span></div>
+    <div class="it">Field<span class="kbd">⌘⌥F</span></div>
+    <div class="it">Method<span class="kbd">⌘⌥M</span></div>
+    <div class="grp">Other</div>
+    <div class="it">Inline<span class="kbd">⌘⌥N</span></div>
+    <div class="it">Move<span class="d">to another class or package</span><span class="kbd">F6</span></div>
+    <div class="it off">Pull members up<span class="d">no super type here</span></div>
+  </div>
+
+  <div class="sheet" id="sheet" hidden>
+    <h3>Change signature</h3>
+    <div class="row">
+      <label>Name</label><div class="field">issue</div>
+      <label>Visibility</label><div class="field">public ▾</div>
+      <label>Return type</label><div class="field">Refund</div>
+      <label></label><div></div>
+    </div>
+    <div class="tbl">
+      <div class="h"><span></span><span>Type</span><span>Name</span><span>Default value for callers</span><span></span></div>
+      <div class="r"><span class="g">1</span><span>String</span><span>orderId</span><span class="g">—</span><span></span></div>
+      <div class="r"><span class="g">2</span><span>long</span><span>amount</span><span class="g">—</span><span></span></div>
+      <div class="r new on"><span class="g">3</span><span>Currency</span><span>currency</span><span>Currency.EUR</span><span class="g">new</span></div>
+    </div>
+    <div class="tools"><button class="btn">Add <span class="kbd">⌘N</span></button><button class="btn">Remove <span class="kbd">⌘⌫</span></button><button class="btn">Up <span class="kbd">⌥↑</span></button><button class="btn">Down <span class="kbd">⌥↓</span></button><span style="margin-left:auto"></span><button class="btn">Exceptions (0)</button></div>
+    <div class="sig"><span class="lbl">New signature</span>public Refund issue(String orderId, long amount<span class="add">, Currency currency</span>)</div>
+    <div class="opt"><span><span class="box"></span>Keep the old method as a delegate</span></div>
+    <div class="foot"><span class="left">4 files call this method</span><button class="btn">Cancel</button><button class="btn">Preview</button><button class="btn primary">Refactor <span class="kbd">⌘⏎</span></button></div>
+  </div>
+</div>
+<script>
+const notes={
+ menu:"Refactor this (IntelliJ ⌃T, VS Code ⌃⇧R): every refactoring possible at the cursor, grouped, each with its key. Unavailable ones say why. Opens over the editor like the palette.",
+ sheet:"Change signature (⌘F6): a sheet over the editor. Parameters can be added, removed and reordered; new ones need a value for existing callers. The new signature is shown live. Refactor applies at once (with undo); Preview opens step 3 first.",
+ preview:"Preview (bottom stack, 'Refactoring' tab; same for rename across files, move, inline): files and changed lines with checkboxes; a line shows its change inline; the selected line shows before/after. Warnings from the server sit on top. Apply changes only the ticked lines. One undo reverts every file."};
+const show=s=>{document.querySelectorAll('.switch button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));
+ document.getElementById('menu').hidden=s!=='menu';document.getElementById('sheet').hidden=s!=='sheet';
+ document.getElementById('scrim').hidden=s==='preview';document.getElementById('note').textContent=notes[s];};
+document.querySelectorAll('.switch button').forEach(b=>b.onclick=()=>show(b.dataset.s));show('menu');
+</script>
+</body>
+</html>

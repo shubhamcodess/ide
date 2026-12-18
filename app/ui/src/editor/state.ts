@@ -35,3 +35,6 @@ export const [pendingGoto, setPendingGoto] = createSignal<{
   line: number;
   col: number;
 } | null>(null);
+
+/** Open editors by absolute file path (refactorings change these in place). */
+export const openEditors = new Map<string, EditorSurface>();

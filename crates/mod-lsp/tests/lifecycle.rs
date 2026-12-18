@@ -393,14 +393,25 @@ fn titles(v: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A path as the edits name it: the real folder (`/private/var/...` on
+/// macOS) joined with the file name, which may not exist yet.
+fn real(path: &Path) -> std::path::PathBuf {
+    match (path.parent().map(std::fs::canonicalize), path.file_name()) {
+        (Some(Ok(dir)), Some(name)) => dir.join(name),
+        _ => path.to_owned(),
+    }
+}
+
 /// The text an edit leaves in `path`.
 async fn after(k: &Kernel, edit: &Value, path: &Path) -> String {
     let out = call(k, "lsp.apply_edit", json!({ "edit": edit })).await;
+    // Edits name files by their real path (`/private/var/...` on macOS).
+    let want = real(path);
     out["files"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|f| f["path"] == path.to_string_lossy().as_ref())
+        .find(|f| f["path"] == want.to_string_lossy().as_ref())
         .and_then(|f| f["text"].as_str())
         .unwrap_or_else(|| panic!("{path:?} not in {out}"))
         .to_owned()
@@ -553,7 +564,7 @@ async fn code_changes_come_back_as_edits() {
     assert_eq!(ren["edit"]["files"], 2);
     let moved = f.with_file_name("B.java");
     let out = call(&k, "lsp.apply_edit", json!({ "edit": ren["edit"] })).await;
-    assert_eq!(out["deleted"][0], f.to_string_lossy().as_ref());
+    assert_eq!(out["deleted"][0], real(&f).to_string_lossy().as_ref());
     assert_eq!(
         after(&k, &ren["edit"], &moved).await,
         "package a;\nclass B { ERROR }\n"

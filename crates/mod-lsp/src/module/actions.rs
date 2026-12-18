@@ -65,6 +65,44 @@ pub(super) struct ExtractParams {
     all: Option<bool>,
 }
 
+/// `lsp.change_signature`: without `change`, the method's current signature;
+/// with it, the edit that gives the method the new one.
+#[derive(Debug, Deserialize)]
+pub(super) struct SignatureParams {
+    path: PathBuf,
+    line: u32,
+    character: u32,
+    #[serde(default)]
+    change: Option<SignatureChange>,
+}
+
+/// The new signature. Parameters are listed in their new order; one that
+/// already existed keeps its `original_index`, a new one has none and needs
+/// a `default_value` for the existing callers.
+#[derive(Debug, Deserialize)]
+pub(super) struct SignatureChange {
+    name: String,
+    modifier: String,
+    return_type: String,
+    parameters: Vec<SignatureParam>,
+    #[serde(default)]
+    exceptions: Vec<String>,
+    /// Keep the old signature as a method that calls the new one.
+    #[serde(default)]
+    delegate: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct SignatureParam {
+    #[serde(rename = "type")]
+    ty: String,
+    name: String,
+    #[serde(default)]
+    default_value: Option<String>,
+    #[serde(default)]
+    original_index: Option<u32>,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct FileParams {
     path: PathBuf,
@@ -133,7 +171,197 @@ fn touches(range: &Value, a: u64, b: u64) -> bool {
     matches!((s, e), (Some(s), Some(e)) if s <= b && e >= a)
 }
 
+/// JDT LS runs some refactorings as a command the client sends back with
+/// `java/getRefactorEdit`: `java.action.applyRefactoringCommand` with
+/// arguments `[name, CodeActionParams, ...]`.
+const REFACTOR_COMMAND: &str = "java.action.applyRefactoringCommand";
+
+/// `(name, context, rest)` when a command is one of those.
+fn refactor_command(cmd: &Value) -> Option<(&str, &Value, &[Value])> {
+    if cmd.get("command").and_then(Value::as_str) != Some(REFACTOR_COMMAND) {
+        return None;
+    }
+    let args = cmd.get("arguments")?.as_array()?;
+    let name = args.first()?.as_str()?;
+    let context = args.get(1)?;
+    Some((name, context, args.get(2..).unwrap_or_default()))
+}
+
+/// The server's change-signature details as the method's current signature.
+fn signature_of(info: &Value) -> Value {
+    let params: Vec<Value> = info
+        .get("parameters")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            json!({
+                "type": p.get("type"),
+                "name": p.get("name"),
+                "original_index": p.get("originalIndex").and_then(Value::as_u64).unwrap_or(i as u64),
+            })
+        })
+        .collect();
+    let exceptions: Vec<Value> = info
+        .get("exceptions")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| e.get("type").cloned())
+        .collect();
+    json!({
+        "name": info.get("methodName"),
+        "modifier": info.get("modifier"),
+        "return_type": info.get("returnType"),
+        "parameters": params,
+        "exceptions": exceptions,
+    })
+}
+
+/// The eight `commandArguments` JDT LS takes for `changeSignature`, in its
+/// order: method handle, delegate, name, modifier, return type, parameters,
+/// exceptions, preview.
+fn signature_arguments(info: &Value, c: &SignatureChange) -> Result<Value, PluginError> {
+    let handle = info
+        .get("methodIdentifier")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fail("the language server did not identify the method"))?;
+    let old = info
+        .get("parameters")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let mut params = Vec::with_capacity(c.parameters.len());
+    for p in &c.parameters {
+        let (ty, name) = (p.ty.trim(), p.name.trim());
+        if ty.is_empty() || name.is_empty() {
+            return Err(fail("every parameter needs a type and a name"));
+        }
+        let index = match p.original_index {
+            Some(i) if (i as usize) < old => i64::from(i),
+            Some(i) => return Err(fail(format!("there is no parameter {}", i + 1))),
+            None => {
+                if p.default_value
+                    .as_deref()
+                    .is_none_or(|v| v.trim().is_empty())
+                {
+                    return Err(fail(format!(
+                        "the new parameter `{name}` needs a value for the existing callers"
+                    )));
+                }
+                // ParameterInfo.INDEX_FOR_ADDED in Eclipse.
+                -1
+            }
+        };
+        params.push(json!({
+            "type": ty,
+            "name": name,
+            "defaultValue": p.default_value.as_deref().map_or("null", str::trim),
+            "originalIndex": index,
+        }));
+    }
+    let exceptions: Vec<Value> = c
+        .exceptions
+        .iter()
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .map(|t| json!({ "type": t, "typeHandleIdentifier": null }))
+        .collect();
+    if c.name.trim().is_empty() || c.return_type.trim().is_empty() {
+        return Err(fail("the method needs a name and a return type"));
+    }
+    Ok(json!([
+        handle,
+        c.delegate,
+        c.name.trim(),
+        c.modifier.trim(),
+        c.return_type.trim(),
+        params,
+        exceptions,
+        false,
+    ]))
+}
+
 impl Inner {
+    /// Asks JDT LS for the edit of a refactoring it runs as a command
+    /// (`java/getRefactorEdit`), formatted like the repository.
+    async fn refactor_edit(
+        &self,
+        server: &Server,
+        command: &str,
+        context: &Value,
+        arguments: Value,
+    ) -> Result<Value, PluginError> {
+        let path = context
+            .pointer("/textDocument/uri")
+            .and_then(Value::as_str)
+            .and_then(core_lsp::uri_to_path)
+            .ok_or_else(|| fail("the refactoring names no file"))?;
+        let (options, _) = crate::format::options(&path, &find_root(&path), None);
+        let r = self
+            .request(
+                server,
+                "java/getRefactorEdit",
+                json!({
+                    "command": command,
+                    "context": context,
+                    "options": options,
+                    "commandArguments": arguments,
+                }),
+            )
+            .await?;
+        if let Some(msg) = r.get("errorMessage").and_then(Value::as_str) {
+            return Err(fail(msg.to_owned()));
+        }
+        let edit = r
+            .get("edit")
+            .filter(|e| !e.is_null())
+            .ok_or_else(|| fail("the language server made no change for this refactoring"))?;
+        Ok(json!({
+            "edit": edit::normalize(edit).map_err(edit_err)?,
+            // JDT LS may ask to rename what it just made (`java.action.rename`).
+            "follow_up": r.get("command").cloned().unwrap_or(Value::Null),
+        }))
+    }
+
+    /// The method's current signature, or the edit for a new one.
+    pub(super) async fn change_signature(&self, q: SignatureParams) -> Result<Value, PluginError> {
+        let at = RangeParams {
+            path: q.path,
+            line: q.line,
+            character: q.character,
+            end_line: None,
+            end_character: None,
+            only: Some(vec!["refactor".to_owned()]),
+        };
+        let (server, uri) = self.ensure_open(&at.path).await?;
+        let list = self.raw_actions(&server, &uri, &at).await?;
+        let found = list.iter().find_map(|a| {
+            let cmd = if a.get("command").is_some_and(Value::is_string) {
+                a
+            } else {
+                a.get("command")?
+            };
+            match refactor_command(cmd) {
+                Some(("changeSignature", context, rest)) => {
+                    Some((context.clone(), rest.first().cloned()))
+                }
+                _ => None,
+            }
+        });
+        let Some((context, Some(info))) = found else {
+            return Err(fail("there is no method signature to change here"));
+        };
+        let Some(change) = q.change else {
+            return Ok(json!({ "signature": signature_of(&info) }));
+        };
+        let args = signature_arguments(&info, &change)?;
+        self.refactor_edit(&server, "changeSignature", &context, args)
+            .await
+    }
+
     /// The raw code actions for a range, with the diagnostics there.
     async fn raw_actions(
         &self,
@@ -221,6 +449,7 @@ impl Inner {
         };
         let mut result = Value::Null;
         let mut unrun = Value::Null;
+        let mut follow_up = Value::Null;
         if let Some(cmd) = command {
             let name = cmd
                 .get("command")
@@ -233,7 +462,18 @@ impl Inner {
                 .pointer("/executeCommandProvider/commands")
                 .and_then(Value::as_array)
                 .is_some_and(|l| l.iter().any(|c| c.as_str() == Some(name.as_str())));
-            if name == "java.apply.workspaceEdit" {
+            if let Some((refactor, context, rest)) = refactor_command(&cmd) {
+                if refactor == "changeSignature" {
+                    // Needs the new signature from the person: `lsp.change_signature`.
+                    unrun = json!({ "command": "changeSignature", "arguments": [] });
+                } else {
+                    let r = self
+                        .refactor_edit(server, refactor, context, json!(rest))
+                        .await?;
+                    edits.push(r["edit"].clone());
+                    follow_up = r["follow_up"].clone();
+                }
+            } else if name == "java.apply.workspaceEdit" {
                 for e in args.as_array().map(Vec::as_slice).unwrap_or_default() {
                     edits.push(edit::normalize(e).map_err(edit_err)?);
                 }
@@ -261,6 +501,7 @@ impl Inner {
             "edit": edit::merge(&edits),
             "result": result,
             "client_command": unrun,
+            "follow_up": follow_up,
         }))
     }
 
@@ -422,8 +663,108 @@ impl Inner {
 }
 
 pub(super) async fn apply_edit(q: ApplyParams) -> Result<Value, PluginError> {
-    tokio::task::spawn_blocking(move || edit::preview(&q.edit, &q.texts))
-        .await
-        .map_err(|e| fail(e.to_string()))?
-        .map_err(edit_err)
+    tokio::task::spawn_blocking(move || {
+        // Edits name files by their real path; the editor may know them through
+        // a link (`/var` is `/private/var` on macOS).
+        let texts: BTreeMap<String, String> = q
+            .texts
+            .into_iter()
+            .map(|(p, t)| {
+                let real =
+                    std::fs::canonicalize(&p).map_or(p, |c| c.to_string_lossy().into_owned());
+                (real, t)
+            })
+            .collect();
+        edit::preview(&q.edit, &texts)
+    })
+    .await
+    .map_err(|e| fail(e.to_string()))?
+    .map_err(edit_err)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    fn info() -> Value {
+        json!({
+            "methodIdentifier": "=demo/src<p{A.java[A~issue~QString;~J",
+            "modifier": "public",
+            "returnType": "Refund",
+            "methodName": "issue",
+            "parameters": [
+                { "type": "String", "name": "orderId", "defaultValue": "null", "originalIndex": 0 },
+                { "type": "long", "name": "amount", "defaultValue": "null", "originalIndex": 1 },
+            ],
+            "exceptions": [{ "type": "java.io.IOException", "typeHandleIdentifier": "x" }],
+        })
+    }
+
+    fn change(params: Value) -> SignatureChange {
+        serde_json::from_value(json!({
+            "name": "issue", "modifier": "public", "return_type": "Refund", "parameters": params,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn refactor_commands_are_recognised() {
+        let cmd = json!({ "command": REFACTOR_COMMAND, "arguments": ["extractField", { "c": 1 }, "constructor"] });
+        let (name, context, rest) = refactor_command(&cmd).unwrap();
+        assert_eq!(name, "extractField");
+        assert_eq!(context, &json!({ "c": 1 }));
+        assert_eq!(rest, [json!("constructor")]);
+        assert!(refactor_command(&json!({ "command": "java.apply.workspaceEdit" })).is_none());
+        assert!(
+            refactor_command(&json!({ "command": REFACTOR_COMMAND, "arguments": ["x"] })).is_none()
+        );
+    }
+
+    #[test]
+    fn current_signature_is_read() {
+        let s = signature_of(&info());
+        assert_eq!(s["name"], "issue");
+        assert_eq!(s["return_type"], "Refund");
+        assert_eq!(
+            s["parameters"][1],
+            json!({ "type": "long", "name": "amount", "original_index": 1 })
+        );
+        assert_eq!(s["exceptions"], json!(["java.io.IOException"]));
+    }
+
+    #[test]
+    fn new_signature_becomes_eight_arguments() {
+        let c = change(json!([
+            { "type": "long", "name": "cents", "original_index": 1 },
+            { "type": "String", "name": "orderId", "original_index": 0 },
+            { "type": "Currency", "name": "currency", "default_value": " Currency.EUR " },
+        ]));
+        let a = signature_arguments(&info(), &c).unwrap();
+        let a = a.as_array().unwrap();
+        assert_eq!(a.len(), 8);
+        assert_eq!(a[0], info()["methodIdentifier"]);
+        assert_eq!(a[1], false);
+        assert_eq!(
+            a[5][0],
+            json!({ "type": "long", "name": "cents", "defaultValue": "null", "originalIndex": 1 })
+        );
+        assert_eq!(a[5][2]["originalIndex"], -1);
+        assert_eq!(a[5][2]["defaultValue"], "Currency.EUR");
+        assert_eq!(a[6], json!([]));
+        assert_eq!(a[7], false);
+    }
+
+    #[test]
+    fn bad_signatures_are_refused() {
+        let missing_value = change(json!([{ "type": "int", "name": "n" }]));
+        let e = signature_arguments(&info(), &missing_value).unwrap_err();
+        assert!(e.to_string().contains("needs a value"), "{e}");
+        let unknown = change(json!([{ "type": "int", "name": "n", "original_index": 5 }]));
+        assert!(signature_arguments(&info(), &unknown).is_err());
+        let blank = change(json!([{ "type": " ", "name": "n", "original_index": 0 }]));
+        assert!(signature_arguments(&info(), &blank).is_err());
+        let no_handle = change(json!([]));
+        assert!(signature_arguments(&json!({}), &no_handle).is_err());
+    }
 }

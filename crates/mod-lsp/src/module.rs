@@ -38,6 +38,8 @@ pub const COMMANDS: &[&str] = &[
     "lsp.code_actions",
     "lsp.resolve_action",
     "lsp.rename",
+    "lsp.change_signature",
+    "lsp.files_changed",
     "lsp.extract",
     "lsp.organize_imports",
     "lsp.format",
@@ -304,6 +306,20 @@ struct OpenParams {
     path: PathBuf,
     #[serde(default)]
     text: Option<String>,
+}
+
+/// Files the editor wrote, created or deleted on disk (a refactoring across
+/// files), so the servers drop stale copies and re-read them.
+#[derive(Debug, Deserialize)]
+struct FilesChanged {
+    changes: Vec<FileChange>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FileChange {
+    path: PathBuf,
+    /// `created`, `changed` or `deleted`.
+    kind: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1299,6 +1315,52 @@ impl Module for LspModule {
                 }
                 Ok(json!({ "uri": uri }))
             }
+            "lsp.files_changed" => {
+                let FilesChanged { changes } = params(p)?;
+                let mut events = Vec::with_capacity(changes.len());
+                for c in &changes {
+                    let kind = match c.kind.as_str() {
+                        "created" => 1,
+                        "changed" => 2,
+                        "deleted" => 3,
+                        other => {
+                            return Err(fail(format!(
+                                "unknown change `{other}`: use created, changed or deleted"
+                            )));
+                        }
+                    };
+                    let path = file(&c.path).unwrap_or_else(|_| c.path.clone());
+                    events.push((path, kind));
+                }
+                let mut told = 0;
+                for s in inner.running() {
+                    let mine: Vec<Value> = events
+                        .iter()
+                        .filter(|(path, _)| path.starts_with(&s.key.root))
+                        .map(|(path, kind)| {
+                            let uri = path_to_uri(path);
+                            // A copy the server holds open would shadow the file on disk.
+                            if lock(&s.docs).remove(&uri).is_some() {
+                                let _ = s.client.notify(
+                                    "textDocument/didClose",
+                                    json!({ "textDocument": { "uri": uri } }),
+                                );
+                            }
+                            json!({ "uri": uri, "type": kind })
+                        })
+                        .collect();
+                    if mine.is_empty() {
+                        continue;
+                    }
+                    let _ = s.client.notify(
+                        "workspace/didChangeWatchedFiles",
+                        json!({ "changes": mine }),
+                    );
+                    s.touch();
+                    told += 1;
+                }
+                Ok(json!({ "servers": told }))
+            }
             "lsp.diagnostics" => {
                 let PathParams { path, wait_ms } = params(p)?;
                 inner
@@ -1428,6 +1490,7 @@ impl Module for LspModule {
             "lsp.code_actions" => inner.code_actions(params(p)?).await,
             "lsp.resolve_action" => inner.resolve_action(params(p)?).await,
             "lsp.rename" => inner.rename(params(p)?).await,
+            "lsp.change_signature" => inner.change_signature(params(p)?).await,
             "lsp.extract" => inner.extract(params(p)?).await,
             "lsp.organize_imports" => inner.organize_imports(params(p)?).await,
             "lsp.format" => inner.format(params(p)?).await,

@@ -559,6 +559,51 @@ async fn code_changes(k: &Kernel, root: &Path, file: &Path, text: &str, greeter:
     let after = preview(k, &ex["edit"], file).await;
     assert!(after.matches("int a, int b").count() >= 2, "{after}");
 
+    // Change signature across modules: read it, then reorder and add one.
+    let hello = greeter.with_file_name("Hello.java");
+    let htext = std::fs::read_to_string(&hello).unwrap();
+    let (hl, hc) = pos(&htext, "greet", 1);
+    let at = json!({ "path": hello, "line": hl, "character": hc + 1 });
+    let cur = call(k, "lsp.change_signature", at.clone()).await;
+    assert_eq!(cur["signature"]["name"], "greet", "{cur}");
+    assert_eq!(cur["signature"]["parameters"][1]["name"], "times", "{cur}");
+    let mut req = at;
+    req["change"] = json!({
+        "name": "greet", "modifier": "public", "return_type": "String",
+        "parameters": [
+            { "type": "int", "name": "times", "original_index": 1 },
+            { "type": "String", "name": "name", "original_index": 0 },
+            { "type": "boolean", "name": "loud", "default_value": "false" },
+        ],
+    });
+    let cs = call(k, "lsp.change_signature", req).await;
+    let after = preview(k, &cs["edit"], Path::new("Use.java")).await;
+    assert!(after.contains("greet(2, \"y\", false)"), "{after}");
+    let after = preview(k, &cs["edit"], &hello).await;
+    assert!(
+        after.contains("greet(int times, String name, boolean loud)"),
+        "{after}"
+    );
+    // Written to disk by the editor, then announced: the server reads the new text.
+    let out = call(k, "lsp.apply_edit", json!({ "edit": cs["edit"] })).await;
+    let mut changed = Vec::new();
+    for f in out["files"].as_array().unwrap() {
+        let path = f["path"].as_str().unwrap();
+        std::fs::write(path, f["text"].as_str().unwrap()).unwrap();
+        changed.push(json!({ "path": path, "kind": "changed" }));
+    }
+    let told = call(k, "lsp.files_changed", json!({ "changes": changed })).await;
+    assert!(told["servers"].as_u64().unwrap() >= 1, "{told}");
+    let htext = std::fs::read_to_string(&hello).unwrap();
+    let (hl, hc) = pos(&htext, "greet(int", 0);
+    let cur = call(
+        k,
+        "lsp.change_signature",
+        json!({ "path": hello, "line": hl, "character": hc + 1 }),
+    )
+    .await;
+    assert_eq!(cur["signature"]["parameters"][2]["name"], "loud", "{cur}");
+
     // Organise imports drops the unused ones.
     let oi = call(k, "lsp.organize_imports", json!({ "path": file })).await;
     let after = preview(k, &oi["edit"], file).await;
