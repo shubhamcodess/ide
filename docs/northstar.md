@@ -1,7 +1,7 @@
 # NORTH STAR — Lean Enterprise Multi-Repo IDE
 
 > Working name: **TBD** (referred to as "the IDE" throughout). The name lives in one swappable place in code (rule N1, ADR-0002).
-> Status: Living document · v0.20 · 2026-12-18 (build status in §20, decisions D-024 onwards in §21, UI stage plan in §24, UI design guide in `docs/ui.md`)
+> Status: Living document · v0.21 · 2026-12-18 (build status in §20, decisions D-024 onwards in §21, UI stage plan in §24, UI design guide in `docs/ui.md`)
 > Purpose of this file: the single reference for *why* we build, *what* we build, *how* we decide, and *in what order* we build it. Every design decision, PR and plugin must be traceable back to this document. When this document and the code disagree, one of them is a bug.
 
 ---
@@ -852,7 +852,7 @@ Structured logs (`tracing`) with per-module levels, rotating files, a built-in d
 
 Each phase ends with **exit criteria** that must pass on the Ref-A Windows device before the next phase starts.
 
-### Build status (v0.20, 2026-12-18)
+### Build status (v0.21, 2026-12-18)
 
 Order of work: the backend for each phase first, all UI at the end (it is designed with mocks first). The UI stage is planned ground up in §24 and built as phases U0–U8 below. Just before the UI stage, every built feature gets a smoke test on the product owner's own microservice; until then public services stand in for it. Items below are ~~crossed off~~ when built, tested and green in CI on Windows, macOS and Linux.
 
@@ -1066,6 +1066,12 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Scope:** the full editor (tabs, splits, gutter, breadcrumbs, folding, outline, completion, hover, signature help, diagnostics, quick fixes, refactors with edit sets, formatting, run lenses); navigation history and go to definition, implementation, type and hierarchies; the project view across repos; search everywhere, find in files, file finder, symbol search; problems view; diff viewer; terminal panel.
 - **Exit:** Phase 2 and Phase 3 exit criteria pass end to end through the UI; open file ≤ 100 ms; keystroke p99 ≤ 16 ms with a language server running; editor fully usable with zero JVMs running.
 
+**U2 status (2026-12-18): split. U2a built (editor features from the daemon's `doc.*` commands, views whose look was agreed in the prototype). U2b (language-server features: completion, hover, signature help, go to definition and the rest, quick fixes, refactors) and U2c (search, diff, terminal; their mocks are not agreed yet) are next.**
+
+- **U2a built:** syntax issues from tree-sitter shown in the editor (wavy underline, message on hover), refreshed after every edit (`doc.edit` returns a count; the list comes from `doc.issues`); folding from the daemon's ranges (`doc.folding`) with an SVG gutter chevron and the standard fold keys, no grammar in the UI (D-092); the *Structure* view (`doc.outline`, follows the cursor, virtualised, click to go there); `@` symbols in the palette; the *Problems* view across the open files, grouped by file, click to open at the line; a problem count in the status line; going to a line of a file that is not open yet; keys: IntelliJ ⌘7 / Alt+7 Structure, ⌘6 / Alt+6 Problems, ⌘F12 / Ctrl+F12 file symbols; VS Code ⇧⌘M Problems, ⇧⌘O file symbols; reopening a view brings it forward where it is (a view opens in its home stack only the first time).
+- **Checked by hand in the browser:** a broken line shows two marks, the count, and both problems in the tray; Structure lists the 5,000-line file's 556 symbols; fold chevrons in the gutter.
+- **Found:** documents opened by a page that was reloaded stay open in the daemon (no close when a connection ends): a backend gap; the editor chunk is now 98.7 KB compressed, at its 100 KB budget (folding pulls part of `@codemirror/language`); the second launch of the shell still exits without a word (the single-instance plugin ends it before our code runs).
+
 ### Phase U3 — Workspaces, catalog and first run
 
 - **Entry:** U2 done; mocks for first run, Estate, catalog and repo dashboard.
@@ -1247,6 +1253,8 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-117 | Settings and the keymap editor are ordinary views; organisation-locked values are shown with a lock and never editable; imported keymaps map only commands with an equivalent here and report the rest | 6, 9 |
 | D-118 | The status line carries no product names: state is an icon with a tooltip, and words appear only when something needs attention | 9 |
 | D-119 | The file tree follows the open file by default; *Select opened file* does it on demand | 9 |
+| D-120 | Editor features that need no language server come from the daemon's tree-sitter views (`doc.issues`, `doc.folding`, `doc.outline`) and are shown as soon as a file opens; language-server results are added on top in U2b | 2, 7 |
+| D-121 | Opening a view brings an existing one forward where it is; only a new view goes to its home stack | 9 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

@@ -59,7 +59,8 @@ Compressed sizes are what ships in the production build (gzip). Dev-only package
 |---|---|---|---|
 | solid-js 1.9 | UI framework: fine-grained reactivity, no virtual DOM (§5.3, D-102) | MIT | in the first-screen bundle |
 | @codemirror/state, @codemirror/view | the editor surface (ADR-0031); text model, rendering, selection, IME | MIT | editor chunk, see U0 build status |
-| @codemirror/commands | standard editing keys and undo history | MIT | editor chunk (pulls `@codemirror/language` for indentation helpers only; no grammars ship, D-092) |
+| @codemirror/commands | standard editing keys and undo history | MIT | editor chunk |
+| @codemirror/language | folding (`foldService` fed by the daemon's ranges, gutter, fold keys); no grammars ship (D-092) | MIT | editor chunk: 98.7 KB compressed in all, at the 100 KB budget |
 | vite (dev) | dev server and bundler | MIT | — |
 | vite-plugin-solid (dev) | compiles Solid JSX | MIT | — |
 | typescript (dev) | strict type checking | Apache-2.0 | — |

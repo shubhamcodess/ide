@@ -1,5 +1,7 @@
 /** What the status line shows about the focused editor. */
 import { createSignal } from "solid-js";
+import { createStore } from "solid-js/store";
+import type { Issue, OutlineItem } from "./doc";
 import type { Cursor, EditorSurface } from "./surface";
 
 export const [cursor, setCursor] = createSignal<Cursor | null>(null);
@@ -17,3 +19,19 @@ export const [activeFile, setActiveFile] = createSignal<{ root: string; path: st
 );
 /** Bumped by "Select opened file" to reveal even when the file did not change. */
 export const [revealTick, setRevealTick] = createSignal(0);
+
+/** Structure of the active editor's file (for the Structure view and `@` in the palette). */
+export const [activeOutline, setActiveOutline] = createSignal<OutlineItem[]>([]);
+
+/** Syntax issues of every open file, keyed `root|path` (for the Problems view). */
+export const [problems, setProblems] = createStore<
+  Record<string, { root: string; path: string; issues: Issue[] }>
+>({});
+
+/** A line to show once the editor for that file is open (Problems, symbols). */
+export const [pendingGoto, setPendingGoto] = createSignal<{
+  root: string;
+  path: string;
+  line: number;
+  col: number;
+} | null>(null);

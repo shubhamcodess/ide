@@ -273,6 +273,12 @@ export function commands(): Command[] {
       run: () => openPalette(">"),
     },
     {
+      id: "ui.palette.symbols",
+      title: "Go to symbol in file",
+      category: "Go",
+      run: () => openPalette("@"),
+    },
+    {
       id: "ui.palette.line",
       title: "Go to line",
       category: "Go",
@@ -373,7 +379,7 @@ export function commands(): Command[] {
       title: "Select opened file in the files",
       category: "View",
       run: () => {
-        openView("files", { singleton: true });
+        openView("files", { singleton: true, where: "left" });
         setRevealTick((n) => n + 1);
       },
     },
@@ -425,7 +431,7 @@ export function commands(): Command[] {
       id: `ui.open.${type}`,
       title: `Open ${t.title.toLowerCase()}`,
       category: "View",
-      run: () => openView(type, { singleton: true }),
+      run: () => openView(type, { singleton: true, where: t.home }),
     });
   }
   for (let i = 1; i <= 9; i++) {

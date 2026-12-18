@@ -397,3 +397,65 @@
     padding: var(--sp-3) var(--sp-5);
   }
 }
+
+/* Syntax issues, folding, structure, problems */
+.cm-host .cm-issue {
+  text-decoration: underline wavy var(--c-danger);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+.cm-host .cm-foldGutter .cm-gutterElement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--c-fg-3);
+  cursor: pointer;
+}
+.cm-host .cm-foldGutter .cm-gutterElement:hover {
+  color: var(--c-fg);
+}
+.cm-fold-marker {
+  display: flex;
+}
+.cm-host .cm-foldPlaceholder {
+  margin: 0 var(--sp-2);
+  padding: 0 var(--sp-3);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  background: var(--c-control);
+  color: var(--c-fg-2);
+}
+.view-empty {
+  padding: var(--sp-5) var(--sp-6);
+  font-size: var(--fs-3);
+  color: var(--c-fg-3);
+}
+.sym-row {
+  min-height: 24px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.sym-kind {
+  width: 72px;
+  flex: none;
+  font-size: var(--fs-2);
+  color: var(--c-fg-3);
+}
+.prob-file {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: var(--row-h);
+  padding: var(--sp-2) var(--sp-6);
+  font-size: var(--fs-3);
+  color: var(--c-fg);
+}
+.prob-row {
+  padding-left: calc(var(--sp-6) + var(--sp-5));
+}
+.prob-kind {
+  width: 40px;
+  flex: none;
+  font-size: var(--fs-2);
+}

@@ -9,6 +9,7 @@ import { status } from "../core/rpc";
 import { cursor } from "../editor/state";
 import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
+import { problemCount } from "../views/problems";
 
 export function TopStrip(props: { phone: boolean }) {
   const [wsMenu, setWsMenu] = createSignal(false);
@@ -155,6 +156,17 @@ export function StatusLine() {
             Ln {c().line}, Col {c().col}
           </span>
         )}
+      </Show>
+      <Show when={problemCount() > 0}>
+        <button
+          type="button"
+          class="st st-btn num s-danger"
+          onClick={() => runCommand("ui.open.problems")}
+          title={`${problemCount()} problems in the open files`}
+          aria-label={`${problemCount()} problems in the open files`}
+        >
+          <Icon name="alert" size={13} /> {problemCount()}
+        </button>
       </Show>
       <button
         type="button"

@@ -1,13 +1,23 @@
 /** The editor view: an EditorSurface bound to one file of a root folder. */
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { notify } from "../core/notify";
-import { activeSurface, setActiveFile, setActiveSurface, setCursor } from "./state";
+import {
+  activeSurface,
+  pendingGoto,
+  setActiveFile,
+  setActiveOutline,
+  setActiveSurface,
+  setCursor,
+  setPendingGoto,
+  setProblems,
+} from "./state";
 import { type EditorSurface, openSurface } from "./surface";
 
 export function RealEditor(props: { root: string; path: string; onDirty?: (d: boolean) => void }) {
   let host: HTMLDivElement | undefined;
   let surface: EditorSurface | undefined;
   let gone = false;
+  let latestOutline: import("./doc").OutlineItem[] = [];
   const [error, setError] = createSignal<string | null>(null);
   const [loading, setLoading] = createSignal(true);
 
@@ -18,6 +28,16 @@ export function RealEditor(props: { root: string; path: string; onDirty?: (d: bo
     try {
       surface = await openSurface(host, props.root, props.path, {
         onCursor: setCursor,
+        onIssues: (issues) =>
+          setProblems(`${props.root}|${props.path}`, {
+            root: props.root,
+            path: props.path,
+            issues,
+          }),
+        onOutline: (o) => {
+          latestOutline = o;
+          if (activeSurface() === surface) setActiveOutline(o);
+        },
         onDirty: props.onDirty,
         onError: (m) => notify({ kind: "error", text: `Could not save ${props.path}: ${m}` }),
       });
@@ -25,6 +45,12 @@ export function RealEditor(props: { root: string; path: string; onDirty?: (d: bo
       else {
         setActiveSurface(surface);
         setActiveFile({ root: props.root, path: props.path });
+        setActiveOutline(latestOutline);
+        const g = pendingGoto();
+        if (g && g.root === props.root && g.path === props.path) {
+          setPendingGoto(null);
+          surface.gotoLine(g.line, g.col);
+        }
         surface.focus();
       }
     } catch (e) {
@@ -35,7 +61,11 @@ export function RealEditor(props: { root: string; path: string; onDirty?: (d: bo
   });
   onCleanup(() => {
     gone = true;
-    if (surface && activeSurface() === surface) setActiveSurface(null);
+    setProblems(`${props.root}|${props.path}`, undefined as never);
+    if (surface && activeSurface() === surface) {
+      setActiveSurface(null);
+      setActiveOutline([]);
+    }
     surface?.destroy();
     setCursor(null);
   });

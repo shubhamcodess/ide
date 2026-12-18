@@ -10,7 +10,7 @@ import solid from "vite-plugin-solid";
  * nothing here is part of a build.
  */
 function daemonEndpoint(): Plugin {
-  const home = process.env.DAEMON_HOME ?? resolve(__dirname, "../../.dev-home");
+  const home = process.env.DAEMON_HOME ?? resolve(import.meta.dirname, "../../.dev-home");
   return {
     name: "daemon-endpoint",
     apply: "serve",

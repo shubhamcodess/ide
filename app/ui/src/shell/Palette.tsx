@@ -21,9 +21,11 @@ import {
   setPaletteText,
 } from "../core/palette";
 import { call } from "../core/rpc";
-import { activeSurface } from "../editor/state";
+import { goTo } from "../editor/goto";
+import { activeFile, activeOutline, activeSurface } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
+import { flattenOutline } from "../views/structure";
 
 interface Row extends PickItem {
   hits: number[];
@@ -97,6 +99,22 @@ function build(text: string): Row[] {
         ...used,
         ...rows.filter((x) => !r.includes(x.id)).map((x) => ({ ...x, group: "Other commands" })),
       ];
+    }
+    case "@": {
+      const f = activeFile();
+      if (!f) return [];
+      return rank(
+        flattenOutline(activeOutline()).map(({ item, depth }) => ({
+          id: `sym:${item.name}:${item.selection.start.line}`,
+          label: `${"  ".repeat(depth)}${item.name}`,
+          description: `${item.kind.replace(/_/g, " ")} · line ${item.selection.start.line + 1}`,
+          icon: "outline" as const,
+          group: f.path.split("/").pop(),
+          run: () =>
+            goTo(f.root, f.path, item.selection.start.line + 1, item.selection.start.col + 1),
+        })),
+        q,
+      );
     }
     case ":": {
       const [ln, col] = q.split(":").map((x) => Number.parseInt(x, 10));

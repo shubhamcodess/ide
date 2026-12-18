@@ -30,6 +30,8 @@ const pick = <K extends string>(load: () => Promise<Record<K, Component<ViewProp
 const tree = () => import("./tree");
 const code = () => import("./code");
 const prefs = () => import("./prefs");
+const structure = () => import("./structure");
+const problemsView = () => import("./problems");
 
 /**
  * Only view types with a working backend are registered. The rest (agent
@@ -59,11 +61,26 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(prefs, "KeymapEditor"),
   },
+  structure: {
+    title: "Structure",
+    icon: "outline",
+    home: "right",
+    singleton: true,
+    component: pick(structure, "Structure"),
+  },
+  problems: {
+    title: "Problems",
+    icon: "alert",
+    home: "bottom",
+    singleton: true,
+    component: pick(problemsView, "Problems"),
+  },
   editor: {
     title: "Editor",
     icon: "file",
     home: "main",
     singleton: false,
+    related: ["structure"],
     component: pick(code, "Editor"),
   },
 };

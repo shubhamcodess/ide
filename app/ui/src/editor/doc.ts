@@ -15,6 +15,30 @@ export interface TextEdit {
   range: { start: Pos; end: Pos };
   text: string;
 }
+export interface Range {
+  start: Pos;
+  end: Pos;
+}
+/** A syntax error the daemon's parser found (core-syntax SyntaxIssue). */
+export interface Issue {
+  range: Range;
+  message: string;
+}
+/** One symbol of the file's structure (core-syntax OutlineItem). */
+export interface OutlineItem {
+  name: string;
+  kind: string;
+  detail?: string;
+  range: Range;
+  selection: Range;
+  children?: OutlineItem[];
+}
+/** A foldable range (core-syntax FoldRange). */
+export interface Fold {
+  start: Pos;
+  end: Pos;
+  kind: string;
+}
 export interface Snapshot {
   id: number;
   root: string;
@@ -22,6 +46,9 @@ export interface Snapshot {
   version: number;
   language: string | null;
   tokens: number[];
+  issues: Issue[];
+  outline: OutlineItem[];
+  folding: Fold[];
 }
 interface FileText {
   text: string | null;
@@ -102,17 +129,23 @@ export class DocSession {
   }
 
   /** Sends edits in order. `current` gives the editor's full text for a resync. */
-  edit(edits: TextEdit[], current: () => string): Promise<void> {
-    const run = async () => {
+  /** Sends edits in order; resolves with the syntax issues at the new version. */
+  edit(edits: TextEdit[], current: () => string): Promise<Issue[]> {
+    const run = async (): Promise<Issue[]> => {
       try {
-        const r = await call<{ version: number }>("doc.edit", {
+        // doc.edit returns the number of issues; the list is fetched only when there are some.
+        const r = await call<{ version: number; issues?: number }>("doc.edit", {
           id: this.snap.id,
           version: this.snap.version,
           edits,
         });
         this.snap.version = r.version;
+        if (!r.issues) return [];
+        const list = await call<{ issues: Issue[] }>("doc.issues", { id: this.snap.id });
+        return list.issues ?? [];
       } catch {
         await this.resync(current());
+        return this.snap.issues ?? [];
       }
     };
     const next = this.queue.then(run);
@@ -129,6 +162,15 @@ export class DocSession {
       last,
     });
     return { version: r.version, tokens: decodeTokens(r.tokens) };
+  }
+
+  /** Outline or folding at the latest version. */
+  async view<K extends "outline" | "folding">(
+    what: K,
+  ): Promise<K extends "outline" ? OutlineItem[] : Fold[]> {
+    await this.queue;
+    const r = await call<Record<string, unknown>>(`doc.${what}`, { id: this.snap.id });
+    return (r[what] ?? []) as K extends "outline" ? OutlineItem[] : Fold[];
   }
 
   async save(): Promise<void> {

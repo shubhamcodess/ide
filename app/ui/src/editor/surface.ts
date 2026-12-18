@@ -8,6 +8,7 @@
  *   typing never waits for the daemon.
  */
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { codeFolding, foldGutter, foldKeymap, foldService } from "@codemirror/language";
 import { EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
@@ -21,7 +22,15 @@ import {
   lineNumbers,
   type ViewUpdate,
 } from "@codemirror/view";
-import { DocSession, type TextEdit, TOKEN_KINDS } from "./doc";
+import {
+  DocSession,
+  type Fold,
+  type Issue,
+  type OutlineItem,
+  type Pos,
+  type TextEdit,
+  TOKEN_KINDS,
+} from "./doc";
 
 export interface Cursor {
   line: number;
@@ -40,6 +49,83 @@ export interface SurfaceOptions {
   onCursor?: (c: Cursor) => void;
   onDirty?: (dirty: boolean) => void;
   onError?: (message: string) => void;
+  /** Syntax issues at the latest version (after open and after every edit). */
+  onIssues?: (issues: Issue[]) => void;
+  /** The file's structure, refreshed shortly after typing stops. */
+  onOutline?: (outline: OutlineItem[]) => void;
+}
+
+/** A daemon position (0-based line, UTF-16 column) as a document offset, clamped. */
+function offset(state: EditorState, p: Pos): number {
+  const line = state.doc.line(Math.min(p.line + 1, state.doc.lines));
+  return line.from + Math.min(p.col, line.length);
+}
+
+const setIssues = StateEffect.define<DecorationSet>();
+const issueField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    let next = deco.map(tr.changes);
+    for (const e of tr.effects) if (e.is(setIssues)) next = e.value;
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+function issueMarks(state: EditorState, issues: Issue[]): DecorationSet {
+  const marks = issues
+    .map((i) => {
+      const from = offset(state, i.range.start);
+      let to = offset(state, i.range.end);
+      if (to <= from) to = Math.min(from + 1, state.doc.lineAt(from).to);
+      return { from, to, message: i.message };
+    })
+    .filter((m) => m.to > m.from)
+    .sort((a, b) => a.from - b.from);
+  const b = new RangeSetBuilder<Decoration>();
+  for (const m of marks) {
+    b.add(m.from, m.to, Decoration.mark({ class: "cm-issue", attributes: { title: m.message } }));
+  }
+  return b.finish();
+}
+
+const setFolds = StateEffect.define<Fold[]>();
+const foldField = StateField.define<Fold[]>({
+  create: () => [],
+  update(folds, tr) {
+    for (const e of tr.effects) if (e.is(setFolds)) return e.value;
+    return folds;
+  },
+});
+/** Folds come from the daemon's tree-sitter ranges, not a grammar in the UI (D-092). */
+const daemonFolds = foldService.of((state, from) => {
+  const line = state.doc.lineAt(from);
+  const f = state
+    .field(foldField)
+    .find((x) => x.start.line === line.number - 1 && x.end.line > x.start.line);
+  if (!f) return null;
+  const to = offset(state, f.end);
+  return to > line.to ? { from: line.to, to } : null;
+});
+
+const SVG = "http://www.w3.org/2000/svg";
+/** Gutter chevron drawn as SVG (docs/ui.md §8: no glyph characters as icons). */
+function foldMarker(open: boolean): HTMLElement {
+  const el = document.createElement("span");
+  el.className = "cm-fold-marker";
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "12");
+  svg.setAttribute("height", "12");
+  const path = document.createElementNS(SVG, "path");
+  path.setAttribute("d", open ? "M6 9l6 6 6-6" : "M9 6l6 6-6 6");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.6");
+  path.setAttribute("stroke-linecap", "square");
+  svg.append(path);
+  el.append(svg);
+  return el;
 }
 
 const MARKS = TOKEN_KINDS.map((k) => Decoration.mark({ class: `t-${k}` }));
@@ -130,6 +216,20 @@ export async function openSurface(
     }, 40);
   };
 
+  let structureTimer: ReturnType<typeof setTimeout> | undefined;
+  const refreshStructure = () => {
+    clearTimeout(structureTimer);
+    structureTimer = setTimeout(async () => {
+      try {
+        const [outline, folding] = await Promise.all([doc.view("outline"), doc.view("folding")]);
+        view.dispatch({ effects: setFolds.of(folding) });
+        opts.onOutline?.(outline);
+      } catch {
+        // Structure is a convenience; the text is still correct.
+      }
+    }, 400);
+  };
+
   const save = () => {
     const at = view.state.doc;
     doc
@@ -155,11 +255,29 @@ export async function openSurface(
         drawSelection(),
         highlightActiveLine(),
         tokenField,
-        keymap.of([{ key: "Mod-s", run: save }, indentWithTab, ...defaultKeymap, ...historyKeymap]),
+        issueField,
+        foldField,
+        daemonFolds,
+        codeFolding(),
+        foldGutter({ markerDOM: foldMarker }),
+        keymap.of([
+          { key: "Mod-s", run: save },
+          indentWithTab,
+          ...foldKeymap,
+          ...defaultKeymap,
+          ...historyKeymap,
+        ]),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
             const edits = toEdits(u);
-            void doc.edit(edits, () => view.state.doc.toString()).then(refreshTokens);
+            void doc
+              .edit(edits, () => view.state.doc.toString())
+              .then((issues) => {
+                view.dispatch({ effects: setIssues.of(issueMarks(view.state, issues)) });
+                opts.onIssues?.(issues);
+                refreshTokens();
+                refreshStructure();
+              });
             opts.onDirty?.(!u.state.doc.eq(saved));
           } else if (u.viewportChanged) {
             refreshTokens();
@@ -194,6 +312,14 @@ export async function openSurface(
     view.dispatch({ effects: setTokens.of({ from: 0, to: s.doc.length, set: first.finish() }) });
   }
   opts.onCursor?.({ line: 1, col: 1 });
+  view.dispatch({
+    effects: [
+      setIssues.of(issueMarks(view.state, doc.snap.issues ?? [])),
+      setFolds.of(doc.snap.folding ?? []),
+    ],
+  });
+  opts.onIssues?.(doc.snap.issues ?? []);
+  opts.onOutline?.(doc.snap.outline ?? []);
 
   return {
     focus: () => view.focus(),
@@ -222,6 +348,7 @@ export async function openSurface(
     },
     destroy() {
       clearTimeout(tokenTimer);
+      clearTimeout(structureTimer);
       view.destroy();
       doc.close();
     },

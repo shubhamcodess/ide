@@ -195,9 +195,8 @@ export function openView(
           v.props?.root === opts.props.root)),
   );
   if (match) {
-    if (opts.where && stackOf(w.layout, match.id)?.id !== opts.where)
-      moveView(match.id, opts.where);
-    else activate(match.id);
+    // An open view comes forward where it is; the user may have moved it on purpose.
+    activate(match.id);
     return;
   }
   const id = uid();

@@ -50,6 +50,8 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
       b("mod+k mod+t", "ui.theme.pick"),
       b("mod+k f", "workspace.close"),
       b("mod+,", "ui.settings.open"),
+      b("mod+shift+o", "ui.palette.symbols"),
+      b("mod+shift+m", "ui.open.problems"),
       b("mod+k mod+s", "ui.keymap.open"),
       ...shared(),
     ];
@@ -64,6 +66,9 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
     b("mod+shift+f12", "ui.lens.toggle"),
     b("ctrl+`", "ui.theme.pick"),
     b(mac ? "mod+," : "ctrl+alt+s", "ui.settings.open"),
+    b(mac ? "mod+f12" : "ctrl+f12", "ui.palette.symbols"),
+    b(mac ? "mod+7" : "alt+7", "ui.open.structure"),
+    b(mac ? "mod+6" : "alt+6", "ui.open.problems"),
     ...shared(),
   ];
 }
