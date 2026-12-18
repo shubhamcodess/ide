@@ -32,6 +32,7 @@ const code = () => import("./code");
 const prefs = () => import("./prefs");
 const structure = () => import("./structure");
 const problemsView = () => import("./problems");
+const refs = () => import("./references");
 
 /**
  * Only view types with a working backend are registered. The rest (agent
@@ -74,6 +75,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     home: "bottom",
     singleton: true,
     component: pick(problemsView, "Problems"),
+  },
+  references: {
+    title: "Usages",
+    icon: "list",
+    home: "bottom",
+    singleton: true,
+    component: pick(refs, "References"),
   },
   editor: {
     title: "Editor",

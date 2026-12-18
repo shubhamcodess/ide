@@ -34,7 +34,8 @@ import {
   TOKEN_KINDS,
 } from "./doc";
 import { HoverCard } from "./HoverCard";
-import { LspFile } from "./lsp";
+import { type LocateKind, type Location, LspFile } from "./lsp";
+import { openLocations } from "./navigate";
 
 export interface Cursor {
   line: number;
@@ -45,6 +46,8 @@ export interface EditorSurface {
   focus(): void;
   /** Types `n` characters at the cursor, timing each one to the next paint; then removes them. */
   measureTyping(n: number): Promise<number[]>;
+  /** Language-server locations for the symbol at the cursor. */
+  locate(kind: LocateKind): Promise<Location[]>;
   gotoLine(line: number, col?: number): void;
   destroy(): void;
 }
@@ -290,6 +293,21 @@ export async function openSurface(
         daemonFolds,
         codeFolding(),
         foldGutter({ markerDOM: foldMarker }),
+        // ⌘/Ctrl+click goes to the definition.
+        EditorView.domEventHandlers({
+          mousedown(e, v) {
+            if (!lsp || !(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
+            const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+            if (pos == null) return false;
+            e.preventDefault();
+            v.dispatch({ selection: { anchor: pos } });
+            const line = v.state.doc.lineAt(pos);
+            void lsp
+              .locate("definition", line.number - 1, pos - line.from)
+              .then((l) => openLocations(l, "definition"));
+            return true;
+          },
+        }),
         hoverTooltip(async (v, pos) => {
           // Problems under the pointer first, then the server's type and docs.
           const here: { message: string; severity: string; source: string }[] = [];
@@ -379,6 +397,12 @@ export async function openSurface(
       const pos = Math.min(l.from + col - 1, l.to);
       view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
       view.focus();
+    },
+    async locate(kind) {
+      if (!lsp) return [];
+      const head = view.state.selection.main.head;
+      const line = view.state.doc.lineAt(head);
+      return lsp.locate(kind, line.number - 1, head - line.from);
     },
     async measureTyping(n) {
       const frame = () => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));

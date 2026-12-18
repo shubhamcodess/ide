@@ -556,3 +556,7 @@
     width: 56px;
   }
 }
+
+.ref-head {
+  padding: var(--sp-2) var(--sp-6) var(--sp-3);
+}

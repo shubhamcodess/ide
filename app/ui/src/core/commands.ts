@@ -7,6 +7,7 @@ import { createSignal } from "solid-js";
  */
 
 import { install, LSP_LABEL, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
+import { navigate } from "../editor/navigate";
 import { activeSurface, setRevealTick } from "../editor/state";
 import {
   type Appearance,
@@ -308,6 +309,30 @@ export function commands(): Command[] {
       title: "Show all commands",
       category: "View",
       run: () => openPalette(">"),
+    },
+    {
+      id: "nav.definition",
+      title: "Go to definition",
+      category: "Go",
+      run: () => void navigate("definition"),
+    },
+    {
+      id: "nav.implementation",
+      title: "Go to implementation",
+      category: "Go",
+      run: () => void navigate("implementation"),
+    },
+    {
+      id: "nav.typeDefinition",
+      title: "Go to type definition",
+      category: "Go",
+      run: () => void navigate("type_definition"),
+    },
+    {
+      id: "nav.usages",
+      title: "Find usages",
+      category: "Go",
+      run: () => void navigate("references"),
     },
     {
       id: "ui.palette.symbols",

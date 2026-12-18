@@ -22,6 +22,13 @@ interface LspDiagnostic {
 }
 
 const NOT_INSTALLED = /not installed/i;
+export type LocateKind = "definition" | "implementation" | "type_definition" | "references";
+export interface Location {
+  uri: string;
+  path: string | null;
+  range: { start: { line: number; character: number }; end: { line: number; character: number } };
+}
+
 let asked = false;
 const live = new Set<LspFile>();
 let installing: Promise<void> | null = null;
@@ -125,6 +132,21 @@ export class LspFile {
       if (!this.disposed) this.onDiagnostics((r.diagnostics ?? []).map(toIssue));
     } catch {
       // Diagnostics are a convenience.
+    }
+  }
+
+  /** Definition, implementation, type definition or references at a position. */
+  async locate(kind: LocateKind, line: number, character: number): Promise<Location[]> {
+    if (!this.open) return [];
+    try {
+      const r = await call<{ locations?: Location[] }>(`lsp.${kind}`, {
+        path: this.path,
+        line,
+        character,
+      });
+      return r.locations ?? [];
+    } catch {
+      return [];
     }
   }
 
