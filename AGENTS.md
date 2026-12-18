@@ -44,6 +44,8 @@ what order.
    stop work, even mid-phase, and say where you stopped.
 6. **UI only in the UI stage.** Screens are built only in phases U0–U8, and
    only after their mocks are agreed with the product owner.
+   Since 2026-12-19 a mock is optional when the product owner says so
+   (D-128); follow `docs/ui.md` and the parity list in northstar §24.8.
 7. **No force-push.** Fix mistakes with new commits.
 
 ## Engineering rules (northstar §3, §18)
