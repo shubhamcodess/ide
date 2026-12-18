@@ -106,6 +106,7 @@
 }
 .cell {
   display: flex;
+  overflow: hidden;
   min-width: var(--min-stack);
   min-height: 90px;
 }
@@ -137,6 +138,7 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
+  overflow: hidden; /* a panel never draws over its neighbour */
   display: flex;
   flex-direction: column;
   background: var(--c-canvas);

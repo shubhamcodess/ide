@@ -538,3 +538,21 @@
 .md p {
   color: var(--c-fg-2);
 }
+
+/* Structure rows: the name keeps its space; the signature detail gives way first. */
+.sym-row > .truncate {
+  flex: 0 1 auto;
+  min-width: 3em;
+  max-width: 55%;
+}
+.sym-row > .meta {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 760px) {
+  .sym-kind {
+    width: 56px;
+  }
+}
