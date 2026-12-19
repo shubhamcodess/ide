@@ -35,6 +35,7 @@ const problemsView = () => import("./problems");
 const refs = () => import("./references");
 const refactoring = () => import("./refactoring");
 const findView = () => import("./find");
+const diffView = () => import("./diff");
 
 /**
  * Only view types with a working backend are registered. The rest (agent
@@ -99,6 +100,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(refactoring, "Refactoring"),
   },
+  diff: {
+    title: "Diff",
+    icon: "layers",
+    home: "main",
+    singleton: false,
+    component: pick(diffView, "Diff"),
+  },
   editor: {
     title: "Editor",
     icon: "file",
@@ -110,7 +118,7 @@ export const VIEW_TYPES: Record<string, ViewType> = {
 };
 
 export function viewTitle(v: ViewInst): string {
-  if (v.props?.path) return v.props.path.split("/").pop() ?? v.props.path;
   if (v.props?.title) return v.props.title;
+  if (v.props?.path) return v.props.path.split("/").pop() ?? v.props.path;
   return VIEW_TYPES[v.type]?.title ?? v.type;
 }

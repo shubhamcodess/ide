@@ -10,6 +10,7 @@ import { createSignal } from "solid-js";
 import { undoRefactoring } from "../editor/apply";
 import { changeSignature } from "../editor/changeSignature";
 import { copyReference, runTestAtCursor } from "../editor/codeTools";
+import { compareWithClipboard, compareWithHead } from "../editor/compare";
 import { openFind } from "../editor/find";
 import { goBack, goForward } from "../editor/goto";
 import { install, lspLabel, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
@@ -22,7 +23,7 @@ import {
   refactorThis,
   renameSymbol,
 } from "../editor/refactor";
-import { activeSurface, setRevealTick } from "../editor/state";
+import { activeFile, activeSurface, setRevealTick } from "../editor/state";
 import {
   type Appearance,
   applyTheme,
@@ -332,6 +333,24 @@ export function commands(): Command[] {
       run: () => void organizeImports(),
     },
     { id: "code.rename", title: "Rename symbol", category: "Code", run: renameSymbol },
+    {
+      id: "git.compareWithHead",
+      title: "Compare with HEAD",
+      category: "Git",
+      run: () => {
+        const f = activeFile();
+        if (f) compareWithHead(f.root, f.path);
+      },
+    },
+    {
+      id: "edit.compareWithClipboard",
+      title: "Compare with clipboard",
+      category: "Edit",
+      run: () => {
+        const f = activeFile();
+        if (f) void compareWithClipboard(f.root, f.path);
+      },
+    },
     { id: "search.inFiles", title: "Find in files", category: "Search", run: () => openFind() },
     {
       id: "search.replaceInFiles",

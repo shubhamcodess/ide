@@ -56,7 +56,7 @@ import { HoverCard } from "./HoverCard";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { editorMenu } from "./menu";
 import { openLocations } from "./navigate";
-import { openEditors, setActiveSurface, unsavedText } from "./state";
+import { openEditors, setActiveFile, setActiveSurface, unsavedText } from "./state";
 
 export interface Cursor {
   line: number;
@@ -481,6 +481,7 @@ export async function openSurface(
               v.dispatch({ selection: { anchor: pos } });
             v.focus();
             setActiveSurface(surface);
+            setActiveFile({ root, path });
             e.preventDefault();
             openContextMenu(e.clientX, e.clientY, editorMenu(v, lsp));
             return true;

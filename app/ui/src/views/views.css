@@ -952,3 +952,63 @@
   min-height: 0;
   overflow: auto;
 }
+
+/* Diff viewer */
+.diff-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.diff-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--row-h);
+  padding: var(--sp-2) var(--sp-6);
+  border-bottom: var(--line-w) solid var(--c-line);
+  font-size: var(--fs-3);
+}
+.diff-label {
+  max-width: 40%;
+}
+.diff-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex: none;
+}
+.diff-actions .keys {
+  margin-left: var(--sp-2);
+}
+.diff-host {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.diff-host .cm-mergeView,
+.diff-host > .cm-editor {
+  height: 100%;
+}
+.diff-host .cm-changedLine,
+.diff-host .cm-insertedLine {
+  background: color-mix(in srgb, var(--c-ok) 12%, transparent);
+}
+.diff-host .cm-deletedChunk,
+.diff-host .cm-mergeView .cm-merge-a .cm-changedLine {
+  background: color-mix(in srgb, var(--c-danger) 12%, transparent);
+}
+.diff-host .cm-changedText {
+  background: color-mix(in srgb, var(--c-ok) 28%, transparent);
+}
+.diff-host .cm-merge-a .cm-changedText,
+.diff-host .cm-deletedChunk .cm-deletedText {
+  background: color-mix(in srgb, var(--c-danger) 28%, transparent);
+}
+.diff-host .cm-collapsedLines {
+  background: var(--c-panel);
+  color: var(--c-fg-3);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2);
+}

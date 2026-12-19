@@ -596,6 +596,28 @@ pub(crate) fn submodules(repo: &Repo) -> R<Value> {
     Ok(json!({ "submodules": list }))
 }
 
+/// A file's text at a revision (`HEAD` by default; `:` for the index), for
+/// comparing with the working copy. `path` is relative to the repository
+/// folder given as `root`.
+pub(crate) fn file_at(repo: &Repo, rev: &str, path: &str) -> R<Value> {
+    if path.is_empty() || path.split('/').any(|s| s == "..") {
+        return Err(crate::fail(format!("invalid path `{path}`")));
+    }
+    let spec = if rev == ":" {
+        format!(":./{path}")
+    } else {
+        format!("{rev}:./{path}")
+    };
+    let (text, binary) = blob_text(repo, &spec)?;
+    Ok(json!({
+        "rev": rev,
+        "path": path,
+        "exists": text.is_some() || binary,
+        "binary": binary,
+        "text": text,
+    }))
+}
+
 fn blob_text(repo: &Repo, spec: &str) -> R<(Option<String>, bool)> {
     let out = repo.exec(["cat-file", "blob", spec], &[], None)?;
     if !out.ok() {

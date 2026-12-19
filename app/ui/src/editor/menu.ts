@@ -55,6 +55,13 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
     code("Show fixes and actions", "code.actions"),
     "-",
     code("Run test", "code.runTest"),
+    {
+      label: "Compare",
+      items: [
+        { label: "With HEAD", command: "git.compareWithHead" },
+        { label: "With clipboard", command: "edit.compareWithClipboard" },
+      ],
+    },
     "-",
     {
       label: "Cut",

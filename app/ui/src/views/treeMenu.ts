@@ -9,6 +9,7 @@ import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
 import { closeDeleted, followMove } from "../editor/apply";
+import { compareBase, compareFiles, compareWithHead, setCompareBase } from "../editor/compare";
 
 export interface TreeTarget {
   root: string;
@@ -226,6 +227,22 @@ export function treeMenu(t: TreeTarget, reload: (dir: string) => void): MenuEntr
               notify({ kind: "error", text: `Could not delete ${name}: ${message(e)}` }),
             ),
       },
+    );
+  }
+  if (t.path && !t.dir) {
+    const base = compareBase();
+    items.push(
+      "-",
+      { label: "Compare with HEAD", run: () => compareWithHead(t.root, t.path) },
+      { label: "Select for compare", run: () => setCompareBase({ root: t.root, path: t.path }) },
+      ...(base && base.root === t.root && base.path !== t.path
+        ? [
+            {
+              label: `Compare with ${base.path.split("/").pop()}`,
+              run: () => compareFiles(t.root, base.path, t.path),
+            },
+          ]
+        : []),
     );
   }
   items.push(

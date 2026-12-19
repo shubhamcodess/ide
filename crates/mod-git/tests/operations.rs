@@ -518,6 +518,24 @@ async fn views_log_show_blame_and_worktree_diff() {
     let first = call(&k, "git.show", json!({ "root": r, "rev": "main~2" })).await;
     assert_eq!(first["files"][0]["status"], "added");
 
+    // A file at a revision, to compare with the working copy.
+    let head = call(&k, "git.file", json!({ "root": r, "path": "a.txt" })).await;
+    assert_eq!(head["text"], "one\ntwo\n");
+    let older = call(
+        &k,
+        "git.file",
+        json!({ "root": r, "path": "a.txt", "rev": "HEAD~2" }),
+    )
+    .await;
+    assert_eq!(older["text"], "one\n");
+    let missing = call(&k, "git.file", json!({ "root": r, "path": "nope.txt" })).await;
+    assert_eq!(missing["exists"], false);
+    assert!(
+        err(&k, "git.file", json!({ "root": r, "path": "../x" }))
+            .await
+            .contains("invalid")
+    );
+
     let blame = call(&k, "git.blame", json!({ "root": r, "path": "a.txt" })).await;
     let lines = blame["lines"].as_array().unwrap();
     assert_eq!(lines.len(), 2);

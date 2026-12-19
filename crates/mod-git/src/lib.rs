@@ -51,6 +51,7 @@ pub const COMMANDS: &[&str] = &[
     "git.diff",
     "git.log",
     "git.show",
+    "git.file",
     "git.blame",
     "git.branches",
     "git.tags",
@@ -507,6 +508,19 @@ impl Module for GitModule {
                     .to_owned();
                 let ctxl = context_lines(&p);
                 view(&p, move |r| read::show(r, &rev, ctxl)).await
+            }
+            "git.file" => {
+                let rev = p
+                    .get("rev")
+                    .and_then(Value::as_str)
+                    .unwrap_or("HEAD")
+                    .to_owned();
+                let path = p
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| fail("`path` is required"))?
+                    .to_owned();
+                view(&p, move |r| read::file_at(r, &rev, &path)).await
             }
             "git.blame" => {
                 let path = p

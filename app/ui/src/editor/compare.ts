@@ -1,0 +1,95 @@
+/**
+ * Opening diffs (U2c): the working copy against HEAD, two files, or the
+ * clipboard. The diff view loads the texts itself; texts that are not files
+ * (the clipboard) wait here until it asks.
+ */
+import { createSignal } from "solid-js";
+import { openView } from "../core/layout";
+import { notify } from "../core/notify";
+import { call } from "../core/rpc";
+import { openEditors } from "./state";
+
+/** Texts handed to a diff view by id (the clipboard). */
+const handed = new Map<string, string>();
+let next = 0;
+export const takeText = (id: string) => handed.get(id);
+
+/** The file the tree marked "Select for compare". */
+export const [compareBase, setCompareBase] = createSignal<{ root: string; path: string } | null>(
+  null,
+);
+
+const name = (p: string) => p.split("/").pop() ?? p;
+const abs = (root: string, p: string) => `${root.replace(/[\\/]+$/, "")}/${p}`;
+
+/** A file's current text: the open editor's (unsaved too), else disk. */
+export async function currentText(root: string, path: string): Promise<string> {
+  const ed = openEditors.get(abs(root, path));
+  if (ed) return ed.text();
+  const f = await call<{ text: string | null }>("file.read", { root, path });
+  if (f.text == null) throw new Error(`${path} is too large or not text`);
+  return f.text;
+}
+
+export function compareWithHead(root: string, path: string) {
+  openView("diff", {
+    props: { title: `${name(path)} (HEAD ↔ now)`, mode: "head", root, path },
+  });
+}
+
+export function compareFiles(root: string, a: string, b: string) {
+  openView("diff", { props: { title: `${name(a)} ↔ ${name(b)}`, mode: "files", root, a, b } });
+}
+
+export async function compareWithClipboard(root: string, path: string) {
+  let clip: string;
+  try {
+    clip = await navigator.clipboard.readText();
+  } catch {
+    notify({ kind: "error", text: "Reading the clipboard is not allowed here." });
+    return;
+  }
+  const id = `c${++next}`;
+  handed.set(id, clip);
+  openView("diff", {
+    props: { title: `${name(path)} ↔ clipboard`, mode: "clipboard", root, path, ref: id },
+  });
+}
+
+/** Loads both sides for a diff view's props. */
+export async function loadSides(
+  p: Record<string, string>,
+): Promise<{ left: string; right: string; leftLabel: string; rightLabel: string }> {
+  const root = p.root ?? "";
+  if (p.mode === "head") {
+    const path = p.path ?? "";
+    const head = await call<{ text: string | null; exists: boolean; binary: boolean }>("git.file", {
+      root,
+      path,
+    });
+    if (head.binary) throw new Error(`${path} is binary`);
+    return {
+      left: head.text ?? "",
+      right: await currentText(root, path),
+      leftLabel: head.exists ? "HEAD" : "HEAD (not in the last commit)",
+      rightLabel: "Working copy",
+    };
+  }
+  if (p.mode === "files") {
+    const a = p.a ?? "";
+    const b = p.b ?? "";
+    return {
+      left: await currentText(root, a),
+      right: await currentText(root, b),
+      leftLabel: a,
+      rightLabel: b,
+    };
+  }
+  const path = p.path ?? "";
+  return {
+    left: takeText(p.ref ?? "") ?? "",
+    right: await currentText(root, path),
+    leftLabel: "Clipboard",
+    rightLabel: path,
+  };
+}
