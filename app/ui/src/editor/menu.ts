@@ -40,6 +40,9 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
         code("Implementation", "nav.implementation"),
         code("Type definition", "nav.typeDefinition"),
         code("Usages", "nav.usages"),
+        "-",
+        code("Call hierarchy", "nav.callHierarchy"),
+        code("Type hierarchy", "nav.typeHierarchy"),
       ],
     },
     {

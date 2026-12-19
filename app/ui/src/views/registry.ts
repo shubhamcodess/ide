@@ -37,6 +37,7 @@ const refactoring = () => import("./refactoring");
 const findView = () => import("./find");
 const diffView = () => import("./diff");
 const terminalView = () => import("./terminal");
+const hierarchyView = () => import("./hierarchy");
 
 /**
  * Only view types with a working backend are registered. The rest (agent
@@ -100,6 +101,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     home: "bottom",
     singleton: true,
     component: pick(refactoring, "Refactoring"),
+  },
+  hierarchy: {
+    title: "Hierarchy",
+    icon: "outline",
+    home: "bottom",
+    singleton: true,
+    component: pick(hierarchyView, "Hierarchy"),
   },
   terminal: {
     title: "Terminal",

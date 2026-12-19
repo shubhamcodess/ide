@@ -14,6 +14,7 @@ import { compareWithClipboard, compareWithHead } from "../editor/compare";
 import { stepProblem } from "../editor/EditorTools";
 import { openFind } from "../editor/find";
 import { goBack, goForward } from "../editor/goto";
+import { showHierarchy } from "../editor/hierarchy";
 import { install, lspLabel, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { navigate } from "../editor/navigate";
 import {
@@ -392,6 +393,18 @@ export function commands(): Command[] {
       title: "Toggle sticky lines",
       category: "View",
       run: () => setStickyLines(!stickyLinesOn()),
+    },
+    {
+      id: "nav.callHierarchy",
+      title: "Call hierarchy",
+      category: "Go",
+      run: () => showHierarchy("calls"),
+    },
+    {
+      id: "nav.typeHierarchy",
+      title: "Type hierarchy",
+      category: "Go",
+      run: () => showHierarchy("types"),
     },
     { id: "search.inFiles", title: "Find in files", category: "Search", run: () => openFind() },
     {

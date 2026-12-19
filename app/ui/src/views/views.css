@@ -1185,3 +1185,48 @@
   background: transparent;
   color: var(--c-ok);
 }
+
+/* Hierarchy view */
+.hier {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.hier-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.hier-head .find-toggle {
+  padding: 0 var(--sp-4);
+}
+.hier-tree {
+  flex: 1;
+}
+.hier-row {
+  gap: var(--sp-3);
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.hier-twisty {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  flex: none;
+  color: var(--c-fg-3);
+}
+.hier-kind {
+  width: 64px;
+  flex: none;
+}
+.hier-file {
+  margin-left: auto;
+}
+.hier-note {
+  padding: var(--sp-1) var(--sp-6);
+}
