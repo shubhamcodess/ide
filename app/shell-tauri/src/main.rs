@@ -95,7 +95,11 @@ fn run() -> Result<(), String> {
     let ep = attach_or_start(&paths)?;
     // macOS: the title bar is drawn by the app (the traffic lights sit in its
     // top bar, as in IntelliJ); elsewhere the system frame stays.
-    let titlebar = if cfg!(target_os = "macos") { "overlay" } else { "system" };
+    let titlebar = if cfg!(target_os = "macos") {
+        "overlay"
+    } else {
+        "system"
+    };
     let init = format!(
         "window.__DAEMON__ = {}; window.__SHELL__ = {};",
         json!({ "url": ep.url, "token": ep.token }),
