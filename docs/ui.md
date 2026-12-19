@@ -194,6 +194,29 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 - Every component is built to work at 360 px wide and with touch; this is checked in
   batches at milestones, not on every change.
 
+## 11a. Native feel (a desktop app, not a web page)
+
+The product owner's rule (2026-12-19): nothing may feel like a website. The base styles
+(`kit/base.css`) and the app shell (`App.tsx`) enforce the defaults; new code must not undo them.
+
+- **Scrolling.** Nothing bounces (`overscroll-behavior: none` on the page, `contain` on every
+  scroll area, so a scroll never spills into the panel behind). A strip scrolls one way
+  only: tab bars and other horizontal strips set `overflow-y: hidden`, lists set
+  `overflow-x: hidden` (rows truncate with an ellipsis). Anything that overlaps a border
+  (`margin: -1px`) sits in a container that clips the other axis. Horizontal strips take the
+  mouse wheel sideways, and keep the active item in view. No smooth-scroll animations.
+- **Selection.** Chrome text (tabs, menus, trees, buttons, labels, headers, status line) is not
+  selectable. Text people work with is: the editor, the terminal, inputs, and anything marked
+  `.selectable` (error messages, log output, paths shown for copying).
+- **Pointer.** The arrow cursor everywhere, buttons included, as in native apps. The hand only
+  on real links: ⌘/Ctrl+click navigation in code and links to the web.
+- **Context menu.** Never the browser's (Back, Reload, Inspect). Our own menu where there is
+  something to do (section 10 "Context menu"); text fields keep the system's Cut/Copy/Paste.
+- **Dragging.** Icons and images cannot be dragged out; a file dropped on the window never
+  navigates away from the app.
+- **Stillness.** No layout shift on hover or focus (no borders that appear and push content,
+  no bold on hover); hover shows a background, nothing moves.
+
 ## 12. Review checklist (every UI change)
 
 1. Any item from section 2 present? Remove it.
@@ -203,6 +226,10 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 5. Labels sentence case, plain verbs, no marketing words.
 6. Works at 360 px and with keyboard only; focus visible.
 7. Light and dark both checked.
+8. Native feel (section 11a): scroll each new scroll area to both ends with wheel and trackpad
+   (nothing drifts on the other axis, nothing bounces, nothing scrolls the panel behind); try
+   to select chrome text (it must not select); right-click it (our menu or nothing); check the
+   cursor is the arrow.
 
 ## 13. Sources
 

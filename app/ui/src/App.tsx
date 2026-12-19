@@ -89,12 +89,28 @@ export default function App() {
     const id = resolveKeyUp(e);
     if (id) runCommand(id);
   };
+  // Desktop behaviour (docs/ui.md "Native feel"): the browser's own context
+  // menu (Back, Reload, Inspect) only in text fields, where Cut/Copy/Paste
+  // belong; a file dropped on the window never navigates away from the app.
+  const onContextMenu = (e: MouseEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (!t?.closest("input, textarea, [contenteditable='true']")) e.preventDefault();
+  };
+  const onDrop = (e: DragEvent) => {
+    if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+  };
   onMount(() => {
+    window.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("dragover", onDrop);
+    window.addEventListener("drop", onDrop);
     mq.addEventListener("change", onMq);
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
   });
   onCleanup(() => {
+    window.removeEventListener("contextmenu", onContextMenu);
+    window.removeEventListener("dragover", onDrop);
+    window.removeEventListener("drop", onDrop);
     mq.removeEventListener("change", onMq);
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("keyup", onKeyUp);

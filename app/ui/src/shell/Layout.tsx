@@ -1,6 +1,6 @@
 /** Renders an arrangement: splits, gutters and stacks. Knows nothing about views. */
 
-import { createSignal, For, type JSX, Show, Suspense } from "solid-js";
+import { createEffect, createSignal, For, type JSX, Show, Suspense } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { runCommand } from "../core/commands";
 import {
@@ -156,7 +156,30 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
         }
       >
         <header class="tabbar">
-          <div class="tabs" role="tablist">
+          <div
+            class="tabs"
+            role="tablist"
+            ref={(el) => {
+              // The wheel scrolls tabs sideways (VS Code); the active tab stays in view.
+              el.addEventListener(
+                "wheel",
+                (e) => {
+                  if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+                  e.preventDefault();
+                  el.scrollLeft += e.deltaY;
+                },
+                { passive: false },
+              );
+              createEffect(() => {
+                void props.stack.active;
+                queueMicrotask(() =>
+                  el
+                    .querySelector<HTMLElement>(".tab.on")
+                    ?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+                );
+              });
+            }}
+          >
             <For each={props.stack.views}>
               {(id) => {
                 const v = () => props.ws.views[id];

@@ -203,7 +203,8 @@
 .vlist {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: var(--sp-2) 0;
 }
 .vlist:focus-visible {
@@ -391,6 +392,7 @@
     width: auto;
     display: flex;
     overflow-x: auto;
+    overflow-y: hidden;
     border-right: 0;
     border-bottom: var(--line-w) solid var(--c-line);
   }
@@ -416,7 +418,7 @@
   justify-content: center;
   width: 16px;
   color: var(--c-fg-3);
-  cursor: pointer;
+  cursor: default;
 }
 .cm-host .cm-foldGutter .cm-gutterElement:hover {
   color: var(--c-fg);
@@ -785,7 +787,8 @@
   min-height: 0;
 }
 .rf-list {
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   border-right: var(--line-w) solid var(--c-line);
 }
 .rf-box {
@@ -956,7 +959,8 @@
 .find-results {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 /* Diff viewer */

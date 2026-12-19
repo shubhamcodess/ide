@@ -16,6 +16,32 @@ body {
   background: var(--c-canvas);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
+  /* A desktop app, not a page (docs/ui.md "Native feel"): no bounce, no
+     selectable chrome, the arrow cursor, nothing to drag out. */
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Scrolling stays in the panel under the pointer: no bounce, no chaining. */
+* {
+  overscroll-behavior: contain;
+}
+/* Text people work with stays selectable. */
+input,
+textarea,
+[contenteditable="true"],
+.cm-editor,
+.xterm,
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
+img,
+svg,
+a {
+  -webkit-user-drag: none;
 }
 button,
 input {
@@ -23,7 +49,7 @@ input {
   color: inherit;
 }
 button {
-  cursor: pointer;
+  cursor: default;
 }
 :focus {
   outline: none;
@@ -96,8 +122,11 @@ button {
   flex: 1 1 auto;
   min-width: 0;
 }
+/* Lists scroll one way only, so a long row never makes them drift sideways;
+   views that show code set their own overflow. */
 .scroll {
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   min-height: 0;
 }
 .section-label {
