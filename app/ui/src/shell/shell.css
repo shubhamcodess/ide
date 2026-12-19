@@ -22,12 +22,53 @@
   border-bottom: var(--line-w) solid var(--c-line);
   min-width: 0;
 }
-/* macOS, app-drawn title bar: room for the traffic lights, and the bar drags the window. */
-[data-titlebar="overlay"] .topbar {
-  padding-left: 78px;
+/*
+ * Desktop frame (D-133): the shell says how much room the window buttons need
+ * on each side; nothing here knows a platform's numbers.
+ */
+[data-titlebar] .topbar {
+  height: var(--topbar-h);
+  padding-left: var(--frame-inset-left, 0px);
+  padding-right: max(var(--frame-inset-right, 0px), var(--sp-4));
   -webkit-user-select: none;
 }
+/* With system buttons inside the bar (macOS) the brand square would crowd them. */
 [data-titlebar="overlay"] .topbar .brand {
+  display: none;
+}
+/* App-drawn window buttons sit in the room the padding keeps, full bar height. */
+.window-buttons {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+}
+.window-buttons.left {
+  left: 0;
+}
+.window-buttons.right {
+  right: 0;
+}
+.window-button {
+  display: grid;
+  place-items: center;
+  width: var(--frame-button-w);
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-fg-2);
+}
+.window-button:hover {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+/* Windows: close turns red on hover, as the system's does. */
+.window-buttons[data-platform="windows"] .window-button.close:hover {
+  background: var(--c-danger);
+  color: var(--c-on-accent);
+}
+.brand {
   display: none;
 }
 .brand {

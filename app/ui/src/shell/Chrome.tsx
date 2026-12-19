@@ -13,6 +13,7 @@ import { scopeChain } from "../editor/sticky";
 import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { problemCount } from "../views/problems";
+import { WindowButtons } from "./frame";
 
 export function TopStrip(props: { phone: boolean }) {
   const [wsMenu, setWsMenu] = createSignal(false);
@@ -37,6 +38,7 @@ export function TopStrip(props: { phone: boolean }) {
 
   return (
     <header class="topbar" data-tauri-drag-region>
+      <WindowButtons side="left" />
       <div class="brand" aria-hidden="true" data-tauri-drag-region>
         <span />
       </div>
@@ -116,6 +118,7 @@ export function TopStrip(props: { phone: boolean }) {
           </button>
         </div>
       </Show>
+      <WindowButtons side="right" />
     </header>
   );
 }

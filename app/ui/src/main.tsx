@@ -1,12 +1,9 @@
 import { render } from "solid-js/web";
+import { applyFrame } from "./shell/frame";
 
-// The desktop shell says how the window is framed: on macOS the app draws the
-// title bar and the traffic lights sit in its top bar.
-const shell = (window as { __SHELL__?: { platform: string; titlebar: string } }).__SHELL__;
-if (shell) {
-  document.documentElement.dataset.titlebar = shell.titlebar;
-  document.documentElement.dataset.platform = shell.platform;
-}
+// The desktop shell describes the window frame (who draws the window buttons
+// and where); the top bar is laid out from it, with no platform numbers here.
+applyFrame();
 
 import "./kit/tokens.css";
 import "./kit/base.css";

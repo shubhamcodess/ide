@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+mod frame;
+
 use core_settings::Paths;
 use serde_json::{Value, json};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -93,17 +95,18 @@ fn run() -> Result<(), String> {
     let perf = std::env::var_os("SHELL_PERF").is_some();
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
     let ep = attach_or_start(&paths)?;
-    // macOS: the title bar is drawn by the app (the traffic lights sit in its
-    // top bar, as in IntelliJ); elsewhere the system frame stays.
-    let titlebar = if cfg!(target_os = "macos") {
-        "overlay"
+    // The window frame of this platform: who draws the window buttons and where.
+    let os = std::env::consts::OS;
+    let layout = if os == "linux" {
+        frame::linux_layout()
     } else {
-        "system"
+        None
     };
+    let frame = frame::frame_for(os, layout.as_deref());
     let init = format!(
         "window.__DAEMON__ = {}; window.__SHELL__ = {};",
         json!({ "url": ep.url, "token": ep.token }),
-        json!({ "platform": std::env::consts::OS, "titlebar": titlebar })
+        json!({ "platform": os, "frame": frame.to_json() })
     );
 
     tauri::Builder::default()
@@ -131,10 +134,16 @@ fn run() -> Result<(), String> {
                     .min_inner_size(360.0, 480.0)
                     .initialization_script(&init);
             #[cfg(target_os = "macos")]
-            let window = window
-                .title_bar_style(tauri::TitleBarStyle::Overlay)
-                .hidden_title(true)
-                .traffic_light_position(tauri::LogicalPosition::new(14.0, 20.0));
+            let window = {
+                let (x, y) = frame.lights.unwrap_or((0.0, 0.0));
+                window
+                    .title_bar_style(tauri::TitleBarStyle::Overlay)
+                    .hidden_title(true)
+                    .traffic_light_position(tauri::LogicalPosition::new(x, y))
+            };
+            // Elsewhere the app draws its bar and the window buttons itself.
+            #[cfg(not(target_os = "macos"))]
+            let window = window.decorations(!frame.drawn).shadow(true);
             window.build()?;
             Ok(())
         })
