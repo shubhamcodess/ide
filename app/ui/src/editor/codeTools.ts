@@ -10,7 +10,7 @@ import { activeOutline, activeSurface } from "./state";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-interface Lens {
+export interface Lens {
   line: number;
   kind: string;
   title: string;
@@ -49,6 +49,12 @@ export async function runTestAtCursor() {
     notify({ kind: "info", text: "There is no test here." });
     return;
   }
+  await runLens(lens);
+}
+
+/** Runs one lens's tests and says how it went (the full test view comes with U5). */
+export async function runLens(lens: Lens) {
+  if (!lens.run) return;
   const label = lens.title.replace(/^Run (tests in )?/, "");
   notify({ kind: "info", text: `Running ${label}…` });
   try {

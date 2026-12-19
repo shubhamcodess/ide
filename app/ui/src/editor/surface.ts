@@ -57,6 +57,7 @@ import { HoverCard } from "./HoverCard";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { editorMenu } from "./menu";
 import { openLocations } from "./navigate";
+import { refreshRunLenses, runGutter } from "./runGutter";
 import {
   openEditors,
   setActiveFile,
@@ -487,6 +488,8 @@ export async function openSurface(
       try {
         const [outline, folding] = await Promise.all([doc.view("outline"), doc.view("folding")]);
         view.dispatch({ effects: [setFolds.of(folding), setOutline.of(outline)] });
+        if (doc.snap.language === "java" || doc.snap.language === "kotlin")
+          void refreshRunLenses(view, root, file);
         opts.onOutline?.(outline);
       } catch {
         // Structure is a convenience; the text is still correct.
@@ -516,6 +519,7 @@ export async function openSurface(
         indentOnInput(),
         EditorState.languageData.of(() => [{ indentOnInput: /^\s*[}\])]$/ }]),
         lineNumbers(),
+        doc.snap.language === "java" || doc.snap.language === "kotlin" ? runGutter : [],
         highlightActiveLineGutter(),
         highlightSpecialChars(),
         history(),
@@ -696,6 +700,8 @@ export async function openSurface(
   showIssues();
   if (lsp) void lsp.start(doc.text).then(enableCompletion);
   view.dispatch({ effects: setOutline.of(doc.snap.outline ?? []) });
+  if (doc.snap.language === "java" || doc.snap.language === "kotlin")
+    void refreshRunLenses(view, root, file);
   opts.onOutline?.(doc.snap.outline ?? []);
 
   const surface: EditorSurface = {

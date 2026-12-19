@@ -1230,3 +1230,19 @@
 .hier-note {
   padding: var(--sp-1) var(--sp-6);
 }
+
+/* Run icons in the gutter */
+.cm-host .cm-run-gutter .cm-gutterElement {
+  width: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cm-run-mark {
+  color: var(--c-ok);
+  font-size: 9px;
+  cursor: default;
+}
+.cm-run-mark:hover {
+  color: var(--c-fg);
+}
