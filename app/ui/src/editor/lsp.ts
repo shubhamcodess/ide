@@ -6,6 +6,7 @@
  * the person is asked before it is downloaded.
  */
 import { createSignal } from "solid-js";
+import { ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { call, subscribe } from "../core/rpc";
 import type { Issue, TextEdit } from "./doc";
@@ -241,11 +242,13 @@ export class LspFile {
   async locate(kind: LocateKind, line: number, character: number): Promise<Location[]> {
     if (!this.open) return [];
     try {
-      const r = await call<{ locations?: Location[] }>(`lsp.${kind}`, {
-        path: this.path,
-        line,
-        character,
-      });
+      // Usages also look in the workspace's other repositories (the daemon confirms each).
+      const workspace = kind === "references" ? ws()?.root : undefined;
+      const r = await call<{ locations?: Location[] }>(
+        `lsp.${kind}`,
+        { path: this.path, line, character, ...(workspace ? { workspace } : {}) },
+        workspace ? 120_000 : undefined,
+      );
       return r.locations ?? [];
     } catch {
       return [];

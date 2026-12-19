@@ -1,3 +1,4 @@
+import { ws } from "../core/layout";
 /**
  * Changing code through the language server: format, organise imports,
  * rename, fixes and refactorings. Edit sets go through `applyEditSet`, which
@@ -78,12 +79,18 @@ export function renameSymbol() {
           run: async () => {
             await ctx.lsp.flush();
             try {
-              const set = await call<EditSet>("lsp.rename", {
-                path: ctx.lsp.path,
-                line: at.line,
-                character: at.col,
-                new_name: name,
-              });
+              const workspace = ws()?.root;
+              const set = await call<EditSet>(
+                "lsp.rename",
+                {
+                  path: ctx.lsp.path,
+                  line: at.line,
+                  character: at.col,
+                  new_name: name,
+                  ...(workspace ? { workspace } : {}),
+                },
+                120_000,
+              );
               await offer(set, "Rename");
             } catch (e) {
               notify({

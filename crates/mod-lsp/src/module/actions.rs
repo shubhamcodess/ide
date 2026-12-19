@@ -51,6 +51,9 @@ pub(super) struct RenameParams {
     character: u32,
     #[serde(default)]
     new_name: Option<String>,
+    /// Also rename usages in the other repositories of this workspace folder.
+    #[serde(default)]
+    workspace: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -553,7 +556,11 @@ impl Inner {
         self.edit_of(&server, q.action).await
     }
 
-    pub(super) async fn rename(&self, q: RenameParams) -> Result<Value, PluginError> {
+    pub(super) async fn rename(
+        &self,
+        ctx: &plugin_sdk::ModuleContext,
+        q: RenameParams,
+    ) -> Result<Value, PluginError> {
         let (server, uri) = self.ensure_open(&q.path).await?;
         let at = json!({
             "textDocument": { "uri": uri },
@@ -591,8 +598,19 @@ impl Inner {
         if r.is_null() {
             return Err(fail("the language server made no change for this rename"));
         }
-        let edit = edit::normalize(&r).map_err(edit_err)?;
-        Ok(json!({ "range": target["range"], "edit": edit }))
+        let mut edit = edit::normalize(&r).map_err(edit_err)?;
+        let mut skipped = Vec::new();
+        if let Some(ws) = &q.workspace
+            && let Some(origin) = self.origin(&q.path, q.line, q.character).await?
+        {
+            let more = self.across(ctx, ws, &origin).await?;
+            skipped = more.skipped;
+            if !more.locations.is_empty() {
+                let extra = super::across::rename_changes(&more.locations, name);
+                edit = edit::merge(&[edit, extra]);
+            }
+        }
+        Ok(json!({ "range": target["range"], "edit": edit, "skipped": skipped }))
     }
 
     pub(super) async fn extract(&self, q: ExtractParams) -> Result<Value, PluginError> {

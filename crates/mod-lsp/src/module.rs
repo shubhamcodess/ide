@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::install;
 use crate::nav;
 
+mod across;
 mod actions;
 mod debug;
 use crate::servers::{self, Language, Probe};
@@ -352,6 +353,9 @@ struct PosParams {
     character: u32,
     #[serde(default)]
     limit: Option<usize>,
+    /// For usages: also search the other repositories of this workspace folder.
+    #[serde(default)]
+    workspace: Option<PathBuf>,
 }
 
 /// A hierarchy query: a position to start from, or an item from an earlier
@@ -908,7 +912,7 @@ impl Inner {
         let init_options = json!({
             "settings": settings,
             "bundles": bundle.iter().collect::<Vec<_>>(),
-            "extendedClientCapabilities": { "classFileContentsSupport": false },
+            "extendedClientCapabilities": { "classFileContentsSupport": true },
         });
 
         if let Some(cmd) = command_setting(ctx.setting("lsp.java.command")) {
@@ -1298,7 +1302,7 @@ impl Module for LspModule {
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read", "toolchains:write", "cache:write"]),
                 process: true,
-                commands: Vec::new(),
+                commands: strings(&["search.text"]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
@@ -1504,7 +1508,18 @@ impl Module for LspModule {
                     "textDocument/references"
                 };
                 let r = inner.request(&server, method, req).await?;
-                Ok(json!({ "locations": locations(&r) }))
+                let mut locs = locations(&r);
+                let (Some(ws), "lsp.references") = (&q.workspace, command) else {
+                    return Ok(json!({ "locations": locs }));
+                };
+                let Some(origin) = inner.origin(&q.path, q.line, q.character).await? else {
+                    return Ok(json!({ "locations": locs }));
+                };
+                let more = inner.across(ctx, ws, &origin).await?;
+                locs.extend(more.locations);
+                Ok(
+                    json!({ "locations": locs, "repositories": more.repos, "skipped": more.skipped }),
+                )
             }
             "lsp.hover" => {
                 let q: PosParams = params(p)?;
@@ -1573,7 +1588,7 @@ impl Module for LspModule {
             "lsp.completion_resolve" => inner.completion_resolve(params(p)?).await,
             "lsp.code_actions" => inner.code_actions(params(p)?).await,
             "lsp.resolve_action" => inner.resolve_action(params(p)?).await,
-            "lsp.rename" => inner.rename(params(p)?).await,
+            "lsp.rename" => inner.rename(ctx, params(p)?).await,
             "lsp.change_signature" => inner.change_signature(params(p)?).await,
             "lsp.extract" => inner.extract(params(p)?).await,
             "lsp.organize_imports" => inner.organize_imports(params(p)?).await,
