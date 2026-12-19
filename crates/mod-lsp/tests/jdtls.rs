@@ -119,7 +119,9 @@ async fn jdtls_on_a_maven_reactor() {
     let opened = call(&k, "lsp.open", json!({ "path": app })).await;
     let cold = t0.elapsed();
     assert_eq!(opened["server"]["detail"]["classpath"], "fresh");
-    assert_eq!(opened["server"]["detail"]["heap_mb"], 1024);
+    // The heap follows the machine class (768 MB to 3 GB).
+    let heap = mod_lsp::default_heap_mb(mod_toolchains::machine::physical_mb());
+    assert_eq!(opened["server"]["detail"]["heap_mb"], heap);
     // Cold start to the first semantic completion: members of `Lib`.
     let first = completion_with(&k, &app, 4, 14, "answer").await;
     eprintln!("cold start to first completion {first:?}");

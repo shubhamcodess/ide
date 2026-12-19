@@ -153,7 +153,7 @@ data, every screen drafted) is the tag `ui-prototype`: check it out separately a
 `npx vite --port 5175` in its `app/ui`. Release: `cd app/ui &&
 npm run build`, then `cargo build --release -p daemon -p shell-tauri`; run
 `target/release/shell` (it starts the daemon next to it). `SHELL_PERF=1` prints the
-cold-start time. Checks: `npm run typecheck`, `npm run lint`. Design guide:
+cold-start time. Checks: `npm run typecheck`, `npm run lint`, `npm test` (unit), `npm run e2e` (Playwright smoke against browser mode). Design guide:
 `docs/ui.md`; tokens in `app/ui/src/kit/tokens.css`; theme formula in
 `app/ui/src/kit/theme.ts` (ADR-0032).
 
