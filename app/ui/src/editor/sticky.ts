@@ -129,6 +129,10 @@ const plugin = ViewPlugin.fromClass(
       this.shown = key;
       this.box.textContent = "";
       this.box.classList.toggle("on", chain.length > 0);
+      // The editor's floating tools dock into the first pinned row while there is one.
+      const host = v.dom.closest<HTMLElement>(".editor");
+      host?.classList.toggle("has-sticky", chain.length > 0);
+      host?.style.setProperty("--sticky-row-h", `${v.defaultLineHeight}px`);
       for (const it of chain) {
         const n = it.selection.start.line + 1;
         if (n > v.state.doc.lines) continue;
@@ -164,6 +168,7 @@ const plugin = ViewPlugin.fromClass(
       }
     }
     destroy() {
+      this.view.dom.closest<HTMLElement>(".editor")?.classList.remove("has-sticky");
       this.view.scrollDOM.removeEventListener("scroll", this.onScroll);
       this.box.remove();
     }

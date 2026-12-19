@@ -1141,3 +1141,31 @@
   display: inline-block;
   padding-left: var(--sp-2);
 }
+
+/* While lines are pinned, the tools dock into the right end of the first pinned
+   row (IntelliJ): same height, the editor's background, no frame; the pinned
+   text fades out before them instead of running underneath. */
+.editor.has-sticky .etools {
+  top: 0;
+  right: var(--scrollbar);
+  height: var(--sticky-row-h, 20px);
+  padding: 0 var(--sp-2) 0 var(--sp-4);
+  border: 0;
+  background: var(--c-canvas);
+  opacity: 1;
+}
+.editor.has-sticky .etool {
+  height: calc(var(--sticky-row-h, 20px) - 2px);
+}
+.editor.has-sticky .cm-sticky-row:first-child .cm-sticky-clip {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - var(--etools-w, 0px) - 32px),
+    transparent calc(100% - var(--etools-w, 0px))
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - var(--etools-w, 0px) - 32px),
+    transparent calc(100% - var(--etools-w, 0px))
+  );
+}

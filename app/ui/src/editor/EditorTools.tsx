@@ -3,7 +3,7 @@
  * file-level tools. Built-ins are the problem counts with previous/next and
  * the wrap toggle; more register with `registerEditorTool` and appear here.
  */
-import { createMemo, For, type JSX, Show } from "solid-js";
+import { createMemo, For, type JSX, onCleanup, Show } from "solid-js";
 import { keyFor } from "../core/keymap";
 import { openView } from "../core/layout";
 import { Icon } from "../kit/icons";
@@ -117,8 +117,16 @@ function Wrap() {
 }
 
 export function EditorTools(p: ToolProps) {
+  // The toolbar's width, so pinned lines can end before it when it docks into them.
+  const measure = (el: HTMLDivElement) => {
+    const ro = new ResizeObserver(() =>
+      el.parentElement?.style.setProperty("--etools-w", `${el.offsetWidth}px`),
+    );
+    ro.observe(el);
+    onCleanup(() => ro.disconnect());
+  };
   return (
-    <div class="etools" role="toolbar" aria-label="File tools">
+    <div class="etools" role="toolbar" aria-label="File tools" ref={measure}>
       <Problems {...p} />
       <For each={extra}>{(tool) => tool(p)}</For>
       <Wrap />
