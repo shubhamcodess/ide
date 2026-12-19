@@ -39,6 +39,17 @@ export function enclosing(items: OutlineItem[], line: number): OutlineItem[] {
   return [];
 }
 
+/** Scopes containing `line` (0-based), its declaration line included, outermost first: the breadcrumbs. */
+export function scopeChain(items: OutlineItem[], line: number): OutlineItem[] {
+  for (const it of items) {
+    if (it.range.start.line <= line && line <= it.range.end.line) {
+      const inner = scopeChain(it.children ?? [], line);
+      return SCOPES.test(it.kind) ? [it, ...inner] : inner;
+    }
+  }
+  return [];
+}
+
 /** At most MAX_ROWS: the outermost scope and the innermost ones. */
 function trim(chain: OutlineItem[]): OutlineItem[] {
   if (chain.length <= MAX_ROWS) return chain;

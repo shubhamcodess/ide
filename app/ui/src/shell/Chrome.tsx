@@ -6,8 +6,10 @@ import { findStack, setLens, state, switchWorkspace, toggleStack, ws } from "../
 import { unread } from "../core/notify";
 import { openPalette } from "../core/palette";
 import { status } from "../core/rpc";
+import { goTo } from "../editor/goto";
 import { lspLabel, lspState } from "../editor/lsp";
-import { cursor } from "../editor/state";
+import { activeFile, activeOutline, cursor } from "../editor/state";
+import { scopeChain } from "../editor/sticky";
 import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { problemCount } from "../views/problems";
@@ -124,6 +126,41 @@ const DAEMON_LABEL = {
   offline: "The local service is not running",
 };
 
+/** Symbol breadcrumbs of the cursor (IntelliJ shows them under the editor); a click goes there. */
+function Crumbs() {
+  const chain = () => {
+    const c = cursor();
+    return c ? scopeChain(activeOutline(), c.line - 1) : [];
+  };
+  return (
+    <Show when={chain().length > 0}>
+      <nav class="st crumbs" aria-label="Symbol breadcrumbs">
+        <For each={chain()}>
+          {(it, i) => (
+            <>
+              <Show when={i() > 0}>
+                <Icon name="chevron" size={10} class="crumb-sep rot" />
+              </Show>
+              <button
+                type="button"
+                class="crumb truncate"
+                title={`${it.kind.replace(/_/g, " ")} ${it.name}`}
+                onClick={() => {
+                  const f = activeFile();
+                  const at = it.selection.start;
+                  if (f) goTo(f.root, f.path, at.line + 1, at.col + 1);
+                }}
+              >
+                {it.name}
+              </button>
+            </>
+          )}
+        </For>
+      </nav>
+    </Show>
+  );
+}
+
 export function StatusLine() {
   return (
     <footer class="statusbar">
@@ -150,6 +187,7 @@ export function StatusLine() {
           </span>
         )}
       </Show>
+      <Crumbs />
       <span class="grow" />
       <Show when={cursor()}>
         {(c) => (

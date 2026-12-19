@@ -38,6 +38,11 @@ export interface Mode {
 export const MODES: Mode[] = [
   { prefix: ">", name: "Commands", placeholder: "Run a command" },
   { prefix: "@", name: "Symbols in file", placeholder: "Go to a symbol in this file" },
+  {
+    prefix: "#",
+    name: "Symbols in workspace",
+    placeholder: "Go to a class or symbol in any repository",
+  },
   { prefix: ":", name: "Go to line", placeholder: "Type a line number" },
   { prefix: "?", name: "Help", placeholder: "What the prefixes do" },
   {

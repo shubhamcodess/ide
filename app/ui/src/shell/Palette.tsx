@@ -60,6 +60,65 @@ function findFiles(query: string) {
     .catch(() => mine === seq && setFound([]));
 }
 
+interface SymbolHit {
+  name: string;
+  kind: string;
+  fqn: string;
+  container: string;
+  package: string;
+  detail: string;
+  locations: { root: string; path: string; line: number; col: number }[];
+}
+
+/** Classes and members of every repository in the workspace (the index's symbols). */
+const [symbols, setSymbols] = createSignal<SymbolHit[]>([]);
+let symSeq = 0;
+function findSymbols(query: string) {
+  const mine = ++symSeq;
+  if (!query) {
+    setSymbols([]);
+    return;
+  }
+  const root = ws()?.root;
+  call<{ symbols: SymbolHit[] }>("search.symbols", {
+    query,
+    limit: 60,
+    ...(root ? { roots: [root] } : {}),
+  })
+    .then((r) => mine === symSeq && setSymbols(r.symbols))
+    .catch(() => mine === symSeq && setSymbols([]));
+}
+
+const TYPE_KINDS = new Set([
+  "class",
+  "interface",
+  "enum",
+  "record",
+  "annotation",
+  "object",
+  "struct",
+  "trait",
+]);
+
+function symbolItems(): PickItem[] {
+  return symbols().flatMap((h) => {
+    const at = h.locations[0];
+    if (!at) return [];
+    const where = h.container ? `${h.package ? `${h.package}.` : ""}${h.container}` : h.package;
+    const repo = at.root.split("/").pop() ?? "";
+    return [
+      {
+        id: `wsym:${h.fqn}:${h.kind}:${h.detail}`,
+        label: `${h.name}${h.detail && !TYPE_KINDS.has(h.kind) ? h.detail : ""}`,
+        description: [h.kind.replace(/_/g, " "), where, repo].filter(Boolean).join(" · "),
+        icon: "outline" as const,
+        group: TYPE_KINDS.has(h.kind) ? "Classes" : "Symbols",
+        run: () => goTo(at.root, at.path, at.line + 1, at.col + 1),
+      },
+    ];
+  });
+}
+
 function fileItems(): PickItem[] {
   return found().map((f) => ({
     id: `file:${f.root}|${f.path}`,
@@ -115,6 +174,17 @@ function build(text: string): Row[] {
         })),
         q,
       );
+    }
+    case "#": {
+      // The index ranks; keep its order, classes first, but mark the matched letters.
+      const rows = symbolItems().map((it) => ({
+        ...it,
+        ...(match(q, it.label) ?? { hits: [], score: 0 }),
+      }));
+      return [
+        ...rows.filter((r) => r.group === "Classes"),
+        ...rows.filter((r) => r.group !== "Classes"),
+      ];
     }
     case ":": {
       const [ln, col] = q.split(":").map((x) => Number.parseInt(x, 10));
@@ -206,8 +276,10 @@ export function Palette() {
   createEffect(on(paletteText, () => setSel(firstEnabled(0, 1))));
   createEffect(
     on([paletteOpen, paletteText], ([open, text]) => {
-      if (!open || picker() || modeOf(text).prefix !== "") return;
-      findFiles(text.trim());
+      if (!open || picker()) return;
+      const prefix = modeOf(text).prefix;
+      if (prefix === "#") findSymbols(text.slice(1).trim());
+      else if (prefix === "") findFiles(text.trim());
     }),
   );
   createEffect(

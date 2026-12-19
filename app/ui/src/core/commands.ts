@@ -495,6 +495,12 @@ export function commands(): Command[] {
       run: () => void navigate("references"),
     },
     {
+      id: "ui.palette.workspaceSymbols",
+      title: "Go to class or symbol in workspace",
+      category: "Go",
+      run: () => openPalette("#"),
+    },
+    {
       id: "ui.palette.symbols",
       title: "Go to symbol in file",
       category: "Go",

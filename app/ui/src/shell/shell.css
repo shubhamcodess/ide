@@ -880,3 +880,29 @@
   color: var(--c-fg-3);
   font-size: var(--fs-2);
 }
+
+/* Symbol breadcrumbs in the status line */
+.statusbar .crumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+.statusbar .crumb {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-control);
+  max-width: 220px;
+}
+.statusbar .crumb:hover {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+.statusbar .crumb-sep {
+  flex: none;
+  opacity: 0.6;
+}
