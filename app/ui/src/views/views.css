@@ -38,30 +38,12 @@
 
 /* Editor frame */
 .editor {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-}
-.crumb-tool {
-  margin-left: auto;
-  flex: none;
-  height: 20px;
-  padding: 0 var(--sp-3);
-  border: var(--line-w) solid transparent;
-  background: transparent;
-  color: var(--c-fg-3);
-  font-size: var(--fs-2);
-}
-.crumb-tool:hover {
-  background: var(--c-control-hover);
-  color: var(--c-fg);
-}
-.crumb-tool.on {
-  border-color: var(--c-accent-line);
-  background: var(--c-accent-soft);
-  color: var(--c-accent);
 }
 .crumbs {
   display: flex;
@@ -1043,4 +1025,67 @@
   min-height: 0;
   padding: var(--sp-2) 0 0 var(--sp-3);
   background: var(--c-canvas);
+}
+
+/* The editor's floating toolbar (EditorTools): small, over the code, top right */
+.etools {
+  position: absolute;
+  top: var(--sp-2);
+  right: 18px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  background: color-mix(in srgb, var(--c-raised) 92%, transparent);
+  border: var(--line-w) solid var(--c-line);
+  opacity: 0.75;
+  transition: opacity 120ms;
+}
+.etools:hover,
+.etools:focus-within {
+  opacity: 1;
+}
+.etool {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 22px;
+  min-width: 22px;
+  justify-content: center;
+  padding: 0 var(--sp-2);
+  border: 0;
+  background: transparent;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+}
+.etool:hover {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+.etool.on {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.etool-count {
+  gap: var(--sp-3);
+}
+.etool-err,
+.etool-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.etool-err {
+  color: var(--c-danger);
+}
+.etool-warn {
+  color: var(--c-warn);
+}
+.etool-sep {
+  width: var(--line-w);
+  height: 14px;
+  margin: 0 2px;
+  background: var(--c-line);
 }

@@ -1,4 +1,5 @@
 /** Renders an arrangement: splits, gutters and stacks. Knows nothing about views. */
+
 import { createSignal, For, type JSX, Show, Suspense } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { runCommand } from "../core/commands";
@@ -19,9 +20,11 @@ import {
   stacks,
   type Workspace,
 } from "../core/layout";
+import { openContextMenu } from "../core/menu";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { VIEW_TYPES, viewTitle } from "../views/registry";
+import { tabMenu } from "./tabMenu";
 
 /** Open a menu upward when it would run past the bottom of the window. */
 export function fitMenu(el: HTMLElement) {
@@ -194,6 +197,15 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                           }
                         }}
                         onAuxClick={(e) => e.button === 1 && closeView(id)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          openContextMenu(e.clientX, e.clientY, tabMenu(props.ws, props.stack, id));
+                        }}
+                        title={
+                          view().type === "editor" && view().props?.root
+                            ? `${view().props?.root?.replace(/[\\/]+$/, "")}/${view().props?.path}`
+                            : undefined
+                        }
                       >
                         <Icon name={VIEW_TYPES[view().type]?.icon ?? "file"} size={14} />
                         <span class="truncate">{viewTitle(view())}</span>

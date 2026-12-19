@@ -11,6 +11,7 @@ import { undoRefactoring } from "../editor/apply";
 import { changeSignature } from "../editor/changeSignature";
 import { copyReference, runTestAtCursor } from "../editor/codeTools";
 import { compareWithClipboard, compareWithHead } from "../editor/compare";
+import { stepProblem } from "../editor/EditorTools";
 import { openFind } from "../editor/find";
 import { goBack, goForward } from "../editor/goto";
 import { install, lspLabel, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
@@ -359,6 +360,24 @@ export function commands(): Command[] {
       title: "Toggle word wrap",
       category: "View",
       run: () => setWrapLines(!wrapLines()),
+    },
+    {
+      id: "editor.nextProblem",
+      title: "Next problem in file",
+      category: "Go",
+      run: () => {
+        const f = activeFile();
+        if (f) stepProblem(f.root, f.path, activeSurface() ?? undefined, 1);
+      },
+    },
+    {
+      id: "editor.prevProblem",
+      title: "Previous problem in file",
+      category: "Go",
+      run: () => {
+        const f = activeFile();
+        if (f) stepProblem(f.root, f.path, activeSurface() ?? undefined, -1);
+      },
     },
     { id: "search.inFiles", title: "Find in files", category: "Search", run: () => openFind() },
     {

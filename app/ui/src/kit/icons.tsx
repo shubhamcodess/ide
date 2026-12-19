@@ -36,6 +36,11 @@ const PATHS = {
   settings: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
   lock: "M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3",
   user: "M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7zM5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2",
+  wrap: "M4 6h16M4 12h13a3 3 0 0 1 0 6h-4M15 16l-2 2 2 2M4 18h5",
+  up: "M6 15l6-6 6 6",
+  down: "M6 9l6 6 6-6",
+  error: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6",
+  warning: "M12 4l9 16H3zM12 10v4M12 17v1",
 } as const;
 
 export type IconName = keyof typeof PATHS;

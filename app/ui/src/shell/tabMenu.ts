@@ -1,0 +1,142 @@
+/**
+ * The right-click menu of a tab (IntelliJ's editor-tab menu): close variants,
+ * paths, splitting and moving, and file actions shared with the file tree.
+ * Built to grow: file items come from the tree's menu where they exist.
+ */
+
+import { runCommand } from "../core/commands";
+import {
+  activate,
+  closeView,
+  moveView,
+  type StackNode,
+  setLens,
+  splitView,
+  type ViewInst,
+  type Workspace,
+} from "../core/layout";
+import type { MenuEntry, MenuItem } from "../core/menu";
+import { notify } from "../core/notify";
+import { filesChanged, openEditors, unsavedText } from "../editor/state";
+import { treeMenu } from "../views/treeMenu";
+
+const abs = (root: string, p: string) => `${root.replace(/[\\/]+$/, "")}/${p}`;
+
+/** The file an editor tab shows, if it is an editor. */
+export function fileOf(v: ViewInst | undefined): { root: string; path: string } | null {
+  return v?.type === "editor" && v.props?.root && v.props.path
+    ? { root: v.props.root, path: v.props.path }
+    : null;
+}
+
+/** Whether an editor tab holds unsaved text. */
+export function isDirty(v: ViewInst): boolean {
+  const f = fileOf(v);
+  if (!f) return false;
+  const file = abs(f.root, f.path);
+  const ed = openEditors.get(file);
+  return unsavedText.has(file) || Boolean(ed && ed.text() !== ed.savedText());
+}
+
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    notify({ kind: "success", text: `Copied ${text}` });
+  } catch {
+    notify({ kind: "error", text: "Copying is not allowed here." });
+  }
+}
+
+export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[] {
+  const view = ws.views[id];
+  const list = stack.views;
+  const at = list.indexOf(id);
+  const closeAll = (ids: string[]) => () => {
+    for (const x of ids) closeView(x);
+  };
+  const others = list.filter((x) => x !== id);
+  const left = list.slice(0, Math.max(0, at));
+  const right = list.slice(at + 1);
+  const clean = list.filter((x) => {
+    const v = ws.views[x];
+    return v && !isDirty(v);
+  });
+  const f = fileOf(view);
+  // File actions the tree already has (rename, compare), so both menus agree.
+  const fromTree = (label: string): MenuItem | null => {
+    if (!f) return null;
+    const item = treeMenu({ root: f.root, path: f.path, dir: false }, () => filesChanged()).find(
+      (e): e is MenuItem => e !== "-" && e.label === label,
+    );
+    return item ?? null;
+  };
+  const rename = fromTree("Rename…");
+  const compare = fromTree("Compare with HEAD");
+  const where = (to: string, label: string): MenuItem => ({
+    label,
+    disabled: stack.id === to,
+    run: () => moveView(id, to),
+  });
+  return [
+    { label: "Close", run: () => closeView(id) },
+    { label: "Close other tabs", disabled: !others.length, run: closeAll(others) },
+    { label: "Close all tabs", run: closeAll([...list]) },
+    {
+      label: "Close unmodified tabs",
+      disabled: !clean.length,
+      run: closeAll(clean),
+    },
+    { label: "Close tabs to the left", disabled: !left.length, run: closeAll(left) },
+    { label: "Close tabs to the right", disabled: !right.length, run: closeAll(right) },
+    "-",
+    ...(f
+      ? ([
+          { label: "Copy path", run: () => void copy(abs(f.root, f.path)) },
+          { label: "Copy relative path", run: () => void copy(f.path) },
+          "-",
+        ] as MenuEntry[])
+      : []),
+    {
+      label: "Split right",
+      disabled: list.length < 2,
+      reason: "Needs another tab in this stack",
+      run: () => splitView(id, "row"),
+    },
+    {
+      label: "Split down",
+      disabled: list.length < 2,
+      reason: "Needs another tab in this stack",
+      run: () => splitView(id, "col"),
+    },
+    {
+      label: "Move to",
+      items: [
+        where("main", "Main (centre)"),
+        where("left", "Left"),
+        where("right", "Right"),
+        where("bottom", "Tray (bottom)"),
+      ],
+    },
+    {
+      label: "Open in Lens",
+      run: () => {
+        activate(id);
+        setLens(true);
+      },
+    },
+    ...(f
+      ? ([
+          "-",
+          {
+            label: "Select in Files",
+            run: () => {
+              activate(id);
+              runCommand("ui.files.reveal");
+            },
+          },
+          ...(compare ? [compare] : []),
+          ...(rename ? [{ ...rename, label: "Rename file…" }] : []),
+        ] as MenuEntry[])
+      : []),
+  ];
+}
