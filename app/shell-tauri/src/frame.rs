@@ -17,6 +17,8 @@ pub const BAR_HEIGHT: f64 = 40.0;
 /// AppKit's standard window buttons: 14 pt wide (16 pt tall), 6 pt apart.
 const MAC_BUTTON: (f64, f64) = (14.0, 16.0);
 const MAC_GAP: f64 = 6.0;
+/// Measured: what Tauri's light position needs beyond half the bar to centre them.
+const MAC_CENTRE_OFFSET: f64 = 2.0;
 /// The lights' distance from the window's left edge, as in AppKit's own title bar
 /// scaled to the bar (Finder and Xcode use the same margin as the gap to the top).
 const MAC_MARGIN: f64 = 14.0;
@@ -56,10 +58,11 @@ pub fn frame_for(os: &str, linux_layout: Option<&str>) -> Frame {
         "macos" => {
             let (w, _) = MAC_BUTTON;
             let group = 3.0 * w + 2.0 * MAC_GAP;
-            // Tauri's `y` sizes the title-bar area the lights sit in; measured on
-            // macOS 15, the lights' centre ends up `MAC_GAP` above `y`, so this
-            // centres them in the bar.
-            let y = BAR_HEIGHT / 2.0 + MAC_GAP;
+            // Tauri's `y` sizes the title-bar area the lights sit in, so the
+            // lights move by less than `y` does. Measured on macOS 15 in a 40 pt
+            // bar: 10 px too high at 20, 17 px too low at 26, centred at about
+            // 22, i.e. half the bar plus `MAC_CENTRE_OFFSET`.
+            let y = BAR_HEIGHT / 2.0 + MAC_CENTRE_OFFSET;
             Frame {
                 titlebar: "overlay",
                 left: strings(&["close", "minimize", "maximize"]),
@@ -175,7 +178,7 @@ mod tests {
         assert_eq!(f.inset_right, 0.0);
         let (x, y) = f.lights.unwrap();
         assert_eq!(x, 14.0);
-        assert_eq!(y, 26.0);
+        assert_eq!(y, 22.0);
     }
 
     #[test]
