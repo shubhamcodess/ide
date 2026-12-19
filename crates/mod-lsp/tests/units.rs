@@ -191,3 +191,23 @@ fn heap_follows_the_machine() {
     assert_eq!(mod_lsp::default_heap_mb(Some(64 * 1024)), 3072);
     assert_eq!(mod_lsp::default_heap_mb(None), 1024);
 }
+
+#[test]
+fn folders_without_a_build_file_use_conventional_roots() {
+    let t = tempfile::tempdir().unwrap();
+    let plain = mod_lsp::bare_project(t.path());
+    assert_eq!(plain.modules[0].sources[0].path, "");
+    std::fs::create_dir_all(t.path().join("src/main/java/a")).unwrap();
+    std::fs::create_dir_all(t.path().join("src/test/java/a")).unwrap();
+    let p = mod_lsp::bare_project(t.path());
+    let roots: Vec<&str> = p.modules[0]
+        .sources
+        .iter()
+        .map(|s| s.path.as_str())
+        .collect();
+    assert_eq!(roots, ["src/main/java", "src/test/java"]);
+    assert!(matches!(
+        p.modules[0].sources[1].kind,
+        mod_build::RootKind::Test
+    ));
+}

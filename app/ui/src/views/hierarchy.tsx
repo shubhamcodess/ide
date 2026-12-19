@@ -21,18 +21,37 @@ interface Reply {
 
 const asItem = (r: Item | { item: Item }): Item => ("name" in r ? r : r.item);
 
+/** One row per symbol, with how many times it appears (a method calling twice). */
+function grouped(list: Item[]): (Item & { count: number })[] {
+  const by = new Map<string, Item & { count: number }>();
+  for (const it of list) {
+    const k = `${it.path}|${it.name}|${it.selection?.start.line ?? ""}`;
+    const had = by.get(k);
+    if (had) had.count++;
+    else by.set(k, { ...it, count: 1 });
+  }
+  return [...by.values()];
+}
+
 function go(it: Item) {
   const rel = relative(it.path);
   const pos = it.selection?.start;
   if (rel && pos) goTo(rel.root, rel.path, pos.line + 1, pos.character + 1);
 }
 
-function Node(props: { item: Item; command: string; dir: string; depth: number }) {
+function Node(props: {
+  item: Item & { count?: number };
+  command: string;
+  dir: string;
+  depth: number;
+}) {
   const [open, setOpen] = createSignal(false);
   const [kids] = createResource(
     () => (open() ? props.item.item : null),
     async (raw) =>
-      (await call<Reply>(props.command, { item: raw, direction: props.dir })).results.map(asItem),
+      grouped(
+        (await call<Reply>(props.command, { item: raw, direction: props.dir })).results.map(asItem),
+      ),
   );
   const rel = () => relative(props.item.path)?.path ?? props.item.path ?? "";
   return (
@@ -59,6 +78,9 @@ function Node(props: { item: Item; command: string; dir: string; depth: number }
         </span>
         <span class="meta hier-kind">{props.item.kind}</span>
         <span class="truncate">{props.item.name}</span>
+        <Show when={(props.item.count ?? 1) > 1}>
+          <span class="meta num">×{props.item.count}</span>
+        </Show>
         <span class="meta truncate">{props.item.detail ?? ""}</span>
         <span class="meta truncate hier-file">{rel().split("/").pop()}</span>
       </button>
@@ -99,7 +121,7 @@ export function Hierarchy() {
         character: s.character,
         direction: s.d,
       });
-      return { of: r.of, results: r.results.map(asItem) };
+      return { of: r.of, results: grouped(r.results.map(asItem)) };
     },
   );
   return (

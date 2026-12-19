@@ -1209,7 +1209,34 @@ fn debug_bundle(ctx: &ModuleContext) -> Option<PathBuf> {
 
 /// A worktree without a recognised build: its own directory is the one
 /// source root.
-fn bare_project(root: &Path) -> mod_build::Project {
+/// The project of a folder without a build file. The conventional source
+/// roots (`src/main/java`, `src/test/java` and the Kotlin ones) are used when
+/// they exist, so packages match their folders; otherwise the folder itself.
+#[must_use]
+pub fn bare_project(root: &Path) -> mod_build::Project {
+    const CONVENTIONAL: [(&str, mod_build::RootKind); 4] = [
+        ("src/main/java", mod_build::RootKind::Main),
+        ("src/main/kotlin", mod_build::RootKind::Main),
+        ("src/test/java", mod_build::RootKind::Test),
+        ("src/test/kotlin", mod_build::RootKind::Test),
+    ];
+    let mut sources: Vec<mod_build::SourceRoot> = CONVENTIONAL
+        .iter()
+        .filter(|(p, _)| root.join(p).is_dir())
+        .map(|(p, kind)| mod_build::SourceRoot {
+            path: (*p).to_owned(),
+            kind: *kind,
+        })
+        .collect();
+    let note = if sources.is_empty() {
+        sources.push(mod_build::SourceRoot {
+            path: String::new(),
+            kind: mod_build::RootKind::Main,
+        });
+        "no build file: the folder itself is the source root"
+    } else {
+        "no build file: the conventional source folders are the source roots"
+    };
     mod_build::Project {
         root: root.to_path_buf(),
         tool: mod_build::Tool::Maven,
@@ -1219,16 +1246,13 @@ fn bare_project(root: &Path) -> mod_build::Project {
             dir: String::new(),
             coords: None,
             packaging: None,
-            sources: vec![mod_build::SourceRoot {
-                path: String::new(),
-                kind: mod_build::RootKind::Main,
-            }],
+            sources,
             depends_on: Vec::new(),
             dependencies: Vec::new(),
         }],
         build_files: Vec::new(),
         fingerprint: String::new(),
-        notes: vec!["no build file: the folder itself is the source root".to_owned()],
+        notes: vec![note.to_owned()],
     }
 }
 
