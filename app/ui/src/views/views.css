@@ -1178,3 +1178,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.etool-ok {
+  color: var(--c-ok);
+}
+.etool-ok:hover {
+  background: transparent;
+  color: var(--c-ok);
+}

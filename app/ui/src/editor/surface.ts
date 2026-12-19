@@ -113,6 +113,8 @@ export interface EditorSurface {
 export interface SurfaceOptions {
   onCursor?: (c: Cursor) => void;
   onDirty?: (dirty: boolean) => void;
+  /** The file vanished from disk (true) or is there again (false). */
+  onGone?: (gone: boolean) => void;
   onError?: (message: string) => void;
   /** Syntax issues at the latest version (after open and after every edit). */
   onIssues?: (issues: Issue[]) => void;
@@ -623,13 +625,21 @@ export async function openSurface(
 
   /** Takes the file from disk if it changed outside and nothing here is unsaved. */
   const reloadFromDisk = async () => {
-    if (!view.state.doc.eq(saved)) return;
     let disk: string | null;
     try {
       disk = (await call<{ text: string | null }>("file.read", { root, path })).text;
-    } catch {
-      return; // deleted or unreadable: keep what is shown
+      opts.onGone?.(false);
+    } catch (e) {
+      // Deleted outside the app: say so; the text (saved or not) stays in the editor.
+      if (
+        /no such file|not found|does not exist|os error 2/i.test(
+          String(e instanceof Error ? e.message : e),
+        )
+      )
+        opts.onGone?.(true);
+      return;
     }
+    if (!view.state.doc.eq(saved)) return;
     const cur = view.state.doc.toString();
     if (disk == null || disk === cur || !view.state.doc.eq(saved)) return;
     reloading = true;

@@ -9,6 +9,8 @@ import {
   setActiveOutline,
   setActiveSurface,
   setCursor,
+  setDirtyFiles,
+  setGoneFiles,
   setPendingGoto,
   setProblems,
   stickyLinesOn,
@@ -17,6 +19,7 @@ import {
 import { type EditorSurface, openSurface } from "./surface";
 
 export function RealEditor(props: { root: string; path: string; onDirty?: (d: boolean) => void }) {
+  const fileKey = () => `${props.root.replace(/[\\/]+$/, "")}/${props.path}`;
   let host: HTMLDivElement | undefined;
   let surface: EditorSurface | undefined;
   let gone = false;
@@ -41,7 +44,11 @@ export function RealEditor(props: { root: string; path: string; onDirty?: (d: bo
           latestOutline = o;
           if (activeSurface() === surface) setActiveOutline(o);
         },
-        onDirty: props.onDirty,
+        onDirty: (d) => {
+          setDirtyFiles(fileKey(), d);
+          props.onDirty?.(d);
+        },
+        onGone: (g) => setGoneFiles(fileKey(), g),
         onError: (m) => notify({ kind: "error", text: `Could not save ${props.path}: ${m}` }),
       });
       if (gone) surface.destroy();
@@ -57,7 +64,14 @@ export function RealEditor(props: { root: string; path: string; onDirty?: (d: bo
         surface.focus();
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const m = e instanceof Error ? e.message : String(e);
+      const missing = /no such file|not found|does not exist|os error 2/i.test(m);
+      if (missing) setGoneFiles(fileKey(), true);
+      setError(
+        missing
+          ? `${props.path} was deleted. Close this tab, or restore the file from the trash or Git.`
+          : m,
+      );
     } finally {
       setLoading(false);
     }

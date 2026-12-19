@@ -67,3 +67,8 @@ export function setStickyLines(on: boolean) {
   localStorage.setItem(STICKY_KEY, on ? "1" : "0");
   setStickySignal(on);
 }
+
+/** Open files with unsaved text, by absolute path (the tab shows a dot). */
+export const [dirtyFiles, setDirtyFiles] = createStore<Record<string, boolean>>({});
+/** Open files that no longer exist on disk, by absolute path (the tab is struck through). */
+export const [goneFiles, setGoneFiles] = createStore<Record<string, boolean>>({});

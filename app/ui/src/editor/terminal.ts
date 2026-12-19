@@ -5,6 +5,16 @@
  */
 import { activate, closeHooks, openView, stackOf, toggleStack, uid, ws } from "../core/layout";
 import { call } from "../core/rpc";
+import { setDirtyFiles, setGoneFiles } from "./state";
+
+closeHooks.set("editor", (v) => {
+  const root = v.props?.root;
+  const path = v.props?.path;
+  if (!root || !path) return;
+  const file = `${root.replace(/[\\/]+$/, "")}/${path}`;
+  setDirtyFiles(file, undefined as unknown as boolean);
+  setGoneFiles(file, undefined as unknown as boolean);
+});
 
 closeHooks.set("terminal", (v) => {
   const id = Number(v.props?.term);

@@ -229,6 +229,31 @@
 .tab.on .tab-x {
   visibility: visible;
 }
+/* Unsaved: a dot where the close button sits, until the tab is hovered (VS Code). */
+.tab-x.dirty {
+  visibility: visible;
+}
+.tab-x.dirty svg {
+  display: none;
+}
+.tab-x.dirty::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c-fg-2);
+}
+.tab:hover .tab-x.dirty svg {
+  display: block;
+}
+.tab:hover .tab-x.dirty::before {
+  display: none;
+}
+/* The file is gone from disk. */
+.tab-gone {
+  text-decoration: line-through;
+  color: var(--c-fg-3);
+}
 .tab-x:hover {
   background: var(--c-control-active);
   color: var(--c-fg);

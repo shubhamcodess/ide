@@ -21,10 +21,20 @@ import {
   type Workspace,
 } from "../core/layout";
 import { openContextMenu } from "../core/menu";
+import { dirtyFiles, goneFiles } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { VIEW_TYPES, viewTitle } from "../views/registry";
 import { tabMenu } from "./tabMenu";
+
+const fileOfView = (v: { type: string; props?: Record<string, string> }) =>
+  v.type === "editor" && v.props?.root
+    ? `${v.props.root.replace(/[\\/]+$/, "")}/${v.props.path}`
+    : "";
+const dirtyOf = (v: { type: string; props?: Record<string, string> }) =>
+  Boolean(dirtyFiles[fileOfView(v)]);
+const goneOf = (v: { type: string; props?: Record<string, string> }) =>
+  Boolean(goneFiles[fileOfView(v)]);
 
 /** Open a menu upward when it would run past the bottom of the window. */
 export function fitMenu(el: HTMLElement) {
@@ -231,10 +241,13 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                         }
                       >
                         <Icon name={VIEW_TYPES[view().type]?.icon ?? "file"} size={14} />
-                        <span class="truncate">{viewTitle(view())}</span>
+                        <span class="truncate" classList={{ "tab-gone": goneOf(view()) }}>
+                          {viewTitle(view())}
+                        </span>
                         <button
                           type="button"
                           class="tab-x"
+                          classList={{ dirty: dirtyOf(view()) }}
                           aria-label="Close"
                           onClick={(e) => {
                             e.stopPropagation();

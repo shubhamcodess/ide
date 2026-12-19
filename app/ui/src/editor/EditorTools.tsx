@@ -57,7 +57,17 @@ function Problems(p: ToolProps) {
     return { errors, warnings, any: list.length > 0 };
   });
   return (
-    <Show when={counts().any}>
+    <Show
+      when={counts().any}
+      fallback={
+        <>
+          <span class="etool etool-ok" title="No problems in this file">
+            <Icon name="check" size={13} />
+          </span>
+          <span class="etool-sep" />
+        </>
+      }
+    >
       <button
         type="button"
         class="etool etool-count"
