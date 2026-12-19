@@ -93,9 +93,13 @@ fn run() -> Result<(), String> {
     let perf = std::env::var_os("SHELL_PERF").is_some();
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
     let ep = attach_or_start(&paths)?;
+    // macOS: the title bar is drawn by the app (the traffic lights sit in its
+    // top bar, as in IntelliJ); elsewhere the system frame stays.
+    let titlebar = if cfg!(target_os = "macos") { "overlay" } else { "system" };
     let init = format!(
-        "window.__DAEMON__ = {};",
-        json!({ "url": ep.url, "token": ep.token })
+        "window.__DAEMON__ = {}; window.__SHELL__ = {};",
+        json!({ "url": ep.url, "token": ep.token }),
+        json!({ "platform": std::env::consts::OS, "titlebar": titlebar })
     );
 
     tauri::Builder::default()
@@ -116,12 +120,18 @@ fn run() -> Result<(), String> {
             }
         })
         .setup(move |app| {
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title(core_product::DISPLAY_NAME)
-                .inner_size(1280.0, 800.0)
-                .min_inner_size(360.0, 480.0)
-                .initialization_script(&init)
-                .build()?;
+            let window =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title(core_product::DISPLAY_NAME)
+                    .inner_size(1280.0, 800.0)
+                    .min_inner_size(360.0, 480.0)
+                    .initialization_script(&init);
+            #[cfg(target_os = "macos")]
+            let window = window
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(14.0, 20.0));
+            window.build()?;
             Ok(())
         })
         .run(tauri::generate_context!())

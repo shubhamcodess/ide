@@ -22,6 +22,14 @@
   border-bottom: var(--line-w) solid var(--c-line);
   min-width: 0;
 }
+/* macOS, app-drawn title bar: room for the traffic lights, and the bar drags the window. */
+[data-titlebar="overlay"] .topbar {
+  padding-left: 78px;
+  -webkit-user-select: none;
+}
+[data-titlebar="overlay"] .topbar .brand {
+  display: none;
+}
 .brand {
   display: grid;
   place-items: center;

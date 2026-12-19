@@ -36,8 +36,8 @@ export function TopStrip(props: { phone: boolean }) {
   );
 
   return (
-    <header class="topbar">
-      <div class="brand" aria-hidden="true">
+    <header class="topbar" data-tauri-drag-region>
+      <div class="brand" aria-hidden="true" data-tauri-drag-region>
         <span />
       </div>
       <div class="ws-switch">
@@ -78,7 +78,7 @@ export function TopStrip(props: { phone: boolean }) {
       </div>
       <Show when={project()}>
         {(p) => (
-          <span class="ctx">
+          <span class="ctx" data-tauri-drag-region>
             <span class="sep">/</span>
             <span>{p().name}</span>
             <Show when={p().branch}>

@@ -1,4 +1,13 @@
 import { render } from "solid-js/web";
+
+// The desktop shell says how the window is framed: on macOS the app draws the
+// title bar and the traffic lights sit in its top bar.
+const shell = (window as { __SHELL__?: { platform: string; titlebar: string } }).__SHELL__;
+if (shell) {
+  document.documentElement.dataset.titlebar = shell.titlebar;
+  document.documentElement.dataset.platform = shell.platform;
+}
+
 import "./kit/tokens.css";
 import "./kit/base.css";
 import "./shell/shell.css";

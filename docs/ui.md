@@ -39,6 +39,8 @@ the product owner's own list.
   meaning (a breakpoint, a radio).
 - No accent stripe down one side of a box, row, selected line or the tool in front in the dock. Selection is a background (product owner, 2026-12-19).
 - No icon off-centre in its button: icon-only buttons use `.icon-btn`, or set `padding: 0` with grid centring (the browser's default button padding pushes a small icon aside). The smoke test checks every visible one.
+- No wavy (squiggly) underline for problems. A problem is a pale wash of its colour over the exact range (danger, amber, neutral for unresolved or not indexed), with a hair-thin solid underline only where the wash would be too faint; details on hover (product owner, 2026-12-19; built in the U3 opening batch).
+- No browser-like window chrome: on macOS the traffic lights sit in the app's own top bar, never above it in a separate title strip.
 - No floating cards with gaps and shadows; no cards inside cards; no card per item.
 - No hard offset ("neo-brutalist") shadows. No shadows at all except one for overlays.
 - No 1 px hairline combined with a wide soft shadow.
