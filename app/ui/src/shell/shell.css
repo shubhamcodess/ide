@@ -219,6 +219,8 @@
   place-items: center;
   width: 18px;
   height: 18px;
+  flex: none;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;

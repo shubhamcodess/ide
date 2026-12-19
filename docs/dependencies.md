@@ -70,6 +70,9 @@ Compressed sizes are what ships in the production build (gzip). Dev-only package
 | vite-plugin-solid (dev) | compiles Solid JSX | MIT | — |
 | typescript (dev) | strict type checking | Apache-2.0 | — |
 | @biomejs/biome (dev) | lint and format | MIT | — |
+| vitest (dev) | unit tests of the UI's pure helpers (`npm test`) | MIT | — |
+| jsdom (dev) | browser globals for those tests | MIT | — |
+| @playwright/test (dev) | end-to-end smoke tests against browser mode (`npm run e2e`; downloads Chromium once) | Apache-2.0 | — |
 
 ## Desktop shell crates (`app/shell-tauri`)
 

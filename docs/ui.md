@@ -38,6 +38,7 @@ the product owner's own list.
 - No rounded corners above 2 px; no pill shapes, no circles except where a circle *is* the
   meaning (a breakpoint, a radio).
 - No accent stripe down one side of a box, row, selected line or the tool in front in the dock. Selection is a background (product owner, 2026-12-19).
+- No icon off-centre in its button: icon-only buttons use `.icon-btn`, or set `padding: 0` with grid centring (the browser's default button padding pushes a small icon aside). The smoke test checks every visible one.
 - No floating cards with gaps and shadows; no cards inside cards; no card per item.
 - No hard offset ("neo-brutalist") shadows. No shadows at all except one for overlays.
 - No 1 px hairline combined with a wide soft shadow.

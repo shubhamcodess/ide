@@ -82,7 +82,7 @@ disks and delete `target/release` after release runs.
 
 When the UI exists (phase U0 onwards), also run in `app/ui`:
 `npm run lint`, `npm run typecheck`, `npm test`, and the end-to-end tests
-against browser mode.
+against browser mode (`npm run e2e`).
 
 ## Starting a phase
 
