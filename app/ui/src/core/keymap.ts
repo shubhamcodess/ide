@@ -58,6 +58,7 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
       b("f2", "code.rename"),
       b("ctrl+shift+r", "code.refactorThis"),
       b("mod+shift+f", "search.inFiles"),
+      b("alt+z", "editor.toggleWrap"),
       b("ctrl+`", "terminal.toggle"),
       b("ctrl+shift+`", "terminal.new"),
       b("mod+shift+h", "search.replaceInFiles"),

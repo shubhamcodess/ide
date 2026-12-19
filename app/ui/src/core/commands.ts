@@ -23,7 +23,7 @@ import {
   refactorThis,
   renameSymbol,
 } from "../editor/refactor";
-import { activeFile, activeSurface, setRevealTick } from "../editor/state";
+import { activeFile, activeSurface, setRevealTick, setWrapLines, wrapLines } from "../editor/state";
 import { newTerminal, toggleTerminal } from "../editor/terminal";
 import {
   type Appearance,
@@ -354,6 +354,12 @@ export function commands(): Command[] {
     },
     { id: "terminal.toggle", title: "Terminal", category: "View", run: toggleTerminal },
     { id: "terminal.new", title: "New terminal", category: "View", run: newTerminal },
+    {
+      id: "editor.toggleWrap",
+      title: "Toggle word wrap",
+      category: "View",
+      run: () => setWrapLines(!wrapLines()),
+    },
     { id: "search.inFiles", title: "Find in files", category: "Search", run: () => openFind() },
     {
       id: "search.replaceInFiles",

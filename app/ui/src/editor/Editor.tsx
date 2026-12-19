@@ -1,5 +1,6 @@
 /** The editor view: an EditorSurface bound to one file of a root folder. */
-import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { keyFor } from "../core/keymap";
 import { notify } from "../core/notify";
 import {
   activeSurface,
@@ -10,6 +11,8 @@ import {
   setCursor,
   setPendingGoto,
   setProblems,
+  setWrapLines,
+  wrapLines,
 } from "./state";
 import { type EditorSurface, openSurface } from "./surface";
 
@@ -70,12 +73,27 @@ export function RealEditor(props: { root: string; path: string; onDirty?: (d: bo
     setCursor(null);
   });
 
+  createEffect(() => {
+    const on = wrapLines();
+    surface?.setWrap(on);
+  });
+
   return (
     <div class="editor">
       <div class="crumbs">
         <span class="fg3 truncate">{props.root.split("/").pop()}</span>
         <span class="fg3">/</span>
         <span class="last truncate">{props.path}</span>
+        <button
+          type="button"
+          class="crumb-tool"
+          classList={{ on: wrapLines() }}
+          aria-pressed={wrapLines()}
+          title={`${wrapLines() ? "Wrapping long lines" : "Long lines scroll sideways"} (Toggle word wrap${keyFor("editor.toggleWrap") ? `, ${keyFor("editor.toggleWrap")}` : ""})`}
+          onClick={() => setWrapLines(!wrapLines())}
+        >
+          Wrap
+        </button>
       </div>
       <Show when={error()}>
         <div class="editor-error">{error()}</div>

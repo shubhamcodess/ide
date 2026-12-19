@@ -37,6 +37,7 @@ import {
   hoverTooltip,
   keymap,
   lineNumbers,
+  ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
 import { render } from "solid-js/web";
@@ -56,7 +57,7 @@ import { HoverCard } from "./HoverCard";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { editorMenu } from "./menu";
 import { openLocations } from "./navigate";
-import { openEditors, setActiveFile, setActiveSurface, unsavedText } from "./state";
+import { openEditors, setActiveFile, setActiveSurface, unsavedText, wrapLines } from "./state";
 
 export interface Cursor {
   line: number;
@@ -83,6 +84,8 @@ export interface EditorSurface {
   savedText(): string;
   /** The main selection's text ("" when empty). */
   selectedText(): string;
+  /** Soft-wrap long lines, or scroll sideways. */
+  setWrap(on: boolean): void;
   /** The language-server session of this file, if any. */
   lsp(): LspFile | null;
   /** Cursor as a 0-based line and UTF-16 column. */
@@ -328,6 +331,48 @@ export function detectIndent(text: string): string {
 }
 
 /**
+ * With wrapping on, a wrapped line continues under its own indent (and a bit
+ * further), as in VS Code and IntelliJ, instead of at the left edge.
+ */
+const hangingIndent = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = this.build(view);
+    }
+    update(u: ViewUpdate) {
+      if (u.docChanged || u.viewportChanged) this.decorations = this.build(u.view);
+    }
+    build(view: EditorView): DecorationSet {
+      const b = new RangeSetBuilder<Decoration>();
+      const tab = view.state.tabSize;
+      for (const { from, to } of view.visibleRanges) {
+        for (let pos = from; pos <= to; ) {
+          const line = view.state.doc.lineAt(pos);
+          let cols = 0;
+          for (const ch of /^[\t ]*/.exec(line.text)?.[0] ?? "") cols += ch === "\t" ? tab : 1;
+          // Continuation lines sit two columns past the line's indent.
+          const hang = cols + 2;
+          b.add(
+            line.from,
+            line.from,
+            Decoration.line({
+              attributes: { style: `padding-left: calc(${hang}ch + 4px); text-indent: -${hang}ch` },
+            }),
+          );
+          pos = line.to + 1;
+        }
+      }
+      return b.finish();
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
+/** What wrapping turns on: soft wrap and the hanging indent. */
+const wrapping = [EditorView.lineWrapping, hangingIndent];
+
+/**
  * Indentation for brace languages without a parser in the editor: a new line
  * keeps the previous line's indent, one more after an opening bracket, one
  * less before a closing one.
@@ -412,6 +457,7 @@ export async function openSurface(
       : null;
 
   const searchSlot = new Compartment();
+  const wrapSlot = new Compartment();
   const completionSlot = new Compartment();
   /** Completion loads as its own chunk once the language server is ready. */
   const enableCompletion = async () => {
@@ -470,6 +516,7 @@ export async function openSurface(
         foldGutter({ markerDOM: foldMarker }),
         linkHover,
         searchSlot.of([]),
+        wrapSlot.of(wrapLines() ? wrapping : []),
         completionSlot.of([]),
         // ⌘/Ctrl+click goes to the definition.
         EditorView.domEventHandlers({
@@ -650,6 +697,9 @@ export async function openSurface(
     },
     save: saveNow,
     savedText: () => saved.toString(),
+    setWrap(on) {
+      view.dispatch({ effects: wrapSlot.reconfigure(on ? wrapping : []) });
+    },
     selectedText: () => {
       const r = view.state.selection.main;
       return view.state.sliceDoc(r.from, r.to);

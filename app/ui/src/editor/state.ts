@@ -49,3 +49,11 @@ export const unsavedText = new Map<string, { text: string; saved: string }>();
 /** Bumped when files may have changed on disk (window focus, a refactoring); the tree re-reads. */
 export const [filesTick, setFilesTick] = createSignal(0);
 export const filesChanged = () => setFilesTick((n) => n + 1);
+
+const WRAP_KEY = "ui.editor.wrap";
+/** Soft-wrap long lines in every editor (remembered). */
+export const [wrapLines, setWrapLinesSignal] = createSignal(localStorage.getItem(WRAP_KEY) === "1");
+export function setWrapLines(on: boolean) {
+  localStorage.setItem(WRAP_KEY, on ? "1" : "0");
+  setWrapLinesSignal(on);
+}

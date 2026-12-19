@@ -41,7 +41,27 @@
   flex: 1;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
+}
+.crumb-tool {
+  margin-left: auto;
+  flex: none;
+  height: 20px;
+  padding: 0 var(--sp-3);
+  border: var(--line-w) solid transparent;
+  background: transparent;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.crumb-tool:hover {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+.crumb-tool.on {
+  border-color: var(--c-accent-line);
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
 }
 .crumbs {
   display: flex;
@@ -71,11 +91,14 @@
 /* CodeMirror surface: colours from tokens, shape from tokens.css. */
 .cm-host {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
 }
+/* Bounded width: long lines scroll inside the editor instead of being clipped. */
 .cm-host .cm-editor {
   flex: 1;
+  min-width: 0;
   height: 100%;
   background: var(--c-canvas);
   color: var(--c-fg);
@@ -85,6 +108,7 @@
   outline: none;
 }
 .cm-host .cm-scroller {
+  overflow: auto;
   font-family: var(--font-mono);
   line-height: var(--lh-code);
 }
