@@ -1169,3 +1169,12 @@
     transparent calc(100% - var(--etools-w, 0px))
   );
 }
+/* Wrapping on: a pinned line is one row, cut with an ellipsis at the editor's text width. */
+.cm-host .cm-sticky.wrapped .cm-sticky-clip {
+  padding-right: var(--sp-6);
+}
+.cm-host .cm-sticky.wrapped .cm-sticky-code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

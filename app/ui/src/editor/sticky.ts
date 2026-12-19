@@ -76,7 +76,7 @@ const plugin = ViewPlugin.fromClass(
     }
     onScroll() {
       const left = this.view.scrollDOM.scrollLeft;
-      if (left !== this.scrollLeft) {
+      if (left !== this.scrollLeft && !this.view.lineWrapping) {
         this.scrollLeft = left;
         for (const el of this.box.querySelectorAll<HTMLElement>(".cm-sticky-code"))
           el.style.transform = `translateX(${-left}px)`;
@@ -123,8 +123,12 @@ const plugin = ViewPlugin.fromClass(
       const lines = chain
         .map((c) => c.selection.start.line + 1)
         .filter((n) => n <= v.state.doc.lines);
-      // Redraw when the scopes, the gutter or a pinned line's text changes.
-      const key = `${lines.map((n) => `${n}:${v.state.doc.line(n).text}`).join("\n")}|${all}|${nums}`;
+      // With wrapping on, a pinned line is one row cut off with "…" where the code
+      // wraps (as IntelliJ and VS Code); otherwise it follows sideways scrolling.
+      const wrapped = v.lineWrapping;
+      this.box.classList.toggle("wrapped", wrapped);
+      // Redraw when the scopes, the gutter, wrapping or a pinned line's text changes.
+      const key = `${lines.map((n) => `${n}:${v.state.doc.line(n).text}`).join("\n")}|${all}|${nums}|${wrapped}`;
       if (key === this.shown) return;
       this.shown = key;
       this.box.textContent = "";
@@ -151,7 +155,7 @@ const plugin = ViewPlugin.fromClass(
         const drawn = drawnLine(v, n);
         if (drawn) code.append(...[...drawn.childNodes].map((c) => c.cloneNode(true)));
         else code.textContent = v.state.doc.line(n).text;
-        code.style.transform = `translateX(${-this.scrollLeft}px)`;
+        if (!wrapped) code.style.transform = `translateX(${-this.scrollLeft}px)`;
         clip.appendChild(code);
         row.append(num, clip);
         row.addEventListener("mousedown", (e) => {
