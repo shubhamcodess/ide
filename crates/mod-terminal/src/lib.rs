@@ -231,6 +231,8 @@ impl TerminalModule {
         cmd.cwd(&p.cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        // Colour in `ls` and other BSD tools on macOS (GNU tools take TERM).
+        cmd.env("CLICOLOR", "1");
         for (k, v) in &p.env {
             cmd.env(k, v);
         }

@@ -24,15 +24,44 @@ interface ReadReply {
  */
 const starting = new Map<string, Promise<number>>();
 
+/** A CSS colour as hex: xterm.js does not read `oklch()`, so a canvas pixel converts it. */
+let probe: CanvasRenderingContext2D | null = null;
+function hex(color: string, fallback: string): string {
+  if (!color) return fallback;
+  probe ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  if (!probe) return fallback;
+  probe.clearRect(0, 0, 1, 1);
+  probe.fillStyle = fallback;
+  probe.fillStyle = color;
+  probe.fillRect(0, 0, 1, 1);
+  const [r = 0, g = 0, b = 0, a = 255] = probe.getImageData(0, 0, 1, 1).data;
+  const h = (n: number) => n.toString(16).padStart(2, "0");
+  return `#${h(r)}${h(g)}${h(b)}${a < 255 ? h(a) : ""}`;
+}
+
+const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"] as const;
+
 /** The app's colours for the terminal, read from the theme's CSS variables. */
 function theme(el: HTMLElement) {
   const css = getComputedStyle(el);
-  const v = (n: string) => css.getPropertyValue(n).trim();
+  const v = (n: string, fb = "#808080") => hex(css.getPropertyValue(n).trim(), fb);
+  const colours: Record<string, string> = {};
+  for (const name of ANSI) {
+    const cap = name[0]?.toUpperCase() + name.slice(1);
+    colours[name] = v(`--c-ansi-${name}`);
+    colours[`bright${cap}`] = v(`--c-ansi-bright-${name}`);
+  }
   return {
     background: v("--c-canvas"),
     foreground: v("--c-fg"),
     cursor: v("--c-accent"),
+    cursorAccent: v("--c-canvas"),
     selectionBackground: v("--c-accent-soft"),
+    selectionInactiveBackground: v("--c-control-hover"),
+    scrollbarSliderBackground: v("--c-control"),
+    scrollbarSliderHoverBackground: v("--c-control-hover"),
+    scrollbarSliderActiveBackground: v("--c-control-active"),
+    ...colours,
   };
 }
 
@@ -44,11 +73,20 @@ export function TerminalView(props: ViewProps) {
     const term = new Terminal({
       fontFamily: getComputedStyle(host).getPropertyValue("--font-mono").trim() || "monospace",
       fontSize: 12,
+      lineHeight: 1.15,
+      drawBoldTextInBrightColors: true,
+      minimumContrastRatio: 4.5,
       cursorBlink: true,
       scrollback: 5000,
       theme: theme(host),
       allowProposedApi: false,
     });
+    // A theme change repaints at once: the canvas cannot follow CSS variables.
+    const retheme = () => {
+      term.options.theme = theme(host);
+    };
+    window.addEventListener("themechange", retheme);
+    onCleanup(() => window.removeEventListener("themechange", retheme));
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);

@@ -167,6 +167,28 @@ export function palette(seed: string, mode: "dark" | "light" | "contrast"): Reco
     "syn-annot": ok(s.accent - 0.04, 0.08, h + 200),
     "syn-comment": n(dark ? 0.52 : 0.6),
   };
+  // The terminal's 16 colours: one lightness with the accent, hues of the
+  // usual ANSI names, blue taken by the accent itself; bright ones lighter in
+  // dark themes and darker in light ones.
+  const al = s.accent;
+  const bright = dark ? 0.08 : -0.08;
+  const ANSI: [string, number][] = [
+    ["red", 25],
+    ["green", 145],
+    ["yellow", 85],
+    ["magenta", 330],
+    ["cyan", 200],
+  ];
+  for (const [name, hue] of ANSI) {
+    out[`ansi-${name}`] = ok(al, 0.13, hue);
+    out[`ansi-bright-${name}`] = ok(al + bright, 0.14, hue);
+  }
+  out["ansi-blue"] = ok(al, Math.max(ac, 0.09), h);
+  out["ansi-bright-blue"] = ok(al + bright, Math.max(ac, 0.1), h);
+  out["ansi-black"] = dark ? n(s.raised) : n(s.fg);
+  out["ansi-bright-black"] = n(dark ? 0.55 : 0.55);
+  out["ansi-white"] = dark ? n(s.fg2) : n(s.lineStrong);
+  out["ansi-bright-white"] = dark ? n(s.fg) : n(s.panel);
   for (const [name, hue] of Object.entries(STATUS)) {
     out[name] = ok(s.accent, 0.13, hue);
     out[`${name}-soft`] = ok(s.accent, 0.13, hue, s.soft);
@@ -189,4 +211,6 @@ export function applyTheme(a: Appearance): void {
   root.style.setProperty("--density", String(DENSITY[a.density]));
   root.style.colorScheme = dark ? "dark" : "light";
   root.dataset.mode = mode;
+  // Parts that cannot follow CSS variables (the terminal's canvas) repaint on this.
+  window.dispatchEvent(new Event("themechange"));
 }
