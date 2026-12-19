@@ -24,6 +24,7 @@ import {
   renameSymbol,
 } from "../editor/refactor";
 import { activeFile, activeSurface, setRevealTick } from "../editor/state";
+import { newTerminal, toggleTerminal } from "../editor/terminal";
 import {
   type Appearance,
   applyTheme,
@@ -351,6 +352,8 @@ export function commands(): Command[] {
         if (f) void compareWithClipboard(f.root, f.path);
       },
     },
+    { id: "terminal.toggle", title: "Terminal", category: "View", run: toggleTerminal },
+    { id: "terminal.new", title: "New terminal", category: "View", run: newTerminal },
     { id: "search.inFiles", title: "Find in files", category: "Search", run: () => openFind() },
     {
       id: "search.replaceInFiles",

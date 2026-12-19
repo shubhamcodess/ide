@@ -1,0 +1,33 @@
+/**
+ * Terminal tabs (U2c): commands to open and toggle them. The shell lives in
+ * the daemon (`terminal.*`, a pseudo-terminal per tab) and outlives a hidden
+ * tab; closing the tab ends it.
+ */
+import { activate, closeHooks, openView, stackOf, toggleStack, uid, ws } from "../core/layout";
+import { call } from "../core/rpc";
+
+closeHooks.set("terminal", (v) => {
+  const id = Number(v.props?.term);
+  if (id) void call("terminal.close", { id }).catch(() => {});
+});
+
+let count = 0;
+/** A new terminal tab in the tray, in the workspace folder. */
+export function newTerminal() {
+  count++;
+  openView("terminal", { props: { title: `Terminal ${count}`, key: uid() }, where: "bottom" });
+}
+
+/** Shows the terminal (opening one if none), or folds the tray when it is in front. */
+export function toggleTerminal() {
+  const w = ws();
+  if (!w) return;
+  const v = Object.values(w.views).find((x) => x.type === "terminal");
+  if (!v) {
+    newTerminal();
+    return;
+  }
+  const s = stackOf(w.layout, v.id);
+  if (s && !s.hidden && s.active === v.id) toggleStack(s.id);
+  else activate(v.id);
+}

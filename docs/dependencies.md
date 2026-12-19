@@ -63,6 +63,8 @@ Compressed sizes are what ships in the production build (gzip). Dev-only package
 | @codemirror/autocomplete | the completion list for language-server results; loaded as its own chunk once a server is ready | MIT | 10 KB compressed, lazy |
 | @codemirror/search | find and replace in a file; loaded on first use as its own chunk | MIT | 7 KB compressed, lazy |
 | @codemirror/merge | the diff viewer (side by side and unified, unchanged lines folded); loaded when a diff opens | MIT | 11 KB compressed, lazy (the diff chunk) |
+| @xterm/xterm | the terminal view (the emulator VS Code uses); loaded when a terminal opens | MIT | with the fit addon, the terminal chunk is 84 KB compressed, lazy (budget 200 KB) |
+| @xterm/addon-fit | sizes the terminal to its panel | MIT | in the terminal chunk |
 | @codemirror/language | folding (`foldService` fed by the daemon's ranges, gutter, fold keys); no grammars ship (D-092) | MIT | editor chunk: 98.7 KB compressed in all, at the 100 KB budget |
 | vite (dev) | dev server and bundler | MIT | — |
 | vite-plugin-solid (dev) | compiles Solid JSX | MIT | — |

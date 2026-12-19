@@ -36,6 +36,7 @@ const refs = () => import("./references");
 const refactoring = () => import("./refactoring");
 const findView = () => import("./find");
 const diffView = () => import("./diff");
+const terminalView = () => import("./terminal");
 
 /**
  * Only view types with a working backend are registered. The rest (agent
@@ -99,6 +100,14 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     home: "bottom",
     singleton: true,
     component: pick(refactoring, "Refactoring"),
+  },
+  terminal: {
+    title: "Terminal",
+    icon: "terminal",
+    home: "bottom",
+    singleton: false,
+    actions: [{ icon: "plus", label: "New terminal", command: "terminal.new" }],
+    component: pick(terminalView, "TerminalView"),
   },
   diff: {
     title: "Diff",

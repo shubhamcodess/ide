@@ -179,7 +179,20 @@ export function moveView(viewId: string, toStack: string, index?: number) {
   });
 }
 
+/** Called when a view of a type is closed for good (a terminal ends its shell). */
+export const closeHooks = new Map<string, (v: ViewInst) => void>();
+
+/** Sets props of an open view (a terminal remembers its shell). */
+export function setViewProps(viewId: string, props: Record<string, string>) {
+  update((w) => {
+    const v = w.views[viewId];
+    if (v) v.props = { ...(v.props ?? {}), ...props };
+  });
+}
+
 export function closeView(viewId: string) {
+  const v = ws()?.views[viewId];
+  if (v) closeHooks.get(v.type)?.(v);
   update((w) => {
     detach(w, viewId);
     delete w.views[viewId];
