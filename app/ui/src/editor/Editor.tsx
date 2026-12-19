@@ -11,6 +11,7 @@ import {
   setCursor,
   setPendingGoto,
   setProblems,
+  stickyLinesOn,
   wrapLines,
 } from "./state";
 import { type EditorSurface, openSurface } from "./surface";
@@ -75,6 +76,10 @@ export function RealEditor(props: { root: string; path: string; onDirty?: (d: bo
   createEffect(() => {
     const on = wrapLines();
     surface?.setWrap(on);
+  });
+  createEffect(() => {
+    const on = stickyLinesOn();
+    surface?.setSticky(on);
   });
 
   return (

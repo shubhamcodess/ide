@@ -24,7 +24,15 @@ import {
   refactorThis,
   renameSymbol,
 } from "../editor/refactor";
-import { activeFile, activeSurface, setRevealTick, setWrapLines, wrapLines } from "../editor/state";
+import {
+  activeFile,
+  activeSurface,
+  setRevealTick,
+  setStickyLines,
+  setWrapLines,
+  stickyLinesOn,
+  wrapLines,
+} from "../editor/state";
 import { newTerminal, toggleTerminal } from "../editor/terminal";
 import {
   type Appearance,
@@ -378,6 +386,12 @@ export function commands(): Command[] {
         const f = activeFile();
         if (f) stepProblem(f.root, f.path, activeSurface() ?? undefined, -1);
       },
+    },
+    {
+      id: "editor.toggleStickyLines",
+      title: "Toggle sticky lines",
+      category: "View",
+      run: () => setStickyLines(!stickyLinesOn()),
     },
     { id: "search.inFiles", title: "Find in files", category: "Search", run: () => openFind() },
     {

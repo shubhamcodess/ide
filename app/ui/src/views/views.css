@@ -1093,3 +1093,51 @@
   margin: 0 2px;
   background: var(--c-line);
 }
+
+/* Sticky lines: enclosing declarations pinned over the top of the text */
+.cm-host .cm-sticky {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: var(--scrollbar);
+  z-index: 4;
+  display: none;
+  flex-direction: column;
+  background: var(--c-canvas);
+  box-shadow:
+    0 1px 0 var(--c-line),
+    0 2px 6px var(--c-shadow);
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+  line-height: var(--lh-code);
+}
+.cm-host .cm-sticky.on {
+  display: flex;
+}
+.cm-sticky-row {
+  display: flex;
+  white-space: pre;
+  color: var(--c-fg-2);
+  cursor: default;
+}
+.cm-sticky-row:hover {
+  background: var(--c-panel);
+  color: var(--c-fg);
+}
+.cm-sticky-num {
+  flex: none;
+  padding-right: var(--sp-5);
+  text-align: right;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+}
+.cm-sticky-clip {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.cm-sticky-code {
+  display: inline-block;
+  padding-left: var(--sp-2);
+}

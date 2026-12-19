@@ -57,3 +57,13 @@ export function setWrapLines(on: boolean) {
   localStorage.setItem(WRAP_KEY, on ? "1" : "0");
   setWrapLinesSignal(on);
 }
+
+const STICKY_KEY = "ui.editor.sticky";
+/** Pin enclosing class and method lines at the top while scrolling (remembered; on by default). */
+export const [stickyLinesOn, setStickySignal] = createSignal(
+  localStorage.getItem(STICKY_KEY) !== "0",
+);
+export function setStickyLines(on: boolean) {
+  localStorage.setItem(STICKY_KEY, on ? "1" : "0");
+  setStickySignal(on);
+}

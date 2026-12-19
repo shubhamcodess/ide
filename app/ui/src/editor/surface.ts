@@ -57,7 +57,15 @@ import { HoverCard } from "./HoverCard";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { editorMenu } from "./menu";
 import { openLocations } from "./navigate";
-import { openEditors, setActiveFile, setActiveSurface, unsavedText, wrapLines } from "./state";
+import {
+  openEditors,
+  setActiveFile,
+  setActiveSurface,
+  stickyLinesOn,
+  unsavedText,
+  wrapLines,
+} from "./state";
+import { outlineState, setOutline, stickyLines } from "./sticky";
 
 export interface Cursor {
   line: number;
@@ -86,6 +94,8 @@ export interface EditorSurface {
   selectedText(): string;
   /** Soft-wrap long lines, or scroll sideways. */
   setWrap(on: boolean): void;
+  /** Pin enclosing declarations at the top while scrolling. */
+  setSticky(on: boolean): void;
   /** The language-server session of this file, if any. */
   lsp(): LspFile | null;
   /** Cursor as a 0-based line and UTF-16 column. */
@@ -458,6 +468,7 @@ export async function openSurface(
 
   const searchSlot = new Compartment();
   const wrapSlot = new Compartment();
+  const stickySlot = new Compartment();
   const completionSlot = new Compartment();
   /** Completion loads as its own chunk once the language server is ready. */
   const enableCompletion = async () => {
@@ -473,7 +484,7 @@ export async function openSurface(
     structureTimer = setTimeout(async () => {
       try {
         const [outline, folding] = await Promise.all([doc.view("outline"), doc.view("folding")]);
-        view.dispatch({ effects: setFolds.of(folding) });
+        view.dispatch({ effects: [setFolds.of(folding), setOutline.of(outline)] });
         opts.onOutline?.(outline);
       } catch {
         // Structure is a convenience; the text is still correct.
@@ -517,6 +528,8 @@ export async function openSurface(
         linkHover,
         searchSlot.of([]),
         wrapSlot.of(wrapLines() ? wrapping : []),
+        outlineState,
+        stickySlot.of(stickyLinesOn() ? stickyLines : []),
         completionSlot.of([]),
         // ⌘/Ctrl+click goes to the definition.
         EditorView.domEventHandlers({
@@ -672,6 +685,7 @@ export async function openSurface(
   view.dispatch({ effects: setFolds.of(doc.snap.folding ?? []) });
   showIssues();
   if (lsp) void lsp.start(doc.text).then(enableCompletion);
+  view.dispatch({ effects: setOutline.of(doc.snap.outline ?? []) });
   opts.onOutline?.(doc.snap.outline ?? []);
 
   const surface: EditorSurface = {
@@ -697,6 +711,9 @@ export async function openSurface(
     },
     save: saveNow,
     savedText: () => saved.toString(),
+    setSticky(on) {
+      view.dispatch({ effects: stickySlot.reconfigure(on ? stickyLines : []) });
+    },
     setWrap(on) {
       view.dispatch({ effects: wrapSlot.reconfigure(on ? wrapping : []) });
     },
