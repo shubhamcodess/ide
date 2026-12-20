@@ -300,3 +300,8 @@ kbd {
 .segmented .btn + .btn {
   margin-left: -1px;
 }
+/* The chosen one keeps all four edges: its neighbour must not lie over one. */
+.segmented .btn.on {
+  position: relative;
+  z-index: 1;
+}

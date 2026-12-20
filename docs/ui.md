@@ -182,7 +182,7 @@ system's own menus, not like a web form in a box:
 
 ## 9b. Differences (product owner, 2026-12-21)
 
-Every difference uses `editor/diffKit.ts` and `kit/diff.css`: compare, refactorings, and later
+**Agreed by the product owner as the rule for every place a difference is shown.** Every difference uses `editor/diffKit.ts` and `kit/diff.css`: compare, refactorings, and later
 agent edits and pull requests. No screen draws its own.
 
 - Tones are the theme's: ok and danger drawn towards the accent (`--c-add`, `--c-del`). No fixed

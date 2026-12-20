@@ -12,6 +12,7 @@ import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
 import { compareWithHead } from "../editor/compare";
 import { filesTick, setFilesTick } from "../editor/state";
+import { Icon } from "../kit/icons";
 
 export interface Changed {
   path: string;
@@ -56,6 +57,30 @@ export const changeWord = (f: Changed) =>
       ? "new"
       : (WORD[f.index !== "." ? f.index : f.worktree] ?? "changed");
 
+/** Files builds leave behind, when a repository does not ignore them. */
+const BUILD = /(^|\/)(target|build|out|bin|dist|node_modules|\.gradle)\//;
+
+export interface Group {
+  id: "conflicts" | "changed" | "new" | "build";
+  title: string;
+  files: Changed[];
+}
+/** A repository's files by what they are; build output apart, so it hides nothing and is not staged by accident. */
+export function groupsOf(files: Changed[]): Group[] {
+  const by = (id: Group["id"], title: string, want: (f: Changed) => boolean): Group => ({
+    id,
+    title,
+    files: files.filter(want),
+  });
+  const built = (f: Changed) => f.untracked && BUILD.test(f.path);
+  return [
+    by("conflicts", "In conflict", (f) => f.conflicted),
+    by("changed", "Changed", (f) => !f.conflicted && !f.untracked),
+    by("new", "New files", (f) => f.untracked && !built(f)),
+    by("build", "Build output", built),
+  ].filter((g) => g.files.length);
+}
+
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function Changes() {
@@ -77,6 +102,11 @@ export function Changes() {
   const [picked, setPicked] = createSignal("");
   const [message, setMessage] = createSignal("");
   const [busy, setBusy] = createSignal("");
+  /** Open or closed, as the person left it; build output starts closed. */
+  const [folds, setFolds] = createSignal<Record<string, boolean>>({});
+  const isOpen = (key: string, otherwise = true) => folds()[key] ?? otherwise;
+  const fold = (key: string, otherwise = true) =>
+    setFolds({ ...folds(), [key]: !isOpen(key, otherwise) });
   const current = createMemo(
     () => (repos.latest ?? []).find((r) => r.root === picked()) ?? repos.latest?.[0],
   );
@@ -87,6 +117,11 @@ export function Changes() {
     window.addEventListener("focus", again);
     onCleanup(() => window.removeEventListener("focus", again));
   });
+
+  const sources = (r: Status) =>
+    groupsOf(r.files)
+      .filter((g) => g.id !== "build")
+      .flatMap((g) => g.files);
 
   const run = async (what: string, job: () => Promise<void>) => {
     setBusy(what);
@@ -177,18 +212,31 @@ export function Changes() {
           {(r) => (
             <section class="space">
               <div class="space-head" classList={{ on: current()?.root === r.root }}>
-                <Show when={r.files.length}>
+                <Show when={sources(r).length}>
                   <input
                     type="checkbox"
                     aria-label="Stage all"
-                    title="Stage all or none"
-                    checked={r.files.every((f) => staged(f) === "all")}
-                    onChange={(e) => void stage(r, r.files, e.currentTarget.checked)}
+                    title="Stage all or none (not build output)"
+                    checked={sources(r).length > 0 && sources(r).every((f) => staged(f) === "all")}
+                    onChange={(e) => void stage(r, sources(r), e.currentTarget.checked)}
                   />
                 </Show>
-                <button type="button" class="space-toggle" onClick={() => setPicked(r.root)}>
+                <button
+                  type="button"
+                  class="space-toggle"
+                  aria-expanded={isOpen(r.root)}
+                  onClick={() => {
+                    // The first click on another repository chooses it; the next folds it.
+                    if (current()?.root === r.root || !isOpen(r.root)) fold(r.root);
+                    setPicked(r.root);
+                  }}
+                >
+                  <Icon name="chevron" size={12} class={isOpen(r.root) ? "" : "rot"} />
                   <span class="strong truncate">{r.root.split(/[\\/]/).pop()}</span>
                   <span class="meta truncate">{r.branch ?? "no branch"}</span>
+                  <Show when={!isOpen(r.root) && r.files.length}>
+                    <span class="meta num">{r.files.length}</span>
+                  </Show>
                 </button>
                 <Show when={r.ahead || !r.upstream}>
                   <button
@@ -201,56 +249,102 @@ export function Changes() {
                   </button>
                 </Show>
               </div>
-              <For each={r.files}>
-                {(f) => (
-                  // biome-ignore lint/a11y/noStaticElementInteractions: the row's menu repeats what its button and checkbox do
-                  <div
-                    class="row change-row"
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      openContextMenu(e.clientX, e.clientY, [
-                        { label: "Compare with HEAD", run: () => compareWithHead(r.root, f.path) },
-                        "-",
-                        {
-                          label: "Discard changes…",
-                          danger: true,
-                          run: () => void discard(r, f),
-                        },
-                      ]);
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      aria-label={`Stage ${f.path}`}
-                      checked={staged(f) === "all"}
-                      ref={(el) => {
-                        el.indeterminate = staged(f) === "part";
-                      }}
-                      onChange={(e) => void stage(r, [f], e.currentTarget.checked)}
-                    />
-                    <button
-                      type="button"
-                      class="change-name"
-                      title={f.path}
-                      onClick={() => compareWithHead(r.root, f.path)}
-                    >
-                      <span class="truncate">{f.path.split("/").pop()}</span>
-                      <span class="meta truncate">{f.path.split("/").slice(0, -1).join("/")}</span>
-                    </button>
-                    <span
-                      class="change-mark"
-                      classList={{
-                        "s-danger": f.conflicted,
-                        "df-add": changeWord(f) === "new" || changeWord(f) === "added",
-                        "df-del": changeWord(f) === "deleted",
-                        fg3: changeWord(f) === "changed",
-                      }}
-                    >
-                      {changeWord(f)}
-                    </span>
-                  </div>
-                )}
-              </For>
+              <Show when={isOpen(r.root)}>
+                <For each={groupsOf(r.files)}>
+                  {(g) => {
+                    const key = `${r.root}|${g.id}`;
+                    const first = g.id !== "build";
+                    return (
+                      <>
+                        <div class="change-group">
+                          <input
+                            type="checkbox"
+                            aria-label={`Stage ${g.title.toLowerCase()}`}
+                            checked={g.files.every((f) => staged(f) === "all")}
+                            ref={(el) => {
+                              el.indeterminate =
+                                g.files.some((f) => staged(f) !== "none") &&
+                                !g.files.every((f) => staged(f) === "all");
+                            }}
+                            onChange={(e) => void stage(r, g.files, e.currentTarget.checked)}
+                          />
+                          <button
+                            type="button"
+                            class="space-toggle"
+                            aria-expanded={isOpen(key, first)}
+                            onClick={() => fold(key, first)}
+                          >
+                            <Icon
+                              name="chevron"
+                              size={12}
+                              class={isOpen(key, first) ? "" : "rot"}
+                            />
+                            <span>{g.title}</span>
+                            <span class="num fg3">{g.files.length}</span>
+                          </button>
+                        </div>
+                        <Show when={isOpen(key, first)}>
+                          <For each={g.files}>
+                            {(f) => (
+                              // biome-ignore lint/a11y/noStaticElementInteractions: the row's menu repeats what its button and checkbox do
+                              <div
+                                class="row change-row"
+                                onContextMenu={(e) => {
+                                  e.preventDefault();
+                                  openContextMenu(e.clientX, e.clientY, [
+                                    {
+                                      label: "Compare with HEAD",
+                                      run: () => compareWithHead(r.root, f.path),
+                                    },
+                                    "-",
+                                    {
+                                      label: "Discard changes…",
+                                      danger: true,
+                                      run: () => void discard(r, f),
+                                    },
+                                  ]);
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Stage ${f.path}`}
+                                  checked={staged(f) === "all"}
+                                  ref={(el) => {
+                                    el.indeterminate = staged(f) === "part";
+                                  }}
+                                  onChange={(e) => void stage(r, [f], e.currentTarget.checked)}
+                                />
+                                <button
+                                  type="button"
+                                  class="change-name"
+                                  title={f.path}
+                                  onClick={() => compareWithHead(r.root, f.path)}
+                                >
+                                  <span class="truncate">{f.path.split("/").pop()}</span>
+                                  <span class="meta truncate">
+                                    {f.path.split("/").slice(0, -1).join("/")}
+                                  </span>
+                                </button>
+                                <span
+                                  class="change-mark"
+                                  classList={{
+                                    "s-danger": f.conflicted,
+                                    "df-add": changeWord(f) === "new" || changeWord(f) === "added",
+                                    "df-del": changeWord(f) === "deleted",
+                                    fg3: changeWord(f) === "changed",
+                                  }}
+                                >
+                                  {changeWord(f)}
+                                </span>
+                              </div>
+                            )}
+                          </For>
+                        </Show>
+                      </>
+                    );
+                  }}
+                </For>
+              </Show>
             </section>
           )}
         </For>

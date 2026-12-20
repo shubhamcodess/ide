@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Changed, changeWord, staged } from "../views/changes";
+import { type Changed, changeWord, groupsOf, staged } from "../views/changes";
 
 it("tells what is staged and what happened to a file", () => {
   const f = (index: string, worktree: string, more: Partial<Changed> = {}): Changed => ({
@@ -21,4 +21,27 @@ it("tells what is staged and what happened to a file", () => {
       f("U", "U", { conflicted: true }),
     ].map(changeWord),
   ).toEqual(["added", "deleted", "new", "in conflict"]);
+});
+
+it("groups files, with build output apart", () => {
+  const f = (path: string, more: Partial<Changed> = {}): Changed => ({
+    path,
+    index: ".",
+    worktree: "M",
+    untracked: false,
+    conflicted: false,
+    ...more,
+  });
+  const got = groupsOf([
+    f("src/A.java"),
+    f("svc/target/classes/A.class", { untracked: true }),
+    f("src/B.java", { untracked: true }),
+    f("src/target.txt", { untracked: true }),
+    f("build/tracked.txt"),
+  ]);
+  expect(got.map((g) => [g.id, g.files.map((x) => x.path)])).toEqual([
+    ["changed", ["src/A.java", "build/tracked.txt"]],
+    ["new", ["src/B.java", "src/target.txt"]],
+    ["build", ["svc/target/classes/A.class"]],
+  ]);
 });

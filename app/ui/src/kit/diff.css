@@ -171,10 +171,21 @@ input[type="checkbox"]:indeterminate::before {
   transform: scale(1);
 }
 /* In Changes a box shows on rows pointed at or ticked, so the list reads as files first. */
-.change-row > input:not(:checked, :indeterminate, :focus-visible) {
+.change-group {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-5);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+}
+.changes .change-row {
+  padding-left: calc(var(--sp-5) + 18px);
+}
+:is(.change-row, .change-group) > input:not(:checked, :indeterminate, :focus-visible) {
   opacity: 0.45;
 }
-.change-row:hover > input {
+:is(.change-row, .change-group):hover > input {
   opacity: 1;
 }
 .change-mark {
