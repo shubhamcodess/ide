@@ -471,6 +471,12 @@ export function commands(): Command[] {
     { id: "nav.back", title: "Back", category: "Go", run: goBack },
     { id: "nav.forward", title: "Forward", category: "Go", run: goForward },
     {
+      id: "editor.hover",
+      title: "Show information at the cursor",
+      category: "Editor",
+      run: () => void activeSurface()?.hoverCard(),
+    },
+    {
       id: "nav.definition",
       title: "Go to definition",
       category: "Go",

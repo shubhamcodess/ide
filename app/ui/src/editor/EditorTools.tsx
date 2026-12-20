@@ -7,7 +7,8 @@ import { createMemo, For, type JSX, onCleanup, Show } from "solid-js";
 import { keyFor } from "../core/keymap";
 import { openView } from "../core/layout";
 import { Icon } from "../kit/icons";
-import { problems, setWrapLines, wrapLines } from "./state";
+import { lspState } from "./lsp";
+import { problems, setWrapLines, work, wrapLines } from "./state";
 import type { EditorSurface } from "./surface";
 
 export interface ToolProps {
@@ -60,12 +61,13 @@ function Problems(p: ToolProps) {
     <Show
       when={counts().any}
       fallback={
-        <>
+        // A Java file is clean only once its server has looked at it.
+        <Show when={!p.path.endsWith(".java") || lspState() === "ready"}>
           <span class="etool etool-ok" title="No problems in this file">
             <Icon name="check" size={13} />
           </span>
           <span class="etool-sep" />
-        </>
+        </Show>
       }
     >
       <button
@@ -126,6 +128,25 @@ function Wrap() {
   );
 }
 
+/** A slow lookup is running for this editor; a click stops it. */
+function Busy() {
+  return (
+    <Show when={work()}>
+      {(w) => (
+        <button
+          type="button"
+          class="etool"
+          aria-label={`Stop: ${w().text}`}
+          title={`${w().text}… (Escape stops it)`}
+          onClick={() => w().cancel()}
+        >
+          <span class="busy-ring" aria-hidden="true" />
+        </button>
+      )}
+    </Show>
+  );
+}
+
 export function EditorTools(p: ToolProps) {
   // The toolbar's width, so pinned lines can end before it when it docks into them.
   const measure = (el: HTMLDivElement) => {
@@ -137,6 +158,7 @@ export function EditorTools(p: ToolProps) {
   };
   return (
     <div class="etools" role="toolbar" aria-label="File tools" ref={measure}>
+      <Busy />
       <Problems {...p} />
       <For each={extra}>{(tool) => tool(p)}</For>
       <Wrap />

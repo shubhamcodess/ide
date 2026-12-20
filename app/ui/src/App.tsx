@@ -4,6 +4,7 @@ import { focusEditor } from "./core/focus";
 import { defineContext, resolveKeyDown, resolveKeyUp } from "./core/keymap";
 import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
+import { work } from "./editor/state";
 import { Keys } from "./kit/Keys";
 import { StatusLine, TopStrip } from "./shell/Chrome";
 import { ContextMenu } from "./shell/ContextMenu";
@@ -75,6 +76,10 @@ export default function App() {
     if (paletteOpen()) return;
     // The editor saves; never let the web engine's own save dialog open.
     if ((e.metaKey || e.ctrlKey) && e.code === "KeyS") e.preventDefault();
+    if (e.key === "Escape" && work()) {
+      work()?.cancel();
+      return;
+    }
     if (e.key === "Escape" && !e.defaultPrevented) {
       if (page() && !ws()) setPage(null);
       else if (ws()?.lens) setLens(false);

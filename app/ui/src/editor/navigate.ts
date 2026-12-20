@@ -4,14 +4,21 @@
  */
 import { createSignal } from "solid-js";
 import { openView, ws } from "../core/layout";
+import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
+import { call } from "../core/rpc";
 import { goTo } from "./goto";
-import type { LocateKind, Location } from "./lsp";
-import { activeSurface } from "./state";
+import type { LocateKind, Location, LspFile } from "./lsp";
+import { activeSurface, withWork } from "./state";
+import type { EditorSurface } from "./surface";
 
 export const [references, setReferences] = createSignal<{
   title: string;
   items: Location[];
+  /** The symbol looked up, to mark in the results. */
+  name?: string;
+  /** What is still being searched. */
+  busy?: string;
 } | null>(null);
 
 const TITLE: Record<LocateKind, string> = {
@@ -55,9 +62,118 @@ export function openLocations(list: Location[], kind: LocateKind) {
   openView("references", { singleton: true, where: "bottom" });
 }
 
+const DOING: Record<LocateKind, string> = {
+  definition: "Going to the declaration of",
+  implementation: "Finding implementations of",
+  type_definition: "Finding the type of",
+  references: "Finding usages of",
+};
+
 /** Run a navigation from the cursor of the active editor. */
 export async function navigate(kind: LocateKind) {
   const s = activeSurface();
+  const lsp = s?.lsp();
   if (!s) return;
-  openLocations(await s.locate(kind), kind);
+  if (kind === "references") return findUsages();
+  if (kind === "definition" && lsp) return goToDeclaration(lsp, s.at(), s.cursorPoint());
+  const found = await seek(s, kind, s.locate(kind));
+  if (found) openLocations(found, kind);
+}
+
+/** Runs a lookup with its cues: the symbol pulses, the tools and status line say what runs. */
+async function seek<T>(s: EditorSurface, kind: LocateKind, task: Promise<T>): Promise<T | null> {
+  s.seeking(true);
+  try {
+    return await withWork(`${DOING[kind]} ${s.wordAt() || "this"}`, task);
+  } finally {
+    s.seeking(false);
+  }
+}
+
+/** This many usages or fewer fit a popup at the cursor. */
+const FEW = 8;
+
+/**
+ * Usages of the symbol at the cursor: this repository first, then the
+ * workspace's others. The Usages view opens at once and fills; with `popup`
+ * (a click on a declaration) a few usages are offered at that point instead.
+ */
+export async function findUsages(popup?: { x: number; y: number } | null) {
+  const s = activeSurface();
+  const lsp = s?.lsp();
+  const name = s?.wordAt() ?? "";
+  if (!s || !name) return;
+  if (!lsp?.ready) {
+    notify({ kind: "info", text: "Usages need the Java language server; it is not ready yet." });
+    return;
+  }
+  const at = s.at();
+  const title = TITLE.references;
+  const fill = (items: Location[], busy?: string) => {
+    setReferences({ title, items, name, busy });
+    openView("references", { singleton: true, where: "bottom" });
+  };
+  if (!popup) fill([], "this repository");
+  const own = await seek(s, "references", lsp.locate("references", at.line, at.col));
+  if (!own) {
+    if (!popup) setReferences({ title, items: [], name });
+    return;
+  }
+  const many = !popup || own.length > FEW;
+  if (many) fill(own, "other repositories");
+  const others =
+    (await seek(s, "references", lsp.locate("references", at.line, at.col, true))) ?? [];
+  const all = [...own, ...others];
+  if (many || all.length > FEW) return fill(all);
+  if (!all.length) {
+    notify({ kind: "info", text: `No usages of ${name}.` });
+    return;
+  }
+  if (popup) openContextMenu(popup.x, popup.y, await asMenu(all, () => fill(all)));
+}
+
+/** A few usages as a menu: file, line and the code there. */
+async function asMenu(list: Location[], openAll: () => void): Promise<MenuEntry[]> {
+  const texts = new Map<string, string[]>();
+  for (const l of list) {
+    const rel = relative(l.path);
+    if (!rel || texts.has(rel.path)) continue;
+    const r = await call<{ text?: string | null }>("file.read", rel).catch(() => null);
+    texts.set(rel.path, (r?.text ?? "").split(/\r?\n/));
+  }
+  const entries: MenuEntry[] = list.map((l) => {
+    const rel = relative(l.path);
+    const line = l.range.start.line;
+    const code = (texts.get(rel?.path ?? "")?.[line] ?? "").trim();
+    return {
+      label: `${(rel?.path ?? l.uri).split("/").pop()}:${line + 1}   ${code.length > 72 ? `${code.slice(0, 71)}…` : code}`,
+      run: () => show(l),
+    };
+  });
+  return [...entries, "-", { label: "Open in Usages", run: openAll }];
+}
+
+/**
+ * Go to the declaration; on a declaration itself there is nowhere to go, so its
+ * usages are shown instead (IntelliJ).
+ */
+export async function goToDeclaration(
+  lsp: LspFile,
+  at: { line: number; col: number },
+  point: { x: number; y: number } | null,
+) {
+  const s = activeSurface();
+  if (!s) return;
+  const list = await seek(s, "definition", lsp.locate("definition", at.line, at.col));
+  if (!list) return;
+  const here = list.some(
+    (l) =>
+      l.path !== null &&
+      lsp.owns(l.path) &&
+      l.range.start.line === at.line &&
+      l.range.start.character <= at.col &&
+      at.col <= l.range.end.character,
+  );
+  if (here) await findUsages(point);
+  else openLocations(list, "definition");
 }

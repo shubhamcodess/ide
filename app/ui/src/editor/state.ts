@@ -10,6 +10,38 @@ export const [docInfo, setDocInfo] = createSignal<{
   crlf: boolean;
 } | null>(null);
 
+/** Something slow the person asked for (a search, a lookup), with how to give it up. */
+export const [work, setWork] = createSignal<{ text: string; cancel: () => void } | null>(null);
+
+/**
+ * Shows `text` while `task` runs, once it has taken longer than a blink.
+ * Gives null when the person cancelled (Escape) or started something else.
+ */
+export async function withWork<T>(text: string, task: Promise<T>): Promise<T | null> {
+  let off = false;
+  let giveUp: (v: null) => void = () => {};
+  const cancelled = new Promise<null>((r) => {
+    giveUp = r;
+  });
+  work()?.cancel();
+  const mine = {
+    text,
+    cancel: () => {
+      off = true;
+      giveUp(null);
+    },
+  };
+  const timer = setTimeout(() => {
+    if (!off) setWork(mine);
+  }, 250);
+  try {
+    return await Promise.race([task, cancelled]);
+  } finally {
+    clearTimeout(timer);
+    if (work() === mine) setWork(null);
+  }
+}
+
 /** The editor that last had focus, for commands that act on it. */
 export const [activeSurface, setActiveSurface] = createSignal<EditorSurface | null>(null);
 

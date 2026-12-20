@@ -34,13 +34,11 @@ import {
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
-  hoverTooltip,
   keymap,
   lineNumbers,
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
-import { render } from "solid-js/web";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
@@ -53,10 +51,11 @@ import {
   type TextEdit,
   TOKEN_KINDS,
 } from "./doc";
-import { HoverCard } from "./HoverCard";
+import { hover, hoverAtCursor } from "./hover";
+import { currentIssues, issueMarks, setFreshness, showIssues } from "./issues";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { editorMenu } from "./menu";
-import { openLocations } from "./navigate";
+import { goToDeclaration } from "./navigate";
 import { refreshRunLenses, runGutter } from "./runGutter";
 import {
   openEditors,
@@ -103,6 +102,14 @@ export interface EditorSurface {
   at(): Pos;
   /** The main selection as 0-based lines and UTF-16 columns (start = end when empty). */
   selection(): { start: Pos; end: Pos };
+  /** The word at the cursor ("" when none). */
+  wordAt(): string;
+  /** Mark the word at the cursor while a lookup runs for it. */
+  seeking(on: boolean): void;
+  /** Screen position just under the cursor, for a popup. */
+  cursorPoint(): { x: number; y: number } | null;
+  /** Open the hover card at the cursor. */
+  hoverCard(): Promise<boolean>;
   /** Show parameter hints for the call around the cursor. */
   parameterHints(): Promise<void>;
   /** Open the find bar (with replace focused when asked); loads search on first use. */
@@ -129,39 +136,20 @@ function offset(state: EditorState, p: Pos): number {
   return line.from + Math.min(p.col, line.length);
 }
 
-const setIssues = StateEffect.define<DecorationSet>();
-const issueField = StateField.define<DecorationSet>({
+/** The symbol a slow lookup is running for: it pulses softly until the answer is there. */
+const setSeeking = StateEffect.define<{ from: number; to: number } | null>();
+const seekingField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(deco, tr) {
-    let next = deco.map(tr.changes);
-    for (const e of tr.effects) if (e.is(setIssues)) next = e.value;
-    return next;
+    for (const e of tr.effects)
+      if (e.is(setSeeking))
+        return e.value
+          ? Decoration.set(Decoration.mark({ class: "cm-seeking" }).range(e.value.from, e.value.to))
+          : Decoration.none;
+    return deco.map(tr.changes);
   },
   provide: (f) => EditorView.decorations.from(f),
 });
-
-function issueMarks(state: EditorState, issues: Issue[]): DecorationSet {
-  const marks = issues
-    .map((i) => {
-      const from = offset(state, i.range.start);
-      let to = offset(state, i.range.end);
-      if (to <= from) to = Math.min(from + 1, state.doc.lineAt(from).to);
-      return {
-        from,
-        to,
-        message: i.message,
-        severity: i.severity ?? "error",
-        source: i.source ?? "syntax",
-      };
-    })
-    .filter((m) => m.to > m.from)
-    .sort((a, b) => a.from - b.from);
-  const b = new RangeSetBuilder<Decoration>();
-  for (const m of marks) {
-    b.add(m.from, m.to, Decoration.mark({ class: `cm-issue ${m.severity}`, issue: m }));
-  }
-  return b.finish();
-}
 
 const setFolds = StateEffect.define<Fold[]>();
 const foldField = StateField.define<Fold[]>({
@@ -450,25 +438,28 @@ export async function openSurface(
   };
 
   // Syntax issues (tree-sitter, instant) and server diagnostics (JDT LS) are shown together.
-  let syntax: Issue[] = [];
-  let semantic: Issue[] = [];
-  const showIssues = () => {
-    const all = [...syntax, ...semantic];
-    view.dispatch({ effects: setIssues.of(issueMarks(view.state, all)) });
-    opts.onIssues?.(all);
+  const issues = (origin: "syntax" | "server", list: Issue[]) => {
+    showIssues(view, origin, list);
+    opts.onIssues?.(currentIssues(view.state));
   };
   const lsp =
     doc.snap.language === "java"
       ? new LspFile(
           `${root.replace(/[\\/]+$/, "")}/${path}`,
-          (d) => {
-            semantic = d;
-            showIssues();
+          (d, current) => {
+            issues("server", d);
+            setFreshness(view, current ? "current" : "stale");
           },
           () => view.state.doc.toString(),
         )
       : null;
 
+  // Set below, before anything the person does can reach it.
+  let surface: EditorSurface;
+  const activate = () => {
+    setActiveSurface(surface);
+    setActiveFile({ root, path });
+  };
   const searchSlot = new Compartment();
   const wrapSlot = new Compartment();
   const stickySlot = new Compartment();
@@ -526,7 +517,8 @@ export async function openSurface(
         drawSelection(),
         highlightActiveLine(),
         tokenField,
-        issueField,
+        issueMarks,
+        seekingField,
         foldField,
         daemonFolds,
         codeFolding(),
@@ -558,36 +550,14 @@ export async function openSurface(
             if (pos == null) return false;
             e.preventDefault();
             v.dispatch({ selection: { anchor: pos } });
+            setActiveSurface(surface);
+            setActiveFile({ root, path });
             const line = v.state.doc.lineAt(pos);
-            void lsp
-              .locate("definition", line.number - 1, pos - line.from)
-              .then((l) => openLocations(l, "definition"));
+            void goToDeclaration(lsp, { line: line.number - 1, col: pos - line.from }, e);
             return true;
           },
         }),
-        hoverTooltip(async (v, pos) => {
-          // Problems under the pointer first, then the server's type and docs.
-          const here: { message: string; severity: string; source: string }[] = [];
-          v.state.field(issueField).between(pos, pos + 1, (_f, _t, d) => {
-            const issue = (
-              d.spec as { issue?: { message: string; severity: string; source: string } }
-            ).issue;
-            if (issue) here.push(issue);
-          });
-          const line = v.state.doc.lineAt(pos);
-          const text = lsp ? await lsp.hover(line.number - 1, pos - line.from) : null;
-          if (!here.length && !text) return null;
-          return {
-            pos,
-            above: true,
-            create: () => {
-              const dom = document.createElement("div");
-              dom.className = "hover-card";
-              const dispose = render(() => HoverCard({ issues: here, text }), dom);
-              return { dom, destroy: dispose };
-            },
-          };
-        }),
+        hover(lsp, activate),
         keymap.of([
           { key: "Mod-s", run: save },
           indentWithTab,
@@ -604,9 +574,8 @@ export async function openSurface(
             lsp?.changed(() => view.state.doc.toString());
             void doc
               .edit(edits, () => view.state.doc.toString())
-              .then((issues) => {
-                syntax = issues;
-                showIssues();
+              .then((found) => {
+                issues("syntax", found);
                 refreshTokens();
                 refreshStructure();
               });
@@ -695,9 +664,9 @@ export async function openSurface(
         text: `${path} changed on disk while its tab was hidden; your unsaved text is kept (save to overwrite).`,
       });
   }
-  syntax = doc.snap.issues ?? [];
+
   view.dispatch({ effects: setFolds.of(doc.snap.folding ?? []) });
-  showIssues();
+  issues("syntax", doc.snap.issues ?? []);
   if (lsp) {
     void lsp.start(doc.text);
     setTimeout(() => void enableCompletion(), 0);
@@ -707,7 +676,7 @@ export async function openSurface(
     void refreshRunLenses(view, root, file);
   opts.onOutline?.(doc.snap.outline ?? []);
 
-  const surface: EditorSurface = {
+  surface = {
     file,
     text: () => view.state.doc.toString(),
     setText(text, history = true) {
@@ -772,6 +741,20 @@ export async function openSurface(
       const { from, to } = view.state.selection.main;
       return { start: pos(from), end: pos(to) };
     },
+    wordAt() {
+      const w = view.state.wordAt(view.state.selection.main.head);
+      return w ? view.state.sliceDoc(w.from, w.to) : "";
+    },
+    seeking(on) {
+      const w = on ? view.state.wordAt(view.state.selection.main.head) : null;
+      if (!view.dom.isConnected) return;
+      view.dispatch({ effects: setSeeking.of(w ? { from: w.from, to: w.to } : null) });
+    },
+    cursorPoint() {
+      const c = view.coordsAtPos(view.state.selection.main.head);
+      return c ? { x: c.left, y: c.bottom + 4 } : null;
+    },
+    hoverCard: () => hoverAtCursor(view, lsp, activate),
     async parameterHints() {
       if (!lsp?.ready) return;
       const m = await import("./complete");

@@ -1,6 +1,7 @@
 /** Usages and other multi-location results, grouped by file; click to go there. */
 import { createMemo, createResource, For, Show } from "solid-js";
 import { call } from "../core/rpc";
+import type { Location } from "../editor/lsp";
 import { references, relative, show } from "../editor/navigate";
 
 /** Lines of a workspace file, read once per result group (files outside the workspace: none). */
@@ -29,6 +30,14 @@ function Preview(props: { text: string | undefined; from: number; to: number }) 
   );
 }
 
+/** The symbol's name inside a result (the server's range can cover a whole call). */
+function nameIn(l: Location, text: string | undefined, name?: string) {
+  const from = l.range.start.character;
+  const at = name && text ? text.indexOf(name, from) : -1;
+  if (name && at >= 0) return { from: at, to: at + name.length };
+  return { from, to: l.range.start.line === l.range.end.line ? l.range.end.character : from };
+}
+
 export function References() {
   const groups = createMemo(() => {
     const by = new Map<string, NonNullable<ReturnType<typeof references>>["items"]>();
@@ -47,9 +56,23 @@ export function References() {
     >
       {(r) => (
         <div class="list scroll" role="tree" aria-label={r().title}>
-          <div class="ref-head meta">
-            {r().title}: {r().items.length} in {groups().length}{" "}
-            {groups().length === 1 ? "file" : "files"}
+          <div class="ref-head meta" role="status">
+            <Show when={r().busy}>
+              <span class="busy-ring" aria-hidden="true" />
+            </Show>
+            <span>
+              <Show
+                when={r().items.length || r().busy}
+                fallback={`No ${r().title.toLowerCase()}${r().name ? ` of ${r().name}` : ""}`}
+              >
+                {r().title}
+                {r().name ? ` of ${r().name}` : ""}
+                {r().items.length
+                  ? `: ${r().items.length} in ${groups().length} ${groups().length === 1 ? "file" : "files"}`
+                  : ""}
+                {r().busy ? ` · searching ${r().busy}…` : ""}
+              </Show>
+            </span>
           </div>
           <For each={groups()}>
             {([file, items]) => (
@@ -80,12 +103,7 @@ export function References() {
                           <span class="meta mono num ref-pos">{l.range.start.line + 1}</span>
                           <Preview
                             text={lines()?.[l.range.start.line]}
-                            from={l.range.start.character}
-                            to={
-                              l.range.start.line === l.range.end.line
-                                ? l.range.end.character
-                                : l.range.start.character
-                            }
+                            {...nameIn(l, lines()?.[l.range.start.line], r().name)}
                           />
                         </button>
                       )}

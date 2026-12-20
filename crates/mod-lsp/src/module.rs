@@ -356,6 +356,12 @@ struct PosParams {
     /// For usages: also search the other repositories of this workspace folder.
     #[serde(default)]
     workspace: Option<PathBuf>,
+    /// For usages: only those of the other repositories.
+    #[serde(default)]
+    others_only: bool,
+    /// For usages: whether the declaration counts as one (it does if unset).
+    #[serde(default)]
+    declaration: Option<bool>,
 }
 
 /// A hierarchy query: a position to start from, or an item from an earlier
@@ -1564,11 +1570,14 @@ impl Module for LspModule {
                 let method = if command == "lsp.definition" {
                     "textDocument/definition"
                 } else {
-                    req["context"] = json!({ "includeDeclaration": true });
+                    req["context"] = json!({ "includeDeclaration": q.declaration.unwrap_or(true) });
                     "textDocument/references"
                 };
-                let r = inner.request(&server, method, req).await?;
-                let mut locs = locations(&r);
+                let mut locs = if q.others_only {
+                    Vec::new()
+                } else {
+                    locations(&inner.request(&server, method, req).await?)
+                };
                 let (Some(ws), "lsp.references") = (&q.workspace, command) else {
                     return Ok(json!({ "locations": locs }));
                 };

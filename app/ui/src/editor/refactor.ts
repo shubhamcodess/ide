@@ -11,6 +11,7 @@ import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
 import { applyEditSet, type EditSet } from "./apply";
 import { changeSignature } from "./changeSignature";
+import type { LspFile } from "./lsp";
 import { offerEditSet } from "./preview";
 import { activeSurface } from "./state";
 
@@ -216,6 +217,31 @@ async function actionPicker(title: string, only?: string[]) {
       return refactoring && (!needle || "rename".includes(needle)) ? [rename, ...list] : list;
     },
   });
+}
+
+/** The fixes for a problem, best first, for the hover card. */
+export async function quickFixes(
+  lsp: LspFile,
+  start: { line: number; col: number },
+  end: { line: number; col: number },
+): Promise<{ title: string; run: () => void }[]> {
+  try {
+    const r = await call<{ actions?: Action[] }>("lsp.code_actions", {
+      path: lsp.path,
+      line: start.line,
+      character: start.col,
+      end_line: end.line,
+      end_character: end.col,
+      only: ["quickfix"],
+    });
+    return (r.actions ?? [])
+      .filter((a) => !a.disabled)
+      .sort((a, b) => Number(b.preferred ?? false) - Number(a.preferred ?? false))
+      .slice(0, 3)
+      .map((a) => ({ title: a.title, run: () => void runAction(a) }));
+  } catch {
+    return [];
+  }
 }
 
 async function runAction(a: Action) {

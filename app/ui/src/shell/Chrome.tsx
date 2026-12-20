@@ -8,7 +8,7 @@ import { openPalette } from "../core/palette";
 import { status } from "../core/rpc";
 import { goTo } from "../editor/goto";
 import { lspLabel, lspState } from "../editor/lsp";
-import { activeFile, activeOutline, cursor } from "../editor/state";
+import { activeFile, activeOutline, cursor, work } from "../editor/state";
 import { scopeChain } from "../editor/sticky";
 import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
@@ -192,6 +192,19 @@ export function StatusLine() {
       </Show>
       <Crumbs />
       <span class="grow" />
+      <Show when={work()}>
+        {(w) => (
+          <button
+            type="button"
+            class="st st-btn"
+            aria-live="polite"
+            title="Escape stops it"
+            onClick={() => w().cancel()}
+          >
+            <span class="busy-ring" aria-hidden="true" /> {w().text}…
+          </button>
+        )}
+      </Show>
       <Show when={cursor()}>
         {(c) => (
           <span class="st num">

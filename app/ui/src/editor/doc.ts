@@ -24,7 +24,7 @@ export interface Issue {
   range: Range;
   message: string;
   /** Syntax issues are errors; language-server diagnostics carry their own severity. */
-  severity?: "error" | "warning" | "info";
+  severity?: "error" | "warning" | "info" | "unresolved";
   /** Where it came from: the syntax check or the language server ("Java"). */
   source?: string;
 }

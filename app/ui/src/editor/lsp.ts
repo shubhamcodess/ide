@@ -47,8 +47,11 @@ function watchStops() {
 }
 
 const told = new Set<string>();
+/** The last opened repository's libraries are unknown: names from them are unresolved, not wrong. */
+export const [noLibraries, setNoLibraries] = createSignal(false);
 /** Once per server: its libraries could not be resolved, so imports will show as errors. */
 function tellLibraries(service?: string, error?: string) {
+  setNoLibraries(Boolean(error));
   if (!service || !error || told.has(service)) return;
   told.add(service);
   notify({
@@ -135,7 +138,14 @@ const toIssue = (d: LspDiagnostic): Issue => ({
   },
   message: d.message,
   source: "Java",
-  severity: d.severity === 2 ? "warning" : d.severity && d.severity > 2 ? "info" : "error",
+  severity:
+    d.severity === 2
+      ? "warning"
+      : d.severity && d.severity > 2
+        ? "info"
+        : noLibraries() && /cannot be resolved/.test(d.message)
+          ? "unresolved"
+          : "error",
 });
 
 /** One file's session with the language server. */
@@ -143,10 +153,11 @@ export class LspFile {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private open = false;
   private disposed = false;
+  private pulls = 0;
 
   constructor(
     readonly path: string,
-    private readonly onDiagnostics: (issues: Issue[]) => void,
+    private readonly onDiagnostics: (issues: Issue[], current: boolean) => void,
     readonly text: () => string,
   ) {
     live.add(this);
@@ -156,7 +167,7 @@ export class LspFile {
   /** The server was stopped: forget the open state and clear its diagnostics. */
   detach() {
     this.open = false;
-    this.onDiagnostics([]);
+    this.onDiagnostics([], false);
   }
 
   /** Open the file in the server (starts it on demand). */
@@ -199,14 +210,28 @@ export class LspFile {
 
   private async pull(waitMs: number) {
     try {
-      const r = await call<{ diagnostics: LspDiagnostic[] }>("lsp.diagnostics", {
-        path: this.path,
-        wait_ms: waitMs,
-      });
-      if (!this.disposed) this.onDiagnostics((r.diagnostics ?? []).map(toIssue));
+      // While the server is still working on this text, keep asking (a first start takes a while).
+      for (let tries = 0; tries < 6; tries++) {
+        const mine = ++this.pulls;
+        const r = await call<{ diagnostics: LspDiagnostic[]; current?: boolean }>(
+          "lsp.diagnostics",
+          { path: this.path, wait_ms: waitMs },
+          waitMs + 15_000,
+        );
+        if (this.disposed || mine !== this.pulls) return;
+        const current = r.current !== false;
+        if (current || r.diagnostics?.length)
+          this.onDiagnostics((r.diagnostics ?? []).map(toIssue), current);
+        if (current) return;
+      }
     } catch {
       // Diagnostics are a convenience.
     }
+  }
+
+  /** Whether an absolute path (the server resolves links, so `/private/var` for `/var`) is this file. */
+  owns(path: string) {
+    return path === this.path || path.endsWith(this.path) || this.path.endsWith(path);
   }
 
   get ready() {
@@ -255,15 +280,28 @@ export class LspFile {
   }
 
   /** Definition, implementation, type definition or references at a position. */
-  async locate(kind: LocateKind, line: number, character: number): Promise<Location[]> {
+  async locate(
+    kind: LocateKind,
+    line: number,
+    character: number,
+    /** For usages: those of the workspace's other repositories instead of this one's. */
+    others = false,
+  ): Promise<Location[]> {
     if (!this.open) return [];
     try {
       // Usages also look in the workspace's other repositories (the daemon confirms each).
-      const workspace = kind === "references" ? ws()?.root : undefined;
+      const workspace = others ? ws()?.root : undefined;
+      if (others && !workspace) return [];
       const r = await call<{ locations?: Location[] }>(
         `lsp.${kind}`,
-        { path: this.path, line, character, ...(workspace ? { workspace } : {}) },
-        workspace ? 120_000 : undefined,
+        {
+          path: this.path,
+          line,
+          character,
+          ...(kind === "references" ? { declaration: false } : {}),
+          ...(workspace ? { workspace, others_only: true } : {}),
+        },
+        kind === "references" ? 120_000 : undefined,
       );
       return r.locations ?? [];
     } catch {
