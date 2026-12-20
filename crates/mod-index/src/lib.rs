@@ -145,7 +145,12 @@ impl IndexModule {
     }
 
     /// Indexes `root` unless it already is, and starts watching it.
-    async fn ensure(&self, root: &Path, force: bool) -> R<Option<core_index::IndexReport>> {
+    async fn ensure(
+        &self,
+        ctx: &ModuleContext,
+        root: &Path,
+        force: bool,
+    ) -> R<Option<core_index::IndexReport>> {
         let ix = self.indexer()?;
         let root = canonical(root);
         if !root.is_dir() {
@@ -155,6 +160,8 @@ impl IndexModule {
         if !force && ix.worktrees().contains(&root) {
             return Ok(None);
         }
+        // Big folders take a while the first time; the status line says so.
+        let _ = ctx.emit("index.started", json!({ "root": root }));
         let report = blocking({
             let ix = Arc::clone(&ix);
             let root = root.clone();
@@ -164,7 +171,12 @@ impl IndexModule {
                 Ok(rep)
             }
         })
-        .await?;
+        .await;
+        let _ = ctx.emit(
+            "index.finished",
+            json!({ "root": root, "ok": report.is_ok() }),
+        );
+        let report = report?;
         self.watcher.watch(&ix, &root);
         Ok(Some(report))
     }
@@ -193,7 +205,7 @@ impl IndexModule {
         roots.dedup();
         let mut out = Vec::with_capacity(roots.len());
         for r in roots {
-            match self.ensure(&r, false).await {
+            match self.ensure(ctx, &r, false).await {
                 Ok(_) => out.push(r),
                 Err(e) => tracing::warn!(root = %r.display(), error = %e, "worktree skipped"),
             }
@@ -276,7 +288,7 @@ impl Module for IndexModule {
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
-                ledger_events: Vec::new(),
+                ledger_events: vec!["index.started".to_owned(), "index.finished".to_owned()],
             },
         }
     }
@@ -300,7 +312,7 @@ impl Module for IndexModule {
         match command {
             "index.add" | "index.refresh" => {
                 let PathParam { path } = params(p)?;
-                let rep = self.ensure(&path, command == "index.refresh").await?;
+                let rep = self.ensure(ctx, &path, command == "index.refresh").await?;
                 Ok(json!({ "root": canonical(&path), "report": rep }))
             }
             "index.remove" => {
@@ -349,7 +361,7 @@ impl Module for IndexModule {
             "nav.resolve" | "nav.members" => {
                 let members = command == "nav.members";
                 let rp: ResolveParams = params(p)?;
-                self.ensure(&rp.root, false).await?;
+                self.ensure(ctx, &rp.root, false).await?;
                 blocking(move || {
                     let text = match rp.text {
                         Some(t) => t,

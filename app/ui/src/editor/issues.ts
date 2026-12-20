@@ -25,7 +25,8 @@ import {
 } from "@codemirror/view";
 import type { Issue, Pos } from "./doc";
 
-export type Origin = "syntax" | "server";
+export type Origin = "syntax" | "server" | "build";
+const ORIGINS: Origin[] = ["syntax", "server", "build"];
 export type Severity = NonNullable<Issue["severity"]>;
 export interface ShownIssue {
   message: string;
@@ -38,6 +39,7 @@ export type Freshness = "current" | "stale" | "unchecked";
 interface Sets {
   syntax: DecorationSet;
   server: DecorationSet;
+  build: DecorationSet;
   fresh: Freshness;
 }
 
@@ -47,13 +49,20 @@ const setFresh = StateEffect.define<Freshness>();
 const RANK: Record<Severity, number> = { error: 3, warning: 2, unresolved: 1, info: 0 };
 
 const field = StateField.define<Sets>({
-  create: () => ({ syntax: Decoration.none, server: Decoration.none, fresh: "unchecked" }),
+  create: () => ({
+    syntax: Decoration.none,
+    server: Decoration.none,
+    build: Decoration.none,
+    fresh: "unchecked",
+  }),
   update(sets, tr) {
     let next = sets;
     if (tr.docChanged) {
       next = {
         syntax: sets.syntax.map(tr.changes),
         server: sets.server.map(tr.changes),
+        // A build speaks of the text it saw: gone with the first edit.
+        build: Decoration.none,
         fresh: sets.fresh === "current" ? "stale" : sets.fresh,
       };
     }
@@ -66,6 +75,7 @@ const field = StateField.define<Sets>({
   provide: (f) => [
     EditorView.decorations.from(f, (s) => s.syntax),
     EditorView.decorations.from(f, (s) => s.server),
+    EditorView.decorations.from(f, (s) => s.build),
     EditorView.editorAttributes.from(f, (s) => ({ "data-issues": s.fresh })),
   ],
 });
@@ -113,7 +123,7 @@ export function currentIssues(state: EditorState): Issue[] {
     return { line: line.number - 1, col: o - line.from };
   };
   const sets = state.field(field);
-  for (const set of [sets.syntax, sets.server]) {
+  for (const set of ORIGINS.map((o) => sets[o])) {
     set.between(0, state.doc.length, (from, to, d) => {
       out.push({ ...(d.spec.issue as ShownIssue), range: { start: pos(from), end: pos(to) } });
     });
@@ -125,7 +135,7 @@ export function currentIssues(state: EditorState): Issue[] {
 export function issuesAt(state: EditorState, at: number) {
   const here: (ShownIssue & { from: number; to: number })[] = [];
   const sets = state.field(field);
-  for (const set of [sets.syntax, sets.server]) {
+  for (const set of ORIGINS.map((o) => sets[o])) {
     set.between(at, at, (from, to, d) => {
       const i = d.spec.issue as ShownIssue;
       // One mistake often comes from both checks in the same words.
@@ -154,7 +164,7 @@ const TONES: Record<Severity, NumberTone> = {
 function worst(state: EditorState): Map<number, Severity> {
   const by = new Map<number, Severity>();
   const sets = state.field(field);
-  for (const set of [sets.syntax, sets.server]) {
+  for (const set of ORIGINS.map((o) => sets[o])) {
     set.between(0, state.doc.length, (from, _to, d) => {
       const { severity } = d.spec.issue as ShownIssue;
       if (severity === "info") return;
@@ -210,7 +220,7 @@ function noteAt(state: EditorState): DecorationSet {
   if (sets.fresh !== "current") return Decoration.none;
   const line = state.doc.lineAt(state.selection.main.head);
   let best: ShownIssue | null = null;
-  for (const set of [sets.server, sets.syntax]) {
+  for (const set of [sets.server, sets.syntax, sets.build]) {
     set.between(line.from, line.to, (from, _to, d) => {
       const i = d.spec.issue as ShownIssue;
       if (from < line.from || i.severity === "info") return;
@@ -241,7 +251,7 @@ const note = StateField.define<DecorationSet>({
 export function issueOnLine(state: EditorState, from: number, to: number): number | null {
   let at: number | null = null;
   const sets = state.field(field);
-  for (const set of [sets.syntax, sets.server]) {
+  for (const set of ORIGINS.map((o) => sets[o])) {
     set.between(from, to, (f) => {
       if (f >= from && (at === null || f < at)) at = f;
     });

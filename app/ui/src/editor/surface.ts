@@ -7,6 +7,7 @@
  *   (D-092). CodeMirror maps the previous colours through each change, so
  *   typing never waits for the daemon.
  */
+
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import {
   codeFolding,
@@ -39,9 +40,11 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
+import { createEffect, createRoot } from "solid-js";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
+import { buildIssues } from "./buildErrors";
 import {
   DocSession,
   type Fold,
@@ -438,7 +441,7 @@ export async function openSurface(
   };
 
   // Syntax issues (tree-sitter, instant) and server diagnostics (JDT LS) are shown together.
-  const issues = (origin: "syntax" | "server", list: Issue[]) => {
+  const issues = (origin: "syntax" | "server" | "build", list: Issue[]) => {
     showIssues(view, origin, list);
     opts.onIssues?.(currentIssues(view.state));
   };
@@ -679,6 +682,13 @@ export async function openSurface(
 
   view.dispatch({ effects: setFolds.of(doc.snap.folding ?? []) });
   issues("syntax", doc.snap.issues ?? []);
+  const dropBuild = createRoot((dispose) => {
+    createEffect(() => {
+      const list = buildIssues[file] ?? [];
+      issues("build", [...list]);
+    });
+    return dispose;
+  });
   if (lsp) {
     void lsp.start(doc.text);
     setTimeout(() => void enableCompletion(), 0);
@@ -819,6 +829,7 @@ export async function openSurface(
       document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(tokenTimer);
       clearTimeout(structureTimer);
+      dropBuild();
       lsp?.dispose();
       if (openEditors.get(file) === surface) {
         openEditors.delete(file);

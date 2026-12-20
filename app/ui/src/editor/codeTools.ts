@@ -5,7 +5,10 @@
 import { ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
+import { showBuild } from "./buildErrors";
 import type { OutlineItem } from "./doc";
+import { goTo } from "./goto";
+import { relative } from "./navigate";
 import { activeOutline, activeSurface } from "./state";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -18,6 +21,7 @@ export interface Lens {
   run?: { command: string; params: Record<string, unknown> } | null;
 }
 interface Run {
+  output?: string[];
   id: number;
   state: string;
   counts?: { total: number; passed: number; failed: number; errors: number; skipped: number };
@@ -65,6 +69,7 @@ export async function runLens(lens: Lens) {
     }
     const c = r.counts;
     const time = r.elapsed_ms ? ` in ${(r.elapsed_ms / 1000).toFixed(1)} s` : "";
+    if (r.state !== "build_failed") showBuild([]);
     if (r.state === "passed")
       notify({ kind: "success", text: `${label}: ${c?.passed ?? 0} passed${time}.` });
     else if (r.state === "failed")
@@ -72,9 +77,31 @@ export async function runLens(lens: Lens) {
         kind: "error",
         text: `${label}: ${(c?.failed ?? 0) + (c?.errors ?? 0)} failed, ${c?.passed ?? 0} passed${time}.`,
       });
-    else if (r.state === "build_failed")
-      notify({ kind: "error", text: `${label}: the build failed before the tests ran.` });
-    else notify({ kind: "info", text: `${label}: ${r.state.replace(/_/g, " ")}.` });
+    else if (r.state === "build_failed") {
+      const { errors, first } = showBuild(r.output ?? []);
+      const at = first && relative(first.path);
+      notify({
+        kind: "error",
+        text: errors
+          ? `${label}: the build failed with ${errors} ${errors === 1 ? "error" : "errors"}.`
+          : `${label}: the build failed before the tests ran.`,
+        actions:
+          at && first
+            ? [
+                {
+                  label: "Show the first",
+                  run: () =>
+                    goTo(
+                      at.root,
+                      at.path,
+                      first.issue.range.start.line + 1,
+                      first.issue.range.start.col + 1,
+                    ),
+                },
+              ]
+            : undefined,
+      });
+    } else notify({ kind: "info", text: `${label}: ${r.state.replace(/_/g, " ")}.` });
   } catch (e) {
     notify({ kind: "error", text: `${label} could not run: ${message(e)}` });
   }

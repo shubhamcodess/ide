@@ -1,6 +1,7 @@
 /** Top strip and status line (docs/ui.md §10). The palette is in Palette.tsx. */
 import { createSignal, For, Show } from "solid-js";
 import { commandTitle, runCommand } from "../core/commands";
+import { indexing } from "../core/indexing";
 import { PRESET_NAMES, pendingChord, preset } from "../core/keymap";
 import { findStack, setLens, state, switchWorkspace, toggleStack, ws } from "../core/layout";
 import { unread } from "../core/notify";
@@ -206,6 +207,13 @@ export function StatusLine() {
       </Show>
       <Crumbs />
       <span class="grow" />
+      <Show when={indexing()[0]}>
+        {(root) => (
+          <span class="st" title={`Reading ${root()} so search and symbols know it`}>
+            <span class="busy-ring" aria-hidden="true" /> Indexing {root().split(/[\\/]/).pop()}…
+          </span>
+        )}
+      </Show>
       <Show when={work()}>
         {(w) => (
           <button

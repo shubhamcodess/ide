@@ -182,6 +182,108 @@ function Repos(props: { entry: Entry }) {
   );
 }
 
+interface Ghost {
+  id: number;
+  ws: string;
+  repo: string;
+  branch: string;
+  ticket: string | null;
+  drift?: { state?: string } | null;
+}
+
+/** Checkouts taken away; each can come back. */
+function Removed() {
+  const [list, { refetch }] = createResource(() =>
+    call<Ghost[]>("ghost.list", {}).catch(() => [] as Ghost[]),
+  );
+  const restore = (g: Ghost) => {
+    const bring = async (mode: string) => {
+      try {
+        await call("ghost.restore", { id: g.id, mode }, 180_000);
+        notify({ kind: "success", text: `${g.repo} is back on ${g.branch}.` });
+        await refetch();
+        await loadSpaces();
+      } catch (e) {
+        notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+      }
+    };
+    openPicker({
+      title: `Bring back ${g.repo}`,
+      placeholder: g.branch,
+      items: () => [
+        {
+          id: "remote",
+          label: "As the branch is on the server now",
+          run: () => void bring("remote"),
+        },
+        {
+          id: "remembered",
+          label: "As it was here when removed",
+          description: "on a new branch",
+          run: () => void bring("remembered"),
+        },
+        {
+          id: "base",
+          label: "Fresh from the default branch",
+          description: "on a new branch",
+          run: () => void bring("base"),
+        },
+      ],
+    });
+  };
+  return (
+    <Show when={list()?.length}>
+      <section class="space">
+        <div class="space-head">
+          <span class="strong fg2">Removed</span>
+        </div>
+        <For each={list()}>
+          {(g) => (
+            <div class="row repo-row">
+              <span class="repo-name truncate">{g.repo}</span>
+              <span class="repo-branch mono truncate">{g.branch}</span>
+              <span class="repo-needs fg3 truncate">
+                {[g.ticket, spaces().find((s) => s.id === g.ws)?.name].filter(Boolean).join(" · ")}
+              </span>
+              <button type="button" class="btn ghost sm" onClick={() => restore(g)}>
+                Bring back
+              </button>
+            </div>
+          )}
+        </For>
+      </section>
+    </Show>
+  );
+}
+
+/** The last things done here, from the history the daemon keeps. */
+function Recent() {
+  const [list] = createResource(async () => {
+    const r = await call<{
+      entries: { seq: number; ts: string; summary: string; repo: string | null }[];
+    }>("history.timeline", { limit: 8 }).catch(() => ({ entries: [] }));
+    return r.entries;
+  });
+  return (
+    <Show when={list()?.length}>
+      <section class="space">
+        <div class="space-head">
+          <span class="strong fg2">Recent work</span>
+        </div>
+        <For each={list()}>
+          {(e) => (
+            <div class="row repo-row">
+              <span class="grow truncate">{e.summary}</span>
+              <span class="meta truncate">{e.repo ?? ""}</span>
+              <span class="meta num repo-when">{ago(e.ts)}</span>
+            </div>
+          )}
+        </For>
+      </section>
+    </Show>
+  );
+}
+
 export function Estate() {
   onMount(() => void loadSpaces().catch(() => {}));
   const entries = createMemo<Entry[]>(() => {
@@ -266,6 +368,8 @@ export function Estate() {
             </section>
           )}
         </For>
+        <Removed />
+        <Recent />
       </div>
     </div>
   );

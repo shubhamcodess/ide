@@ -179,6 +179,48 @@ export function Catalog(props: { onOpened?: (s: Space) => void }) {
         actions: [{ label: "Open workspace", run: () => openSpace(into) }],
       });
   };
+  /** Service groups: repositories that go together, ticked in one go. */
+  const groups = async () => {
+    const list = await call<{ name: string; repos: { repo: string }[] }[]>("group.list", {}).catch(
+      () => [],
+    );
+    const chosen = [...ticked()];
+    openPicker({
+      title: "Groups",
+      placeholder: chosen.length > 1 ? "A group, or a name to save the ticked ones" : "Group",
+      items: (q) => {
+        const name = q.trim();
+        const rows = list
+          .filter((g) => g.name.toLowerCase().includes(name.toLowerCase()))
+          .flatMap((g) => [
+            {
+              id: g.name,
+              label: g.name,
+              description: `tick its ${g.repos.length} repositories`,
+              run: () => setTicked(new Set([...ticked(), ...g.repos.map((r) => r.repo)])),
+            },
+            {
+              id: `forget:${g.name}`,
+              label: `Forget ${g.name}`,
+              description: "the repositories stay",
+              run: () => void call("group.delete", { name: g.name }).catch(() => {}),
+            },
+          ]);
+        if (!name || chosen.length < 2) return rows;
+        return [
+          ...rows,
+          {
+            id: "save",
+            label: `Save the ${chosen.length} ticked as “${name}”`,
+            run: () =>
+              void call("group.save", { name, repos: chosen })
+                .then(() => notify({ kind: "success", text: `Saved the group ${name}.` }))
+                .catch((e: Error) => notify({ kind: "error", text: e.message })),
+          },
+        ];
+      },
+    });
+  };
   const start = () => {
     const into = target();
     if (into) void openAll(into);
@@ -263,6 +305,9 @@ export function Catalog(props: { onOpened?: (s: Space) => void }) {
             <span class="meta num">
               {shown().length} of {repos()?.length ?? 0}
             </span>
+            <button type="button" class="btn sm" onClick={() => void groups()}>
+              Groups
+            </button>
             <button type="button" class="btn sm" disabled={syncing()} onClick={() => void sync()}>
               {syncing() ? "Refreshing…" : "Refresh"}
             </button>

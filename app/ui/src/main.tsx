@@ -11,6 +11,7 @@ import "./shell/shell.css";
 import "./views/views.css";
 import { createEffect, createRoot } from "solid-js";
 import App from "./App";
+import { watchIndexing } from "./core/indexing";
 import { loadPrefs } from "./core/prefs";
 import { connect, discover, noDaemon, status } from "./core/rpc";
 import { loadTrust } from "./core/trust";
@@ -24,6 +25,7 @@ createRoot(() =>
     if (status() === "connected") {
       void loadPrefs();
       void loadTrust();
+      watchIndexing();
     }
   }),
 );
