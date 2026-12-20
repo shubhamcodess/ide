@@ -645,6 +645,31 @@ Licensing of each engine must be checked against company policy; the IDE never a
 - Compose file support (via engine compose or our own minimal parser).
 - Logs, exec shell, ports, volumes, image pull with proxy/CA awareness.
 
+### 14.4 To explore: a container engine of our own (product owner, 2026-12-21)
+
+**Goal.** A person installs the app and containers work, on macOS, Windows and Linux, with nothing else to install, start or configure, and without leaving the app. Today (§14.2) the app finds an engine or guides its setup; this would make the app own it. The Docker API stays the only thing the module talks to, so an engine the person already has keeps working and is never replaced without asking.
+
+**Options to compare** (versions, licences and limits to be checked when the exploration starts):
+
+| Platform | Candidates |
+|---|---|
+| macOS | a small Linux VM on Apple's Virtualization framework that the app ships and controls (as Lima and Colima do); Apple's own open-source container tooling where the macOS version allows it |
+| Windows | a private WSL2 distribution that the app imports, with the engine inside (§14.5); nothing visible in the person's other distributions |
+| Linux | no VM: a rootless engine the app installs for the user, or the system's if present |
+
+**Questions it must answer:** which engine (Podman, or containerd with BuildKit and a Docker-compatible API) and its licence for shipping; download size and updates, pinned and checked by hash like JDT LS; cold start (target under 5 s), idle memory (target near zero: the VM stops by itself) and disk growth with a visible clean-up; file sharing speed into the VM; ports on localhost; Intel images on Apple silicon; corporate proxy, CA and registry; what needs administrator rights or is blocked by company policy, with the remote engine as the fallback; importing images from an existing engine. **Result:** a working spike on each platform, measured, then an ADR. Not before U5's screens work with existing engines.
+
+### 14.5 To explore: WSL2 as a first-class place to work (product owner, 2026-12-21)
+
+**Goal.** On Windows nobody leaves the app to use WSL2: they manage distributions and run their whole work inside one.
+
+- **Manage:** whether WSL2 is there and what is missing, with a guided install (it needs administrator rights and perhaps a restart, so the app asks and explains); list, install, import, export, start, stop, set as default and remove distributions (removing says what is lost and asks for the name typed); memory, processor and disk use, and the limits in `.wslconfig`, changed only after showing the difference.
+- **Work inside:** *Open folder* lists distributions beside Windows drives. The daemon runs **inside** the distribution and the window connects to it over the same local API, so git, search, file watching, builds, JDKs, language servers, tests, the debugger and terminals are all Linux-native. Reading a Linux project over the `\\wsl$` share from Windows is slow and misses file events, so it is not the way.
+- **Around it:** a terminal in any distribution, services' ports reachable from Windows, paths translated when copied or opened, git identity and credentials taken over only when the person says so, the container engine of §14.4 in its own distribution.
+- **Questions it must answer:** installing and updating the daemon in a distribution; one window with both Windows and WSL workspaces; supervising processes across the boundary (caps and idle stops of §7); sleep, and `wsl --shutdown` from outside; company policies that disable WSL.
+
+The same shape, a daemon where the code is, later serves a remote Linux machine over SSH. It needs a Windows machine to build and test on.
+
 ---
 
 ## 15. AI layer
@@ -1174,6 +1199,12 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Entry:** U4 done; mocks for Run, Tests and Debugger.
 - **Scope:** §24.3 items 12–14, containers inside Run with the engine setup assistant.
 - **Exit:** Phase 5 and Phase 8 exit criteria through the UI; a breakpoint hit shows stack, variables and evaluate; logs stay smooth at 5,000 lines per second.
+- **Added by the product owner (2026-12-21), to be split into batches when U5 starts:**
+  - *Debugger:* exception breakpoints (the backend has them), field watchpoints, drop frame, and changing code in a running service without a restart (hot swap: method bodies through the debugger; more only where the JVM allows it, and said plainly when it does not).
+  - *Containers on screen:* images (list, pull, build from a Dockerfile with live output and the build cache, tag, push, remove), volumes and networks, and a clean-up that shows what it frees before it deletes; Dockerfile and Compose files with highlighting, completion and problems on their line. *New backend:* image build, push and removal, volumes, networks.
+  - *Performance:* a profiler (Java Flight Recorder first: in the JDK, cheap enough for a running service) with hot methods linked to source, heap dumps taken and opened, threads.
+  - *Spring, first class:* beans and where they are injected (gutter marks both ways), endpoints listed and searchable with their callers, `application.yml` and `.properties` completion and checks from the configuration metadata, active profiles, starting a Spring Boot service with its profile. Can start before U5 as its own batch.
+  - *TODO list:* `TODO` and `FIXME` across the workspace from the index, by repository and file.
 
 ### Phase U6 — Kafka
 
@@ -1356,6 +1387,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-136 | A workspace opens on its worktree folder; Home lists workspaces and plain folders alike (`repo.scan`); sign-in by the GitHub CLI's token on request or a pasted one, device code later; the catalog filters in the window (ADR-0042) | 2, 9 |
 | D-137 | A repository's build runs by itself only in folders the person trusts, checked in the daemon (ADR-0043) | 1, 2 |
 | D-138 | Overlays share one native-feeling style (nearly square, the theme's own tone, soft edge, rows instead of buttons) (docs/ui.md §9a; product owner, 2026-12-21) | 9 |
+| D-139 | Direction, to explore: the app ships and runs its own container engine on every platform (the Docker API stays the contract, existing engines keep working), and WSL2 is a first-class place to work with the daemon inside the distribution (§14.4, §14.5; product owner, 2026-12-21); each ends in measured spikes and an ADR | 2, 5 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -1364,6 +1396,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 
 ### Parked (designed for, built later)
 
+- Own container engine on macOS, Windows and Linux (§14.4) and first-class WSL2 (§14.5): explored after U5's container screens work with existing engines.
 - Kafka replay stubs for upstream services.
 - Thin database client (and how stubs handle services needing a database).
 - Additional languages and git hosts.
