@@ -523,6 +523,19 @@ Discover JUnit 5, JUnit 4, JUnit 3, TestNG and kotlin.test tests from source wit
 
 Debug Adapter Protocol: breakpoints (conditional, logpoints), step, variables, watches, evaluate, attach to running service (JDWP) — integrated with the run manager.
 
+**The bar (product owner, 2026-12-21): everything IntelliJ's debugger does, for Java and for Kotlin.** The list to build and tick off in U5:
+
+1. **Breakpoints:** line, method, field watchpoint (read, write), exception (caught, uncaught, by class), lambda and stream-chain lines; conditions, hit counts, log a message or stack without stopping, remove once hit, enabled only after another one, suspend one thread or all, filters by class, instance and caller; groups; mute all; a breakpoints list; they survive edits and restarts.
+2. **Stepping:** over, into, out, smart step into (choose the call on the line), force into, run to cursor, force return, drop frame, skip library and generated code (Lombok, Spring proxies), step through coroutines.
+3. **Seeing:** frames and threads with async stack traces; variables with changes marked; values inline in the editor; hover to inspect; readable views of collections, maps, strings, dates and Optional, own renderers; set a value; mark an object; watches; memory view (instances by class, new since the last stop); deadlock hints.
+4. **Evaluating:** expressions and multi-line fragments with completion, in the language of the file, with lambdas and calls; a stream debugger that shows each step of a chain.
+5. **Changing code while it runs:** hot swap of method bodies on save or on request; what cannot be swapped is said plainly, with restart offered; enhanced redefinition where the JDK has it.
+6. **Starting:** debug a main class, a Spring Boot service with its profile, one test or a failed set; attach to a local process from a list, to a port, into a container or WSL, and to a remote machine through a tunnel; debug several services at once and follow a request between them; restart keeps breakpoints.
+7. **Kotlin:** the same list, plus inline functions, suspend functions and coroutines (list, state, creation stack), `lateinit` and property accessors, default arguments, and Kotlin expressions in conditions and evaluation. It depends on the Kotlin language server and a Kotlin debug adapter, which are their own batch before U5.
+8. **Speed:** a stop shows in under 200 ms; large collections load in pages; conditions are evaluated so that a hot loop stays usable, with a warning when one is slow.
+
+What the Java debug adapter already gives and what needs work of our own is checked item by item when U5 starts; anything not possible is written here with the reason.
+
 ---
 
 ## 11. Editor shell, navigation and search
@@ -645,9 +658,13 @@ Licensing of each engine must be checked against company policy; the IDE never a
 - Compose file support (via engine compose or our own minimal parser).
 - Logs, exec shell, ports, volumes, image pull with proxy/CA awareness.
 
-### 14.4 To explore: a container engine of our own (product owner, 2026-12-21)
+### 14.4 To explore: containers with nothing else to install (product owner, 2026-12-21)
 
 **Goal.** A person installs the app and containers work, on macOS, Windows and Linux, with nothing else to install, start or configure, and without leaving the app. Today (§14.2) the app finds an engine or guides its setup; this would make the app own it. The Docker API stays the only thing the module talks to, so an engine the person already has keeps working and is never replaced without asking.
+
+**Decided (product owner, 2026-12-21): we own the orchestration and delegate the runtime.** No rewrite of `dockerd`, `containerd` or `runc`. The app, in Rust, owns everything around them: getting the engine, the small VM where one is needed, when it starts and stops, its memory, disk and processors, networking and ports, the proxy and CA, health, updates, and the whole interface.
+
+**What to expect of "lean":** our own part can be very small, and that is a target (under 30 MB resident). Most memory, though, is the Linux VM and the containers themselves, which no orchestration code makes smaller. The real savings are in what we control: no VM while nothing runs, a minimal guest image, memory handed back to the system after a peak, a cap that follows what the containers need, only the engine parts in use started, and no always-on desktop app beside it.
 
 **Options to compare** (versions, licences and limits to be checked when the exploration starts):
 
@@ -659,6 +676,15 @@ Licensing of each engine must be checked against company policy; the IDE never a
 
 **Questions it must answer:** which engine (Podman, or containerd with BuildKit and a Docker-compatible API) and its licence for shipping; download size and updates, pinned and checked by hash like JDT LS; cold start (target under 5 s), idle memory (target near zero: the VM stops by itself) and disk growth with a visible clean-up; file sharing speed into the VM; ports on localhost; Intel images on Apple silicon; corporate proxy, CA and registry; what needs administrator rights or is blocked by company policy, with the remote engine as the fallback; importing images from an existing engine. **Result:** a working spike on each platform, measured, then an ADR. Not before U5's screens work with existing engines.
 
+**Prompt for when this work starts** (give it to the agent as it is):
+
+> Read northstar §7, §14 and ADR-0030, then explore how this app can run containers with nothing else installed, on macOS (Apple silicon and Intel), Windows and Linux. We own the orchestration in Rust and delegate the runtime; do not write a container runtime or engine. Write no product code yet.
+> 1. Check today's facts from primary sources, with links and dates: the engines (Podman, Docker Engine, containerd with BuildKit and a Docker-compatible API), the ways to run a small Linux VM on macOS, private WSL2 distributions, rootless mode on Linux; for each the licence for shipping it inside a commercial app, size, platforms and who maintains it.
+> 2. Say plainly what is possible, what is not, and what needs administrator rights or is commonly blocked by company policy.
+> 3. Build the smallest spike for the two best options on each platform you have a machine for. Measure: download and disk size, cold start to the first container, idle memory of the engine, the VM and our own part, memory given back after a load, file sharing speed with a Maven build, image pull through a proxy, Intel images on Apple silicon, stop and clean-up.
+> 4. Compare with what people use now (Docker Desktop, OrbStack, Colima, Podman Desktop) on the same machine and the same measures. Mark anything not measured as not measured.
+> 5. Recommend one design per platform with its risks, what happens when an engine is already installed, how it is updated and removed, and the fallback to a remote engine. Propose budgets for §4.3 and an ADR. Stop there and wait for the product owner.
+
 ### 14.5 To explore: WSL2 as a first-class place to work (product owner, 2026-12-21)
 
 **Goal.** On Windows nobody leaves the app to use WSL2: they manage distributions and run their whole work inside one.
@@ -667,6 +693,17 @@ Licensing of each engine must be checked against company policy; the IDE never a
 - **Work inside:** *Open folder* lists distributions beside Windows drives. The daemon runs **inside** the distribution and the window connects to it over the same local API, so git, search, file watching, builds, JDKs, language servers, tests, the debugger and terminals are all Linux-native. Reading a Linux project over the `\\wsl$` share from Windows is slow and misses file events, so it is not the way.
 - **Around it:** a terminal in any distribution, services' ports reachable from Windows, paths translated when copied or opened, git identity and credentials taken over only when the person says so, the container engine of §14.4 in its own distribution.
 - **Questions it must answer:** installing and updating the daemon in a distribution; one window with both Windows and WSL workspaces; supervising processes across the boundary (caps and idle stops of §7); sleep, and `wsl --shutdown` from outside; company policies that disable WSL.
+
+**Decided (product owner, 2026-12-21):** the runtime is Microsoft's and stays so; we call it and never replace it. Ours is the first-class experience on top: managing distributions, and working inside one as if it were local.
+
+**Prompt for when this work starts** (give it to the agent as it is, on a Windows machine):
+
+> Read northstar §5, §7, §14.4 and §14.5, then explore first-class WSL2 support: managing distributions, and running our daemon inside one with the window on Windows. WSL itself is Microsoft's; do not rebuild any of it. Write no product code yet.
+> 1. Check today's facts from primary sources, with links and dates: the `wsl.exe` commands and any official API, `.wslconfig` and per-distribution settings, networking modes, what installing needs (rights, restart, Store or not), what company policy can disable, and the licence terms for the distributions we would offer or import.
+> 2. List every management action (§14.5) as possible, possible with limits, or not possible, and how each would be done without parsing text that changes with the language of Windows.
+> 3. Spike: the Linux daemon started in a distribution, the window connected to it, one Maven repository opened. Measure: time to open, memory on both sides, search, git status, a build and the Java server against the same project on Windows itself and over the `\\wsl$` share; file events; a debugger and a service port reached from Windows; what survives sleep and `wsl --shutdown`.
+> 4. Compare with how VS Code and IntelliJ work with WSL, and say what they do badly that we can do well.
+> 5. Recommend the design, the order to build it in, the risks, and how it shares the engine of §14.4. Propose an ADR. Stop there and wait for the product owner.
 
 The same shape, a daemon where the code is, later serves a remote Linux machine over SSH. It needs a Windows machine to build and test on.
 
@@ -1200,7 +1237,7 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Scope:** §24.3 items 12–14, containers inside Run with the engine setup assistant.
 - **Exit:** Phase 5 and Phase 8 exit criteria through the UI; a breakpoint hit shows stack, variables and evaluate; logs stay smooth at 5,000 lines per second.
 - **Added by the product owner (2026-12-21), to be split into batches when U5 starts:**
-  - *Debugger:* exception breakpoints (the backend has them), field watchpoints, drop frame, and changing code in a running service without a restart (hot swap: method bodies through the debugger; more only where the JVM allows it, and said plainly when it does not).
+  - *Debugger:* the whole list of §10.5, for Java and Kotlin; among it exception breakpoints (the backend has them), field watchpoints, drop frame, and changing code in a running service without a restart (hot swap: method bodies through the debugger; more only where the JVM allows it, and said plainly when it does not).
   - *Containers on screen:* images (list, pull, build from a Dockerfile with live output and the build cache, tag, push, remove), volumes and networks, and a clean-up that shows what it frees before it deletes; Dockerfile and Compose files with highlighting, completion and problems on their line. *New backend:* image build, push and removal, volumes, networks.
   - *Performance:* a profiler (Java Flight Recorder first: in the JDK, cheap enough for a running service) with hot methods linked to source, heap dumps taken and opened, threads.
   - *Spring, first class:* beans and where they are injected (gutter marks both ways), endpoints listed and searchable with their callers, `application.yml` and `.properties` completion and checks from the configuration metadata, active profiles, starting a Spring Boot service with its profile. Can start before U5 as its own batch.
@@ -1387,7 +1424,8 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-136 | A workspace opens on its worktree folder; Home lists workspaces and plain folders alike (`repo.scan`); sign-in by the GitHub CLI's token on request or a pasted one, device code later; the catalog filters in the window (ADR-0042) | 2, 9 |
 | D-137 | A repository's build runs by itself only in folders the person trusts, checked in the daemon (ADR-0043) | 1, 2 |
 | D-138 | Overlays share one native-feeling style (nearly square, the theme's own tone, soft edge, rows instead of buttons) (docs/ui.md §9a; product owner, 2026-12-21) | 9 |
-| D-139 | Direction, to explore: the app ships and runs its own container engine on every platform (the Docker API stays the contract, existing engines keep working), and WSL2 is a first-class place to work with the daemon inside the distribution (§14.4, §14.5; product owner, 2026-12-21); each ends in measured spikes and an ADR | 2, 5 |
+| D-139 | Direction, to explore: the app brings and manages a container engine on every platform (the Docker API stays the contract, existing engines keep working), and WSL2 is a first-class place to work with the daemon inside the distribution (§14.4, §14.5; product owner, 2026-12-21); each ends in measured spikes and an ADR | 2, 5 |
+| D-140 | Containers and WSL2: we own the orchestration and the experience, in Rust, and delegate the runtime (existing engines, Microsoft's WSL); no engine of our own is written. The debugger's bar is everything IntelliJ's does, for Java and Kotlin (§10.5, §14.4, §14.5; product owner, 2026-12-21) | 2, 5 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -1396,7 +1434,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 
 ### Parked (designed for, built later)
 
-- Own container engine on macOS, Windows and Linux (§14.4) and first-class WSL2 (§14.5): explored after U5's container screens work with existing engines.
+- Containers with nothing else to install, on macOS, Windows and Linux (§14.4) and first-class WSL2 (§14.5): explored after U5's container screens work with existing engines.
 - Kafka replay stubs for upstream services.
 - Thin database client (and how stubs handle services needing a database).
 - Additional languages and git hosts.
