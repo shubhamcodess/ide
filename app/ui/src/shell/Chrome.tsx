@@ -1,6 +1,6 @@
 /** Top strip and status line (docs/ui.md §10). The palette is in Palette.tsx. */
 import { createSignal, For, Show } from "solid-js";
-import { runCommand } from "../core/commands";
+import { commandTitle, runCommand } from "../core/commands";
 import { PRESET_NAMES, pendingChord, preset } from "../core/keymap";
 import { findStack, setLens, state, switchWorkspace, toggleStack, ws } from "../core/layout";
 import { unread } from "../core/notify";
@@ -65,16 +65,30 @@ export function TopStrip(props: { phone: boolean }) {
                   <span class="grow">
                     <span>{w.name}</span>
                     <br />
-                    <span class="fg3">{w.projects.length} projects</span>
+                    <span class="fg3 truncate">{w.space ? "workspace" : (w.root ?? "")}</span>
                   </span>
                   <Keys command={`workspace.switch.${i() + 1}`} />
                 </button>
               )}
             </For>
             <hr />
-            <button type="button" class="menu-item" disabled>
-              New workspace
-            </button>
+            <For
+              each={["ui.open.estate", "ui.open.catalog", "workspace.new", "workspace.openFolder"]}
+            >
+              {(id) => (
+                <button
+                  type="button"
+                  class="menu-item"
+                  onClick={() => {
+                    setWsMenu(false);
+                    runCommand(id);
+                  }}
+                >
+                  <span class="grow">{commandTitle(id)}</span>
+                  <Keys command={id} />
+                </button>
+              )}
+            </For>
           </div>
         </Show>
       </div>

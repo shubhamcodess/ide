@@ -45,6 +45,7 @@ import {
   saveAppearance,
 } from "../kit/theme";
 import { VIEW_TYPES } from "../views/registry";
+import { createSpace, openSpace } from "./estate";
 import { cycleFocus, focusEditor } from "./focus";
 import { isMac, PRESET_NAMES, type PresetId, preset } from "./keymap";
 import {
@@ -173,6 +174,31 @@ function accentPicker() {
   });
 }
 
+/** Names and opens an empty workspace; repositories come from the catalog. */
+function newWorkspace() {
+  openPicker({
+    title: "New workspace",
+    placeholder: "Name, for example Payments Q1",
+    items: (q) => {
+      const name = q.trim();
+      return [
+        {
+          id: "new",
+          label: name ? `Create “${name}”` : "Type a name",
+          disabled: !name,
+          run: () =>
+            void createSpace(name)
+              .then((s) => {
+                openSpace(s);
+                openPage("catalog");
+              })
+              .catch((e: Error) => notify({ kind: "error", text: e.message })),
+        },
+      ];
+    },
+  });
+}
+
 async function openFolderCommand() {
   const picked = await pickFolder();
   if (picked) return openFolder(picked);
@@ -225,8 +251,9 @@ async function measureTyping() {
 }
 
 /** Settings and Keymap: a view in the workspace, or a full page when no folder is open. */
-export const [page, setPage] = createSignal<"settings" | "keymap" | null>(null);
-function openPage(which: "settings" | "keymap") {
+export type PageId = "settings" | "keymap" | "estate" | "catalog" | "start";
+export const [page, setPage] = createSignal<PageId | null>(null);
+function openPage(which: PageId) {
   if (ws()) openView(which, { singleton: true });
   else setPage(which);
 }
@@ -531,6 +558,20 @@ export function commands(): Command[] {
       run: () => void measureTyping(),
     },
     {
+      id: "ui.open.estate",
+      title: "Home: workspaces and repositories",
+      category: "View",
+      run: () => openPage("estate"),
+    },
+    {
+      id: "ui.open.catalog",
+      title: "Repositories on GitHub",
+      category: "View",
+      run: () => openPage("catalog"),
+    },
+    { id: "ui.open.start", title: "Set up", category: "Preferences", run: () => openPage("start") },
+    { id: "workspace.new", title: "New workspace…", category: "File", run: newWorkspace },
+    {
       id: "workspace.openFolder",
       title: "Open folder…",
       category: "File",
@@ -704,6 +745,8 @@ export function commands(): Command[] {
   }
   return list;
 }
+
+export const commandTitle = (id: string) => commands().find((c) => c.id === id)?.title ?? id;
 
 /** Run a command by id (keymaps, buttons, menus). */
 export function runCommand(id: string): boolean {

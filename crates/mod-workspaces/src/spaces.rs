@@ -78,11 +78,16 @@ pub(crate) async fn create(ctx: &ModuleContext, p: Value) -> R<Value> {
         json!({ "id": id, "name": name }),
     )
     .await?;
+    // The folder exists from the start, so the workspace can be opened before
+    // its first repository.
+    let root = crate::repos::worktree_root(ctx, &id).await?;
+    std::fs::create_dir_all(&root)
+        .map_err(|e| fail(format!("cannot create {}: {e}", root.display())))?;
     let active = query(ctx, "SELECT ws FROM workspace_active", vec![]).await?;
     if active.is_empty() {
         record(ctx, "workspace.switched", Some(&id), json!({ "id": id })).await?;
     }
-    Ok(json!({ "id": id, "name": name }))
+    Ok(json!({ "id": id, "name": name, "root": root }))
 }
 
 pub(crate) async fn list(ctx: &ModuleContext) -> R<Value> {
@@ -96,15 +101,16 @@ pub(crate) async fn list(ctx: &ModuleContext) -> R<Value> {
         vec![],
     )
     .await?;
-    Ok(Value::Array(
-        rows.into_iter()
-            .map(|mut r| {
-                let active = r.get("active").and_then(Value::as_i64) == Some(1);
-                r["active"] = json!(active);
-                r
-            })
-            .collect(),
-    ))
+    let mut out = Vec::with_capacity(rows.len());
+    for mut r in rows {
+        let active = r.get("active").and_then(Value::as_i64) == Some(1);
+        r["active"] = json!(active);
+        let root =
+            crate::repos::worktree_root(ctx, str_field(&r, "id").unwrap_or_default()).await?;
+        r["root"] = json!(root);
+        out.push(r);
+    }
+    Ok(Value::Array(out))
 }
 
 pub(crate) async fn switch(ctx: &ModuleContext, p: Value) -> R<Value> {

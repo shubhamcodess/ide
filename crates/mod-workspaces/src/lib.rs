@@ -14,6 +14,7 @@
 //! - `worktree.remove`, `ghost.list|check|restore`
 
 mod catalog;
+mod local;
 mod projection;
 mod removal;
 mod repos;
@@ -39,6 +40,8 @@ pub const COMMANDS: &[&str] = &[
     "workspace.settings.get",
     "workspace.settings.set",
     "catalog.source.add",
+    "catalog.source.list",
+    "catalog.source.from_cli",
     "catalog.sync",
     "catalog.list",
     "catalog.pin",
@@ -47,6 +50,7 @@ pub const COMMANDS: &[&str] = &[
     "catalog.untag",
     "repo.open",
     "repo.dashboard",
+    "repo.scan",
     "repo.estate",
     "group.save",
     "group.list",
@@ -212,12 +216,15 @@ impl Module for WorkspacesModule {
             "workspace.settings.get" => spaces::settings_get(ctx, p).await,
             "workspace.settings.set" => spaces::settings_set(ctx, p).await,
             "catalog.source.add" => catalog::source_add(ctx, p).await,
+            "catalog.source.list" => catalog::source_list(self, ctx).await,
+            "catalog.source.from_cli" => local::source_from_cli(ctx, p).await,
             "catalog.sync" => catalog::sync(self, ctx, p).await,
             "catalog.list" => catalog::list(self, ctx, p).await,
             "catalog.pin" | "catalog.unpin" | "catalog.tag" | "catalog.untag" => {
                 catalog::mark(ctx, command, p).await
             }
             "repo.open" => repos::open(self, ctx, p).await,
+            "repo.scan" => local::scan(p).await,
             "repo.dashboard" => repos::dashboard(ctx, p).await,
             "repo.estate" => repos::estate(ctx).await,
             "group.save" => repos::group_save(ctx, p).await,

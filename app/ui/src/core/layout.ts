@@ -51,6 +51,8 @@ export interface Workspace {
   lens: boolean;
   /** Folder on disk this workspace is opened on (absent for the samples). */
   root?: string;
+  /** The daemon's workspace it shows (repositories from the catalog); none for a plain folder. */
+  space?: string;
   /** Where each tool's icon sits in the dock, when moved from its default (D-127). */
   dock?: Record<string, DockPlace>;
 }
@@ -328,19 +330,20 @@ function defaultArrangement(left: string[], main: string[]): LayoutNode {
 }
 
 /** Open a folder as its own workspace (or switch to it if it is open). */
-export function openFolder(root: string) {
+export function openFolder(root: string, named?: { name: string; space: string }) {
   const clean = root.replace(/[\\/]+$/, "");
   const found = state.workspaces.find((w) => w.root === clean);
   if (found) {
     switchWorkspace(found.id);
     return;
   }
-  const name = clean.split(/[\\/]/).pop() || clean;
+  const name = named?.name ?? (clean.split(/[\\/]/).pop() || clean);
   const files: ViewInst = { id: uid(), type: "files" };
   const w: Workspace = {
     id: `ws-${uid()}`,
     name,
     root: clean,
+    space: named?.space,
     projects: [{ id: name, name, branch: "", dirty: 0 }],
     activeProject: name,
     views: { [files.id]: files },

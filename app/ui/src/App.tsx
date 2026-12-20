@@ -1,5 +1,15 @@
-import { createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
-import { page, runCommand, setPage } from "./core/commands";
+import {
+  type Component,
+  createSignal,
+  For,
+  lazy,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from "solid-js";
+import { Dynamic } from "solid-js/web";
+import { type PageId, page, runCommand, setPage } from "./core/commands";
 import { focusEditor } from "./core/focus";
 import { defineContext, resolveKeyDown, resolveKeyUp } from "./core/keymap";
 import { setLens, ws } from "./core/layout";
@@ -19,27 +29,50 @@ const PHONE = "(max-width: 760px)";
 const SettingsPage = lazy(async () => ({ default: (await import("./views/prefs")).Settings }));
 const KeymapPage = lazy(async () => ({ default: (await import("./views/prefs")).KeymapEditor }));
 
-/** Settings or Keymap as a full page while no folder is open. */
+const PAGES: Record<PageId, { title: string; view: Component }> = {
+  settings: { title: "Settings", view: SettingsPage },
+  keymap: { title: "Keymap", view: KeymapPage },
+  estate: {
+    title: "Home",
+    view: lazy(async () => ({ default: (await import("./views/estate")).Estate })),
+  },
+  catalog: {
+    title: "Repositories",
+    view: lazy(async () => ({ default: (await import("./views/catalog")).Catalog })) as Component,
+  },
+  start: {
+    title: "",
+    view: lazy(async () => ({ default: (await import("./views/start")).Start })),
+  },
+};
+
+/** A view as a full page while no folder is open. */
 function Page() {
   return (
-    <div class="page">
-      <div class="page-bar">
-        <button type="button" class="btn ghost sm" onClick={() => setPage(null)}>
-          Back
-        </button>
-        <span class="strong">{page() === "keymap" ? "Keymap" : "Settings"}</span>
-      </div>
-      <Suspense>
-        <Show when={page() === "keymap"} fallback={<SettingsPage />}>
-          <KeymapPage />
-        </Show>
-      </Suspense>
-    </div>
+    <Show when={page()} keyed>
+      {(p) => (
+        <div class="page">
+          <Show when={p !== "start"}>
+            <div class="page-bar">
+              <button type="button" class="btn ghost sm" onClick={() => setPage(null)}>
+                Back
+              </button>
+              <span class="strong">{PAGES[p].title}</span>
+            </div>
+          </Show>
+          <Suspense>
+            <Dynamic component={PAGES[p].view} />
+          </Suspense>
+        </div>
+      )}
+    </Show>
   );
 }
 
 const WELCOME = [
   { label: "Open folder", id: "workspace.openFolder" },
+  { label: "Repositories on GitHub", id: "ui.open.catalog" },
+  { label: "Home", id: "ui.open.estate" },
   { label: "Show all commands", id: "ui.palette.commands" },
   { label: "Settings", id: "ui.settings.open" },
   { label: "Keymap", id: "ui.keymap.open" },
@@ -105,6 +138,7 @@ export default function App() {
     if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
   };
   onMount(() => {
+    if (!ws() && !localStorage.getItem("ui.started")) setPage("start");
     window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("dragover", onDrop);
     window.addEventListener("drop", onDrop);

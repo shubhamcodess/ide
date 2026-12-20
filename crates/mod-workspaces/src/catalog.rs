@@ -94,6 +94,17 @@ pub(crate) async fn source_add(ctx: &ModuleContext, p: Value) -> R<Value> {
     Ok(json!({ "id": id, "api_base": api_base }))
 }
 
+/// The configured sources, and whether the GitHub CLI could provide a sign-in.
+pub(crate) async fn source_list(m: &WorkspacesModule, ctx: &ModuleContext) -> R<Value> {
+    let mut out = Vec::new();
+    for (id, base) in sources(ctx).await? {
+        let repos = m.catalog_of(ctx, &id, &base).map_or(0, |c| c.len());
+        let signed_in = ctx.secret(&format!("catalog/{id}"))?.is_some();
+        out.push(json!({ "id": id, "api_base": base, "signed_in": signed_in, "repos": repos }));
+    }
+    Ok(json!({ "sources": out, "cli": crate::local::gh().is_some() }))
+}
+
 impl WorkspacesModule {
     /// Catalog repositories of a source: memory, then the disk cache.
     pub(crate) fn catalog_of(

@@ -562,3 +562,53 @@ async fn catalog_sync_filter_pin_tag_and_speed() {
 
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plain_folder_and_the_workspace_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let k = start(&t.path().join("home")).await;
+    let ws = call(&k, "workspace.create", json!({ "name": "Payments Q1" })).await;
+    let root = ws["root"].as_str().unwrap();
+    assert!(Path::new(root).is_dir(), "{ws}");
+    let list = call(&k, "workspace.list", json!({})).await;
+    assert_eq!(list[0]["root"], ws["root"]);
+
+    let folder = t.path().join("src");
+    let repo = folder.join("orders");
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    std::fs::write(repo.join("new.txt"), "x").unwrap();
+    let seen = call(&k, "repo.scan", json!({ "path": folder })).await;
+    let r = &seen["repos"][0];
+    assert_eq!(r["repo"], "orders");
+    assert_eq!(r["worktrees"][0]["branch"], "main");
+    assert_eq!(r["worktrees"][0]["status"]["untracked"], 1);
+
+    let src = call(&k, "catalog.source.list", json!({})).await;
+    assert_eq!(src["sources"], json!([]));
+    let e = call_err(&k, "catalog.source.from_cli", json!({ "host": "--evil" })).await;
+    assert!(e.contains("not a host name"), "{e}");
+    k.shutdown().await.unwrap();
+}

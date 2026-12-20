@@ -53,6 +53,27 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     actions: [{ icon: "target", label: "Select opened file", command: "ui.files.reveal" }],
     component: pick(tree, "Files"),
   },
+  estate: {
+    title: "Home",
+    icon: "grid",
+    home: "main",
+    singleton: true,
+    component: pick(() => import("./estate"), "Estate"),
+  },
+  catalog: {
+    title: "Repositories",
+    icon: "branch",
+    home: "main",
+    singleton: true,
+    component: lazy(async () => ({ default: (await import("./catalog")).Catalog as Component })),
+  },
+  start: {
+    title: "Set up",
+    icon: "settings",
+    home: "main",
+    singleton: true,
+    component: pick(() => import("./start"), "Start"),
+  },
   settings: {
     title: "Settings",
     icon: "settings",
