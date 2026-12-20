@@ -1,143 +1,149 @@
 /**
- * The diff viewer (U2c): two texts side by side or unified, unchanged
- * stretches folded, previous/next change. Its own chunk: the merge code
- * loads only when a diff opens.
+ * The diff viewer: what changed, how much, and the code (editor/diffKit.ts).
+ * Its own chunk: the merge code loads only when a diff opens.
  */
-
-import {
-  getChunks,
-  goToNextChunk,
-  goToPreviousChunk,
-  MergeView,
-  unifiedMergeView,
-} from "@codemirror/merge";
-import { EditorState } from "@codemirror/state";
-import { EditorView, lineNumbers } from "@codemirror/view";
 import { createEffect, createResource, createSignal, onCleanup, Show } from "solid-js";
+import { keyFor } from "../core/keymap";
 import { loadSides } from "../editor/compare";
-import { Keys } from "../kit/Keys";
+import { type DiffHandle, mountDiff } from "../editor/diffKit";
+import { Icon } from "../kit/icons";
 import type { ViewProps } from "./registry";
 
-const base = () => [
-  lineNumbers(),
-  EditorView.editable.of(false),
-  EditorState.readOnly.of(true),
-  EditorView.lineWrapping,
-];
+const UNIFIED = "ui.diff.unified";
+
+/** `+8 −2` and five small blocks in proportion, as a glance at the size of a change. */
+export function DiffStat(props: { added: number; removed: number }) {
+  const blocks = () => {
+    const all = props.added + props.removed;
+    if (!all) return [];
+    const add = Math.round((props.added / all) * 5);
+    const fit = props.added && props.removed ? Math.min(4, Math.max(1, add)) : add;
+    return Array.from({ length: 5 }, (_, i) => (i < fit ? "add" : "del"));
+  };
+  return (
+    <span class="df-stat num">
+      <Show when={props.added}>
+        <span class="df-add">+{props.added}</span>
+      </Show>
+      <Show when={props.removed}>
+        <span class="df-del">−{props.removed}</span>
+      </Show>
+      <span class="df-blocks" aria-hidden="true">
+        {blocks().map((b) => (
+          <span class={b} />
+        ))}
+      </span>
+    </span>
+  );
+}
 
 export function Diff(props: ViewProps) {
   const [sides] = createResource(
     () => props.view.props ?? {},
     (p) => loadSides(p),
   );
-  const [unified, setUnified] = createSignal(false);
-  const [count, setCount] = createSignal(0);
+  const [unified, setUnified] = createSignal(localStorage.getItem(UNIFIED) === "1");
+  const [diff, setDiff] = createSignal<DiffHandle | null>(null);
   let host: HTMLDivElement | undefined;
-  let merge: MergeView | null = null;
-  let single: EditorView | null = null;
+  const path = () => props.view.props?.path ?? props.view.props?.b ?? "";
 
-  const destroy = () => {
-    merge?.destroy();
-    single?.destroy();
-    merge = null;
-    single = null;
-  };
-  onCleanup(destroy);
-
-  const build = () => {
-    const s = sides();
-    if (!s || !host) return;
-    destroy();
-    host.textContent = "";
-    const collapse = { margin: 3, minSize: 6 };
-    if (unified()) {
-      single = new EditorView({
-        parent: host,
-        state: EditorState.create({
-          doc: s.right,
-          extensions: [
-            ...base(),
-            unifiedMergeView({
-              original: s.left,
-              mergeControls: false,
-              collapseUnchanged: collapse,
-            }),
-          ],
-        }),
-      });
-      setCount(getChunks(single.state)?.chunks.length ?? 0);
-    } else {
-      merge = new MergeView({
-        parent: host,
-        a: { doc: s.left, extensions: base() },
-        b: { doc: s.right, extensions: base() },
-        collapseUnchanged: collapse,
-        gutter: true,
-      });
-      setCount(getChunks(merge.b.state)?.chunks.length ?? 0);
-    }
-  };
-
-  // Build once the texts are in (and the host exists).
   createEffect(() => {
-    if (sides()) queueMicrotask(build);
+    const s = sides();
+    const one = unified();
+    queueMicrotask(() => {
+      if (!s || !host) return;
+      diff()?.destroy();
+      setDiff(mountDiff(host, { before: s.left, after: s.right, path: path(), unified: one }));
+    });
   });
+  onCleanup(() => diff()?.destroy());
 
-  const view = () => single ?? merge?.b ?? null;
-  const step = (dir: 1 | -1) => {
-    const v = view();
-    if (!v) return;
-    (dir > 0 ? goToNextChunk : goToPreviousChunk)(v);
-    v.focus();
+  const layout = (one: boolean) => {
+    setUnified(one);
+    localStorage.setItem(UNIFIED, one ? "1" : "0");
   };
-
+  const step = (dir: 1 | -1) => diff()?.step(dir);
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "F7") {
       e.preventDefault();
       step(e.shiftKey ? -1 : 1);
     }
   };
+  const what = () => {
+    const d = diff();
+    if (!d) return "";
+    if (d.kind === "new") return "New file";
+    if (d.kind === "deleted") return "Deleted file";
+    if (d.kind === "same") return "No differences";
+    return d.changes === 1 ? "1 change" : `${d.changes} changes`;
+  };
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: F7 / Shift+F7 move between changes
     <div class="diff-view" onKeyDown={onKey}>
       <div class="diff-bar">
+        <span class="strong truncate" title={path()}>
+          {path().split("/").pop()}
+        </span>
         <Show
-          when={sides()}
+          when={diff()}
           fallback={
             <span class="meta">
               {sides.error ? String(sides.error.message ?? sides.error) : "Loading…"}
             </span>
           }
         >
-          {(s) => (
+          {(d) => (
             <>
-              <span class="meta truncate diff-label">{s().leftLabel}</span>
-              <span class="meta">↔</span>
-              <span class="meta truncate diff-label">{s().rightLabel}</span>
+              <span class="fg3">{what()}</span>
+              <DiffStat added={d().added} removed={d().removed} />
             </>
           )}
         </Show>
-        <span class="diff-actions">
-          <span class="meta">{count() === 1 ? "1 change" : `${count()} changes`}</span>
-          <button type="button" class="btn sm" disabled={!count()} onClick={() => step(-1)}>
-            Previous <Keys keys="shift+f7" />
-          </button>
-          <button type="button" class="btn sm" disabled={!count()} onClick={() => step(1)}>
-            Next <Keys keys="f7" />
+        <span class="grow" />
+        <Show when={diff()?.kind === "changed"}>
+          <span class="fg3 truncate diff-label">
+            {sides()?.leftLabel} → {sides()?.rightLabel}
+          </span>
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="Previous change"
+            title={`Previous change (${keyFor("diff.prev") ?? "⇧F7"})`}
+            onClick={() => step(-1)}
+          >
+            <Icon name="up" size={14} />
           </button>
           <button
             type="button"
-            class="btn sm"
-            aria-pressed={unified()}
-            onClick={() => {
-              setUnified(!unified());
-              build();
-            }}
+            class="icon-btn"
+            aria-label="Next change"
+            title={`Next change (${keyFor("diff.next") ?? "F7"})`}
+            onClick={() => step(1)}
           >
-            {unified() ? "Side by side" : "Unified"}
+            <Icon name="down" size={14} />
           </button>
-        </span>
+          <div class="segmented">
+            <button
+              type="button"
+              class="btn sm"
+              classList={{ on: !unified() }}
+              aria-pressed={!unified()}
+              onClick={() => layout(false)}
+            >
+              Split
+            </button>
+            <button
+              type="button"
+              class="btn sm"
+              classList={{ on: unified() }}
+              aria-pressed={unified()}
+              onClick={() => layout(true)}
+            >
+              Unified
+            </button>
+          </div>
+        </Show>
       </div>
       <div
         class="diff-host cm-host"

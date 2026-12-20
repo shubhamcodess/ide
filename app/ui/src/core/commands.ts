@@ -567,7 +567,7 @@ export function commands(): Command[] {
       id: "git.changes",
       title: "Changes: stage, commit, push",
       category: "Git",
-      run: () => openView("changes", { singleton: true }),
+      run: () => openView("changes", { singleton: true, where: "left" }),
     },
     {
       id: "ui.open.estate",

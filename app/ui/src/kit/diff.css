@@ -1,0 +1,185 @@
+/* Every difference in the app (docs/ui.md §9b): tones come from the theme, never fixed. */
+:root {
+  --c-add: color-mix(in oklab, var(--c-ok) 78%, var(--c-accent));
+  --c-del: color-mix(in oklab, var(--c-danger) 78%, var(--c-accent));
+  --c-add-line: color-mix(in oklab, var(--c-add) 11%, transparent);
+  --c-del-line: color-mix(in oklab, var(--c-del) 11%, transparent);
+  --c-add-word: color-mix(in oklab, var(--c-add) 34%, transparent);
+  --c-del-word: color-mix(in oklab, var(--c-del) 34%, transparent);
+}
+.diff-host {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.diff-host > .cm-mergeView,
+.diff-host > .cm-editor {
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+}
+.diff-host .cm-mergeViewEditors {
+  min-height: 100%;
+}
+.diff-host .cm-mergeViewEditor {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.diff-host .cm-mergeViewEditor + .cm-mergeViewEditor {
+  border-left: var(--line-w) solid var(--c-line);
+}
+/* The library's own marks give way to ours. */
+.diff-host .cm-editor.cm-editor :is(.cm-changedLine, .cm-insertedLine, .cm-changedText) {
+  background: none;
+}
+.diff-host .cm-editor.cm-editor .df-line.add {
+  background: var(--c-add-line);
+}
+.diff-host .cm-editor.cm-editor :is(.df-line.del, .cm-deletedChunk) {
+  background: var(--c-del-line);
+}
+.df-word {
+  border-radius: 2px;
+}
+.df-word.add {
+  background: var(--c-add-word);
+}
+.df-word.del {
+  background: var(--c-del-word);
+}
+.diff-host .cm-lineNumbers .df-num.add {
+  color: var(--c-add);
+}
+.diff-host .cm-lineNumbers .df-num.del {
+  color: var(--c-del);
+}
+.diff-host .cm-deletedChunk {
+  padding-left: var(--sp-2);
+}
+.diff-host .cm-deletedChunk :is(.cm-deletedLine, .cm-deletedText, del) {
+  background: none;
+  text-decoration: none;
+}
+/* Space that only lines the sides up: empty, not a hatch. */
+.diff-host .cm-mergeSpacer {
+  background: color-mix(in oklab, var(--c-panel) 55%, transparent);
+}
+/* Unchanged stretches fold to one quiet line. */
+.diff-host .cm-editor.cm-editor .cm-collapsedLines {
+  margin: 2px 0;
+  padding: 3px 12px;
+  background: var(--c-panel);
+  color: var(--c-fg-3);
+  font: var(--fs-2) / 1.5 var(--font-ui);
+  text-align: center;
+}
+.diff-host .cm-editor.cm-editor .cm-collapsedLines:hover {
+  color: var(--c-fg);
+}
+.diff-host .cm-editor.cm-editor .cm-collapsedLines::before,
+.diff-host .cm-editor.cm-editor .cm-collapsedLines::after {
+  margin: 0;
+  content: "";
+}
+.df-map {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  width: 7px;
+  pointer-events: none;
+}
+.df-map span {
+  position: absolute;
+  right: 1px;
+  width: 5px;
+  pointer-events: auto;
+}
+.df-map .add,
+.df-blocks .add {
+  background: var(--c-add);
+}
+.df-map .del,
+.df-blocks .del {
+  background: var(--c-del);
+}
+.df-map .both {
+  background: var(--c-accent);
+}
+.df-stat {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-2);
+  font-weight: var(--w-label);
+}
+.df-add {
+  color: var(--c-add);
+}
+.df-del {
+  color: var(--c-del);
+}
+.df-blocks {
+  display: inline-flex;
+  gap: 2px;
+}
+.df-blocks span {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+}
+
+/* Checkboxes: ours, in the theme, the same everywhere */
+input[type="checkbox"] {
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid var(--c-line-strong);
+  border-radius: 3px;
+  background: transparent;
+  appearance: none;
+}
+input[type="checkbox"]:hover {
+  border-color: var(--c-accent);
+}
+input[type="checkbox"]:is(:checked, :indeterminate) {
+  border-color: var(--c-accent);
+  background: var(--c-accent);
+}
+input[type="checkbox"]::before {
+  width: 8px;
+  height: 8px;
+  background: var(--c-on-accent);
+  clip-path: polygon(12% 48%, 0 62%, 38% 100%, 100% 22%, 86% 9%, 36% 72%);
+  content: "";
+  transform: scale(0);
+}
+input[type="checkbox"]:checked::before {
+  transform: scale(1);
+}
+input[type="checkbox"]:indeterminate::before {
+  clip-path: inset(40% 6%);
+  transform: scale(1);
+}
+/* In Changes a box shows on rows pointed at or ticked, so the list reads as files first. */
+.change-row > input:not(:checked, :indeterminate, :focus-visible) {
+  opacity: 0.45;
+}
+.change-row:hover > input {
+  opacity: 1;
+}
+.change-mark {
+  flex: none;
+  width: 58px;
+  font-size: var(--fs-2);
+  text-align: right;
+}

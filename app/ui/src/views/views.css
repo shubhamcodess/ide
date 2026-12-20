@@ -1069,12 +1069,13 @@
   white-space: pre;
 }
 .rf-del {
-  background: color-mix(in srgb, var(--c-danger) 16%, transparent);
-  text-decoration: line-through;
-  text-decoration-color: var(--c-danger);
+  background: var(--c-del-word);
+  border-radius: 2px;
+  text-decoration: none;
 }
 .rf-ins {
-  background: color-mix(in srgb, var(--c-ok) 18%, transparent);
+  background: var(--c-add-word);
+  border-radius: 2px;
   text-decoration: none;
 }
 .rf-row.off .rf-code {
@@ -1220,36 +1221,6 @@
 }
 .diff-actions .keys {
   margin-left: var(--sp-2);
-}
-.diff-host {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-.diff-host .cm-mergeView,
-.diff-host > .cm-editor {
-  height: 100%;
-}
-.diff-host .cm-changedLine,
-.diff-host .cm-insertedLine {
-  background: color-mix(in srgb, var(--c-ok) 12%, transparent);
-}
-.diff-host .cm-deletedChunk,
-.diff-host .cm-mergeView .cm-merge-a .cm-changedLine {
-  background: color-mix(in srgb, var(--c-danger) 12%, transparent);
-}
-.diff-host .cm-changedText {
-  background: color-mix(in srgb, var(--c-ok) 28%, transparent);
-}
-.diff-host .cm-merge-a .cm-changedText,
-.diff-host .cm-deletedChunk .cm-deletedText {
-  background: color-mix(in srgb, var(--c-danger) 28%, transparent);
-}
-.diff-host .cm-collapsedLines {
-  background: var(--c-panel);
-  color: var(--c-fg-3);
-  font-family: var(--font-ui);
-  font-size: var(--fs-2);
 }
 
 /* Terminal */
@@ -1629,7 +1600,9 @@
 .commit-message {
   height: auto;
   padding: var(--sp-3) var(--sp-4);
-  resize: vertical;
+  font: var(--fs-3) / 1.5 var(--font-ui);
+  color: var(--c-fg);
+  resize: none;
 }
 .commit-row {
   display: flex;

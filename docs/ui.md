@@ -180,6 +180,21 @@ system's own menus, not like a web form in a box:
   is quiet and at the right. Code is in the editor font with its colours.
 - Keys are plain glyphs at the right, as in a native menu.
 
+## 9b. Differences (product owner, 2026-12-21)
+
+Every difference uses `editor/diffKit.ts` and `kit/diff.css`: compare, refactorings, and later
+agent edits and pull requests. No screen draws its own.
+
+- Tones are the theme's: ok and danger drawn towards the accent (`--c-add`, `--c-del`). No fixed
+  green or red.
+- A changed line has a soft wash and its number the same tone; only the words that differ have a
+  stronger one. Nothing is underlined or struck through, and there is no strip at the side.
+- Code keeps its colours. Unchanged stretches fold to one quiet line. A map at the right edge shows
+  where the changes are.
+- A new or deleted file is one plain page that says so; never an empty half.
+- Its size is told at a glance: `+8 −2` and five small blocks in proportion.
+- Checkboxes are ours everywhere, in the accent; the browser's own never show.
+
 ## 10. Components
 
 | Component | Rules |

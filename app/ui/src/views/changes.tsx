@@ -177,10 +177,6 @@ export function Changes() {
           {(r) => (
             <section class="space">
               <div class="space-head" classList={{ on: current()?.root === r.root }}>
-                <button type="button" class="space-toggle" onClick={() => setPicked(r.root)}>
-                  <span class="strong truncate">{r.root.split(/[\\/]/).pop()}</span>
-                  <span class="meta truncate">{r.branch ?? "no branch"}</span>
-                </button>
                 <Show when={r.files.length}>
                   <input
                     type="checkbox"
@@ -190,6 +186,10 @@ export function Changes() {
                     onChange={(e) => void stage(r, r.files, e.currentTarget.checked)}
                   />
                 </Show>
+                <button type="button" class="space-toggle" onClick={() => setPicked(r.root)}>
+                  <span class="strong truncate">{r.root.split(/[\\/]/).pop()}</span>
+                  <span class="meta truncate">{r.branch ?? "no branch"}</span>
+                </button>
                 <Show when={r.ahead || !r.upstream}>
                   <button
                     type="button"
@@ -237,7 +237,15 @@ export function Changes() {
                       <span class="truncate">{f.path.split("/").pop()}</span>
                       <span class="meta truncate">{f.path.split("/").slice(0, -1).join("/")}</span>
                     </button>
-                    <span class="meta" classList={{ "s-danger": f.conflicted }}>
+                    <span
+                      class="change-mark"
+                      classList={{
+                        "s-danger": f.conflicted,
+                        "df-add": changeWord(f) === "new" || changeWord(f) === "added",
+                        "df-del": changeWord(f) === "deleted",
+                        fg3: changeWord(f) === "changed",
+                      }}
+                    >
                       {changeWord(f)}
                     </span>
                   </div>
