@@ -280,8 +280,11 @@ kbd {
   border-radius: var(--radius-control);
   background: var(--c-canvas);
 }
-.input:focus {
-  border-color: var(--c-accent);
+/* Focus in a text box is one quiet edge; the caret does the rest. No outline around it. */
+.input:focus,
+.input:focus-visible {
+  border-color: var(--c-accent-line);
+  outline: none;
 }
 
 /* Overlays */

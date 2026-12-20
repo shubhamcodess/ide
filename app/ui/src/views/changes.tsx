@@ -365,7 +365,10 @@ export function Changes() {
             />
             <div class="commit-row">
               <span class="meta grow truncate" role="status">
-                {busy() || (ready() ? `${ready()} staged` : "Tick files to stage them")}
+                {busy() ||
+                  (ready()
+                    ? `${ready()} ${ready() === 1 ? "file" : "files"} selected`
+                    : "No files selected")}
               </span>
               <button
                 type="button"

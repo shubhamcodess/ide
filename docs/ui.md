@@ -193,6 +193,8 @@ agent edits and pull requests. No screen draws its own.
   where the changes are.
 - A new or deleted file is one plain page that says so; never an empty half.
 - Its size is told at a glance: `+8 −2` and five small blocks in proportion.
+- A focused text box has one quiet edge (`accent-line`), never an outline as well. Buttons and rows
+  keep their visible keyboard focus.
 - Checkboxes are ours everywhere, in the accent; the browser's own never show.
 
 ## 10. Components
