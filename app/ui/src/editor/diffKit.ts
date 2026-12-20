@@ -156,32 +156,45 @@ function wash(view: EditorView, side: "add" | "del", chunks: readonly Chunk[]): 
   return n;
 }
 
-/** Where the changes are in the whole file, at the right edge; a click goes there. */
-function changeMap(host: HTMLElement, view: EditorView, chunks: readonly Chunk[]) {
+/**
+ * Where the changes are, at the right edge, as drawn: folds, wrapped lines and
+ * spacers count, so in a short file a mark sits beside its change.
+ */
+function changeMap(host: HTMLElement, view: EditorView, chunks: readonly Chunk[]): () => void {
   const map = document.createElement("div");
   map.className = "df-map";
   map.setAttribute("aria-hidden", "true");
-  const total = Math.max(1, view.state.doc.lines);
-  for (const c of chunks) {
-    const a = view.state.doc.lineAt(Math.min(c.fromB, view.state.doc.length)).number;
-    const b = view.state.doc.lineAt(
-      Math.min(Math.max(c.fromB, c.toB - 1), view.state.doc.length),
-    ).number;
+  const end = view.state.doc.length;
+  const ticks = chunks.map((c) => {
     const tick = document.createElement("span");
     tick.className = c.fromA === c.toA ? "add" : c.fromB === c.toB ? "del" : "both";
-    tick.style.top = `${((a - 1) / total) * 100}%`;
-    tick.style.height = `max(3px, ${((b - a + 1) / total) * 100}%)`;
     tick.addEventListener("mousedown", (e) => {
       e.preventDefault();
       view.dispatch({
-        effects: EditorView.scrollIntoView(Math.min(c.fromB, view.state.doc.length), {
-          y: "center",
-        }),
+        effects: EditorView.scrollIntoView(Math.min(c.fromB, end), { y: "center" }),
       });
     });
     map.append(tick);
-  }
+    return { c, tick };
+  });
   host.append(map);
+  const place = () => {
+    const scroller = host.querySelector<HTMLElement>(":scope > .cm-mergeView") ?? view.scrollDOM;
+    const total = Math.max(scroller.scrollHeight, scroller.clientHeight, 1);
+    const lead = view.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const scale = scroller.clientHeight / total;
+    for (const { c, tick } of ticks) {
+      const top = view.lineBlockAt(Math.min(c.fromB, end)).top;
+      const last = view.lineBlockAt(Math.min(Math.max(c.fromB, c.toB - 1), end));
+      const height = c.fromB === c.toB ? 0 : last.bottom - top;
+      tick.style.top = `${(lead + top) * scale}px`;
+      tick.style.height = `${Math.max(3, height * scale)}px`;
+    }
+  };
+  const watch = new ResizeObserver(() => requestAnimationFrame(place));
+  watch.observe(view.contentDOM);
+  watch.observe(host);
+  return () => watch.disconnect();
 }
 
 export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
@@ -260,7 +273,7 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
         old.lineAt(Math.min(Math.max(c.fromA, c.toA - 1), old.length)).number -
         old.lineAt(Math.min(c.fromA, old.length)).number +
         1;
-  changeMap(host, focus, chunks);
+  const stopMap = changeMap(host, focus, chunks);
   return {
     kind: "changed",
     changes: chunks.length,
@@ -270,6 +283,9 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
       (dir > 0 ? goToNextChunk : goToPreviousChunk)(focus);
       focus.focus();
     },
-    destroy,
+    destroy() {
+      stopMap();
+      destroy();
+    },
   };
 }
