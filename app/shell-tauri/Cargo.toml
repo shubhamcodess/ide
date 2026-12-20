@@ -10,6 +10,13 @@ publish.workspace = true
 name = "shell"
 path = "src/main.rs"
 
+[features]
+# The UI is built into the binary. Without this Tauri loads it from the dev
+# server (`devUrl`) and the window stays white when that is not running; use
+# `--no-default-features` for that on purpose.
+default = ["embedded-ui"]
+embedded-ui = ["tauri/custom-protocol"]
+
 [dependencies]
 core-product.workspace = true
 core-settings.workspace = true
