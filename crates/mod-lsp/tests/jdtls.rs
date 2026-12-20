@@ -734,6 +734,17 @@ async fn lombok_members_without_a_build() {
         mod_lsp::LspModule::bundle(),
     ];
     let k = Kernel::start(c).await.unwrap();
+    // Not before the person trusts the folder: Maven runs code from the build.
+    let first = call(&k, "lsp.open", json!({ "path": shop })).await;
+    assert_eq!(first["server"]["detail"]["untrusted"], true);
+    assert_eq!(first["server"]["detail"]["libraries"], 0);
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .set_user("trust.folders", json!([root]))
+        .unwrap();
+    call(&k, "lsp.stop", json!({ "path": root })).await;
     let t0 = Instant::now();
     let opened = call(&k, "lsp.open", json!({ "path": shop })).await;
     eprintln!("open with Maven and Lombok {:?}", t0.elapsed());

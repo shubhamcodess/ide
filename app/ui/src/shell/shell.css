@@ -2,7 +2,7 @@
 .app {
   height: 100%;
   display: grid;
-  grid-template-rows: var(--topbar-h) minmax(0, 1fr) var(--statusbar-h);
+  grid-template-rows: var(--topbar-h) auto minmax(0, 1fr) var(--statusbar-h);
   background: var(--c-canvas);
 }
 .scrim {
@@ -942,4 +942,27 @@
 .statusbar .crumb-sep {
   flex: none;
   opacity: 0.6;
+}
+
+/* Rows by name: the trust question comes and goes between them. */
+.app > .topbar {
+  grid-row: 1;
+}
+.app > .trust-bar {
+  grid-row: 2;
+}
+.app > .workarea {
+  grid-row: 3;
+}
+.app > .statusbar {
+  grid-row: 4;
+}
+/* The trust question, under the top bar until answered */
+.trust-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+  background: var(--c-warn-soft);
 }

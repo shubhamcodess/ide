@@ -24,5 +24,5 @@ pub mod nav;
 pub mod servers;
 pub mod watch;
 
-pub use module::{COMMANDS, LspModule, bare_project, default_heap_mb, find_root};
+pub use module::{COMMANDS, LspModule, bare_project, default_heap_mb, find_root, trusted};
 pub use servers::{Language, Probe};

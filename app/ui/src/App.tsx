@@ -23,6 +23,7 @@ import { LensView, NodeView, PhoneShell } from "./shell/Layout";
 import { Palette } from "./shell/Palette";
 import { SignatureSheet } from "./shell/SignatureSheet";
 import { Toasts } from "./shell/Toasts";
+import { TrustBar } from "./shell/TrustBar";
 
 const PHONE = "(max-width: 760px)";
 
@@ -158,6 +159,7 @@ export default function App() {
   return (
     <div class="app" classList={{ phone: phone() }}>
       <TopStrip phone={phone()} />
+      <TrustBar />
       <main class="workarea">
         <Show when={ws()} fallback={page() ? <Page /> : <Welcome />}>
           {(w) => (

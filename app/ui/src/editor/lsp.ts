@@ -50,9 +50,10 @@ const told = new Set<string>();
 /** The last opened repository's libraries are unknown: names from them are unresolved, not wrong. */
 export const [noLibraries, setNoLibraries] = createSignal(false);
 /** Once per server: its libraries could not be resolved, so imports will show as errors. */
-function tellLibraries(service?: string, error?: string) {
+function tellLibraries(service?: string, error?: string, untrusted?: boolean) {
   setNoLibraries(Boolean(error));
-  if (!service || !error || told.has(service)) return;
+  // The trust question is already on screen.
+  if (!service || !error || untrusted || told.has(service)) return;
   told.add(service);
   notify({
     kind: "error",
@@ -176,10 +177,11 @@ export class LspFile {
       if (lspState() !== "ready") setLspState("starting");
       // The first start in a repository may resolve its libraries with Maven or Gradle.
       const r = await call<{
-        server?: { service?: string; detail?: { classpath_error?: string } };
+        server?: { service?: string; detail?: { classpath_error?: string; untrusted?: boolean } };
       }>("lsp.open", { path: this.path, text }, 600_000);
       this.open = true;
-      tellLibraries(r.server?.service, r.server?.detail?.classpath_error);
+      const detail = r.server?.detail;
+      tellLibraries(r.server?.service, detail?.classpath_error, detail?.untrusted);
       setStopReason(null);
       setLspState("ready");
       void this.pull(8000);

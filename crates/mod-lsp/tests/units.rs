@@ -233,3 +233,24 @@ fn folders_without_a_build_file_use_conventional_roots() {
         mod_build::RootKind::Test
     ));
 }
+
+#[test]
+fn only_trusted_folders_run_their_build() {
+    let t = tempfile::tempdir().unwrap();
+    let repo = t.path().join("work/orders");
+    let evil = t.path().join("work-evil");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&evil).unwrap();
+    let list = serde_json::json!([t.path().join("work")]);
+    assert!(mod_lsp::trusted(Some(&list), &repo));
+    assert!(
+        !mod_lsp::trusted(Some(&list), &evil),
+        "a name that starts the same"
+    );
+    assert!(!mod_lsp::trusted(
+        Some(&list),
+        &repo.join("../../work-evil")
+    ));
+    assert!(!mod_lsp::trusted(None, &repo));
+    assert!(!mod_lsp::trusted(Some(&serde_json::json!([""])), &repo));
+}

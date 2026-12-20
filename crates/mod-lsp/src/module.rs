@@ -711,6 +711,7 @@ impl Inner {
             Language::Kotlin => self.kotlin_launch(&ctx, &key.root)?,
         };
         if let Some(e) = resolve_error {
+            launch.detail["untrusted"] = json!(e == UNTRUSTED);
             launch.detail["classpath_error"] = json!(e);
         }
         std::fs::create_dir_all(&lang_dir)
@@ -1223,6 +1224,24 @@ struct Launch {
     detail: Value,
 }
 
+/// Why libraries are unknown while the person has not trusted the folder.
+pub const UNTRUSTED: &str = "the folder is not trusted yet";
+
+/// Whether `root` lies in a folder the person trusts (`trust.folders`). Only
+/// then may the app run the repository's build by itself (ADR-0043).
+#[must_use]
+pub fn trusted(folders: Option<&Value>, root: &Path) -> bool {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let root = real(root);
+    folders
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|f| !f.trim().is_empty())
+        .any(|f| root.starts_with(real(Path::new(f))))
+}
+
 /// Resolves the libraries of a Maven or Gradle repository before its Java
 /// server starts, when they are unknown or the build files changed (ADR-0040).
 /// Without them every library import, annotation and Lombok member is an
@@ -1243,6 +1262,9 @@ async fn resolve_classpath(ctx: &ModuleContext, root: &Path) -> Option<String> {
         .ok()?;
     if known["status"] == "fresh" {
         return None;
+    }
+    if !trusted(ctx.setting("trust.folders").as_ref(), root) {
+        return Some(UNTRUSTED.to_owned());
     }
     let _ = ctx.emit(
         "lsp.preparing",
