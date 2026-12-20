@@ -241,7 +241,11 @@ pub fn parse_maven_list(text: &str) -> Vec<(String, PathBuf)> {
                 .map(|(i, _)| i)?;
             let path = tokens.get(i + 1..)?.join(":");
             let scope = (*tokens.get(i)?).to_owned();
-            (!path.is_empty()).then(|| (scope, PathBuf::from(path.trim())))
+            // Optional dependencies (Lombok in most services) are marked after
+            // the path: `.../lombok-1.18.38.jar (optional)`.
+            let path = path.trim();
+            let path = path.strip_suffix("(optional)").unwrap_or(path).trim_end();
+            (!path.is_empty()).then(|| (scope, PathBuf::from(path)))
         })
         .collect()
 }
@@ -337,7 +341,16 @@ pub fn collect(
 /// Reads a cached classpath.
 #[must_use]
 pub fn load(file: &Path) -> Option<Classpath> {
-    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+    let cp: Classpath = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    // Caches from before optional dependencies were read right name files that
+    // do not exist; resolve again.
+    let broken = cp
+        .modules
+        .values()
+        .flat_map(|sets| sets.values())
+        .flat_map(|s| s.compile.iter())
+        .any(|p| p.to_string_lossy().ends_with("(optional)"));
+    (!broken).then_some(cp)
 }
 
 /// Writes a cached classpath atomically.
@@ -364,9 +377,10 @@ mod tests {
 
     #[test]
     fn maven_list_lines() {
-        let text = "\nThe following files have been resolved:\n   com.acme:lib:jar:1.0:compile:/w/lib/target/classes\n   org.slf4j:slf4j-api:jar:2.0.9:compile:/m2/slf4j-api-2.0.9.jar -- module org.slf4j\n   io.netty:netty:jar:linux-x86_64:4.1:runtime:C:\\m2\\netty.jar\n   junit:junit:jar:4.13.2:test:/m2/junit.jar -- module junit [auto]\n";
+        let text = "\nThe following files have been resolved:\n   com.acme:lib:jar:1.0:compile:/w/lib/target/classes\n   org.slf4j:slf4j-api:jar:2.0.9:compile:/m2/slf4j-api-2.0.9.jar -- module org.slf4j\n   io.netty:netty:jar:linux-x86_64:4.1:runtime:C:\\m2\\netty.jar\n   junit:junit:jar:4.13.2:test:/m2/junit.jar -- module junit [auto]\n   org.projectlombok:lombok:jar:1.18.38:compile:/m2/lombok-1.18.38.jar (optional) -- module lombok\n";
         let got = parse_maven_list(text);
-        assert_eq!(got.len(), 4);
+        assert_eq!(got.len(), 5);
+        assert_eq!(got[4].1, PathBuf::from("/m2/lombok-1.18.38.jar"));
         assert_eq!(
             got[1],
             (
@@ -379,8 +393,8 @@ mod tests {
             ("runtime".to_owned(), PathBuf::from("C:\\m2\\netty.jar"))
         );
         let sets = maven_sets(Path::new("/w/app"), &got);
-        assert_eq!(sets["main"].compile.len(), 2);
-        assert_eq!(sets["test"].runtime.len(), 6);
+        assert_eq!(sets["main"].compile.len(), 3);
+        assert_eq!(sets["test"].runtime.len(), 7);
         assert_eq!(
             sets["main"].runtime[0],
             PathBuf::from("/w/app/target/classes")

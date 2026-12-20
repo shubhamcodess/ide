@@ -13,7 +13,7 @@ import type { Issue, TextEdit } from "./doc";
 
 /** off: no Java file opened yet; stopped: stopped by the person (or idle). */
 export type LspState =
-  "off" | "starting" | "ready" | "stopped" | "missing" | "installing" | "error";
+  "off" | "starting" | "libraries" | "ready" | "stopped" | "missing" | "installing" | "error";
 export const [lspState, setLspState] = createSignal<LspState>("off");
 /** Why the server last stopped when the daemon stopped it (idle, cap, exited). */
 export const [stopReason, setStopReason] = createSignal<string | null>(null);
@@ -32,7 +32,8 @@ let watching = false;
 function watchStops() {
   if (watching) return;
   watching = true;
-  void subscribe(["lsp.stopped"], (e) => {
+  void subscribe(["lsp.stopped", "lsp.preparing"], (e) => {
+    if (e.topic === "lsp.preparing" && lspState() === "starting") setLspState("libraries");
     if (e.topic !== "lsp.stopped") return;
     const p = e.payload as { data?: { reason?: string }; reason?: string } | undefined;
     const reason = p?.data?.reason ?? p?.reason;
@@ -42,6 +43,17 @@ function watchStops() {
     setLspState("stopped");
   }).catch(() => {
     watching = false;
+  });
+}
+
+const told = new Set<string>();
+/** Once per server: its libraries could not be resolved, so imports will show as errors. */
+function tellLibraries(service?: string, error?: string) {
+  if (!service || !error || told.has(service)) return;
+  told.add(service);
+  notify({
+    kind: "error",
+    text: `The libraries of this repository could not be resolved (${error}). Imports from them show as errors until the build works.`,
   });
 }
 
@@ -151,8 +163,12 @@ export class LspFile {
   async start(text: string) {
     try {
       if (lspState() !== "ready") setLspState("starting");
-      await call("lsp.open", { path: this.path, text });
+      // The first start in a repository may resolve its libraries with Maven or Gradle.
+      const r = await call<{
+        server?: { service?: string; detail?: { classpath_error?: string } };
+      }>("lsp.open", { path: this.path, text }, 600_000);
       this.open = true;
+      tellLibraries(r.server?.service, r.server?.detail?.classpath_error);
       setStopReason(null);
       setLspState("ready");
       void this.pull(8000);
@@ -314,6 +330,7 @@ export async function restartAll() {
 export const LSP_LABEL: Record<LspState, string> = {
   off: "not loaded",
   starting: "starting",
+  libraries: "resolving libraries",
   ready: "ready",
   stopped: "stopped",
   missing: "not installed",

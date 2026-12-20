@@ -694,3 +694,74 @@ async fn code_changes(k: &Kernel, root: &Path, file: &Path, text: &str, greeter:
     std::fs::remove_file(&imp).unwrap();
     eprintln!("code changes answered in {:?}", t0.elapsed());
 }
+
+/// A repository that uses Lombok works from the first open: the libraries are
+/// resolved by themselves and generated members complete without a build
+/// (ADR-0040).
+#[tokio::test(flavor = "multi_thread")]
+async fn lombok_members_without_a_build() {
+    let Ok(_home) = std::env::var("JDTLS_HOME") else {
+        eprintln!("skipped: JDTLS_HOME is not set");
+        return;
+    };
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("repo");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    write(
+        &root,
+        "pom.xml",
+        r#"<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
+<groupId>com.acme</groupId><artifactId>orders</artifactId><version>1.0</version>
+<properties><maven.compiler.release>17</maven.compiler.release></properties>
+<dependencies><dependency><groupId>org.projectlombok</groupId><artifactId>lombok</artifactId><version>1.18.38</version><optional>true</optional></dependency></dependencies></project>"#,
+    );
+    write(
+        &root,
+        "src/main/java/a/Order.java",
+        "package a;\nimport lombok.*;\n@Data\n@Builder\n@NoArgsConstructor\n@AllArgsConstructor\npublic class Order {\n  private Long id;\n  private String customerName;\n}\n",
+    );
+    let shop = write(
+        &root,
+        "src/main/java/a/Shop.java",
+        "package a;\npublic class Shop {\n  String name(Order order) {\n    order.setId(1L);\n    Order o = Order.builder().id(order.getId()).build();\n    return o.getCustomerName();\n  }\n}\n",
+    );
+    let mut c = KernelConfig::new(core_settings::Paths::under(t.path().join("home")));
+    c.secrets = Arc::new(core_secrets::MemoryStore::default());
+    c.api_enabled = false;
+    c.snapshot_every = 0;
+    c.modules = vec![
+        mod_build::BuildSystemModule::bundle(),
+        mod_lsp::LspModule::bundle(),
+    ];
+    let k = Kernel::start(c).await.unwrap();
+    let t0 = Instant::now();
+    let opened = call(&k, "lsp.open", json!({ "path": shop })).await;
+    eprintln!("open with Maven and Lombok {:?}", t0.elapsed());
+    let detail = &opened["server"]["detail"];
+    eprintln!("detail {detail}");
+    assert_eq!(detail["classpath"], "fresh", "{detail}");
+    assert!(
+        detail["lombok"]
+            .as_str()
+            .unwrap()
+            .ends_with("lombok-1.18.38.jar"),
+        "{detail}"
+    );
+    let found = completion_with(&k, &shop, 5, 13, "getCustomerName").await;
+    eprintln!("first Lombok completion {found:?}");
+    let d = call(
+        &k,
+        "lsp.diagnostics",
+        json!({ "path": shop, "wait_ms": 20_000 }),
+    )
+    .await;
+    assert_eq!(d["diagnostics"], json!([]), "{d}");
+    let def = call(
+        &k,
+        "lsp.definition",
+        json!({ "path": shop, "line": 5, "character": 16 }),
+    )
+    .await;
+    eprintln!("definition of getCustomerName: {def}");
+    k.shutdown().await.unwrap();
+}

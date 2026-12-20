@@ -247,6 +247,7 @@ pub fn jdtls_args(
     data: &Path,
     heap_mb: u32,
     class_cache: Option<&Path>,
+    lombok: Option<&Path>,
 ) -> Vec<String> {
     let mut args = vec![
         "-Declipse.application=org.eclipse.jdt.ls.core.id1".to_owned(),
@@ -279,8 +280,12 @@ pub fn jdtls_args(
     ];
     // A class-data archive the JVM writes on the first exit and maps on
     // later starts (Java 19+; JDT LS needs 21), so restarts skip most class
-    // loading. It goes before `-jar`.
-    if let Some(cache) = class_cache {
+    // loading. It goes before `-jar`. Not with Lombok: the JVM refuses to write
+    // an archive while a Java agent changes classes.
+    if let Some(jar) = lombok {
+        let at = args.iter().position(|a| a == "-jar").unwrap_or(0);
+        args.insert(at, format!("-javaagent:{}", jar.to_string_lossy()));
+    } else if let Some(cache) = class_cache {
         let at = args.iter().position(|a| a == "-jar").unwrap_or(0);
         args.splice(
             at..at,

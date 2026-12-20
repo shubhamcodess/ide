@@ -205,7 +205,7 @@ export function StatusLine() {
           class="st st-btn"
           classList={{
             "s-danger": lspState() === "error" || lspState() === "missing",
-            "s-warn": lspState() === "starting" || lspState() === "installing",
+            "s-warn": ["starting", "libraries", "installing"].includes(lspState()),
           }}
           onClick={() => runCommand("java.server.menu")}
           title="Java language server: status and actions"

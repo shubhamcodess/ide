@@ -632,6 +632,18 @@ impl Inner {
             s.touch();
             return Ok(s);
         }
+        // One start per repository at a time; resolving its libraries may take a
+        // while and must not hold up another repository's server.
+        let gate = self.service_gate(&format!("start-{}", key.root.display()));
+        let _starting = gate.lock().await;
+        if let Some(s) = self.live(&key).await {
+            s.touch();
+            return Ok(s);
+        }
+        let resolve_error = match key.lang {
+            Language::Java => resolve_classpath(self.ctx()?, &key.root).await,
+            Language::Kotlin => None,
+        };
         let _guard = self.start_lock.lock().await;
         if let Some(s) = self.live(&key).await {
             s.touch();
@@ -653,7 +665,7 @@ impl Inner {
             tracing::info!(service = %lru.service, "stopping least recently used language server (cap {max})");
             self.stop_for(&lru, "cap").await;
         }
-        let server = Arc::new(self.start(key.clone()).await?);
+        let server = Arc::new(self.start(key.clone(), resolve_error).await?);
         // Outside changes reach the server; the watch ends with it. It does not
         // count as use, so build churn never keeps an idle server alive.
         let weak = Arc::downgrade(&server);
@@ -680,7 +692,7 @@ impl Inner {
         None
     }
 
-    async fn start(&self, key: Key) -> Result<Server, PluginError> {
+    async fn start(&self, key: Key, resolve_error: Option<String>) -> Result<Server, PluginError> {
         let ctx = self.ctx()?.clone();
         let cache = ctx
             .data_dir("cache")
@@ -688,10 +700,13 @@ impl Inner {
         let short = mod_build::cache_key(&key.root);
         let lang_dir = cache.join("lsp").join(key.lang.id()).join(&short);
         let service = format!("{}-{short}", key.lang.id());
-        let launch = match key.lang {
+        let mut launch = match key.lang {
             Language::Java => self.java_launch(&ctx, &key.root, &lang_dir)?,
             Language::Kotlin => self.kotlin_launch(&ctx, &key.root)?,
         };
+        if let Some(e) = resolve_error {
+            launch.detail["classpath_error"] = json!(e);
+        }
         std::fs::create_dir_all(&lang_dir)
             .map_err(|e| fail(format!("cannot create {}: {e}", lang_dir.display())))?;
         let (program, args) = launch
@@ -966,12 +981,17 @@ impl Inner {
             )));
             p.join(format!("classes-{key}.jsa"))
         });
+        let lombok = cp.as_ref().and_then(crate::lombok::agent);
+        if let Some(l) = &lombok {
+            detail["lombok"] = json!(l);
+        }
         command.extend(servers::jdtls_args(
             &ls,
             &dir.join("config"),
             &dir.join("data"),
             heap,
             class_cache.as_deref(),
+            lombok.as_deref(),
         ));
         Ok(Launch {
             command,
@@ -1197,6 +1217,46 @@ struct Launch {
     detail: Value,
 }
 
+/// Resolves the libraries of a Maven or Gradle repository before its Java
+/// server starts, when they are unknown or the build files changed (ADR-0040).
+/// Without them every library import, annotation and Lombok member is an
+/// error. Returns why it failed; the server then starts with what is known.
+async fn resolve_classpath(ctx: &ModuleContext, root: &Path) -> Option<String> {
+    let on = ctx
+        .setting("lsp.java.resolve_classpath")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    // A custom server command brings its own project import.
+    if !on || command_setting(ctx.setting("lsp.java.command")).is_some() {
+        return None;
+    }
+    // No Maven or Gradle build (or no build module): nothing to resolve.
+    let known = ctx
+        .invoke("build.classpath", json!({ "path": root }))
+        .await
+        .ok()?;
+    if known["status"] == "fresh" {
+        return None;
+    }
+    let _ = ctx.emit(
+        "lsp.preparing",
+        json!({ "root": root, "step": "libraries" }),
+    );
+    match ctx
+        .invoke("build.classpath", json!({ "path": root, "resolve": true }))
+        .await
+    {
+        Ok(v) if v["status"] == "failed" => Some(
+            v["reason"]
+                .as_str()
+                .unwrap_or("the build tool failed")
+                .to_owned(),
+        ),
+        Ok(_) => None,
+        Err(e) => Some(e.to_string()),
+    }
+}
+
 /// The Java debugger jar to load into JDT LS, when there is one.
 fn debug_bundle(ctx: &ModuleContext) -> Option<PathBuf> {
     let setting = ctx
@@ -1302,11 +1362,11 @@ impl Module for LspModule {
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read", "toolchains:write", "cache:write"]),
                 process: true,
-                commands: strings(&["search.text"]),
+                commands: strings(&["search.text", "build.classpath"]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
-                ledger_events: strings(&["lsp.installed", "lsp.stopped"]),
+                ledger_events: strings(&["lsp.installed", "lsp.preparing", "lsp.stopped"]),
             },
         }
     }

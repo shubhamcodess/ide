@@ -61,7 +61,14 @@ fn finds_a_jdtls_install() {
     assert_eq!(probe.find_jdtls(None).unwrap().home, home);
     assert!(probe.find_kotlin(None).is_none());
 
-    let args = jdtls_args(&ls, Path::new("/c/cfg"), Path::new("/c/data"), 768, None);
+    let args = jdtls_args(
+        &ls,
+        Path::new("/c/cfg"),
+        Path::new("/c/data"),
+        768,
+        None,
+        None,
+    );
     assert!(args.contains(&"-Xmx768m".to_owned()));
     assert!(!args.iter().any(|a| a.contains("SharedArchive")));
     let cached = jdtls_args(
@@ -70,7 +77,22 @@ fn finds_a_jdtls_install() {
         Path::new("/c/data"),
         768,
         Some(Path::new("/c/classes.jsa")),
+        None,
     );
+    let lombok = jdtls_args(
+        &ls,
+        Path::new("/c/cfg"),
+        Path::new("/c/data"),
+        768,
+        Some(Path::new("/c/classes.jsa")),
+        Some(Path::new("/m/lombok-1.18.38.jar")),
+    );
+    let agent = lombok
+        .iter()
+        .position(|a| a == "-javaagent:/m/lombok-1.18.38.jar")
+        .unwrap();
+    assert!(agent < lombok.iter().position(|a| a == "-jar").unwrap());
+    assert!(!lombok.iter().any(|a| a.contains("SharedArchive")));
     let jar = cached.iter().position(|a| a == "-jar").unwrap();
     let cds = cached
         .iter()

@@ -251,7 +251,7 @@ function javaPicker() {
     });
   if (st === "off" || st === "stopped")
     items.push({ id: "start", label: "Start language server", run: () => void startAll() });
-  if (st === "ready" || st === "starting") {
+  if (st === "ready" || st === "starting" || st === "libraries") {
     items.push({ id: "restart", label: "Restart language server", run: () => void restartAll() });
     items.push({
       id: "stop",
