@@ -416,48 +416,61 @@
   transition: opacity var(--dur) var(--ease);
 }
 .cm-issue.error,
-.cm-issue-dot.error,
+.cm-issue-line.error,
+.cm-issue-note.error,
 .cm-issue-tick.error {
   --issue: var(--c-danger);
-  --issue-wash: color-mix(in oklab, var(--c-danger) 20%, transparent);
+  --issue-wash: color-mix(in oklab, var(--c-danger) 38%, transparent);
 }
 .cm-issue.warning,
-.cm-issue-dot.warning,
+.cm-issue-line.warning,
+.cm-issue-note.warning,
 .cm-issue-tick.warning {
   --issue: var(--c-warn);
-  --issue-wash: color-mix(in oklab, var(--c-warn) 18%, transparent);
+  --issue-wash: color-mix(in oklab, var(--c-warn) 36%, transparent);
 }
 .cm-issue.unresolved,
-.cm-issue-dot.unresolved,
+.cm-issue-line.unresolved,
+.cm-issue-note.unresolved,
 .cm-issue-tick.unresolved {
   --issue: var(--c-fg-3);
-  --issue-wash: color-mix(in oklab, var(--c-fg-3) 18%, transparent);
+  --issue-wash: color-mix(in oklab, var(--c-fg-3) 32%, transparent);
 }
 .cm-issue.info {
   --issue: var(--c-fg-3);
   --issue-wash: transparent;
 }
 [data-issues="stale"] .cm-issue.error {
-  --issue-wash: color-mix(in oklab, var(--c-danger) 11%, transparent);
+  --issue-wash: color-mix(in oklab, var(--c-danger) 26%, transparent);
 }
 [data-issues="stale"] .cm-issue.warning {
-  --issue-wash: color-mix(in oklab, var(--c-warn) 10%, transparent);
+  --issue-wash: color-mix(in oklab, var(--c-warn) 24%, transparent);
+}
+/* In the light theme the syntax colours are too weak on the wash: plain text colour. */
+[data-mode="light"] .cm-host .cm-issue:is(.error, .warning, .unresolved),
+[data-mode="light"] .cm-host .cm-issue:is(.error, .warning, .unresolved) * {
+  color: var(--c-fg);
 }
 /* A wash over one or two characters is too faint, and in the contrast theme any wash is. */
 .cm-host .cm-issue.tiny,
 [data-mode="contrast"] .cm-host .cm-issue:not(.info) {
   box-shadow: inset 0 -1px 0 var(--issue);
 }
-.cm-host .cm-issue-gutter .cm-gutterElement {
-  display: grid;
-  place-items: center;
-  width: 10px;
+/* The line's number in the problem's colour; errors also bold, not told by colour alone. */
+.cm-host .cm-lineNumbers .cm-issue-line {
+  color: var(--issue);
 }
-.cm-issue-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--issue);
+.cm-host .cm-lineNumbers .cm-issue-line.error {
+  font-weight: var(--w-title);
+}
+/* The message after the cursor's line. */
+.cm-issue-note {
+  margin-left: 3ch;
+  color: var(--issue);
+  font: var(--fs-2) / 1 var(--font-ui);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
 }
 .cm-issue-overview {
   position: absolute;

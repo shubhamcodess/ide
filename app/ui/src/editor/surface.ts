@@ -52,7 +52,7 @@ import {
   TOKEN_KINDS,
 } from "./doc";
 import { hover, hoverAtCursor } from "./hover";
-import { currentIssues, issueMarks, setFreshness, showIssues } from "./issues";
+import { currentIssues, issueMarks, issueOnLine, setFreshness, showIssues } from "./issues";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { editorMenu } from "./menu";
 import { goToDeclaration } from "./navigate";
@@ -509,7 +509,19 @@ export async function openSurface(
         braceIndent,
         indentOnInput(),
         EditorState.languageData.of(() => [{ indentOnInput: /^\s*[}\])]$/ }]),
-        lineNumbers(),
+        lineNumbers({
+          domEventHandlers: {
+            // The coloured number of a line with a problem opens it, with its fixes.
+            click(v, line) {
+              const at = issueOnLine(v.state, line.from, line.to);
+              if (at === null) return false;
+              v.dispatch({ selection: { anchor: at } });
+              v.focus();
+              void hoverAtCursor(v, lsp, activate);
+              return true;
+            },
+          },
+        }),
         doc.snap.language === "java" || doc.snap.language === "kotlin" ? runGutter : [],
         highlightActiveLineGutter(),
         highlightSpecialChars(),

@@ -16,8 +16,11 @@ server's Markdown almost as it came. A slow *Find usages* gave no sign of work.
   each own a set of marks. Marks move with edits; only the set that changed is
   replaced; the Problems view reads positions from the marks. A mark is a pale
   wash of its colour over the exact range, with a hair-thin line only for one or
-  two characters and in the contrast theme; a dot in the gutter; a tick in an
-  overview at the right edge (one per 3 px). A file is *current*, *stale* (the
+  two characters and in the contrast theme; the line's number in the same colour, bold
+  for errors (a dot in the gutter reads as a breakpoint; product owner,
+  2026-12-20), and a click on it opens the problem with its fixes; a tick in an
+  overview at the right edge (one per 3 px); the message after the cursor's line,
+  one at a time and hidden while typing. A file is *current*, *stale* (the
   wash fades while it is checked again) or *unchecked*. When a repository's
   libraries are unknown, names that cannot be resolved are *unresolved*
   (neutral), not errors.

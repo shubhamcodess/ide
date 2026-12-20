@@ -1,7 +1,8 @@
 /**
  * Problems on their line (docs/ui.md §2: no squiggles): a pale wash of the
- * problem's colour over the exact range, a dot in the gutter, a tick in the
- * overview at the right edge. The syntax check and the language server each own
+ * problem's colour over the exact range, the line's number in the
+ * same colour (the gutter stays free for breakpoints), a tick in the overview at
+ * the right edge, and the message at the end of the cursor's line. The syntax check and the language server each own
  * a set; both move with edits and only the one that changed is replaced.
  */
 import {
@@ -17,9 +18,10 @@ import {
   type DecorationSet,
   EditorView,
   GutterMarker,
-  gutter,
+  lineNumberMarkers,
   ViewPlugin,
   type ViewUpdate,
+  WidgetType,
 } from "@codemirror/view";
 import type { Issue, Pos } from "./doc";
 
@@ -133,24 +135,19 @@ export function issuesAt(state: EditorState, at: number) {
   return here.sort((a, b) => RANK[b.severity] - RANK[a.severity]);
 }
 
-class Dot extends GutterMarker {
-  constructor(readonly severity: Severity) {
+/** Colours a line's number; the number itself stays. */
+class NumberTone extends GutterMarker {
+  override elementClass: string;
+  constructor(severity: Severity) {
     super();
-  }
-  override eq(o: Dot) {
-    return o.severity === this.severity;
-  }
-  override toDOM() {
-    const el = document.createElement("span");
-    el.className = `cm-issue-dot ${this.severity}`;
-    return el;
+    this.elementClass = `cm-issue-line ${severity}`;
   }
 }
-const DOTS: Record<Severity, Dot> = {
-  error: new Dot("error"),
-  warning: new Dot("warning"),
-  unresolved: new Dot("unresolved"),
-  info: new Dot("info"),
+const TONES: Record<Severity, NumberTone> = {
+  error: new NumberTone("error"),
+  warning: new NumberTone("warning"),
+  unresolved: new NumberTone("unresolved"),
+  info: new NumberTone("info"),
 };
 
 /** The worst problem starting on each line. */
@@ -169,17 +166,88 @@ function worst(state: EditorState): Map<number, Severity> {
   return by;
 }
 
-/** Dots per line: rebuilt when problems change, moved along by edits. */
-const dots = StateField.define<RangeSet<GutterMarker>>({
+/** Line number colours: rebuilt when problems change, moved along by edits. */
+const numbers = StateField.define<RangeSet<GutterMarker>>({
   create: () => RangeSet.empty,
   update(set, tr) {
     if (tr.effects.some((e) => e.is(setIssues))) {
-      const marks = [...worst(tr.state)].map(([from, s]) => DOTS[s].range(from));
+      const marks = [...worst(tr.state)].map(([from, s]) => TONES[s].range(from));
       return RangeSet.of(marks, true);
     }
     return tr.docChanged ? set.map(tr.changes) : set;
   },
 });
+
+/** Longer messages are cut; the hover card has the whole text. */
+const NOTE_MAX = 100;
+
+class Note extends WidgetType {
+  constructor(
+    readonly text: string,
+    readonly severity: Severity,
+  ) {
+    super();
+  }
+  override eq(o: Note) {
+    return o.text === this.text && o.severity === this.severity;
+  }
+  override toDOM() {
+    const el = document.createElement("span");
+    el.className = `cm-issue-note ${this.severity}`;
+    el.setAttribute("aria-hidden", "true");
+    el.textContent = this.text;
+    return el;
+  }
+  override ignoreEvent() {
+    return false;
+  }
+}
+
+/** The worst problem of the cursor's line, as a note after its text. */
+function noteAt(state: EditorState): DecorationSet {
+  const sets = state.field(field);
+  // Only once the check is done: nothing to draw or lay out while typing.
+  if (sets.fresh !== "current") return Decoration.none;
+  const line = state.doc.lineAt(state.selection.main.head);
+  let best: ShownIssue | null = null;
+  for (const set of [sets.server, sets.syntax]) {
+    set.between(line.from, line.to, (from, _to, d) => {
+      const i = d.spec.issue as ShownIssue;
+      if (from < line.from || i.severity === "info") return;
+      if (!best || RANK[i.severity] > RANK[best.severity]) best = i;
+    });
+  }
+  const found = best as ShownIssue | null;
+  if (!found) return Decoration.none;
+  const text = found.message.split("\n")[0] ?? "";
+  const widget = new Note(
+    text.length > NOTE_MAX ? `${text.slice(0, NOTE_MAX)}…` : text,
+    found.severity,
+  );
+  return Decoration.set(Decoration.widget({ widget, side: 1 }).range(line.to));
+}
+
+const note = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    if (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setIssues) || e.is(setFresh)))
+      return noteAt(tr.state);
+    return deco;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+/** The first problem starting on a line, for a click on its number. */
+export function issueOnLine(state: EditorState, from: number, to: number): number | null {
+  let at: number | null = null;
+  const sets = state.field(field);
+  for (const set of [sets.syntax, sets.server]) {
+    set.between(from, to, (f) => {
+      if (f >= from && (at === null || f < at)) at = f;
+    });
+  }
+  return at;
+}
 
 /** Ticks at the right edge for the whole file; a click goes to the problem. */
 const overview = ViewPlugin.fromClass(
@@ -242,7 +310,8 @@ const overview = ViewPlugin.fromClass(
 
 export const issueMarks: Extension = [
   field,
-  dots,
-  gutter({ class: "cm-issue-gutter", markers: (v) => v.state.field(dots) }),
+  numbers,
+  lineNumberMarkers.from(numbers),
+  note,
   overview,
 ];
