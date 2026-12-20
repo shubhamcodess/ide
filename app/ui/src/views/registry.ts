@@ -109,6 +109,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(refs, "References"),
   },
+  changes: {
+    title: "Changes",
+    icon: "branch",
+    home: "left",
+    singleton: true,
+    component: pick(() => import("./changes"), "Changes"),
+  },
   find: {
     title: "Find in files",
     icon: "search",

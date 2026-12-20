@@ -1230,6 +1230,7 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Entry:** U3 done; mocks for the Git tool window, conflict editor, rebase editor and history.
 - **Scope:** everything in §24.3 items 10 and 11.
 - **Exit:** Phase 4 exit criteria through the UI; destructive steps show what they will do; the undo list restores a discarded hunk.
+- **U4, first chunk (2026-12-21, without a mock per D-128): *Changes*.** Every repository of the workspace with work in it, files ticked to stage (part-staged shown as such), compare with HEAD on click, message, commit, commit and push, push, discard after a question and with *Undo*; IntelliJ ⌘K, VS Code ⌃⇧G, the dock. Commit rules that refuse a commit are told with their reasons. *Fixed:* *Fetch* on Home sent the wrong parameter and failed. Checked in headless Chromium on two scratch repositories with bare remotes: only the ticked file committed, the commit on the remote, a discard and its undo, Home's fetch. Unit tests for the staged state. **Next in U4:** hunks and lines, amend, the diff beside the list, gutter change bars, branches, log graph, blame, stashes, the undo list, history; conflict and rebase editors (a sketch first).
 
 ### Phase U5 — Run, tests, debugger and containers
 

@@ -1598,3 +1598,41 @@
   gap: var(--sp-3);
   margin-top: var(--sp-6);
 }
+
+/* Changes (U4) */
+.change-row {
+  gap: var(--sp-3);
+  padding: 0 var(--sp-5);
+}
+.change-name {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.changes .space-head.on .strong {
+  color: var(--c-accent);
+}
+.commit-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-top: var(--line-w) solid var(--c-line);
+  background: var(--c-panel);
+}
+.commit-message {
+  height: auto;
+  padding: var(--sp-3) var(--sp-4);
+  resize: vertical;
+}
+.commit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}

@@ -122,7 +122,7 @@ function Repos(props: { entry: Entry }) {
   const fetch = async (c: Checkout) => {
     setBusy(c.path);
     try {
-      await call("git.fetch", { path: c.path }, 120_000);
+      await call("git.fetch", { root: c.path }, 120_000);
       await refetch();
     } catch (e) {
       notify({ kind: "error", text: `Fetch failed: ${e instanceof Error ? e.message : e}` });

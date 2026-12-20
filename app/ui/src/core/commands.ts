@@ -564,6 +564,12 @@ export function commands(): Command[] {
       run: () => void measureTyping(),
     },
     {
+      id: "git.changes",
+      title: "Changes: stage, commit, push",
+      category: "Git",
+      run: () => openView("changes", { singleton: true }),
+    },
+    {
       id: "ui.open.estate",
       title: "Home: workspaces and repositories",
       category: "View",
