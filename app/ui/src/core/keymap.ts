@@ -173,7 +173,7 @@ const NAMED: Record<string, string> = {
   arrowdown: "↓",
   arrowleft: "←",
   arrowright: "→",
-  enter: "Enter",
+  enter: isMac ? "↩" : "Enter",
   space: "Space",
   tab: "Tab",
 };

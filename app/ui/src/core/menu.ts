@@ -6,6 +6,12 @@ import { createSignal } from "solid-js";
 
 export interface MenuItem {
   label: string;
+  /** A title row for what follows; not a choice. */
+  heading?: boolean;
+  /** Shown as code (the label is then read out only). */
+  code?: string;
+  /** Quiet text at the right, such as a file and line. */
+  meta?: string;
   /** A command id: runs it and shows its key. */
   command?: string;
   run?: () => void;

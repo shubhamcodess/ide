@@ -4,6 +4,8 @@
  * a foot with where it comes from and where to go.
  */
 import { createResource, For, type JSX, Show } from "solid-js";
+import { Icon } from "../kit/icons";
+import { Keys } from "../kit/Keys";
 import { type DocBlock, type Inline, parseHover, type Signature, tokens } from "./hoverText";
 import type { ShownIssue } from "./issues";
 import type { Location } from "./lsp";
@@ -169,7 +171,11 @@ export function HoverCard(props: HoverCardProps) {
           <For each={props.issues}>
             {(i) => (
               <div class="hc-issue">
-                <span class={`hc-sev ${TONE[i.severity]}`}>{i.severity}</span>
+                <Icon
+                  name={i.severity === "error" ? "error" : "warning"}
+                  size={14}
+                  class={TONE[i.severity]}
+                />
                 <span class="hc-msg selectable">{i.message}</span>
                 <span class="hc-src">{i.source}</span>
               </div>
@@ -178,9 +184,12 @@ export function HoverCard(props: HoverCardProps) {
           <Show when={fixes()?.length}>
             <div class="hc-fixes">
               <For each={fixes()}>
-                {(f) => (
-                  <button type="button" class="btn sm truncate" onClick={f.run}>
-                    {f.title}
+                {(f, i) => (
+                  <button type="button" class="hc-fix" onClick={f.run}>
+                    <span class="truncate">{f.title}</span>
+                    <Show when={i() === 0}>
+                      <Keys command="code.actions" />
+                    </Show>
                   </button>
                 )}
               </For>

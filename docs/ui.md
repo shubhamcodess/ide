@@ -44,7 +44,7 @@ the product owner's own list.
 - No browser-like window chrome: on macOS the traffic lights sit in the app's own top bar, never above it in a separate title strip.
 - No floating cards with gaps and shadows; no cards inside cards; no card per item.
 - No hard offset ("neo-brutalist") shadows. No shadows at all except one for overlays.
-- No 1 px hairline combined with a wide soft shadow.
+- No 1 px hairline combined with a wide soft shadow, except on overlays (§9a).
 
 **Status and motion**
 - No pulsing, blinking, bouncing or looping animation. A status never moves on its own.
@@ -119,11 +119,11 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 ## 5. Shape, lines, elevation
 
 - `--radius` 0 for every container (stacks, panels, menus, summon, tables, inputs' wells).
-- `--radius-control` 2 px for buttons, inputs, tabs' hover, chips, kbd. One token each, in
+- `--radius-control` 4 px for buttons, inputs, tabs' hover, chips, kbd. One token each, in
   `tokens.css`; nothing else sets a radius.
 - Lines are 1 px `line`; `line-strong` marks the edge of the focused stack and overlays.
 - Elevation is lightness (`canvas` < `panel` < `raised`), never shadow. The one exception:
-  overlays (menus, summon) get `--shadow-overlay`, a short offset shadow with no colour.
+  overlays get `--shadow-overlay` (§9a).
 
 ## 6. Layout
 
@@ -164,11 +164,26 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 - No loops. A caret in a terminal or editor is static unless the person is typing in it
   (then the platform's own caret is used).
 
+## 9a. Overlays (product owner, 2026-12-21)
+
+Panels are square and flush; what floats is not. Hover cards, suggestions, parameter hints,
+menus, the usages popup, the palette and notices share `kit/overlays.css` and must feel like the
+system's own menus, not like a web form in a box:
+
+- One surface: `raised`, `--radius-overlay` (9 px), a half-pixel edge with a soft neutral shadow;
+  no hard border. A 90 ms fade in, none with reduced motion.
+- One row: inset 5 px, `--radius-item` (5 px), `accent-soft` when pointed at or selected.
+- **No outlined buttons inside an overlay.** Choices are rows; the first shows its key. Small
+  actions are quiet text in the foot that gets a fill on hover.
+- Severity is its icon and colour, not the word *error*. Where something is (file, line, module)
+  is quiet and at the right. Code is in the editor font with its colours.
+- Keys are plain glyphs at the right, as in a native menu.
+
 ## 10. Components
 
 | Component | Rules |
 |---|---|
-| Button | 26 px, 2 px radius, 1 px `line-strong`, `control` fill. Variants: default, primary (accent fill, `on-accent` text, one per region), ghost (no border until hover), danger (danger text and border). `sm` 22 px. |
+| Button | 26 px, 4 px radius, 1 px `line`, `control` fill. Variants: default, primary (accent fill, `on-accent` text, one per region), ghost (no border until hover), danger (danger text and border). `sm` 22 px. |
 | Icon button | 24 px square, ghost by default; `on` state = `control-active` fill + accent icon. |
 | Tab | Flush cells divided by 1 px lines. Active tab takes the content's surface (`canvas`) and loses its bottom line, so it joins the content; inactive tabs sit on `panel`. No top or bottom accent bar. |
 | Stack | No radius, no shadow. Focused stack: its tab bar's active tab text in `fg`, others `fg-2`; no glowing outline. |

@@ -1155,6 +1155,12 @@ The UI stage turns the built backend into the product, one phase at a time (§24
   - *Confirmed by the product owner (2026-12-21):* the GitHub sign-in works with a real account.
   - *Not checked:* the first run timed against its 3 minutes, GitHub Enterprise, removing a worktree from the screen, Windows and Linux.
   - *Not done:* device-code sign-in, service groups and removed worktrees (*ghosts*) on screen, recent work and the daily update on Home, open pull requests, importing IntelliJ or VS Code settings, a trust prompt after cloning.
+- **U3 closed (2026-12-21).** Built to close it, after the screens above:
+  - *Trusted folders* (ADR-0043): the question under the top bar; until then no build runs and names from libraries are neutral, not red. *Home:* removed repositories with *Bring back*, recent work; *Repositories:* groups (save the ticked ones, tick a group, forget it). *Status line:* *Indexing …* while a folder is read for search. *Build errors* of Maven, Gradle (javac) and Kotlin from a failed test build on their lines until the file is edited, with *Show the first*.
+  - *Library sources:* go to declaration and documentation links into a library open its class read-only (attached source, else decompiled by JDT LS), in our cache, with highlighting and structure and no second server. *Overrides:* ⌘-click on an overriding method offers the method it overrides and its usages; ⌘U goes there. *Hover card:* *Keep open*. *No JVM:* completion inside a Lombok builder chain.
+  - *Overlays redesigned* (D-138): hover cards, quick fixes, suggestions, parameter hints, menus, the usages popup, the palette and notices.
+  - *Checked* in headless Chromium against a separate daemon: the trust question and what changes after it, an override's menu, `String.trim` opened read-only, a failed Maven build with 64 errors marked, a repository removed and brought back, every overlay in the light or dark theme; JDT LS tests for trust, library sources and overrides.
+  - *Moved out of U3, with the reason:* device-code sign-in (needs a registered application, so a product name); Kotlin problems and completion (its language server is not set up yet: its own batch, before U5); delombok and lombokify, and `lombok.config` in the tier without a JVM (the Java server honours it already); importing IntelliJ and VS Code settings (U8); open pull requests (U4, with the git host work); first-run time on Ref-A, GitHub Enterprise, Windows and Linux (no such machine or account here).
 - **Parity from daily use (standing rule, product owner, 2026-12-19):** from U3 on the product owner uses the app for daily work; every place where it falls short of IntelliJ or VS Code, or where a habit from them does nothing, is written down in §24.8 as found (what was tried, what IntelliJ and VS Code do) and fixed in the next batch. The aim is IntelliJ and VS Code combined, plus what developers already do around them every day, so that switching costs nothing.
 
 ### Phase U4 — Git and history
@@ -1348,6 +1354,8 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-134 | A Java server's libraries are resolved by the build tool before it starts, without being asked, and Lombok runs in it as an agent (ADR-0040); Lombok's members also come from the syntax tier with no JVM (`nav.members`) | 2, 3 |
 | D-135 | Problem marks move with edits and are washes, the hover card is laid out from parsed text, slow lookups show what runs and can be given up, a declaration's "go to declaration" lists usages (ADR-0041) | 2, 9 |
 | D-136 | A workspace opens on its worktree folder; Home lists workspaces and plain folders alike (`repo.scan`); sign-in by the GitHub CLI's token on request or a pasted one, device code later; the catalog filters in the window (ADR-0042) | 2, 9 |
+| D-137 | A repository's build runs by itself only in folders the person trusts, checked in the daemon (ADR-0043) | 1, 2 |
+| D-138 | Overlays share one native-feeling style (rounded, soft edge, rows instead of buttons); panels stay square (docs/ui.md §9a; product owner, 2026-12-21) | 9 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

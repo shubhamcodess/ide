@@ -9,6 +9,11 @@ export function Toasts() {
       <For each={shown()}>
         {(n) => (
           <div class="toast pop" classList={{ error: n.kind === "error" }}>
+            <Icon
+              name={n.kind === "error" ? "error" : n.kind === "success" ? "check" : "bell"}
+              size={14}
+              class={n.kind === "error" ? "s-danger" : n.kind === "success" ? "s-ok" : "fg3"}
+            />
             <span class="toast-text">{n.text}</span>
             <Show when={n.actions}>
               {(acts) => (
@@ -16,7 +21,7 @@ export function Toasts() {
                   {(a) => (
                     <button
                       type="button"
-                      class="btn sm"
+                      class="toast-act"
                       onClick={() => {
                         dismiss(n.id);
                         a.run();

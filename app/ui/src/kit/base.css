@@ -161,7 +161,7 @@ button {
   gap: var(--sp-3);
   height: var(--control-h);
   padding: 0 10px;
-  border: var(--line-w) solid var(--c-line-strong);
+  border: var(--line-w) solid var(--c-line);
   border-radius: var(--radius-control);
   background: var(--c-control);
   color: var(--c-fg);

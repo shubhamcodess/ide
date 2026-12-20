@@ -1,0 +1,263 @@
+/*
+ * Everything that floats (docs/ui.md §9a): hover cards, suggestions, parameter
+ * hints, menus, the usages popup, the palette, notices. One surface, one row,
+ * one highlight; loaded last so every overlay gets the same.
+ */
+.pop,
+.cm-host .cm-tooltip {
+  border: 0;
+  border-radius: var(--radius-overlay);
+  background: var(--c-raised);
+  box-shadow: var(--shadow-overlay);
+  color: var(--c-fg);
+}
+.cm-host .cm-tooltip {
+  overflow: hidden;
+}
+[data-mode="contrast"] :is(.pop, .cm-host .cm-tooltip) {
+  outline: 1px solid var(--c-line-strong);
+}
+
+/* Rows: inset, rounded, one quiet highlight. Keys are plain glyphs, as in a native menu. */
+.menu {
+  gap: 1px;
+  padding: 5px;
+}
+.menu hr {
+  margin: 4px 8px;
+}
+.menu-label,
+.menu-heading {
+  padding: 5px 9px 4px;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  font-weight: var(--w-label);
+}
+.menu-item,
+.ws-menu .menu-item {
+  flex: none;
+  min-height: var(--row-h);
+  height: auto;
+  padding: 4px 9px;
+  border-radius: var(--radius-item);
+}
+.pl-list {
+  padding: 5px;
+}
+.pl-row {
+  padding: 0 9px;
+  border-radius: var(--radius-item);
+}
+.pl-group {
+  justify-content: flex-start;
+  height: auto;
+  margin: 0;
+  padding: 8px 9px 3px;
+  border: 0;
+  font-size: var(--fs-2);
+  font-weight: var(--w-label);
+}
+.pl-foot {
+  background: transparent;
+}
+.pop kbd,
+.cm-tooltip kbd {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-fg-3);
+  font: var(--fs-2) / 1 var(--font-ui);
+}
+/* A code result in a menu: the code first, where it is at the right. */
+.menu-code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font: var(--fs-code) / 1.5 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.menu-meta {
+  flex: none;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+}
+.context-menu {
+  max-width: min(680px, 92vw);
+}
+
+/* Suggestions */
+.cm-host .cm-tooltip.cm-tooltip-autocomplete > ul {
+  min-width: 360px;
+  max-height: 286px;
+  padding: 5px;
+}
+.cm-host .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  gap: 10px;
+  padding: 1px 9px;
+  border-radius: var(--radius-item);
+  line-height: 24px;
+}
+.cm-host .cm-completionDetail {
+  font: var(--fs-2) var(--font-ui);
+}
+
+/* Parameter hints */
+.sig-card {
+  padding: 8px 12px;
+}
+.sig-active {
+  color: var(--c-accent);
+}
+
+/* Hover card */
+.hover-card {
+  max-width: min(600px, 90vw);
+}
+.hc-section {
+  padding: 5px;
+}
+.hc-section + .hc-body {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.hc-body {
+  padding: 10px 14px 12px;
+}
+.hc-issue {
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 9px;
+  line-height: 18px;
+}
+.hc-issue + .hc-issue {
+  margin-top: 0;
+}
+.hc-issue .icon {
+  flex: none;
+  margin-top: 2px;
+}
+.hc-src {
+  padding-left: 14px;
+  line-height: 18px;
+}
+/* Fixes are rows under the problem, the best one with its key; not a set of buttons. */
+.hc-fixes {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 1px;
+  margin: 3px 0 0;
+  padding-top: 4px;
+  border-top: var(--line-w) solid var(--c-line);
+}
+.hc-fix {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: var(--row-h);
+  padding: 0 9px 0 30px;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--fs-3);
+  text-align: left;
+}
+.hc-fix .keys {
+  margin-left: auto;
+}
+.menu-item:hover:not(:disabled),
+.menu-item.on,
+.context-menu .menu-item:focus-visible,
+.pl-row.on,
+.hc-fix:hover,
+.hc-fix:focus-visible,
+.cm-host .cm-tooltip-autocomplete ul li[aria-selected] {
+  outline: none;
+  background: var(--c-accent-soft);
+  color: var(--c-fg);
+}
+.menu-item.danger:hover:not(:disabled) {
+  color: var(--c-danger);
+}
+.hc-sig {
+  margin-top: 3px;
+}
+.hc-doc {
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.hc-code {
+  border-radius: var(--radius-item);
+}
+.hc-foot {
+  gap: 2px;
+  padding: 4px 6px 4px 14px;
+}
+.hc-foot .hc-link {
+  padding: 3px 8px;
+  border-radius: var(--radius-item);
+  color: var(--c-fg-2);
+}
+.hc-foot .hc-link:hover {
+  background: var(--c-control);
+  color: var(--c-fg);
+  text-decoration: none;
+}
+
+/* Notices: a tone mark, the text, quiet actions */
+.toast {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 8px 10px 14px;
+  line-height: 18px;
+}
+.toast > .icon {
+  flex: none;
+  margin-top: 2px;
+}
+.toast .icon-btn {
+  width: 22px;
+  height: 18px;
+}
+.toast-act {
+  flex: none;
+  height: 22px;
+  margin: -2px 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-size: var(--fs-2);
+  font-weight: var(--w-label);
+  white-space: nowrap;
+}
+.toast-act:hover {
+  background: var(--c-control-hover);
+}
+/* They come quickly and softly, and not at all when motion is reduced. */
+@media (prefers-reduced-motion: no-preference) {
+  .pop,
+  .cm-host .cm-tooltip {
+    animation: overlay-in 90ms ease-out;
+  }
+}
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A menu the person opened is never under a notice. */
+.toasts {
+  z-index: 20;
+}
+/* The editor's floating tools float too. */
+.etools {
+  overflow: hidden;
+  border: 0;
+  border-radius: 7px;
+  box-shadow: 0 0 0 0.5px var(--c-line-strong);
+}

@@ -12,6 +12,7 @@ import {
   type MenuEntry,
   type MenuItem,
 } from "../core/menu";
+import { tokens } from "../editor/hoverText";
 import { Keys } from "../kit/Keys";
 
 /** Keeps a menu inside the window; `side` is the item it opened from. */
@@ -94,6 +95,8 @@ function Panel(props: {
           {(item, i) =>
             item === "-" ? (
               <hr />
+            ) : item.heading ? (
+              <div class="menu-heading">{item.label}</div>
             ) : (
               <button
                 type="button"
@@ -114,7 +117,18 @@ function Panel(props: {
                   }, 120);
                 }}
               >
-                <span class="truncate">{item.label}</span>
+                <Show when={item.code} fallback={<span class="truncate">{item.label}</span>}>
+                  {(code) => (
+                    <span class="menu-code" role="img" aria-label={item.label}>
+                      <For each={tokens(code())}>
+                        {(t) => (t.cls ? <span class={t.cls}>{t.text}</span> : t.text)}
+                      </For>
+                    </span>
+                  )}
+                </Show>
+                <Show when={item.meta}>
+                  <span class="menu-meta">{item.meta}</span>
+                </Show>
                 <Show when={item.items}>
                   <span class="menu-sub" aria-hidden="true">
                     ›

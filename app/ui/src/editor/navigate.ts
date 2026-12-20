@@ -150,11 +150,11 @@ export async function findUsages(popup?: { x: number; y: number } | null) {
     notify({ kind: "info", text: `No usages of ${name}.` });
     return;
   }
-  if (popup) openContextMenu(popup.x, popup.y, await asMenu(all, () => fill(all)));
+  if (popup) openContextMenu(popup.x, popup.y, await asMenu(name, all, () => fill(all)));
 }
 
 /** A few usages as a menu: file, line and the code there. */
-async function asMenu(list: Location[], openAll: () => void): Promise<MenuEntry[]> {
+async function asMenu(name: string, list: Location[], openAll: () => void): Promise<MenuEntry[]> {
   const texts = new Map<string, string[]>();
   for (const l of list) {
     const rel = relative(l.path);
@@ -167,11 +167,18 @@ async function asMenu(list: Location[], openAll: () => void): Promise<MenuEntry[
     const line = l.range.start.line;
     const code = (texts.get(rel?.path ?? "")?.[line] ?? "").trim();
     return {
-      label: `${(rel?.path ?? l.uri).split("/").pop()}:${line + 1}   ${code.length > 72 ? `${code.slice(0, 71)}…` : code}`,
+      label: `${(rel?.path ?? l.uri).split("/").pop()} line ${line + 1}: ${code}`,
+      code: code.length > 90 ? `${code.slice(0, 89)}…` : code,
+      meta: `${(rel?.path ?? l.uri).split("/").pop()}:${line + 1}`,
       run: () => show(l),
     };
   });
-  return [...entries, "-", { label: "Open in Usages", run: openAll }];
+  return [
+    { label: `${list.length} ${list.length === 1 ? "usage" : "usages"} of ${name}`, heading: true },
+    ...entries,
+    "-",
+    { label: "Open in Usages", run: openAll },
+  ];
 }
 
 async function superOf(lsp: LspFile, at: { line: number; col: number }) {

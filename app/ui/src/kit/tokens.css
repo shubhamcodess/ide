@@ -5,9 +5,14 @@
 :root {
   /* Shape (docs/ui.md §5): square containers, 2 px controls. */
   --radius: 0;
-  --radius-control: 2px;
+  --radius-control: 4px;
+  --radius-overlay: 9px;
+  --radius-item: 5px;
   --line-w: 1px;
-  --shadow-overlay: 0 6px 16px -4px var(--c-shadow);
+  --shadow-overlay:
+    0 0 0 0.5px var(--c-line-strong),
+    0 1px 3px color-mix(in oklab, var(--c-shadow) 50%, transparent),
+    0 10px 28px -6px var(--c-shadow);
 
   /* Density: 1 compact (default), 1.15 cozy, set by theme.ts. */
   --density: 1;

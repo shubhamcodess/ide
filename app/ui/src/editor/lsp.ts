@@ -144,7 +144,8 @@ const toIssue = (d: LspDiagnostic): Issue => ({
       ? "warning"
       : d.severity && d.severity > 2
         ? "info"
-        : noLibraries() && /cannot be resolved/.test(d.message)
+        : noLibraries() &&
+            /cannot be resolved|is undefined for the type|is not a member of/.test(d.message)
           ? "unresolved"
           : "error",
 });
