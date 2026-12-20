@@ -36,6 +36,8 @@ export interface OutlineItem {
   range: Range;
   selection: Range;
   children?: OutlineItem[];
+  /** Not in the source: what Lombok generates (ADR-0040). */
+  generated?: boolean;
 }
 /** A foldable range (core-syntax FoldRange). */
 export interface Fold {

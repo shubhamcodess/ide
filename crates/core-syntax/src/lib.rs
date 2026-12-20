@@ -27,6 +27,8 @@ mod highlight;
 mod imports;
 mod language;
 mod lines;
+mod lombok;
+mod receiver;
 mod symbols;
 
 pub use document::{Document, SyntaxIssue, TextEdit};

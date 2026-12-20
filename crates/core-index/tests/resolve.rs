@@ -144,3 +144,35 @@ fn unsaved_text_is_used() {
         .unwrap_or_else(|e| unreachable!("{e}"));
     assert_eq!(r.status, S::Unresolved);
 }
+
+#[test]
+fn members_after_a_dot_with_lombok_and_a_superclass() {
+    let t = tempfile::tempdir().unwrap_or_else(|e| unreachable!("{e}"));
+    let root = t.path().join("repo");
+    let put = |rel: &str, text: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap_or(&root))
+            .unwrap_or_else(|e| unreachable!("{e}"));
+        std::fs::write(p, text).unwrap_or_else(|e| unreachable!("{e}"));
+    };
+    put(
+        "a/Base.java",
+        "package a;\nimport lombok.Getter;\n@Getter\npublic class Base {\n  private Long id;\n}\n",
+    );
+    put(
+        "b/Order.java",
+        "package b;\nimport a.Base;\nimport lombok.Data;\n@Data\npublic class Order extends Base {\n  private String name;\n  void ship() {}\n}\n",
+    );
+    let ix = indexer(&t.path().join("cache"));
+    ix.index_worktree(&root)
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    let text = "package c;\nimport b.Order;\nclass Shop {\n  void run(Order order) {\n    order.\n  }\n}\n";
+    let pos = core_syntax::Pos { line: 4, col: 10 };
+    let got = ix
+        .members(&root, "c/Shop.java", text, pos)
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    let names: Vec<&str> = got.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["name", "ship", "getName", "setName", "id", "getId"]);
+    assert!(got[2].generated && !got[1].generated);
+    assert_eq!(got[5].class, "Base");
+}

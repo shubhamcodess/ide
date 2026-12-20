@@ -33,7 +33,7 @@ use core_syntax::{Document, Registry};
 use serde::Serialize;
 
 pub use oid::Oid;
-pub use resolve::{Resolution, ResolutionStatus, ResolvedVia};
+pub use resolve::{Member, Resolution, ResolutionStatus, ResolvedVia};
 pub use search::{FileHit, FileMatches, LineMatch, Location, SymbolHit, TextQuery, TextResults};
 pub use symbols::SymbolRecord;
 
@@ -260,6 +260,22 @@ fn millis(t: Instant) -> u64 {
     u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+/// What the index stores per file; raised when the symbols read from the same
+/// content change, so a cache of an older version is built again.
+const FORMAT: &str = "2";
+
+fn fresh_format(dir: &Path) -> Result<(), IndexError> {
+    let mark = dir.join("format");
+    if std::fs::read_to_string(&mark).is_ok_and(|v| v == FORMAT) {
+        return Ok(());
+    }
+    if dir.exists() {
+        std::fs::remove_dir_all(dir).map_err(|e| IndexError::io(dir, e))?;
+    }
+    std::fs::create_dir_all(dir).map_err(|e| IndexError::io(dir, e))?;
+    std::fs::write(&mark, FORMAT).map_err(|e| IndexError::io(&mark, e))
+}
+
 impl Indexer {
     /// Creates an indexer. Pools load lazily when their first worktree is
     /// indexed.
@@ -286,6 +302,7 @@ impl Indexer {
             return Ok(Arc::clone(p));
         }
         let dir = self.cfg.root.join(key);
+        fresh_format(&dir)?;
         let symbols = symbols::SymbolIndex::open(&dir.join("symbols"))?;
         let content = ContentIndex::load(&dir.join("content.bin"));
         // Symbols and trigrams are committed separately; if they disagree
@@ -293,6 +310,7 @@ impl Indexer {
         let pool = if (content.len_alive() == 0) != (symbols.count() == 0) && symbols.count() > 0 {
             drop(symbols);
             let _ = std::fs::remove_dir_all(&dir);
+            fresh_format(&dir)?;
             Pool {
                 key: key.to_owned(),
                 symbols: symbols::SymbolIndex::open(&dir.join("symbols"))?,

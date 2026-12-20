@@ -40,6 +40,7 @@ pub const COMMANDS: &[&str] = &[
     "search.symbols",
     "search.files",
     "nav.resolve",
+    "nav.members",
 ];
 
 type R<T> = Result<T, PluginError>;
@@ -345,10 +346,11 @@ impl Module for IndexModule {
                 let res = blocking(move || Ok(ix.find_files(&query, &roots, limit))).await?;
                 to_json(&json!({ "files": res }))
             }
-            "nav.resolve" => {
+            "nav.resolve" | "nav.members" => {
+                let members = command == "nav.members";
                 let rp: ResolveParams = params(p)?;
                 self.ensure(&rp.root, false).await?;
-                let res = blocking(move || {
+                blocking(move || {
                     let text = match rp.text {
                         Some(t) => t,
                         None => {
@@ -364,18 +366,17 @@ impl Module for IndexModule {
                             })?
                         }
                     };
-                    ix.resolve(
-                        &rp.root,
-                        &rp.path,
-                        &text,
-                        Pos {
-                            line: rp.line,
-                            col: rp.col,
-                        },
-                    )
+                    let pos = Pos {
+                        line: rp.line,
+                        col: rp.col,
+                    };
+                    if members {
+                        let m = ix.members(&rp.root, &rp.path, &text, pos)?;
+                        return Ok(to_json(&json!({ "members": m })));
+                    }
+                    Ok(to_json(&ix.resolve(&rp.root, &rp.path, &text, pos)?))
                 })
-                .await?;
-                to_json(&res)
+                .await?
             }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }

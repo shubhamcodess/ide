@@ -292,6 +292,23 @@ impl Document {
         imports::reference_at(&self.lang, &self.tree, &self.text, &self.lines, pos)
     }
 
+    /// The type of what is before the dot at `pos` (Java; `None` when the file
+    /// alone does not tell).
+    #[must_use]
+    pub fn receiver_type(&self, pos: Pos) -> Option<String> {
+        if self.lang.id() != "java" {
+            return None;
+        }
+        let at = self.lines.byte(&self.text, pos).ok()?;
+        crate::receiver::type_at(&self.tree, &self.text, at)
+    }
+
+    /// The superclass of a class declared in this file (Java).
+    #[must_use]
+    pub fn superclass(&self, class: &str) -> Option<String> {
+        crate::receiver::superclass(&self.tree, &self.text, class)
+    }
+
     /// Position of a byte offset.
     #[must_use]
     pub fn pos(&self, byte: usize) -> Pos {

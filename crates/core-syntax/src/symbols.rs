@@ -131,6 +131,9 @@ pub struct OutlineItem {
     /// Members.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<OutlineItem>,
+    /// Not in the source: what Lombok generates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub generated: bool,
 }
 
 /// A declaration for the symbol index.
@@ -306,6 +309,7 @@ pub(crate) fn outline(
             range: range(text, lines, raw.start, raw.end),
             selection: range(text, lines, raw.name_range.0, raw.name_range.1),
             children: Vec::new(),
+            generated: false,
         };
         if kind.is_type() {
             stack.push((item, raw.start, raw.end));
@@ -318,6 +322,9 @@ pub(crate) fn outline(
     }
     while !stack.is_empty() {
         close(&mut stack, &mut roots);
+    }
+    if lang.id() == "java" {
+        crate::lombok::add(&mut roots, tree, text, lines);
     }
     roots
 }

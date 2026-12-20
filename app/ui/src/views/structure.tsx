@@ -61,9 +61,14 @@ export function Structure() {
             }}
           >
             <span class="sym-kind">{r.item.kind.replace(/_/g, " ")}</span>
-            <span class="truncate">{r.item.name}</span>
+            <span class="truncate" classList={{ fg3: r.item.generated }}>
+              {r.item.name}
+            </span>
             <Show when={r.item.detail}>
               <span class="meta truncate">{r.item.detail}</span>
+            </Show>
+            <Show when={r.item.generated}>
+              <span class="meta">Lombok</span>
             </Show>
           </button>
         )}

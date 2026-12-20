@@ -400,3 +400,84 @@ fn kotlin_multi_dollar_strings_keep_the_outline() {
         names(&d)
     );
 }
+
+const ORDER: &str = "package a;\nimport lombok.*;\n@Data\n@Builder(toBuilder = true)\n@AllArgsConstructor\n@Slf4j\npublic class Order {\n  private static int count;\n  private final Long id;\n  private boolean isPaid;\n  @Getter(AccessLevel.NONE) private String secret;\n  private java.util.List<String> lines;\n  public String getLines() { return \"\"; }\n  static class Plain { int x; }\n}\n";
+
+#[test]
+fn lombok_members_in_the_outline() {
+    let d = doc("java", ORDER);
+    let outline = d.outline();
+    let made: Vec<String> = outline
+        .iter()
+        .flat_map(|i| &i.children)
+        .filter(|c| c.generated)
+        .map(|c| format!("{}{}", c.name, c.detail))
+        .collect();
+    assert_eq!(
+        made,
+        [
+            "getId()",
+            "isPaid()",
+            "setPaid(boolean isPaid)",
+            "setSecret(String secret)",
+            "setLines(java.util.List<String> lines)",
+            "Order(Long id, boolean isPaid, String secret, java.util.List<String> lines)",
+            "builder()",
+            "toBuilder()",
+            "log",
+        ]
+    );
+    // A generated member points at its field.
+    let order = outline
+        .iter()
+        .find(|i| i.name == "Order")
+        .unwrap_or_else(|| unreachable!());
+    let get = order
+        .children
+        .iter()
+        .find(|c| c.name == "getId")
+        .unwrap_or_else(|| unreachable!());
+    assert_eq!(get.selection.start.line, 8);
+    // Nothing without Lombok.
+    let plain = doc("java", "@Data class A { int x; }");
+    assert!(
+        !plain
+            .outline()
+            .iter()
+            .flat_map(|i| &i.children)
+            .any(|c| c.generated)
+    );
+}
+
+#[test]
+fn the_type_before_the_dot() {
+    let ty = |text: &str| {
+        let at = text.find('|').unwrap_or_else(|| unreachable!());
+        let d = doc("java", &text.replace('|', ""));
+        d.receiver_type(d.pos(at))
+    };
+    let t = |s: &str| Some(s.to_owned());
+    assert_eq!(ty("class S { void a(Order o) { o.| } }"), t("Order"));
+    assert_eq!(ty("class S { void a(Order o) { o.getI| } }"), t("Order"));
+    assert_eq!(
+        ty("class S { Order o; void a() { String o = \"\"; o.| } }"),
+        t("String")
+    );
+    assert_eq!(
+        ty("class S { Order o; void a() { String o = \"\"; this.o.| } }"),
+        t("Order")
+    );
+    assert_eq!(
+        ty("class S { void a() { var o = new Order(); o.|\n } }"),
+        t("Order")
+    );
+    assert_eq!(
+        ty("class S { void a(List<Order> l) { for (Order x : l) { x.| } } }"),
+        t("Order")
+    );
+    assert_eq!(ty("class S { void a(List<Order> l) { l.| } }"), t("List"));
+    assert_eq!(ty("class S { void a() { this.| } }"), t("S"));
+    assert_eq!(ty("class S { void a() { Order.| } }"), t("Order"));
+    assert_eq!(ty("class S { void b(Order o) {} void a() { o.| } }"), None);
+    assert_eq!(ty("class S { void a() { find().| } }"), None);
+}

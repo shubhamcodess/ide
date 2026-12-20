@@ -11,6 +11,7 @@ import {
 } from "@codemirror/autocomplete";
 import { Prec } from "@codemirror/state";
 import { type EditorView, keymap } from "@codemirror/view";
+import { call } from "../core/rpc";
 import type { CompletionItem, LspFile } from "./lsp";
 import { signatures } from "./signature";
 
@@ -81,8 +82,46 @@ function toOption(lsp: LspFile, i: CompletionItem): Completion {
   };
 }
 
-export function completion(lsp: LspFile) {
+interface Member {
+  name: string;
+  kind: string;
+  detail: string;
+  class: string;
+  generated: boolean;
+}
+
+/**
+ * Members after a dot from the daemon's index, with no language server: used
+ * while it starts, or when it is stopped (Lombok's members included).
+ */
+async function fromIndex(ctx: CompletionContext, root: string, path: string) {
+  const word = ctx.matchBefore(/[\w$]*/);
+  const from = word?.from ?? ctx.pos;
+  if (ctx.state.sliceDoc(Math.max(0, from - 1), from) !== ".") return null;
+  const line = ctx.state.doc.lineAt(ctx.pos);
+  const r = await call<{ members: Member[] }>("nav.members", {
+    root,
+    path,
+    text: ctx.state.doc.toString(),
+    line: line.number - 1,
+    col: ctx.pos - line.from,
+  }).catch(() => ({ members: [] }));
+  if (ctx.aborted || !r.members.length) return null;
+  return {
+    from,
+    options: r.members.map((m) => ({
+      label: m.kind === "method" ? `${m.name}${m.detail || "()"}` : m.name,
+      apply: m.kind === "method" ? `${m.name}()` : m.name,
+      detail: m.class,
+      type: m.kind.replace(/_/g, "-"),
+    })),
+    validFor: /^[\w$]*$/,
+  };
+}
+
+export function completion(lsp: LspFile, root: string, path: string) {
   const source = async (ctx: CompletionContext) => {
+    if (!lsp.ready) return fromIndex(ctx, root, path);
     const word = ctx.matchBefore(/[\w$]*/);
     const afterDot =
       ctx.matchBefore(/\.\s*$/) !== null ||
