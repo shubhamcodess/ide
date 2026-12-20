@@ -166,13 +166,14 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 
 ## 9a. Overlays (product owner, 2026-12-21)
 
-Panels are square and flush; what floats is not. Hover cards, suggestions, parameter hints,
+What floats is nearly square, like the rest, and takes the theme's tone. Hover cards, suggestions, parameter hints,
 menus, the usages popup, the palette and notices share `kit/overlays.css` and must feel like the
 system's own menus, not like a web form in a box:
 
-- One surface: `raised`, `--radius-overlay` (9 px), a half-pixel edge with a soft neutral shadow;
+- One surface: `--c-overlay` (the theme's panel tone in light, raised in dark, with a trace of the
+  accent; never plain white), `--radius-overlay` (4 px), a half-pixel edge with a soft shadow;
   no hard border. A 90 ms fade in, none with reduced motion.
-- One row: inset 5 px, `--radius-item` (5 px), `accent-soft` when pointed at or selected.
+- One row: inset 5 px, `--radius-item` (3 px), `accent-soft` when pointed at or selected.
 - **No outlined buttons inside an overlay.** Choices are rows; the first shows its key. Small
   actions are quiet text in the foot that gets a fill on hover.
 - Severity is its icon and colour, not the word *error*. Where something is (file, line, module)

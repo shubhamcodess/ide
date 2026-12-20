@@ -1355,7 +1355,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-135 | Problem marks move with edits and are washes, the hover card is laid out from parsed text, slow lookups show what runs and can be given up, a declaration's "go to declaration" lists usages (ADR-0041) | 2, 9 |
 | D-136 | A workspace opens on its worktree folder; Home lists workspaces and plain folders alike (`repo.scan`); sign-in by the GitHub CLI's token on request or a pasted one, device code later; the catalog filters in the window (ADR-0042) | 2, 9 |
 | D-137 | A repository's build runs by itself only in folders the person trusts, checked in the daemon (ADR-0043) | 1, 2 |
-| D-138 | Overlays share one native-feeling style (rounded, soft edge, rows instead of buttons); panels stay square (docs/ui.md §9a; product owner, 2026-12-21) | 9 |
+| D-138 | Overlays share one native-feeling style (nearly square, the theme's own tone, soft edge, rows instead of buttons) (docs/ui.md §9a; product owner, 2026-12-21) | 9 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

@@ -3,11 +3,18 @@
  * hints, menus, the usages popup, the palette, notices. One surface, one row,
  * one highlight; loaded last so every overlay gets the same.
  */
+:root {
+  /* The theme's own tone with a trace of its accent, never plain white. */
+  --c-overlay: color-mix(in oklab, var(--c-raised) 97%, var(--c-accent));
+}
+[data-mode="light"] {
+  --c-overlay: color-mix(in oklab, var(--c-panel) 97%, var(--c-accent));
+}
 .pop,
 .cm-host .cm-tooltip {
   border: 0;
   border-radius: var(--radius-overlay);
-  background: var(--c-raised);
+  background: var(--c-overlay);
   box-shadow: var(--shadow-overlay);
   color: var(--c-fg);
 }
@@ -189,6 +196,7 @@
   padding-top: 10px;
 }
 .hc-code {
+  background: var(--c-canvas);
   border-radius: var(--radius-item);
 }
 .hc-foot {
@@ -258,6 +266,7 @@
 .etools {
   overflow: hidden;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-overlay);
+  background: var(--c-overlay);
   box-shadow: 0 0 0 0.5px var(--c-line-strong);
 }
