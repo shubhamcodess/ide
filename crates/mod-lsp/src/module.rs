@@ -17,6 +17,7 @@ use crate::nav;
 mod across;
 mod actions;
 mod debug;
+mod library;
 use crate::servers::{self, Language, Probe};
 
 /// Commands this module contributes.
@@ -40,6 +41,8 @@ pub const COMMANDS: &[&str] = &[
     "lsp.code_actions",
     "lsp.resolve_action",
     "lsp.rename",
+    "lsp.library",
+    "lsp.super",
     "lsp.change_signature",
     "lsp.files_changed",
     "lsp.extract",
@@ -1679,6 +1682,8 @@ impl Module for LspModule {
             "lsp.completion_resolve" => inner.completion_resolve(params(p)?).await,
             "lsp.code_actions" => inner.code_actions(params(p)?).await,
             "lsp.resolve_action" => inner.resolve_action(params(p)?).await,
+            "lsp.library" => inner.library(ctx, params(p)?).await,
+            "lsp.super" => inner.super_of(params(p)?).await,
             "lsp.rename" => inner.rename(ctx, params(p)?).await,
             "lsp.change_signature" => inner.change_signature(params(p)?).await,
             "lsp.extract" => inner.extract(params(p)?).await,

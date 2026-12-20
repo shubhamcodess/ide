@@ -16,7 +16,7 @@ import { openFind } from "../editor/find";
 import { goBack, goForward } from "../editor/goto";
 import { showHierarchy } from "../editor/hierarchy";
 import { install, lspLabel, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
-import { navigate } from "../editor/navigate";
+import { goToSuper, navigate } from "../editor/navigate";
 import {
   codeActions,
   formatFile,
@@ -502,6 +502,12 @@ export function commands(): Command[] {
       title: "Show information at the cursor",
       category: "Editor",
       run: () => void activeSurface()?.hoverCard(),
+    },
+    {
+      id: "nav.super",
+      title: "Go to overridden method",
+      category: "Go",
+      run: () => void goToSuper(),
     },
     {
       id: "nav.definition",

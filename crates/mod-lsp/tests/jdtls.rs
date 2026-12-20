@@ -279,6 +279,42 @@ async fn jdtls_on_a_maven_reactor() {
     ] {
         assert!(!root.join(f).exists(), "{f} written into the repository");
     }
+    // The method an override overrides, and a library class as a read-only file.
+    let sup = call(
+        &k,
+        "lsp.super",
+        json!({ "path": hello, "line": 2, "character": 18 }),
+    )
+    .await;
+    assert!(
+        sup["locations"][0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("Greeter.java"),
+        "{sup}"
+    );
+    let def = call(
+        &k,
+        "lsp.definition",
+        json!({ "path": hello, "line": 2, "character": 12 }),
+    )
+    .await;
+    let uri = def["locations"][0]["uri"].as_str().unwrap();
+    let lib = call(&k, "lsp.library", json!({ "path": hello, "uri": uri })).await;
+    let file = Path::new(lib["root"].as_str().unwrap()).join(lib["path"].as_str().unwrap());
+    assert!(
+        lib["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("java/lang/String.java"),
+        "{lib}"
+    );
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("class String")
+    );
+    assert!(std::fs::metadata(&file).unwrap().permissions().readonly());
     k.shutdown().await.unwrap();
 }
 

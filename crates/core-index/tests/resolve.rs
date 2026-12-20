@@ -175,4 +175,31 @@ fn members_after_a_dot_with_lombok_and_a_superclass() {
     assert_eq!(names, ["name", "ship", "getName", "setName", "id", "getId"]);
     assert!(got[2].generated && !got[1].generated);
     assert_eq!(got[5].class, "Base");
+    // A Lombok builder chain, with nested calls in its arguments.
+    put(
+        "b/Item.java",
+        "package b;\nimport lombok.Builder;\n@Builder\npublic class Item {\n  private Long id;\n  private String name;\n}\n",
+    );
+    ix.index_worktree(&root)
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    let chain = |code: &str| {
+        let text = format!(
+            "package c;\nimport b.Item;\nclass Shop {{\n  void run() {{\n{code}\n  }}\n}}\n"
+        );
+        let pos = core_syntax::Pos {
+            line: 4,
+            col: u32::try_from(code.len()).unwrap_or(0),
+        };
+        ix.members(&root, "c/Shop.java", &text, pos)
+            .unwrap_or_else(|e| unreachable!("{e}"))
+            .iter()
+            .map(|m| m.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(chain("Item.builder()."), ["id", "name", "build"]);
+    assert_eq!(
+        chain("Item.builder().id(f(1, g())).na"),
+        ["id", "name", "build"]
+    );
+    assert!(chain("Item.builder().id(1).build().").is_empty());
 }

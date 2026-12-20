@@ -21,6 +21,8 @@ export interface HoverCardProps {
   origin?: () => Promise<Location | null>;
   onGo?: () => void;
   onUsages?: () => void;
+  /** Keep the card open (it came from the mouse). */
+  onPin?: () => void;
   /** Follow a documentation link to a file. */
   onLink?: (uri: string) => void;
 }
@@ -104,7 +106,7 @@ function Text(props: { parts: Inline[]; onLink?: (uri: string) => void }) {
       {(p) => {
         if (p.kind === "code") return <code>{p.text}</code>;
         if (p.kind === "strong") return <b>{p.text}</b>;
-        if (p.kind === "link" && p.uri.startsWith("file:") && props.onLink)
+        if (p.kind === "link" && /^(file|jdt):/.test(p.uri) && props.onLink)
           return (
             <button type="button" class="hc-link" onClick={() => props.onLink?.(p.uri)}>
               {p.text}
@@ -202,6 +204,11 @@ export function HoverCard(props: HoverCardProps) {
                 <span class="meta truncate grow">
                   {origin.state === "ready" && origin() ? homeOf(origin() as Location) : ""}
                 </span>
+                <Show when={props.onPin}>
+                  <button type="button" class="hc-link" onClick={() => props.onPin?.()}>
+                    Keep open
+                  </button>
+                </Show>
                 <button type="button" class="hc-link" onClick={() => props.onGo?.()}>
                   Declaration
                 </button>

@@ -303,6 +303,16 @@ impl Document {
         crate::receiver::type_at(&self.tree, &self.text, at)
     }
 
+    /// The class whose Lombok builder is being filled at `pos` (Java).
+    #[must_use]
+    pub fn builder_type(&self, pos: Pos) -> Option<String> {
+        if self.lang.id() != "java" {
+            return None;
+        }
+        let at = self.lines.byte(&self.text, pos).ok()?;
+        crate::receiver::builder_at(&self.text, at)
+    }
+
     /// The superclass of a class declared in this file (Java).
     #[must_use]
     pub fn superclass(&self, class: &str) -> Option<String> {

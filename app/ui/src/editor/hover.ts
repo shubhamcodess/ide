@@ -48,6 +48,7 @@ async function card(
   lsp: LspFile | null,
   pos: number,
   activate: () => void,
+  pinned: boolean,
 ): Promise<Tooltip | null> {
   const issues = issuesAt(view.state, pos);
   const word = view.state.wordAt(pos);
@@ -63,7 +64,7 @@ async function card(
     activate();
     run();
   };
-  return {
+  const tip: Tooltip & { end: number } = {
     pos: from,
     end,
     above: true,
@@ -105,7 +106,22 @@ async function card(
                   void findUsages();
                 })
               : undefined,
+            onPin: pinned
+              ? undefined
+              : () => view.dispatch({ effects: [closeHover, setCard.of(tip)] }),
             onLink: (uri) => {
+              if (uri.startsWith("jdt:")) {
+                const line = Math.max(0, Number(uri.match(/#(\d+)$/)?.[1] ?? 1) - 1);
+                const at = { line, character: 0 };
+                act(() =>
+                  show({
+                    uri: uri.replace(/#\d+$/, ""),
+                    path: null,
+                    range: { start: at, end: at },
+                  }),
+                )();
+                return;
+              }
               const m = uri.match(/^file:(?:\/\/)?([^#]+)(?:#(\d+))?/);
               if (!m?.[1]) return;
               const l = { line: Math.max(0, Number(m[2] ?? 1) - 1), character: 0 };
@@ -119,13 +135,14 @@ async function card(
       return { dom, destroy: dispose };
     },
   };
+  return tip;
 }
 
 const closeHover = StateEffect.define<null>().of(null);
 
 export function hover(lsp: LspFile | null, activate: () => void): Extension {
   return [
-    hoverTooltip((v, pos) => card(v, lsp, pos, activate), {
+    hoverTooltip((v, pos) => card(v, lsp, pos, activate, false), {
       hoverTime: 350,
       hideOn: (tr) => tr.docChanged || tr.effects.some((e) => e.is(setCard)),
     }),
@@ -148,7 +165,7 @@ export function hover(lsp: LspFile | null, activate: () => void): Extension {
 /** Opens the card for the word at the cursor (IntelliJ F1, VS Code ⌘K ⌘I). */
 export async function hoverAtCursor(view: EditorView, lsp: LspFile | null, activate: () => void) {
   const doc = view.state.doc;
-  const c = await card(view, lsp, view.state.selection.main.head, activate);
+  const c = await card(view, lsp, view.state.selection.main.head, activate, true);
   if (view.state.doc === doc) view.dispatch({ effects: setCard.of(c) });
   return c !== null;
 }

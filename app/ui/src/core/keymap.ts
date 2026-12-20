@@ -102,6 +102,7 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
     b("mod+shift+r", "search.replaceInFiles"),
     b("f2", "editor.nextProblem"),
     b("f1", "editor.hover"),
+    b("mod+u", "nav.super"),
     b(mac ? "mod+j" : "ctrl+q", "editor.hover"),
     b("ctrl+alt+h", "nav.callHierarchy"),
     b(mac ? "mod+o" : "ctrl+n", "ui.palette.workspaceSymbols"),

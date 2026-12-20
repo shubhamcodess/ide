@@ -256,7 +256,8 @@ impl Indexer {
         let mut doc = Document::new(lang, text.to_owned())?;
         let mut rel = rel_path.to_owned();
         let mut at_root = root;
-        let Some(mut ty) = doc.receiver_type(pos) else {
+        let builder = doc.builder_type(pos);
+        let Some(mut ty) = builder.clone().or_else(|| doc.receiver_type(pos)) else {
             return Ok(Vec::new());
         };
         let mut out: Vec<Member> = Vec::new();
@@ -297,6 +298,31 @@ impl Indexer {
             let Some(class) = type_in(&outline, &hit.rec.container, &name) else {
                 break;
             };
+            if builder.is_some() {
+                if !class
+                    .children
+                    .iter()
+                    .any(|m| m.generated && m.name == "builder")
+                {
+                    break;
+                }
+                let step = |name: &str, detail: String| Member {
+                    name: name.to_owned(),
+                    kind: SymbolKind::Method,
+                    detail,
+                    class: format!("{name_of}Builder", name_of = class.name),
+                    generated: true,
+                };
+                out.extend(
+                    class
+                        .children
+                        .iter()
+                        .filter(|m| m.kind == SymbolKind::Field && !m.generated)
+                        .map(|m| step(&m.name, format!("({})", m.name))),
+                );
+                out.push(step("build", "()".to_owned()));
+                break;
+            }
             for m in &class.children {
                 let known = out.iter().any(|o| o.name == m.name && o.detail == m.detail);
                 if matches!(

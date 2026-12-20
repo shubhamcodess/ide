@@ -58,7 +58,7 @@ import { hover, hoverAtCursor } from "./hover";
 import { currentIssues, issueMarks, issueOnLine, setFreshness, showIssues } from "./issues";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { editorMenu } from "./menu";
-import { goToDeclaration } from "./navigate";
+import { goToDeclaration, isLibrary } from "./navigate";
 import { refreshRunLenses, runGutter } from "./runGutter";
 import {
   openEditors,
@@ -446,7 +446,7 @@ export async function openSurface(
     opts.onIssues?.(currentIssues(view.state));
   };
   const lsp =
-    doc.snap.language === "java"
+    doc.snap.language === "java" && !isLibrary(root)
       ? new LspFile(
           `${root.replace(/[\\/]+$/, "")}/${path}`,
           (d, current) => {
@@ -532,6 +532,7 @@ export async function openSurface(
         drawSelection(),
         highlightActiveLine(),
         tokenField,
+        isLibrary(root) ? EditorState.readOnly.of(true) : [],
         issueMarks,
         seekingField,
         foldField,

@@ -30,6 +30,41 @@ pub(crate) fn type_at(tree: &Tree, text: &str, at: usize) -> Option<String> {
     })
 }
 
+/// The class whose Lombok builder is before the dot: `Order` in
+/// `Order.builder().id(1).`, until `build()`.
+pub(crate) fn builder_at(text: &str, at: usize) -> Option<String> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut head = text.get(..at)?.trim_end_matches(ident).trim_end();
+    head = head.strip_suffix('.')?.trim_end();
+    loop {
+        // One call: skip its arguments, then take its name.
+        head = head.strip_suffix(')')?;
+        let mut depth = 1u32;
+        let open = head.char_indices().rev().find_map(|(i, c)| {
+            match c {
+                ')' => depth += 1,
+                '(' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(i)
+        })?;
+        let before = head[..open].trim_end();
+        let name = &before[before.trim_end_matches(ident).len()..];
+        let owner = before[..before.len() - name.len()].trim_end();
+        let owner = owner.strip_suffix('.')?.trim_end();
+        if name == "build" {
+            return None;
+        }
+        if name == "builder" {
+            let class = &owner[owner.trim_end_matches(ident).len()..];
+            return class
+                .starts_with(char::is_uppercase)
+                .then(|| class.to_owned());
+        }
+        head = owner;
+    }
+}
+
 fn enclosing(tree: &Tree, text: &str, at: usize) -> Option<String> {
     let mut n = tree.root_node().descendant_for_byte_range(at, at)?;
     loop {

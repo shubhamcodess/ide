@@ -36,12 +36,33 @@ export function relative(path: string | null): { root: string; path: string } | 
   return path.startsWith(`${r}/`) ? { root: r, path: path.slice(r.length + 1) } : null;
 }
 
+/** Where library sources are kept; files there are read-only and need no server. */
+export const isLibrary = (root: string) => /[\\/]lsp[\\/]library$/.test(root);
+
+/** A class of a library, from its sources or decompiled, opened read-only. */
+async function showLibrary(l: Location) {
+  const path = activeSurface()?.lsp()?.path;
+  if (!path) return;
+  const at = await withWork(
+    "Getting the library's source",
+    call<{ root: string; path: string }>("lsp.library", { path, uri: l.uri }, 30_000),
+  ).catch((e: Error) => {
+    notify({ kind: "info", text: `The source cannot be shown: ${e.message}` });
+    return null;
+  });
+  if (at) goTo(at.root, at.path, l.range.start.line + 1, l.range.start.character + 1);
+}
+
 export function show(l: Location) {
+  if (!l.path && l.uri.startsWith("jdt:")) {
+    void showLibrary(l);
+    return;
+  }
   const rel = relative(l.path);
   if (!rel) {
     notify({
       kind: "info",
-      text: "That symbol is in a library; viewing library sources comes with a later step.",
+      text: "That file is outside this workspace.",
     });
     return;
   }
@@ -153,6 +174,26 @@ async function asMenu(list: Location[], openAll: () => void): Promise<MenuEntry[
   return [...entries, "-", { label: "Open in Usages", run: openAll }];
 }
 
+async function superOf(lsp: LspFile, at: { line: number; col: number }) {
+  const r = await call<{ locations: Location[]; names: (string | null)[] }>(
+    "lsp.super",
+    { path: lsp.path, line: at.line, character: at.col },
+    15_000,
+  ).catch(() => null);
+  const location = r?.locations[0];
+  return location ? { location, name: r?.names[0] ?? "the method above" } : null;
+}
+
+/** To the method this one overrides (IntelliJ ⌘U). */
+export async function goToSuper() {
+  const s = activeSurface();
+  const lsp = s?.lsp();
+  if (!s || !lsp?.ready) return;
+  const up = await withWork("Finding what this overrides", superOf(lsp, s.at()));
+  if (up) show(up.location);
+  else notify({ kind: "info", text: "This does not override anything." });
+}
+
 /**
  * Go to the declaration; on a declaration itself there is nowhere to go, so its
  * usages are shown instead (IntelliJ).
@@ -174,6 +215,14 @@ export async function goToDeclaration(
       l.range.start.character <= at.col &&
       at.col <= l.range.end.character,
   );
-  if (here) await findUsages(point);
-  else openLocations(list, "definition");
+  if (here) {
+    // An override: what it overrides comes first.
+    const up = await superOf(lsp, at);
+    if (up && point) {
+      openContextMenu(point.x, point.y, [
+        { label: `Overrides ${up.name}`, run: () => show(up.location) },
+        { label: "Usages", run: () => void findUsages(point) },
+      ]);
+    } else await findUsages(point);
+  } else openLocations(list, "definition");
 }
