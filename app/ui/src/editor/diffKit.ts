@@ -30,6 +30,7 @@ import {
   lineNumbers,
   ViewPlugin,
   type ViewUpdate,
+  WidgetType,
 } from "@codemirror/view";
 import { tokens } from "./hoverText";
 
@@ -38,6 +39,8 @@ export interface DiffInput {
   after: string;
   path: string;
   unified?: boolean;
+  /** Actions shown above each block of changes (new-side line numbers, 1-based). */
+  blockActions?: (block: { from: number; to: number }) => { label: string; run: () => void }[];
 }
 export interface DiffHandle {
   /** `new` and `deleted` have one side only. */
@@ -197,6 +200,63 @@ function changeMap(host: HTMLElement, view: EditorView, chunks: readonly Chunk[]
   return () => watch.disconnect();
 }
 
+class Actions extends WidgetType {
+  constructor(readonly list: { label: string; run: () => void }[]) {
+    super();
+  }
+  override toDOM() {
+    const bar = document.createElement("div");
+    bar.className = "df-actions";
+    for (const a of this.list) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = a.label;
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", a.run);
+      bar.append(b);
+    }
+    return bar;
+  }
+  override ignoreEvent() {
+    return true;
+  }
+}
+
+const actionsField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setActions)) return e.value;
+    return v;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+const setActions = StateEffect.define<DecorationSet>();
+
+/** A quiet row above each block with what can be done to it (stage, unstage). */
+function addBlockActions(
+  view: EditorView,
+  chunks: readonly Chunk[],
+  make: NonNullable<DiffInput["blockActions"]>,
+) {
+  const doc = view.state.doc;
+  const out: Range<Decoration>[] = [];
+  for (const c of chunks) {
+    const at = Math.min(c.fromB, doc.length);
+    const first = doc.lineAt(at).number;
+    const last = c.toB > c.fromB ? doc.lineAt(Math.min(c.toB - 1, doc.length)).number : first;
+    const list = make({ from: first, to: last });
+    if (list.length)
+      out.push(
+        Decoration.widget({ widget: new Actions(list), block: true, side: -1 }).range(
+          doc.lineAt(at).from,
+        ),
+      );
+  }
+  view.dispatch({
+    effects: [StateEffect.appendConfig.of(actionsField), setActions.of(Decoration.set(out, true))],
+  });
+}
+
 export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
   host.textContent = "";
   const { before, after, path } = input;
@@ -274,6 +334,7 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
         old.lineAt(Math.min(c.fromA, old.length)).number +
         1;
   const stopMap = changeMap(host, focus, chunks);
+  if (input.blockActions) addBlockActions(focus, chunks, input.blockActions);
   return {
     kind: "changed",
     changes: chunks.length,

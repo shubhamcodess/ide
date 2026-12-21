@@ -4,12 +4,22 @@
  */
 import { createEffect, createResource, createSignal, onCleanup, Show } from "solid-js";
 import { keyFor } from "../core/keymap";
+import { notify } from "../core/notify";
+import { call } from "../core/rpc";
 import { loadSides } from "../editor/compare";
 import { type DiffHandle, mountDiff } from "../editor/diffKit";
+import { gitTick, setGitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import type { ViewProps } from "./registry";
 
 const UNIFIED = "ui.diff.unified";
+
+interface Hunk {
+  index: number;
+  new_start: number;
+  new_lines: number;
+  lines: { kind: string; new?: number }[];
+}
 
 /** `+8 −2` and five small blocks in proportion, as a glance at the size of a change. */
 export function DiffStat(props: { added: number; removed: number }) {
@@ -43,6 +53,49 @@ export function Diff(props: ViewProps) {
     (p) => loadSides(p),
   );
   const [unified, setUnified] = createSignal(localStorage.getItem(UNIFIED) === "1");
+  /** For a file against HEAD in git: its unstaged and staged hunks, to stage blocks one by one. */
+  const [blocks, { refetch: reread }] = createResource(
+    () => {
+      const p = props.view.props;
+      return p?.mode === "head"
+        ? { root: p.root ?? "", path: p.path ?? "", tick: gitTick() }
+        : null;
+    },
+    async (p) => {
+      const ask = (staged: boolean) =>
+        call<{ files: { hunks: Hunk[] }[] }>("git.diff", { root: p.root, path: p.path, staged })
+          .then((r) => r.files[0]?.hunks ?? [])
+          .catch(() => [] as Hunk[]);
+      const [unstaged, staged] = await Promise.all([ask(false), ask(true)]);
+      return { unstaged, staged };
+    },
+  );
+  const actionsFor = (b: { from: number; to: number }, h: { unstaged: Hunk[]; staged: Hunk[] }) => {
+    const p = props.view.props ?? {};
+    const hit = (list: Hunk[]) =>
+      list.find(
+        (x) =>
+          x.lines.some(
+            (l) => l.kind !== " " && l.new !== undefined && l.new >= b.from && l.new <= b.to,
+          ) ||
+          (x.new_start <= b.from && b.from <= x.new_start + Math.max(x.new_lines, 1)),
+      );
+    const act = (command: string, index: number) => async () => {
+      try {
+        await call(command, { root: p.root, path: p.path, hunks: [index] });
+        setGitTick(gitTick() + 1);
+        await reread();
+      } catch (e) {
+        notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+      }
+    };
+    const out: { label: string; run: () => void }[] = [];
+    const un = hit(h.unstaged);
+    if (un) out.push({ label: "Stage block", run: act("git.stage", un.index) });
+    const st = hit(h.staged);
+    if (st && !un) out.push({ label: "Staged · Unstage", run: act("git.unstage", st.index) });
+    return out;
+  };
   const [diff, setDiff] = createSignal<DiffHandle | null>(null);
   let host: HTMLDivElement | undefined;
   const path = () => props.view.props?.path ?? props.view.props?.b ?? "";
@@ -50,10 +103,20 @@ export function Diff(props: ViewProps) {
   createEffect(() => {
     const s = sides();
     const one = unified();
+    blocks();
     queueMicrotask(() => {
       if (!s || !host) return;
       diff()?.destroy();
-      setDiff(mountDiff(host, { before: s.left, after: s.right, path: path(), unified: one }));
+      const hunks = blocks();
+      setDiff(
+        mountDiff(host, {
+          before: s.left,
+          after: s.right,
+          path: path(),
+          unified: one,
+          blockActions: hunks ? (b) => actionsFor(b, hunks) : undefined,
+        }),
+      );
     });
   });
   onCleanup(() => diff()?.destroy());

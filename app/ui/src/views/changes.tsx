@@ -11,7 +11,7 @@ import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
 import { compareWithHead } from "../editor/compare";
-import { filesTick, setFilesTick } from "../editor/state";
+import { filesTick, gitTick, setFilesTick, setGitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 
 export interface Changed {
@@ -87,7 +87,7 @@ export function Changes() {
   const [repos, { refetch }] = createResource(
     () => {
       const w = ws();
-      return w?.root ? { root: w.root, space: w.space } : null;
+      return w?.root ? { root: w.root, space: w.space, tick: gitTick() } : null;
     },
     async (w) => {
       const found = w.space
@@ -131,6 +131,7 @@ export function Changes() {
       notify({ kind: "error", text: text(e) });
     } finally {
       setBusy("");
+      setGitTick(gitTick() + 1);
       await refetch();
     }
   };

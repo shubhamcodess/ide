@@ -194,3 +194,22 @@ input[type="checkbox"]:indeterminate::before {
   font-size: var(--fs-2);
   text-align: right;
 }
+
+/* What can be done to a block, above it, quiet until pointed at */
+.df-actions {
+  display: flex;
+  gap: 2px;
+  padding: 2px 0 1px;
+  font: var(--fs-2) / 1.4 var(--font-ui);
+}
+.df-actions button {
+  padding: 1px 7px;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--c-fg-3);
+}
+.df-actions button:hover {
+  background: var(--c-control);
+  color: var(--c-fg);
+}

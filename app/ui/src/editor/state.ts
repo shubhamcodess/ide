@@ -10,6 +10,9 @@ export const [docInfo, setDocInfo] = createSignal<{
   crlf: boolean;
 } | null>(null);
 
+/** Bumped after anything changes what git sees (stage, commit, discard): lists re-read. */
+export const [gitTick, setGitTick] = createSignal(0);
+
 /** Something slow the person asked for (a search, a lookup), with how to give it up. */
 export const [work, setWork] = createSignal<{ text: string; cancel: () => void } | null>(null);
 
