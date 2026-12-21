@@ -1,7 +1,9 @@
 /** Problems in the open files, grouped by file: syntax issues and language-server diagnostics. */
+
 import { createMemo, For, Show } from "solid-js";
 import { goTo } from "../editor/goto";
 import { problems } from "../editor/state";
+import { Icon } from "../kit/icons";
 
 export function Problems() {
   const files = createMemo(() =>
@@ -39,9 +41,19 @@ export function Problems() {
                     }
                   >
                     <span
-                      class={`prob-kind ${i.severity === "warning" ? "s-warn" : i.severity === "info" ? "fg3" : "s-danger"}`}
+                      class={`prob-kind ${i.severity === "warning" ? "s-warn" : i.severity === "error" || !i.severity ? "s-danger" : "fg3"}`}
+                      title={i.severity ?? "error"}
                     >
-                      {i.severity ?? "error"}
+                      <Icon
+                        name={
+                          !i.severity || i.severity === "error"
+                            ? "error"
+                            : i.severity === "warning"
+                              ? "warning"
+                              : "alert"
+                        }
+                        size={13}
+                      />
                     </span>
                     <span class="truncate grow">{i.message}</span>
                     <span class="meta mono num">

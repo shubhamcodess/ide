@@ -572,9 +572,10 @@
   padding-left: calc(var(--sp-6) + var(--sp-5));
 }
 .prob-kind {
-  width: 40px;
+  display: grid;
   flex: none;
-  font-size: var(--fs-2);
+  place-items: center;
+  width: 16px;
 }
 .cm-host .cm-tooltip {
   background: var(--c-raised);

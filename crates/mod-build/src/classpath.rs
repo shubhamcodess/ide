@@ -94,8 +94,14 @@ fn launcher(
             return Ok((root.join(wrapper_win), Vec::new()));
         }
     } else if root.join(wrapper).is_file() {
-        // Through sh: the executable bit is often lost in checkouts.
-        return Ok((PathBuf::from("sh"), vec![wrapper.to_owned()]));
+        // Through sh: the executable bit is often lost in checkouts. By its
+        // full path: the wrapper finds `.mvn/wrapper` from how it was called,
+        // and a bare name gives it none.
+        let path = root.join(wrapper);
+        return Ok((
+            PathBuf::from("sh"),
+            vec![path.to_string_lossy().into_owned()],
+        ));
     }
     on_path(tool).map(|p| (p, Vec::new())).ok_or_else(|| {
         BuildError::Tool(format!(
