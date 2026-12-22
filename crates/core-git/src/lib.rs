@@ -937,15 +937,44 @@ impl Git {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
+    /// Base64 back to bytes, written apart from the encoder it checks.
+    fn decode(text: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        let (mut held, mut bits) = (0_u32, 0);
+        for c in text.bytes().filter(|c| *c != b'=') {
+            let six = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                _ => 63,
+            };
+            held = (held << 6) | u32::from(six);
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push(u8::try_from((held >> bits) & 0xff).unwrap());
+            }
+        }
+        out
+    }
+
     #[test]
     fn basic_header_encodes_token() {
-        // "x-access-token:abc" in base64.
-        assert_eq!(
-            basic_header("abc"),
-            "Authorization: Basic eC1hY2Nlc3MtdG9rZW46YWJj"
-        );
+        let header = basic_header("abc");
+        let (name, value) = header.split_once(" Basic ").unwrap();
+        assert_eq!(name, "Authorization:");
+        let plain = decode(value);
+        assert_eq!(plain, b"x-access-token:abc");
+        for token in ["a", "ab"] {
+            let header = basic_header(token);
+            let value = header.rsplit(' ').next().unwrap();
+            assert_eq!(value.len() % 4, 0);
+            assert_eq!(decode(value), format!("x-access-token:{token}").as_bytes());
+        }
     }
 }
