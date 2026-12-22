@@ -143,6 +143,7 @@ function commandItems(): PickItem[] {
 
 function build(text: string): Row[] {
   const p = picker();
+  if (p?.asTyped) return p.items(text).map((it) => ({ ...it, hits: [], score: 0 }));
   if (p) return rank(p.items(text), text);
   const mode = modeOf(text);
   const q = text.slice(mode.prefix.length).trim();

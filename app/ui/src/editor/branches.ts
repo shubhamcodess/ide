@@ -16,32 +16,37 @@ import {
   unsavedText,
 } from "./state";
 
-interface Local {
+export interface Local {
   name: string;
   upstream: string | null;
   ahead: number;
   behind: number;
+  /** Its branch on the server is deleted. */
   upstream_gone: boolean;
   date: string;
   subject: string;
   worktree: string | null;
   current: boolean;
+  /** All of it is in the default branch. */
+  merged?: boolean;
+  mine?: boolean;
 }
-interface Branches {
+export interface Branches {
   local: Local[];
   remote: { name: string; date: string; subject: string }[];
+  default?: string | null;
 }
-interface Reply {
+export interface Reply {
   seq?: number;
   confirm_required?: boolean;
   will_lose?: { commits: { subject: string }[] };
 }
 
-const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const short = (root: string) => root.split(/[\\/]/).filter(Boolean).pop() ?? root;
+export const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const short = (root: string) => root.split(/[\\/]/).filter(Boolean).pop() ?? root;
 
 /** Runs a git action, tells what went wrong, and lets every view read again. */
-async function act(job: () => Promise<string | undefined>) {
+export async function act(job: () => Promise<string | undefined>) {
   try {
     const done = await job();
     if (done) notify({ kind: "success", text: done });
@@ -92,7 +97,7 @@ export async function withRepo(then: (root: string) => void) {
   }
 }
 
-const unsavedIn = (root: string) =>
+export const unsavedIn = (root: string) =>
   [...unsavedText.keys()].some((p) => p.startsWith(`${root}/`)) ||
   [...openEditors].some(([p, e]) => p.startsWith(`${root}/`) && e.text() !== e.savedText());
 
@@ -107,19 +112,55 @@ export function switchBranch(root: string, name: string) {
       return await goTo(root, name);
     } catch (e) {
       if (!/would be overwritten/.test(said(e))) throw e;
-      askAboutChanges(root, name);
+      askAboutChanges(root, name, () => goTo(root, name));
       return undefined;
     }
   });
 }
 
 const goTo = async (root: string, name: string) => {
-  const r = await call<{ branch: string }>("git.branch.switch", { root, name }, 60_000);
+  const r = await call<{ branch: string } & Reply>("git.branch.switch", { root, name }, 60_000);
+  if (r.confirm_required) {
+    askAboutLone(root, name, r.will_lose?.commits ?? []);
+    return undefined;
+  }
   return `${short(root)} is on ${r.branch}.`;
 };
 
+/** Leaving a commit without a branch, with work on it that no branch holds. */
+function askAboutLone(root: string, name: string, commits: { subject: string }[]) {
+  const n = `${commits.length} ${commits.length === 1 ? "commit is" : "commits are"}`;
+  openPicker({
+    title: `${n} on no branch`,
+    placeholder: commits
+      .slice(0, 3)
+      .map((c) => c.subject)
+      .join(" · "),
+    items: () => [
+      {
+        id: "keep",
+        label: "Make a branch of them",
+        description: `then switch to ${name} when you like`,
+        icon: "branch",
+        run: () => newBranch(root),
+      },
+      {
+        id: "leave",
+        label: `Switch to ${name} anyway`,
+        description: "they stay in Lost commits for a while",
+        icon: "follow",
+        run: () =>
+          void act(async () => {
+            await call("git.branch.switch", { root, name, confirm: true }, 60_000);
+            return `${short(root)} is on ${name}.`;
+          }),
+      },
+    ],
+  });
+}
+
 /** Changed files stand in the way: take them along, or leave them in a stash. */
-function askAboutChanges(root: string, name: string) {
+export function askAboutChanges(root: string, name: string, go: () => Promise<string | undefined>) {
   const through = (take: boolean) =>
     act(async () => {
       const kept = await call<{ stashed: boolean }>("git.stash.push", {
@@ -128,15 +169,18 @@ function askAboutChanges(root: string, name: string) {
         message: `Before switching to ${name}`,
       });
       const back = () => call<{ conflicts: unknown[] }>("git.stash.pop", { root });
-      let done: string;
+      let done: string | undefined;
       try {
-        done = await goTo(root, name);
+        done = await go();
       } catch (e) {
         // Still on the old branch: everything goes back as it was.
         if (kept.stashed) await back();
         throw e;
       }
-      if (!kept.stashed) return done;
+      if (!kept.stashed || !done) {
+        if (kept.stashed) await back();
+        return done;
+      }
       if (!take) return `${done} Your changes are in a stash (Branches, Stashes).`;
       const { conflicts } = await back();
       if (conflicts.length)
@@ -152,7 +196,7 @@ function askAboutChanges(root: string, name: string) {
       {
         id: "take",
         label: "Take my changes along",
-        description: "put on top of the other branch",
+        description: "put on top of what is there",
         icon: "follow",
         run: () => void through(true),
       },
@@ -173,7 +217,7 @@ interface Stash {
   date?: string;
 }
 /** The stashes of a repository; choosing one brings it back. */
-async function openStashes(root: string) {
+export async function openStashes(root: string) {
   const list = await call<{ stashes: Stash[] }>("git.stashes", { root }).catch((e) => {
     notify({ kind: "error", text: said(e) });
     return null;
@@ -245,7 +289,7 @@ export function newBranch(root: string, from?: string, fromLabel = "the current 
   });
 }
 
-function renameBranch(root: string, name: string) {
+export function renameBranch(root: string, name: string) {
   openPicker({
     title: `Rename ${name}`,
     placeholder: "New name",
@@ -269,7 +313,7 @@ function renameBranch(root: string, name: string) {
   });
 }
 
-async function deleteBranch(root: string, name: string) {
+export async function deleteBranch(root: string, name: string) {
   const go = (confirm: boolean) =>
     act(async () => {
       const done = await call<Reply>("git.branch.delete", { root, name, confirm });

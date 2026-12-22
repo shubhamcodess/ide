@@ -83,11 +83,15 @@ async fn stop_kills_the_whole_tree_and_records_transitions() {
 async fn stubborn_process_is_killed_after_grace() {
     let (_dir, sup, _rec) = setup();
     let info = sup
-        .start(sh("stubborn", "trap '' TERM; sleep 300 & wait; sleep 300"))
+        .start(sh(
+            "stubborn",
+            "trap '' TERM; echo ready; sleep 300 & wait; sleep 300",
+        ))
         .await
         .unwrap();
     let pgid = info.pid.unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Before it says so, the signal is not ignored yet.
+    assert!(eventually(|| !sup.logs("stubborn", 1).unwrap().is_empty()).await);
     let started = std::time::Instant::now();
     sup.stop("stubborn").await.unwrap();
     assert!(started.elapsed() >= Duration::from_millis(400));

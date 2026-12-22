@@ -92,12 +92,14 @@ export async function loadSides(
       if (f.binary) throw new Error(`${path} is binary`);
       return f.text ?? "";
     };
-    const [left, right] = await Promise.all([at(p.base, p.old), at(p.rev, p.path)]);
+    // Without a second commit it is compared with the file as it is now.
+    const now = () => currentText(root, p.path ?? "").catch(() => "");
+    const [left, right] = await Promise.all([at(p.base, p.old), p.now ? now() : at(p.rev, p.path)]);
     return {
       left,
       right,
-      leftLabel: p.base ? p.base.slice(0, 8) : "Nothing",
-      rightLabel: (p.rev ?? "").slice(0, 8),
+      leftLabel: p.baseName || (p.base ? p.base.slice(0, 8) : "Nothing"),
+      rightLabel: p.now ? "Working copy" : p.name || (p.rev ?? "").slice(0, 8),
     };
   }
   if (p.mode === "files") {

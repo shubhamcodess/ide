@@ -314,6 +314,8 @@ pub(crate) fn log(repo: &Repo, q: &LogQuery) -> R<Value> {
         args.push(format!("--grep={g}"));
     }
     if q.all {
+        // A stash is made of helper commits; it is shown as a stash, not here.
+        args.push("--exclude=refs/stash".into());
         args.push("--all".into());
     } else if let Some(rev) = &q.rev {
         reject_option(rev)?;
@@ -452,10 +454,40 @@ pub(crate) fn branches(repo: &Repo) -> R<Value> {
     let out = repo.run([
         "for-each-ref",
         "--sort=-committerdate",
-        "--format=%(refname)%00%(objectname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:iso-strict)%00%(contents:subject)%00%(worktreepath)%00%(HEAD)",
+        "--format=%(refname)%00%(objectname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:iso-strict)%00%(contents:subject)%00%(worktreepath)%00%(HEAD)%00%(authoremail:trim)",
         "refs/heads",
         "refs/remotes",
     ])?;
+    // The branch the others come back to: what the remote says, else the usual names.
+    let default = repo
+        .try_run(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])?
+        .map(|s| s.trim().trim_start_matches("origin/").to_owned())
+        .or_else(|| {
+            ["main", "master", "trunk", "develop"]
+                .into_iter()
+                .find(|n| out.contains(&format!("refs/heads/{n}\0")))
+                .map(str::to_owned)
+        });
+    // Work that the default branch holds completely, here or on the remote.
+    let mut merged = std::collections::HashSet::new();
+    for into in default.iter().flat_map(|d| {
+        [
+            format!("refs/heads/{d}"),
+            format!("refs/remotes/origin/{d}"),
+        ]
+    }) {
+        let found = repo.try_run([
+            "for-each-ref",
+            "--format=%(refname:lstrip=2)",
+            &format!("--merged={into}"),
+            "refs/heads",
+        ])?;
+        merged.extend(found.unwrap_or_default().lines().map(str::to_owned));
+    }
+    let me = repo
+        .try_run(["config", "user.email"])?
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
     let mut local = Vec::new();
     let mut remote = Vec::new();
     for f in records(&out) {
@@ -480,6 +512,8 @@ pub(crate) fn branches(repo: &Repo) -> R<Value> {
                 "date": f[4], "subject": f[5],
                 "worktree": (!f[6].is_empty()).then_some(f[6]),
                 "current": f[7] == "*",
+                "merged": merged.contains(name),
+                "mine": f.get(8).is_some_and(|e| !me.is_empty() && *e == me),
             }));
         } else if let Some(name) = f[0].strip_prefix("refs/remotes/") {
             if name.ends_with("/HEAD") {
@@ -488,7 +522,7 @@ pub(crate) fn branches(repo: &Repo) -> R<Value> {
             remote.push(json!({ "name": name, "sha": f[1], "date": f[4], "subject": f[5] }));
         }
     }
-    Ok(json!({ "local": local, "remote": remote }))
+    Ok(json!({ "local": local, "remote": remote, "default": default }))
 }
 
 pub(crate) fn tags(repo: &Repo) -> R<Value> {
@@ -709,6 +743,8 @@ pub(crate) fn state(repo: &Repo) -> R<Value> {
         "state": op.map(crate::repo::InProgress::name),
         "head": repo.head()?,
         "branch": repo.branch()?,
+        "previous_branch": crate::travel::previous_branch(repo)?,
+        "detached_only": crate::travel::detached_only(repo)?,
         "conflicts": repo.conflicted()?,
         "todo": todo,
         "done": done,

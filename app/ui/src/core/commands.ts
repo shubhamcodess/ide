@@ -15,6 +15,7 @@ import { copyReference, runTestAtCursor } from "../editor/codeTools";
 import { compareWithClipboard, compareWithHead } from "../editor/compare";
 import { stepProblem } from "../editor/EditorTools";
 import { openFind } from "../editor/find";
+import { openLost, openRules, openUndoList, startWork } from "../editor/gitActions";
 import { goBack, goForward } from "../editor/goto";
 import { showHierarchy } from "../editor/hierarchy";
 import { install, lspLabel, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
@@ -585,6 +586,36 @@ export function commands(): Command[] {
       title: "Branches: switch, new, rename, delete",
       category: "Git",
       run: () => void withRepo((r) => void openBranches(r)),
+    },
+    {
+      id: "git.page",
+      title: "Git: branches, history, stashes, tags, worktrees",
+      category: "Git",
+      run: () => void withRepo((root) => openView("git", { singleton: true, props: { root } })),
+    },
+    {
+      id: "git.startWork",
+      title: "Start work on a ticket",
+      category: "Git",
+      run: () => void withRepo((r) => void startWork(r)),
+    },
+    {
+      id: "git.undoList",
+      title: "Undo a Git action",
+      category: "Git",
+      run: () => void withRepo((r) => void openUndoList(r)),
+    },
+    {
+      id: "git.lost",
+      title: "Find a lost commit",
+      category: "Git",
+      run: () => void withRepo((r) => void openLost(r)),
+    },
+    {
+      id: "git.rules",
+      title: "Branch naming and branching rules",
+      category: "Git",
+      run: openRules,
     },
     {
       id: "git.log",

@@ -17,6 +17,7 @@ import { closeWorkspace, state, switchWorkspace, ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
+import { bringBack, type Ghost } from "../editor/gitActions";
 import { Icon } from "../kit/icons";
 
 interface Entry {
@@ -182,54 +183,14 @@ function Repos(props: { entry: Entry }) {
   );
 }
 
-interface Ghost {
-  id: number;
-  ws: string;
-  repo: string;
-  branch: string;
-  ticket: string | null;
-  drift?: { state?: string } | null;
-}
-
 /** Checkouts taken away; each can come back. */
 function Removed() {
   const [list, { refetch }] = createResource(() =>
     call<Ghost[]>("ghost.list", {}).catch(() => [] as Ghost[]),
   );
-  const restore = (g: Ghost) => {
-    const bring = async (mode: string) => {
-      try {
-        await call("ghost.restore", { id: g.id, mode }, 180_000);
-        notify({ kind: "success", text: `${g.repo} is back on ${g.branch}.` });
-        await refetch();
-        await loadSpaces();
-      } catch (e) {
-        notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
-      }
-    };
-    openPicker({
-      title: `Bring back ${g.repo}`,
-      placeholder: g.branch,
-      items: () => [
-        {
-          id: "remote",
-          label: "As the branch is on the server now",
-          run: () => void bring("remote"),
-        },
-        {
-          id: "remembered",
-          label: "As it was here when removed",
-          description: "on a new branch",
-          run: () => void bring("remembered"),
-        },
-        {
-          id: "base",
-          label: "Fresh from the default branch",
-          description: "on a new branch",
-          run: () => void bring("base"),
-        },
-      ],
-    });
+  const back = async () => {
+    await refetch();
+    await loadSpaces();
   };
   return (
     <Show when={list()?.length}>
@@ -245,7 +206,7 @@ function Removed() {
               <span class="repo-needs fg3 truncate">
                 {[g.ticket, spaces().find((s) => s.id === g.ws)?.name].filter(Boolean).join(" · ")}
               </span>
-              <button type="button" class="btn ghost sm" onClick={() => restore(g)}>
+              <button type="button" class="btn ghost sm" onClick={() => bringBack(g, back)}>
                 Bring back
               </button>
             </div>

@@ -215,6 +215,16 @@ async fn group_clone_decision_flow_dashboard_removal_ghosts_and_rebuild() {
     assert_eq!(dirty["action"], "needs_attention");
     std::fs::remove_file(Path::new(&main_path).join("wip.txt")).unwrap();
 
+    // A new branch starts where it is told to, else at the default branch.
+    let work = call(
+        &k,
+        "repo.open",
+        json!({ "ws": "pay", "repo": "acme/payments", "branch": "fix/old", "from": sha }),
+    )
+    .await;
+    assert_eq!(work["action"], "created", "{work}");
+    assert_eq!(head(work["path"].as_str().unwrap()), sha);
+
     // Same branch from another workspace: choose, link or new.
     let choose = call(
         &k,
@@ -294,7 +304,7 @@ async fn group_clone_decision_flow_dashboard_removal_ghosts_and_rebuild() {
     assert!(ledger["last_fetch"].as_u64().unwrap() > 0);
     let estate = call(&k, "repo.estate", json!({})).await;
     assert_eq!(estate["totals"]["workspaces"], 2);
-    assert_eq!(estate["totals"]["worktrees"], 8);
+    assert_eq!(estate["totals"]["worktrees"], 9);
     assert!(estate["totals"]["dirty"].as_u64().unwrap() >= 1);
 
     // Stash the uncommitted file to a safe ref, push the commit, remove.

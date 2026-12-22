@@ -15,7 +15,7 @@ use crate::read::{self, reject_option};
 use crate::repo::{Repo, g};
 use crate::{GitModule, Outcome, R, blocking, fail, open, params, place};
 
-fn short(sha: &str) -> &str {
+pub(crate) fn short(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
 }
 
@@ -521,7 +521,7 @@ struct BranchP {
     confirm: bool,
 }
 
-fn valid_branch(repo: &Repo, name: &str) -> R<()> {
+pub(crate) fn valid_branch(repo: &Repo, name: &str) -> R<()> {
     if name.starts_with('-')
         || !repo
             .exec(["check-ref-format", "--branch", name], &[], None)?
@@ -533,7 +533,7 @@ fn valid_branch(repo: &Repo, name: &str) -> R<()> {
 }
 
 /// Commits only `branch` holds: what deleting it would lose.
-fn only_on(repo: &Repo, refname: &str) -> R<Vec<Value>> {
+pub(crate) fn only_on(repo: &Repo, refname: &str) -> R<Vec<Value>> {
     let out = repo.run([
         "log",
         "--format=%H%x00%s",
@@ -577,6 +577,13 @@ pub(crate) fn branch(repo: &Repo, cmd: &str, p: Value) -> R<Outcome> {
         "git.branch.switch" => {
             // Git itself refuses what would lose work: files the other branch
             // changes too, a merge under way, a branch open in another worktree.
+            let lost = crate::travel::detached_only(repo)?;
+            if !lost.is_empty() && !q.confirm {
+                return Ok(Outcome::reply(json!({
+                    "confirm_required": true,
+                    "will_lose": { "commits": lost },
+                })));
+            }
             let from = repo.branch()?;
             let local = repo.sha(&refname)?.is_some();
             let branch = if local {

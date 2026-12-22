@@ -219,6 +219,11 @@ export function openView(
   );
   if (match) {
     // An open view comes forward where it is; the user may have moved it on purpose.
+    if (opts.singleton && opts.props)
+      update((d) => {
+        const v = d.views[match.id];
+        if (v) v.props = opts.props;
+      });
     activate(match.id);
     return;
   }

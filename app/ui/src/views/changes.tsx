@@ -5,13 +5,14 @@
  */
 import { createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { RepoState } from "../core/estate";
-import { ws } from "../core/layout";
+import { openView, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
-import { openBranches, openLog } from "../editor/branches";
+import { openBranches } from "../editor/branches";
 import { compareWithHead } from "../editor/compare";
+import { startWork } from "../editor/gitActions";
 import { filesTick, gitTick, setFilesTick, setGitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 
@@ -31,6 +32,7 @@ interface Status {
   files: Changed[];
 }
 interface Reply {
+  protected?: string;
   seq?: number;
   subject?: string;
   blocked?: string;
@@ -186,8 +188,28 @@ export function Changes() {
       ],
     });
   };
-  const push = async (r: Status) => {
-    await call("git.push", { root: r.root }, 180_000);
+  /** The branch rules ask before work goes straight to this branch. */
+  const askProtected = (r: Status, verb: string, go: () => void) =>
+    openPicker({
+      title: `${verb} straight on ${r.branch}?`,
+      placeholder: "The branch rules protect it",
+      items: () => [
+        {
+          id: "work",
+          label: "Start a branch for this work",
+          description: "your changes come along",
+          icon: "branch",
+          run: () => void startWork(r.root, true),
+        },
+        { id: "go", label: `${verb} on ${r.branch} anyway`, icon: "check", run: go },
+      ],
+    });
+  const push = async (r: Status, sure = false) => {
+    const done = await call<Reply>("git.push", { root: r.root, protected_ok: sure }, 180_000);
+    if (done.protected) {
+      askProtected(r, "Push", () => void run("Pushing…", () => push(r, true)));
+      return;
+    }
     notify({ kind: "success", text: `Pushed ${r.branch}.` });
   };
   /** The last commit takes the ticked files and this message; its message is there to start from. */
@@ -200,7 +222,7 @@ export function Changes() {
     else if (!on && message().trim() === last.trim()) setMessage("");
   };
   const canCommit = () => !busy() && !!message().trim() && (ready() > 0 || amend());
-  const commit = (r: Status, andPush: boolean, confirm = false): Promise<void> =>
+  const commit = (r: Status, andPush: boolean, confirm = false, sure = false): Promise<void> =>
     run(andPush ? "Committing and pushing…" : "Committing…", async () => {
       const amending = amend();
       const done = await call<Reply>("git.commit", {
@@ -208,7 +230,12 @@ export function Changes() {
         message: message().trim(),
         amend: amending,
         confirm,
+        protected_ok: sure,
       });
+      if (done.protected) {
+        askProtected(r, "Commit", () => void commit(r, andPush, confirm, true));
+        return;
+      }
       if (done.confirm_required) {
         openPicker({
           title: "Change a commit that is already pushed?",
@@ -218,7 +245,7 @@ export function Changes() {
               id: "go",
               label: "Amend it anyway",
               description: "can be undone from the notice",
-              run: () => void commit(r, false, true),
+              run: () => void commit(r, false, true, sure),
             },
           ],
         });
@@ -245,7 +272,7 @@ export function Changes() {
             ]
           : undefined,
       });
-      if (andPush) await push(r);
+      if (andPush) await push(r, sure);
     });
 
   return (
@@ -299,9 +326,9 @@ export function Changes() {
                 <button
                   type="button"
                   class="fbox-btn"
-                  title="Git log"
-                  aria-label={`Log of ${r.root.split(/[\\/]/).pop()}`}
-                  onClick={() => openLog(r.root)}
+                  title="Branches and history"
+                  aria-label={`Branches and history of ${r.root.split(/[\\/]/).pop()}`}
+                  onClick={() => openView("git", { singleton: true, props: { root: r.root } })}
                 >
                   <Icon name="commit" size={13} />
                 </button>

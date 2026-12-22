@@ -27,6 +27,9 @@ pub(crate) struct Open {
     /// `link` or `new` when the branch is already checked out in another workspace.
     #[serde(default)]
     pub mode: Option<String>,
+    /// Where a branch that does not exist yet starts; the default branch if absent.
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 /// A bare store as recorded in state.
@@ -308,6 +311,13 @@ pub(crate) async fn open_inner(m: &WorkspacesModule, ctx: &ModuleContext, p: Ope
         .default_branch
         .clone()
         .unwrap_or_else(|| "main".to_owned());
+    let from = p.from.clone();
+    if from
+        .as_deref()
+        .is_some_and(|f| f.is_empty() || f.starts_with('-'))
+    {
+        return Err(fail("`from` is not a branch or commit"));
+    }
     let (g, bare, pth, b) = (
         git.clone(),
         store.path.clone(),
@@ -320,7 +330,7 @@ pub(crate) async fn open_inner(m: &WorkspacesModule, ctx: &ModuleContext, p: Ope
         } else if g.remote_branch_exists(&bare, &b)? {
             Start::Track
         } else {
-            Start::From(format!("origin/{default}"))
+            Start::From(from.unwrap_or_else(|| format!("origin/{default}")))
         };
         g.worktree_add(&bare, &pth, &b, &start)?;
         Ok((inspect(&g, &pth), start))
@@ -455,6 +465,7 @@ pub(crate) async fn group_open(m: &WorkspacesModule, ctx: &ModuleContext, p: Val
             url: str_field(i, "url").map(str::to_owned),
             branch: p.branch.clone(),
             mode: None,
+            from: None,
         };
         async move {
             let repo = open.repo.clone();

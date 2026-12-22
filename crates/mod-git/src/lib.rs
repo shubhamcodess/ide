@@ -29,6 +29,7 @@ mod ops;
 mod projection;
 mod read;
 mod repo;
+mod travel;
 mod undo;
 
 use std::collections::HashMap;
@@ -69,6 +70,14 @@ pub const COMMANDS: &[&str] = &[
     "git.commit_template",
     "git.branch.create",
     "git.branch.switch",
+    "git.reset",
+    "git.checkout",
+    "git.move_commits",
+    "git.reflog",
+    "git.patch",
+    "git.worktrees",
+    "git.worktree.add",
+    "git.worktree.remove",
     "git.branch.rename",
     "git.branch.delete",
     "git.fetch",
@@ -101,6 +110,41 @@ pub const COMMANDS: &[&str] = &[
     "git.identity.check",
     "git.identity.rewrite",
 ];
+
+/// The branch rules (northstar §9.5); only the protected names matter here.
+const BRANCH_RULES: &str = "git.branch_rules";
+
+/// Committing or pushing on a protected branch asks first.
+async fn protected(ctx: &ModuleContext, p: &Value) -> R<Option<Value>> {
+    if p.get("protected_ok") == Some(&Value::Bool(true)) {
+        return Ok(None);
+    }
+    let rules = ctx.setting(BRANCH_RULES);
+    let names: Vec<String> = rules
+        .as_ref()
+        .and_then(|r| r.get("protected"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let repo = open(root_of(p)?).await?;
+    let Some(branch) = blocking(move || repo.branch()).await? else {
+        return Ok(None);
+    };
+    Ok(is_protected(&names, &branch)
+        .then(|| json!({ "confirm_required": true, "protected": branch })))
+}
+
+fn is_protected(names: &[String], branch: &str) -> bool {
+    names.iter().any(|n| match n.strip_suffix('*') {
+        Some(start) => branch.starts_with(start),
+        None => n == branch,
+    })
+}
 
 pub(crate) type R<T> = Result<T, PluginError>;
 
@@ -539,6 +583,16 @@ impl Module for GitModule {
             "git.submodules" => view(&p, read::submodules).await,
             "git.conflicts" => view(&p, read::conflicts).await,
             "git.state" => view(&p, read::state).await,
+            "git.reflog" => view(&p, travel::reflog).await,
+            "git.worktrees" => view(&p, travel::worktrees).await,
+            "git.patch" => {
+                let rev = p
+                    .get("rev")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| fail("`rev` is required"))?
+                    .to_owned();
+                view(&p, move |r| travel::patch(r, &rev)).await
+            }
             "git.ops" => undo::list(ctx, p).await,
             "git.stage" | "git.unstage" | "git.discard" => {
                 let check = Check::None;
@@ -550,6 +604,9 @@ impl Module for GitModule {
                 .await
             }
             "git.commit" => {
+                if let Some(ask) = protected(ctx, &p).await? {
+                    return Ok(ask);
+                }
                 let mut warnings = Vec::new();
                 if let Some(message) = p.get("message").and_then(Value::as_str) {
                     let (loaded, facts) = rule_facts(ctx, &p).await?;
@@ -619,6 +676,26 @@ impl Module for GitModule {
                 })
                 .await
             }
+            "git.reset" | "git.checkout" | "git.worktree.add" | "git.worktree.remove" => {
+                let cmd = command.to_owned();
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    match cmd.as_str() {
+                        "git.reset" => travel::reset(r, q),
+                        "git.checkout" => travel::checkout(r, q),
+                        "git.worktree.add" => travel::worktree_add(r, q),
+                        _ => travel::worktree_remove(r, q),
+                    }
+                })
+                .await
+            }
+            "git.move_commits" => {
+                let q = p.clone();
+                run(self, ctx, &p, Check::Commit, false, move |r, _| {
+                    travel::move_commits(r, q)
+                })
+                .await
+            }
             "git.fetch" => {
                 let q = p.clone();
                 run(self, ctx, &p, Check::None, true, move |r, _| {
@@ -634,6 +711,11 @@ impl Module for GitModule {
                 .await
             }
             "git.push" => {
+                if p.get("tag").is_none()
+                    && let Some(ask) = protected(ctx, &p).await?
+                {
+                    return Ok(ask);
+                }
                 let q = p.clone();
                 let ids = identities(ctx).await?;
                 run(self, ctx, &p, Check::Push, true, move |r, id| {

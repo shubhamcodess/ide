@@ -58,6 +58,25 @@ fn hash_now(repo: &Repo, path: &str) -> R<Option<String>> {
     ))
 }
 
+/// Puts refs back that an operation moved, only if none has moved since.
+fn put_back(repo: &Repo, undo: &Value) -> R<()> {
+    let refs = undo.get("refs").and_then(Value::as_array);
+    for r in refs.into_iter().flatten() {
+        let (Some(name), Some(sha), Some(expect)) = (s(r, "name"), s(r, "sha"), s(r, "expect"))
+        else {
+            return Err(fail("bad undo record"));
+        };
+        repo.run(["update-ref", name, sha, expect])?;
+    }
+    if let Some(to) = s(undo, "switch") {
+        repo.run(["switch", "--quiet", to])?;
+    }
+    if let Some(name) = s(undo, "drop_branch") {
+        repo.run(["branch", "-D", name])?;
+    }
+    Ok(())
+}
+
 fn perform(repo: &Repo, row: &Value, undo: &Value) -> R<(Option<String>, Option<String>)> {
     let after = s(row, "after").map(str::to_owned);
     let head = repo.head()?;
@@ -70,12 +89,32 @@ fn perform(repo: &Repo, row: &Value, undo: &Value) -> R<(Option<String>, Option<
         }
         // A commit or amend comes undone with its changes left staged;
         // anything else returns the worktree exactly to where it was.
-        let mode = if s(undo, "mode") == Some("soft") {
-            "--soft"
-        } else {
-            "--keep"
+        let mode = match s(undo, "mode") {
+            Some("soft") => "--soft",
+            Some("mixed") => "--mixed",
+            _ => "--keep",
         };
         repo.run(["reset", mode, "--quiet", target])?;
+        if let Some(changes) = s(undo, "changes") {
+            let out = repo.exec(["stash", "apply", "--quiet", "--index", changes], &[], None)?;
+            if !out.ok() {
+                return Err(fail(format!(
+                    "the commits are back, the uncommitted changes are not: {}",
+                    out.stderr.trim()
+                )));
+            }
+        }
+        put_back(repo, undo)?;
+        return Ok((head, repo.head()?));
+    }
+    if undo.get("refs").is_some() {
+        repo.ensure_idle()?;
+        if head != after {
+            return Err(fail(
+                "HEAD has moved since this operation; undo the later operations first",
+            ));
+        }
+        put_back(repo, undo)?;
         return Ok((head, repo.head()?));
     }
     if undo.get("unborn").is_some() {

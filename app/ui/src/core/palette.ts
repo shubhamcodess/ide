@@ -24,6 +24,8 @@ export interface Picker {
   placeholder: string;
   items: (query: string) => PickItem[];
   onCancel?: () => void;
+  /** The rows answer the text themselves; they are not matched against it again. */
+  asTyped?: boolean;
   /** Text the field starts with (renaming starts from the current name). */
   initial?: string;
 }
