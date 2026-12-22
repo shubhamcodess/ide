@@ -6,11 +6,13 @@
 import { openView, splitView, ws } from "../core/layout";
 import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
-import { openPicker } from "../core/palette";
+import { fileManager, inShell, showFile } from "../core/os";
 import { call } from "../core/rpc";
 import { closeDeleted, followMove } from "../editor/apply";
 import { compareBase, compareFiles, compareWithHead, setCompareBase } from "../editor/compare";
 import { openHistory, openTimelineOf } from "../editor/history";
+import { openTerminalAt } from "../editor/terminal";
+import { askName, join } from "./newFile";
 
 export interface TreeTarget {
   root: string;
@@ -21,33 +23,7 @@ export interface TreeTarget {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const parent = (p: string) => p.split("/").slice(0, -1).join("/");
-const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 const abs = (root: string, p: string) => `${root.replace(/[\\/]+$/, "")}/${p}`;
-/** A file or folder name, or a relative path below the folder; no `..`. */
-const valid = (n: string) =>
-  n.length > 0 && !n.split("/").some((s) => !s || s === "." || s === "..");
-
-function askName(
-  title: string,
-  initial: string,
-  verb: string,
-  run: (name: string) => Promise<void>,
-) {
-  openPicker({
-    title,
-    placeholder: "Name",
-    initial,
-    items: (q) => {
-      const name = q.trim();
-      if (!valid(name))
-        return [
-          { id: "hint", label: "Type a name (folders with /)", disabled: true, run: () => {} },
-        ];
-      return [{ id: name, label: `${verb} ${name}`, run: () => void run(name) }];
-    },
-  });
-}
-
 async function copy(text: string) {
   try {
     await navigator.clipboard.writeText(text);
@@ -57,85 +33,14 @@ async function copy(text: string) {
   }
 }
 
-/** Java source roots a folder can sit in (Maven and Gradle layouts). */
-const SOURCE_ROOT = /(^|\/)src\/(main|test|[\w-]+)\/java(\/|$)/;
-
-/** The package of a folder inside a Java source root, or null outside one. */
-export function packageOf(dir: string): string | null {
-  const m = SOURCE_ROOT.exec(dir);
-  if (!m) return null;
-  const rest = dir.slice((m.index ?? 0) + m[0].length);
-  return rest.split("/").filter(Boolean).join(".");
-}
-
-const JAVA_KINDS = [
-  { label: "Java class", kind: "class" },
-  { label: "Interface", kind: "interface" },
-  { label: "Enum", kind: "enum" },
-  { label: "Record", kind: "record" },
-  { label: "Annotation", kind: "@interface" },
-] as const;
-
-/** The text of a new Java type. */
-export function javaSource(pkg: string, kind: string, name: string): string {
-  const head = pkg ? `package ${pkg};\n\n` : "";
-  const body =
-    kind === "record" ? `public record ${name}() {\n}\n` : `public ${kind} ${name} {\n}\n`;
-  return head + body;
-}
-
-/** `reload(dir)` re-reads a folder of the tree after a change. */
-export function treeMenu(t: TreeTarget, reload: (dir: string) => void): MenuEntry[] {
+/** `reload(dir)` re-reads a folder of the tree after a change; `make` is the *New* submenu. */
+export function treeMenu(
+  t: TreeTarget,
+  reload: (dir: string) => void,
+  make: MenuEntry[] = [],
+): MenuEntry[] {
   const here = t.dir ? t.path : parent(t.path);
   const name = t.path.split("/").pop() ?? t.path;
-  const create = (dir: boolean) => () =>
-    askName(dir ? "New folder" : "New file", "", "Create", async (n) => {
-      const p = join(here, n);
-      try {
-        await call("file.create", { root: t.root, path: p, dir });
-        reload(here);
-        if (!dir) openView("editor", { props: { root: t.root, path: p } });
-      } catch (e) {
-        notify({ kind: "error", text: `Could not create ${n}: ${message(e)}` });
-      }
-    });
-  const pkg = packageOf(here);
-  const newJava = (kind: string, label: string) => () =>
-    askName(`New ${label.toLowerCase()}`, "", "Create", async (n) => {
-      if (!/^[A-Za-z_$][\w$]*$/.test(n)) {
-        notify({ kind: "error", text: `${n} is not a Java name.` });
-        return;
-      }
-      const p = join(here, `${n}.java`);
-      try {
-        await call("file.create", { root: t.root, path: p, text: javaSource(pkg ?? "", kind, n) });
-        reload(here);
-        openView("editor", { props: { root: t.root, path: p } });
-      } catch (e) {
-        notify({ kind: "error", text: `Could not create ${n}: ${message(e)}` });
-      }
-    });
-  const newPackage = () =>
-    askName("New package", pkg ? `${pkg}.` : "", "Create", async (n) => {
-      const rel = n
-        .replace(/^\.+|\.+$/g, "")
-        .split(".")
-        .join("/");
-      // A name typed from the current package starts with it: keep only the new part.
-      const tail =
-        pkg && n.startsWith(`${pkg}.`)
-          ? n
-              .slice(pkg.length + 1)
-              .split(".")
-              .join("/")
-          : rel;
-      try {
-        await call("file.create", { root: t.root, path: join(here, tail), dir: true });
-        reload(here);
-      } catch (e) {
-        notify({ kind: "error", text: `Could not create ${n}: ${message(e)}` });
-      }
-    });
   const items: MenuEntry[] = [];
   if (!t.dir)
     items.push(
@@ -153,20 +58,7 @@ export function treeMenu(t: TreeTarget, reload: (dir: string) => void): MenuEntr
       },
       "-",
     );
-  items.push({
-    label: "New",
-    items: [
-      ...(pkg !== null
-        ? [
-            ...JAVA_KINDS.map((k) => ({ label: k.label, run: newJava(k.kind, k.label) })),
-            { label: "Package", run: newPackage },
-            "-" as const,
-          ]
-        : []),
-      { label: "File", run: create(false) },
-      { label: "Folder", run: create(true) },
-    ],
-  });
+  if (make.length) items.push({ label: "New", items: make });
   if (t.path) {
     items.push(
       "-",
@@ -258,6 +150,19 @@ export function treeMenu(t: TreeTarget, reload: (dir: string) => void): MenuEntr
     ],
   });
   items.push(
+    "-",
+    {
+      label: "Open in terminal",
+      run: () => openTerminalAt(abs(t.root, here).replace(/\/$/, "")),
+    },
+    ...(inShell()
+      ? [
+          {
+            label: `Show in ${fileManager()}`,
+            run: () => void showFile(at).catch((e) => notify({ kind: "error", text: message(e) })),
+          },
+        ]
+      : []),
     "-",
     { label: "Copy path", run: () => void copy(abs(t.root, t.path).replace(/\/$/, "")) },
     ...(t.path ? [{ label: "Copy relative path", run: () => void copy(t.path) }] : []),

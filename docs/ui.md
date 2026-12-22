@@ -218,7 +218,7 @@ agent edits and pull requests. No screen draws its own.
 | Icon button | 24 px square, ghost by default; `on` state = `control-active` fill + accent icon. |
 | Tab | Flush cells divided by 1 px lines. Active tab takes the content's surface (`canvas`) and loses its bottom line, so it joins the content; inactive tabs sit on `panel`. No top or bottom accent bar. A file shows its name; unsaved text an accent dot in place of the close button and the name in `fg`; a library source a lock. A comparison never passes for the file: its own two-page icon and a small tag (`vs HEAD`, a commit). Files of one name add the folder that tells them apart, in `fg-3`. A long name gives up its middle, never its ending; the tooltip has the path and the state in words. |
 | Stack | No radius, no shadow. Focused stack: its tab bar's active tab text in `fg`, others `fg-2`; no glowing outline. |
-| Row (list, tree, table) | 26 px, full width, hover `control`, selected `accent-soft` background with `fg` text. No left stripe. |
+| Row (list, tree, table) | 26 px, full width, hover `control`, selected `accent-soft` background with `fg` text. No left stripe. In the file tree tests have a 7% `ok` wash and build output a 6% `warn` wash with `fg-3` text, folder icons in the same colour; selection and hover come before both. A file's icon says its kind by shape, in `fg-3`. |
 | Chip | 18 px, 2 px radius, 1 px line, 10.5 px text. Only for a real state or count; at most one per row. |
 | Input | 26 px, `canvas` well, 1 px `line`, focus = `accent` line. |
 | Search box | One frame (`.fbox`) holding the icon or a short word, the text and its own switches at the right; the frame has the one focus edge. Rarely used fields (replace, filters) open from icons below, which stay lit while a filter is set. |
@@ -264,7 +264,8 @@ The product owner's rule (2026-12-19): nothing may feel like a website. The base
   on real links: ⌘/Ctrl+click navigation in code and links to the web.
 - **Context menu.** Never the browser's (Back, Reload, Inspect). Our own menu where there is
   something to do (section 10 "Context menu"); text fields keep the system's Cut/Copy/Paste.
-- **Dragging.** Icons and images cannot be dragged out; a file dropped on the window never
+- **Dragging.** What is dragged says beside the pointer what letting go would do; the place that takes it
+  has a 1 px `accent` edge, Esc gives up. Icons and images cannot be dragged out; a file dropped on the window never
   navigates away from the app.
 - **Stillness.** No layout shift on hover or focus (no borders that appear and push content,
   no bold on hover); hover shows a background, nothing moves.

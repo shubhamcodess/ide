@@ -121,6 +121,41 @@ fn open_web(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Shows a file or folder in the system's file manager. Nothing is opened or run.
+#[tauri::command]
+fn show_file(path: String) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    if !p.is_absolute() || !p.exists() {
+        return Err("It is not on this computer any more.".to_owned());
+    }
+    let mut c = match std::env::consts::OS {
+        "macos" => {
+            let mut c = std::process::Command::new("open");
+            c.arg("-R").arg(p);
+            c
+        }
+        "windows" => {
+            let mut c = std::process::Command::new("explorer");
+            c.arg(format!("/select,{}", path.replace('/', "\\")));
+            c
+        }
+        _ => {
+            let mut c = std::process::Command::new("xdg-open");
+            c.arg(if p.is_dir() {
+                p
+            } else {
+                p.parent().unwrap_or(p)
+            });
+            c
+        }
+    };
+    let mut child = c
+        .spawn()
+        .map_err(|e| format!("Could not open the file manager: {e}"))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let started = Instant::now();
     let perf = std::env::var_os("SHELL_PERF").is_some();
@@ -148,7 +183,11 @@ fn run() -> Result<(), String> {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![daemon_endpoint, open_web])
+        .invoke_handler(tauri::generate_handler![
+            daemon_endpoint,
+            open_web,
+            show_file
+        ])
         .on_page_load(move |_, load| {
             if perf && load.event() == tauri::webview::PageLoadEvent::Finished {
                 eprintln!(

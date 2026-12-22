@@ -6,7 +6,9 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { onCleanup, onMount } from "solid-js";
+import { dropTarget } from "../core/drag";
 import { setViewProps } from "../core/layout";
+import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import type { ViewProps } from "./registry";
 
@@ -153,6 +155,27 @@ export function TerminalView(props: ViewProps) {
     };
     void start().catch((e) =>
       term.write(`Could not start a terminal: ${e instanceof Error ? e.message : e}\r\n`),
+    );
+
+    // A folder dropped here moves the shell there; a file is typed as its path.
+    onCleanup(
+      dropTarget(host, {
+        hint: (d) => (!id ? null : d.dir ? `Go to ${d.name}` : `Type the path of ${d.name}`),
+        drop: (d) => {
+          void call<{ moved: boolean }>("terminal.go", { id, path: d.path })
+            .then((r) => {
+              if (d.dir && !r.moved)
+                notify({
+                  kind: "info",
+                  text: "Something may be running in this terminal, so the path was only typed.",
+                });
+              term.focus();
+            })
+            .catch((e) =>
+              notify({ kind: "error", text: e instanceof Error ? e.message : String(e) }),
+            );
+        },
+      }),
     );
 
     const input = term.onData((data) => {

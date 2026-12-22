@@ -19,6 +19,7 @@ import { Keys } from "./kit/Keys";
 import { StatusLine, TopStrip } from "./shell/Chrome";
 import { ContextMenu } from "./shell/ContextMenu";
 import { Dock } from "./shell/Dock";
+import { DragLabel } from "./shell/DragLabel";
 import { LensView, NodeView, PhoneShell } from "./shell/Layout";
 import { Palette } from "./shell/Palette";
 import { SignatureSheet } from "./shell/SignatureSheet";
@@ -181,6 +182,7 @@ export default function App() {
       <Palette />
       <Toasts />
       <ContextMenu />
+      <DragLabel />
       <SignatureSheet />
     </div>
   );

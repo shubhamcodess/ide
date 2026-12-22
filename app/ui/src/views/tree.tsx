@@ -6,6 +6,7 @@
 
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import { createStore } from "solid-js/store";
+import { dragFrom } from "../core/drag";
 import { openView } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { settle } from "../core/read";
@@ -14,6 +15,8 @@ import { activeFile, filesTick, revealTick, setFilesTick } from "../editor/state
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
 import { revealRow, VirtualList } from "../kit/VirtualList";
+import { type Area, areaOf, iconOf } from "./fileKinds";
+import { clearTreeHere, newChoices, newMenu, type Places, placesFor, setTreeHere } from "./newFile";
 import type { ViewProps } from "./registry";
 import { treeMenu } from "./treeMenu";
 
@@ -27,17 +30,10 @@ interface Row {
   name: string;
   dir: boolean;
   depth: number;
+  area?: Area;
 }
 
-const HIDDEN = new Set([
-  ".git",
-  ".gradle",
-  ".idea",
-  "node_modules",
-  "target",
-  "build",
-  ".DS_Store",
-]);
+const HIDDEN = new Set([".git", ".gradle", ".idea", "node_modules", ".DS_Store"]);
 const ROW_H = 24;
 
 export function FileTree(props: { root: string }) {
@@ -110,21 +106,36 @@ export function FileTree(props: { root: string }) {
     if (dir) setOpen(dir, true);
     void load(dir, true);
   };
-  const menuAt = (e: MouseEvent, path: string, dir: boolean) => {
+  /** Shows something just made, and opens it if it is a file. */
+  const made = async (path: string, dir: boolean) => {
+    await reveal(path, true);
+    if (!dir) openView("editor", { props: { root: props.root, path } });
+  };
+  const show = (path: string, dir: boolean) => void made(path, dir);
+  let menus = 0;
+  const menuAt = async (e: MouseEvent, path: string, dir: boolean) => {
     e.preventDefault();
     e.stopPropagation();
-    openContextMenu(e.clientX, e.clientY, treeMenu({ root: props.root, path, dir }, reload));
+    const mine = ++menus;
+    const { clientX, clientY } = e;
+    const here = dir ? path : path.split("/").slice(0, -1).join("/");
+    const places = await placesFor(props.root, here).catch(() => ({}) as Places);
+    // Another right-click came while the folder was read.
+    if (mine !== menus) return;
+    const make = newMenu(newChoices(props.root, here, places, show), places.main);
+    openContextMenu(clientX, clientY, treeMenu({ root: props.root, path, dir }, reload, make));
   };
 
   const rows = createMemo<Row[]>((last) => {
     const out: Row[] = [];
-    const walk = (path: string, depth: number) => {
+    const walk = (path: string, depth: number, above?: Area) => {
       const list = children[path];
       if (!Array.isArray(list)) return;
       for (const e of list) {
         const p = path ? `${path}/${e.name}` : e.name;
-        out.push({ path: p, name: e.name, dir: e.dir, depth });
-        if (e.dir && open[p]) walk(p, depth + 1);
+        const area = areaOf(above, path, e.name, e.dir, list);
+        out.push({ path: p, name: e.name, dir: e.dir, depth, area });
+        if (e.dir && open[p]) walk(p, depth + 1, area);
       }
     };
     walk("", 0);
@@ -143,14 +154,14 @@ export function FileTree(props: { root: string }) {
     revealRow(box, n, ROW_H);
   };
 
-  /** Open every folder above a file, then select and show it. */
-  const reveal = async (path: string) => {
+  /** Open every folder above a file, then select and show it; `fresh` reads them again. */
+  const reveal = async (path: string, fresh = false) => {
     const parts = path.split("/");
     for (let i = 1; i < parts.length; i++) {
-      await load(parts.slice(0, i - 1).join("/"));
+      await load(parts.slice(0, i - 1).join("/"), fresh);
       setOpen(parts.slice(0, i).join("/"), true);
     }
-    await load(parts.slice(0, -1).join("/"));
+    await load(parts.slice(0, -1).join("/"), fresh);
     const at = rows().findIndex((r) => r.path === path);
     if (at >= 0) move(at);
   };
@@ -159,6 +170,17 @@ export function FileTree(props: { root: string }) {
       if (f && f.root === props.root) void reveal(f.path);
     }),
   );
+
+  const here = {
+    root: props.root,
+    here: () => {
+      const r = rows()[sel()];
+      return !r ? "" : r.dir ? r.path : r.path.split("/").slice(0, -1).join("/");
+    },
+    made: show,
+  };
+  setTreeHere(here);
+  onCleanup(() => clearTreeHere(here));
 
   const key = (e: KeyboardEvent) => {
     const r = rows()[sel()];
@@ -201,7 +223,7 @@ export function FileTree(props: { root: string }) {
           box = e;
           // Below the last row: the workspace folder itself.
           e.addEventListener("contextmenu", (ev) => {
-            if (!(ev.target as Element).closest(".tree-row")) menuAt(ev, "", true);
+            if (!(ev.target as Element).closest(".tree-row")) void menuAt(ev, "", true);
           });
         }}
         onKeyDown={key}
@@ -217,7 +239,18 @@ export function FileTree(props: { root: string }) {
             aria-expanded={r.dir ? !!open[r.path] : undefined}
             aria-selected={sel() === i}
             class="row tree-row"
-            classList={{ on: sel() === i }}
+            classList={{
+              on: sel() === i,
+              "in-test": r.area === "test",
+              "in-build": r.area === "build",
+            }}
+            onPointerDown={(e) =>
+              dragFrom(e, {
+                path: `${props.root.replace(/[\\/]+$/, "")}/${r.path}`,
+                dir: r.dir,
+                name: r.name,
+              })
+            }
             style={{
               "padding-left": `${16 + r.depth * 14 + (r.dir ? 0 : 16)}px`,
               height: `${ROW_H}px`,
@@ -228,13 +261,13 @@ export function FileTree(props: { root: string }) {
             }}
             onContextMenu={(e) => {
               setSel(i);
-              menuAt(e, r.path, r.dir);
+              void menuAt(e, r.path, r.dir);
             }}
           >
             <Show when={r.dir}>
               <Icon name="chevron" size={12} class={open[r.path] ? "" : "rot"} />
             </Show>
-            <Icon name={r.dir ? "folder" : "file"} size={14} />
+            <Icon name={iconOf(r.name, r.dir)} size={14} />
             <Mid text={r.name} />
           </div>
         )}

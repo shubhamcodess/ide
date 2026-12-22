@@ -28,6 +28,12 @@ export function newTerminal() {
   openView("terminal", { props: { title: `Terminal ${count}`, key: uid() }, where: "bottom" });
 }
 
+/** A new terminal tab in a folder, named after it. */
+export function openTerminalAt(dir: string) {
+  const title = dir.split(/[\\/]/).pop() || "Terminal";
+  openView("terminal", { props: { title, cwd: dir, key: uid() }, where: "bottom" });
+}
+
 /** Shows the terminal (opening one if none), or folds the tray when it is in front. */
 export function toggleTerminal() {
   const w = ws();

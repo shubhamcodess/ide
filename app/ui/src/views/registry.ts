@@ -50,7 +50,10 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     icon: "folder",
     home: "left",
     singleton: true,
-    actions: [{ icon: "target", label: "Select opened file", command: "ui.files.reveal" }],
+    actions: [
+      { icon: "plus", label: "New…", command: "files.new" },
+      { icon: "target", label: "Select opened file", command: "ui.files.reveal" },
+    ],
     component: pick(tree, "Files"),
   },
   estate: {

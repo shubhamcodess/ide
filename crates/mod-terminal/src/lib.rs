@@ -9,7 +9,8 @@
 //! Commands: `terminal.open {cwd, program?, args?, env?, cols?, rows?,
 //! title?}`, `terminal.write {id, data}`, `terminal.resize {id, cols,
 //! rows}`, `terminal.read {id, since, wait_ms?}`, `terminal.list`,
-//! `terminal.close {id}`.
+//! `terminal.close {id}`, `terminal.go {id, path}` (moves a waiting shell to a
+//! folder; types the quoted path where something else is running).
 //!
 //! Closing a terminal (or the daemon) ends the shell and its children:
 //! the pseudo-terminal hang-up reaches the whole session.
@@ -36,6 +37,7 @@ pub const COMMANDS: &[&str] = &[
     "terminal.read",
     "terminal.list",
     "terminal.close",
+    "terminal.go",
 ];
 
 const BUFFER: usize = 1024 * 1024;
@@ -111,6 +113,28 @@ struct ReadParams {
     wait_ms: u64,
 }
 
+#[derive(Debug, Deserialize)]
+struct GoParams {
+    id: u64,
+    path: PathBuf,
+}
+
+/// A path as one word for a POSIX shell. A control character would act as a
+/// key press in a terminal, so a path with one is refused.
+fn quoted(path: &str) -> R<String> {
+    if path.chars().any(char::is_control) {
+        return Err(fail("this path has control characters and is not typed"));
+    }
+    if cfg!(windows) {
+        return if path.contains(['"', '%', '`', '$']) {
+            Err(fail("this path cannot be quoted safely"))
+        } else {
+            Ok(format!("\"{path}\""))
+        };
+    }
+    Ok(format!("'{}'", path.replace('\'', "'\\''")))
+}
+
 /// State shared with the reader and waiter threads.
 #[derive(Debug)]
 struct Shared {
@@ -123,6 +147,8 @@ struct Term {
     title: String,
     cwd: PathBuf,
     program: String,
+    /// Runs the person's own shell on this machine, not a given program.
+    own_shell: bool,
     pid: Option<u32>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
@@ -156,6 +182,34 @@ impl Term {
             "exit_code": exit.flatten(),
             "end": self.shared.out.lock().unwrap_or_else(PoisonError::into_inner).end(),
         })
+    }
+
+    /// Whether the shell itself waits for a command. `false` where that is
+    /// not known (Windows), so nothing is ever typed into a running program.
+    fn waits(&self) -> bool {
+        #[cfg(unix)]
+        {
+            let front = self
+                .master
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .process_group_leader();
+            self.own_shell
+                && front.is_some()
+                && front.and_then(|p| u32::try_from(p).ok()) == self.pid
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
+    fn type_in(&self, data: &str) -> R<()> {
+        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        writer
+            .write_all(data.as_bytes())
+            .and_then(|()| writer.flush())
+            .map_err(|e| fail(format!("the terminal is closed: {e}")))
     }
 
     fn kill(&self) {
@@ -301,6 +355,7 @@ impl TerminalModule {
                 )
             }),
             cwd: p.cwd,
+            own_shell: p.program.is_none(),
             program,
             pid,
             master: Mutex::new(pair.master),
@@ -407,12 +462,21 @@ impl Module for TerminalModule {
             "terminal.write" => {
                 let w: WriteParams = params(p)?;
                 let t = self.get(w.id)?;
-                let mut writer = t.writer.lock().unwrap_or_else(PoisonError::into_inner);
-                writer
-                    .write_all(w.data.as_bytes())
-                    .and_then(|()| writer.flush())
-                    .map_err(|e| fail(format!("terminal {} is closed: {e}", w.id)))?;
+                t.type_in(&w.data)?;
                 Ok(json!({ "written": w.data.len() }))
+            }
+            "terminal.go" => {
+                let g: GoParams = params(p)?;
+                let t = self.get(g.id)?;
+                let word = quoted(&g.path.to_string_lossy())?;
+                let moved = g.path.is_dir() && t.waits();
+                if moved {
+                    // Ctrl-U first: a half-typed line must not become part of it.
+                    t.type_in(&format!("\u{15}cd {word}\r"))?;
+                } else {
+                    t.type_in(&format!("{word} "))?;
+                }
+                Ok(json!({ "moved": moved }))
             }
             "terminal.resize" => {
                 let r: ResizeParams = params(p)?;
@@ -465,6 +529,15 @@ impl Drop for TerminalModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_path_is_one_word_and_never_a_key_press() {
+        assert_eq!(quoted("/a b/$(x)").ok().as_deref(), Some("'/a b/$(x)'"));
+        assert_eq!(quoted("/it's").ok().as_deref(), Some("'/it'\\''s'"));
+        assert!(quoted("/a\nrm").is_err());
+        assert!(quoted("/a\u{3}").is_err());
+    }
 
     #[test]
     fn manifest_is_valid() {

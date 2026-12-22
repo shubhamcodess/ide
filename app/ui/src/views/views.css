@@ -32,6 +32,43 @@
   padding-right: var(--sp-5);
   gap: var(--sp-3);
 }
+/* Tests and build output are told apart by a quiet wash and the folder's colour. */
+.tree-row.in-test:not(.on, :hover) {
+  background: color-mix(in oklab, var(--c-ok) 7%, transparent);
+}
+.tree-row.in-test .icon {
+  color: color-mix(in oklab, var(--c-ok) 70%, var(--c-fg-3));
+}
+/* Made by a tool, not to be edited: faded as well. */
+.tree-row.in-build {
+  color: var(--c-fg-3);
+}
+.tree-row.in-build:not(.on, :hover) {
+  background: color-mix(in oklab, var(--c-warn) 6%, transparent);
+}
+.tree-row.in-build .icon {
+  color: color-mix(in oklab, var(--c-warn) 60%, var(--c-fg-3));
+}
+.terminal-host.drop-here {
+  outline: var(--line-w) solid var(--c-accent);
+  outline-offset: -1px;
+}
+.drag-label {
+  position: fixed;
+  z-index: 60;
+  max-width: 320px;
+  padding: 3px 8px;
+  border: var(--line-w) solid var(--c-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--c-raised);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  pointer-events: none;
+}
+.drag-label.takes {
+  color: var(--c-fg);
+  border-color: var(--c-accent);
+}
 .icon.rot {
   transform: rotate(-90deg);
 }

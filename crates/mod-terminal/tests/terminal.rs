@@ -181,3 +181,43 @@ async fn close_ends_a_running_program() {
         }
     }
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_moves_a_waiting_shell_but_not_a_running_program() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let root = tmp.path().canonicalize().unwrap();
+    let dir = root.join("it's a folder");
+    std::fs::create_dir(&dir).unwrap();
+    let t = call(&k, "terminal.open", json!({ "cwd": root })).await;
+    let id = t["id"].as_u64().unwrap();
+    call(
+        &k,
+        "terminal.write",
+        json!({ "id": id, "data": "echo rea''dy\r" }),
+    )
+    .await;
+    let (_, since) = until(&k, id, 0, "ready").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let r = call(&k, "terminal.go", json!({ "id": id, "path": dir })).await;
+    assert_eq!(r["moved"], true);
+    call(
+        &k,
+        "terminal.write",
+        json!({ "id": id, "data": "touch he''re && echo do''ne\r" }),
+    )
+    .await;
+    let (_, since) = until(&k, id, since, "done").await;
+    assert!(dir.join("here").exists());
+
+    // `cat` has the terminal: the path is only typed.
+    call(&k, "terminal.write", json!({ "id": id, "data": "cat\r" })).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let r = call(&k, "terminal.go", json!({ "id": id, "path": root })).await;
+    assert_eq!(r["moved"], false);
+    until(&k, id, since, "' ").await;
+    call(&k, "terminal.close", json!({ "id": id })).await;
+    k.shutdown().await.unwrap();
+}

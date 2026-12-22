@@ -18,6 +18,19 @@ export async function pickFolder(): Promise<string | null | undefined> {
   return dialog.open({ directory: true, multiple: false });
 }
 
+/** What the system calls its file manager. */
+export const fileManager = () =>
+  /Mac/.test(navigator.platform)
+    ? "Finder"
+    : /Win/.test(navigator.platform)
+      ? "Explorer"
+      : "the file manager";
+
+/** Shows a file or folder in the system's file manager (in the shell only). */
+export async function showFile(path: string) {
+  await tauri()?.core?.invoke("show_file", { path });
+}
+
 /** Opens a web page in the person's own browser. */
 export async function openWeb(url: string) {
   const core = tauri()?.core;

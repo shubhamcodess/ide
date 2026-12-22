@@ -4,6 +4,10 @@ const PATHS = {
   clock: "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16zM12 8v4l3 2",
   layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
   compare: "M3 4h7v16H3zM14 4h7v16h-7zM5.5 9h2M5.5 13h2M16.5 9h2M16.5 13h2",
+  class: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM15 9.5a3.8 3.8 0 1 0 0 5",
+  markup: "M8 7l-5 5 5 5M16 7l5 5-5 5",
+  database:
+    "M12 4c-4.5 0-7 1.2-7 2.7v10.6c0 1.5 2.5 2.7 7 2.7s7-1.2 7-2.7V6.7C19 5.2 16.5 4 12 4zM5 6.7c0 1.5 2.5 2.7 7 2.7s7-1.2 7-2.7",
   file: "M14 3H6v18h12V7zM14 3v4h4",
   folder: "M3 6h6l2 2h10v11H3z",
   terminal: "M4 5h16v14H4zM7 9l3 3-3 3M12 15h5",

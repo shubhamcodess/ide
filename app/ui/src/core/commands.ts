@@ -57,6 +57,7 @@ import {
   SEEDS,
   saveAppearance,
 } from "../kit/theme";
+import { openNew } from "../views/newFile";
 import { VIEW_TYPES } from "../views/registry";
 import { createSpace, openSpace } from "./estate";
 import { cycleFocus, focusEditor } from "./focus";
@@ -819,6 +820,12 @@ export function commands(): Command[] {
         const w = ws();
         if (w) closeWorkspace(w.id);
       },
+    },
+    {
+      id: "files.new",
+      title: "New file, class or folder in the selected folder",
+      category: "File",
+      run: () => void openNew(),
     },
     {
       id: "ui.files.reveal",
