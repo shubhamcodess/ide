@@ -1116,6 +1116,7 @@ dependencies = [
  "mod-kafka",
  "mod-lsp",
  "mod-run",
+ "mod-shapes",
  "mod-terminal",
  "mod-tests",
  "mod-toolchains",
@@ -3310,6 +3311,26 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tree-sitter",
+]
+
+[[package]]
+name = "mod-shapes"
+version = "0.1.0"
+dependencies = [
+ "core-kernel",
+ "core-secrets",
+ "core-settings",
+ "mod-index",
+ "mod-lang-java",
+ "mod-lang-kotlin",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tree-sitter",
+ "yaml-rust2",
 ]
 
 [[package]]

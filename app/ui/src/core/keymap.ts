@@ -97,6 +97,7 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
     b("mod+r", "edit.replace"),
     b(mac ? "mod+alt+l" : "ctrl+alt+l", "code.format"),
     b("ctrl+alt+o", "code.organizeImports"),
+    b("mod+shift+t", "nav.test"),
     b("shift+f6", "code.rename"),
     b("ctrl+t", "code.refactorThis"),
     b("mod+f6", "code.changeSignature"),

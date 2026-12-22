@@ -28,17 +28,29 @@ interface Run {
   elapsed_ms?: number | null;
 }
 
+const projects = new Map<string, string>();
+/** The project a file is in: a workspace folder may hold many repositories. */
+export async function projectOf(file: string): Promise<string | null> {
+  const dir = file.replace(/[\\/][^\\/]*$/, "");
+  const known = projects.get(dir);
+  if (known) return known;
+  const b = await call<{ root: string; tool: string | null }>("lsp.build_state", { path: file });
+  if (!b.tool) return null;
+  projects.set(dir, b.root);
+  return b.root;
+}
+
 /**
  * Runs the test method at the cursor, or the test class when the cursor is
  * outside a method, and says how it went (the full test view comes with U5).
  */
 export async function runTestAtCursor() {
   const s = activeSurface();
-  const root = ws()?.root;
-  if (!s || !root) return;
+  if (!s) return;
   const line = s.at().line;
   let lenses: Lens[];
   try {
+    const root = (await projectOf(s.file)) ?? ws()?.root;
     lenses = (await call<{ lenses: Lens[] }>("test.lenses", { path: root, file: s.file })).lenses;
   } catch (e) {
     notify({ kind: "error", text: `Tests could not be found: ${message(e)}` });

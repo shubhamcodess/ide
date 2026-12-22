@@ -6,7 +6,7 @@
 import { type Extension, RangeSet, StateEffect, StateField } from "@codemirror/state";
 import { type EditorView, GutterMarker, gutter } from "@codemirror/view";
 import { call } from "../core/rpc";
-import { type Lens, runLens } from "./codeTools";
+import { type Lens, projectOf, runLens } from "./codeTools";
 
 const setLenses = StateEffect.define<Lens[]>();
 
@@ -63,9 +63,11 @@ export const runGutter: Extension = [
 ];
 
 /** Fetches the file's lenses and shows them (quietly nothing when tests are unknown). */
-export async function refreshRunLenses(view: EditorView, root: string, file: string) {
+export async function refreshRunLenses(view: EditorView, file: string) {
   try {
-    const r = await call<{ lenses: Lens[] }>("test.lenses", { path: root, file });
+    const project = await projectOf(file);
+    if (!project) return;
+    const r = await call<{ lenses: Lens[] }>("test.lenses", { path: project, file });
     view.dispatch({ effects: setLenses.of(r.lenses ?? []) });
   } catch {
     // Not a test project, or the build is unknown: no icons.

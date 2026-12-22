@@ -19,6 +19,8 @@ struct Open {
     doc: Option<Document>,
     text: String,
     version: u64,
+    /// The file's lines end with `\r\n`; `text` always has `\n`.
+    crlf: bool,
     /// Disk version when opened or last saved.
     disk: Option<String>,
 }
@@ -62,6 +64,7 @@ fn snapshot(o: &Open, id: u64) -> Value {
         "path": o.path,
         "version": o.version,
         "disk_version": o.disk,
+        "eol": if o.crlf { "crlf" } else { "lf" },
         "language": language,
         "tokens": tokens,
         "outline": outline,
@@ -77,6 +80,7 @@ impl Docs {
         root: PathBuf,
         path: String,
         text: String,
+        crlf: bool,
         disk: Option<String>,
     ) -> R<Value> {
         let doc = match registry.for_path(std::path::Path::new(&path)) {
@@ -94,6 +98,7 @@ impl Docs {
             doc,
             text,
             version: 1,
+            crlf,
             disk,
         };
         let snap = snapshot(&o, id);
@@ -162,12 +167,13 @@ impl Docs {
     }
 
     /// The text, location and disk version of an open document.
-    pub(crate) fn content(&self, id: u64) -> R<(PathBuf, String, String, Option<String>)> {
+    pub(crate) fn content(&self, id: u64) -> R<(PathBuf, String, String, bool, Option<String>)> {
         self.with(id, |o| {
             Ok((
                 o.root.clone(),
                 o.path.clone(),
                 o.text.clone(),
+                o.crlf,
                 o.disk.clone(),
             ))
         })

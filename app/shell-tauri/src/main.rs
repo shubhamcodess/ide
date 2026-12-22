@@ -129,6 +129,45 @@ fn open_web(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Kinds that an app shows and none runs: a script or an app is never opened.
+fn is_shown(path: &std::path::Path) -> bool {
+    const KINDS: &[&str] = &[
+        "html", "htm", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "csv", "tsv", "xls",
+        "xlsx", "doc", "docx", "ppt", "pptx", "md", "txt", "log", "json", "xml", "yml", "yaml",
+    ];
+    path.is_absolute()
+        && path.is_file()
+        && path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| KINDS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Opens a file in the app the system has for it.
+#[tauri::command]
+fn open_file(path: String) -> Result<(), String> {
+    // As the disk has it: a link must not lead to something that runs.
+    let real = std::fs::canonicalize(&path)
+        .map_err(|_| "It is not on this computer any more.".to_owned())?;
+    if !is_shown(&real) {
+        return Err("Files of this kind are not opened this way.".to_owned());
+    }
+    let program = match std::env::consts::OS {
+        "macos" => "open",
+        "windows" => "explorer",
+        _ => "xdg-open",
+    };
+    let shown = real.to_string_lossy();
+    // Explorer does not read the long form of a path.
+    let shown = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
+    let mut child = std::process::Command::new(program)
+        .arg(shown)
+        .spawn()
+        .map_err(|e| format!("Could not open it: {e}"))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 /// Shows a file or folder in the system's file manager. Nothing is opened or run.
 #[tauri::command]
 fn show_file(path: String) -> Result<(), String> {
@@ -194,6 +233,7 @@ fn run() -> Result<(), String> {
         .invoke_handler(tauri::generate_handler![
             daemon_endpoint,
             open_web,
+            open_file,
             show_file
         ])
         .on_page_load(move |_, load| {

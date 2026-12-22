@@ -12,11 +12,12 @@ import { openView } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { settle } from "../core/read";
 import { call } from "../core/rpc";
+import { fileInfo } from "../editor/fileActions";
 import { activeFile, filesTick, revealTick, setFilesTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
 import { revealRow, VirtualList } from "../kit/VirtualList";
-import { type Area, areaOf, iconOf } from "./fileKinds";
+import { type Area, areaOf, iconOf, JVM_BUILD } from "./fileKinds";
 import { clearTreeHere, newChoices, newMenu, type Places, placesFor, setTreeHere } from "./newFile";
 import type { ViewProps } from "./registry";
 import { treeMenu } from "./treeMenu";
@@ -148,11 +149,26 @@ export function FileTree(props: { root: string }) {
     const mine = ++menus;
     const { clientX, clientY } = e;
     const here = dir ? path : path.split("/").slice(0, -1).join("/");
-    const places = await placesFor(props.root, here).catch(() => ({}) as Places);
+    const [places, info, module] = await Promise.all([
+      placesFor(props.root, here).catch(() => ({}) as Places),
+      dir ? undefined : fileInfo({ root: props.root, path }),
+      dir &&
+        call<{ entries: { name: string; dir: boolean }[] }>("file.list", {
+          root: props.root,
+          path,
+        }).then(
+          (r) => r.entries.some((x) => !x.dir && JVM_BUILD.test(x.name)),
+          () => false,
+        ),
+    ]);
     // Another right-click came while the folder was read.
     if (mine !== menus) return;
     const make = newMenu(newChoices(props.root, here, places, show), places.main);
-    openContextMenu(clientX, clientY, treeMenu({ root: props.root, path, dir }, reload, make));
+    openContextMenu(
+      clientX,
+      clientY,
+      treeMenu({ root: props.root, path, dir }, reload, make, { info, module }),
+    );
   };
 
   const rows = createMemo<Row[]>((last) => {

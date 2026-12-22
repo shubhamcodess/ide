@@ -17,9 +17,11 @@ import {
   saveBeforeMove,
 } from "../editor/apply";
 import { compareBase, compareFiles, compareWithHead, setCompareBase } from "../editor/compare";
+import type { FileInfo } from "../editor/fileActions";
 import { openHistory, openTimelineOf } from "../editor/history";
 import { withWork } from "../editor/state";
 import { openTerminalAt } from "../editor/terminal";
+import { keptItems, kindItems, outsideItem } from "./fileMenu";
 import { askName, join, parseName, treeMoved } from "./newFile";
 
 export interface TreeTarget {
@@ -79,6 +81,7 @@ export function treeMenu(
   t: TreeTarget,
   reload: (dir: string) => void,
   make: MenuEntry[] = [],
+  known: { info?: FileInfo; module?: boolean } = {},
 ): MenuEntry[] {
   const here = t.dir ? t.path : parent(t.path);
   const name = t.path.split("/").pop() ?? t.path;
@@ -100,6 +103,7 @@ export function treeMenu(
       "-",
     );
   if (make.length) items.push({ label: "New", items: make });
+  items.push("-", ...kindItems(t, !!known.module));
   if (t.path) {
     items.push(
       "-",
@@ -182,8 +186,10 @@ export function treeMenu(
         : []),
     );
   }
+  const kept = !t.dir && known.info ? keptItems(t, known.info) : [];
+  if (kept.length) items.push("-", { label: "File", items: kept });
   const at = abs(t.root, t.path).replace(/\/$/, "");
-  items.push("-", {
+  items.push(...(kept.length ? [] : ["-" as const]), {
     label: "Git",
     items: [
       ...(t.dir ? [] : [{ label: "History of the file", run: () => void openHistory(at) }]),
@@ -199,6 +205,7 @@ export function treeMenu(
       label: "Open in terminal",
       run: () => openTerminalAt(abs(t.root, here).replace(/\/$/, "")),
     },
+    ...(t.dir ? [] : outsideItem(t)),
     ...(inShell()
       ? [
           {

@@ -38,6 +38,109 @@ fn io(path: &Path, e: &std::io::Error) -> plugin_sdk::PluginError {
     fail(format!("{}: {e}", path.display()))
 }
 
+/// Whether most lines end the Windows way.
+pub(crate) fn crlf(text: &str) -> bool {
+    text.matches("\r\n").count() * 2 > text.matches('\n').count()
+}
+
+/// The text with every line ending the one way or the other.
+pub(crate) fn line_ends(text: &str, crlf: bool) -> String {
+    let unix = text.replace("\r\n", "\n");
+    if crlf {
+        unix.replace('\n', "\r\n")
+    } else {
+        unix
+    }
+}
+
+#[cfg(unix)]
+fn executable(full: &Path) -> Option<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(full).ok()?.permissions().mode();
+    Some(mode & 0o111 != 0)
+}
+#[cfg(not(unix))]
+fn executable(_: &Path) -> Option<bool> {
+    None
+}
+
+/// How a file is kept: its line ends (`null` when it has no lines or is not
+/// text) and whether it may be run (`null` where the system does not say).
+pub(crate) fn info(root: &Path, rel: &str) -> R<Value> {
+    let full = inside(root, rel)?;
+    let text = read(root, rel)?.text;
+    let eol = text
+        .filter(|t| t.contains('\n'))
+        .map(|t| if crlf(&t) { "crlf" } else { "lf" });
+    Ok(json!({ "eol": eol, "executable": executable(&full) }))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct SetParams {
+    root: PathBuf,
+    path: String,
+    /// `lf` or `crlf`.
+    #[serde(default)]
+    eol: Option<String>,
+    #[serde(default)]
+    executable: Option<bool>,
+}
+
+/// Changes how a file is kept, not what it says.
+pub(crate) fn set(p: &SetParams) -> R<Value> {
+    let full = inside(&p.root, &p.path)?;
+    if let Some(eol) = &p.eol {
+        let crlf = match eol.as_str() {
+            "lf" => false,
+            "crlf" => true,
+            other => return Err(fail(format!("unknown line ends `{other}`"))),
+        };
+        // Bytes, as text that is not UTF-8 must come through whole.
+        let old = std::fs::read(&full).map_err(|e| io(&full, &e))?;
+        if old.iter().take(8000).any(|b| *b == 0) {
+            return Err(fail(format!("`{}` is not a text file", p.path)));
+        }
+        let mut new = Vec::with_capacity(old.len());
+        for (i, b) in old.iter().enumerate() {
+            if *b == b'\r' && old.get(i + 1) == Some(&b'\n') {
+                continue;
+            }
+            if *b == b'\n' && crlf {
+                new.push(b'\r');
+            }
+            new.push(*b);
+        }
+        if new != old {
+            atomic_write(&full, &new)?;
+        }
+    }
+    if let Some(on) = p.executable {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perm = std::fs::metadata(&full)
+                .map_err(|e| io(&full, &e))?
+                .permissions();
+            let mode = perm.mode();
+            // Whoever may read it may run it.
+            perm.set_mode(if on {
+                mode | (mode & 0o444) >> 2
+            } else {
+                mode & !0o111
+            });
+            std::fs::set_permissions(&full, perm).map_err(|e| io(&full, &e))?;
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = on;
+            return Err(fail(
+                "this system decides by the file's name what may be run",
+            ));
+        }
+    }
+    info(&p.root, &p.path)
+}
+
 /// Contents of a file.
 #[derive(Debug, Serialize)]
 pub(crate) struct FileText {
@@ -124,6 +227,9 @@ pub(crate) struct WriteParams {
     /// yet; missing to overwrite unconditionally.
     #[serde(default, deserialize_with = "some")]
     pub(crate) expected_version: Option<Option<String>>,
+    /// Keep the line ends the file has, whatever `text` has.
+    #[serde(default)]
+    pub(crate) keep_eol: bool,
 }
 
 fn some<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
@@ -136,8 +242,14 @@ pub(crate) fn write(p: &WriteParams) -> R<Value> {
     if full.is_dir() {
         return Err(fail(format!("`{}` is a directory", p.path)));
     }
+    let mut as_it_was = None;
     let current = match std::fs::read(&full) {
-        Ok(b) => Some(version(&b)),
+        Ok(b) => {
+            if p.keep_eol {
+                as_it_was = Some(crlf(&String::from_utf8_lossy(&b)));
+            }
+            Some(version(&b))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(io(&full, &e)),
     };
@@ -150,9 +262,10 @@ pub(crate) fn write(p: &WriteParams) -> R<Value> {
             current.as_deref().unwrap_or("deleted")
         )));
     }
-    atomic_write(&full, p.text.as_bytes())?;
+    let text = as_it_was.map_or_else(|| p.text.clone(), |crlf| line_ends(&p.text, crlf));
+    atomic_write(&full, text.as_bytes())?;
     Ok(
-        json!({ "path": normal(&p.path), "version": version(p.text.as_bytes()), "created": current.is_none() }),
+        json!({ "path": normal(&p.path), "version": version(text.as_bytes()), "created": current.is_none() }),
     )
 }
 

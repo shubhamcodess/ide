@@ -56,7 +56,9 @@ import {
   type Pos,
   type TextEdit,
   TOKEN_KINDS,
+  unix,
 } from "./doc";
+import { fileInfo } from "./fileActions";
 import { hover, hoverAtCursor } from "./hover";
 import { Inheritance, inheritGutter } from "./inherit";
 import { issueNote } from "./issueNote";
@@ -101,6 +103,8 @@ export interface EditorSurface {
   text(): string;
   /** Replace the text as one change (undoable unless `history` is false). */
   setText(text: string, history?: boolean): void;
+  /** Shows the file as it is on disk; undo brings unsaved text back. */
+  reload(): Promise<void>;
   /** Save to disk (the editor's version check applies). */
   save(): Promise<void>;
   /** The text as last saved or loaded. */
@@ -423,7 +427,6 @@ export async function openSurface(
   // A tab left a moment ago may still be writing this file.
   await leaving.get(`${root.replace(/[\\/]+$/, "")}/${path}`);
   const doc = await DocSession.open(root, path);
-  const crlf = doc.text.includes("\r\n");
   let tokenTimer: ReturnType<typeof setTimeout> | undefined;
 
   const refreshTokens = () => {
@@ -514,7 +517,7 @@ export async function openSurface(
         const [outline, folding] = await Promise.all([doc.view("outline"), doc.view("folding")]);
         view.dispatch({ effects: [setFolds.of(folding), setOutline.of(outline)] });
         if (doc.snap.language === "java" || doc.snap.language === "kotlin")
-          void refreshRunLenses(view, root, file);
+          void refreshRunLenses(view, file);
         opts.onOutline?.(outline);
       } catch {
         // Structure is a convenience; the text is still correct.
@@ -564,7 +567,7 @@ export async function openSurface(
           label: "Take the file",
           run: attempt(async () => {
             const f = await call<{ text: string | null }>("file.read", { root, path });
-            if (f.text != null) await take(f.text, true);
+            if (f.text != null) await take(unix(f.text), true);
           }),
         },
       ],
@@ -601,7 +604,6 @@ export async function openSurface(
     state: EditorState.create({
       doc: doc.text,
       extensions: [
-        crlf ? EditorState.lineSeparator.of("\r\n") : [],
         indentUnit.of(detectIndent(doc.text)),
         doc.snap.language === "xml" ? markup : [],
         braceIndent,
@@ -657,7 +659,11 @@ export async function openSurface(
             setActiveSurface(surface);
             setActiveFile({ root, path });
             e.preventDefault();
-            openContextMenu(e.clientX, e.clientY, editorMenu(v, lsp));
+            const { clientX, clientY } = e;
+            void fileInfo({ root, path }).then((info) => {
+              if (v.dom.isConnected)
+                openContextMenu(clientX, clientY, editorMenu(v, lsp, { root, path }, info));
+            });
             return true;
           },
           mousedown(e, v) {
@@ -735,8 +741,11 @@ export async function openSurface(
   /** Takes the file from disk if it changed outside and nothing here is unsaved. */
   const reloadFromDisk = async () => {
     let disk: string | null;
+    let version = "";
     try {
-      disk = (await call<{ text: string | null }>("file.read", { root, path })).text;
+      const f = await call<{ text: string | null; version: string }>("file.read", { root, path });
+      disk = f.text == null ? null : unix(f.text);
+      version = f.version;
       opts.onGone?.(false);
     } catch (e) {
       // Deleted outside the app: say so; the text (saved or not) stays in the editor.
@@ -750,7 +759,12 @@ export async function openSurface(
     }
     if (!view.state.doc.eq(saved)) return;
     const cur = view.state.doc.toString();
-    if (disk == null || disk === cur || !view.state.doc.eq(saved)) return;
+    if (disk == null) return;
+    // Only its line ends changed: the next save must know them.
+    if (disk === cur) {
+      if (doc.snap.disk_version && version !== doc.snap.disk_version) await doc.reopen(cur);
+      return;
+    }
     await take(disk, false);
   };
   const onFocus = () => {
@@ -856,7 +870,7 @@ export async function openSurface(
   }
   view.dispatch({ effects: setOutline.of(doc.snap.outline ?? []) });
   if (doc.snap.language === "java" || doc.snap.language === "kotlin")
-    void refreshRunLenses(view, root, file);
+    void refreshRunLenses(view, file);
   opts.onOutline?.(doc.snap.outline ?? []);
 
   surface = {
@@ -881,6 +895,11 @@ export async function openSurface(
       });
     },
     save: saveNow,
+    async reload() {
+      const f = await call<{ text: string | null }>("file.read", { root, path });
+      if (f.text == null) throw new Error("it is too large or not text any more");
+      await take(unix(f.text), true);
+    },
     savedText: () => saved.toString(),
     setSticky(on) {
       view.dispatch({ effects: stickySlot.reconfigure(on ? stickyLines : []) });

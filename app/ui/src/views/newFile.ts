@@ -126,6 +126,10 @@ const OTHER: { label: string; name?: string; ext?: string; text?: string }[] = [
   { label: ".gitignore", name: ".gitignore" },
 ];
 
+/** Loaded when asked for: it needs this file too. */
+const fromJson = async (root: string, place: Place, lang: Lang) =>
+  (await import("../editor/fileActions")).newFromJson(root, place, lang);
+
 const names = async (root: string, path: string) =>
   (await call<{ entries: { name: string; dir: boolean }[] }>("file.list", { root, path })).entries;
 
@@ -214,8 +218,10 @@ export function newChoices(
     for (const [label, body] of inTests ? [JAVA_TEST, ...JAVA] : JAVA)
       add("Java", label, type("java", java, label, body));
   }
+  if (java) add("Java", "Type from JSON", () => void fromJson(root, java, "java"));
   if (kotlin)
     for (const [label, body] of KOTLIN) add("Kotlin", label, type("kotlin", kotlin, label, body));
+  if (kotlin) add("Kotlin", "Type from JSON", () => void fromJson(root, kotlin, "kotlin"));
   const at = places.main && places[places.main];
   if (at) {
     add("Package", "Package", () =>
@@ -273,7 +279,10 @@ export function newMenu(choices: NewChoice[], main: Lang = "java"): MenuEntry[] 
   const of = (g: NewChoice["group"], before = "") =>
     choices
       .filter((c) => c.group === g)
-      .map((c) => ({ label: before ? `${before} ${c.label.toLowerCase()}` : c.label, run: c.run }));
+      .map((c) => ({
+        label: before ? `${before} ${c.label.toLowerCase().replace("json", "JSON")}` : c.label,
+        run: c.run,
+      }));
   const [first, second] =
     main === "java" ? (["Java", "Kotlin"] as const) : (["Kotlin", "Java"] as const);
   const rest = of(second);
@@ -331,7 +340,7 @@ export async function openNew() {
         id: `${c.group}.${c.label}`,
         label:
           c.group === "Java" || c.group === "Kotlin"
-            ? `${c.group} ${c.label.toLowerCase()}`
+            ? `${c.group} ${c.label.toLowerCase().replace("json", "JSON")}`
             : c.label,
         run: c.run,
       })),

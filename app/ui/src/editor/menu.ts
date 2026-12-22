@@ -6,6 +6,9 @@
 import type { EditorView } from "@codemirror/view";
 import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
+import { buildItems, dataItems, keptItems } from "../views/fileMenu";
+import { type FileAt, type FileInfo, isJvm, isTest } from "./fileActions";
+import { isLibrary } from "./library";
 import type { LspFile } from "./lsp";
 import { usageCounts, whoAbove, whoAtLine } from "./state";
 
@@ -19,7 +22,12 @@ async function copy(text: string) {
   }
 }
 
-export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
+export function editorMenu(
+  view: EditorView,
+  lsp: LspFile | null,
+  f: FileAt,
+  info?: FileInfo,
+): MenuEntry[] {
   const sel = view.state.selection.main;
   const text = view.state.sliceDoc(sel.from, sel.to);
   const java = lsp !== null;
@@ -33,7 +41,12 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
     disabled: !ready,
     reason: why,
   });
-  return [
+  const jvm = isJvm(f.path);
+  const own = !isLibrary(f.root);
+  // A menu of code items that can do nothing in a file like this would only be in the way.
+  const kind: MenuEntry[] = own ? [...buildItems(f), ...dataItems(f, true)] : [];
+  const coded = java || jvm;
+  const forCode: MenuEntry[] = [
     {
       label: "Go to",
       items: [
@@ -42,6 +55,14 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
         code("Parent class or method", "nav.super"),
         code("Type definition", "nav.typeDefinition"),
         code("Usages", "nav.usages"),
+        ...(jvm
+          ? [
+              {
+                label: isTest(f.path) ? "The tested class" : "Test",
+                command: "nav.test",
+              },
+            ]
+          : []),
         "-",
         code("Call hierarchy", "nav.callHierarchy"),
         code("Type hierarchy", "nav.typeHierarchy"),
@@ -58,8 +79,13 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
     },
     code("Generate…", "code.generate"),
     code("Show fixes and actions", "code.actions"),
+    ...(jvm ? [{ label: "Copy as JSON", command: "code.copyAsJson" }] : []),
     "-",
     code("Run test", "code.runTest"),
+  ];
+  return [
+    ...(coded ? forCode : kind),
+    "-",
     {
       label: "Compare",
       items: [
@@ -102,7 +128,7 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
         }),
     },
     { label: "Copy", disabled: !text, run: () => void copy(text) },
-    { label: "Copy reference", command: "code.copyReference" },
+    ...(coded ? [{ label: "Copy reference", command: "code.copyReference" }] : []),
     {
       label: "Paste",
       run: () =>
@@ -125,12 +151,17 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
           ),
     },
     "-",
-    code("Format file", "code.format"),
-    code("Organise imports", "code.organizeImports"),
-    {
-      label: usageCounts() ? "Hide usage counts" : "Show usage counts",
-      command: "editor.toggleUsages",
-    },
+    ...(coded
+      ? [
+          code("Format file", "code.format"),
+          code("Organise imports", "code.organizeImports"),
+          {
+            label: usageCounts() ? "Hide usage counts" : "Show usage counts",
+            command: "editor.toggleUsages",
+          },
+        ]
+      : []),
+    ...(own && info ? keptItems(f, info) : []),
     { label: "Find in file", command: "edit.find" },
   ];
 }

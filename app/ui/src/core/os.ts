@@ -31,6 +31,17 @@ export async function showFile(path: string) {
   await tauri()?.core?.invoke("show_file", { path });
 }
 
+/** Kinds that an app shows and none runs; the shell checks the same list. */
+export const opensOutside = (path: string) =>
+  /\.(html?|pdf|png|jpe?g|gif|webp|svg|csv|tsv|xlsx?|docx?|pptx?|md|txt|log|json|xml|ya?ml)$/i.test(
+    path,
+  );
+
+/** Opens a file in the app the system has for it (in the shell only). */
+export async function openFile(path: string) {
+  await tauri()?.core?.invoke("open_file", { path });
+}
+
 /** Opens a web page in the person's own browser. */
 export async function openWeb(url: string) {
   const core = tauri()?.core;

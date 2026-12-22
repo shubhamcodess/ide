@@ -335,3 +335,50 @@ async fn documents_navigation_diffs_and_notes() {
             .contains("no note")
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn line_ends_stay_and_can_be_changed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = core_index::canonical(tmp.path());
+    let root = base.join("w");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "one\r\ntwo\r\n").unwrap();
+    std::fs::write(root.join("b.sh"), "echo\n").unwrap();
+    let k = start(&base).await;
+    let file = root.join("a.txt");
+    let disk = || std::fs::read_to_string(&file).unwrap();
+    let at = json!({ "root": root, "path": "a.txt" });
+    let d = call(&k, "doc.open", at.clone()).await;
+    assert_eq!(d["eol"], "crlf");
+    let end = json!({ "line": 0, "col": 3 });
+    let edit = json!({ "id": d["id"], "version": d["version"],
+        "edits": [{ "range": { "start": end, "end": end }, "text": "\nmore" }] });
+    call(&k, "doc.edit", edit).await;
+    call(&k, "doc.save", json!({ "id": d["id"] })).await;
+    assert_eq!(disk(), "one\r\nmore\r\ntwo\r\n");
+    let w = json!({ "root": root, "path": "a.txt", "text": "x\ny\n", "keep_eol": true });
+    let r = call(&k, "file.write", w).await;
+    assert_eq!(disk(), "x\r\ny\r\n");
+    assert_eq!(
+        r["version"],
+        call(&k, "file.read", at.clone()).await["version"]
+    );
+    let mut set = at.clone();
+    set["eol"] = json!("lf");
+    assert_eq!(call(&k, "file.set", set).await["eol"], "lf");
+    assert_eq!(disk(), "x\ny\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let sh = json!({ "root": root, "path": "b.sh" });
+        assert_eq!(call(&k, "file.info", sh.clone()).await["executable"], false);
+        let mut on = sh;
+        on["executable"] = json!(true);
+        assert_eq!(call(&k, "file.set", on).await["executable"], true);
+        let mode = std::fs::metadata(root.join("b.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o111, (mode & 0o444) >> 2);
+    }
+}

@@ -14,6 +14,7 @@ import { applyEditSet, undoRefactoring } from "../editor/apply";
 import { openLog, said } from "../editor/branches";
 import { headOf } from "../editor/compare";
 import { type DiffHandle, showDiff } from "../editor/diffKit";
+import { unix } from "../editor/doc";
 import { copyText } from "../editor/gitActions";
 import type { LogCommit } from "../editor/graph";
 import { openTimeline } from "../editor/history";
@@ -130,7 +131,9 @@ export function History(props: ViewProps) {
   const rows = createMemo((): (Version | typeof NOW)[] => {
     const k = known();
     if (!k) return [];
-    const own = !lines() && nowText() !== null && k.head !== null && k.head !== nowText();
+    const now = nowText();
+    // Line ends alone are no change: an open file has `\n`, whatever is on disk.
+    const own = !lines() && now !== null && k.head !== null && unix(k.head) !== unix(now);
     return own ? [NOW, ...k.commits] : k.commits;
   });
   const idOf = (r: Version | typeof NOW | undefined) => (r === NOW || !r ? (r ?? "") : r.sha);

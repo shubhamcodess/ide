@@ -55,7 +55,12 @@ export interface Snapshot {
   issues: Issue[];
   outline: OutlineItem[];
   folding: Fold[];
+  /** The version on disk these texts belong to. */
+  disk_version?: string | null;
 }
+/** As editors keep text: the daemon puts a file's own line ends back when it is saved. */
+export const unix = (text: string) => text.replace(/\r\n/g, "\n");
+
 interface FileText {
   text: string | null;
   binary: boolean;
@@ -127,7 +132,7 @@ export class DocSession {
     if (file.text == null) throw new Error(`${path} is too large to open as text`);
     const snap = await call<Snapshot>("doc.open", { root, path, text: file.text });
     hold(snap.id);
-    return new DocSession(snap, file.text);
+    return new DocSession(snap, unix(file.text));
   }
 
   get version() {
@@ -181,7 +186,8 @@ export class DocSession {
 
   async save(): Promise<void> {
     await this.queue;
-    await call("doc.save", { id: this.snap.id });
+    const r = await call<{ version?: string }>("doc.save", { id: this.snap.id });
+    if (r?.version) this.snap.disk_version = r.version;
   }
 
   close(): void {

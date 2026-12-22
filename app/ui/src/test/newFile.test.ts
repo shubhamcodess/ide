@@ -80,13 +80,14 @@ describe("new files", () => {
       newChoices("/r", "api", await placesFor("/r", "api"), () => {}),
       "java",
     );
-    expect(menu.map((m) => (m === "-" ? m : m.label)).slice(0, 8)).toEqual([
+    expect(menu.map((m) => (m === "-" ? m : m.label)).slice(0, 9)).toEqual([
       "Java class",
       "Java interface",
       "Java record",
       "Java enum",
       "Java annotation",
       "Java exception",
+      "Java type from JSON",
       "Kotlin",
       "-",
     ]);

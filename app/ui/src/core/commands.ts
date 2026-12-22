@@ -14,7 +14,16 @@ import { absolute, loadBuild } from "../editor/build";
 import { changeSignature } from "../editor/changeSignature";
 import { copyReference, runTestAtCursor } from "../editor/codeTools";
 import { compareWithClipboard, compareWithHead } from "../editor/compare";
+import { dataFormat } from "../editor/data";
 import { stepProblem } from "../editor/EditorTools";
+import {
+  copyAsJson,
+  copyKeyPath,
+  formatData,
+  goToTest,
+  isJvm,
+  reloadFile,
+} from "../editor/fileActions";
 import { openFind } from "../editor/find";
 import { openLost, openRules, openUndoList, startWork } from "../editor/gitActions";
 import { goBack, goForward } from "../editor/goto";
@@ -378,7 +387,62 @@ export function commands(): Command[] {
       category: "View",
       run: () => openPalette(">"),
     },
-    { id: "code.format", title: "Format file", category: "Code", run: () => void formatFile() },
+    {
+      id: "code.format",
+      title: "Format file",
+      category: "Code",
+      run: () => {
+        const f = activeFile();
+        if (f && dataFormat(f.path) === "json") void formatData(f);
+        else void formatFile();
+      },
+    },
+    {
+      id: "edit.sortKeys",
+      title: "Sort keys (JSON, properties)",
+      category: "Edit",
+      run: () => {
+        const f = activeFile();
+        const kind = f && dataFormat(f.path);
+        if (f && kind && kind !== "yaml") void formatData(f, true);
+        else notify({ kind: "info", text: "This sorts the keys of JSON and properties files." });
+      },
+    },
+    {
+      id: "edit.copyKeyPath",
+      title: "Copy the key’s path (JSON, YAML, properties)",
+      category: "Edit",
+      run: () => void copyKeyPath(),
+    },
+    {
+      id: "code.copyAsJson",
+      title: "Copy as JSON",
+      category: "Code",
+      run: () => {
+        const f = activeFile();
+        if (f && isJvm(f.path)) void copyAsJson(f, true);
+        else notify({ kind: "info", text: "Open a Java or Kotlin class first." });
+      },
+    },
+    {
+      id: "nav.test",
+      title: "Go to test, or to the tested class",
+      category: "Go",
+      run: () => {
+        const f = activeFile();
+        if (f && isJvm(f.path)) void goToTest(f);
+        else notify({ kind: "info", text: "Open a Java or Kotlin class first." });
+      },
+    },
+    {
+      id: "file.reload",
+      title: "Reload file from disk",
+      category: "File",
+      run: () => {
+        const f = activeFile();
+        if (f) void reloadFile(f);
+      },
+    },
     {
       id: "code.organizeImports",
       title: "Organise imports",

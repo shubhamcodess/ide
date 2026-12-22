@@ -5,6 +5,7 @@
 //!   are atomic and check the version the client last read (the git blob
 //!   id). Deletes go to a trash in the cache and can be restored.
 //!   Structural changes are recorded as `file.*` ledger events.
+//!   `file.info|set`: line ends, and whether a file may be run.
 //!   `file.changed` waits until something shown on screen changed on disk.
 //! - `doc.open|edit|tokens|outline|folding|issues|symbols|save|close|list`:
 //!   open documents parsed incrementally for highlighting, outline,
@@ -49,6 +50,8 @@ pub const COMMANDS: &[&str] = &[
     "file.trash",
     "file.list",
     "file.changed",
+    "file.info",
+    "file.set",
     "doc.open",
     "doc.edit",
     "doc.tokens",
@@ -394,6 +397,14 @@ impl EditorModule {
                     tokio::time::sleep(LOOK_EVERY).await;
                 }
             }
+            "file.info" => {
+                let At { root, path } = params(p)?;
+                blocking(move || files::info(&root, &path)).await
+            }
+            "file.set" => {
+                let s: files::SetParams = params(p)?;
+                blocking(move || files::set(&s)).await
+            }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }
@@ -411,6 +422,13 @@ impl EditorModule {
                     Err(e) => Err(e),
                 })
                 .await?;
+                // Documents have `\n` alone; saving puts back what the file has.
+                let given = o.text.as_deref();
+                let crlf = disk
+                    .as_ref()
+                    .and_then(|d| d.text.as_deref())
+                    .or(given)
+                    .is_some_and(files::crlf);
                 let (text, disk_version) = match (o.text, disk) {
                     (Some(t), d) => (t, d.map(|d| d.version)),
                     (None, Some(d)) if d.binary => return Err(fail(format!("`{path}` is binary"))),
@@ -421,7 +439,9 @@ impl EditorModule {
                     (None, None) => return Err(fail(format!("`{path}` does not exist"))),
                 };
                 let registry = self.registry()?;
-                self.docs.open(&registry, root, path, text, disk_version)
+                let text = files::line_ends(&text, false);
+                self.docs
+                    .open(&registry, root, path, text, crlf, disk_version)
             }
             "doc.edit" => self.docs.edit(&params(p)?),
             "doc.tokens" => self.docs.tokens(&params(p)?),
@@ -431,11 +451,16 @@ impl EditorModule {
             }
             "doc.save" => {
                 let DocId { id } = params(p)?;
-                let (root, path, text, disk) = self.docs.content(id)?;
+                let (root, path, text, crlf, disk) = self.docs.content(id)?;
                 let wp = files::WriteParams {
                     root,
                     path,
-                    text,
+                    text: if crlf {
+                        files::line_ends(&text, true)
+                    } else {
+                        text
+                    },
+                    keep_eol: false,
                     expected_version: Some(disk),
                 };
                 let res = blocking(move || files::write(&wp)).await?;

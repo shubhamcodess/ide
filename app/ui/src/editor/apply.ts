@@ -17,6 +17,7 @@ import { closeView, setViewProps, ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import type { Pos } from "./doc";
+import { unix } from "./doc";
 import { filesChanged, openEditors, setPendingGoto, unsavedText } from "./state";
 
 export interface TextEdit {
@@ -124,8 +125,14 @@ export async function saveBeforeMove(path: string) {
     const at = locate(f);
     if (!mine(f) || !at) continue;
     const disk = await call<{ text: string | null; version: string }>("file.read", at);
-    if (disk.text !== kept.saved) throw new Error(`${at.path} changed outside; open it first`);
-    await call("file.write", { ...at, text: kept.text, expected_version: disk.version });
+    if (disk.text == null || unix(disk.text) !== kept.saved)
+      throw new Error(`${at.path} changed outside; open it first`);
+    await call("file.write", {
+      ...at,
+      text: kept.text,
+      expected_version: disk.version,
+      keep_eol: true,
+    });
     unsavedText.delete(f);
   }
 }
@@ -160,8 +167,8 @@ export async function readTexts(changes: Change[]) {
       const f = await call<{ text: string | null; version: string }>("file.read", at);
       if (f.text == null) throw new Error(`${at.path} is too large or not text`);
       // A file that moves is moved on disk: its editor must hold no unsaved text.
-      if (ed && f.text !== ed.text()) throw new Error(`save ${at.path} first`);
-      texts[p] = f.text;
+      if (ed && unix(f.text) !== ed.text()) throw new Error(`save ${at.path} first`);
+      texts[p] = unix(f.text);
       versions.set(p, f.version);
     } catch (e) {
       // A file the set creates does not exist yet.
@@ -253,6 +260,7 @@ export async function applyEditSet(
         ...at,
         text: f.text,
         expected_version: known ?? null,
+        keep_eol: true,
       });
       steps.push({
         kind: "write",
@@ -349,6 +357,7 @@ async function revert(steps: Step[]): Promise<string[]> {
             path: s.rel,
             text: s.before,
             expected_version: s.version,
+            keep_eol: true,
           });
       } else if (s.kind === "rename") {
         await call("file.rename", { root: s.root, from: s.to, to: s.from });

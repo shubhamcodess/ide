@@ -7,6 +7,7 @@ import { createSignal } from "solid-js";
 import { openView } from "../core/layout";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
+import { unix } from "./doc";
 import { openEditors } from "./state";
 
 /** Texts handed to a diff view by id (the clipboard). */
@@ -28,7 +29,7 @@ export async function currentText(root: string, path: string): Promise<string> {
   if (ed) return ed.text();
   const f = await call<{ text: string | null }>("file.read", { root, path });
   if (f.text == null) throw new Error(`${path} is too large or not text`);
-  return f.text;
+  return unix(f.text);
 }
 
 export function compareWithHead(root: string, path: string) {
@@ -50,7 +51,7 @@ export async function compareWithClipboard(root: string, path: string) {
     return;
   }
   const id = `c${++next}`;
-  handed.set(id, clip);
+  handed.set(id, unix(clip));
   openView("diff", {
     props: { title: `${name(path)} ↔ clipboard`, mode: "clipboard", root, path, ref: id },
   });
@@ -65,9 +66,13 @@ export interface HeadFile {
   repo?: { root: string; path: string };
 }
 /** A file at the last commit. Asked from its own folder, so a workspace of many repositories works. */
-export function headOf(file: string): Promise<HeadFile> {
+export async function headOf(file: string): Promise<HeadFile> {
   const cut = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"));
-  return call<HeadFile>("git.file", { root: file.slice(0, cut) || "/", path: file.slice(cut + 1) });
+  const f = await call<HeadFile>("git.file", {
+    root: file.slice(0, cut) || "/",
+    path: file.slice(cut + 1),
+  });
+  return { ...f, text: f.text == null ? null : unix(f.text) };
 }
 
 export async function loadSides(
@@ -90,7 +95,7 @@ export async function loadSides(
       if (!rev || !path) return "";
       const f = await call<HeadFile>("git.file", { root, path, rev });
       if (f.binary) throw new Error(`${path} is binary`);
-      return f.text ?? "";
+      return unix(f.text ?? "");
     };
     // Without a second commit it is compared with the file as it is now.
     const now = () => currentText(root, p.path ?? "").catch(() => "");
