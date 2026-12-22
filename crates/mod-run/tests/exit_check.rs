@@ -6,12 +6,33 @@
 mod common;
 
 use common::{call, profile, set, start};
+use core_kernel::Kernel;
 use serde_json::json;
+use std::sync::Arc;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn six_services_fit_and_the_governor_proposes_a_freeze() {
     let tmp = tempfile::tempdir().unwrap();
-    let k = start(tmp.path()).await;
+    let k = Arc::new(start(tmp.path()).await);
+    // A failed check must not leave its services running on the machine.
+    let checked = tokio::spawn({
+        let k = k.clone();
+        async move { check(k).await }
+    })
+    .await;
+    let list = call(&k, "run.list", json!({})).await;
+    for r in list["runs"].as_array().unwrap() {
+        if r["status"] == "running" {
+            call(&k, "run.stop", json!({ "run": r["run"] })).await;
+        }
+    }
+    Arc::into_inner(k).unwrap().shutdown().await.unwrap();
+    if let Err(e) = checked {
+        std::panic::resume_unwind(e.into_panic());
+    }
+}
+
+async fn check(k: Arc<Kernel>) {
     let deps = [
         ("a", vec![]),
         ("b", vec!["a"]),
@@ -148,5 +169,4 @@ async fn six_services_fit_and_the_governor_proposes_a_freeze() {
             .iter()
             .all(|r| r["status"] != "running")
     );
-    k.shutdown().await.unwrap();
 }

@@ -533,7 +533,15 @@ async fn engine_starts_on_demand_and_stops_when_idle() {
     }
     assert!(gone, "the idle engine was stopped");
     assert_eq!(std::fs::read_to_string(&marker).unwrap().lines().count(), 1);
-    let ev = events(&k, "containers.engine.").await;
+    // The socket goes a moment before the stop is recorded.
+    let mut ev = events(&k, "containers.engine.").await;
+    for _ in 0..50 {
+        if ev.len() > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        ev = events(&k, "containers.engine.").await;
+    }
     assert_eq!(
         ev,
         ["containers.engine.started", "containers.engine.stopped"]

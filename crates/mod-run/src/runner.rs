@@ -2016,11 +2016,8 @@ async fn hints(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
         return Err(fail(format!("`{}` is not running", run.name)));
     };
     let heap = u64::from(jvm::heap_mb(&st.profile, physical_mb()));
-    let jstat = st
-        .jdk_home
-        .join("bin")
-        .join(if cfg!(windows) { "jstat.exe" } else { "jstat" });
-    let used = tokio::task::spawn_blocking(move || sys::heap_used_mb(&jstat, pid))
+    let bin = st.jdk_home.join("bin");
+    let used = tokio::task::spawn_blocking(move || sys::heap_used_mb(&bin, pid))
         .await
         .ok()
         .flatten();

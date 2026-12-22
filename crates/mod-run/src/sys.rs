@@ -180,14 +180,54 @@ pub fn port_open(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
 }
 
-/// Heap in use, from `jstat -gc` of the JDK that runs the process, in MB.
+/// Heap in use, in MB, from the tools of the JDK (its `bin`) that runs the process.
+/// `jstat` is asked first; until the first collection it can say zero for
+/// everything, and then `jcmd` looks at the heap itself.
 #[must_use]
-pub fn heap_used_mb(jstat: &std::path::Path, pid: u32) -> Option<u64> {
-    let out = Command::new(jstat)
-        .args(["-gc", &pid.to_string()])
-        .output()
-        .ok()?;
-    parse_jstat(&String::from_utf8_lossy(&out.stdout))
+pub fn heap_used_mb(bin: &std::path::Path, pid: u32) -> Option<u64> {
+    let ask = |tool: &str, args: &[&str]| {
+        let out = Command::new(bin.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX)))
+            .args(args)
+            .output()
+            .ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let pid = pid.to_string();
+    ask("jstat", &["-gc", &pid])
+        .and_then(|t| parse_jstat(&t))
+        .or_else(|| ask("jcmd", &[&pid, "GC.heap_info"]).and_then(|t| parse_heap_info(&t)))
+}
+
+/// The used size of `GC.heap_info`, one figure per generation or one for the
+/// whole heap, as each collector words it (`used 47K`, `used 4M`, `47K used`).
+fn parse_heap_info(text: &str) -> Option<u64> {
+    let kb = |t: &str| -> Option<u64> {
+        let t = t.trim_end_matches(',');
+        let (n, unit) = t.split_at(t.len().checked_sub(1)?);
+        let n: u64 = n.parse().ok()?;
+        match unit {
+            "K" => Some(n),
+            "M" => Some(n * 1024),
+            "G" => Some(n * 1024 * 1024),
+            _ => None,
+        }
+    };
+    let mut used = 0;
+    for line in text.lines().map(str::trim_start) {
+        // Class metadata is not heap; lines in percent repeat part of a generation.
+        if line.contains('%') || line.starts_with("Metaspace") || line.starts_with("class space") {
+            continue;
+        }
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let Some(i) = words.iter().position(|w| *w == "used") else {
+            continue;
+        };
+        let after = words.get(i + 1).and_then(|w| kb(w));
+        used += after
+            .or_else(|| i.checked_sub(1).and_then(|b| kb(words[b])))
+            .unwrap_or(0);
+    }
+    (used > 0).then(|| used.div_ceil(1024))
 }
 
 fn parse_jstat(text: &str) -> Option<u64> {
@@ -228,6 +268,35 @@ mod tests {
         assert_eq!(t[&4242], 123_456);
         let j = "    S0C    S1C    S0U    S1U      EC       EU        OC         OU       MC     MU\n 0.0   0.0    0.0    0.0   8192.0   2048.0    20480.0     1024.0  9000.0 8000.0\n";
         assert_eq!(parse_jstat(j), Some(3));
+        assert_eq!(
+            parse_jstat(&j.replace("2048.0", "0.0").replace("1024.0", "0.0")),
+            None
+        );
+    }
+
+    #[test]
+    fn heap_info_of_each_collector() {
+        for (text, mb) in [
+            (
+                "7:\nDefNew     total 19648K, used 3145K [0x0, 0x1)\n eden space 17472K,  18% used [0x0)\nTenured    total 43712K, used 1070K [0x0)\n Metaspace       used 9000K, committed 9100K\n  class space    used 900K, committed 950K\n",
+                Some(5),
+            ),
+            (
+                "7:\ngarbage-first heap   total reserved 131072K, committed 131072K, used 4734K [0x0)\n",
+                Some(5),
+            ),
+            (
+                "7:\nZHeap            used 4M, capacity 128M, max capacity 128M\n",
+                Some(4),
+            ),
+            (
+                "7:\nShenandoah Heap\n 128M max, 128M soft max, 128M committed, 3328K used\n",
+                Some(4),
+            ),
+            ("7:\nno such process\n", None),
+        ] {
+            assert_eq!(parse_heap_info(text), mb, "{text}");
+        }
     }
 
     #[test]
