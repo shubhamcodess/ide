@@ -418,6 +418,7 @@ A global memory budget (default: 60% of physical RAM; economy: 50%) with **admis
 
 ### 8.1 Concepts
 
+- **Organisation** — the person's own umbrella in the IDE (e.g. "OFM"): its workspaces, its repositories from **any number of Git servers** (github.com and a company's own), and the keys they share (§9.6). Not the same as an owner on GitHub, though one can be made from the other. Someone who needs only one never has to see the level. (○ to build, U4d.)
 - **Workspace** — a named working context (e.g. "Payments Q1", "Fraud rules"). Contains any mix of: cloned repos (as worktrees), new empty projects, existing local folders. Has its own identity rules, run profiles, instruction files and settings overrides. Users switch workspaces in one app window.
 - **Catalog** — the list of all repos available to the configured GitHub credential(s), stored as metadata only (name, owner, default branch, topics, archived, last push, size). Shown as if local; nothing is cloned until chosen.
 - **Bare store** — one partial bare clone per remote repo, shared by all workspaces.
@@ -428,7 +429,7 @@ A global memory budget (default: 60% of physical RAM; economy: 50%) with **admis
 ### 8.2 Catalog sync
 
 - Supports GitHub.com and **GitHub Enterprise Server** (configurable API base URL); other hosts via plugin later.
-- PAT or fine-grained token stored in the OS keychain; per-workspace credential selection.
+- Tokens stored in the OS keychain; the keys belong to the organisation and each repository points to one (§9.6).
 - Incremental refresh with ETags/conditional requests; background refresh is rate-limit aware and paused in economy mode.
 - Filtering by org, topic, name, language, archived state; pinning and tagging.
 
@@ -530,7 +531,7 @@ Git gets its own page, like every large part of the product. Aim: no Git task th
 
 **Measure: GitLens, paid parts included** (read 2026-12-22; it charges for graph, worktrees and visual history on private repositories, and for its pull request panel, Launchpad, agent views and AI). All of those have a row above or in §9.7, without an account or fee of ours. Left out on purpose: its cloud patches and cloud workspaces, which need a server of ours; a patch file and local workspaces do that work. Everything is our own code and design; nothing is copied from GitLens, whose paid parts have their own licence.
 
-### 9.6 Access: one binding per repository (product owner, 2026-12-22)
+### 9.6 Access: the organisation's keys, one binding per repository (product owner, 2026-12-22)
 
 **Two kinds of access, kept apart**, because one often works without the other:
 
@@ -538,11 +539,15 @@ Git gets its own page, like every large part of the product. Aim: no Git task th
 |---|---|---|---|
 | SSH key | yes | yes (`refs/pull/N/head` is an ordinary fetch) | **no**: a key opens Git, not GitHub's API |
 | GitHub CLI (`gh`) | yes | yes | yes, if the account may |
+| GitHub App | with *Contents* | with *Contents* | with *Pull requests: write*, in the App's name |
 | Classic token, `repo` (and `read:org` for team requests) | yes | yes | yes |
 | Fine-grained token | with *Contents* | with *Contents* | with *Pull requests: write*; merging also needs *Contents: write* |
 
-- **The binding.** Every repository remembers which way it was cloned and what it uses for Git, for the API, and as identity (§9.2). Found by itself from the remote, `~/.ssh/config`, the SSH agent and `gh`; the person can change it per repository, organisation or host. Private keys are never read or copied: only their path is kept. Tokens stay in the OS keychain (§17.1).
-- **Sign in.** *Sign in with GitHub* opens a terminal tab with `gh auth login --web`: GitHub's own page, a one-time code, nothing to paste back; the app sees it finish and carries on. Without `gh`: a pasted token, with GitHub's page opened and the needed rights listed. Device-code sign-in of our own waits for a registered application (ADR-0042). More than one account per host is supported.
+- **Keys belong to the organisation, repositories point to one** (product owner, 2026-12-22). An organisation holds any number of keys: a token, an SSH key, a GitHub App or a `gh` sign-in. Each has a name, its Git server, what it may do, when it expires and which repositories use it. One key usually serves all repositories of a server; several for one server are fine (another owner, other rights). Replacing a key in its one place renews it for every repository that points to it; removing one lists those repositories first and offers another key for them. "Shared" means between repositories on this machine: keys are never sent to other people or put into an export.
+- **A repository gets its key by itself.** On clone: the key it was cloned with. On import or an existing folder: the keys of the same server are considered, first by the remote's kind (SSH or HTTPS) and owner, then by a read-only check that the key really sees the repository. One fits: it is set, and said once. Several fit: the likeliest is set and can be changed in one click. None fits: nothing is asked until an operation needs it; then the person picks one of the organisation's keys or adds one there and then, and the operation carries on. The answer can be kept for all repositories of that owner. A key is only ever tried at its own server.
+- **What a repository's binding holds:** a key for Git, a key for the API when that is another one (an SSH key cannot use the API), and the identity (§9.2). Precedence: repository, then service group, then owner on the server, then the organisation's default for that server. SSH keys that exist already are found from `~/.ssh/config` and the agent; they are never read or copied, only their path is kept. Tokens and a GitHub App's own key are kept in the OS keychain (§17.1).
+- **GitHub App.** App id, installation and private key are entered once; the app makes the short-lived tokens (one hour) itself and renews them, for the repositories that the installation covers. What it does carries the App's name, not the person's, so it suits fetching, lists and checks; comments, approvals and merges use the person's own sign-in when there is one, and otherwise say beforehand under which name they will appear.
+- **Sign in.** *Sign in with GitHub* opens a terminal tab with `gh auth login --web`: GitHub's own page, a one-time code, nothing to paste back; the app sees it finish and carries on. Without `gh`: a pasted token, with GitHub's page opened and the needed rights listed. Device-code sign-in of our own waits for a registered application (ADR-0042). More than one account per server is supported.
 - **Know before asking.** What an account may do is learnt from GitHub's answers (`X-OAuth-Scopes`, `X-Accepted-GitHub-Permissions`, the repository's `permissions`) and kept per repository. An action that cannot work is shown disabled with its reason, not left to fail.
 - **When access is missing**, the message names what is missing and offers the shortest repair, then does what was asked: no sign-in → *Sign in with GitHub*; a right missing → the exact right, *Sign in with GitHub* or *Use another token*; single sign-on needed → *Authorise for the organisation* (GitHub sends the link); expired → sign in again; wrong account → choose the account; SSH key refused → which key was tried, *Add this key to GitHub* or *Use HTTPS*. GitHub answers 404 for private repositories that an account cannot see, so 404 is told as "not found, or this account may not see it".
 - **Rate limits** (GitHub: 5,000 requests an hour per person; 900 points a minute for REST, 2,000 for GraphQL; an unchanged answer to a request with an `ETag` costs nothing). Blame, log, diffs, history and the graph are local and cost none. Lists use one GraphQL query instead of many calls, are kept on disk and shown at once, then refreshed only while in view. Background refresh stops at 20% left, so what the person clicks still works; writes go one at a time; waits that GitHub asks for are kept. The remaining amount is on the access page.
@@ -1317,7 +1322,7 @@ The UI stage turns the built backend into the product, one phase at a time (§24
   - **U4a, the Git page and everyday actions (next).** The page of §9.5 with its side list; branches as folders; the branch rules and *Start work*; tags, stashes with their files, worktrees and removed ones on screen; every action on a commit; detached head told plainly; the undo list and reflog rescue. *New backend:* reset, look at a commit, reflog, move commits, patches.
   - **U4b, rebase and conflicts.** The visual rebase and the three-way conflict editor (**sketches first**), the bar for a half-finished operation, bisect.
   - **U4c, who and why.** Author at the line's end, hover, file, selection and method history, timeline, compare anything, graph search.
-  - **U4d, access and the terminal.** The binding, `gh` sign-in from the app, rights known beforehand, repairs, rate limits; links and repairs in the terminal. *New backend:* the host interface (ADR-0044).
+  - **U4d, access and the terminal.** Organisations with their keys (tokens, SSH keys, GitHub Apps, `gh`), the binding set by itself or asked for once, `gh` sign-in from the app, rights known beforehand, repairs, rate limits; links and repairs in the terminal. *New backend:* the host interface (ADR-0044).
   - **U4e, pull requests and review.** §9.7: list, review worktree, copy settings, comments in the editor, finish, open one's own (**a sketch of the review page first**). Running uses the terminal and the test and run commands that exist; the Run screens come in U5.
   - **U4f, history and commit help.** Timeline, notes, daily update; identity settings; the commit rule check and message draft; code colours on removed lines in *Unified*.
   - *Exit, added:* a pull request found, opened in its own worktree, run, commented on in the editor and approved, on GitHub.com, without a browser or a typed command; with an SSH key only, the same up to sending; a token without the right names that right and the repair; an hour of ordinary use stays under 10% of the rate limit.
@@ -1523,6 +1528,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-144 | Pull requests are reviewed in their own light worktree, untrusted at first, with settings copied by choice; comments are made in the editor and sent together (ADR-0044, proposed; product owner, 2026-12-22) | 1, 9 |
 | D-145 | Background use of a host's API stops at 20% left; everything that Git knows locally is never asked of the host (ADR-0044, proposed) | 2 |
 | D-146 | The measure for Git is GitLens with its paid parts and IntelliJ, without a fee or account of ours; U4 is split into U4a–U4f (product owner, 2026-12-22) | 9 |
+| D-147 | Keys (token, SSH key, GitHub App, `gh`) belong to an organisation in the IDE, which can span several Git servers; each repository points to one, found by itself on clone or import and asked for only when an operation needs it (ADR-0044, proposed; product owner, 2026-12-22) | 1, 6 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -1554,6 +1560,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 
 ## 23. Glossary
 
+- **Organisation** — the umbrella in the IDE over workspaces, repositories from several Git servers and the keys they share.
 - **Workspace** — named working context containing worktrees, local projects, settings and run profiles.
 - **Catalog** — metadata list of all repos available to the user's git credentials.
 - **Bare store** — shared, partial bare clone of a remote repo.

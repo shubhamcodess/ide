@@ -2,7 +2,7 @@
 
 - Status: Proposed (accepted when U4d starts)
 - Date: 2026-12-22
-- Decision: D-143 to D-145
+- Decision: D-143 to D-145, D-147
 
 ## Context
 
@@ -15,8 +15,18 @@ requests; a pull request can hold hostile code.
 ## Decision
 
 - Git access, API access and identity are three separate parts of one binding
-  per repository, resolved with the precedence of ADR-0022. Private keys are
-  never read; tokens stay in the OS keychain and never leave the daemon.
+  per repository, resolved with the precedence of ADR-0022. SSH private keys
+  are never read; tokens and a GitHub App's key stay in the OS keychain and
+  never leave the daemon.
+- Keys belong to an organisation, a new level above workspaces that may span
+  several Git servers. A repository stores a reference to a key, never the key.
+  Keys that exist (catalog sources, identity credentials) move into a default
+  organisation, so nobody signs in again.
+- A key is matched on clone or import by server, kind and owner, then by a
+  read-only check, and is only ever offered to its own server. Without a match
+  the person is asked when an operation first needs one.
+- A GitHub App's tokens are made in the daemon and renewed before they expire.
+  They act as the App; reviews prefer the person's own sign-in.
 - Pull requests go through a host interface in its own module, with GitHub
   (.com and Enterprise Server) first. It reuses the catalog's conditional
   requests and rate accounting; background work leaves 20% for the person.
