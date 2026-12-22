@@ -28,6 +28,7 @@ mod imports;
 mod language;
 mod lines;
 mod lombok;
+mod plain;
 mod receiver;
 mod symbols;
 
@@ -37,6 +38,7 @@ pub use highlight::{Token, TokenKind, encode as encode_tokens};
 pub use imports::{FileInfo, Import, Reference};
 pub use language::{ExtraTokens, Found, Language, LanguageSpec, Registry};
 pub use lines::{LineIndex, Pos, Range};
+pub use plain::{Note, Part, PlainDocument, PlainLanguage, Reading};
 pub use symbols::{OutlineItem, SymbolDef, SymbolKind};
 /// The tree-sitter version the engine is built on, for language crates.
 pub use tree_sitter;

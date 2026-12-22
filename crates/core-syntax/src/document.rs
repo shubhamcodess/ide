@@ -29,6 +29,9 @@ pub struct SyntaxIssue {
     pub range: Range,
     /// What.
     pub message: String,
+    /// `warning` when the file still works; an error when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<String>,
 }
 
 /// Most syntax issues reported per document.
@@ -245,6 +248,7 @@ impl Document {
                         end: self.lines.pos(&self.text, f.end),
                     },
                     message: f.message,
+                    severity: None,
                 })
                 .collect();
         }
@@ -268,6 +272,7 @@ impl Document {
                         end: self.lines.pos(&self.text, node.end_byte()),
                     },
                     message,
+                    severity: None,
                 });
                 if out.len() >= MAX_ISSUES {
                     break;

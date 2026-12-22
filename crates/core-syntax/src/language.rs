@@ -267,6 +267,7 @@ impl Language {
 #[derive(Debug, Clone, Default)]
 pub struct Registry {
     langs: Vec<Arc<Language>>,
+    plain: Vec<crate::plain::PlainLanguage>,
 }
 
 impl Registry {
@@ -289,6 +290,20 @@ impl Registry {
     pub fn with(mut self, spec: &LanguageSpec) -> Result<Self, SyntaxError> {
         self.add(Language::compile(spec)?);
         Ok(self)
+    }
+
+    /// Adds languages with readers of their own.
+    #[must_use]
+    pub fn with_plain(mut self, langs: &[crate::plain::PlainLanguage]) -> Self {
+        self.plain.extend_from_slice(langs);
+        self
+    }
+
+    /// The language with a reader of its own for a file, by its name.
+    #[must_use]
+    pub fn plain_for(&self, path: &Path) -> Option<crate::plain::PlainLanguage> {
+        let name = path.file_name()?.to_str()?.to_lowercase();
+        self.plain.iter().find(|l| (l.takes)(&name)).copied()
     }
 
     /// Language by id.

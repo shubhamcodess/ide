@@ -336,6 +336,35 @@ async fn documents_navigation_diffs_and_notes() {
     );
 }
 
+/// Configuration files and scripts: colours, problems and outline come from their own readers.
+#[tokio::test(flavor = "multi_thread")]
+async fn configuration_files_are_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = core_index::canonical(tmp.path());
+    let root = base.join("w");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("app.yml"), "a:\n  b: 1\n").unwrap();
+    std::fs::write(root.join("Dockerfile"), "FROM alpine\n").unwrap();
+    std::fs::write(root.join("notes.txt"), "a: b: c\n").unwrap();
+    let k = start(&base).await;
+    let d = call(&k, "doc.open", json!({ "root": root, "path": "app.yml" })).await;
+    assert_eq!(d["language"], "yaml");
+    assert_eq!(d["issues"], json!([]));
+    let at = json!({ "line": 2, "col": 0 });
+    let edit = json!({ "id": d["id"], "version": d["version"],
+        "edits": [{ "range": { "start": at, "end": at }, "text": "a: 2\n" }] });
+    assert_eq!(call(&k, "doc.edit", edit).await["issues"], 1);
+    let e = call(&k, "doc.issues", json!({ "id": d["id"] })).await;
+    assert_eq!(e["issues"][0]["message"], "`a` is there already in this block");
+    assert_eq!(e["issues"][0]["range"]["start"]["line"], 2);
+    let o = call(&k, "doc.outline", json!({ "id": d["id"] })).await;
+    assert!(o.to_string().contains("\"b\""), "{o}");
+    let docker = json!({ "root": root, "path": "Dockerfile" });
+    assert_eq!(call(&k, "doc.open", docker).await["language"], "dockerfile");
+    let plain = json!({ "root": root, "path": "notes.txt" });
+    assert_eq!(call(&k, "doc.open", plain).await["language"], Value::Null);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn line_ends_stay_and_can_be_changed() {
     let tmp = tempfile::tempdir().unwrap();

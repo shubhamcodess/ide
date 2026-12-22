@@ -169,6 +169,21 @@ pub(crate) fn tokens(
     runs(text, lines, from, to, &map)
 }
 
+/// Runs of a reader's ranges; later ones win.
+pub(crate) fn plain(
+    text: &str,
+    lines: &LineIndex,
+    spans: &[(usize, usize, TokenKind)],
+) -> Vec<Token> {
+    let mut map = vec![NONE; text.len()];
+    for &(s, e, kind) in spans {
+        if let Some(slot) = map.get_mut(s..e) {
+            slot.fill(kind as u8);
+        }
+    }
+    runs(text, lines, 0, text.len(), &map)
+}
+
 fn runs(text: &str, lines: &LineIndex, from: usize, to: usize, map: &[u8]) -> Vec<Token> {
     let mut out = Vec::new();
     let start_pos = lines.pos(text, from);

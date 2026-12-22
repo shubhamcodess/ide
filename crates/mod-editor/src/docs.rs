@@ -6,17 +6,70 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 
-use core_syntax::{Document, Registry, TextEdit, encode_tokens};
+use core_syntax::{
+    Document, FoldRange, OutlineItem, PlainDocument, Registry, SymbolDef, SyntaxIssue, TextEdit,
+    Token, encode_tokens,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{R, fail};
 
+/// An open text with a language: read with a grammar, or by a reader of its own.
+#[derive(Debug)]
+enum Doc {
+    Tree(Box<Document>),
+    Plain(Box<PlainDocument>),
+}
+
+/// The same question to either.
+macro_rules! ask {
+    ($self:ident, $d:ident => $e:expr) => {
+        match $self {
+            Doc::Tree($d) => $e,
+            Doc::Plain($d) => $e,
+        }
+    };
+}
+
+impl Doc {
+    fn language(&self) -> &'static str {
+        match self {
+            Self::Tree(d) => d.language().id(),
+            Self::Plain(d) => d.id(),
+        }
+    }
+    fn text(&self) -> &str {
+        ask!(self, d => d.text())
+    }
+    fn edit(&mut self, edits: &[TextEdit]) -> Result<(), core_syntax::SyntaxError> {
+        ask!(self, d => d.edit(edits))
+    }
+    fn tokens(&self) -> Vec<Token> {
+        ask!(self, d => d.tokens())
+    }
+    fn tokens_in_lines(&self, first: u32, last: u32) -> Vec<Token> {
+        ask!(self, d => d.tokens_in_lines(first, last))
+    }
+    fn outline(&self) -> Vec<OutlineItem> {
+        ask!(self, d => d.outline())
+    }
+    fn folding(&self) -> Vec<FoldRange> {
+        ask!(self, d => d.folding())
+    }
+    fn issues(&self) -> Vec<SyntaxIssue> {
+        ask!(self, d => d.issues())
+    }
+    fn symbols(&self) -> Vec<SymbolDef> {
+        ask!(self, d => d.symbols())
+    }
+}
+
 #[derive(Debug)]
 struct Open {
     root: PathBuf,
     path: String,
-    doc: Option<Document>,
+    doc: Option<Doc>,
     text: String,
     version: u64,
     /// The file's lines end with `\r\n`; `text` always has `\n`.
@@ -54,7 +107,7 @@ fn snapshot(o: &Open, id: u64) -> Value {
             json!(d.outline()),
             json!(d.folding()),
             json!(d.issues()),
-            Some(d.language().id()),
+            Some(d.language()),
         ),
         None => (Vec::new(), json!([]), json!([]), json!([]), None),
     };
@@ -83,9 +136,18 @@ impl Docs {
         crlf: bool,
         disk: Option<String>,
     ) -> R<Value> {
-        let doc = match registry.for_path(std::path::Path::new(&path)) {
-            Some(lang) => Some(Document::new(lang, text.clone()).map_err(|e| fail(e.to_string()))?),
-            None => None,
+        let name = std::path::Path::new(&path);
+        let bad = |e: core_syntax::SyntaxError| fail(e.to_string());
+        let doc = if let Some(lang) = registry.for_path(name) {
+            let d = Document::new(lang, text.clone()).map_err(bad)?;
+            Some(Doc::Tree(Box::new(d)))
+        } else if let Some(lang) = registry.plain_for(name) {
+            // Too large to read on every key: plain text, as any other data file.
+            PlainDocument::new(lang, text.clone())
+                .ok()
+                .map(|d| Doc::Plain(Box::new(d)))
+        } else {
+            None
         };
         let id = {
             let mut n = self.next.lock().unwrap_or_else(PoisonError::into_inner);

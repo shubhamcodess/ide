@@ -14,6 +14,7 @@ core-ledger.workspace = true
 core-state.workspace = true
 core-syntax.workspace = true
 mod-index.workspace = true
+mod-lang-config.workspace = true
 mod-lang-xml.workspace = true
 plugin-sdk.workspace = true
 semver.workspace = true
