@@ -293,10 +293,15 @@ export interface TreeHere {
   root: string;
   here: () => string;
   made: (path: string, dir: boolean) => void;
+  /** A renamed folder stays open. */
+  moved: (from: string, to: string) => void;
 }
 let shown: TreeHere | null = null;
 export const setTreeHere = (t: TreeHere | null) => {
   shown = t;
+};
+export const treeMoved = (root: string, from: string, to: string) => {
+  if (shown?.root === root) shown.moved(from, to);
 };
 export const clearTreeHere = (t: TreeHere) => {
   if (shown === t) shown = null;

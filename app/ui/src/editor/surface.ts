@@ -41,6 +41,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { createEffect, createRoot, on } from "solid-js";
+import { followDisk, type Stamp } from "../core/disk";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
@@ -756,6 +757,19 @@ export async function openSurface(
     arrows?.refresh(true);
     uses?.refresh();
   };
+  // Changed on disk by whoever: shown at once, unless there is unsaved text here.
+  let onDisk: Stamp = null;
+  const dropDisk = isLibrary(root)
+    ? () => {}
+    : followDisk(root, {
+        paths: () => ({ [path]: onDisk }),
+        changed: (_, stamp) => {
+          onDisk = stamp;
+          void saving.then(() => {
+            if (view.dom.isConnected) void reloadFromDisk();
+          });
+        },
+      });
   const onBlur = () => void autoSaveNow();
   const onVisible = () => {
     if (document.visibilityState === "visible") onFocus();
@@ -968,6 +982,7 @@ export async function openSurface(
       return times;
     },
     destroy() {
+      dropDisk();
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
       clearTimeout(saveTimer);

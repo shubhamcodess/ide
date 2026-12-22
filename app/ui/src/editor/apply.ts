@@ -282,6 +282,11 @@ export async function applyEditSet(
     return 0;
   }
 
+  // The tree and the tabs follow at once; the servers may be busy.
+  for (const r of preview.renamed) followMove(r.from, r.to);
+  if (preview.renamed.length || preview.deleted.length || preview.files.some((f) => f.created))
+    filesChanged();
+
   // 3. Tell the language servers; open editors already told them.
   if (announced.length) {
     try {
@@ -290,9 +295,6 @@ export async function applyEditSet(
       // The server re-reads files when they are next opened.
     }
   }
-  for (const r of preview.renamed) followMove(r.from, r.to);
-  if (preview.renamed.length || preview.deleted.length || preview.files.some((f) => f.created))
-    filesChanged();
 
   const files = new Set([
     ...steps.filter((s) => s.kind === "editor").map((s) => (s as { file: string }).file),
@@ -374,10 +376,10 @@ async function revert(steps: Step[]): Promise<string[]> {
         { path: `${s.root}/${s.from}`, kind: "created" },
       );
   }
-  if (back.length) await call("lsp.files_changed", { changes: back }).catch(() => {});
   if (steps.some((s) => s.kind !== "editor")) filesChanged();
   for (const s of steps)
     if (s.kind === "rename") followMove(`${s.root}/${s.to}`, `${s.root}/${s.from}`);
+  if (back.length) await call("lsp.files_changed", { changes: back }).catch(() => {});
   return skipped;
 }
 

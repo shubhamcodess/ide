@@ -173,6 +173,28 @@ async fn files_with_versions_and_trash() {
         ["src", "notes.txt"],
         "directories first, .git hidden"
     );
+
+    // What is on screen is followed: a folder by what is in it, a file by its text.
+    let ask = |dir: Value, file: Value, wait: u64| json!({ "root": root, "paths": { "": dir, "notes.txt": file }, "wait_ms": wait });
+    let first = call(&k, "file.changed", ask(l["stamp"].clone(), Value::Null, 0)).await;
+    let note = first["changed"]["notes.txt"].clone();
+    assert_eq!(first["changed"].as_object().unwrap().len(), 1, "{first}");
+    let same = call(&k, "file.changed", ask(l["stamp"].clone(), note.clone(), 0)).await;
+    assert_eq!(same["changed"], json!({}));
+    let (seen, ()) = tokio::join!(
+        call(
+            &k,
+            "file.changed",
+            ask(l["stamp"].clone(), note.clone(), 20_000)
+        ),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            std::fs::rename(repo.join("notes.txt"), repo.join("other.txt")).unwrap();
+        }
+    );
+    assert_eq!(seen["changed"]["notes.txt"], Value::Null, "{seen}");
+    assert_ne!(seen["changed"][""], l["stamp"], "{seen}");
+    assert!(seen["changed"].get("").is_some(), "{seen}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

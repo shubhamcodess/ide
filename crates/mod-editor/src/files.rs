@@ -4,6 +4,7 @@
 //! A file's version is its git blob id, so it matches what git and the
 //! search index see and costs one hash to check.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -340,6 +341,39 @@ pub(crate) struct Entry {
 }
 
 /// Lists a directory (`""` for the root), directories first.
+/// A mark of a file or folder that differs once it changed: a folder's when
+/// something in it is made, renamed or deleted. `None` when there is nothing.
+fn stamp_at(path: &Path) -> Option<String> {
+    let m = std::fs::metadata(path).ok()?;
+    let at = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    Some(format!("{at}-{}", if m.is_dir() { 0 } else { m.len() }))
+}
+
+pub(crate) fn stamp(root: &Path, rel: &str) -> Option<String> {
+    if normal(rel).is_empty() {
+        return stamp_at(&core_index::canonical(root));
+    }
+    stamp_at(&inside(root, rel).ok()?)
+}
+
+/// The paths whose mark is another than the one given, with their mark now.
+pub(crate) fn changed(
+    root: &Path,
+    known: &BTreeMap<String, Option<String>>,
+) -> BTreeMap<String, Option<String>> {
+    known
+        .iter()
+        .filter_map(|(path, was)| {
+            let now = stamp(root, path);
+            (now != *was).then(|| (path.clone(), now))
+        })
+        .collect()
+}
+
 pub(crate) fn list(root: &Path, rel: &str) -> R<Vec<Entry>> {
     let dir = if normal(rel).is_empty() {
         core_index::canonical(root)

@@ -4,8 +4,9 @@
  * or steps out, Enter opens, Home/End jump.
  */
 
-import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js";
 import { createStore } from "solid-js/store";
+import { followDisk, lookAgain, type Stamp } from "../core/disk";
 import { dragFrom } from "../core/drag";
 import { openView } from "../core/layout";
 import { openContextMenu } from "../core/menu";
@@ -42,54 +43,82 @@ export function FileTree(props: { root: string }) {
   const [sel, setSel] = createSignal(0);
   let box: HTMLDivElement | undefined;
 
+  /** The mark each folder had when it was read, to know when to read it again. */
+  const stamps = new Map<string, Stamp>();
+  const turns = new Map<string, number>();
   const pendingLoads = new Map<string, Promise<void>>();
-  const load = (path: string, again = false): Promise<void> => {
-    if (!again && Array.isArray(children[path])) return Promise.resolve();
-    const going = pendingLoads.get(path);
-    if (going && !again) return going;
-    // What is listed stays until the new list is there.
+  /** Reads a folder; what is listed stays until the new list is there, and is left alone when it is the same. */
+  const read = (path: string): Promise<void> => {
+    const mine = (turns.get(path) ?? 0) + 1;
+    turns.set(path, mine);
     if (!Array.isArray(children[path])) setChildren(path, "loading");
-    const p = call<{ entries: Entry[] }>("file.list", { root: props.root, path })
+    const p = call<{ entries: Entry[]; stamp: Stamp }>("file.list", { root: props.root, path })
       .then((r) => {
-        setChildren(
-          path,
-          r.entries.filter((e) => !HIDDEN.has(e.name)),
-        );
+        // An older question answered late knows less.
+        if (turns.get(path) !== mine) return;
+        stamps.set(path, r.stamp);
+        const next = r.entries.filter((e) => !HIDDEN.has(e.name));
+        const cur = children[path];
+        const same =
+          Array.isArray(cur) &&
+          cur.length === next.length &&
+          cur.every((e, i) => e.name === next[i]?.name && e.dir === next[i]?.dir);
+        if (!same) setChildren(path, next);
       })
-      .catch(() => {
-        setChildren(path, "error");
+      .catch((e) => {
+        if (turns.get(path) !== mine) return;
+        // Gone: its parent no longer lists it. Any other trouble passes; the list stays.
+        const gone = /no such file|not found|os error [23]\b/i.test(String(e?.message ?? e));
+        if (path && gone) {
+          stamps.delete(path);
+          setChildren(path, undefined as unknown as Entry[]);
+        } else if (!Array.isArray(children[path])) setChildren(path, "error");
       })
-      .finally(() => pendingLoads.delete(path));
+      .finally(() => {
+        if (pendingLoads.get(path) === p) pendingLoads.delete(path);
+      });
     pendingLoads.set(path, p);
     return p;
   };
+  /** A closed folder is not followed, so opening it reads it again. */
+  const load = (path: string, again = false): Promise<void> => {
+    if (!again && Array.isArray(children[path]) && (!path || open[path])) return Promise.resolve();
+    return (!again && pendingLoads.get(path)) || read(path);
+  };
   void load("");
 
-  /**
-   * Re-reads every folder already read, in place (no loading state), so
-   * changes made outside the app appear without closing anything.
-   */
-  const resync = async () => {
-    const dirs = Object.keys(children).filter((d) => Array.isArray(children[d]));
-    await Promise.all(
-      dirs.map(async (d) => {
-        try {
-          const r = await call<{ entries: Entry[] }>("file.list", { root: props.root, path: d });
-          const next = r.entries.filter((e) => !HIDDEN.has(e.name));
-          const cur = children[d];
-          const same =
-            Array.isArray(cur) &&
-            cur.length === next.length &&
-            cur.every((e, i) => e.name === next[i]?.name && e.dir === next[i]?.dir);
-          if (!same) setChildren(d, next);
-        } catch {
-          // The folder is gone: forget it (its parent no longer lists it).
-          if (d) setChildren(d, undefined as unknown as Entry[]);
-        }
-      }),
-    );
+  /** The folders whose content is on screen: open, in open folders. */
+  const listed = () => {
+    const out: string[] = [];
+    const walk = (path: string) => {
+      const list = children[path];
+      if (!Array.isArray(list)) return;
+      out.push(path);
+      for (const e of list) {
+        const p = path ? `${path}/${e.name}` : e.name;
+        if (e.dir && open[p]) walk(p);
+      }
+    };
+    walk("");
+    return out;
   };
-  createEffect(on(filesTick, () => void resync(), { defer: true }));
+  const resync = () => {
+    for (const d of untrack(listed)) void read(d);
+  };
+  createEffect(on(filesTick, resync, { defer: true }));
+  onCleanup(
+    followDisk(props.root, {
+      paths: () =>
+        untrack(() => Object.fromEntries(listed().map((d) => [d, stamps.get(d) ?? null]))),
+      changed: (path) => void read(path),
+    }),
+  );
+  createEffect(
+    on(
+      createMemo(() => listed().join("\n")),
+      () => lookAgain(props.root),
+    ),
+  );
   const onFocus = () => setFilesTick((n) => n + 1);
   const onVisible = () => {
     if (document.visibilityState === "visible") onFocus();
@@ -142,9 +171,19 @@ export function FileTree(props: { root: string }) {
     return settle(last, out);
   }, []);
 
+  /** The selection stays on its file when rows come and go above it. */
+  createEffect(
+    on(rows, (now, before) => {
+      const was = before?.[untrack(sel)];
+      if (!was || now[untrack(sel)]?.path === was.path) return;
+      const at = now.findIndex((r) => r.path === was.path);
+      setSel(at >= 0 ? at : Math.max(0, Math.min(untrack(sel), now.length - 1)));
+    }),
+  );
+
   const toggle = (r: Row, to = !open[r.path]) => {
-    setOpen(r.path, to);
     if (to) void load(r.path);
+    setOpen(r.path, to);
   };
   const activate = (r: Row) =>
     r.dir ? toggle(r) : openView("editor", { props: { root: props.root, path: r.path } });
@@ -178,6 +217,14 @@ export function FileTree(props: { root: string }) {
       return !r ? "" : r.dir ? r.path : r.path.split("/").slice(0, -1).join("/");
     },
     made: show,
+    moved: (from: string, to: string) => {
+      for (const p of Object.keys(open))
+        if (open[p] && (p === from || p.startsWith(`${from}/`))) {
+          const now = to + p.slice(from.length);
+          void read(now);
+          setOpen(now, true);
+        }
+    },
   };
   setTreeHere(here);
   onCleanup(() => clearTreeHere(here));

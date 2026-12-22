@@ -5,6 +5,7 @@
 //!   are atomic and check the version the client last read (the git blob
 //!   id). Deletes go to a trash in the cache and can be restored.
 //!   Structural changes are recorded as `file.*` ledger events.
+//!   `file.changed` waits until something shown on screen changed on disk.
 //! - `doc.open|edit|tokens|outline|folding|issues|symbols|save|close|list`:
 //!   open documents parsed incrementally for highlighting, outline,
 //!   folding and syntax errors.
@@ -22,8 +23,10 @@ mod nav;
 mod paths;
 mod review;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use core_git::Git;
 use core_syntax::Registry;
@@ -45,6 +48,7 @@ pub const COMMANDS: &[&str] = &[
     "file.restore",
     "file.trash",
     "file.list",
+    "file.changed",
     "doc.open",
     "doc.edit",
     "doc.tokens",
@@ -116,6 +120,21 @@ struct RenameParams {
     from: String,
     to: String,
 }
+
+/// `file.changed`: waits until one of these files or folders of `root` has
+/// another mark than the one given (from `file.list`, or an earlier answer).
+#[derive(Debug, Deserialize)]
+struct ChangedParams {
+    root: PathBuf,
+    paths: BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    wait_ms: u64,
+}
+
+/// How often the marks are looked at: seen as at once, and a few hundred
+/// lookups cost under a millisecond.
+const LOOK_EVERY: Duration = Duration::from_millis(300);
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Deserialize)]
 struct ListParams {
@@ -354,8 +373,26 @@ impl EditorModule {
             }
             "file.list" => {
                 let l: ListParams = params(p)?;
-                let entries = blocking(move || files::list(&l.root, &l.path)).await?;
-                Ok(json!({ "entries": entries }))
+                // The mark first: what changes while reading is then read again.
+                let (stamp, entries) = blocking(move || {
+                    let stamp = files::stamp(&l.root, &l.path);
+                    Ok((stamp, files::list(&l.root, &l.path)?))
+                })
+                .await?;
+                Ok(json!({ "entries": entries, "stamp": stamp }))
+            }
+            "file.changed" => {
+                let c: ChangedParams = params(p)?;
+                let deadline = Instant::now() + Duration::from_millis(c.wait_ms).min(LONGEST_WAIT);
+                let c = Arc::new(c);
+                loop {
+                    let q = Arc::clone(&c);
+                    let changed = blocking(move || Ok(files::changed(&q.root, &q.paths))).await?;
+                    if !changed.is_empty() || Instant::now() >= deadline {
+                        return Ok(json!({ "changed": changed }));
+                    }
+                    tokio::time::sleep(LOOK_EVERY).await;
+                }
             }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }

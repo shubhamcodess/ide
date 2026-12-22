@@ -18,8 +18,9 @@ import {
 } from "../editor/apply";
 import { compareBase, compareFiles, compareWithHead, setCompareBase } from "../editor/compare";
 import { openHistory, openTimelineOf } from "../editor/history";
+import { withWork } from "../editor/state";
 import { openTerminalAt } from "../editor/terminal";
-import { askName, join, parseName } from "./newFile";
+import { askName, join, parseName, treeMoved } from "./newFile";
 
 export interface TreeTarget {
   root: string;
@@ -50,8 +51,13 @@ async function renameFile(t: TreeTarget, to: string) {
   const type = (p: string) => /([^/]+)\.java$/.exec(p)?.[1];
   await saveBeforeMove(from);
   if (!t.dir && same && type(t.path) && parseName(type(to) ?? "", "java")?.pkg.length === 0) {
-    const set = await call<EditSet>("lsp.will_rename", { from, to: at }, 60_000).catch(() => null);
-    if (set && !isEmpty(set)) {
+    // In a large repository the server may take a while: that is said, and Escape gives up.
+    const set = await withWork(
+      `Finding uses of ${type(t.path)}…`,
+      call<EditSet>("lsp.will_rename", { from, to: at }, 60_000).catch((): EditSet => ({})),
+    );
+    if (!set) return;
+    if (!isEmpty(set)) {
       await applyEditSet(
         { ...set, changes: [...(set.changes ?? []), { kind: "rename", from, to: at }] },
         `Rename to ${to.split("/").pop()}`,
@@ -64,6 +70,7 @@ async function renameFile(t: TreeTarget, to: string) {
     { path: from, kind: "deleted" },
     { path: at, kind: "created" },
   ]);
+  if (t.dir) treeMoved(t.root, t.path, to);
   followMove(from, at);
 }
 
