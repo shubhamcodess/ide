@@ -192,6 +192,8 @@ agent edits and pull requests. No screen draws its own.
 - Code keeps its colours. Unchanged stretches fold to one quiet line. A map at the right edge shows
   where the changes are.
 - A new or deleted file is one plain page that says so; never an empty half.
+- In the editor the same tones mark lines beside their numbers: a slim bar for added (`--c-add`) and
+  changed (accent), a notch where lines are gone. A click shows the old text and can put it back.
 - Its size is told at a glance: `+8 −2` and five small blocks in proportion.
 - A focused text box has one quiet edge (`accent-line`), never an outline as well. Buttons and rows
   keep their visible keyboard focus.

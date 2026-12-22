@@ -520,7 +520,8 @@ impl Module for GitModule {
                     .and_then(Value::as_str)
                     .ok_or_else(|| fail("`path` is required"))?
                     .to_owned();
-                view(&p, move |r| read::file_at(r, &rev, &path)).await
+                let dir = PathBuf::from(root_of(&p)?);
+                view(&p, move |r| read::file_at(r, &dir, &rev, &path)).await
             }
             "git.blame" => {
                 let path = p

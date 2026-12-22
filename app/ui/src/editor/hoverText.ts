@@ -262,3 +262,15 @@ export function tokens(code: string): Tok[] {
               : "",
   }));
 }
+
+/** Colours one line of code, its comment and calls included, without knowing the file. */
+export function lineTokens(line: string): Tok[] {
+  const note = line.match(/^\s*(\/\*|\*)|\/\/(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+  const code = note ? line.slice(0, note.index) : line;
+  const list = tokens(code);
+  const out = list.map((t, i) =>
+    !t.cls && /^[\w$]+$/.test(t.text) && list[i + 1]?.text === "(" ? { ...t, cls: "t-fn" } : t,
+  );
+  if (code.length < line.length) out.push({ text: line.slice(code.length), cls: "t-comment" });
+  return out;
+}

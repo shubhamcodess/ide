@@ -6,6 +6,7 @@ mod common;
 
 use common::*;
 use serde_json::json;
+use std::path::Path;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stage_hunks_and_lines_commit_and_undo() {
@@ -528,6 +529,15 @@ async fn views_log_show_blame_and_worktree_diff() {
     )
     .await;
     assert_eq!(older["text"], "one\n");
+    // From a folder inside the worktree, paths are that folder's.
+    std::fs::create_dir_all(Path::new(&r).join("sub")).unwrap();
+    let above = call(
+        &k,
+        "git.file",
+        json!({ "root": Path::new(&r).join("sub"), "path": "a.txt" }),
+    )
+    .await;
+    assert_eq!(above["exists"], false, "{above}");
     let missing = call(&k, "git.file", json!({ "root": r, "path": "nope.txt" })).await;
     assert_eq!(missing["exists"], false);
     assert!(

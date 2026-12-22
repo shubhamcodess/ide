@@ -57,16 +57,24 @@ export async function compareWithClipboard(root: string, path: string) {
 }
 
 /** Loads both sides for a diff view's props. */
+export interface HeadFile {
+  text: string | null;
+  exists: boolean;
+  binary: boolean;
+}
+/** A file at the last commit. Asked from its own folder, so a workspace of many repositories works. */
+export function headOf(file: string): Promise<HeadFile> {
+  const cut = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"));
+  return call<HeadFile>("git.file", { root: file.slice(0, cut) || "/", path: file.slice(cut + 1) });
+}
+
 export async function loadSides(
   p: Record<string, string>,
 ): Promise<{ left: string; right: string; leftLabel: string; rightLabel: string }> {
   const root = p.root ?? "";
   if (p.mode === "head") {
     const path = p.path ?? "";
-    const head = await call<{ text: string | null; exists: boolean; binary: boolean }>("git.file", {
-      root,
-      path,
-    });
+    const head = await headOf(`${root.replace(/[\\/]+$/, "")}/${path}`);
     if (head.binary) throw new Error(`${path} is binary`);
     return {
       left: head.text ?? "",

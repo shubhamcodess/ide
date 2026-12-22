@@ -213,3 +213,52 @@ input[type="checkbox"]:indeterminate::before {
   background: var(--c-control);
   color: var(--c-fg);
 }
+
+/* Changes since the last commit, beside the line numbers; wider under the pointer than it looks */
+.cm-host .cm-change-gutter .cm-gutterElement {
+  position: relative;
+  width: 8px;
+}
+.cm-change {
+  position: absolute;
+  inset: 0 3px 0 2px;
+}
+.cm-change.add {
+  background: var(--c-add);
+}
+.cm-change.mod {
+  background: var(--c-accent);
+}
+/* Lines gone: a notch on the edge they were at. */
+.cm-change:is(.del, .end) {
+  right: 0;
+  height: 8px;
+  background: var(--c-del);
+}
+.cm-change.del {
+  top: -4px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.cm-change.end {
+  top: auto;
+  bottom: -4px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.cm-host .cm-change-gutter:hover .cm-change:is(.add, .mod) {
+  right: 1px;
+}
+.change-old {
+  max-height: 260px;
+  padding: var(--sp-3) 0;
+  overflow: auto;
+  background: var(--c-del-line);
+  font: var(--fs-code) / 1.5 var(--font-mono);
+}
+.change-old-line {
+  min-height: 1.5em;
+  padding: 0 14px;
+  white-space: pre;
+}
+.change-more {
+  padding: var(--sp-2) 14px 0;
+}

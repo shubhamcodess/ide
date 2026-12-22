@@ -2,6 +2,8 @@
 //! branches, tags, stashes, submodules, conflicts and the operation in
 //! progress. Parsers are pure functions so they are tested without git.
 
+use std::path::Path;
+
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -598,15 +600,26 @@ pub(crate) fn submodules(repo: &Repo) -> R<Value> {
 
 /// A file's text at a revision (`HEAD` by default; `:` for the index), for
 /// comparing with the working copy. `path` is relative to the repository
-/// folder given as `root`.
-pub(crate) fn file_at(repo: &Repo, rev: &str, path: &str) -> R<Value> {
+/// folder given as `root` (`dir`), which may lie inside the worktree.
+pub(crate) fn file_at(repo: &Repo, dir: &Path, rev: &str, path: &str) -> R<Value> {
     if path.is_empty() || path.split('/').any(|s| s == "..") {
         return Err(crate::fail(format!("invalid path `{path}`")));
     }
-    let spec = if rev == ":" {
-        format!(":./{path}")
+    // git runs at the top of the worktree: say where `dir` is below it.
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let below = real(dir)
+        .strip_prefix(real(&repo.root))
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let full = if below.is_empty() {
+        path.to_owned()
     } else {
-        format!("{rev}:./{path}")
+        format!("{below}/{path}")
+    };
+    let spec = if rev == ":" {
+        format!(":./{full}")
+    } else {
+        format!("{rev}:./{full}")
     };
     let (text, binary) = blob_text(repo, &spec)?;
     Ok(json!({

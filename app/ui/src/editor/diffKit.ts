@@ -32,7 +32,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
-import { tokens } from "./hoverText";
+import { lineTokens } from "./hoverText";
 
 export interface DiffInput {
   before: string;
@@ -62,18 +62,11 @@ function codeColours(path: string): Extension {
     for (const { from, to } of view.visibleRanges) {
       for (let at = from; at <= to; ) {
         const line = view.state.doc.lineAt(at);
-        const note = line.text.match(/^\s*(\/\*|\*)|\/\/(?=(?:[^"]*"[^"]*")*[^"]*$)/);
-        const code = note ? line.text.slice(0, note.index) : line.text;
         let o = line.from;
-        const list = tokens(code);
-        list.forEach((t, i) => {
-          const call = !t.cls && /^[\w$]+$/.test(t.text) && list[i + 1]?.text === "(";
-          const cls = call ? "t-fn" : t.cls;
-          if (cls) out.push(Decoration.mark({ class: cls }).range(o, o + t.text.length));
+        for (const t of lineTokens(line.text)) {
+          if (t.cls) out.push(Decoration.mark({ class: t.cls }).range(o, o + t.text.length));
           o += t.text.length;
-        });
-        if (note && code.length < line.text.length)
-          out.push(Decoration.mark({ class: "t-comment" }).range(line.from + code.length, line.to));
+        }
         at = line.to + 1;
       }
     }

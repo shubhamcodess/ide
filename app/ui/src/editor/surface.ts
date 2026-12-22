@@ -40,11 +40,12 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
-import { createEffect, createRoot } from "solid-js";
+import { createEffect, createRoot, on } from "solid-js";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import { buildIssues } from "./buildErrors";
+import { ChangeMarks } from "./changeMarks";
 import {
   DocSession,
   type Fold,
@@ -61,6 +62,7 @@ import { editorMenu } from "./menu";
 import { goToDeclaration, isLibrary } from "./navigate";
 import { refreshRunLenses, runGutter } from "./runGutter";
 import {
+  gitTick,
   openEditors,
   setActiveFile,
   setActiveSurface,
@@ -459,6 +461,7 @@ export async function openSurface(
 
   // Set below, before anything the person does can reach it.
   let surface: EditorSurface;
+  const changes = isLibrary(root) ? null : new ChangeMarks(root, path);
   const activate = () => {
     setActiveSurface(surface);
     setActiveFile({ root, path });
@@ -526,6 +529,7 @@ export async function openSurface(
           },
         }),
         doc.snap.language === "java" || doc.snap.language === "kotlin" ? runGutter : [],
+        changes?.extension ?? [],
         highlightActiveLineGutter(),
         highlightSpecialChars(),
         history(),
@@ -586,6 +590,7 @@ export async function openSurface(
             // Reloaded from disk: the document reopens instead of taking edits.
             lsp?.changed(() => view.state.doc.toString());
           } else if (u.docChanged) {
+            changes?.changed();
             const edits = toEdits(u);
             lsp?.changed(() => view.state.doc.toString());
             void doc
@@ -643,9 +648,13 @@ export async function openSurface(
     refreshTokens();
     refreshStructure();
   };
-  const onFocus = () => void reloadFromDisk();
+  const onFocus = () => {
+    void reloadFromDisk();
+    // A commit or checkout may have been made outside.
+    void changes?.reload();
+  };
   const onVisible = () => {
-    if (document.visibilityState === "visible") void reloadFromDisk();
+    if (document.visibilityState === "visible") onFocus();
   };
   window.addEventListener("focus", onFocus);
   document.addEventListener("visibilitychange", onVisible);
@@ -683,6 +692,11 @@ export async function openSurface(
 
   view.dispatch({ effects: setFolds.of(doc.snap.folding ?? []) });
   issues("syntax", doc.snap.issues ?? []);
+  changes?.attach(view);
+  const dropGit = createRoot((dispose) => {
+    createEffect(on(gitTick, () => void changes?.reload(), { defer: true }));
+    return dispose;
+  });
   const dropBuild = createRoot((dispose) => {
     createEffect(() => {
       const list = buildIssues[file] ?? [];
@@ -831,6 +845,8 @@ export async function openSurface(
       clearTimeout(tokenTimer);
       clearTimeout(structureTimer);
       dropBuild();
+      dropGit();
+      changes?.destroy();
       lsp?.dispose();
       if (openEditors.get(file) === surface) {
         openEditors.delete(file);
