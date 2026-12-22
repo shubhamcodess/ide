@@ -59,7 +59,7 @@ import {
   TOKEN_KINDS,
   unix,
 } from "./doc";
-import { fileInfo } from "./fileActions";
+import { type FileInfo, fileInfo } from "./fileActions";
 import { hover, hoverAtCursor } from "./hover";
 import { Inheritance, inheritGutter } from "./inherit";
 import { issueNote } from "./issueNote";
@@ -82,6 +82,7 @@ import {
   openEditors,
   setActiveFile,
   setActiveSurface,
+  setEncodings,
   stickyLinesOn,
   unsavedText,
   usageCounts,
@@ -142,6 +143,8 @@ export interface EditorSurface {
   /** Open the find bar (with replace focused when asked); loads search on first use. */
   find(replace: boolean): Promise<void>;
   gotoLine(line: number, col?: number): void;
+  /** Writes the file in another encoding, with what is unsaved. */
+  convert(encoding: string): Promise<FileInfo>;
   /** In a pom.xml: to what the name at the cursor leads to. */
   followName?: () => void;
   destroy(): void;
@@ -545,6 +548,11 @@ export async function openSurface(
   const isDirty = () => !view.state.doc.eq(saved);
   /** While it saves by itself, unsaved text is not worth a mark. */
   const tellDirty = () => opts.onDirty?.(isDirty() && (!autoSave() || stuck));
+  /** The daemon's document anew: it knows the file's line ends, encoding and version. */
+  const reopen = async (text: string) => {
+    await doc.reopen(text);
+    if (doc.snap.encoding) setEncodings(file, doc.snap.encoding);
+  };
   /** One save at a time: the next one must know the version the last one wrote. */
   const saveNow = () => {
     clearTimeout(saveTimer);
@@ -572,7 +580,7 @@ export async function openSurface(
         {
           label: "Keep mine",
           run: attempt(async () => {
-            await doc.reopen(view.state.doc.toString());
+            await reopen(view.state.doc.toString());
             await saveNow();
           }),
         },
@@ -751,7 +759,7 @@ export async function openSurface(
     } finally {
       reloading = false;
     }
-    await doc.reopen(disk);
+    await reopen(disk);
     saved = view.state.doc;
     stuck = false;
     tellDirty();
@@ -782,7 +790,7 @@ export async function openSurface(
     if (disk == null) return;
     // Only its line ends changed: the next save must know them.
     if (disk === cur) {
-      if (doc.snap.disk_version && version !== doc.snap.disk_version) await doc.reopen(cur);
+      if (doc.snap.disk_version && version !== doc.snap.disk_version) await reopen(cur);
       return;
     }
     await take(disk, false);
@@ -833,6 +841,7 @@ export async function openSurface(
     }
     view.dispatch({ effects: setTokens.of({ from: 0, to: s.doc.length, set: first.finish() }) });
   }
+  if (doc.snap.encoding) setEncodings(file, doc.snap.encoding);
   opts.onCursor?.({ line: 1, col: 1 });
   // Unsaved text from when this file's tab was last hidden comes back.
   const kept = unsavedText.get(file);
@@ -1023,6 +1032,13 @@ export async function openSurface(
       }
       view.dispatch({ changes: { from: start, to: start + n }, userEvent: "delete" });
       return times;
+    },
+    async convert(encoding) {
+      await saving;
+      const r = await call<FileInfo>("file.set", { root, path, encoding });
+      await reopen(view.state.doc.toString());
+      if (isDirty()) await saveNow();
+      return r;
     },
     followName: isPom(path)
       ? () => void goFromPom(view, { root, path }, view.state.selection.main.head)

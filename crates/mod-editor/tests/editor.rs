@@ -458,3 +458,82 @@ async fn copies_and_packages_in_one_row() {
     assert!(!t.path().join("b.txt").exists());
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_keeps_its_encoding() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = core_index::canonical(tmp.path());
+    let root = base.join("w");
+    std::fs::create_dir_all(&root).unwrap();
+    let on_disk = |f: &str| std::fs::read(root.join(f)).unwrap();
+    std::fs::write(root.join("a.txt"), b"caf\xe9\r\n").unwrap();
+    let k = start(&base).await;
+    let a = json!({ "root": root, "path": "a.txt" });
+    assert_eq!(call(&k, "file.read", a.clone()).await["text"], "café\r\n");
+    let d = call(&k, "doc.open", a.clone()).await;
+    assert_eq!(d["encoding"]["name"], "ISO-8859-1");
+    let edit = |d: &Value, text: &str| {
+        let at = json!({ "line": 0, "col": 0 });
+        json!({ "id": d["id"], "version": d["version"],
+            "edits": [{ "range": { "start": at, "end": at }, "text": text }] })
+    };
+    call(&k, "doc.edit", edit(&d, "ñ")).await;
+    call(&k, "doc.save", json!({ "id": d["id"] })).await;
+    assert_eq!(on_disk("a.txt"), b"\xf1caf\xe9\r\n");
+
+    // A character that it does not have is said, and nothing is written.
+    let d = call(&k, "doc.open", a.clone()).await;
+    call(&k, "doc.edit", edit(&d, "€")).await;
+    let e = err(&k, "doc.save", json!({ "id": d["id"] })).await;
+    assert!(e.contains("`€` does not exist in ISO-8859-1"), "{e}");
+    assert_eq!(on_disk("a.txt"), b"\xf1caf\xe9\r\n");
+    // So does another writer, such as a rename across files.
+    let w = json!({ "root": root, "path": "a.txt", "text": "é\n", "keep_eol": true });
+    call(&k, "file.write", w).await;
+    assert_eq!(on_disk("a.txt"), b"\xe9\r\n");
+
+    // Converted, with its mark, and line ends changed in it.
+    let set = |more: Value| {
+        let mut p = json!({ "root": root, "path": "a.txt" });
+        p.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        p
+    };
+    let i = call(&k, "file.set", set(json!({ "encoding": "UTF-16LE" }))).await;
+    assert_eq!(i["encoding"], json!({ "name": "UTF-16LE", "bom": true }));
+    call(&k, "file.set", set(json!({ "eol": "lf" }))).await;
+    assert_eq!(on_disk("a.txt"), b"\xff\xfe\xe9\0\n\0");
+    call(&k, "file.set", set(json!({ "encoding": "UTF-8" }))).await;
+    assert_eq!(on_disk("a.txt"), "é\n".as_bytes());
+
+    // Read with another, over a rename, and found again.
+    std::fs::write(root.join("a.txt"), b"\xcf\xf0").unwrap();
+    call(&k, "file.set", set(json!({ "read_as": "windows-1251" }))).await;
+    assert_eq!(call(&k, "file.read", a).await["text"], "Пр");
+    call(
+        &k,
+        "file.rename",
+        json!({ "root": root, "from": "a.txt", "to": "b.txt" }),
+    )
+    .await;
+    let b = json!({ "root": root, "path": "b.txt" });
+    assert_eq!(call(&k, "file.read", b.clone()).await["text"], "Пр");
+    // Text that is not in the chosen encoding is never written back.
+    call(
+        &k,
+        "file.set",
+        json!({ "root": root, "path": "b.txt", "read_as": "UTF-8" }),
+    )
+    .await;
+    let w = json!({ "root": root, "path": "b.txt", "text": "x" });
+    let e = err(&k, "file.write", w).await;
+    assert!(e.contains("not all UTF-8"), "{e}");
+    call(
+        &k,
+        "file.set",
+        json!({ "root": root, "path": "b.txt", "read_as": "" }),
+    )
+    .await;
+    assert_eq!(call(&k, "file.read", b).await["text"], "Ïð");
+}

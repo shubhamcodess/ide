@@ -50,6 +50,7 @@ plugin-sdk = { path = "crates/plugin-sdk" }
 # Third party (each justified in docs/dependencies.md, rule L6)
 async-trait = "0.1"
 crc32c = "0.6"
+encoding_rs = "0.8"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.3"
 keyring = { version = "3", default-features = false }

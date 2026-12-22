@@ -4,6 +4,13 @@
  * and comments come through as they were written.
  */
 
+/** Files laid out by the program itself: JSON here, XML and YAML in the daemon. */
+export function layoutOf(path: string): "json" | "xml" | "yaml" | null {
+  if (/\.(xml|xsd|xsl|xslt|wsdl|pom|fxml|jrxml|iml)$/i.test(path)) return "xml";
+  const data = dataFormat(path);
+  return data === "properties" ? null : data;
+}
+
 export type DataFormat = "json" | "yaml" | "properties";
 
 export function dataFormat(path: string): DataFormat | null {

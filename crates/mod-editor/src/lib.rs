@@ -19,6 +19,7 @@
 
 mod diff;
 mod docs;
+mod encoding;
 mod files;
 mod nav;
 mod paths;
@@ -291,9 +292,11 @@ fn git_text(root: &Path, against: &str, path: &str) -> R<Option<String>> {
     let bytes = Git::new()
         .show_file(root, rev, path)
         .map_err(|e| fail(e.to_string()))?;
-    Ok(bytes.map(|b| {
-        String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-    }))
+    // Read as the file beside it is, or every line with an accent would seem changed.
+    let chosen = paths::inside(root, path)
+        .ok()
+        .and_then(|f| encoding::chosen(&f));
+    Ok(bytes.map(|b| encoding::decode(&b, chosen.as_ref()).text))
 }
 
 impl EditorModule {
@@ -445,6 +448,10 @@ impl EditorModule {
                     .and_then(|d| d.text.as_deref())
                     .or(given)
                     .is_some_and(files::crlf);
+                let encoding = disk
+                    .as_ref()
+                    .map(|d| d.encoding.clone())
+                    .unwrap_or_default();
                 let (text, disk_version) = match (o.text, disk) {
                     (Some(t), d) => (t, d.map(|d| d.version)),
                     (None, Some(d)) if d.binary => return Err(fail(format!("`{path}` is binary"))),
@@ -457,7 +464,7 @@ impl EditorModule {
                 let registry = self.registry()?;
                 let text = files::line_ends(&text, false);
                 self.docs
-                    .open(&registry, root, path, text, crlf, disk_version)
+                    .open(&registry, root, path, text, crlf, encoding, disk_version)
             }
             "doc.edit" => self.docs.edit(&params(p)?),
             "doc.tokens" => self.docs.tokens(&params(p)?),
@@ -467,18 +474,7 @@ impl EditorModule {
             }
             "doc.save" => {
                 let DocId { id } = params(p)?;
-                let (root, path, text, crlf, disk) = self.docs.content(id)?;
-                let wp = files::WriteParams {
-                    root,
-                    path,
-                    text: if crlf {
-                        files::line_ends(&text, true)
-                    } else {
-                        text
-                    },
-                    keep_eol: false,
-                    expected_version: Some(disk),
-                };
+                let wp = self.docs.content(id)?;
                 let res = blocking(move || files::write(&wp)).await?;
                 let version = res
                     .get("version")
@@ -774,6 +770,7 @@ impl Module for EditorModule {
             .map_err(|e| fail(e.to_string()))?
             .with_plain(&mod_lang_config::languages());
         let _ = self.trash.set(cache.join("trash"));
+        encoding::remember_in(cache.join("encodings.json"));
         self.nav.set_dir(cache.join("session"));
         let _ = self.registry.set(Arc::new(registry));
         Ok(())

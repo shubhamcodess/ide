@@ -13,6 +13,7 @@ use core_index::Oid;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::encoding::{self, Encoding};
 use crate::paths::{inside, normal};
 use crate::{R, fail};
 
@@ -65,14 +66,45 @@ fn executable(_: &Path) -> Option<bool> {
 }
 
 /// How a file is kept: its line ends (`null` when it has no lines or is not
-/// text) and whether it may be run (`null` where the system does not say).
+/// text), its encoding (`null` when it is not text) and whether it may be run
+/// (`null` where the system does not say).
 pub(crate) fn info(root: &Path, rel: &str) -> R<Value> {
     let full = inside(root, rel)?;
-    let text = read(root, rel)?.text;
+    let FileText {
+        text,
+        encoding,
+        broken,
+        ..
+    } = read(root, rel)?;
     let eol = text
+        .as_deref()
         .filter(|t| t.contains('\n'))
-        .map(|t| if crlf(&t) { "crlf" } else { "lf" });
-    Ok(json!({ "eol": eol, "executable": executable(&full) }))
+        .map(|t| if crlf(t) { "crlf" } else { "lf" });
+    let encoding = text.is_some().then(|| encoding_json(&encoding));
+    Ok(
+        json!({ "eol": eol, "encoding": encoding, "broken": broken, "executable": executable(&full) }),
+    )
+}
+
+pub(crate) fn encoding_json(e: &Encoding) -> Value {
+    json!({ "name": e.name, "bom": e.bom })
+}
+
+/// The text in the encoding, or what stands in the way.
+fn encoded(text: &str, e: &Encoding) -> R<Vec<u8>> {
+    encoding::encode(text, e).map_err(|c| {
+        fail(format!(
+            "`{c}` does not exist in {}: convert the file to UTF-8 to keep it",
+            e.name
+        ))
+    })
+}
+
+fn unreadable(rel: &str, e: &Encoding) -> plugin_sdk::PluginError {
+    fail(format!(
+        "`{rel}` is not all {}: writing it would lose characters. Open it with its own encoding first",
+        e.name
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,6 +114,12 @@ pub(crate) struct SetParams {
     /// `lf` or `crlf`.
     #[serde(default)]
     eol: Option<String>,
+    /// Convert the file to this encoding.
+    #[serde(default)]
+    encoding: Option<String>,
+    /// Read the file with this encoding from now on; empty finds it again.
+    #[serde(default)]
+    read_as: Option<String>,
     #[serde(default)]
     executable: Option<bool>,
 }
@@ -89,6 +127,36 @@ pub(crate) struct SetParams {
 /// Changes how a file is kept, not what it says.
 pub(crate) fn set(p: &SetParams) -> R<Value> {
     let full = inside(&p.root, &p.path)?;
+    let known = |name: &str| {
+        encoding::named(name).ok_or_else(|| fail(format!("unknown encoding `{name}`")))
+    };
+    if let Some(name) = &p.read_as {
+        if name.is_empty() {
+            encoding::choose(&full, None);
+        } else {
+            known(name)?;
+            encoding::choose(&full, Some(name));
+        }
+    }
+    if let Some(name) = &p.encoding {
+        let to = known(name)?;
+        let old = std::fs::read(&full).map_err(|e| io(&full, &e))?;
+        let was = encoding::chosen(&full);
+        if encoding::binary(&old, was.as_ref()) {
+            return Err(fail(format!("`{}` is not a text file", p.path)));
+        }
+        let d = encoding::decode(&old, was.as_ref());
+        if d.broken {
+            return Err(unreadable(&p.path, &d.encoding));
+        }
+        let new = encoded(&d.text, &to)?;
+        if new != old {
+            atomic_write(&full, &new)?;
+        }
+        // What is found without being told needs no note.
+        let found = encoding::decode(&new, None).encoding == to;
+        encoding::choose(&full, (!found).then_some(name));
+    }
     if let Some(eol) = &p.eol {
         let crlf = match eol.as_str() {
             "lf" => false,
@@ -97,19 +165,29 @@ pub(crate) fn set(p: &SetParams) -> R<Value> {
         };
         // Bytes, as text that is not UTF-8 must come through whole.
         let old = std::fs::read(&full).map_err(|e| io(&full, &e))?;
-        if old.iter().take(8000).any(|b| *b == 0) {
+        let was = encoding::chosen(&full);
+        if encoding::binary(&old, was.as_ref()) {
             return Err(fail(format!("`{}` is not a text file", p.path)));
         }
-        let mut new = Vec::with_capacity(old.len());
-        for (i, b) in old.iter().enumerate() {
-            if *b == b'\r' && old.get(i + 1) == Some(&b'\n') {
-                continue;
+        let d = encoding::decode(&old, was.as_ref());
+        let new = if d.encoding.name.starts_with("UTF-16") {
+            if d.broken {
+                return Err(unreadable(&p.path, &d.encoding));
             }
-            if *b == b'\n' && crlf {
-                new.push(b'\r');
+            encoded(&line_ends(&d.text, crlf), &d.encoding)?
+        } else {
+            let mut new = Vec::with_capacity(old.len());
+            for (i, b) in old.iter().enumerate() {
+                if *b == b'\r' && old.get(i + 1) == Some(&b'\n') {
+                    continue;
+                }
+                if *b == b'\n' && crlf {
+                    new.push(b'\r');
+                }
+                new.push(*b);
             }
-            new.push(*b);
-        }
+            new
+        };
         if new != old {
             atomic_write(&full, &new)?;
         }
@@ -149,6 +227,10 @@ pub(crate) struct FileText {
     pub(crate) size: u64,
     pub(crate) binary: bool,
     pub(crate) text: Option<String>,
+    #[serde(skip)]
+    pub(crate) encoding: Encoding,
+    /// Some bytes have no character in it.
+    pub(crate) broken: bool,
 }
 
 pub(crate) fn read(root: &Path, rel: &str) -> R<FileText> {
@@ -164,18 +246,19 @@ pub(crate) fn read(root: &Path, rel: &str) -> R<FileText> {
             size: meta.len(),
             binary: false,
             text: None,
+            encoding: Encoding::default(),
+            broken: false,
         });
     }
     let bytes = std::fs::read(&full).map_err(|e| io(&full, &e))?;
-    let binary = bytes.iter().take(8000).any(|b| *b == 0);
+    let chosen = encoding::chosen(&full);
+    let binary = encoding::binary(&bytes, chosen.as_ref());
     let version = version(&bytes);
-    let text = if binary {
-        None
+    let (text, encoding, broken) = if binary {
+        (None, Encoding::default(), false)
     } else {
-        Some(
-            String::from_utf8(bytes)
-                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
-        )
+        let d = encoding::decode(&bytes, chosen.as_ref());
+        (Some(d.text), d.encoding, d.broken)
     };
     Ok(FileText {
         path: normal(rel),
@@ -183,6 +266,8 @@ pub(crate) fn read(root: &Path, rel: &str) -> R<FileText> {
         size: meta.len(),
         binary,
         text,
+        encoding,
+        broken,
     })
 }
 
@@ -230,6 +315,9 @@ pub(crate) struct WriteParams {
     /// Keep the line ends the file has, whatever `text` has.
     #[serde(default)]
     pub(crate) keep_eol: bool,
+    /// Write it so; without it a file keeps the encoding it has, and a new one is UTF-8.
+    #[serde(skip)]
+    pub(crate) encoding: Option<Encoding>,
 }
 
 fn some<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
@@ -243,10 +331,19 @@ pub(crate) fn write(p: &WriteParams) -> R<Value> {
         return Err(fail(format!("`{}` is a directory", p.path)));
     }
     let mut as_it_was = None;
+    let mut encoding = p.encoding.clone();
+    let chosen = encoding::chosen(&full);
     let current = match std::fs::read(&full) {
         Ok(b) => {
-            if p.keep_eol {
-                as_it_was = Some(crlf(&String::from_utf8_lossy(&b)));
+            if !encoding::binary(&b, chosen.as_ref()) {
+                let d = encoding::decode(&b, chosen.as_ref());
+                if d.broken {
+                    return Err(unreadable(&p.path, &d.encoding));
+                }
+                if p.keep_eol {
+                    as_it_was = Some(crlf(&d.text));
+                }
+                encoding.get_or_insert(d.encoding);
             }
             Some(version(&b))
         }
@@ -263,10 +360,9 @@ pub(crate) fn write(p: &WriteParams) -> R<Value> {
         )));
     }
     let text = as_it_was.map_or_else(|| p.text.clone(), |crlf| line_ends(&p.text, crlf));
-    atomic_write(&full, text.as_bytes())?;
-    Ok(
-        json!({ "path": normal(&p.path), "version": version(text.as_bytes()), "created": current.is_none() }),
-    )
+    let bytes = encoded(&text, &encoding.or(chosen).unwrap_or_default())?;
+    atomic_write(&full, &bytes)?;
+    Ok(json!({ "path": normal(&p.path), "version": version(&bytes), "created": current.is_none() }))
 }
 
 pub(crate) fn create(root: &Path, rel: &str, text: Option<&str>, dir: bool) -> R<()> {
@@ -303,7 +399,9 @@ pub(crate) fn rename(root: &Path, from: &str, to: &str) -> R<()> {
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent).map_err(|e| io(parent, &e))?;
     }
-    std::fs::rename(&src, &dst).map_err(|e| io(&src, &e))
+    std::fs::rename(&src, &dst).map_err(|e| io(&src, &e))?;
+    encoding::moved(&src, &dst);
+    Ok(())
 }
 
 fn copy_all(src: &Path, dst: &Path) -> std::io::Result<()> {

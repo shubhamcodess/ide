@@ -1,7 +1,7 @@
 /** The editor view: an EditorSurface bound to one file of a root folder. */
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
-import { notify } from "../core/notify";
 import { EditorTools } from "./EditorTools";
+import { saveFailed } from "./encoding";
 import {
   activeSurface,
   pendingGoto,
@@ -50,7 +50,7 @@ export function RealEditor(props: { root: string; path: string; onDirty?: (d: bo
           props.onDirty?.(d);
         },
         onGone: (g) => setGoneFiles(fileKey(), g),
-        onError: (m) => notify({ kind: "error", text: `Could not save ${props.path}: ${m}` }),
+        onError: (m) => saveFailed({ root: props.root, path: props.path }, m),
       });
       if (gone) surface.destroy();
       else {

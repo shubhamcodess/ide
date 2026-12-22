@@ -13,7 +13,8 @@ import { askName, join, type Place, parseName, placesFor, sourceRoot } from "../
 import { applyEditSet, type Change, type EditSet } from "./apply";
 import { projectOf, runLens } from "./codeTools";
 import { currentText } from "./compare";
-import { type DataFormat, dataFormat, formatJson, keyPath, sortProperties } from "./data";
+import { type DataFormat, dataFormat, formatJson, keyPath, layoutOf, sortProperties } from "./data";
+import type { Encoding, Pos } from "./doc";
 import { openFind, setFind } from "./find";
 import { goTo } from "./goto";
 import { offerEditSet } from "./preview";
@@ -490,14 +491,38 @@ export async function tidy(f: FileAt, dir: boolean, what: "format" | "organize_i
 /** The indentation a JSON file has. */
 const unitOf = (text: string) => /^([ \t]+)\S/m.exec(text)?.[1] ?? "  ";
 
+/** The place in `after` with as much text before it as `at` has in `before`. */
+export function sameInk(before: string, after: string, at: Pos): Pos {
+  const lines = before.split("\n");
+  const head = [...lines.slice(0, at.line), (lines[at.line] ?? "").slice(0, at.col)].join("");
+  let left = head.replace(/\s/g, "").length;
+  let i = 0;
+  while (i < after.length && left > 0) if (!/\s/.test(after[i++] ?? " ")) left--;
+  const done = after.slice(0, i).split("\n");
+  return { line: done.length - 1, col: done.at(-1)?.length ?? 0 };
+}
+
 export async function formatData(f: FileAt, sort = false) {
   const label = sort ? "Sort keys" : "Format";
   try {
     const text = await textNow(f);
-    const kind = dataFormat(f.path);
+    const kind = layoutOf(f.path);
     const next =
-      kind === "json" ? formatJson(text, unitOf(text), sort) : sort ? sortProperties(text) : text;
+      kind === "json"
+        ? formatJson(text, unitOf(text), sort)
+        : sort
+          ? sortProperties(text)
+          : kind
+            ? (await call<{ text: string }>("data.format", { text, format: kind })).text
+            : text;
+    const ed = openEditors.get(abs(f));
+    const at = ed?.at();
     await rewrite(f, text, next, label);
+    if (ed && at && !sort) {
+      // Only white space moved: the cursor stays at its character.
+      const place = sameInk(text, next, at);
+      ed.gotoLine(place.line + 1, place.col + 1);
+    }
   } catch (e) {
     failed(`${label} failed`)(e);
   }
@@ -629,9 +654,12 @@ export function compose(f: FileAt, what: string) {
 
 export interface FileInfo {
   eol: "lf" | "crlf" | null;
+  encoding: Encoding | null;
   executable: boolean | null;
+  /** Bytes that its encoding has no character for. */
+  broken?: boolean;
 }
-const UNKNOWN: FileInfo = { eol: null, executable: null };
+const UNKNOWN: FileInfo = { eol: null, encoding: null, executable: null };
 /** For a menu that is about to open: a slow disk leaves its items out, not the menu. */
 export const fileInfo = (f: FileAt): Promise<FileInfo> =>
   Promise.race([

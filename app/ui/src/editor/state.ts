@@ -3,14 +3,12 @@
 import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
 import { remembered } from "../kit/Grip";
-import type { Issue, OutlineItem } from "./doc";
+import type { Encoding, Issue, OutlineItem } from "./doc";
 import type { Cursor, EditorSurface } from "./surface";
 
 export const [cursor, setCursor] = createSignal<Cursor | null>(null);
-export const [docInfo, setDocInfo] = createSignal<{
-  language: string | null;
-  crlf: boolean;
-} | null>(null);
+/** The encoding of each open file, by its whole path. */
+export const [encodings, setEncodings] = createStore<Record<string, Encoding>>({});
 
 /** Bumped after anything changes what git sees (stage, commit, discard): lists re-read. */
 export const [gitTick, setGitTick] = createSignal(0);

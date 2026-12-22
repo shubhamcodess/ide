@@ -7,9 +7,10 @@ import { findStack, setLens, state, switchWorkspace, toggleStack, ws } from "../
 import { unread } from "../core/notify";
 import { openPalette } from "../core/palette";
 import { status } from "../core/rpc";
+import { encodingLabel } from "../editor/encoding";
 import { goTo } from "../editor/goto";
 import { checking, lspLabel, lspState } from "../editor/lsp";
-import { activeFile, activeOutline, cursor, lineWho, work } from "../editor/state";
+import { activeFile, activeOutline, cursor, encodings, lineWho, work } from "../editor/state";
 import { scopeChain } from "../editor/sticky";
 import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
@@ -179,6 +180,11 @@ function Crumbs() {
   );
 }
 
+const encodingHere = () => {
+  const f = activeFile();
+  return f ? encodings[`${f.root.replace(/[\\/]+$/, "")}/${f.path}`] : undefined;
+};
+
 /** Who last changed the line the cursor is on. */
 const whoHere = () => {
   const f = activeFile();
@@ -251,6 +257,18 @@ export function StatusLine() {
           <span class="st num">
             Ln {c().line}, Col {c().col}
           </span>
+        )}
+      </Show>
+      <Show when={cursor() && encodingHere()}>
+        {(e) => (
+          <button
+            type="button"
+            class="st st-btn"
+            title="How this file keeps its characters: open it with another encoding, or convert it"
+            onClick={() => runCommand("file.encoding")}
+          >
+            {encodingLabel(e())}
+          </button>
         )}
       </Show>
       <Show when={lspState() !== "off"}>

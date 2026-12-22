@@ -15,8 +15,9 @@ import { absolute, loadBuild } from "../editor/build";
 import { changeSignature } from "../editor/changeSignature";
 import { copyReference, runTestAtCursor } from "../editor/codeTools";
 import { compareWithClipboard, compareWithHead } from "../editor/compare";
-import { dataFormat } from "../editor/data";
+import { dataFormat, layoutOf } from "../editor/data";
 import { stepProblem } from "../editor/EditorTools";
+import { pickEncoding } from "../editor/encoding";
 import {
   copyAsJson,
   copyKeyPath,
@@ -397,7 +398,7 @@ export function commands(): Command[] {
       category: "Code",
       run: () => {
         const f = activeFile();
-        if (f && dataFormat(f.path) === "json") void formatData(f);
+        if (f && layoutOf(f.path)) void formatData(f);
         else void formatFile();
       },
     },
@@ -436,6 +437,15 @@ export function commands(): Command[] {
         const f = activeFile();
         if (f && isJvm(f.path)) void goToTest(f);
         else notify({ kind: "info", text: "Open a Java or Kotlin class first." });
+      },
+    },
+    {
+      id: "file.encoding",
+      title: "Change the file’s encoding",
+      category: "File",
+      run: () => {
+        const f = activeFile();
+        if (f) void pickEncoding(f);
       },
     },
     {

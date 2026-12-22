@@ -8,10 +8,13 @@
 //!   or a Kotlin data class that reads this JSON. Answers `{text}`.
 //! - `data.convert {text, from, to}`: `json`, `yaml` or `properties` as
 //!   another of them. Answers `{text}`.
+//! - `data.format {text, format}`: `xml` or `yaml` laid out again, white space
+//!   only. Answers `{text}`.
 
 pub mod convert;
 pub mod generate;
 pub mod json;
+pub mod layout;
 pub mod sample;
 pub mod shape;
 
@@ -24,7 +27,12 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 /// Commands this module contributes.
-pub const COMMANDS: &[&str] = &["code.sample", "code.from_json", "data.convert"];
+pub const COMMANDS: &[&str] = &[
+    "code.sample",
+    "code.from_json",
+    "data.convert",
+    "data.format",
+];
 
 pub(crate) fn fail(msg: impl Into<String>) -> PluginError {
     PluginError::Failed(msg.into())
@@ -44,6 +52,12 @@ struct SampleParams {
     col: usize,
     #[serde(default)]
     text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FormatParams {
+    text: String,
+    format: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -129,6 +143,16 @@ impl Module for ShapesModule {
             "data.convert" => {
                 let q: ConvertParams = params(p)?;
                 Ok(json!({ "text": convert::convert(&q.text, q.from, q.to).map_err(fail)? }))
+            }
+            "data.format" => {
+                let q: FormatParams = params(p)?;
+                let text = q.text.replace("\r\n", "\n");
+                let out = match q.format.as_str() {
+                    "xml" => layout::xml(&text),
+                    "yaml" => layout::yaml(&text),
+                    other => Err(format!("`{other}` cannot be laid out")),
+                };
+                Ok(json!({ "text": out.map_err(fail)? }))
             }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }

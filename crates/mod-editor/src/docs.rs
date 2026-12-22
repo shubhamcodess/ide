@@ -1,6 +1,8 @@
 //! Open documents: the daemon keeps a parsed copy of each open file so
 //! highlighting, outline, folding and syntax errors follow every edit.
 
+use crate::encoding::Encoding;
+use crate::files;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -74,6 +76,8 @@ struct Open {
     version: u64,
     /// The file's lines end with `\r\n`; `text` always has `\n`.
     crlf: bool,
+    /// How the file keeps its characters.
+    encoding: Encoding,
     /// Disk version when opened or last saved.
     disk: Option<String>,
 }
@@ -118,6 +122,7 @@ fn snapshot(o: &Open, id: u64) -> Value {
         "version": o.version,
         "disk_version": o.disk,
         "eol": if o.crlf { "crlf" } else { "lf" },
+        "encoding": files::encoding_json(&o.encoding),
         "language": language,
         "tokens": tokens,
         "outline": outline,
@@ -134,6 +139,7 @@ impl Docs {
         path: String,
         text: String,
         crlf: bool,
+        encoding: Encoding,
         disk: Option<String>,
     ) -> R<Value> {
         let name = std::path::Path::new(&path);
@@ -161,6 +167,7 @@ impl Docs {
             text,
             version: 1,
             crlf,
+            encoding,
             disk,
         };
         let snap = snapshot(&o, id);
@@ -228,16 +235,21 @@ impl Docs {
         })
     }
 
-    /// The text, location and disk version of an open document.
-    pub(crate) fn content(&self, id: u64) -> R<(PathBuf, String, String, bool, Option<String>)> {
+    /// An open document as it is written to its file.
+    pub(crate) fn content(&self, id: u64) -> R<files::WriteParams> {
         self.with(id, |o| {
-            Ok((
-                o.root.clone(),
-                o.path.clone(),
-                o.text.clone(),
-                o.crlf,
-                o.disk.clone(),
-            ))
+            Ok(files::WriteParams {
+                root: o.root.clone(),
+                path: o.path.clone(),
+                text: if o.crlf {
+                    files::line_ends(&o.text, true)
+                } else {
+                    o.text.clone()
+                },
+                expected_version: Some(o.disk.clone()),
+                keep_eol: false,
+                encoding: Some(o.encoding.clone()),
+            })
         })
     }
 

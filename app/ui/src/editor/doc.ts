@@ -45,12 +45,19 @@ export interface Fold {
   end: Pos;
   kind: string;
 }
+/** How a file keeps its characters as bytes. */
+export interface Encoding {
+  name: string;
+  /** It starts with a byte order mark. */
+  bom: boolean;
+}
 export interface Snapshot {
   id: number;
   root: string;
   path: string;
   version: number;
   language: string | null;
+  encoding?: Encoding;
   tokens: number[];
   issues: Issue[];
   outline: OutlineItem[];

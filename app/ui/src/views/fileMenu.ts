@@ -7,7 +7,8 @@ import { notify } from "../core/notify";
 import { inShell, openFile, opensOutside } from "../core/os";
 import { addLibrary } from "../editor/addLibrary";
 import { absolute, loadBuild } from "../editor/build";
-import { type DataFormat, dataFormat } from "../editor/data";
+import { type DataFormat, dataFormat, layoutOf } from "../editor/data";
+import { encodingLabel, pickEncoding } from "../editor/encoding";
 import {
   abs,
   askBuild,
@@ -112,17 +113,18 @@ export function buildItems(f: FileAt): MenuEntry[] {
 /** JSON, YAML and properties. `keys` when a cursor says which key is meant. */
 export function dataItems(f: FileAt, keys = false): MenuEntry[] {
   const kind = dataFormat(f.path);
-  if (!kind) return [];
+  const format: MenuItem[] = layoutOf(f.path)
+    ? [
+        keys
+          ? { label: "Format file", command: "code.format" }
+          : { label: "Format file", run: () => void formatData(f) },
+      ]
+    : [];
+  if (!kind) return format;
   const others = (["yaml", "json", "properties"] as const).filter((x) => x !== kind);
   const schema = f.path.endsWith(".avsc");
   return [
-    ...(kind === "json"
-      ? [
-          (keys
-            ? { label: "Format file", command: "code.format" }
-            : { label: "Format file", run: () => void formatData(f) }) as MenuItem,
-        ]
-      : []),
+    ...format,
     ...(kind !== "yaml" && !schema
       ? [{ label: "Sort keys", run: () => void formatData(f, true) }]
       : []),
@@ -158,6 +160,14 @@ export function keptItems(f: FileAt, info: FileInfo): MenuEntry[] {
           {
             label: "Line ends",
             items: [eol("lf", "Unix (LF)"), eol("crlf", "Windows (CRLF)")],
+          },
+        ]
+      : []),
+    ...(info.encoding
+      ? [
+          {
+            label: `Encoding: ${encodingLabel(info.encoding)}…`,
+            run: () => void pickEncoding(f),
           },
         ]
       : []),
