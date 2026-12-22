@@ -354,7 +354,7 @@ async function revert(steps: Step[]): Promise<string[]> {
 export async function undoRefactoring() {
   const last = lastApplied();
   if (!last) {
-    notify({ kind: "info", text: "There is no refactoring to undo." });
+    notify({ kind: "info", text: "There is nothing to undo." });
     return;
   }
   setLastApplied(null);

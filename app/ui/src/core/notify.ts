@@ -37,8 +37,12 @@ export function dismiss(id: number) {
 
 export function notify(n: { kind?: NoteKind; text: string; actions?: NoteAction[] }) {
   const last = shown().at(-1);
-  // The same message twice in a row is one notification.
-  if (last && last.text === n.text) return;
+  // The same message twice in a row is one notification; with actions the newer one
+  // takes its place, so its button acts on what just happened.
+  if (last && last.text === n.text) {
+    if (!n.actions?.length) return;
+    dismiss(last.id);
+  }
   const note: Note = {
     id: next++,
     kind: n.kind ?? "info",

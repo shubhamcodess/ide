@@ -538,6 +538,7 @@ async fn views_log_show_blame_and_worktree_diff() {
     )
     .await;
     assert_eq!(above["exists"], false, "{above}");
+    assert_eq!(above["repo"]["path"], "sub/a.txt", "{above}");
     let missing = call(&k, "git.file", json!({ "root": r, "path": "nope.txt" })).await;
     assert_eq!(missing["exists"], false);
     assert!(

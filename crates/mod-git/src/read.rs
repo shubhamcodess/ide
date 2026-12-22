@@ -625,6 +625,7 @@ pub(crate) fn file_at(repo: &Repo, dir: &Path, rev: &str, path: &str) -> R<Value
     Ok(json!({
         "rev": rev,
         "path": path,
+        "repo": { "root": repo.root, "path": full },
         "exists": text.is_some() || binary,
         "binary": binary,
         "text": text,

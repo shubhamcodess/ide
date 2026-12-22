@@ -1139,38 +1139,156 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  padding: var(--sp-3) var(--sp-4);
+  padding: var(--sp-4) var(--sp-4) var(--sp-2);
   border-bottom: var(--line-w) solid var(--c-line);
 }
-.find-row {
+/* One frame round the text and its own buttons; focus is the frame's one quiet edge */
+.fbox {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: 2px;
+  height: 28px;
+  padding: 0 3px 0 var(--sp-3);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  background: var(--c-canvas);
 }
-.find-gap {
-  width: 22px;
+.fbox:hover {
+  border-color: var(--c-line-strong);
+}
+.fbox:focus-within {
+  border-color: var(--c-accent-line);
+}
+.fbox.bad {
+  border-color: var(--c-danger);
+}
+.fbox > .icon {
   flex: none;
+  color: var(--c-fg-3);
 }
-.find-input {
+.fbox-lead {
+  flex: none;
+  min-width: 34px;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.fbox input {
   flex: 1;
   min-width: 0;
-  height: 26px;
-  padding: 0 var(--sp-3);
-  border: var(--line-w) solid var(--c-line-strong);
-  background: var(--c-canvas);
+  height: 100%;
+  padding: 0 var(--sp-2);
+  border: 0;
+  outline: none;
+  background: transparent;
   color: var(--c-fg);
   font-size: var(--fs-3);
 }
-.find-input:focus {
-  outline: none;
-  border-color: var(--c-accent);
+.fbox-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  line-height: 1;
 }
+.fbox-btn.word {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fbox-btn.words {
+  padding: 0 var(--sp-3);
+}
+.fbox-btn:hover:not(:disabled) {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+.fbox-btn.on {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.fbox-btn:disabled {
+  opacity: 0.45;
+}
+.find-foot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 22px;
+}
+.find-count {
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  flex: 1;
+  padding-left: var(--sp-1);
+}
+.find-count.bad {
+  color: var(--c-danger);
+}
+.find-file {
+  padding-left: var(--sp-4);
+}
+.find-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.find-file .meta {
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.find-dir {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.find-match {
+  padding-left: var(--sp-4);
+}
+.find-line {
+  flex: none;
+  min-width: 40px;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  text-align: right;
+}
+.find-code {
+  flex: 1;
+  min-width: 0;
+  color: var(--c-fg-2);
+  font-size: var(--fs-code);
+  white-space: pre;
+}
+.find-code mark {
+  border-radius: 2px;
+  background: var(--c-accent-soft);
+  color: var(--c-fg);
+  font-weight: 600;
+}
+.row.on .find-code mark {
+  background: var(--c-accent-line);
+}
+.find-code del {
+  background: var(--c-del-word);
+  color: var(--c-fg-2);
+  text-decoration: none;
+}
+.find-code ins {
+  background: var(--c-add-word);
+  color: var(--c-fg);
+  text-decoration: none;
+}
+/* Small text switch (the hierarchy's direction) */
 .find-toggle {
   flex: none;
   min-width: 22px;
   height: 22px;
   padding: 0 var(--sp-1);
   border: var(--line-w) solid transparent;
+  border-radius: var(--radius-item);
   background: transparent;
   color: var(--c-fg-3);
   font-size: var(--fs-2);
@@ -1182,16 +1300,6 @@
   border-color: var(--c-accent-line);
   background: var(--c-accent-soft);
   color: var(--c-accent);
-}
-.find-count {
-  padding-left: calc(22px + var(--sp-2));
-  min-height: 16px;
-}
-.find-results {
-  flex: 1;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
 }
 
 /* Diff viewer */

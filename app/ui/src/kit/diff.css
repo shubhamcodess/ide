@@ -51,6 +51,9 @@
 .df-word.del {
   background: var(--c-del-word);
 }
+.diff-host .cm-lineNumbers .cm-gutterElement {
+  line-height: calc(var(--fs-code) * var(--lh-code));
+}
 .diff-host .cm-lineNumbers .df-num.add {
   color: var(--c-add);
 }
@@ -68,11 +71,13 @@
 .diff-host .cm-mergeSpacer {
   background: color-mix(in oklab, var(--c-panel) 55%, transparent);
 }
-/* Unchanged stretches fold to one quiet line. */
+/* Unchanged stretches fold to one quiet line. No margins: the editor cannot measure them,
+   so line numbers and the buttons between the sides would drift from their lines. */
 .diff-host .cm-editor.cm-editor .cm-collapsedLines {
-  margin: 2px 0;
-  padding: 3px 12px;
-  background: var(--c-panel);
+  padding: 5px 12px;
+  border: solid transparent;
+  border-width: 2px 0;
+  background: var(--c-panel) padding-box;
   color: var(--c-fg-3);
   font: var(--fs-2) / 1.5 var(--font-ui);
   text-align: center;
@@ -195,7 +200,59 @@ input[type="checkbox"]:indeterminate::before {
   text-align: right;
 }
 
-/* What can be done to a block, above it, quiet until pointed at */
+/* Between the sides: each block's own buttons, revert towards the new side and keep */
+.diff-host .cm-merge-revert.cm-merge-revert {
+  width: 46px;
+  border-left: var(--line-w) solid var(--c-line);
+  background: var(--c-panel);
+}
+.df-between {
+  position: absolute;
+  /* The text starts this far down; the library places us from the text's own top. */
+  margin-top: 6px;
+  right: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+}
+.diff-host .df-between button {
+  position: static;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--c-fg-3);
+  cursor: default;
+}
+.df-between svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+.diff-host .df-between button.revert:hover {
+  background: var(--c-del-word);
+  color: var(--c-fg);
+}
+.diff-host .df-between button.keep:hover {
+  background: var(--c-add-word);
+  color: var(--c-fg);
+}
+.diff-host .df-between button.keep.on {
+  background: var(--c-add-line);
+  color: var(--c-add);
+}
+.diff-host .df-between button:focus-visible,
+.df-actions button:focus-visible {
+  outline: 1px solid var(--c-accent);
+}
+/* Unified: the same, in words above the block */
 .df-actions {
   display: flex;
   gap: 2px;
@@ -212,6 +269,9 @@ input[type="checkbox"]:indeterminate::before {
 .df-actions button:hover {
   background: var(--c-control);
   color: var(--c-fg);
+}
+.df-actions button.on {
+  color: var(--c-add);
 }
 
 /* Changes since the last commit, beside the line numbers; wider under the pointer than it looks */

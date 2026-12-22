@@ -61,6 +61,8 @@ export interface HeadFile {
   text: string | null;
   exists: boolean;
   binary: boolean;
+  /** The repository it is in, and its path there. */
+  repo?: { root: string; path: string };
 }
 /** A file at the last commit. Asked from its own folder, so a workspace of many repositories works. */
 export function headOf(file: string): Promise<HeadFile> {

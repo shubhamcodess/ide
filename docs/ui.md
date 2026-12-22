@@ -194,6 +194,9 @@ agent edits and pull requests. No screen draws its own.
 - A new or deleted file is one plain page that says so; never an empty half.
 - In the editor the same tones mark lines beside their numbers: a slim bar for added (`--c-add`) and
   changed (accent), a notch where lines are gone. A click shows the old text and can put it back.
+- What can be done to a block sits between the sides, on the block's first line: an arrow to put the
+  old lines back, a tick to keep (stage) it, filled in `--c-add` once kept. Unified: the same in words
+  above the block. No vertical margins on anything inside the text: lines and buttons would drift.
 - Its size is told at a glance: `+8 −2` and five small blocks in proportion.
 - A focused text box has one quiet edge (`accent-line`), never an outline as well. Buttons and rows
   keep their visible keyboard focus.
@@ -210,6 +213,7 @@ agent edits and pull requests. No screen draws its own.
 | Row (list, tree, table) | 26 px, full width, hover `control`, selected `accent-soft` background with `fg` text. No left stripe. |
 | Chip | 18 px, 2 px radius, 1 px line, 10.5 px text. Only for a real state or count; at most one per row. |
 | Input | 26 px, `canvas` well, 1 px `line`, focus = `accent` line. |
+| Search box | One frame (`.fbox`) holding the icon or a short word, the text and its own switches at the right; the frame has the one focus edge. Rarely used fields (replace, filters) open from icons below, which stay lit while a filter is set. |
 | Menu | `raised`, 1 px `line-strong`, `--shadow-overlay`, no radius. Rows 26 px, selected row `accent-soft`. Never runs past the window: it opens upward, opens rightward near the left edge, or scrolls. |
 | Context menu | The Menu look at the pointer. Items for what is under the pointer only, in groups split by a rule; each shows its key; items that cannot run now stay listed, disabled, with the reason on hover, so the menu keeps its shape. Destructive items last in their group, in `danger`, and undoable (trash with Restore) rather than confirmed. |
 | Editor tools | Floating at the editor's top right over the code (no bar above the code): icon buttons 22 px, counts with tabular numbers, a 1 px rule between groups, `raised` at 92% with a 1 px `line`, faint (75%) until hovered or focused. File-level only; each tool says what it does and its key in its tooltip. |

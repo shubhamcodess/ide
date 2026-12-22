@@ -20,6 +20,7 @@ import {
   RangeSet,
   StateEffect,
   StateField,
+  type Text,
 } from "@codemirror/state";
 import {
   Decoration,
@@ -32,15 +33,33 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
+import type { Block } from "./blocks";
+import { revertEdit } from "./changeMarks";
 import { lineTokens } from "./hoverText";
+
+/** Puts a block of the new side back to the old text. Offsets are of `after`. */
+export interface BlockEdit {
+  from: number;
+  to: number;
+  insert: string;
+}
+export interface BlockAction {
+  label: string;
+  /** The longer story, on hover. */
+  title: string;
+  icon: "revert" | "keep";
+  /** Already so (a kept block). */
+  on?: boolean;
+  run: () => void;
+}
 
 export interface DiffInput {
   before: string;
   after: string;
   path: string;
   unified?: boolean;
-  /** Actions shown above each block of changes (new-side line numbers, 1-based). */
-  blockActions?: (block: { from: number; to: number }) => { label: string; run: () => void }[];
+  /** What can be done to each block: buttons between the sides, or above it when unified. */
+  blockActions?: (block: Block, revert: BlockEdit) => BlockAction[];
 }
 export interface DiffHandle {
   /** `new` and `deleted` have one side only. */
@@ -193,26 +212,56 @@ function changeMap(host: HTMLElement, view: EditorView, chunks: readonly Chunk[]
   return () => watch.disconnect();
 }
 
+const ICON = {
+  revert: "M5 12h13M12 6l6 6-6 6",
+  keep: "M5 12l5 5 9-10",
+};
+
+function actionButton(a: BlockAction, words: boolean): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = a.on ? `${a.icon} on` : a.icon;
+  b.title = a.title;
+  b.setAttribute("aria-label", a.title);
+  if (a.icon === "keep") b.setAttribute("aria-pressed", String(!!a.on));
+  if (words) b.textContent = a.label;
+  else {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", ICON[a.icon]);
+    svg.append(path);
+    b.append(svg);
+  }
+  // The merge view has its own idea of a press here; ours is the click.
+  b.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  b.addEventListener("click", a.run);
+  return b;
+}
+
 class Actions extends WidgetType {
-  constructor(readonly list: { label: string; run: () => void }[]) {
+  constructor(readonly list: BlockAction[]) {
     super();
   }
   override toDOM() {
     const bar = document.createElement("div");
     bar.className = "df-actions";
-    for (const a of this.list) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = a.label;
-      b.addEventListener("mousedown", (e) => e.preventDefault());
-      b.addEventListener("click", a.run);
-      bar.append(b);
-    }
+    bar.append(...this.list.map((a) => actionButton(a, true)));
     return bar;
   }
   override ignoreEvent() {
     return true;
   }
+}
+
+function blockOf(doc: Text, c: Chunk): Block {
+  const from = c.fromB > doc.length ? doc.lines + 1 : doc.lineAt(c.fromB).number;
+  return { from, to: c.toB > c.fromB ? doc.lineAt(Math.min(c.endB, doc.length)).number : from - 1 };
 }
 
 const actionsField = StateField.define<DecorationSet>({
@@ -225,23 +274,20 @@ const actionsField = StateField.define<DecorationSet>({
 });
 const setActions = StateEffect.define<DecorationSet>();
 
-/** A quiet row above each block with what can be done to it (stage, unstage). */
+/** Unified: a quiet row above each block with what can be done to it. */
 function addBlockActions(
   view: EditorView,
   chunks: readonly Chunk[],
-  make: NonNullable<DiffInput["blockActions"]>,
+  make: (c: Chunk) => BlockAction[],
 ) {
   const doc = view.state.doc;
   const out: Range<Decoration>[] = [];
   for (const c of chunks) {
-    const at = Math.min(c.fromB, doc.length);
-    const first = doc.lineAt(at).number;
-    const last = c.toB > c.fromB ? doc.lineAt(Math.min(c.toB - 1, doc.length)).number : first;
-    const list = make({ from: first, to: last });
+    const list = make(c);
     if (list.length)
       out.push(
         Decoration.widget({ widget: new Actions(list), block: true, side: -1 }).range(
-          doc.lineAt(at).from,
+          doc.lineAt(Math.min(c.fromB, doc.length)).from,
         ),
       );
   }
@@ -281,6 +327,10 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
   }
 
   host.dataset.kind = "changed";
+  const old = EditorState.create({ doc: before }).doc;
+  const now = EditorState.create({ doc: after }).doc;
+  const make = input.blockActions;
+  const actions = (c: Chunk) => make?.(blockOf(now, c), revertEdit(old, now, c)) ?? [];
   const collapse = { margin: 3, minSize: 6 };
   let focus: EditorView;
   let destroy: () => void;
@@ -305,13 +355,25 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
     focus = view;
     destroy = () => view.destroy();
   } else {
-    const merge = new MergeView({
+    const merge: MergeView = new MergeView({
       parent: host,
       a: { doc: before, extensions: base },
       b: { doc: after, extensions: base },
       collapseUnchanged: collapse,
       highlightChanges: false,
       gutter: false,
+      // The library keeps the buttons beside their blocks; what they do is ours.
+      revertControls: make ? "a-to-b" : undefined,
+      renderRevertControl: () => {
+        const box = document.createElement("div");
+        box.className = "df-between";
+        // It says which block this is only after we return.
+        queueMicrotask(() => {
+          const c = merge.chunks[Number(box.dataset.chunk)];
+          if (c) box.append(...actions(c).map((a) => actionButton(a, false)));
+        });
+        return box;
+      },
     });
     wash(merge.a, "del", merge.chunks);
     focus = merge.b;
@@ -319,7 +381,6 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
   }
   const chunks = getChunks(focus.state)?.chunks ?? [];
   const added = wash(focus, "add", chunks);
-  const old = EditorState.create({ doc: before }).doc;
   for (const c of chunks)
     if (c.fromA < c.toA)
       removed +=
@@ -327,7 +388,7 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
         old.lineAt(Math.min(c.fromA, old.length)).number +
         1;
   const stopMap = changeMap(host, focus, chunks);
-  if (input.blockActions) addBlockActions(focus, chunks, input.blockActions);
+  if (make && input.unified) addBlockActions(focus, chunks, actions);
   return {
     kind: "changed",
     changes: chunks.length,

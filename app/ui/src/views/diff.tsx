@@ -2,24 +2,21 @@
  * The diff viewer: what changed, how much, and the code (editor/diffKit.ts).
  * Its own chunk: the merge code loads only when a diff opens.
  */
+
+import { Text } from "@codemirror/state";
 import { createEffect, createResource, createSignal, onCleanup, Show } from "solid-js";
 import { keyFor } from "../core/keymap";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
-import { loadSides } from "../editor/compare";
-import { type DiffHandle, mountDiff } from "../editor/diffKit";
-import { gitTick, setGitTick } from "../editor/state";
+import { applyEditSet, lastApplied, undoRefactoring } from "../editor/apply";
+import { type Block, type Hunk, linesOfBlock } from "../editor/blocks";
+import { headOf, loadSides } from "../editor/compare";
+import { type BlockAction, type BlockEdit, type DiffHandle, mountDiff } from "../editor/diffKit";
+import { gitTick, openEditors, setGitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import type { ViewProps } from "./registry";
 
 const UNIFIED = "ui.diff.unified";
-
-interface Hunk {
-  index: number;
-  new_start: number;
-  new_lines: number;
-  lines: { kind: string; new?: number }[];
-}
 
 /** `+8 −2` and five small blocks in proportion, as a glance at the size of a change. */
 export function DiffStat(props: { added: number; removed: number }) {
@@ -49,51 +46,109 @@ export function DiffStat(props: { added: number; removed: number }) {
 
 export function Diff(props: ViewProps) {
   const [sides] = createResource(
-    () => props.view.props ?? {},
+    () => ({ ...(props.view.props ?? {}), tick: String(gitTick()) }),
     (p) => loadSides(p),
   );
   const [unified, setUnified] = createSignal(localStorage.getItem(UNIFIED) === "1");
-  /** For a file against HEAD in git: its unstaged and staged hunks, to stage blocks one by one. */
-  const [blocks, { refetch: reread }] = createResource(
-    () => {
-      const p = props.view.props;
-      return p?.mode === "head"
-        ? { root: p.root ?? "", path: p.path ?? "", tick: gitTick() }
-        : null;
-    },
-    async (p) => {
-      const ask = (staged: boolean) =>
-        call<{ files: { hunks: Hunk[] }[] }>("git.diff", { root: p.root, path: p.path, staged })
-          .then((r) => r.files[0]?.hunks ?? [])
-          .catch(() => [] as Hunk[]);
-      const [unstaged, staged] = await Promise.all([ask(false), ask(true)]);
-      return { unstaged, staged };
-    },
-  );
-  const actionsFor = (b: { from: number; to: number }, h: { unstaged: Hunk[]; staged: Hunk[] }) => {
+  const head = () => props.view.props?.mode === "head";
+  /** Full path of the side on the right, the one that can change. */
+  const file = () => {
     const p = props.view.props ?? {};
-    const hit = (list: Hunk[]) =>
-      list.find(
-        (x) =>
-          x.lines.some(
-            (l) => l.kind !== " " && l.new !== undefined && l.new >= b.from && l.new <= b.to,
-          ) ||
-          (x.new_start <= b.from && b.from <= x.new_start + Math.max(x.new_lines, 1)),
+    const rel = head() ? p.path : p.mode === "files" ? p.b : undefined;
+    return rel ? `${(p.root ?? "").replace(/[\\/]+$/, "")}/${rel}` : null;
+  };
+  const askHunks = async () => {
+    const at = file();
+    const repo = at ? (await headOf(at)).repo : undefined;
+    if (!repo) return null;
+    const ask = (staged: boolean) =>
+      call<{ files: { hunks: Hunk[] }[] }>("git.diff", { ...repo, staged }).then(
+        (r) => r.files[0]?.hunks ?? [],
       );
-    const act = (command: string, index: number) => async () => {
-      try {
-        await call(command, { root: p.root, path: p.path, hunks: [index] });
-        setGitTick(gitTick() + 1);
-        await reread();
-      } catch (e) {
-        notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
-      }
+    const [unstaged, staged] = await Promise.all([ask(false), ask(true)]);
+    return { repo, unstaged, staged };
+  };
+  /** For a file against HEAD: its unstaged and staged hunks, to keep blocks one by one. */
+  const [hunks] = createResource(
+    () => (head() ? { ...props.view.props, tick: gitTick() } : null),
+    () => askHunks().catch(() => null),
+  );
+
+  /** Stages a block, or takes it back out. Reads git again first, so it acts on what is there now. */
+  const stage = async (b: Block, on: boolean) => {
+    try {
+      const open = openEditors.get(file() ?? "");
+      if (open && open.text() !== open.savedText()) await open.save();
+      const now = await askHunks();
+      const lines = now && linesOfBlock(b, now.unstaged, now.staged)[on ? "unstaged" : "staged"];
+      if (lines?.length) await call(on ? "git.stage" : "git.unstage", { ...now?.repo, lines });
+    } catch (e) {
+      notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+    }
+    setGitTick(gitTick() + 1);
+  };
+  /** Puts the old text of a block back into the file; one undo brings the change back. */
+  const revert = async (e: BlockEdit) => {
+    const at = file();
+    const text = sides()?.right;
+    if (!at || text === undefined) return;
+    const open = openEditors.get(at);
+    const wasSaved = open ? open.text() === open.savedText() : false;
+    const doc = Text.of(text.split(/\r?\n/));
+    const pos = (o: number) => {
+      const line = doc.lineAt(o);
+      return { line: line.number - 1, col: o - line.from };
     };
-    const out: { label: string; run: () => void }[] = [];
-    const un = hit(h.unstaged);
-    if (un) out.push({ label: "Stage block", run: act("git.stage", un.index) });
-    const st = hit(h.staged);
-    if (st && !un) out.push({ label: "Staged · Unstage", run: act("git.unstage", st.index) });
+    const insert = text.includes("\r\n") ? e.insert.replace(/\n/g, "\r\n") : e.insert;
+    const edit = { range: { start: pos(e.from), end: pos(e.to) }, text: insert };
+    const done = await applyEditSet(
+      { changes: [{ kind: "text", path: at, edits: [edit] }], edits: 1, files: 1 },
+      "Revert block",
+      { expect: { [at]: text } },
+    );
+    if (!done) return;
+    const save = async () => {
+      if (wasSaved) await openEditors.get(at)?.save();
+      setGitTick(gitTick() + 1);
+    };
+    await save();
+    // Only the latest one can be taken back: an older undo would act on the wrong change.
+    const mine = lastApplied();
+    notify({
+      kind: "success",
+      text: "Block reverted.",
+      actions: [
+        {
+          label: "Undo",
+          run: () => {
+            if (lastApplied() === mine) void undoRefactoring().then(save);
+            else notify({ kind: "info", text: "A later change is undone first." });
+          },
+        },
+      ],
+    });
+  };
+  const actionsFor = (b: Block, back: BlockEdit): BlockAction[] => {
+    const h = hunks();
+    const out: BlockAction[] = [
+      {
+        label: "Revert",
+        icon: "revert",
+        title: head() ? "Revert: put the old lines back" : "Copy the left lines over",
+        run: () => void revert(back),
+      },
+    ];
+    const mine = h && linesOfBlock(b, h.unstaged, h.staged);
+    if (mine && (mine.unstaged.length || mine.staged.length)) {
+      const kept = !mine.unstaged.length;
+      out.push({
+        label: kept ? "Kept" : "Keep",
+        icon: "keep",
+        on: kept,
+        title: kept ? "Staged for the commit; click to take it out" : "Keep: stage for the commit",
+        run: () => void stage(b, !kept),
+      });
+    }
     return out;
   };
   const [diff, setDiff] = createSignal<DiffHandle | null>(null);
@@ -103,20 +158,22 @@ export function Diff(props: ViewProps) {
   createEffect(() => {
     const s = sides();
     const one = unified();
-    blocks();
+    hunks();
     queueMicrotask(() => {
-      if (!s || !host) return;
+      if (!s || !host || sides.error) return;
+      const scroller = () => host?.querySelector(":scope > .cm-mergeView, .cm-scroller");
+      const top = scroller()?.scrollTop ?? 0;
       diff()?.destroy();
-      const hunks = blocks();
       setDiff(
         mountDiff(host, {
           before: s.left,
           after: s.right,
           path: path(),
           unified: one,
-          blockActions: hunks ? (b) => actionsFor(b, hunks) : undefined,
+          blockActions: file() ? actionsFor : undefined,
         }),
       );
+      if (top) requestAnimationFrame(() => scroller()?.scrollTo({ top }));
     });
   });
   onCleanup(() => diff()?.destroy());
