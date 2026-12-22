@@ -2,7 +2,7 @@
  * Problems on their line (docs/ui.md §2: no squiggles): a pale wash of the
  * problem's colour over the exact range, the line's number in the
  * same colour (the gutter stays free for breakpoints), a tick in the overview at
- * the right edge, and the message at the end of the cursor's line. The syntax check and the language server each own
+ * the right edge, and the message beside the cursor's line (issueNote.ts). The syntax check and the language server each own
  * a set; both move with edits and only the one that changed is replaced.
  */
 import {
@@ -12,6 +12,7 @@ import {
   RangeSet,
   StateEffect,
   StateField,
+  type Transaction,
 } from "@codemirror/state";
 import {
   Decoration,
@@ -21,7 +22,6 @@ import {
   lineNumberMarkers,
   ViewPlugin,
   type ViewUpdate,
-  WidgetType,
 } from "@codemirror/view";
 import type { Issue, Pos } from "./doc";
 
@@ -188,64 +188,32 @@ const numbers = StateField.define<RangeSet<GutterMarker>>({
   },
 });
 
-/** Longer messages are cut; the hover card has the whole text. */
-const NOTE_MAX = 100;
-
-class Note extends WidgetType {
-  constructor(
-    readonly text: string,
-    readonly severity: Severity,
-  ) {
-    super();
-  }
-  override eq(o: Note) {
-    return o.text === this.text && o.severity === this.severity;
-  }
-  override toDOM() {
-    const el = document.createElement("span");
-    el.className = `cm-issue-note ${this.severity}`;
-    el.setAttribute("aria-hidden", "true");
-    el.textContent = this.text;
-    return el;
-  }
-  override ignoreEvent() {
-    return false;
-  }
+/** The problem a line is about. */
+export interface OnLine extends ShownIssue {
+  from: number;
 }
 
-/** The worst problem of the cursor's line, as a note after its text. */
-function noteAt(state: EditorState): DecorationSet {
-  const sets = state.field(field);
-  // Only once the check is done: nothing to draw or lay out while typing.
-  if (sets.fresh !== "current") return Decoration.none;
-  const line = state.doc.lineAt(state.selection.main.head);
-  let best: ShownIssue | null = null;
+/** The worst problem starting on a line; hints are left to the hover card. */
+export function worstOn(state: EditorState, line: { from: number; to: number }): OnLine | null {
+  const sets = state.field(field, false);
+  if (!sets) return null;
+  let best: OnLine | null = null;
   for (const set of [sets.server, sets.syntax, sets.build]) {
     set.between(line.from, line.to, (from, _to, d) => {
       const i = d.spec.issue as ShownIssue;
       if (from < line.from || i.severity === "info") return;
-      if (!best || RANK[i.severity] > RANK[best.severity]) best = i;
+      if (!best || RANK[i.severity] > RANK[best.severity]) best = { ...i, from };
     });
   }
-  const found = best as ShownIssue | null;
-  if (!found) return Decoration.none;
-  const text = found.message.split("\n")[0] ?? "";
-  const widget = new Note(
-    text.length > NOTE_MAX ? `${text.slice(0, NOTE_MAX)}…` : text,
-    found.severity,
-  );
-  return Decoration.set(Decoration.widget({ widget, side: 1 }).range(line.to));
+  return best;
 }
 
-const note = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(deco, tr) {
-    if (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setIssues) || e.is(setFresh)))
-      return noteAt(tr.state);
-    return deco;
-  },
-  provide: (f) => EditorView.decorations.from(f),
-});
+/** Whether the problems speak of the text as it is now. */
+export const isChecked = (state: EditorState) => state.field(field).fresh === "current";
+
+/** Whether these changes brought other problems, or a check that is done. */
+export const issuesTouched = (transactions: readonly Transaction[]) =>
+  transactions.some((t) => t.effects.some((e) => e.is(setIssues) || e.is(setFresh)));
 
 /** The first problem starting on a line, for a click on its number. */
 export function issueOnLine(state: EditorState, from: number, to: number): number | null {
@@ -318,10 +286,4 @@ const overview = ViewPlugin.fromClass(
   },
 );
 
-export const issueMarks: Extension = [
-  field,
-  numbers,
-  lineNumberMarkers.from(numbers),
-  note,
-  overview,
-];
+export const issueMarks: Extension = [field, numbers, lineNumberMarkers.from(numbers), overview];

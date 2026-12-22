@@ -58,6 +58,7 @@ import {
 } from "./doc";
 import { hover, hoverAtCursor } from "./hover";
 import { Inheritance, inheritGutter } from "./inherit";
+import { issueNote } from "./issueNote";
 import { currentIssues, issueMarks, issueOnLine, setFreshness, showIssues } from "./issues";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { editorMenu } from "./menu";
@@ -473,6 +474,12 @@ export async function openSurface(
     setActiveSurface(surface);
     setActiveFile({ root, path });
   };
+  /** A problem with its whole message and its fixes. */
+  const openIssue = (v: EditorView, at: number) => {
+    v.dispatch({ selection: { anchor: at } });
+    v.focus();
+    void hoverAtCursor(v, lsp, activate);
+  };
   const searchSlot = new Compartment();
   const wrapSlot = new Compartment();
   const stickySlot = new Compartment();
@@ -528,9 +535,7 @@ export async function openSurface(
             click(v, line) {
               const at = issueOnLine(v.state, line.from, line.to);
               if (at === null) return false;
-              v.dispatch({ selection: { anchor: at } });
-              v.focus();
-              void hoverAtCursor(v, lsp, activate);
+              openIssue(v, at);
               return true;
             },
           },
@@ -547,6 +552,7 @@ export async function openSurface(
         tokenField,
         isLibrary(root) ? EditorState.readOnly.of(true) : [],
         issueMarks,
+        issueNote(openIssue),
         seekingField,
         foldField,
         daemonFolds,

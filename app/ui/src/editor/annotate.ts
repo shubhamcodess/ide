@@ -40,6 +40,7 @@ import { openLog } from "./branches";
 import { headOf } from "./compare";
 import type { OutlineItem } from "./doc";
 import { openHistory } from "./history";
+import { issuesTouched, worstOn } from "./issues";
 import { diffLines } from "./lineDiff";
 import { gitTick, setLineWho, whoAbove, whoAtLine } from "./state";
 import { outlineField, SCOPES, setOutline } from "./sticky";
@@ -325,6 +326,7 @@ const currentLine = (file: string, root: () => string | undefined, card: Card) =
         if (
           u.docChanged ||
           u.selectionSet ||
+          issuesTouched(u.transactions) ||
           u.startState.field(notes, false) !== u.state.field(notes, false)
         )
           this.decorations = this.build(u.state);
@@ -344,9 +346,10 @@ const currentLine = (file: string, root: () => string | undefined, card: Card) =
           show: who ? () => openLog(at, who.sha) : undefined,
         });
         const text = who ? `${when} · ${who.c.summary}` : when;
-        // Side 2: after the message of a problem on this line, never over it.
+        // One note per line: a problem comes first, and the status bar still says who.
+        if (worstOn(state, line)) return Decoration.none;
         return Decoration.set(
-          Decoration.widget({ widget: new LineWho(text), side: 2 }).range(line.to),
+          Decoration.widget({ widget: new LineWho(text), side: 1 }).range(line.to),
         );
       }
       destroy() {

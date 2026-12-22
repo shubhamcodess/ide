@@ -463,14 +463,45 @@
 .cm-host .cm-lineNumbers .cm-issue-line.error {
   font-weight: var(--w-title);
 }
-/* The message after the cursor's line. */
+/* The message beside the cursor's line: over empty space only, so it needs no line of its own. */
 .cm-issue-note {
-  margin-left: 3ch;
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 1px 8px;
+  border-radius: var(--radius-item);
+  background: color-mix(in oklab, var(--issue) 9%, var(--c-canvas));
   color: var(--issue);
-  font: var(--fs-2) / 1 var(--font-ui);
-  white-space: nowrap;
-  pointer-events: none;
+  font: var(--fs-2) / 18px var(--font-ui);
+  white-space: normal;
+  cursor: pointer;
   user-select: none;
+}
+.cm-issue-note[hidden] {
+  display: none;
+}
+.cm-issue-note:hover {
+  background: color-mix(in oklab, var(--issue) 16%, var(--c-canvas));
+}
+.cm-issue-note .icon {
+  flex: none;
+  margin-top: 3px;
+}
+.cm-issue-note span {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  -webkit-box-orient: vertical;
+}
+/* No room for words: the sign alone, still a way to the card. */
+.cm-issue-note.small {
+  padding: 1px 4px;
+}
+.cm-issue-note.small span {
+  display: none;
 }
 .cm-issue-overview {
   position: absolute;
@@ -1562,11 +1593,13 @@
 }
 .cm-host .cm-inherit-gutter .cm-gutterElement {
   display: flex;
-  align-items: center;
   justify-content: center;
 }
+/* On the first row of a wrapped line, beside its number. */
 .cm-inherit {
   display: flex;
+  height: 16px;
+  margin-top: calc((var(--fs-code) * var(--lh-code) - 16px) / 2);
   padding: 1px;
   border-radius: var(--radius-item);
   color: var(--c-fg-3);
