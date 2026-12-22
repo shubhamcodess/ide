@@ -38,7 +38,8 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
       label: "Go to",
       items: [
         code("Definition", "nav.definition"),
-        code("Implementation", "nav.implementation"),
+        code("Implementations", "nav.implementation"),
+        code("Parent class or method", "nav.super"),
         code("Type definition", "nav.typeDefinition"),
         code("Usages", "nav.usages"),
         "-",

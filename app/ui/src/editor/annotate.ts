@@ -35,6 +35,7 @@ import { ago } from "../core/estate";
 import { openView } from "../core/layout";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
+import { iconElement } from "../kit/icons";
 import { openLog } from "./branches";
 import { headOf } from "./compare";
 import type { OutlineItem } from "./doc";
@@ -43,7 +44,7 @@ import { diffLines } from "./lineDiff";
 import { gitTick, setLineWho, whoAbove, whoAtLine } from "./state";
 import { outlineField, SCOPES, setOutline } from "./sticky";
 import { WhoCard } from "./WhoCard";
-import { ages, authorsOf } from "./whoText";
+import { ages, authorsOf, shortName } from "./whoText";
 
 interface Commit {
   author: string;
@@ -156,6 +157,12 @@ const notes = StateField.define<RangeSet<GutterMarker>>({
   },
 });
 
+/** Whether git has answered: before that, a line without a note says nothing. */
+const known = StateField.define<boolean>({
+  create: () => false,
+  update: (v, tr) => v || tr.effects.some((e) => e.is(setNotes)),
+});
+
 /** The note of the line starting at `from`. */
 function noteAt(state: EditorState, from: number): Who | null {
   let found: Who | null = null;
@@ -192,9 +199,12 @@ class Card {
     clearTimeout(this.timer);
     const key = `${pos}:${who.sha}`;
     if (this.shown === key) return;
+    const { doc } = view.state;
     this.timer = setTimeout(() => {
       const at = this.place();
-      if (!at || !view.dom.isConnected || pos > view.state.doc.length) return;
+      // Typing meanwhile means the pointer only happens to rest here.
+      if (!at || view.state.doc !== doc || !view.dom.isConnected || pos > view.state.doc.length)
+        return;
       this.shown = key;
       view.dispatch({ effects: setTip.of(this.tip(view, pos, who, at)) });
     }, OPEN_AFTER);
@@ -323,19 +333,20 @@ const currentLine = (file: string, root: () => string | undefined, card: Card) =
         const line = state.doc.lineAt(state.selection.main.head);
         const at = root();
         const who = noteAt(state, line.from);
-        if (!at || (!who && !line.text.trim())) {
+        if (!at || !state.field(known, false) || (!who && !line.text.trim())) {
           setLineWho(file, undefined);
           return Decoration.none;
         }
-        const when = who ? `${who.c.author}, ${ago(who.c.time)}` : NOT_YET;
+        const when = who ? `${shortName(who.c.author)}, ${ago(who.c.time)}` : NOT_YET;
         setLineWho(file, {
           text: when,
           title: who ? `${who.c.summary}\nClick to show the commit` : "This line is your own work",
           show: who ? () => openLog(at, who.sha) : undefined,
         });
         const text = who ? `${when} · ${who.c.summary}` : when;
+        // Side 2: after the message of a problem on this line, never over it.
         return Decoration.set(
-          Decoration.widget({ widget: new LineWho(text), side: 1 }).range(line.to),
+          Decoration.widget({ widget: new LineWho(text), side: 2 }).range(line.to),
         );
       }
       destroy() {
@@ -383,10 +394,18 @@ class Authors extends WidgetType {
     const el = document.createElement("div");
     el.className = "cm-authors";
     el.style.paddingLeft = `calc(${this.indent}ch + 6px)`;
+    // Its place is held while git is still reading, so the code never moves down.
+    if (!this.text) return el;
+    if (this.text === NOT_YET) {
+      const mine = document.createElement("span");
+      mine.append(iconElement("user", 11), this.text);
+      el.append(mine);
+      return el;
+    }
     const b = document.createElement("button");
     b.type = "button";
     b.tabIndex = -1;
-    b.textContent = this.text;
+    b.append(iconElement("user", 11), this.text);
     b.title = `History of ${this.name}`;
     b.addEventListener("mousedown", (e) => {
       e.preventDefault();
@@ -403,36 +422,44 @@ class Authors extends WidgetType {
 function authorsAbove(state: EditorState, file: string): DecorationSet {
   const { doc } = state;
   const set = state.field(notes, false);
-  if (!set?.size) return Decoration.none;
+  if (!set) return Decoration.none;
+  const read = state.field(known, false);
   const out: Range<Decoration>[] = [];
+  const taken = new Set<number>();
   const visit = (items: OutlineItem[]) => {
     for (const it of items) {
-      if (SCOPES.test(it.kind) && !/^(package|module|namespace)$/i.test(it.kind)) {
+      if (!it.generated && SCOPES.test(it.kind) && !/^(package|module|namespace)$/i.test(it.kind)) {
         const from = it.range.start.line + 1;
         const to = Math.min(it.range.end.line + 1, doc.lines);
-        if (from <= to) {
+        if (from <= to && !taken.has(from)) {
+          taken.add(from);
           const lines: { who: string; time: number; sha: string }[] = [];
           set.between(doc.line(from).from, doc.line(to).to, (_f, _t, m) => {
             if (m instanceof Who) lines.push({ who: m.c.author, time: m.c.time, sha: m.sha });
           });
           const { names, last } = authorsOf(lines);
           const start = doc.line(from);
-          if (last)
-            out.push(
-              Decoration.widget({
-                block: true,
-                side: -1,
-                widget: new Authors(
-                  `${names[0]}${names.length > 1 ? ` and ${names.length - 1} more` : ""}, ${ago(last.time)}`,
-                  /^[\t ]*/.exec(start.text)?.[0].replaceAll("\t", " ".repeat(state.tabSize))
-                    .length ?? 0,
-                  from,
-                  to,
-                  it.name,
-                  file,
-                ),
-              }).range(start.from),
-            );
+          const more = names.length > 1 ? ` and ${names.length - 1} more` : "";
+          const text = last
+            ? `${shortName(names[0] ?? "")}${more}, ${ago(last.time)}`
+            : read
+              ? NOT_YET
+              : "";
+          out.push(
+            Decoration.widget({
+              block: true,
+              side: -1,
+              widget: new Authors(
+                text,
+                /^[\t ]*/.exec(start.text)?.[0].replaceAll("\t", " ".repeat(state.tabSize))
+                  .length ?? 0,
+                from,
+                to,
+                it.name,
+                file,
+              ),
+            }).range(start.from),
+          );
         }
       }
       if (it.children) visit(it.children);
@@ -461,6 +488,8 @@ interface Read {
   root: string;
   notes: RangeSet<GutterMarker>;
 }
+/** Files git had nothing to say about: no place is held there the next time. */
+const nobody = new Set<string>();
 /** What was read of the last files, so going between tabs reads nothing again. */
 const reads = new Map<string, Read>();
 const KEEP = 30;
@@ -501,6 +530,7 @@ export class Annotations {
     const at = (line: { from: number }, v: EditorView) => noteAt(v.state, line.from);
     return [
       notes,
+      known,
       tipField,
       on.includes("side")
         ? gutter({
@@ -541,16 +571,20 @@ export class Annotations {
       this.show(view, "");
       return;
     }
+    // At once, so that the rows above methods have their place from the first paint.
+    if (!this.on && !nobody.has(this.file)) this.show(view, on);
     try {
       const read = await this.read();
       if (mine !== this.asked || view !== this.view) return;
       this.base = read;
+      nobody.delete(this.file);
       this.show(view, on);
       await this.align();
     } catch (e) {
       if (mine !== this.asked || view !== this.view) return;
       // Outside Git, or not added yet: nobody to name. Said only where it was asked for.
       this.base = null;
+      nobody.add(this.file);
       this.show(view, "");
       if (!isAnnotated(this.file)) return;
       toggleAnnotate(this.file);

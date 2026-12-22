@@ -57,3 +57,6 @@ export function authorsOf<T extends { who: string; time: number; sha: string }>(
     last,
   };
 }
+
+/** A name as the editor shows it: without what a directory adds, as in "Mia Berg (External - Acme)". */
+export const shortName = (name: string) => name.replace(/\s*[([][^()[\]]*[)\]]\s*$/, "") || name;

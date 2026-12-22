@@ -107,8 +107,8 @@ export function setStickyLines(on: boolean) {
 
 /** The author at the end of the current line, and in the status bar. */
 export const [whoAtLine, setWhoAtLine] = remembered("editor.who", true);
-/** Authors above classes and methods. */
-export const [whoAbove, setWhoAbove] = remembered("editor.authors", false);
+/** Authors above classes and methods (on by default, as in IntelliJ). */
+export const [whoAbove, setWhoAbove] = remembered("editor.authors", true);
 /** Who last changed the cursor's line, by absolute path. */
 export const [lineWho, setLineWho] = createStore<
   Record<string, { text: string; title: string; show?: () => void } | undefined>

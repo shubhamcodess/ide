@@ -50,9 +50,33 @@ const PATHS = {
   down: "M6 9l6 6 6-6",
   error: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6",
   warning: "M12 4l9 16H3zM12 10v4M12 17v1",
+  inheritDown: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 7.5v8M8.8 12.8l3.2 3.2 3.2-3.2",
+  inheritUp: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 16.5v-8M8.8 11.2L12 8l3.2 3.2",
+  inheritBoth: "M8 19V5M4 9l4-4 4 4M16 5v14M12 15l4 4 4-4",
 } as const;
 
 export type IconName = keyof typeof PATHS;
+
+const SVG = "http://www.w3.org/2000/svg";
+/** The same icon as an element, for the parts of the editor drawn without components. */
+export function iconElement(name: IconName, size: number): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  const path = document.createElementNS(SVG, "path");
+  path.setAttribute("d", PATHS[name]);
+  for (const [k, v] of Object.entries({
+    class: "icon",
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "1.6",
+    "aria-hidden": "true",
+  }))
+    svg.setAttribute(k, String(v));
+  svg.append(path);
+  return svg;
+}
 
 export function Icon(props: { name: IconName; size?: number; class?: string }) {
   return (

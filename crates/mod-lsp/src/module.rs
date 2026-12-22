@@ -17,6 +17,7 @@ use crate::nav;
 mod across;
 mod actions;
 mod debug;
+mod inherit;
 mod library;
 use crate::servers::{self, Language, Probe};
 
@@ -43,6 +44,8 @@ pub const COMMANDS: &[&str] = &[
     "lsp.rename",
     "lsp.library",
     "lsp.super",
+    "lsp.inheritance",
+    "lsp.relatives",
     "lsp.change_signature",
     "lsp.files_changed",
     "lsp.extract",
@@ -777,6 +780,7 @@ impl Inner {
                     "references": {},
                     "callHierarchy": { "dynamicRegistration": false },
                     "typeHierarchy": { "dynamicRegistration": false },
+                    "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
                     "signatureHelp": {
                         "signatureInformation": {
                             "documentationFormat": ["markdown", "plaintext"],
@@ -1683,6 +1687,8 @@ impl Module for LspModule {
             "lsp.code_actions" => inner.code_actions(params(p)?).await,
             "lsp.resolve_action" => inner.resolve_action(params(p)?).await,
             "lsp.library" => inner.library(ctx, params(p)?).await,
+            "lsp.inheritance" => inner.inheritance(params(p)?).await,
+            "lsp.relatives" => inner.relatives(params(p)?).await,
             "lsp.super" => inner.super_of(params(p)?).await,
             "lsp.rename" => inner.rename(ctx, params(p)?).await,
             "lsp.change_signature" => inner.change_signature(params(p)?).await,

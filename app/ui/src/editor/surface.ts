@@ -57,6 +57,7 @@ import {
   TOKEN_KINDS,
 } from "./doc";
 import { hover, hoverAtCursor } from "./hover";
+import { Inheritance, inheritGutter } from "./inherit";
 import { currentIssues, issueMarks, issueOnLine, setFreshness, showIssues } from "./issues";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { editorMenu } from "./menu";
@@ -457,6 +458,7 @@ export async function openSurface(
           (d, current) => {
             issues("server", d);
             setFreshness(view, current ? "current" : "stale");
+            if (current) arrows?.refresh();
           },
           () => view.state.doc.toString(),
         )
@@ -533,6 +535,7 @@ export async function openSurface(
             },
           },
         }),
+        lsp ? inheritGutter(lsp, activate) : [],
         doc.snap.language === "java" || doc.snap.language === "kotlin" ? runGutter : [],
         who?.extension ?? [],
         changes?.extension ?? [],
@@ -621,6 +624,7 @@ export async function openSurface(
     }),
   });
 
+  const arrows = lsp ? new Inheritance(view, lsp) : null;
   let saved = view.state.doc;
   let reloading = false;
 
@@ -659,6 +663,8 @@ export async function openSurface(
     void reloadFromDisk();
     // A commit or checkout may have been made outside.
     void changes?.reload();
+    // A class that implements this one may have been added meanwhile.
+    arrows?.refresh(true);
   };
   const onVisible = () => {
     if (document.visibilityState === "visible") onFocus();
@@ -858,6 +864,7 @@ export async function openSurface(
       dropGit();
       changes?.destroy();
       who?.destroy();
+      arrows?.destroy();
       lsp?.dispose();
       if (openEditors.get(file) === surface) {
         openEditors.delete(file);

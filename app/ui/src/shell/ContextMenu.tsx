@@ -63,6 +63,22 @@ function Panel(props: {
     else item.run?.();
   };
 
+  // Typing goes to the next item that has those letters (long lists of classes).
+  let typed = "";
+  let typedAt = 0;
+  const seek = (key: string, items: HTMLElement[], at: number) => {
+    const now = performance.now();
+    typed = now - typedAt > 800 ? key : typed + key;
+    typedAt = now;
+    const from = typed.length > 1 ? Math.max(0, at) : at + 1;
+    const order = [...items.slice(from), ...items.slice(0, from)];
+    const want = typed.toLowerCase();
+    const text = (i: HTMLElement) => (i.textContent ?? "").toLowerCase();
+    (
+      order.find((i) => text(i).startsWith(want)) ?? order.find((i) => text(i).includes(want))
+    )?.focus();
+  };
+
   const onKey = (e: KeyboardEvent) => {
     const items = [
       ...(el?.querySelectorAll<HTMLElement>(":scope > .menu-item:not(:disabled)") ?? []),
@@ -77,6 +93,8 @@ function Panel(props: {
     else if (e.key === "Home") items[0]?.focus();
     else if (e.key === "End") items.at(-1)?.focus();
     else if (e.key === "ArrowRight") (document.activeElement as HTMLElement | null)?.click();
+    else if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey)
+      seek(e.key, items, at);
     else return;
     e.preventDefault();
     e.stopPropagation();

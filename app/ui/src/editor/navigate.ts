@@ -90,12 +90,136 @@ const DOING: Record<LocateKind, string> = {
   references: "Finding usages of",
 };
 
+export type Direction = "up" | "down";
+/** A class or method an arrow leads to. */
+export interface Relative extends Location {
+  /** The class, with the ones around it: `Order.Line`. */
+  name: string;
+  package: string | null;
+  library: boolean;
+}
+export interface Declared {
+  line: number;
+  col: number;
+  name: string;
+  /** A class or interface, not a method. */
+  type: boolean;
+}
+
+/** So many fit a menu; more are listed in the panel below. */
+const LISTED = 40;
+
+/** The module a file belongs to: the folder that holds its `src`. */
+const moduleOf = (path: string | null) => /([^\\/]+)[\\/]src[\\/]/.exec(path ?? "")?.[1] ?? "";
+
+/** Targets as menu rows: the class, and its package (with the module when there are several). */
+export function relativeRows(items: Relative[]): MenuEntry[] {
+  const modules = new Set(items.filter((i) => !i.library).map((i) => moduleOf(i.path)));
+  return items.map((i) => ({
+    label: i.name,
+    meta: [i.package, i.library ? "library" : modules.size > 1 && moduleOf(i.path)]
+      .filter(Boolean)
+      .join(" · "),
+    run: () => show(i),
+  }));
+}
+
+async function relatives(lsp: LspFile, at: { line: number; col: number }, direction: Direction) {
+  return call<{ name: string; items: Relative[]; total: number }>(
+    "lsp.relatives",
+    { path: lsp.path, line: at.line, character: at.col, direction },
+    60_000,
+  );
+}
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * Up or down a hierarchy from a declaration, or a use of one: straight there
+ * when there is one place, else a list at `point`.
+ */
+export async function openRelatives(
+  lsp: LspFile,
+  at: Declared,
+  ways: Direction[],
+  point: { x: number; y: number } | null,
+) {
+  const s = activeSurface();
+  const doing = `${ways.includes("down") ? DOING.implementation : "Finding what is above"} ${at.name || "this"}`;
+  let found: { items: Relative[]; total: number }[] | null;
+  s?.seeking(true);
+  try {
+    // What was typed a moment ago counts too.
+    await lsp.flush();
+    found = await withWork(doing, Promise.all(ways.map((w) => relatives(lsp, at, w))));
+  } catch (e) {
+    notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+    return;
+  } finally {
+    s?.seeking(false);
+  }
+  if (!found) return;
+  const all = found.flatMap((f) => f.items);
+  const name = at.name || "this";
+  if (!all.length) {
+    notify({
+      kind: "info",
+      text: ways.includes("down")
+        ? `Nothing in this repository implements or overrides ${name}.`
+        : `${name} does not extend or override anything.`,
+    });
+    return;
+  }
+  const only = all.length === 1 ? all[0] : undefined;
+  if (only) return show(only);
+  const list = () => {
+    setReferences({ title: TITLE.implementation, items: all, name: at.name });
+    openView("references", { singleton: true, where: "bottom" });
+  };
+  if (!point || all.length > LISTED) return list();
+  const menu: MenuEntry[] = [];
+  found.forEach((f, i) => {
+    if (!f.items.length) return;
+    const down = ways[i] === "down";
+    menu.push(
+      "-",
+      {
+        heading: true,
+        label: !down
+          ? `${name} ${at.type ? "extends or implements" : "overrides"}`
+          : at.type
+            ? `${count(f.total, "class extends", "classes extend")} or implement${f.total === 1 ? "s" : ""} ${name}`
+            : found.length > 1
+              ? `${name} is overridden in ${count(f.total, "class", "classes")}`
+              : `${count(f.total, "implementation")} of ${name}`,
+      },
+      ...relativeRows(f.items),
+    );
+  });
+  openContextMenu(point.x, point.y, [...menu, "-", { label: "Open as a list", run: list }]);
+}
+
+/** Up or down from the symbol at the cursor. */
+async function fromCursor(way: Direction) {
+  const s = activeSurface();
+  const lsp = s?.lsp();
+  if (!s) return;
+  if (!lsp?.ready) {
+    notify({ kind: "info", text: "This needs the Java language server; it is not ready yet." });
+    return;
+  }
+  const at = s.at();
+  const name = s.wordAt();
+  await openRelatives(lsp, { ...at, name, type: /^[A-Z]/.test(name) }, [way], s.cursorPoint());
+}
+
 /** Run a navigation from the cursor of the active editor. */
 export async function navigate(kind: LocateKind) {
   const s = activeSurface();
   const lsp = s?.lsp();
   if (!s) return;
   if (kind === "references") return findUsages();
+  if (kind === "implementation") return fromCursor("down");
   if (kind === "definition" && lsp) return goToDeclaration(lsp, s.at(), s.cursorPoint());
   const found = await seek(s, kind, s.locate(kind));
   if (found) openLocations(found, kind);
@@ -191,15 +315,8 @@ async function superOf(lsp: LspFile, at: { line: number; col: number }) {
   return location ? { location, name: r?.names[0] ?? "the method above" } : null;
 }
 
-/** To the method this one overrides (IntelliJ ⌘U). */
-export async function goToSuper() {
-  const s = activeSurface();
-  const lsp = s?.lsp();
-  if (!s || !lsp?.ready) return;
-  const up = await withWork("Finding what this overrides", superOf(lsp, s.at()));
-  if (up) show(up.location);
-  else notify({ kind: "info", text: "This does not override anything." });
-}
+/** To the method this one overrides, or the types this one extends (IntelliJ ⌘U). */
+export const goToSuper = () => fromCursor("up");
 
 /**
  * Go to the declaration; on a declaration itself there is nowhere to go, so its

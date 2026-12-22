@@ -380,7 +380,14 @@ input[type="checkbox"]:indeterminate::before {
 .cm-authors {
   height: 18px;
   overflow: hidden;
-  line-height: 18px;
+}
+.cm-authors > * {
+  color: var(--c-fg-3);
+  font: var(--fs-2) / 18px var(--font-ui);
+}
+.cm-authors .icon {
+  margin-right: 5px;
+  vertical-align: -1px;
 }
 .cm-authors button {
   padding: 0;

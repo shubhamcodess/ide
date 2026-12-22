@@ -40,7 +40,7 @@ the product owner's own list.
 - No accent stripe down one side of a box, row, selected line or the tool in front in the dock. Selection is a background (product owner, 2026-12-19).
 - No icon off-centre in its button: icon-only buttons use `.icon-btn`, or set `padding: 0` with grid centring (the browser's default button padding pushes a small icon aside). The smoke test checks every visible one.
 - No wavy (squiggly) underline for problems. A problem is a pale wash of its colour over the exact range (danger, amber, neutral for unresolved or not indexed), with a hair-thin solid underline only where the wash would be too faint; details on hover (product owner, 2026-12-19; built in the U3 opening batch).
-- No dots or shapes in the gutter for problems: that place means breakpoints, run icons and changes. A problem colours its line number (errors also bold) and its word; the cursor's line shows the message.
+- No dots or shapes in the gutter for problems: that place means breakpoints, run icons, inheritance arrows and changes. Its columns keep their width, so nothing moves when marks arrive. A problem colours its line number (errors also bold) and its word; the cursor's line shows the message. Two notes at a line's end follow each other, the problem first; they never overlap.
 - No browser-like window chrome: on macOS the traffic lights sit in the app's own top bar, never above it in a separate title strip.
 - No floating cards with gaps and shadows; no cards inside cards; no card per item.
 - No hard offset ("neo-brutalist") shadows. No shadows at all except one for overlays.

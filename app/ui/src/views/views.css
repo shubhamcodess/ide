@@ -1556,6 +1556,30 @@
   color: var(--c-fg);
 }
 
+/* Arrows to what implements or overrides, and to what is overridden. The column keeps its width. */
+.cm-host .cm-inherit-gutter {
+  width: 18px;
+}
+.cm-host .cm-inherit-gutter .cm-gutterElement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cm-inherit {
+  display: flex;
+  padding: 1px;
+  border-radius: var(--radius-item);
+  color: var(--c-fg-3);
+  cursor: pointer;
+}
+.cm-inherit.down {
+  color: var(--c-accent);
+}
+.cm-inherit:hover {
+  background: var(--c-accent-soft);
+  color: var(--c-fg);
+}
+
 /* Home, repositories and set up (U3) */
 .home {
   display: flex;

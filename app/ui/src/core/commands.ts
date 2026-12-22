@@ -590,7 +590,7 @@ export function commands(): Command[] {
     },
     {
       id: "nav.super",
-      title: "Go to overridden method",
+      title: "Go to parent class or overridden method",
       category: "Go",
       run: () => void goToSuper(),
     },
