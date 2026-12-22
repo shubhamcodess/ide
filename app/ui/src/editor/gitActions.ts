@@ -3,10 +3,12 @@
  * §9.5). Named by the wish; what could be lost is said before it runs, with
  * the git command to copy, and everything lands in the undo list.
  */
+
 import { ago } from "../core/estate";
 import { openFolder, openView, ws } from "../core/layout";
 import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
+import { copyToClipboard } from "../core/os";
 import { match, openPicker, type PickItem } from "../core/palette";
 import { readSettings, savePref } from "../core/prefs";
 import { call } from "../core/rpc";
@@ -41,7 +43,7 @@ type Done = Reply & {
 
 export async function copyText(text: string, what: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyToClipboard(text);
     notify({ kind: "info", text: `Copied ${what}.` });
   } catch {
     notify({ kind: "error", text: "Writing to the clipboard is not allowed here." });

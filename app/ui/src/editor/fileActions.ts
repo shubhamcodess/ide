@@ -3,8 +3,10 @@
  * back, their tests, formats of configuration, and builds in a terminal. The
  * tree's and the editor's menus and the commands use these alike.
  */
+
 import { openView } from "../core/layout";
 import { notify } from "../core/notify";
+import { copyToClipboard, readClipboard } from "../core/os";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
 import { askName, join, type Place, parseName, placesFor, sourceRoot } from "../views/newFile";
@@ -30,7 +32,7 @@ const failed = (what: string) => (e: unknown) =>
 
 export async function copyText(text: string, said: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyToClipboard(text);
     notify({ kind: "success", text: said });
   } catch {
     notify({ kind: "error", text: "Copying is not allowed here." });
@@ -151,7 +153,7 @@ function makeType(root: string, place: Place, lang: "java" | "kotlin", json: str
 
 /** *New › From JSON*: takes the clipboard when it holds JSON, else asks for it. */
 export async function newFromJson(root: string, place: Place, lang: "java" | "kotlin") {
-  const clip = await navigator.clipboard.readText().catch(() => "");
+  const clip = await readClipboard().catch(() => "");
   if (isJson(clip)) return makeType(root, place, lang, clip);
   openPicker({
     title: "Type from JSON",

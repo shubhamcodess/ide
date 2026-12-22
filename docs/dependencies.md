@@ -80,6 +80,7 @@ Compressed sizes are what ships in the production build (gzip). Dev-only package
 | Crate | Why | Licence |
 |---|---|---|
 | tauri 2 | native window on the system web engine (WebView2, WKWebView, WebKitGTK) (ADR-0031) | MIT/Apache-2.0 |
+| arboard 3 (without pictures) | copying and pasting text through the system clipboard (OS function only, D-172) | MIT/Apache-2.0 |
 | tauri-build 2 (build) | generates the shell's context from `tauri.conf.json`, itself written from `core-product` | MIT/Apache-2.0 |
 | tauri-plugin-dialog 2 | native folder picker (OS function only, D-093) | MIT/Apache-2.0 |
 | tauri-plugin-single-instance 2 | a second launch focuses the running window (§24.2) | MIT/Apache-2.0 |

@@ -17,6 +17,7 @@ import {
 } from "../core/layout";
 import type { MenuEntry, MenuItem } from "../core/menu";
 import { notify } from "../core/notify";
+import { copyToClipboard } from "../core/os";
 import { filesChanged, openEditors, unsavedText } from "../editor/state";
 import { treeMenu } from "../views/treeMenu";
 
@@ -40,7 +41,7 @@ export function isDirty(v: ViewInst): boolean {
 
 async function copy(text: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyToClipboard(text);
     notify({ kind: "success", text: `Copied ${text}` });
   } catch {
     notify({ kind: "error", text: "Copying is not allowed here." });

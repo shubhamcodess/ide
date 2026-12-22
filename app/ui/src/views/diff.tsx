@@ -8,6 +8,7 @@ import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js";
 import { keyFor } from "../core/keymap";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
+import { copyToClipboard } from "../core/os";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { applyEditSet, lastApplied, undoRefactoring } from "../editor/apply";
@@ -194,7 +195,7 @@ export function Diff(props: ViewProps) {
       {
         label: "Copy",
         disabled: !picked,
-        run: () => void navigator.clipboard.writeText(picked).catch(() => {}),
+        run: () => void copyToClipboard(picked).catch(() => {}),
       },
     ]);
   };

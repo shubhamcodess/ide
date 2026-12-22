@@ -3,9 +3,11 @@
  * clipboard. The diff view loads the texts itself; texts that are not files
  * (the clipboard) wait here until it asks.
  */
+
 import { createSignal } from "solid-js";
 import { openView } from "../core/layout";
 import { notify } from "../core/notify";
+import { readClipboard } from "../core/os";
 import { call } from "../core/rpc";
 import { unix } from "./doc";
 import { openEditors } from "./state";
@@ -45,7 +47,7 @@ export function compareFiles(root: string, a: string, b: string) {
 export async function compareWithClipboard(root: string, path: string) {
   let clip: string;
   try {
-    clip = await navigator.clipboard.readText();
+    clip = await readClipboard();
   } catch {
     notify({ kind: "error", text: "Reading the clipboard is not allowed here." });
     return;

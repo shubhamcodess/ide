@@ -6,7 +6,7 @@
 import { openView, splitView, ws } from "../core/layout";
 import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
-import { fileManager, inShell, showFile } from "../core/os";
+import { copyToClipboard, fileManager, inShell, showFile } from "../core/os";
 import { call } from "../core/rpc";
 import {
   applyEditSet,
@@ -36,7 +36,7 @@ const parent = (p: string) => p.split("/").slice(0, -1).join("/");
 const abs = (root: string, p: string) => `${root.replace(/[\\/]+$/, "")}/${p}`;
 async function copy(text: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyToClipboard(text);
     notify({ kind: "success", text: `Copied ${text}` });
   } catch {
     notify({ kind: "error", text: "Copying is not allowed here." });

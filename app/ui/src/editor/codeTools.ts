@@ -2,8 +2,10 @@
  * Editor actions for the code under the cursor that are not refactorings:
  * run the test there, copy its reference.
  */
+
 import { ws } from "../core/layout";
 import { notify } from "../core/notify";
+import { copyToClipboard } from "../core/os";
 import { call } from "../core/rpc";
 import { showBuild } from "./buildErrors";
 import type { OutlineItem } from "./doc";
@@ -144,7 +146,7 @@ export async function copyReference() {
   const type = [pkg, types.map((t) => t.name).join(".")].filter(Boolean).join(".");
   const ref = member && !types.includes(member) ? `${type}#${member.name}` : type;
   try {
-    await navigator.clipboard.writeText(ref);
+    await copyToClipboard(ref);
     notify({ kind: "success", text: `Copied ${ref}` });
   } catch {
     notify({ kind: "error", text: "Copying is not allowed here." });

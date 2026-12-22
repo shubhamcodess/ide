@@ -42,6 +42,19 @@ export async function openFile(path: string) {
   await tauri()?.core?.invoke("open_file", { path });
 }
 
+/** Copies text; the shell does it, as the page may only in the moment of a click. */
+export async function copyToClipboard(text: string) {
+  const core = tauri()?.core;
+  if (core) await core.invoke("copy_text", { text });
+  else await navigator.clipboard.writeText(text);
+}
+
+/** The text on the clipboard. */
+export async function readClipboard(): Promise<string> {
+  const core = tauri()?.core;
+  return core ? String(await core.invoke("paste_text")) : navigator.clipboard.readText();
+}
+
 /** Opens a web page in the person's own browser. */
 export async function openWeb(url: string) {
   const core = tauri()?.core;

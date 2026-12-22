@@ -9,13 +9,14 @@
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 mod frame;
 
 use core_settings::Paths;
 use serde_json::{Value, json};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 /// How long a freshly started daemon may take to publish its endpoint.
 const START_TIMEOUT: Duration = Duration::from_secs(15);
@@ -129,6 +130,46 @@ fn open_web(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// The system clipboard, kept open: on Linux its text is gone when it closes.
+#[derive(Default)]
+struct Clip(Mutex<Option<arboard::Clipboard>>);
+
+impl Clip {
+    fn with<T>(
+        &self,
+        run: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
+    ) -> Result<T, String> {
+        let say = |e: arboard::Error| format!("The clipboard cannot be used: {e}");
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let clip = match held.take() {
+            Some(c) => c,
+            None => arboard::Clipboard::new().map_err(say)?,
+        };
+        run(held.insert(clip)).map_err(say)
+    }
+
+    fn text(&self) -> Result<String, String> {
+        self.with(|c| match c.get_text() {
+            // Empty, or a picture.
+            Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+            other => other,
+        })
+    }
+}
+
+/// Copies text. The page itself may do so only in the moment of a click, not
+/// once an answer it waited for is there.
+#[tauri::command]
+fn copy_text(clip: State<'_, Clip>, text: String) -> Result<(), String> {
+    clip.with(|c| c.set_text(text))
+}
+
+/// The text on the clipboard; empty when it holds something else.
+#[tauri::command]
+fn paste_text(clip: State<'_, Clip>) -> Result<String, String> {
+    clip.text()
+}
+
 /// Kinds that an app shows and none runs: a script or an app is never opened.
 fn is_shown(path: &std::path::Path) -> bool {
     const KINDS: &[&str] = &[
@@ -230,10 +271,13 @@ fn run() -> Result<(), String> {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .manage(Clip::default())
         .invoke_handler(tauri::generate_handler![
             daemon_endpoint,
             open_web,
             open_file,
+            copy_text,
+            paste_text,
             show_file
         ])
         .on_page_load(move |_, load| {
@@ -281,7 +325,25 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::is_web;
+    use super::{Clip, is_web};
+
+    /// With the real clipboard, so only when asked for; text on it is put back.
+    #[test]
+    fn text_goes_to_the_clipboard_and_back() {
+        if std::env::var_os("CLIPBOARD_TEST").is_none() {
+            return;
+        }
+        let clip = Clip::default();
+        let before = clip.text();
+        let text = "{\n  \"name\": \"Zoë 你好 🙂\"\n}";
+        let set = clip.with(|c| c.set_text(text));
+        let got = clip.text();
+        if let Ok(b) = before {
+            let _ = clip.with(|c| c.set_text(b));
+        }
+        assert_eq!(set, Ok(()));
+        assert_eq!(got.as_deref(), Ok(text));
+    }
 
     #[test]
     fn only_web_pages_open() {

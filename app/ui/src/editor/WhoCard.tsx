@@ -3,7 +3,7 @@
 import { For, Show } from "solid-js";
 import { ago } from "../core/estate";
 import { notify } from "../core/notify";
-import { openWeb } from "../core/os";
+import { copyToClipboard, openWeb } from "../core/os";
 import { readSettings } from "../core/prefs";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
@@ -121,8 +121,7 @@ export function WhoCard(props: WhoCardProps) {
           class="log-id mono"
           title={`${props.sha}\nClick to copy`}
           onClick={() =>
-            void navigator.clipboard
-              .writeText(props.sha)
+            void copyToClipboard(props.sha)
               .then(() => notify({ kind: "success", text: `Copied ${props.sha.slice(0, 8)}` }))
               .catch(() => notify({ kind: "error", text: "Copying is not allowed here." }))
           }

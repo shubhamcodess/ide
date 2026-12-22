@@ -3,9 +3,11 @@
  * pointer. Language-server items are listed but disabled until the server is
  * ready, so the menu keeps its shape.
  */
+
 import type { EditorView } from "@codemirror/view";
 import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
+import { copyToClipboard, readClipboard } from "../core/os";
 import { buildItems, dataItems, keptItems } from "../views/fileMenu";
 import { type FileAt, type FileInfo, isJvm, isTest } from "./fileActions";
 import { isLibrary } from "./library";
@@ -14,7 +16,7 @@ import { usageCounts, whoAbove, whoAtLine } from "./state";
 
 async function copy(text: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyToClipboard(text);
     return true;
   } catch {
     notify({ kind: "error", text: "Copy is not allowed here; use the keyboard (⌘/Ctrl+C)." });
@@ -132,8 +134,7 @@ export function editorMenu(
     {
       label: "Paste",
       run: () =>
-        void navigator.clipboard
-          .readText()
+        void readClipboard()
           .then((t) => {
             const s = view.state.selection.main;
             view.dispatch({
