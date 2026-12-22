@@ -145,6 +145,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     actions: [{ icon: "plus", label: "New terminal", command: "terminal.new" }],
     component: pick(terminalView, "TerminalView"),
   },
+  log: {
+    title: "Git log",
+    icon: "commit",
+    home: "bottom",
+    singleton: true,
+    component: pick(() => import("./log"), "Log"),
+  },
   diff: {
     title: "Diff",
     icon: "layers",

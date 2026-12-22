@@ -574,6 +574,35 @@ pub(crate) fn branch(repo: &Repo, cmd: &str, p: Value) -> R<Outcome> {
                 }),
             ))
         }
+        "git.branch.switch" => {
+            // Git itself refuses what would lose work: files the other branch
+            // changes too, a merge under way, a branch open in another worktree.
+            let from = repo.branch()?;
+            let local = repo.sha(&refname)?.is_some();
+            let branch = if local {
+                q.name.clone()
+            } else {
+                // `origin/x` starts a local `x` that follows it.
+                let known = repo.sha(&format!("refs/remotes/{}", q.name))?.is_some();
+                match q.name.split_once('/') {
+                    Some((_, short)) if known => short.to_owned(),
+                    _ => return Err(fail(format!("no branch `{}`", q.name))),
+                }
+            };
+            let out = if local {
+                repo.exec(["switch", "--quiet", &q.name], &[], None)?
+            } else {
+                repo.exec(["switch", "--quiet", "--track", &q.name], &[], None)?
+            };
+            if !out.ok() {
+                return Err(fail(out.stderr.trim().to_owned()));
+            }
+            Ok(Outcome::with(
+                json!({ "branch": branch, "from": from }),
+                "git.branch.switched",
+                json!({ "branch": branch, "summary": format!("Switched to {branch}") }),
+            ))
+        }
         "git.branch.rename" => {
             let to = q.to.as_deref().ok_or_else(|| fail("`to` is required"))?;
             valid_branch(repo, to)?;

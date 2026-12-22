@@ -58,6 +58,8 @@ export interface DiffInput {
   after: string;
   path: string;
   unified?: boolean;
+  /** A right-click on lines (1-based) of one side; the selection's when it is inside one. */
+  onMenu?: (side: "old" | "new", from: number, to: number, e: MouseEvent) => void;
   /** What can be done to each block: buttons between the sides, or above it when unified. */
   blockActions?: (block: Block, revert: BlockEdit) => BlockAction[];
 }
@@ -307,13 +309,34 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
     codeColours(path),
     marks,
   ];
+  const menu = (side: "old" | "new") =>
+    EditorView.domEventHandlers({
+      contextmenu: (e, view) => {
+        const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+        if (!input.onMenu || pos === null) return false;
+        const doc = view.state.doc;
+        const sel = view.state.selection.main;
+        // Beside the selected text, on one of its lines, still means the selection.
+        const inside = doc.lineAt(sel.from).from <= pos && pos <= doc.lineAt(sel.to).to;
+        const span = !sel.empty && inside ? sel : { from: pos, to: pos };
+        const from = doc.lineAt(span.from).number;
+        const end = doc.lineAt(span.to);
+        // A selection that ends at the start of a line does not hold that line.
+        const to = end.from === span.to && end.number > from ? end.number - 1 : end.number;
+        input.onMenu(side, from, to, e);
+        return true;
+      },
+    });
   const count = (t: string) => (t ? t.replace(/\n$/, "").split("\n").length : 0);
 
   if (before === after || !before || !after) {
     const kind = before === after ? "same" : before ? "deleted" : "new";
     const view = new EditorView({
       parent: host,
-      state: EditorState.create({ doc: after || before, extensions: base }),
+      state: EditorState.create({
+        doc: after || before,
+        extensions: [base, menu(after ? "new" : "old")],
+      }),
     });
     host.dataset.kind = kind;
     return {
@@ -342,6 +365,7 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
         doc: after,
         extensions: [
           base,
+          menu("new"),
           unifiedMergeView({
             original: before,
             mergeControls: false,
@@ -357,8 +381,8 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
   } else {
     const merge: MergeView = new MergeView({
       parent: host,
-      a: { doc: before, extensions: base },
-      b: { doc: after, extensions: base },
+      a: { doc: before, extensions: [base, menu("old")] },
+      b: { doc: after, extensions: [base, menu("new")] },
       collapseUnchanged: collapse,
       highlightChanges: false,
       gutter: false,

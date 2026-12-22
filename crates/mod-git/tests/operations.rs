@@ -197,6 +197,32 @@ async fn branches_tags_and_stash_with_undo() {
         .await
         .contains("valid")
     );
+    // Switching keeps work that the other branch does not touch, and refuses the rest.
+    write(&dir, "new.txt", "mine\n");
+    let on = call(
+        &k,
+        "git.branch.switch",
+        json!({ "root": r, "name": "feature/x" }),
+    )
+    .await;
+    assert_eq!(on["branch"], "feature/x", "{on}");
+    assert!(dir.join("new.txt").exists());
+    std::fs::remove_file(dir.join("new.txt")).unwrap();
+    assert!(
+        err(
+            &k,
+            "git.branch.switch",
+            json!({ "root": r, "name": "nowhere/z" })
+        )
+        .await
+        .contains("no branch")
+    );
+    call(
+        &k,
+        "git.branch.switch",
+        json!({ "root": r, "name": on["from"] }),
+    )
+    .await;
     call(
         &k,
         "git.branch.rename",

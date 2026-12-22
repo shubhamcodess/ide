@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { openBranches, openLog, withRepo } from "../editor/branches";
 
 /**
  * Command registry. Every action is a command with a stable id; buttons,
@@ -7,6 +8,7 @@ import { createSignal } from "solid-js";
  * "Category: Title".
  */
 
+import { toggleAnnotate } from "../editor/annotate";
 import { undoRefactoring } from "../editor/apply";
 import { changeSignature } from "../editor/changeSignature";
 import { copyReference, runTestAtCursor } from "../editor/codeTools";
@@ -372,6 +374,15 @@ export function commands(): Command[] {
     },
     { id: "code.rename", title: "Rename symbol", category: "Code", run: renameSymbol },
     {
+      id: "git.annotate",
+      title: "Annotate: who changed each line (on or off)",
+      category: "Git",
+      run: () => {
+        const f = activeFile();
+        if (f) toggleAnnotate(`${f.root.replace(/[\\/]+$/, "")}/${f.path}`);
+      },
+    },
+    {
       id: "git.compareWithHead",
       title: "Compare with HEAD",
       category: "Git",
@@ -568,6 +579,18 @@ export function commands(): Command[] {
       title: "Changes: stage, commit, push",
       category: "Git",
       run: () => openView("changes", { singleton: true, where: "left" }),
+    },
+    {
+      id: "git.branches",
+      title: "Branches: switch, new, rename, delete",
+      category: "Git",
+      run: () => void withRepo((r) => void openBranches(r)),
+    },
+    {
+      id: "git.log",
+      title: "Log: commits, graph and branches",
+      category: "Git",
+      run: () => void withRepo(openLog),
     },
     {
       id: "ui.open.estate",

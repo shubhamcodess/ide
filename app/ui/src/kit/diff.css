@@ -322,3 +322,33 @@ input[type="checkbox"]:indeterminate::before {
 .change-more {
   padding: var(--sp-2) 14px 0;
 }
+
+/* Annotate: who and when, once per run of lines from one commit */
+.cm-host .cm-who-gutter {
+  border-right: var(--line-w) solid var(--c-line);
+}
+.cm-host .cm-who-gutter .cm-gutterElement {
+  width: 178px;
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+}
+.cm-host .cm-who-gutter .cm-gutterElement:hover {
+  background: var(--c-control);
+  color: var(--c-fg);
+}
+.cm-who {
+  display: flex;
+  gap: var(--sp-3);
+  height: 100%;
+  color: var(--c-fg-3);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2);
+  white-space: nowrap;
+}
+.cm-gutterElement:hover > .cm-who {
+  color: var(--c-fg-2);
+}
+.cm-who-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

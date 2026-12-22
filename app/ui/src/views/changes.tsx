@@ -10,6 +10,7 @@ import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
+import { openBranches, openLog } from "../editor/branches";
 import { compareWithHead } from "../editor/compare";
 import { filesTick, gitTick, setFilesTick, setGitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
@@ -35,6 +36,7 @@ interface Reply {
   blocked?: string;
   problems?: { message?: string }[];
   confirm_required?: boolean;
+  reason?: string;
   will_lose?: { path: string }[];
 }
 
@@ -102,6 +104,7 @@ export function Changes() {
   const [picked, setPicked] = createSignal("");
   const [message, setMessage] = createSignal("");
   const [busy, setBusy] = createSignal("");
+  const [amend, setAmend] = createSignal(false);
   /** Open or closed, as the person left it; build output starts closed. */
   const [folds, setFolds] = createSignal<Record<string, boolean>>({});
   const isOpen = (key: string, otherwise = true) => folds()[key] ?? otherwise;
@@ -187,15 +190,61 @@ export function Changes() {
     await call("git.push", { root: r.root }, 180_000);
     notify({ kind: "success", text: `Pushed ${r.branch}.` });
   };
-  const commit = (r: Status, andPush: boolean) =>
+  /** The last commit takes the ticked files and this message; its message is there to start from. */
+  const setAmending = async (r: Status, on: boolean) => {
+    setAmend(on);
+    const last = await call<{ message: string }>("git.show", { root: r.root, context: 0 })
+      .then((s) => s.message)
+      .catch(() => "");
+    if (on && !message().trim()) setMessage(last);
+    else if (!on && message().trim() === last.trim()) setMessage("");
+  };
+  const canCommit = () => !busy() && !!message().trim() && (ready() > 0 || amend());
+  const commit = (r: Status, andPush: boolean, confirm = false): Promise<void> =>
     run(andPush ? "Committing and pushing…" : "Committing…", async () => {
-      const done = await call<Reply>("git.commit", { root: r.root, message: message().trim() });
+      const amending = amend();
+      const done = await call<Reply>("git.commit", {
+        root: r.root,
+        message: message().trim(),
+        amend: amending,
+        confirm,
+      });
+      if (done.confirm_required) {
+        openPicker({
+          title: "Change a commit that is already pushed?",
+          placeholder: "Others may have it: the next push has to replace it",
+          items: () => [
+            {
+              id: "go",
+              label: "Amend it anyway",
+              description: "can be undone from the notice",
+              run: () => void commit(r, false, true),
+            },
+          ],
+        });
+        return;
+      }
       if (done.blocked) {
         const why = (done.problems ?? []).map((p) => p.message).filter(Boolean);
         throw new Error(`Not committed: ${why.join("; ") || "the commit rules refuse it"}`);
       }
       setMessage("");
-      notify({ kind: "success", text: `Committed “${done.subject ?? ""}”.` });
+      setAmend(false);
+      notify({
+        kind: "success",
+        text: `${amending ? "Amended" : "Committed"} “${done.subject ?? ""}”.`,
+        actions: done.seq
+          ? [
+              {
+                label: "Undo",
+                run: () =>
+                  void run("", async () => {
+                    await call("git.undo", { root: r.root, seq: done.seq });
+                  }),
+              },
+            ]
+          : undefined,
+      });
       if (andPush) await push(r);
     });
 
@@ -234,10 +283,27 @@ export function Changes() {
                 >
                   <Icon name="chevron" size={12} class={isOpen(r.root) ? "" : "rot"} />
                   <span class="strong truncate">{r.root.split(/[\\/]/).pop()}</span>
-                  <span class="meta truncate">{r.branch ?? "no branch"}</span>
                   <Show when={!isOpen(r.root) && r.files.length}>
                     <span class="meta num">{r.files.length}</span>
                   </Show>
+                </button>
+                <button
+                  type="button"
+                  class="fbox-btn words change-branch"
+                  title="Branches"
+                  onClick={() => void openBranches(r.root)}
+                >
+                  <Icon name="branch" size={12} />
+                  <span class="truncate">{r.branch ?? "no branch"}</span>
+                </button>
+                <button
+                  type="button"
+                  class="fbox-btn"
+                  title="Git log"
+                  aria-label={`Log of ${r.root.split(/[\\/]/).pop()}`}
+                  onClick={() => openLog(r.root)}
+                >
+                  <Icon name="commit" size={13} />
                 </button>
                 <Show when={r.ahead || !r.upstream}>
                   <button
@@ -360,7 +426,7 @@ export function Changes() {
               value={message()}
               onInput={(e) => setMessage(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready() && message().trim())
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canCommit())
                   void commit(r(), false);
               }}
             />
@@ -371,10 +437,23 @@ export function Changes() {
                     ? `${ready()} ${ready() === 1 ? "file" : "files"} selected`
                     : "No files selected")}
               </span>
+              <label
+                class="commit-amend"
+                title="Add to the last commit instead of making a new one"
+              >
+                <input
+                  type="checkbox"
+                  checked={amend()}
+                  onChange={(e) => void setAmending(r(), e.currentTarget.checked)}
+                />
+                Amend
+              </label>
+            </div>
+            <div class="commit-row end">
               <button
                 type="button"
                 class="btn sm"
-                disabled={!!busy() || !ready() || !message().trim()}
+                disabled={!canCommit() || amend()}
                 onClick={() => void commit(r(), true)}
               >
                 Commit and push
@@ -382,10 +461,10 @@ export function Changes() {
               <button
                 type="button"
                 class="btn primary sm"
-                disabled={!!busy() || !ready() || !message().trim()}
+                disabled={!canCommit()}
                 onClick={() => void commit(r(), false)}
               >
-                Commit
+                {amend() ? "Amend" : "Commit"}
               </button>
             </div>
           </div>

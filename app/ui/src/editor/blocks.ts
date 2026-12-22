@@ -11,6 +11,7 @@ export interface HunkLine {
 export interface Hunk {
   index: number;
   new_start: number;
+  old_start?: number;
   lines: HunkLine[];
 }
 /** New-side lines of a block, 1-based; for a deletion `to` is before `from`, the line that now follows. */
@@ -45,16 +46,69 @@ function inside(b: Block, at: number, kind: string): boolean {
   return b.from <= at && at <= b.to + (kind === "-" ? 1 : 0);
 }
 
+/** A working-copy line's number in the index, which lacks what is not staged. */
+const inIndex = (open: ReturnType<typeof placed>, n: number) =>
+  n -
+  open.filter((l) => l.kind === "+" && l.at < n).length +
+  open.filter((l) => l.kind === "-" && l.at <= n).length;
+
+/**
+ * Single lines of a comparison against HEAD, by the side they are on: `old`
+ * lines as the last commit counts them, `new` ones as the working copy does.
+ */
+export function linesAt(
+  side: "old" | "new",
+  from: number,
+  to: number,
+  unstaged: Hunk[],
+  staged: Hunk[],
+) {
+  const out = { unstaged: [] as LineSel[], staged: [] as LineSel[] };
+  const find = (hunks: Hunk[], kind: string, n: number) => {
+    for (const h of hunks) {
+      const line = h.lines.findIndex(
+        (l) => l.kind === kind && (kind === "+" ? l.new : l.old) === n,
+      );
+      if (line >= 0) return { hunk: h.index, line };
+    }
+    return undefined;
+  };
+  const open = placed(unstaged);
+  // Lines the staged diff adds, by the old line they stand before.
+  const added: number[] = [];
+  const gone: number[] = [];
+  for (const h of staged) {
+    const first = h.lines.find((l) => l.old !== undefined)?.old;
+    let next = first ?? (h.old_start ?? 0) + 1;
+    for (const l of h.lines) {
+      if (l.kind === "+") added.push(next);
+      if (l.kind === "-" && l.old !== undefined) gone.push(l.old);
+      if (l.old !== undefined) next = l.old + 1;
+    }
+  }
+  for (let n = from; n <= to; n++) {
+    if (side === "new") {
+      const mine = find(unstaged, "+", n);
+      const kept = mine ? undefined : find(staged, "+", inIndex(open, n));
+      if (mine) out.unstaged.push(mine);
+      if (kept) out.staged.push(kept);
+    } else {
+      const kept = find(staged, "-", n);
+      const at = n - gone.filter((g) => g < n).length + added.filter((a) => a <= n).length;
+      const mine = kept ? undefined : find(unstaged, "-", at);
+      if (mine) out.unstaged.push(mine);
+      if (kept) out.staged.push(kept);
+    }
+  }
+  return out;
+}
+
 /** What of a block is not staged yet, and what already is. */
 export function linesOfBlock(b: Block, unstaged: Hunk[], staged: Hunk[]) {
   const open = placed(unstaged);
   const pick = (list: ReturnType<typeof placed>, block: Block) =>
     list.filter((l) => inside(block, l.at, l.kind)).map(({ hunk, line }) => ({ hunk, line }));
-  // The staged diff counts lines as the index has them: without what is not staged.
-  const index = (n: number) =>
-    n -
-    open.filter((l) => l.kind === "+" && l.at < n).length +
-    open.filter((l) => l.kind === "-" && l.at <= n).length;
+  const index = (n: number) => inIndex(open, n);
   const from = index(b.from);
   const to = b.to < b.from ? from - 1 : index(b.to + 1) - 1;
   return { unstaged: pick(open, b), staged: pick(placed(staged), { from, to }) };

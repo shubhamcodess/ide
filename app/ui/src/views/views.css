@@ -1718,3 +1718,189 @@
   align-items: center;
   gap: var(--sp-3);
 }
+
+.change-branch {
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 60%;
+}
+/* The repository's name stays whole; a long branch name gives way. */
+.changes .space-head .space-toggle {
+  flex: 1 0 auto;
+  max-width: 55%;
+}
+.changes .space-head > :not(.change-branch):not(.space-toggle) {
+  flex: none;
+}
+.change-branch span {
+  line-height: 16px;
+}
+.commit-row.end {
+  justify-content: flex-end;
+}
+.commit-amend {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+}
+
+/* Git log */
+.log {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  container-type: inline-size;
+}
+.log-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.log-repo {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 30%;
+  height: 24px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--fs-3);
+}
+.log-repo:hover:not(:disabled) {
+  background: var(--c-control-hover);
+}
+.log-search {
+  flex: 0 1 320px;
+  height: 26px;
+}
+.log-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.log-list {
+  flex: 1 1 60%;
+  min-width: 0;
+}
+.log-row {
+  gap: var(--sp-2);
+  height: 24px;
+  padding-left: var(--sp-3);
+}
+.log-graph {
+  flex: none;
+  overflow: hidden;
+}
+.log-graph path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.log-graph circle {
+  fill: currentColor;
+}
+.log-graph .lane0 {
+  color: var(--c-accent);
+}
+.log-graph .lane1 {
+  color: var(--c-ok);
+}
+.log-graph .lane2 {
+  color: var(--c-warn);
+}
+.log-graph .lane3 {
+  color: var(--c-agent);
+}
+.log-graph .lane4 {
+  color: var(--c-fg-3);
+}
+.log-ref {
+  flex: 0 1 auto;
+  max-width: 160px;
+  padding: 0 5px;
+  border-radius: var(--radius-item);
+  background: var(--c-control);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  line-height: 16px;
+}
+.log-ref.head {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.log-ref.tag {
+  color: var(--c-warn);
+}
+.log-subject {
+  flex: 1 1 0;
+  min-width: 80px;
+}
+.log-who {
+  flex: 0 1 130px;
+  color: var(--c-fg-3);
+}
+.log-when {
+  flex: 0 0 84px;
+  color: var(--c-fg-3);
+  text-align: right;
+}
+.log-detail {
+  flex: 0 1 38%;
+  min-width: 240px;
+  overflow-y: auto;
+  border-left: var(--line-w) solid var(--c-line);
+}
+.log-message {
+  padding: var(--sp-4) var(--sp-5) var(--sp-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.log-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-4);
+  padding: 0 var(--sp-5) var(--sp-3);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.log-id {
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--c-fg-2);
+}
+.log-id:hover {
+  background: var(--c-control-hover);
+}
+.log-files-head {
+  padding: var(--sp-2) var(--sp-5);
+  border-top: var(--line-w) solid var(--c-line);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+@container (max-width: 640px) {
+  .log-body {
+    flex-direction: column;
+  }
+  .log-who {
+    display: none;
+  }
+  .log-detail {
+    flex: 0 1 45%;
+    border-top: var(--line-w) solid var(--c-line);
+    border-left: 0;
+  }
+}

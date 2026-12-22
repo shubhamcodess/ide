@@ -6,10 +6,11 @@
 import { Text } from "@codemirror/state";
 import { createEffect, createResource, createSignal, onCleanup, Show } from "solid-js";
 import { keyFor } from "../core/keymap";
+import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import { applyEditSet, lastApplied, undoRefactoring } from "../editor/apply";
-import { type Block, type Hunk, linesOfBlock } from "../editor/blocks";
+import { type Block, type Hunk, type LineSel, linesAt, linesOfBlock } from "../editor/blocks";
 import { headOf, loadSides } from "../editor/compare";
 import { type BlockAction, type BlockEdit, type DiffHandle, mountDiff } from "../editor/diffKit";
 import { gitTick, openEditors, setGitTick } from "../editor/state";
@@ -75,12 +76,15 @@ export function Diff(props: ViewProps) {
   );
 
   /** Stages a block, or takes it back out. Reads git again first, so it acts on what is there now. */
-  const stage = async (b: Block, on: boolean) => {
+  const stage = async (
+    pick: (h: { unstaged: Hunk[]; staged: Hunk[] }) => { unstaged: LineSel[]; staged: LineSel[] },
+    on: boolean,
+  ) => {
     try {
       const open = openEditors.get(file() ?? "");
       if (open && open.text() !== open.savedText()) await open.save();
       const now = await askHunks();
-      const lines = now && linesOfBlock(b, now.unstaged, now.staged)[on ? "unstaged" : "staged"];
+      const lines = now && pick(now)[on ? "unstaged" : "staged"];
       if (lines?.length) await call(on ? "git.stage" : "git.unstage", { ...now?.repo, lines });
     } catch (e) {
       notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
@@ -128,6 +132,34 @@ export function Diff(props: ViewProps) {
       ],
     });
   };
+  const lineMenu = (side: "old" | "new", from: number, to: number, e: MouseEvent) => {
+    const h = hunks();
+    if (!h) return;
+    e.preventDefault();
+    const pick = (x: { unstaged: Hunk[]; staged: Hunk[] }) =>
+      linesAt(side, from, to, x.unstaged, x.staged);
+    const have = pick(h);
+    const what = from === to ? "this line" : "these lines";
+    const picked = window.getSelection()?.toString() ?? "";
+    openContextMenu(e.clientX, e.clientY, [
+      {
+        label: `Keep ${what} (stage)`,
+        disabled: !have.unstaged.length,
+        run: () => void stage(pick, true),
+      },
+      {
+        label: `Take ${what} out of the commit`,
+        disabled: !have.staged.length,
+        run: () => void stage(pick, false),
+      },
+      "-",
+      {
+        label: "Copy",
+        disabled: !picked,
+        run: () => void navigator.clipboard.writeText(picked).catch(() => {}),
+      },
+    ]);
+  };
   const actionsFor = (b: Block, back: BlockEdit): BlockAction[] => {
     const h = hunks();
     const out: BlockAction[] = [
@@ -146,7 +178,7 @@ export function Diff(props: ViewProps) {
         icon: "keep",
         on: kept,
         title: kept ? "Staged for the commit; click to take it out" : "Keep: stage for the commit",
-        run: () => void stage(b, !kept),
+        run: () => void stage((h) => linesOfBlock(b, h.unstaged, h.staged), !kept),
       });
     }
     return out;
@@ -171,6 +203,7 @@ export function Diff(props: ViewProps) {
           path: path(),
           unified: one,
           blockActions: file() ? actionsFor : undefined,
+          onMenu: head() ? lineMenu : undefined,
         }),
       );
       if (top) requestAnimationFrame(() => scroller()?.scrollTo({ top }));

@@ -68,6 +68,7 @@ pub const COMMANDS: &[&str] = &[
     "git.commit_validate",
     "git.commit_template",
     "git.branch.create",
+    "git.branch.switch",
     "git.branch.rename",
     "git.branch.delete",
     "git.fetch",
@@ -609,7 +610,8 @@ impl Module for GitModule {
                     "sources": loaded.sources,
                 }))
             }
-            "git.branch.create" | "git.branch.rename" | "git.branch.delete" => {
+            "git.branch.create" | "git.branch.switch" | "git.branch.rename"
+            | "git.branch.delete" => {
                 let cmd = command.to_owned();
                 let q = p.clone();
                 run(self, ctx, &p, Check::None, false, move |r, _| {

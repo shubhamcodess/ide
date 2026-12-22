@@ -44,6 +44,7 @@ import { createEffect, createRoot, on } from "solid-js";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
+import { Annotations, isAnnotated } from "./annotate";
 import { buildIssues } from "./buildErrors";
 import { ChangeMarks } from "./changeMarks";
 import {
@@ -461,7 +462,9 @@ export async function openSurface(
 
   // Set below, before anything the person does can reach it.
   let surface: EditorSurface;
+  const file = `${root.replace(/[\\/]+$/, "")}/${path}`;
   const changes = isLibrary(root) ? null : new ChangeMarks(root, path);
+  const who = isLibrary(root) ? null : new Annotations(file, () => saved);
   const activate = () => {
     setActiveSurface(surface);
     setActiveFile({ root, path });
@@ -529,6 +532,7 @@ export async function openSurface(
           },
         }),
         doc.snap.language === "java" || doc.snap.language === "kotlin" ? runGutter : [],
+        who?.extension ?? [],
         changes?.extension ?? [],
         highlightActiveLineGutter(),
         highlightSpecialChars(),
@@ -591,6 +595,7 @@ export async function openSurface(
             lsp?.changed(() => view.state.doc.toString());
           } else if (u.docChanged) {
             changes?.changed();
+            who?.changed();
             const edits = toEdits(u);
             lsp?.changed(() => view.state.doc.toString());
             void doc
@@ -677,7 +682,6 @@ export async function openSurface(
     view.dispatch({ effects: setTokens.of({ from: 0, to: s.doc.length, set: first.finish() }) });
   }
   opts.onCursor?.({ line: 1, col: 1 });
-  const file = `${root.replace(/[\\/]+$/, "")}/${path}`;
   // Unsaved text from when this file's tab was last hidden comes back.
   const kept = unsavedText.get(file);
   unsavedText.delete(file);
@@ -693,8 +697,10 @@ export async function openSurface(
   view.dispatch({ effects: setFolds.of(doc.snap.folding ?? []) });
   issues("syntax", doc.snap.issues ?? []);
   changes?.attach(view);
+  who?.attach(view);
   const dropGit = createRoot((dispose) => {
     createEffect(on(gitTick, () => void changes?.reload(), { defer: true }));
+    createEffect(on([() => isAnnotated(file), gitTick], () => void who?.sync()));
     return dispose;
   });
   const dropBuild = createRoot((dispose) => {
@@ -847,6 +853,7 @@ export async function openSurface(
       dropBuild();
       dropGit();
       changes?.destroy();
+      who?.destroy();
       lsp?.dispose();
       if (openEditors.get(file) === surface) {
         openEditors.delete(file);

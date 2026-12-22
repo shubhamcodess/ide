@@ -85,6 +85,21 @@ export async function loadSides(
       rightLabel: "Working copy",
     };
   }
+  if (p.mode === "commit") {
+    const at = async (rev: string | undefined, path: string | undefined) => {
+      if (!rev || !path) return "";
+      const f = await call<HeadFile>("git.file", { root, path, rev });
+      if (f.binary) throw new Error(`${path} is binary`);
+      return f.text ?? "";
+    };
+    const [left, right] = await Promise.all([at(p.base, p.old), at(p.rev, p.path)]);
+    return {
+      left,
+      right,
+      leftLabel: p.base ? p.base.slice(0, 8) : "Nothing",
+      rightLabel: (p.rev ?? "").slice(0, 8),
+    };
+  }
   if (p.mode === "files") {
     const a = p.a ?? "";
     const b = p.b ?? "";

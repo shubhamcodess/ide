@@ -65,6 +65,7 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
         { label: "With clipboard", command: "edit.compareWithClipboard" },
       ],
     },
+    { label: "Annotate with authors", command: "git.annotate" },
     "-",
     {
       label: "Cut",
