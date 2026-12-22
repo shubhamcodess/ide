@@ -12,7 +12,7 @@ export interface MenuItem {
   code?: string;
   /** Quiet text at the right, such as a file and line. */
   meta?: string;
-  /** A command id: runs it and shows its key. */
+  /** A command id: shows its key, and runs it unless `run` says what to do. */
   command?: string;
   run?: () => void;
   disabled?: boolean;

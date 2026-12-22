@@ -148,6 +148,13 @@ impl Clip {
         run(held.insert(clip)).map_err(say)
     }
 
+    fn files(&self) -> Result<Vec<PathBuf>, String> {
+        self.with(|c| match c.get().file_list() {
+            Err(arboard::Error::ContentNotAvailable) => Ok(Vec::new()),
+            other => other,
+        })
+    }
+
     fn text(&self) -> Result<String, String> {
         self.with(|c| match c.get_text() {
             // Empty, or a picture.
@@ -168,6 +175,18 @@ fn copy_text(clip: State<'_, Clip>, text: String) -> Result<(), String> {
 #[tauri::command]
 fn paste_text(clip: State<'_, Clip>) -> Result<String, String> {
     clip.text()
+}
+
+/// Puts files on the clipboard, for Finder, Explorer and other programs too.
+#[tauri::command]
+fn copy_files(clip: State<'_, Clip>, paths: Vec<PathBuf>) -> Result<(), String> {
+    clip.with(|c| c.set().file_list(&paths))
+}
+
+/// Files on the clipboard; none when it holds something else.
+#[tauri::command]
+fn paste_files(clip: State<'_, Clip>) -> Result<Vec<PathBuf>, String> {
+    clip.files()
 }
 
 /// Kinds that an app shows and none runs: a script or an app is never opened.
@@ -278,6 +297,8 @@ fn run() -> Result<(), String> {
             open_file,
             copy_text,
             paste_text,
+            copy_files,
+            paste_files,
             show_file
         ])
         .on_page_load(move |_, load| {
@@ -325,6 +346,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::{Clip, is_web};
 
     /// With the real clipboard, so only when asked for; text on it is put back.
@@ -338,9 +360,21 @@ mod tests {
         let text = "{\n  \"name\": \"Zoë 你好 🙂\"\n}";
         let set = clip.with(|c| c.set_text(text));
         let got = clip.text();
+        let file = std::env::temp_dir().join("clipboard test.txt");
+        std::fs::write(&file, "x").unwrap();
+        let set_files = clip.with(|c| c.set().file_list(std::slice::from_ref(&file)));
+        let got_files = clip.files();
+        let _ = std::fs::remove_file(&file);
         if let Ok(b) = before {
             let _ = clip.with(|c| c.set_text(b));
         }
+        assert_eq!(set_files, Ok(()));
+        let names: Vec<_> = got_files
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.file_name().map(std::ffi::OsStr::to_os_string))
+            .collect();
+        assert_eq!(names, [file.file_name().unwrap()]);
         assert_eq!(set, Ok(()));
         assert_eq!(got.as_deref(), Ok(text));
     }

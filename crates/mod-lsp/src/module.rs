@@ -54,6 +54,7 @@ pub const COMMANDS: &[&str] = &[
     "lsp.watch",
     "lsp.build_state",
     "lsp.load_build",
+    "lsp.folders_changed",
     "lsp.will_rename",
     "lsp.extract",
     "lsp.organize_imports",
@@ -895,9 +896,11 @@ impl Inner {
         let jdks = self.jdks();
         let repo_jdk = mod_toolchains::choose(&jdks, mod_toolchains::requirements(root)).jdk;
         let wanted = mod_toolchains::requirements(root).first().map(|r| r.major);
-        let project = mod_build::read(root)
+        let mut project = mod_build::read(root)
             .map_err(|e| fail(e.to_string()))?
             .unwrap_or_else(|| bare_project(root));
+        let marks = files::marks(ctx.setting("folders.marks").as_ref());
+        files::mark(&mut project, &marks);
         let cp_file = mod_build::classpath_file(&cache, root);
         let cp = mod_build::classpath::load(&cp_file);
         let cp_state = match &cp {
@@ -959,6 +962,7 @@ impl Inner {
                 .map(|p| p.prefs.clone())
                 .unwrap_or_default(),
             sources: Mutex::new(shadow.folders),
+            marks: Mutex::new(marks),
             fingerprint: Mutex::new(project.fingerprint.clone()),
         };
         let bundle = debug_bundle(ctx);
@@ -1541,6 +1545,7 @@ impl Module for LspModule {
             }
             "lsp.files_changed" => inner.files_changed(params(p)?),
             "lsp.build_state" => inner.build_state(params(p)?).await,
+            "lsp.folders_changed" => inner.folders_changed(),
             "lsp.load_build" => inner.load_build(params(p)?).await,
             "lsp.watch" => Ok(inner.watch(params(p)?).await),
             "lsp.will_rename" => inner.will_rename(params(p)?).await,

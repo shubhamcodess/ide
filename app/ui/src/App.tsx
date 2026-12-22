@@ -105,6 +105,7 @@ export default function App() {
   defineContext("workspaceOpen", () => !!ws());
   defineContext("lens", () => !!ws()?.lens);
   defineContext("editorFocus", () => !!document.activeElement?.closest(".cm-editor"));
+  defineContext("treeFocus", () => !!document.activeElement?.closest(".tree"));
   defineContext("phone", phone);
 
   const onKey = (e: KeyboardEvent) => {

@@ -319,6 +319,40 @@ fn copy_all(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Copies a file or folder to `to` inside the root. `from` is a path inside it
+/// too, or a full path: what was copied in the system's file manager.
+pub(crate) fn copy(root: &Path, from: &str, to: &str) -> R<bool> {
+    let src = if Path::new(from).is_absolute() {
+        PathBuf::from(from)
+    } else {
+        inside(root, from)?
+    };
+    let dst = inside(root, to)?;
+    if !src.exists() {
+        return Err(fail(format!("`{from}` does not exist")));
+    }
+    if dst.exists() {
+        return Err(fail(format!("`{to}` already exists")));
+    }
+    let dir = src.is_dir();
+    if dir && dst.starts_with(core_index::canonical(&src)) {
+        return Err(fail(format!("`{from}` cannot go into itself")));
+    }
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| io(parent, &e))?;
+    }
+    copy_all(&src, &dst).map_err(|e| {
+        // Half a copy helps no one; there was nothing here before.
+        let _ = if dir {
+            std::fs::remove_dir_all(&dst)
+        } else {
+            std::fs::remove_file(&dst)
+        };
+        io(&dst, &e)
+    })?;
+    Ok(dir)
+}
+
 /// Copies to `Name copy.ext` (or `Name copy 2.ext`, ...) next to it.
 pub(crate) fn duplicate(root: &Path, rel: &str) -> R<String> {
     let src = inside(root, rel)?;
@@ -451,6 +485,32 @@ pub(crate) struct Entry {
     name: String,
     dir: bool,
     size: u64,
+    /// The folders below that hold nothing but the next one: `corp/shop`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    only: Option<String>,
+}
+
+/// Follows folders that hold one folder and nothing else.
+fn only(dir: &Path) -> Option<String> {
+    let mut at = dir.to_path_buf();
+    let mut out: Vec<String> = Vec::new();
+    while out.len() < 32 {
+        let mut one = None;
+        for e in std::fs::read_dir(&at).ok()?.flatten() {
+            if e.file_name() == ".DS_Store" {
+                continue;
+            }
+            if one.is_some() || !e.file_type().is_ok_and(|t| t.is_dir()) {
+                one = None;
+                break;
+            }
+            one = Some(e.file_name());
+        }
+        let Some(name) = one else { break };
+        at.push(&name);
+        out.push(name.to_string_lossy().into_owned());
+    }
+    (!out.is_empty()).then(|| out.join("/"))
 }
 
 /// Lists a directory (`""` for the root), directories first.
@@ -487,7 +547,7 @@ pub(crate) fn changed(
         .collect()
 }
 
-pub(crate) fn list(root: &Path, rel: &str) -> R<Vec<Entry>> {
+pub(crate) fn list(root: &Path, rel: &str, chains: bool) -> R<Vec<Entry>> {
     let dir = if normal(rel).is_empty() {
         core_index::canonical(root)
     } else {
@@ -502,6 +562,7 @@ pub(crate) fn list(root: &Path, rel: &str) -> R<Vec<Entry>> {
                 name: e.file_name().to_string_lossy().into_owned(),
                 dir: meta.is_dir(),
                 size: if meta.is_dir() { 0 } else { meta.len() },
+                only: (chains && meta.is_dir()).then(|| only(&e.path())).flatten(),
             })
         })
         .filter(|e| e.name != ".git")

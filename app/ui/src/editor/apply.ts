@@ -11,11 +11,16 @@
  *    trash).
  * 3. The language servers are told which files changed on disk.
  * 4. One undo puts every file back, file by file, unless it changed since.
+ *
+ * Moves and copies of files and folders (`move`, `copy`) come first: the text
+ * edits name a file by its path before the move, and are written where it is now.
  */
 import { createSignal } from "solid-js";
 import { closeView, setViewProps, ws } from "../core/layout";
+import { marksFollow } from "../core/marks";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
+import { treeMoved } from "../views/newFile";
 import type { Pos } from "./doc";
 import { unix } from "./doc";
 import { filesChanged, openEditors, setPendingGoto, unsavedText } from "./state";
@@ -35,6 +40,12 @@ export interface EditSet {
   changes?: Change[];
   files?: number;
   edits?: number;
+  /** What the person should know about it. */
+  notes?: string[];
+  /** What to say when it is done: "Moved Order.java to model". */
+  done?: string;
+  /** Once it was applied. */
+  after?: () => void;
 }
 interface Preview {
   files: { path: string; text: string; created: boolean }[];
@@ -53,6 +64,7 @@ type Step =
       version: string;
     }
   | { kind: "rename"; root: string; from: string; to: string }
+  | { kind: "made"; root: string; path: string }
   | { kind: "delete"; trash: string };
 
 interface Applied {
@@ -117,6 +129,23 @@ export function followMove(from: string, to: string) {
   }
 }
 
+/** All that knows a file or folder by its path learns the new one. */
+function followed(from: string, to: string) {
+  followMove(from, to);
+  marksFollow(from, to);
+  const [a, b] = [locate(from), locate(to)];
+  if (a && b) treeMoved(a.root, a.path, b.path);
+}
+
+const goes = (c: Change) => (c.kind === "move" || c.kind === "copy") && !!c.from && !!c.to;
+const under = (p: string, dir: string) => p === dir || p.startsWith(`${dir}/`);
+
+/** Where a path is once the moves and copies of a set are done. */
+export function movedTo(path: string, changes: Change[]): string {
+  const c = changes.find((x) => goes(x) && under(path, x.from ?? ""));
+  return c ? (c.to ?? "") + path.slice((c.from ?? "").length) : path;
+}
+
 /** Saves what is unsaved in a file, or in files of a folder, before it moves on disk. */
 export async function saveBeforeMove(path: string) {
   const mine = (f: string) => f === path || f.startsWith(`${path}/`);
@@ -145,18 +174,20 @@ export async function saveBeforeMove(path: string) {
  * editor holds unsaved text.
  */
 export async function readTexts(changes: Change[]) {
-  const renamedFrom = new Set(changes.filter((c) => c.kind === "rename").map((c) => c.from ?? ""));
+  const renamed = new Set(changes.filter((c) => c.kind === "rename").map((c) => c.from ?? ""));
+  const moved = (p: string) => renamed.has(p) || movedTo(p, changes) !== p;
   const texts: Record<string, string> = {};
   const versions = new Map<string, string>();
   const paths = new Set<string>();
   for (const c of changes) {
+    if (goes(c)) continue;
     if (c.path) paths.add(c.path);
     if (c.from) paths.add(c.from);
   }
   for (const p of paths) {
     const ed = openEditors.get(p);
     const kept = unsavedText.get(p);
-    if (!renamedFrom.has(p) && (ed || kept)) {
+    if (!moved(p) && (ed || kept)) {
       texts[p] = ed ? ed.text() : (kept?.text ?? "");
       continue;
     }
@@ -175,7 +206,7 @@ export async function readTexts(changes: Change[]) {
       if (!changes.some((c) => c.kind === "create" && c.path === p)) throw e;
     }
   }
-  return { texts, versions, renamedFrom };
+  return { texts, versions, moved };
 }
 
 /**
@@ -198,7 +229,8 @@ export async function applyEditSet(
   // 1. Read what is not in an editor, then check the whole set against it.
   let read: Awaited<ReturnType<typeof readTexts>>;
   try {
-    for (const c of changes) if (c.kind === "rename" && c.from) await saveBeforeMove(c.from);
+    for (const c of changes)
+      if (c.from && (c.kind === "rename" || goes(c))) await saveBeforeMove(c.from);
     read = await readTexts(changes);
     for (const [p, t] of Object.entries(opts.expect ?? {})) {
       if (p in read.texts && read.texts[p] !== t) {
@@ -210,12 +242,15 @@ export async function applyEditSet(
     notify({ kind: "error", text: `${label}: nothing was changed: ${message(e)}` });
     return 0;
   }
-  const { texts, versions, renamedFrom } = read;
+  const { texts, versions, moved } = read;
   // Open editors and hidden tabs with unsaved text take edits in place, unsaved.
-  const inEditor = (p: string) => (openEditors.has(p) || unsavedText.has(p)) && !renamedFrom.has(p);
-  let preview: Preview;
+  const inEditor = (p: string) => (openEditors.has(p) || unsavedText.has(p)) && !moved(p);
+  const whole = changes.filter(goes);
+  const inFiles = changes.filter((c) => !goes(c));
+  let preview: Preview = { files: [], deleted: [], renamed: [] };
   try {
-    preview = await call<Preview>("lsp.apply_edit", { edit: { changes }, texts });
+    if (inFiles.length)
+      preview = await call<Preview>("lsp.apply_edit", { edit: { changes: inFiles }, texts });
   } catch (e) {
     notify({ kind: "error", text: `${label}: nothing was changed: ${message(e)}` });
     return 0;
@@ -226,6 +261,20 @@ export async function applyEditSet(
   const announced: { path: string; kind: string }[] = [];
   const written = new Set<string>();
   try {
+    for (const c of whole) {
+      const [from, to] = [c.from ?? "", c.to ?? ""];
+      const [a, b] = [locate(from), locate(to)];
+      if (!b || (!a && c.kind === "move")) throw new Error(`${from} is outside this workspace`);
+      if (c.kind === "move" && a) {
+        await call("file.rename", { root: b.root, from: a.path, to: b.path });
+        steps.push({ kind: "rename", root: b.root, from: a.path, to: b.path });
+        announced.push({ path: from, kind: "deleted" });
+      } else {
+        await call("file.copy", { root: b.root, from, to: b.path }, 120_000);
+        steps.push({ kind: "made", root: b.root, path: b.path });
+      }
+      announced.push({ path: to, kind: "created" });
+    }
     for (const r of preview.renamed) {
       const a = locate(r.from);
       const b = locate(r.to);
@@ -253,8 +302,9 @@ export async function applyEditSet(
     }
     for (const f of preview.files) {
       if (inEditor(f.path) || f.text === texts[f.path]) continue;
-      const at = locate(f.path);
-      if (!at) throw new Error(`${f.path} is outside this workspace`);
+      const now = movedTo(f.path, whole);
+      const at = locate(now);
+      if (!at) throw new Error(`${now} is outside this workspace`);
       const known = versions.get(f.path);
       const w = await call<{ version: string }>("file.write", {
         ...at,
@@ -271,10 +321,10 @@ export async function applyEditSet(
         version: w.version,
       });
       written.add(f.path);
-      announced.push({ path: f.path, kind: known === undefined ? "created" : "changed" });
+      announced.push({ path: now, kind: known === undefined ? "created" : "changed" });
     }
     for (const p of preview.deleted) {
-      if (renamedFrom.has(p)) continue;
+      if (moved(p)) continue;
       const at = locate(p);
       if (!at) throw new Error(`${p} is outside this workspace`);
       const d = await call<{ trash_id: string }>("file.delete", at);
@@ -292,7 +342,13 @@ export async function applyEditSet(
 
   // The tree and the tabs follow at once; the servers may be busy.
   for (const r of preview.renamed) followMove(r.from, r.to);
-  if (preview.renamed.length || preview.deleted.length || preview.files.some((f) => f.created))
+  for (const c of whole) if (c.kind === "move") followed(c.from ?? "", c.to ?? "");
+  if (
+    whole.length ||
+    preview.renamed.length ||
+    preview.deleted.length ||
+    preview.files.some((f) => f.created)
+  )
     filesChanged();
 
   // 3. Tell the language servers; open editors already told them.
@@ -307,22 +363,31 @@ export async function applyEditSet(
   const files = new Set([
     ...steps.filter((s) => s.kind === "editor").map((s) => (s as { file: string }).file),
     ...written,
-    ...preview.deleted.filter((p) => !renamedFrom.has(p)),
+    ...preview.deleted.filter((p) => !moved(p)),
   ]).size;
   setLastApplied({ label, steps });
-  const count = changes.reduce((n, c) => n + (c.edits?.length ?? 1), 0);
-  const moved = preview.renamed[0];
-  if (files > 1 || moved) {
+  const count = inFiles.reduce((n, c) => n + (c.edits?.length ?? 1), 0);
+  const renamed = preview.renamed[0];
+  if (set.notes?.length) notify({ kind: "info", text: set.notes.join(" ") });
+  if (whole.length) {
+    const more = `${count} ${count === 1 ? "change" : "changes"} in ${files} ${files === 1 ? "file" : "files"}`;
+    notify({
+      kind: "success",
+      text: count ? `${set.done ?? label}, with ${more}.` : `${set.done ?? label}.`,
+      actions: [{ label: "Undo", run: () => void undoRefactoring() }],
+    });
+  } else if (files > 1 || renamed) {
     notify({
       kind: "success",
       text:
         files > 1
           ? `${label}: ${count} changes in ${files} files.`
-          : `Renamed to ${moved?.to.split("/").pop()}.`,
+          : `Renamed to ${renamed?.to.split("/").pop()}.`,
       actions: [{ label: "Undo", run: () => void undoRefactoring() }],
     });
   }
-  return Math.max(files, preview.renamed.length);
+  set.after?.();
+  return Math.max(files, preview.renamed.length + whole.length);
 }
 
 /** The mounted editor of a written file, if one was opened since. */
@@ -361,6 +426,9 @@ async function revert(steps: Step[]): Promise<string[]> {
           });
       } else if (s.kind === "rename") {
         await call("file.rename", { root: s.root, from: s.to, to: s.from });
+      } else if (s.kind === "made") {
+        await call("file.delete", { root: s.root, path: s.path });
+        closeDeleted(`${s.root}/${s.path}`);
       } else {
         await call("file.restore", { id: s.trash });
       }
@@ -372,13 +440,16 @@ async function revert(steps: Step[]): Promise<string[]> {
             ? s.trash
             : s.kind === "write"
               ? s.rel
-              : s.to,
+              : s.kind === "made"
+                ? s.path
+                : s.to,
       );
     }
   }
   const back: { path: string; kind: string }[] = [];
   for (const s of steps) {
     if (s.kind === "write") back.push({ path: `${s.root}/${s.rel}`, kind: "changed" });
+    if (s.kind === "made") back.push({ path: `${s.root}/${s.path}`, kind: "deleted" });
     if (s.kind === "rename")
       back.push(
         { path: `${s.root}/${s.to}`, kind: "deleted" },
@@ -387,7 +458,7 @@ async function revert(steps: Step[]): Promise<string[]> {
   }
   if (steps.some((s) => s.kind !== "editor")) filesChanged();
   for (const s of steps)
-    if (s.kind === "rename") followMove(`${s.root}/${s.to}`, `${s.root}/${s.from}`);
+    if (s.kind === "rename") followed(`${s.root}/${s.to}`, `${s.root}/${s.from}`);
   if (back.length) await call("lsp.files_changed", { changes: back }).catch(() => {});
   return skipped;
 }

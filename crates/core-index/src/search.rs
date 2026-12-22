@@ -249,8 +249,12 @@ impl Indexer {
                 .entry(pool.key.clone())
                 .or_insert_with(|| candidates(pool, &plan));
             let v = r(view);
+            let out = self.left_out(&v.root);
             let mut add = |path: &String, oid: &Oid| {
-                if (!include.is_empty() && !include.matches(path)) || exclude.matches(path) {
+                if (!include.is_empty() && !include.matches(path))
+                    || exclude.matches(path)
+                    || out.has(path)
+                {
                     return;
                 }
                 let key = (pool.key.clone(), *oid);
@@ -420,7 +424,8 @@ impl Indexer {
         for v in views {
             let v = r(v);
             if let Some(paths) = v.by_oid.get(&oid) {
-                for p in paths {
+                let left = self.left_out(&v.root);
+                for p in paths.iter().filter(|p| !left.has(p)) {
                     out.push(Location {
                         root: v.root.clone(),
                         path: p.clone(),
@@ -441,7 +446,8 @@ impl Indexer {
         let mut out: Vec<FileHit> = Vec::new();
         for (v, _) in self.scope(roots) {
             let v = r(&v);
-            for p in v.files.keys() {
+            let left = self.left_out(&v.root);
+            for p in v.files.keys().filter(|p| !left.has(p)) {
                 if let Some(score) = fuzzy::score_path(&q, p) {
                     out.push(FileHit {
                         root: v.root.clone(),

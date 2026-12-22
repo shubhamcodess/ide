@@ -101,6 +101,7 @@ async fn run(args: Args) -> Result<(), String> {
     config.modules.push(mod_lsp::LspModule::bundle());
     config.modules.push(mod_tests::TestsModule::bundle());
     config.modules.push(mod_shapes::ShapesModule::bundle());
+    config.modules.push(mod_moves::MovesModule::bundle());
     let (git, git_projectors) = mod_git::GitModule::bundle();
     config.modules.push(git);
     config.projectors.extend(git_projectors);

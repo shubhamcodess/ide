@@ -1,7 +1,7 @@
 /** What a file or folder is by its name and place: its icon, and whether it is a test or build output. */
 import type { IconName } from "../kit/icons";
 
-export type Area = "test" | "build";
+export type Area = "test" | "build" | "excluded";
 
 /** Files that make a folder a project, whose `target` or `build` is made by a tool. */
 const PROJECT =
@@ -35,6 +35,9 @@ export function areaOf(
   if (name === "__tests__" || (TESTS.test(name) && project())) return "test";
   return undefined;
 }
+
+/** Source folders of a build: `src/main/java`. */
+export const isSourceFolder = (path: string) => /(^|\/)src\/[\w-]+\/(java|kotlin)$/.test(path);
 
 const ICONS: [RegExp, IconName][] = [
   [/\.(java|kt|kts|groovy|scala)$/i, "class"],

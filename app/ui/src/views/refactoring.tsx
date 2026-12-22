@@ -13,7 +13,6 @@ import {
   preview,
   select,
   textOf,
-  ticked,
   toggle,
 } from "../editor/preview";
 import { Keys } from "../kit/Keys";
@@ -35,6 +34,14 @@ const folder = (p: string) => {
   const rel = relative(p)?.path ?? p;
   return rel.split("/").slice(0, -1).join("/");
 };
+
+/** Where a file goes, in as few words as tell it: the new name, or the folder. */
+function destination(kind: string, from: string, to: string): string {
+  if (kind === "copy") return `copied to ${name(to)}`;
+  if (folder(from) === folder(to)) return `becomes ${name(to)}`;
+  const dir = `to ${folder(to).split("/").slice(-2).join("/") || "the workspace folder"}`;
+  return name(from) === name(to) ? dir : `${dir}, as ${name(to)}`;
+}
 
 function Box(props: {
   on: boolean;
@@ -79,8 +86,12 @@ export function Refactoring() {
         (c.edits ?? []).forEach((_, ei) => {
           g.rows.unshift({ ci, ei, k: key(ci, ei) });
         });
-      } else if (c.kind === "rename" && c.from && c.to) {
-        group(c.from).ops.push(`moves to ${relative(c.to)?.path ?? c.to}`);
+      } else if (
+        (c.kind === "rename" || c.kind === "move" || c.kind === "copy") &&
+        c.from &&
+        c.to
+      ) {
+        group(c.from).ops.push(destination(c.kind, c.from, c.to));
       } else if (c.kind === "create" && c.path) {
         group(c.path).ops.push("new file");
       } else if (c.kind === "delete" && c.path) {
@@ -95,7 +106,11 @@ export function Refactoring() {
     if (!p) return { all: 0, on: 0, files: 0 };
     const all = groups().reduce((n, g) => n + g.rows.length, 0);
     const off = Object.keys(p.off).length;
-    return { all, on: all - off, files: ticked(p.changes, p.off).files ?? 0 };
+    return {
+      all,
+      on: all - off,
+      files: groups().filter((g) => g.rows.length).length || groups().length,
+    };
   });
 
   const selectedDiff = createMemo(() => {
@@ -141,8 +156,8 @@ export function Refactoring() {
           <div class="rf-head">
             <b class="truncate">{p().label}</b>
             <span class="meta truncate">
-              {counts().all} {counts().all === 1 ? "change" : "changes"} in {groups().length}{" "}
-              {groups().length === 1 ? "file" : "files"}
+              {counts().all} {counts().all === 1 ? "change" : "changes"} in {counts().files}{" "}
+              {counts().files === 1 ? "file" : "files"}
               <Show when={counts().all - counts().on}>{(n) => <> · {n()} left out</>}</Show>
             </span>
             <span class="rf-actions">
@@ -160,6 +175,7 @@ export function Refactoring() {
               </button>
             </span>
           </div>
+          <For each={p().notes}>{(n) => <div class="rf-note">{n}</div>}</For>
           <div class="rf-body">
             <div class="rf-list scroll" role="tree" aria-label={`${p().label} changes`}>
               <For each={groups()}>

@@ -16,6 +16,8 @@ export function VirtualList<T>(props: {
   label?: string;
   onKeyDown?: (e: KeyboardEvent) => void;
   activeId?: string;
+  /** Several rows can be chosen at once. */
+  multi?: boolean;
 }) {
   let el: HTMLDivElement | undefined;
   const [top, setTop] = createSignal(0);
@@ -61,6 +63,7 @@ export function VirtualList<T>(props: {
       }}
       role={props.role}
       aria-label={props.label}
+      aria-multiselectable={props.multi || undefined}
       aria-activedescendant={props.activeId}
       tabIndex={props.onKeyDown ? 0 : undefined}
       onKeyDown={props.onKeyDown}

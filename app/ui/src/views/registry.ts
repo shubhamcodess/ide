@@ -22,6 +22,8 @@ export interface ViewType {
   component: Component<ViewProps>;
   /** Buttons in the stack header while this view is active: each runs a command. */
   actions?: { icon: IconName; label: string; command: string }[];
+  /** More of them, in the menu beside the buttons. */
+  more?: { label: string; command: string }[];
 }
 
 const pick = <K extends string>(load: () => Promise<Record<K, Component<ViewProps>>>, key: K) =>
@@ -53,6 +55,11 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     actions: [
       { icon: "plus", label: "New…", command: "files.new" },
       { icon: "target", label: "Select opened file", command: "ui.files.reveal" },
+      { icon: "fold", label: "Collapse all folders", command: "files.collapseAll" },
+    ],
+    more: [
+      { label: "Expand all folders", command: "files.expandAll" },
+      { label: "Packages in one row", command: "files.compactPackages" },
     ],
     component: pick(tree, "Files"),
   },

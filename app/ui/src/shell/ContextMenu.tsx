@@ -59,8 +59,8 @@ function Panel(props: {
       return;
     }
     closeContextMenu();
-    if (item.command) runCommand(item.command);
-    else item.run?.();
+    if (item.run) item.run();
+    else if (item.command) runCommand(item.command);
   };
 
   // Typing goes to the next item that has those letters (long lists of classes).

@@ -153,3 +153,55 @@ async fn search_and_resolve_through_the_kernel() {
     let r = call(&k, "index.remove", json!({ "path": root })).await;
     assert_eq!(r["removed"], true);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn excluded_folders_are_not_searched() {
+    let t = tempfile::tempdir().unwrap();
+    let k = start(&t.path().join("home")).await;
+    let root = t.path().join("w");
+    write(&root, "src/Keep.java", "class Keep { int needle; }\n");
+    write(&root, "old/Gone.java", "class Gone { int needle; }\n");
+    write(&root, "older/Stay.java", "class Stay { int needle; }\n");
+    let count = async |k: &Kernel| {
+        let text = call(
+            k,
+            "search.text",
+            json!({ "pattern": "needle", "roots": [root] }),
+        )
+        .await;
+        let files = call(
+            k,
+            "search.files",
+            json!({ "query": "java", "roots": [root] }),
+        )
+        .await;
+        let gone = call(
+            k,
+            "search.symbols",
+            json!({ "query": "Gone", "roots": [root] }),
+        )
+        .await;
+        (
+            text["files"].as_array().unwrap().len(),
+            files["files"].as_array().unwrap().len(),
+            gone["symbols"].as_array().unwrap().len(),
+        )
+    };
+    assert_eq!(count(&k).await, (3, 3, 1));
+    let marks = json!([{ "path": root.join("old"), "as": "excluded" }, { "path": root.join("src"), "as": "sources" }]);
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .set_user("folders.marks", marks)
+        .unwrap();
+    assert_eq!(count(&k).await, (2, 2, 0));
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .reset_user("folders.marks")
+        .unwrap();
+    assert_eq!(count(&k).await, (3, 3, 1));
+    k.shutdown().await.unwrap();
+}

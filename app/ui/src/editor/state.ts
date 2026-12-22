@@ -54,6 +54,17 @@ export const [activeSurface, setActiveSurface] = createSignal<EditorSurface | nu
 export const [activeFile, setActiveFile] = createSignal<{ root: string; path: string } | null>(
   null,
 );
+let quiet = { file: "", at: 0 };
+/** The next opening of a file leaves the keys where they are (a click in the tree). */
+export const openQuietly = (file: string) => {
+  quiet = { file, at: performance.now() };
+};
+/** Whether this file was opened so; asked once. */
+export function tookQuietly(file: string): boolean {
+  const yes = quiet.file === file && performance.now() - quiet.at < 5000;
+  if (yes) quiet = { file: "", at: 0 };
+  return yes;
+}
 /** Bumped by "Select opened file" to reveal even when the file did not change. */
 export const [revealTick, setRevealTick] = createSignal(0);
 
@@ -117,6 +128,8 @@ export const [usageCounts, setUsageCounts] = remembered("editor.usages", true);
  * the copy here is for the first paint. Off until switched on.
  */
 export const [autoSave, setAutoSave] = remembered("editor.autosave", false);
+/** Packages that hold only the next one share a row in the tree (on by default, as in IntelliJ). */
+export const [compactPackages, setCompactPackages] = remembered("files.compact", true);
 /** Who last changed the cursor's line, by absolute path. */
 export const [lineWho, setLineWho] = createStore<
   Record<string, { text: string; title: string; show?: () => void } | undefined>

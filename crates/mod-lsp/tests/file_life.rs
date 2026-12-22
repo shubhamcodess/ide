@@ -338,3 +338,138 @@ async fn a_changed_build_is_loaded_into_the_running_server() {
     );
     k.shutdown().await.unwrap();
 }
+
+/// Applies a planned move on disk, as the editor does.
+async fn go(k: &Kernel, root: &Path, moves: Value) {
+    let v = call(
+        k,
+        "move.plan",
+        json!({ "root": root, "moves": moves, "twins": true }),
+    )
+    .await;
+    assert_eq!(v["notes"], json!([]), "{v}");
+    let after = call(
+        k,
+        "lsp.apply_edit",
+        json!({ "edit": { "changes": v["changes"] } }),
+    )
+    .await;
+    let mut told = Vec::new();
+    for f in after["files"].as_array().unwrap() {
+        std::fs::write(f["path"].as_str().unwrap(), f["text"].as_str().unwrap()).unwrap();
+        told.push(json!({ "path": f["path"], "kind": "changed" }));
+    }
+    for m in v["moves"].as_array().unwrap() {
+        let to = Path::new(m["to"].as_str().unwrap());
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::rename(m["from"].as_str().unwrap(), to).unwrap();
+        told.push(json!({ "path": m["from"], "kind": "deleted" }));
+        told.push(json!({ "path": m["to"], "kind": "created" }));
+    }
+    call(k, "lsp.files_changed", json!({ "changes": told })).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moved_classes_and_renamed_packages_still_compile() {
+    if std::env::var_os("JDTLS_HOME").is_none() {
+        eprintln!("skipped: JDTLS_HOME is not set");
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("repo");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    let main = "src/main/java/com/acme";
+    let test = "src/test/java/com/acme";
+    write(
+        &root,
+        &format!("{main}/dto/Order.java"),
+        "package com.acme.dto;\n\nimport java.util.List;\n\npublic class Order {\n  public static Order of() { return new Order(); }\n  public List<Line> lines;\n  public static class Id {}\n}\n",
+    );
+    write(
+        &root,
+        &format!("{main}/dto/Line.java"),
+        "package com.acme.dto;\n\npublic record Line(Order order, Order.Id id) {}\n",
+    );
+    write(
+        &root,
+        &format!("{main}/dto/v1/Old.java"),
+        "package com.acme.dto.v1;\n\nimport com.acme.dto.*;\n\npublic class Old extends Order { Line line; }\n",
+    );
+    let app = write(
+        &root,
+        &format!("{main}/App.java"),
+        "package com.acme;\n\nimport static com.acme.dto.Order.of;\n\nimport com.acme.dto.Order;\nimport com.acme.dto.v1.Old;\n\npublic class App {\n  Order order = of();\n  Order.Id id;\n  com.acme.dto.Line line;\n  Old old;\n}\n",
+    );
+    write(
+        &root,
+        &format!("{test}/dto/OrderTest.java"),
+        "package com.acme.dto;\n\nclass OrderTest { Order order = Order.of(); Line line; }\n",
+    );
+    let mut c = KernelConfig::new(core_settings::Paths::under(t.path().join("home")));
+    c.secrets = Arc::new(core_secrets::MemoryStore::default());
+    c.api_enabled = false;
+    c.snapshot_every = 0;
+    c.modules = vec![
+        mod_build::BuildSystemModule::bundle(),
+        mod_index::IndexModule::bundle(),
+        mod_moves::MovesModule::bundle(),
+        mod_lsp::LspModule::bundle(),
+    ];
+    let k = Kernel::start(c).await.unwrap();
+    call(&k, "lsp.open", json!({ "path": app })).await;
+    until(&k, &app, "start", <[String]>::is_empty).await;
+
+    let clean = async |step: &str, files: &[String]| {
+        for f in files {
+            let p = root.join(f);
+            call(&k, "lsp.open", json!({ "path": p })).await;
+            until(&k, &p, &format!("{step}: {f}"), <[String]>::is_empty).await;
+            call(&k, "lsp.close", json!({ "path": p })).await;
+        }
+    };
+    let app_rel = format!("{main}/App.java");
+    call(&k, "lsp.close", json!({ "path": app })).await;
+
+    go(&k, &root, json!([{ "from": format!("{main}/dto/Order.java"), "to": format!("{main}/model/Order.java") }])).await;
+    clean(
+        "class moved",
+        &[
+            app_rel.clone(),
+            format!("{main}/model/Order.java"),
+            format!("{main}/dto/Line.java"),
+            format!("{main}/dto/v1/Old.java"),
+            format!("{test}/dto/OrderTest.java"),
+        ],
+    )
+    .await;
+    go(
+        &k,
+        &root,
+        json!([{ "from": format!("{main}/dto"), "to": format!("{main}/api") }]),
+    )
+    .await;
+    clean(
+        "package renamed",
+        &[
+            app_rel.clone(),
+            format!("{main}/model/Order.java"),
+            format!("{main}/api/Line.java"),
+            format!("{main}/api/v1/Old.java"),
+            format!("{test}/api/OrderTest.java"),
+        ],
+    )
+    .await;
+    go(&k, &root, json!([{ "from": format!("{main}/model/Order.java"), "to": format!("{main}/model/Purchase.java") }])).await;
+    clean(
+        "class renamed",
+        &[
+            app_rel,
+            format!("{main}/model/Purchase.java"),
+            format!("{main}/api/Line.java"),
+            format!("{main}/api/v1/Old.java"),
+            format!("{test}/api/OrderTest.java"),
+        ],
+    )
+    .await;
+    k.shutdown().await.unwrap();
+}

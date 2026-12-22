@@ -3,13 +3,15 @@
  * package, packages, common files. The right-click menu, the button above the
  * tree and the command use the same list.
  */
+
+import { markedRoot } from "../core/marks";
 import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
 import { JVM_BUILD } from "./fileKinds";
 
-type Lang = "java" | "kotlin";
+export type Lang = "java" | "kotlin";
 /** Where a type made from a folder goes. */
 export interface Place {
   /** The folder names are counted from, and its package. */
@@ -60,6 +62,21 @@ export function sourceRoot(dir: string): { dir: string; lang: Lang; pkg: string 
   const m = /^((?:.*\/)?src\/[\w-]+\/(java|kotlin))(?:\/(.*))?$/.exec(dir);
   if (!m?.[1]) return null;
   return { dir: m[1], lang: m[2] as Lang, pkg: (m[3] ?? "").split("/").filter(Boolean).join(".") };
+}
+
+/** The package a folder stands for: in a source folder by its place, or a marked one; else null. */
+export function packageAt(root: string, dir: string): string | null {
+  const by = sourceRoot(dir);
+  if (by) return by.pkg;
+  const full = `${root.replace(/[\\/]+$/, "")}/${dir}`.replace(/\/$/, "");
+  const marked = markedRoot(full);
+  return marked === null
+    ? null
+    : full
+        .slice(marked.length + 1)
+        .split("/")
+        .filter(Boolean)
+        .join(".");
 }
 
 /** Words that cannot be a name, by language: a Java package may be called `in` or `val`. */
@@ -159,6 +176,11 @@ export async function placesFor(root: string, here: string): Promise<Places> {
     return inside.lang === "java"
       ? { java: place, kotlin: place, main: "java" }
       : { kotlin: place, main: "kotlin" };
+  }
+  const marked = packageAt(root, here);
+  if (marked !== null) {
+    const place = { dir: here, pkg: marked, start: "" };
+    return { java: place, kotlin: place, main: "java" };
   }
   const m = /^(.*?)(?:(?:^|\/)src(?:\/([\w-]+))?)?$/.exec(here);
   const module = m?.[1] ?? here;
@@ -304,11 +326,19 @@ export interface TreeHere {
   made: (path: string, dir: boolean) => void;
   /** A renamed folder stays open. */
   moved: (from: string, to: string) => void;
+  /** What is chosen, from the top down. */
+  chosen: () => { path: string; dir: boolean }[];
+  /** Shows files and folders and chooses them. */
+  select: (paths: string[]) => Promise<void>;
+  /** Opens every folder below one ("" for all), or closes them. */
+  expand: (dir: string) => Promise<void>;
+  collapse: (dir: string) => void;
 }
 let shown: TreeHere | null = null;
 export const setTreeHere = (t: TreeHere | null) => {
   shown = t;
 };
+export const treeHere = () => shown;
 export const treeMoved = (root: string, from: string, to: string) => {
   if (shown?.root === root) shown.moved(from, to);
 };

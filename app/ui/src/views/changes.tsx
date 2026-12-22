@@ -4,7 +4,6 @@
  * lost, asks, and can be undone.
  */
 import { createMemo, createRenderEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
-import type { RepoState } from "../core/estate";
 import { openView, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -14,6 +13,7 @@ import { call } from "../core/rpc";
 import { openBranches, short } from "../editor/branches";
 import { compareWithHead } from "../editor/compare";
 import { startWork } from "../editor/gitActions";
+import { BUILD, type Changed, type Status, workIn } from "../editor/gitStatus";
 import { openConflicts } from "../editor/replay";
 import { filesTick, gitTick, setFilesTick, setGitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
@@ -21,21 +21,6 @@ import { Mid } from "../kit/Mid";
 import { Rows } from "../kit/Rows";
 import { HalfDoneAt } from "./halfDone";
 
-export interface Changed {
-  path: string;
-  index: string;
-  worktree: string;
-  untracked: boolean;
-  conflicted: boolean;
-}
-interface Status {
-  root: string;
-  branch: string | null;
-  upstream: string | null;
-  ahead: number;
-  behind: number;
-  files: Changed[];
-}
 interface Reply {
   protected?: string;
   seq?: number;
@@ -66,9 +51,6 @@ export const changeWord = (f: Changed) =>
       ? "new"
       : (WORD[f.index !== "." ? f.index : f.worktree] ?? "changed");
 
-/** Files builds leave behind, when a repository does not ignore them. */
-const BUILD = /(^|\/)(target|build|out|bin|dist|node_modules|\.gradle)\//;
-
 export interface Group {
   id: "conflicts" | "changed" | "new" | "build";
   title: string;
@@ -93,21 +75,10 @@ export function groupsOf(files: Changed[]): Group[] {
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function Changes() {
-  const [repos, { refetch, mutate }] = createRead(
-    () => {
-      const w = ws();
-      return w?.root ? { root: w.root, space: w.space, tick: gitTick() } : null;
-    },
-    async (w) => {
-      const found = w.space
-        ? await call<{ repos: RepoState[] }>("repo.dashboard", { ws: w.space }, 60_000)
-        : await call<{ repos: RepoState[] }>("repo.scan", { path: w.root }, 60_000);
-      const busy = found.repos
-        .flatMap((r) => r.worktrees)
-        .filter((c) => c.status.dirty || c.status.ahead || c.status.unpushed);
-      return Promise.all(busy.map((c) => call<Status>("git.status", { root: c.path })));
-    },
-  );
+  const [repos, { refetch, mutate }] = createRead(() => {
+    const w = ws();
+    return w?.root ? { root: w.root, space: w.space, tick: gitTick() } : null;
+  }, workIn);
   const [picked, setPicked] = createSignal("");
   const [message, setMessage] = createSignal("");
   const [busy, setBusy] = createSignal("");

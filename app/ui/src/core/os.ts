@@ -49,6 +49,19 @@ export async function copyToClipboard(text: string) {
   else await navigator.clipboard.writeText(text);
 }
 
+/** Puts files on the system's clipboard, for its file manager too (in the shell only). */
+export async function copyFiles(paths: string[]) {
+  await tauri()?.core?.invoke("copy_files", { paths });
+}
+
+/** Files on the system's clipboard; `undefined` where it cannot be asked (a browser). */
+export async function filesOnClipboard(): Promise<string[] | undefined> {
+  const core = tauri()?.core;
+  if (!core) return undefined;
+  const list = await core.invoke("paste_files");
+  return Array.isArray(list) ? list.map(String) : [];
+}
+
 /** The text on the clipboard. */
 export async function readClipboard(): Promise<string> {
   const core = tauri()?.core;

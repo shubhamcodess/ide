@@ -18,7 +18,8 @@ import {
 import type { MenuEntry, MenuItem } from "../core/menu";
 import { notify } from "../core/notify";
 import { copyToClipboard } from "../core/os";
-import { filesChanged, openEditors, unsavedText } from "../editor/state";
+import { openEditors, unsavedText } from "../editor/state";
+import { VIEW_TYPES } from "../views/registry";
 import { treeMenu } from "../views/treeMenu";
 
 const abs = (root: string, p: string) => `${root.replace(/[\\/]+$/, "")}/${p}`;
@@ -66,10 +67,11 @@ export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[
   // File actions the tree already has (rename, compare), so both menus agree.
   const fromTree = (label: string): MenuItem | null => {
     if (!f) return null;
-    const item = treeMenu({ root: f.root, path: f.path, dir: false }, () => filesChanged()).find(
+    const item = treeMenu({ root: f.root, path: f.path, dir: false }).find(
       (e): e is MenuItem => e !== "-" && e.label === label,
     );
-    return item ?? null;
+    // Its key belongs to the tree.
+    return item ? { ...item, command: undefined } : null;
   };
   const rename = fromTree("Rename…");
   const compare = fromTree("Compare with HEAD");
@@ -158,7 +160,10 @@ export function stackMenu(stack: StackNode, v: ViewInst): MenuEntry[] {
     reason: "Needs another tab in this stack",
     run: () => splitView(v.id, dir),
   });
+  const more = VIEW_TYPES[v.type]?.more ?? [];
   return [
+    ...more,
+    "-",
     to("main", "main (centre)"),
     to("left", "left"),
     to("right", "right"),

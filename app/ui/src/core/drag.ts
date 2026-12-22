@@ -9,11 +9,15 @@ export interface Dragged {
   path: string;
   dir: boolean;
   name: string;
+  /** Every full path that goes along, when several are chosen. */
+  all?: string[];
 }
 interface Target {
   /** What letting go would do, or null when it does not take this. */
-  hint: (d: Dragged) => string | null;
-  drop: (d: Dragged) => void;
+  hint: (d: Dragged, under: Element) => string | null;
+  drop: (d: Dragged, under: Element) => void;
+  /** Follows the pointer over it (null once it left), for one that marks its own parts. */
+  over?: (at: { d: Dragged; under: Element; y: number } | null) => void;
 }
 
 const targets = new Map<Element, Target>();
@@ -37,9 +41,10 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
   const { clientX, clientY } = e;
   let on = false;
   let over: Element | null = null;
+  let into: Target | null = null;
   const at = (x: number, y: number) => {
     const under = document.elementFromPoint(x, y);
-    for (const [el, t] of targets) if (under && el.contains(under)) return { el, t };
+    for (const [el, t] of targets) if (under && el.contains(under)) return { el, t, under };
     return null;
   };
   const mark = (el: Element | null) => {
@@ -52,12 +57,17 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
     if (!on && Math.hypot(m.clientX - clientX, m.clientY - clientY) < 6) return;
     on = true;
     const hit = at(m.clientX, m.clientY);
-    const hint = hit?.t.hint(what) ?? null;
-    mark(hint && hit ? hit.el : null);
+    const hint = hit?.t.hint(what, hit.under) ?? null;
+    mark(hint && hit && !hit.t.over ? hit.el : null);
+    if (into !== (hit?.t ?? null)) into?.over?.(null);
+    into = hit?.t ?? null;
+    if (hit) into?.over?.({ d: what, under: hit.under, y: m.clientY });
     setDragLabel({ x: m.clientX, y: m.clientY, text: hint ?? what.name, takes: !!hint });
   };
   const end = () => {
     mark(null);
+    into?.over?.(null);
+    into = null;
     setDragLabel(null);
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
@@ -77,7 +87,7 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
       setTimeout(() => window.removeEventListener("click", swallow, true));
     }
     end();
-    if (hit?.t.hint(what)) hit.t.drop(what);
+    if (hit?.t.hint(what, hit.under)) hit.t.drop(what, hit.under);
   };
   const key = (k: KeyboardEvent) => {
     if (k.key !== "Escape" || !on) return;

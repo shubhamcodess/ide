@@ -4,25 +4,17 @@
  * renaming a symbol is.
  */
 import { openView, splitView, ws } from "../core/layout";
+import { type MarkAs, markFolder, markOf } from "../core/marks";
 import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
 import { copyToClipboard, fileManager, inShell, showFile } from "../core/os";
-import { call } from "../core/rpc";
-import {
-  applyEditSet,
-  closeDeleted,
-  type EditSet,
-  followMove,
-  isEmpty,
-  saveBeforeMove,
-} from "../editor/apply";
 import { compareBase, compareFiles, compareWithHead, setCompareBase } from "../editor/compare";
 import type { FileInfo } from "../editor/fileActions";
 import { openHistory, openTimelineOf } from "../editor/history";
-import { withWork } from "../editor/state";
 import { openTerminalAt } from "../editor/terminal";
 import { keptItems, kindItems, outsideItem } from "./fileMenu";
-import { askName, join, parseName, treeMoved } from "./newFile";
+import { treeHere } from "./newFile";
+import { askRename, deleteAll, duplicate, paste, toClipboard } from "./treeActions";
 
 export interface TreeTarget {
   root: string;
@@ -43,43 +35,10 @@ async function copy(text: string) {
   }
 }
 
-const tell = (changes: { path: string; kind: string }[]) =>
-  void call("lsp.files_changed", { changes }).catch(() => {});
-
-/** Renames a file with the class in it and all that uses it, as one step to undo; else on disk alone. */
-async function renameFile(t: TreeTarget, to: string) {
-  const [from, at] = [abs(t.root, t.path), abs(t.root, to)];
-  const same = parent(t.path) === parent(to);
-  const type = (p: string) => /([^/]+)\.java$/.exec(p)?.[1];
-  await saveBeforeMove(from);
-  if (!t.dir && same && type(t.path) && parseName(type(to) ?? "", "java")?.pkg.length === 0) {
-    // In a large repository the server may take a while: that is said, and Escape gives up.
-    const set = await withWork(
-      `Finding uses of ${type(t.path)}…`,
-      call<EditSet>("lsp.will_rename", { from, to: at }, 60_000).catch((): EditSet => ({})),
-    );
-    if (!set) return;
-    if (!isEmpty(set)) {
-      await applyEditSet(
-        { ...set, changes: [...(set.changes ?? []), { kind: "rename", from, to: at }] },
-        `Rename to ${to.split("/").pop()}`,
-      );
-      return;
-    }
-  }
-  await call("file.rename", { root: t.root, from: t.path, to });
-  tell([
-    { path: from, kind: "deleted" },
-    { path: at, kind: "created" },
-  ]);
-  if (t.dir) treeMoved(t.root, t.path, to);
-  followMove(from, at);
-}
-
-/** `reload(dir)` re-reads a folder of the tree after a change; `make` is the *New* submenu. */
+/** `make` is the *New* submenu; `chosen` holds every path when several are chosen. */
 export function treeMenu(
   t: TreeTarget,
-  reload: (dir: string) => void,
+  chosen: string[] = [],
   make: MenuEntry[] = [],
   known: { info?: FileInfo; module?: boolean } = {},
 ): MenuEntry[] {
@@ -104,71 +63,77 @@ export function treeMenu(
     );
   if (make.length) items.push({ label: "New", items: make });
   items.push("-", ...kindItems(t, !!known.module));
-  if (t.path) {
+  const many = chosen.length > 1;
+  const paths = many ? chosen : [t.path];
+  items.push(
+    "-",
+    ...(t.path
+      ? [
+          { label: "Cut", command: "files.cut", run: () => void toClipboard(t.root, paths, true) },
+          {
+            label: "Copy",
+            command: "files.copy",
+            run: () => void toClipboard(t.root, paths, false),
+          },
+        ]
+      : []),
+    { label: "Paste", command: "files.paste", run: () => void paste(t.root, here) },
+  );
+  if (t.path)
     items.push(
       "-",
       {
         label: "Rename…",
-        run: () =>
-          askName(`Rename ${name}`, name, "Rename to", async (n) => {
-            const to = join(parent(t.path), n);
-            try {
-              await renameFile(t, to);
-              reload(parent(t.path));
-            } catch (e) {
-              notify({ kind: "error", text: `Could not rename ${name}: ${message(e)}` });
-            }
-          }),
+        command: "files.rename",
+        disabled: many,
+        reason: "One at a time",
+        run: () => askRename(t.root, t),
       },
-      ...(t.dir
-        ? []
-        : [
-            {
-              label: "Duplicate",
-              run: () =>
-                void call<{ path: string }>("file.duplicate", { root: t.root, path: t.path })
-                  .then(() => reload(parent(t.path)))
-                  .catch((e) =>
-                    notify({ kind: "error", text: `Could not duplicate ${name}: ${message(e)}` }),
-                  ),
-            },
-          ]),
       {
-        label: "Delete",
+        label: "Duplicate",
+        disabled: many,
+        reason: "One at a time",
+        run: () => void duplicate(t.root, t),
+      },
+      {
+        label: many ? `Delete ${chosen.length} items` : "Delete",
+        command: "files.delete",
         danger: true,
-        run: () =>
-          void call<{ trash_id: string }>("file.delete", { root: t.root, path: t.path })
-            .then((d) => {
-              reload(parent(t.path));
-              tell([{ path: abs(t.root, t.path), kind: "deleted" }]);
-              closeDeleted(abs(t.root, t.path));
-              notify({
-                kind: "info",
-                text: `${name} moved to the trash.`,
-                actions: [
-                  {
-                    label: "Restore",
-                    run: () =>
-                      void call("file.restore", { id: d.trash_id })
-                        .then(() => {
-                          reload(parent(t.path));
-                          tell([{ path: abs(t.root, t.path), kind: "created" }]);
-                        })
-                        .catch((e) =>
-                          notify({
-                            kind: "error",
-                            text: `Could not restore ${name}: ${message(e)}`,
-                          }),
-                        ),
-                  },
-                ],
-              });
-            })
-            .catch((e) =>
-              notify({ kind: "error", text: `Could not delete ${name}: ${message(e)}` }),
-            ),
+        run: () => void deleteAll(t.root, paths),
       },
     );
+  if (t.dir) {
+    items.push(
+      "-",
+      { label: "Expand all below", run: () => void treeHere()?.expand(t.path) },
+      { label: "Collapse all below", run: () => treeHere()?.collapse(t.path) },
+    );
+    const full = abs(t.root, t.path);
+    const now = markOf(full);
+    const as = (label: string, m: MarkAs | null) => ({
+      label: now === m && m ? `${label} (now)` : label,
+      disabled: now === m && !!m,
+      reason: "It is marked so",
+      run: () =>
+        void markFolder(full, m).then((ok) => {
+          if (ok)
+            notify({
+              kind: "success",
+              text: m ? `${name} is marked as ${m}.` : `${name} is no longer marked.`,
+              actions: [{ label: "Undo", run: () => void markFolder(full, now ?? null) }],
+            });
+        }),
+    });
+    if (t.path)
+      items.push({
+        label: "Mark folder as",
+        items: [
+          as("Sources", "sources"),
+          as("Tests", "tests"),
+          as("Excluded", "excluded"),
+          ...(now ? ["-" as const, as("Nothing special", null)] : []),
+        ],
+      });
   }
   if (t.path && !t.dir) {
     const base = compareBase();

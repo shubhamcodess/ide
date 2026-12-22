@@ -1142,6 +1142,7 @@ dependencies = [
  "mod-index",
  "mod-kafka",
  "mod-lsp",
+ "mod-moves",
  "mod-run",
  "mod-shapes",
  "mod-terminal",
@@ -3323,6 +3324,8 @@ dependencies = [
  "core-settings",
  "flate2",
  "mod-build",
+ "mod-index",
+ "mod-moves",
  "mod-toolchains",
  "notify-debouncer-mini",
  "plugin-sdk",
@@ -3335,6 +3338,27 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "mod-moves"
+version = "0.1.0"
+dependencies = [
+ "core-index",
+ "core-kernel",
+ "core-secrets",
+ "core-settings",
+ "core-syntax",
+ "mod-index",
+ "mod-lang-java",
+ "mod-lang-kotlin",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tree-sitter",
 ]
 
 [[package]]

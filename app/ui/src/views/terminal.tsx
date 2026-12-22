@@ -162,6 +162,10 @@ export function TerminalView(props: ViewProps) {
       dropTarget(host, {
         hint: (d) => (!id ? null : d.dir ? `Go to ${d.name}` : `Type the path of ${d.name}`),
         drop: (d) => {
+          if (d.all && d.all.length > 1) {
+            notify({ kind: "info", text: "Drop one at a time here." });
+            return;
+          }
           void call<{ moved: boolean }>("terminal.go", { id, path: d.path })
             .then((r) => {
               if (d.dir && !r.moved)

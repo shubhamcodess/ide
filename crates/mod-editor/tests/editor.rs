@@ -382,3 +382,47 @@ async fn line_ends_stay_and_can_be_changed() {
         assert_eq!(mode & 0o111, (mode & 0o444) >> 2);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copies_and_packages_in_one_row() {
+    let t = tempfile::tempdir().unwrap();
+    let k = start(&t.path().join("home")).await;
+    let root = t.path().join("w");
+    let deep = root.join("src/main/java/com/corp/shop");
+    std::fs::create_dir_all(deep.join("dto")).unwrap();
+    std::fs::write(deep.join("App.java"), "class App {}").unwrap();
+    std::fs::write(root.join("src/main/java/.DS_Store"), "").unwrap();
+    std::fs::write(root.join("src/main/java/com/.DS_Store"), "").unwrap();
+
+    let ask = |chains: bool| json!({ "root": root, "path": "src/main/java", "chains": chains });
+    let l = call(&k, "file.list", ask(true)).await;
+    assert_eq!(l["entries"][0]["name"], "com");
+    assert_eq!(l["entries"][0]["only"], "corp/shop");
+    let l = call(&k, "file.list", ask(false)).await;
+    assert!(l["entries"][0].get("only").is_none());
+
+    let out = t.path().join("elsewhere");
+    std::fs::create_dir_all(out.join("sub")).unwrap();
+    std::fs::write(out.join("sub/a.txt"), "a").unwrap();
+    let copy = |from: &str, to: &str| json!({ "root": root, "from": from, "to": to });
+    let from = out.to_string_lossy().into_owned();
+    let c = call(&k, "file.copy", copy(&from, "docs/new")).await;
+    assert_eq!(c["dir"], true);
+    assert_eq!(
+        std::fs::read_to_string(root.join("docs/new/sub/a.txt")).unwrap(),
+        "a"
+    );
+    call(&k, "file.copy", copy("docs/new/sub/a.txt", "docs/b.txt")).await;
+    assert!(root.join("docs/b.txt").exists() && root.join("docs/new/sub/a.txt").exists());
+    for (a, b, why) in [
+        ("docs/b.txt", "docs/new/sub/a.txt", "already exists"),
+        ("docs", "docs/new/docs", "cannot go into itself"),
+        ("docs/none", "x", "does not exist"),
+        ("docs/b.txt", "../b.txt", ""),
+    ] {
+        let e = err(&k, "file.copy", copy(a, b)).await;
+        assert!(e.contains(why), "{e}");
+    }
+    assert!(!t.path().join("b.txt").exists());
+    k.shutdown().await.unwrap();
+}

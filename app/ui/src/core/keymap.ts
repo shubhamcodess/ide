@@ -35,9 +35,32 @@ function shared(prevStack = true): Binding[] {
   return out;
 }
 
+/** Keys of the file tree: first, as they are taken for other things elsewhere. */
+function inTree(id: PresetId, mac: boolean): Binding[] {
+  const t = (key: string, command: string) => b(key, command, "treeFocus");
+  return [
+    t("mod+x", "files.cut"),
+    t("mod+c", "files.copy"),
+    t("mod+v", "files.paste"),
+    // Laptops of one kind have no Delete key; the first is the one shown.
+    ...(mac ? [t(id === "vscode" ? "mod+backspace" : "backspace", "files.delete")] : []),
+    t("delete", "files.delete"),
+    ...(mac && id !== "vscode" ? [t("mod+backspace", "files.delete")] : []),
+    ...(id === "vscode"
+      ? [t("f2", "files.rename")]
+      : [
+          t("shift+f6", "files.rename"),
+          t(mac ? "mod+n" : "alt+insert", "files.new"),
+          t(mac ? "mod+-" : "ctrl+-", "files.collapseAll"),
+          t(mac ? "mod+=" : "ctrl+=", "files.expandAll"),
+        ]),
+  ];
+}
+
 export function presetBindings(id: PresetId, mac: boolean): Binding[] {
   if (id === "vscode") {
     return [
+      ...inTree(id, mac),
       b("mod+p", "ui.palette.files"),
       b("mod+shift+p", "ui.palette.commands"),
       b("f1", "ui.palette.commands"),
@@ -83,6 +106,7 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
     ];
   }
   return [
+    ...inTree(id, mac),
     b("shift shift", "ui.palette.open"),
     b(mac ? "mod+shift+o" : "ctrl+shift+n", "ui.palette.files"),
     b("mod+shift+a", "ui.palette.commands"),
@@ -181,6 +205,8 @@ const NAMED: Record<string, string> = {
   enter: isMac ? "↩" : "Enter",
   space: "Space",
   tab: "Tab",
+  backspace: isMac ? "⌫" : "Backspace",
+  delete: isMac ? "⌦" : "Delete",
 };
 
 /** Key caps for display: one array per stroke. */

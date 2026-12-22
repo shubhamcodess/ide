@@ -45,6 +45,8 @@ import {
   activeOutline,
   activeSurface,
   autoSave,
+  compactPackages,
+  setCompactPackages,
   setRevealTick,
   setStickyLines,
   setUsageCounts,
@@ -69,6 +71,7 @@ import {
 } from "../kit/theme";
 import { openNew } from "../views/newFile";
 import { VIEW_TYPES } from "../views/registry";
+import { askRename, deleteAll, onTree, paste, toClipboard } from "../views/treeActions";
 import { createSpace, openSpace } from "./estate";
 import { cycleFocus, focusEditor } from "./focus";
 import { isMac, PRESET_NAMES, type PresetId, preset } from "./keymap";
@@ -901,6 +904,77 @@ export function commands(): Command[] {
       title: "New file, class or folder in the selected folder",
       category: "File",
       run: () => void openNew(),
+    },
+    {
+      id: "files.cut",
+      title: "Cut the chosen files",
+      category: "File",
+      run: () =>
+        onTree(
+          (t, c) =>
+            void toClipboard(
+              t.root,
+              c.map((x) => x.path),
+              true,
+            ),
+        ),
+    },
+    {
+      id: "files.copy",
+      title: "Copy the chosen files",
+      category: "File",
+      run: () =>
+        onTree(
+          (t, c) =>
+            void toClipboard(
+              t.root,
+              c.map((x) => x.path),
+              false,
+            ),
+        ),
+    },
+    {
+      id: "files.paste",
+      title: "Paste files into the selected folder",
+      category: "File",
+      run: () => onTree((t) => void paste(t.root, t.here())),
+    },
+    {
+      id: "files.rename",
+      title: "Rename the selected file, class or folder",
+      category: "File",
+      run: () => onTree((t, c) => c.length === 1 && c[0] && askRename(t.root, c[0])),
+    },
+    {
+      id: "files.delete",
+      title: "Delete the chosen files",
+      category: "File",
+      run: () =>
+        onTree(
+          (t, c) =>
+            void deleteAll(
+              t.root,
+              c.map((x) => x.path),
+            ),
+        ),
+    },
+    {
+      id: "files.expandAll",
+      title: "Expand all folders",
+      category: "View",
+      run: () => onTree((t) => void t.expand("")),
+    },
+    {
+      id: "files.collapseAll",
+      title: "Collapse all folders",
+      category: "View",
+      run: () => onTree((t) => t.collapse("")),
+    },
+    {
+      id: "files.compactPackages",
+      title: "Show packages in one row, or each on its own",
+      category: "View",
+      run: () => setCompactPackages(!compactPackages()),
     },
     {
       id: "ui.files.reveal",

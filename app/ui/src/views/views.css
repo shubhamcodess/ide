@@ -49,6 +49,53 @@
 .tree-row.in-build .icon {
   color: color-mix(in oklab, var(--c-warn) 60%, var(--c-fg-3));
 }
+/* Put aside: neither searched nor compiled. */
+.tree-row.in-excluded {
+  color: var(--c-fg-3);
+}
+.tree-row.in-excluded:not(.on, :hover) {
+  background: color-mix(in oklab, var(--c-fg-3) 7%, transparent);
+}
+.tree-row.is-source .icon:not(.rot):last-of-type {
+  color: var(--c-accent);
+}
+/* What Git says about a name, in the colours of a diff. */
+.tree-row.git-new .mid {
+  color: var(--c-ok);
+}
+.tree-row.git-changed .mid {
+  color: color-mix(in oklab, var(--c-accent) 75%, var(--c-fg));
+}
+.tree-row.git-conflict .mid {
+  color: var(--c-danger);
+}
+.tree-row.git-conflict .mid::after {
+  content: " !";
+}
+/* Errors come before what Git says; folders above them quieter. */
+.tree-row.broken .mid {
+  color: var(--c-danger);
+}
+.tree-row.broken[aria-expanded] .mid {
+  color: color-mix(in oklab, var(--c-danger) 65%, var(--c-fg));
+}
+.tree-row.cut {
+  opacity: 0.5;
+}
+.tree-row.drop-here,
+.tree.drop-here {
+  outline: var(--line-w) solid var(--c-accent);
+  outline-offset: -1px;
+}
+.tree-row.drop-here {
+  background: var(--c-accent-soft);
+}
+.rf-note {
+  padding: var(--sp-2) var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+  color: var(--c-warn);
+  font-size: var(--fs-2);
+}
 .terminal-host.drop-here {
   outline: var(--line-w) solid var(--c-accent);
   outline-offset: -1px;
@@ -247,7 +294,8 @@
 .vlist:focus-visible {
   outline: none;
 }
-.vlist:focus-visible .row.on {
+.vlist:focus-visible .row.on:not(.tree-row),
+.tree:focus-visible .row.at {
   outline: var(--line-w) solid var(--c-accent);
   outline-offset: -1px;
 }

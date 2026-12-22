@@ -72,6 +72,17 @@ pub fn languages() -> Result<Registry, core_syntax::SyntaxError> {
         .with(&mod_lang_kotlin::spec())
 }
 
+/// Folders the person marked as excluded (`folders.marks`).
+fn excluded(marks: Option<&Value>) -> Vec<PathBuf> {
+    marks
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|m| m["as"] == "excluded")
+        .filter_map(|m| Some(canonical(Path::new(m["path"].as_str()?))))
+        .collect()
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Scope {
@@ -309,6 +320,7 @@ impl Module for IndexModule {
     async fn invoke(&self, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
         self.activate(ctx).await?;
         let ix = self.indexer()?;
+        ix.leave_out(excluded(ctx.setting("folders.marks").as_ref()));
         match command {
             "index.add" | "index.refresh" => {
                 let PathParam { path } = params(p)?;

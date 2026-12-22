@@ -25,6 +25,9 @@ export interface PreviewState {
   off: Record<string, boolean>;
   /** The change shown before and after, keyed `change:edit`. */
   selected: string | null;
+  notes: string[];
+  done?: string;
+  after?: () => void;
 }
 
 const [state, setState] = createStore<{ p: PreviewState | null }>({ p: null });
@@ -212,6 +215,9 @@ export async function openPreview(set: EditSet, label: string) {
     texts,
     off: {},
     selected: first < 0 ? null : key(first, 0),
+    notes: set.notes ?? [],
+    done: set.done,
+    after: set.after,
   });
   openView("refactoring", { singleton: true, where: "bottom" });
 }
@@ -247,7 +253,8 @@ export function discard() {
 export async function applyPreview() {
   const p = state.p;
   if (!p) return;
-  const set = ticked(p.changes, p.off);
+  // The notes were read here.
+  const set = { ...ticked(p.changes, p.off), done: p.done, after: p.after };
   if (isEmpty(set)) {
     notify({ kind: "info", text: `${p.label}: no changes are ticked.` });
     return;

@@ -252,6 +252,19 @@
   background: var(--c-control);
   color: var(--c-fg-2);
 }
+/* As in the file tree: tests and build output by a quiet wash. */
+.tab.in-test:not(.on, :hover) {
+  background: color-mix(in oklab, var(--c-ok) 7%, transparent);
+}
+.tab.in-test .icon {
+  color: color-mix(in oklab, var(--c-ok) 70%, var(--c-fg-3));
+}
+.tab.in-build:not(.on, :hover) {
+  background: color-mix(in oklab, var(--c-warn) 6%, transparent);
+}
+.tab.in-build .icon {
+  color: color-mix(in oklab, var(--c-warn) 60%, var(--c-fg-3));
+}
 .tab.on {
   background: var(--c-canvas);
   color: var(--c-fg-2);

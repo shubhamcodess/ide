@@ -23,6 +23,8 @@ import {
   type Workspace,
 } from "../core/layout";
 import { openContextMenu } from "../core/menu";
+import { areaOfFile } from "../editor/areas";
+import { isLibrary } from "../editor/library";
 import { dirtyFiles, goneFiles } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
@@ -253,6 +255,8 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                           on: props.stack.active === id,
                           unsaved: dirtyOf(view()),
                           against: Boolean(tabLabel(view())?.against),
+                          "in-test": areaOfTab(view()) === "test",
+                          "in-build": /build|excluded/.test(areaOfTab(view()) ?? ""),
                         }}
                         role="tab"
                         aria-selected={props.stack.active === id}
@@ -369,6 +373,12 @@ const START = [
   { label: "Show all commands", id: "ui.palette.commands" },
   { label: "Show or hide the files", id: "ui.stack.left.toggle" },
 ];
+
+/** Tests and build output have the colour they have in the tree. */
+const areaOfTab = (v: { type: string; props?: Record<string, string> }) =>
+  v.type === "editor" && v.props?.path && !isLibrary(v.props.root ?? "")
+    ? areaOfFile(v.props.root ?? "", v.props.path)
+    : undefined;
 
 /** What the centre shows with nothing open: the next steps and their keys. */
 function EmptyCentre() {

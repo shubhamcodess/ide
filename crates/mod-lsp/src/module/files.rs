@@ -63,8 +63,68 @@ pub(super) struct Layout {
     pub(super) formatter: Vec<(String, String)>,
     /// The source folders the server knows.
     pub(super) sources: Mutex<Vec<PathBuf>>,
+    /// What the person marked folders as.
+    pub(super) marks: Mutex<Marks>,
     /// The build files as they were when the libraries were last resolved.
     pub(super) fingerprint: Mutex<String>,
+}
+
+/// Folders with what they were marked as: `None` for excluded.
+pub(super) type Marks = Vec<(PathBuf, Option<mod_build::RootKind>)>;
+
+/// Reads the setting `folders.marks`: `[{path, as}]`.
+pub(super) fn marks(setting: Option<&Value>) -> Marks {
+    setting
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let path = real(Path::new(m["path"].as_str()?));
+            let kind = match m["as"].as_str()? {
+                "sources" => Some(mod_build::RootKind::Main),
+                "tests" => Some(mod_build::RootKind::Test),
+                "excluded" => None,
+                _ => return None,
+            };
+            Some((path, kind))
+        })
+        .collect()
+}
+
+/// Adds marked source folders to the module they lie in, and takes excluded
+/// ones out. A source folder in another one would give each class twice, so a
+/// mark takes the place of what it overlaps.
+pub(super) fn mark(project: &mut mod_build::Project, marks: &Marks) {
+    let root = real(&project.root);
+    for (path, kind) in marks {
+        let Ok(rel) = path.strip_prefix(&root) else {
+            continue;
+        };
+        let rel: Vec<_> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect();
+        let rel = rel.join("/");
+        let inside = |a: &str, b: &str| {
+            b.is_empty() || a == b || a.strip_prefix(b).is_some_and(|r| r.starts_with('/'))
+        };
+        for m in &mut project.modules {
+            m.sources
+                .retain(|s| !inside(&s.path, &rel) && (kind.is_none() || !inside(&rel, &s.path)));
+        }
+        let Some(kind) = kind else { continue };
+        if let Some(m) = project
+            .modules
+            .iter_mut()
+            .filter(|m| inside(&rel, &m.dir))
+            .max_by_key(|m| m.dir.len())
+        {
+            m.sources.push(mod_build::SourceRoot {
+                path: rel,
+                kind: *kind,
+            });
+        }
+    }
 }
 
 /// A path that need not exist yet, by the real path of what does.
@@ -144,7 +204,11 @@ impl Server {
     pub(super) fn relink(&self) -> bool {
         let Some(l) = &self.layout else { return false };
         let project = match mod_build::read(&self.key.root) {
-            Ok(p) => p.unwrap_or_else(|| super::bare_project(&self.key.root)),
+            Ok(p) => {
+                let mut p = p.unwrap_or_else(|| super::bare_project(&self.key.root));
+                mark(&mut p, &lock(&l.marks));
+                p
+            }
             Err(e) => {
                 // A build file half written: the next change reads it again.
                 tracing::debug!(error = %e, "source folders not read again");
@@ -344,6 +408,19 @@ impl Inner {
         Ok(json!({ "servers": told }))
     }
 
+    /// Folders were marked as sources, tests or excluded, or no longer are.
+    pub(super) fn folders_changed(&self) -> Result<Value, PluginError> {
+        let now = marks(self.ctx()?.setting("folders.marks").as_ref());
+        let mut told = 0;
+        for s in self.running() {
+            let Some(l) = &s.layout else { continue };
+            (*lock(&l.marks)).clone_from(&now);
+            told += usize::from(s.relink());
+        }
+        self.news.send_modify(|_| {});
+        Ok(json!({ "servers": told }))
+    }
+
     /// Waits until a server says something new about one of the files. Also
     /// names files the server no longer holds open, to be opened again.
     pub(super) async fn watch(&self, q: WatchParams) -> Value {
@@ -418,3 +495,50 @@ impl Inner {
 
 /// Shared by every server: counts what they said, and wakes who waits for it.
 pub(super) type News = Arc<tokio::sync::watch::Sender<u64>>;
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[test]
+    fn marked_folders_become_sources_and_excluded_ones_go() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().canonicalize().unwrap();
+        for d in ["src/main/java", "gen/java", "it", "old/src"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let of = |marks: Value| {
+            let mut p = super::super::bare_project(&root);
+            mark(&mut p, &super::marks(Some(&marks)));
+            let mut v: Vec<(String, String)> = p.modules[0]
+                .sources
+                .iter()
+                .map(|s| (s.path.clone(), format!("{:?}", s.kind)))
+                .collect();
+            v.sort();
+            v
+        };
+        let at = |d: &str, k: &str| json!({ "path": root.join(d), "as": k });
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(
+            of(json!([
+                at("gen/java", "sources"),
+                at("it", "tests"),
+                at("old", "excluded")
+            ])),
+            [
+                pair("gen/java", "Main"),
+                pair("it", "Test"),
+                pair("src/main/java", "Main")
+            ]
+        );
+        // A mark takes the place of what it overlaps; another folder's is not ours.
+        assert_eq!(of(json!([at("src", "tests")])), [pair("src", "Test")]);
+        assert_eq!(of(json!([at("src/main", "excluded")])), []);
+        assert_eq!(
+            of(json!([{ "path": "/elsewhere", "as": "sources" }, { "path": 3 }, "x"])),
+            [pair("src/main/java", "Main")]
+        );
+    }
+}

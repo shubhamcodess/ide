@@ -1,31 +1,67 @@
 /**
  * File tree of a folder, read lazily through `file.list` and drawn with the
  * virtualised list. Keyboard: ↑ ↓ move, → opens a folder or steps in, ← closes
- * or steps out, Enter opens, Home/End jump.
+ * or steps out, Enter opens, Home/End jump; with ⇧ they choose several. Rows are
+ * dragged onto folders to move them. Packages that hold only the next one share
+ * a row (`com.corp.shop`).
  */
 
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js";
+import {
+  batch,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  Show,
+  untrack,
+} from "solid-js";
 import { createStore } from "solid-js/store";
 import { followDisk, lookAgain, type Stamp } from "../core/disk";
-import { dragFrom } from "../core/drag";
-import { openView } from "../core/layout";
+import { dragFrom, dropTarget } from "../core/drag";
+import { openView, ws } from "../core/layout";
+import { marks } from "../core/marks";
 import { openContextMenu } from "../core/menu";
+import { notify } from "../core/notify";
 import { settle } from "../core/read";
 import { call } from "../core/rpc";
 import { fileInfo } from "../editor/fileActions";
-import { activeFile, filesTick, revealTick, setFilesTick } from "../editor/state";
+import { gitMarks, type Status, workIn } from "../editor/gitStatus";
+import {
+  activeFile,
+  activeSurface,
+  compactPackages,
+  dirtyFiles,
+  filesTick,
+  gitTick,
+  openQuietly,
+  problems,
+  revealTick,
+  setFilesTick,
+} from "../editor/state";
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
 import { revealRow, VirtualList } from "../kit/VirtualList";
-import { type Area, areaOf, iconOf, JVM_BUILD } from "./fileKinds";
-import { clearTreeHere, newChoices, newMenu, type Places, placesFor, setTreeHere } from "./newFile";
+import { type Area, areaOf, iconOf, isSourceFolder, JVM_BUILD } from "./fileKinds";
+import {
+  clearTreeHere,
+  newChoices,
+  newMenu,
+  type Places,
+  packageAt,
+  placesFor,
+  setTreeHere,
+} from "./newFile";
 import type { ViewProps } from "./registry";
+import { cutPaths, last, movable, moveInto, parent, uncut } from "./treeActions";
 import { treeMenu } from "./treeMenu";
 
 interface Entry {
   name: string;
   dir: boolean;
   size: number;
+  /** Folders below that hold nothing but the next one: `corp/shop`. */
+  only?: string;
 }
 interface Row {
   path: string;
@@ -33,7 +69,12 @@ interface Row {
   dir: boolean;
   depth: number;
   area?: Area;
+  /** Marked as sources, or a source folder of the build. */
+  source?: boolean;
 }
+
+/** Most folders *Expand all* opens at once. */
+const MOST_OPEN = 400;
 
 const HIDDEN = new Set([".git", ".gradle", ".idea", "node_modules", ".DS_Store"]);
 const ROW_H = 24;
@@ -42,6 +83,14 @@ export function FileTree(props: { root: string }) {
   const [children, setChildren] = createStore<Record<string, Entry[] | "loading" | "error">>({});
   const [open, setOpen] = createStore<Record<string, boolean>>({});
   const [sel, setSel] = createSignal(0);
+  /** Every chosen path; the row of `sel` is where the keys are. */
+  const [chosen, setChosen] = createSignal<ReadonlySet<string>>(new Set<string>());
+  /** Where a range with ⇧ starts. */
+  let anchor = "";
+  const base = props.root.replace(/[\\/]+$/, "");
+  const full = (p: string) => (p ? `${base}/${p}` : base);
+  /** The row a listed folder shows: itself, or the last of the packages that share it. */
+  const deepest = (p: string, e: Entry) => (compactPackages() && e.only ? `${p}/${e.only}` : p);
   let box: HTMLDivElement | undefined;
 
   /** The mark each folder had when it was read, to know when to read it again. */
@@ -53,7 +102,12 @@ export function FileTree(props: { root: string }) {
     const mine = (turns.get(path) ?? 0) + 1;
     turns.set(path, mine);
     if (!Array.isArray(children[path])) setChildren(path, "loading");
-    const p = call<{ entries: Entry[]; stamp: Stamp }>("file.list", { root: props.root, path })
+    const p = call<{ entries: Entry[]; stamp: Stamp }>("file.list", {
+      root: props.root,
+      path,
+      // Only packages share a row.
+      chains: untrack(() => packageAt(props.root, path)) !== null,
+    })
       .then((r) => {
         // An older question answered late knows less.
         if (turns.get(path) !== mine) return;
@@ -63,7 +117,10 @@ export function FileTree(props: { root: string }) {
         const same =
           Array.isArray(cur) &&
           cur.length === next.length &&
-          cur.every((e, i) => e.name === next[i]?.name && e.dir === next[i]?.dir);
+          cur.every(
+            (e, i) =>
+              e.name === next[i]?.name && e.dir === next[i]?.dir && e.only === next[i]?.only,
+          );
         if (!same) setChildren(path, next);
       })
       .catch((e) => {
@@ -89,14 +146,20 @@ export function FileTree(props: { root: string }) {
   void load("");
 
   /** The folders whose content is on screen: open, in open folders. */
+  /** Folders between two rows, with the one that lists the first of them. */
+  const between = new Map<string, string>();
   const listed = () => {
     const out: string[] = [];
+    between.clear();
     const walk = (path: string) => {
       const list = children[path];
       if (!Array.isArray(list)) return;
       out.push(path);
       for (const e of list) {
-        const p = path ? `${path}/${e.name}` : e.name;
+        const first = path ? `${path}/${e.name}` : e.name;
+        const p = deepest(first, e);
+        if (p !== first)
+          for (let at = p; at.length >= first.length; at = parent(at)) between.set(at, path);
         if (e.dir && open[p]) walk(p);
       }
     };
@@ -110,13 +173,28 @@ export function FileTree(props: { root: string }) {
   onCleanup(
     followDisk(props.root, {
       paths: () =>
-        untrack(() => Object.fromEntries(listed().map((d) => [d, stamps.get(d) ?? null]))),
-      changed: (path) => void read(path),
+        untrack(() => {
+          const all = new Set([...listed(), ...between.keys()]);
+          return Object.fromEntries([...all].map((d) => [d, stamps.get(d) ?? null]));
+        }),
+      changed: (path, stamp) => {
+        soonGit();
+        const above =
+          between.get(path) ??
+          (packageAt(props.root, parent(path)) !== null ? parent(path) : undefined);
+        // Packages that share a row may do so no longer.
+        if (above !== undefined) {
+          stamps.set(path, stamp);
+          void read(above);
+          if (!open[path]) return;
+        }
+        void read(path);
+      },
     }),
   );
   createEffect(
     on(
-      createMemo(() => listed().join("\n")),
+      createMemo(() => [...listed(), ...between.keys()].join("\n")),
       () => lookAgain(props.root),
     ),
   );
@@ -131,11 +209,48 @@ export function FileTree(props: { root: string }) {
     document.removeEventListener("visibilitychange", onVisible);
   });
 
-  /** Re-reads a folder after a change made here (create, rename, delete). */
-  const reload = (dir: string) => {
-    if (dir) setOpen(dir, true);
-    void load(dir, true);
+  /** What Git says about names: read again a moment after something changed. */
+  const [status, setStatus] = createSignal<Status[]>([]);
+  let gitTimer: ReturnType<typeof setTimeout> | undefined;
+  let asking = false;
+  let again = false;
+  const soonGit = () => {
+    clearTimeout(gitTimer);
+    gitTimer = setTimeout(async () => {
+      if (asking) {
+        again = true;
+        return;
+      }
+      asking = true;
+      const w = untrack(ws);
+      // Without Git, names are plain; what was known stays through a hiccup.
+      if (w?.root) await workIn({ root: w.root, space: w.space }).then(setStatus, () => {});
+      asking = false;
+      if (again) {
+        again = false;
+        soonGit();
+      }
+    }, 400);
   };
+  createEffect(
+    on(
+      [gitTick, filesTick, createMemo(() => Object.values(dirtyFiles).filter(Boolean).length)],
+      soonGit,
+    ),
+  );
+  onCleanup(() => clearTimeout(gitTimer));
+  const gitOf = createMemo(() => gitMarks(base, status()));
+  /** Files with errors, and every folder above them. */
+  const broken = createMemo(() => {
+    const out = new Set<string>();
+    for (const p of Object.values(problems)) {
+      if (!p?.issues.some((i) => (i.severity ?? "error") === "error")) continue;
+      const f = `${p.root.replace(/[\\/]+$/, "")}/${p.path}`;
+      if (!f.startsWith(`${base}/`)) continue;
+      for (let at = f.slice(base.length + 1); at; at = parent(at)) out.add(at);
+    }
+    return out;
+  });
   /** Shows something just made, and opens it if it is a file. */
   const made = async (path: string, dir: boolean) => {
     await reveal(path, true);
@@ -167,19 +282,32 @@ export function FileTree(props: { root: string }) {
     openContextMenu(
       clientX,
       clientY,
-      treeMenu({ root: props.root, path, dir }, reload, make, { info, module }),
+      treeMenu({ root: props.root, path, dir }, path ? chosenRows().map((r) => r.path) : [], make, {
+        info,
+        module,
+      }),
     );
   };
 
   const rows = createMemo<Row[]>((last) => {
     const out: Row[] = [];
+    const markAt = new Map(marks().map((m) => [m.path, m.as]));
     const walk = (path: string, depth: number, above?: Area) => {
       const list = children[path];
       if (!Array.isArray(list)) return;
       for (const e of list) {
-        const p = path ? `${path}/${e.name}` : e.name;
-        const area = areaOf(above, path, e.name, e.dir, list);
-        out.push({ path: p, name: e.name, dir: e.dir, depth, area });
+        const first = path ? `${path}/${e.name}` : e.name;
+        const p = deepest(first, e);
+        const mark = markAt.get(full(p));
+        const area =
+          mark === "sources"
+            ? undefined
+            : mark === "tests"
+              ? "test"
+              : (mark ?? areaOf(above, path, e.name, e.dir, list));
+        const name = p === first ? e.name : `${e.name}.${e.only?.replaceAll("/", ".")}`;
+        const source = mark === "sources" || (e.dir && !area && isSourceFolder(p));
+        out.push({ path: p, name, dir: e.dir, depth, area, source });
         if (e.dir && open[p]) walk(p, depth + 1, area);
       }
     };
@@ -203,10 +331,59 @@ export function FileTree(props: { root: string }) {
   };
   const activate = (r: Row) =>
     r.dir ? toggle(r) : openView("editor", { props: { root: props.root, path: r.path } });
-  const move = (i: number) => {
+  const move = (i: number, extend = false) => {
     const n = Math.max(0, Math.min(i, rows().length - 1));
+    const r = rows()[n];
+    if (extend) range(n);
+    else {
+      anchor = r?.path ?? "";
+      setChosen(new Set(r ? [r.path] : []));
+    }
     setSel(n);
     revealRow(box, n, ROW_H);
+  };
+  /** Chooses every row from where the range starts to this one. */
+  const range = (to: number) => {
+    const from = rows().findIndex((r) => r.path === anchor);
+    const [a, b] = from < 0 ? [to, to] : [Math.min(from, to), Math.max(from, to)];
+    setChosen(
+      new Set(
+        rows()
+          .slice(a, b + 1)
+          .map((r) => r.path),
+      ),
+    );
+  };
+  const chosenRows = () => {
+    const list = rows().filter((r) => chosen().has(r.path));
+    const at = rows()[sel()];
+    return list.length || !at ? list : [at];
+  };
+  const toText = (r: Row) => {
+    openQuietly("");
+    activate(r);
+    const s = untrack(activeSurface);
+    if (s?.file === full(r.path)) s.focus();
+  };
+  const click = (e: MouseEvent, r: Row, i: number) => {
+    // Keys go to the tree from here on, whichever row element comes and goes.
+    box?.focus({ preventScroll: true });
+    if (e.shiftKey) {
+      range(i);
+      setSel(i);
+    } else if (e.metaKey || e.ctrlKey) {
+      const next = new Set(chosen());
+      if (!next.delete(r.path)) next.add(r.path);
+      setChosen(next);
+      anchor = r.path;
+      setSel(i);
+    } else {
+      move(i);
+      // Keys stay here for the next one, as in other trees; a double click goes to the text.
+      if (!r.dir && e.detail < 2) openQuietly(full(r.path));
+      if (e.detail < 2 || r.dir) activate(r);
+      else toText(r);
+    }
   };
 
   /** Open every folder above a file, then select and show it; `fresh` reads them again. */
@@ -241,27 +418,136 @@ export function FileTree(props: { root: string }) {
           setOpen(now, true);
         }
     },
+    chosen: () => chosenRows().map((r) => ({ path: r.path, dir: r.dir })),
+    select: async (paths: string[]) => {
+      for (const p of paths) await reveal(p, true);
+      if (paths.length > 1) setChosen(new Set(paths));
+    },
+    expand: async (dir: string) => {
+      let next = [dir];
+      let n = 0;
+      while (next.length && n < MOST_OPEN) {
+        const now = next.slice(0, MOST_OPEN - n);
+        n += now.length;
+        await Promise.all(now.map((d) => load(d)));
+        batch(() => {
+          for (const d of now) if (d) setOpen(d, true);
+        });
+        const area = new Map(rows().map((r) => [r.path, r.area]));
+        next = now.flatMap((d) => {
+          const list = children[d];
+          return Array.isArray(list)
+            ? list.filter((e) => e.dir).map((e) => deepest(d ? `${d}/${e.name}` : e.name, e))
+            : [];
+        });
+        // What tools made or was put aside is not what one looks for.
+        next = next.filter((d) => area.get(d) !== "build" && area.get(d) !== "excluded");
+      }
+      if (next.length)
+        notify({
+          kind: "info",
+          text: `Opened the first ${MOST_OPEN} folders; choose one to go on below it.`,
+        });
+    },
+    collapse: (dir: string) =>
+      batch(() => {
+        for (const p of Object.keys(open))
+          if (open[p] && p !== dir && (!dir || p.startsWith(`${dir}/`))) setOpen(p, false);
+        if (dir) setOpen(dir, false);
+      }),
   };
   setTreeHere(here);
   onCleanup(() => clearTreeHere(here));
+  // Another way of showing packages: the folders that show now may not be read yet.
+  createEffect(
+    on(
+      compactPackages,
+      () => {
+        for (const p of Object.keys(open))
+          if (open[p])
+            for (let at = p; at; at = parent(at)) {
+              setOpen(at, true);
+              void load(at, true);
+            }
+      },
+      { defer: true },
+    ),
+  );
+
+  /** The folder a dragged row would go into, marked while it is over it. */
+  const [into, setInto] = createSignal<string | null>(null);
+  const folderAt = (under: Element) => {
+    const id = under.closest(".tree-row")?.id;
+    const r = id ? rows()[Number(id.slice(5))] : undefined;
+    return !r ? "" : r.dir ? r.path : parent(r.path);
+  };
+  const dragged = (d: { path: string; all?: string[] }, dir: string) =>
+    movable(
+      (d.all ?? [d.path])
+        .filter((p) => p.startsWith(`${base}/`))
+        .map((p) => p.slice(base.length + 1)),
+      dir,
+    );
+  let opener: ReturnType<typeof setTimeout> | undefined;
+  let scroller: ReturnType<typeof setInterval> | undefined;
+  const still = () => {
+    clearTimeout(opener);
+    clearInterval(scroller);
+  };
+  const takeDrops = (el: HTMLElement) =>
+    dropTarget(el, {
+      hint: (d, under) => {
+        const dir = folderAt(under);
+        return dragged(d, dir).length ? `Move to ${last(dir || base)}` : null;
+      },
+      drop: (d, under) => {
+        const dir = folderAt(under);
+        void moveInto(props.root, dragged(d, dir), dir);
+      },
+      over: (at) => {
+        clearInterval(scroller);
+        const dir = at && dragged(at.d, folderAt(at.under)).length ? folderAt(at.under) : null;
+        if (dir !== into()) {
+          clearTimeout(opener);
+          setInto(dir);
+          // Staying on a closed folder opens it.
+          if (dir && !open[dir])
+            opener = setTimeout(() => {
+              void load(dir);
+              setOpen(dir, true);
+            }, 700);
+        }
+        if (!at) return still();
+        const r = el.getBoundingClientRect();
+        const step = at.y < r.top + ROW_H ? -ROW_H : at.y > r.bottom - ROW_H ? ROW_H : 0;
+        if (step) scroller = setInterval(() => el.scrollBy(0, step), 60);
+      },
+    });
+  onCleanup(still);
 
   const key = (e: KeyboardEvent) => {
     const r = rows()[sel()];
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const keys: Record<string, () => void> = {
-      ArrowDown: () => move(sel() + 1),
-      ArrowUp: () => move(sel() - 1),
-      Home: () => move(0),
-      End: () => move(rows().length - 1),
-      Enter: () => r && activate(r),
+      ArrowDown: () => move(sel() + 1, e.shiftKey),
+      ArrowUp: () => move(sel() - 1, e.shiftKey),
+      Home: () => move(0, e.shiftKey),
+      End: () => move(rows().length - 1, e.shiftKey),
+      Escape: () => {
+        uncut();
+        move(sel());
+      },
+      Enter: () => r && (r.dir ? activate(r) : toText(r)),
       ArrowRight: () => {
         if (r?.dir && !open[r.path]) toggle(r, true);
         else move(sel() + 1);
       },
       ArrowLeft: () => {
         if (r?.dir && open[r.path]) return toggle(r, false);
-        const parent = r?.path.split("/").slice(0, -1).join("/");
-        const at = rows().findIndex((x) => x.path === parent);
-        if (at >= 0) move(at);
+        for (let up = parent(r?.path ?? ""); up; up = parent(up)) {
+          const at = rows().findIndex((x) => x.path === up);
+          if (at >= 0) return move(at);
+        }
       },
     };
     const run = keys[e.key];
@@ -279,11 +565,13 @@ export function FileTree(props: { root: string }) {
       <VirtualList
         items={rows()}
         rowHeight={ROW_H}
-        class="tree"
+        class={`tree ${into() === "" ? "drop-here" : ""}`}
+        multi
         role="tree"
         label="Files"
         ref={(e) => {
           box = e;
+          onCleanup(takeDrops(e));
           // Below the last row: the workspace folder itself.
           e.addEventListener("contextmenu", (ev) => {
             if (!(ev.target as Element).closest(".tree-row")) void menuAt(ev, "", true);
@@ -300,30 +588,43 @@ export function FileTree(props: { root: string }) {
             role="treeitem"
             aria-level={r.depth + 1}
             aria-expanded={r.dir ? !!open[r.path] : undefined}
-            aria-selected={sel() === i}
+            aria-selected={chosen().has(r.path)}
             class="row tree-row"
             classList={{
-              on: sel() === i,
+              on: chosen().has(r.path),
+              at: sel() === i,
               "in-test": r.area === "test",
               "in-build": r.area === "build",
+              "in-excluded": r.area === "excluded",
+              "is-source": r.source,
+              "git-new": gitOf()(r.path) === "new",
+              "git-changed": gitOf()(r.path) === "changed",
+              "git-conflict": gitOf()(r.path) === "conflict",
+              broken: broken().has(r.path),
+              cut: cutPaths()?.root === base && cutPaths()?.paths.includes(r.path),
+              "drop-here": into() === r.path,
             }}
-            onPointerDown={(e) =>
-              dragFrom(e, {
-                path: `${props.root.replace(/[\\/]+$/, "")}/${r.path}`,
-                dir: r.dir,
-                name: r.name,
-              })
+            title={
+              broken().has(r.path) ? (r.dir ? "Has files with errors" : "Has errors") : undefined
             }
+            onPointerDown={(e) => {
+              const all = chosen().has(r.path) ? chosenRows().map((x) => full(x.path)) : [];
+              dragFrom(e, {
+                path: full(r.path),
+                dir: r.dir,
+                name: all.length > 1 ? `${all.length} items` : r.name,
+                all: all.length > 1 ? all : undefined,
+              });
+            }}
             style={{
               "padding-left": `${16 + r.depth * 14 + (r.dir ? 0 : 16)}px`,
               height: `${ROW_H}px`,
             }}
-            onClick={() => {
-              setSel(i);
-              activate(r);
-            }}
+            onClick={(e) => click(e, r, i)}
             onContextMenu={(e) => {
-              setSel(i);
+              box?.focus({ preventScroll: true });
+              if (chosen().has(r.path)) setSel(i);
+              else move(i);
               void menuAt(e, r.path, r.dir);
             }}
           >

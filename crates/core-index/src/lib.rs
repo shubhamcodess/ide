@@ -197,6 +197,20 @@ struct Prepared {
     symbols: Option<(String, core_syntax::FileInfo, Vec<core_syntax::SymbolDef>)>,
 }
 
+/// Folders of one worktree that searches leave out.
+pub(crate) struct LeftOut(Vec<String>);
+
+impl LeftOut {
+    pub(crate) fn has(&self, path: &str) -> bool {
+        self.0.iter().any(|f| {
+            f.is_empty()
+                || path
+                    .strip_prefix(f.as_str())
+                    .is_some_and(|r| r.starts_with('/'))
+        })
+    }
+}
+
 /// The index of every registered worktree.
 pub struct Indexer {
     cfg: IndexConfig,
@@ -204,6 +218,7 @@ pub struct Indexer {
     git: Git,
     pools: Mutex<HashMap<String, Arc<Pool>>>,
     views: RwLock<HashMap<PathBuf, Arc<RwLock<View>>>>,
+    left_out: RwLock<Vec<PathBuf>>,
 }
 
 impl std::fmt::Debug for Indexer {
@@ -287,7 +302,36 @@ impl Indexer {
             git: Git::new(),
             pools: Mutex::new(HashMap::new()),
             views: RwLock::new(HashMap::new()),
+            left_out: RwLock::new(Vec::new()),
         }
+    }
+
+    /// Folders whose files no search shows. They stay indexed, so taking one
+    /// off the list needs no new pass.
+    pub fn leave_out(&self, folders: Vec<PathBuf>) {
+        if *r(&self.left_out) != folders {
+            *w(&self.left_out) = folders;
+        }
+    }
+
+    /// The left-out folders of a worktree, relative to it.
+    pub(crate) fn left_out(&self, root: &Path) -> LeftOut {
+        LeftOut(
+            r(&self.left_out)
+                .iter()
+                .filter_map(|f| {
+                    if root.starts_with(f) {
+                        return Some(String::new());
+                    }
+                    let rel = f.strip_prefix(root).ok()?;
+                    let parts: Vec<_> = rel
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy())
+                        .collect();
+                    Some(parts.join("/"))
+                })
+                .collect(),
+        )
     }
 
     /// The language registry.

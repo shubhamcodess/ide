@@ -1,0 +1,30 @@
+[package]
+name = "mod-moves"
+description = "Built-in module that moves, renames and copies Java and Kotlin files with their packages and imports, and finds what uses a file."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+core-index.workspace = true
+core-syntax.workspace = true
+mod-lang-java.workspace = true
+mod-lang-kotlin.workspace = true
+plugin-sdk.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tree-sitter.workspace = true
+
+[dev-dependencies]
+core-kernel = { path = "../core-kernel" }
+core-secrets.workspace = true
+core-settings.workspace = true
+mod-index.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

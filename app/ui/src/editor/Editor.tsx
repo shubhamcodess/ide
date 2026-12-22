@@ -14,6 +14,7 @@ import {
   setPendingGoto,
   setProblems,
   stickyLinesOn,
+  tookQuietly,
   wrapLines,
 } from "./state";
 import { type EditorSurface, openSurface } from "./surface";
@@ -61,7 +62,7 @@ export function RealEditor(props: { root: string; path: string; onDirty?: (d: bo
           setPendingGoto(null);
           surface.gotoLine(g.line, g.col);
         }
-        surface.focus();
+        if (!tookQuietly(fileKey())) surface.focus();
       }
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);

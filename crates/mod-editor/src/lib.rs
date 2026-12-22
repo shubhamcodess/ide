@@ -44,6 +44,7 @@ pub const COMMANDS: &[&str] = &[
     "file.write",
     "file.create",
     "file.rename",
+    "file.copy",
     "file.duplicate",
     "file.delete",
     "file.restore",
@@ -144,6 +145,9 @@ struct ListParams {
     root: PathBuf,
     #[serde(default)]
     path: String,
+    /// Follow folders that hold one folder and nothing else.
+    #[serde(default)]
+    chains: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -332,6 +336,18 @@ impl EditorModule {
                 .await?;
                 Ok(json!({ "path": paths::normal(&to) }))
             }
+            "file.copy" => {
+                let r: RenameParams = params(p)?;
+                let (root, to) = (r.root.clone(), r.to.clone());
+                let dir = blocking(move || files::copy(&r.root, &r.from, &r.to)).await?;
+                ctx.record(
+                    "file.created",
+                    None,
+                    json!({ "root": root_str(&root), "path": paths::normal(&to), "dir": dir }),
+                )
+                .await?;
+                Ok(json!({ "path": paths::normal(&to), "dir": dir }))
+            }
             "file.duplicate" => {
                 let At { root, path } = params(p)?;
                 let r2 = root.clone();
@@ -379,7 +395,7 @@ impl EditorModule {
                 // The mark first: what changes while reading is then read again.
                 let (stamp, entries) = blocking(move || {
                     let stamp = files::stamp(&l.root, &l.path);
-                    Ok((stamp, files::list(&l.root, &l.path)?))
+                    Ok((stamp, files::list(&l.root, &l.path, l.chains)?))
                 })
                 .await?;
                 Ok(json!({ "entries": entries, "stamp": stamp }))
