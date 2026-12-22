@@ -181,7 +181,7 @@ pub(crate) fn start(repo: &Repo, cmd: &str, p: Value) -> R<Outcome> {
                 args.push(format!("--mainline={m}"));
             }
             args.extend(shas.iter().cloned());
-            let out = repo.exec(&args, &no_editor(), None)?;
+            let out = repo.replay(&args, &no_editor())?;
             let list = shas.iter().map(|s| short(s)).collect::<Vec<_>>().join(", ");
             let (event, summary) = if pick {
                 (
@@ -214,7 +214,7 @@ pub(crate) fn start(repo: &Repo, cmd: &str, p: Value) -> R<Outcome> {
                 _ => args.push("--no-edit".into()),
             }
             args.push(p.branch.clone());
-            let out = repo.exec(&args, &no_editor(), None)?;
+            let out = repo.replay(&args, &no_editor())?;
             let summary = if p.squash {
                 format!("Squashed {} into the index of {on}", p.branch)
             } else {
@@ -235,7 +235,7 @@ pub(crate) fn start(repo: &Repo, cmd: &str, p: Value) -> R<Outcome> {
                         args.push("--autostash".into());
                     }
                     args.push(onto.clone());
-                    let out = repo.exec(&args, &no_editor(), None)?;
+                    let out = repo.replay(&args, &no_editor())?;
                     let summary = format!("Rebased {on} onto {}", p.onto);
                     finish_or_stop(repo, &out, "git.rebased", before, summary)
                 }
@@ -379,7 +379,7 @@ pub(crate) fn run_todo(
         ("GIT_SEQUENCE_EDITOR", OsStr::new(&editor)),
         ("GIT_EDITOR", OsStr::new("true")),
     ];
-    let out = repo.exec(&args, &env, None);
+    let out = repo.replay(&args, &env);
     let _ = std::fs::remove_file(&input);
     out
 }
@@ -454,7 +454,7 @@ pub(crate) fn proceed(repo: &Repo, cmd: &str) -> R<Outcome> {
         _ => repo.sha("ORIG_HEAD")?,
     };
     let flag = if skip { "--skip" } else { "--continue" };
-    let out = repo.exec([op.name(), flag], &no_editor(), None)?;
+    let out = repo.replay(&[op.name(), flag], &no_editor())?;
     if repo.in_progress()?.is_some() {
         if !out.ok() && repo.conflicted()?.is_empty() && out.stderr.contains("error") {
             return Err(fail(out.stderr));
@@ -525,6 +525,9 @@ struct ResolveP {
     take: Option<String>,
     #[serde(default)]
     text: Option<String>,
+    /// The file as it was read; when it changed since, nothing is written.
+    #[serde(default)]
+    expect: Option<String>,
 }
 
 pub(crate) fn resolve(repo: &Repo, p: Value) -> R<Outcome> {
@@ -534,6 +537,14 @@ pub(crate) fn resolve(repo: &Repo, p: Value) -> R<Outcome> {
         return Err(fail(format!("{} has no conflict", p.path)));
     }
     let file = repo.file(&p.path)?;
+    if let Some(expect) = &p.expect
+        && std::fs::read(&file).ok().as_deref() != Some(expect.as_bytes())
+    {
+        return Err(fail(format!(
+            "{} changed on disk since it was opened here",
+            p.path
+        )));
+    }
     match (p.take.as_deref(), p.text) {
         (_, Some(text)) => {
             std::fs::write(&file, text).map_err(|e| fail(e.to_string()))?;

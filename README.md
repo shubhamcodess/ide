@@ -100,6 +100,7 @@ Phase 3: `jdk.list|for_repo|available|install|remove`; `build.model`, `build.lin
 
 Phase 4: `git.status|diff|log|show|blame|branches|tags|stashes|submodules|conflicts|state|ops`;
 `git.stage|unstage|discard|commit|fetch|pull|push|cherry_pick|revert|merge|rebase|continue|abort|skip|resolve|undo`;
+`git.rebase.preview|split`, `git.reopen`, `git.bisect.start|mark|stop`,
 `git.branch.create|rename|delete|switch`, `git.reset`, `git.checkout`,
 `git.move_commits`, `git.reflog`, `git.patch`, `git.containing`, `git.worktrees`, `git.worktree.add|remove`, `git.stash.push|apply|pop|drop`, `git.tag.create|delete`, `git.submodule.update`;
 `git.identity.save|remove|list|resolve|apply|check|rewrite`, `git.rule.save|remove|list`;

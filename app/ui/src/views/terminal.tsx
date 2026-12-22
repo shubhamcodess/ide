@@ -129,12 +129,15 @@ export function TerminalView(props: ViewProps) {
         let pending = starting.get(props.view.id);
         if (!pending) {
           pending = call<{ id: number }>("terminal.open", {
-            cwd: root,
+            cwd: props.view.props?.cwd || root,
             cols: term.cols,
             rows: term.rows,
             title: props.view.props?.title,
           }).then((t) => {
-            setViewProps(props.view.id, { term: String(t.id) });
+            // Opened to run something: typed as the person would, so they see it. Once only.
+            const run = props.view.props?.run;
+            setViewProps(props.view.id, { term: String(t.id), run: "" });
+            if (run) void call("terminal.write", { id: t.id, data: `${run}\r` }).catch(() => {});
             return t.id;
           });
           starting.set(props.view.id, pending);

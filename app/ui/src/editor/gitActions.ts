@@ -27,11 +27,13 @@ import {
 } from "./branches";
 import { type BranchRules, branchName, PRESETS, rulesFrom } from "./branchTree";
 import type { LogCommit } from "./graph";
+import { clashed, openRebase, startBisect } from "./replay";
 import { filesChanged } from "./state";
 
 type Done = Reply & {
   pushed?: number;
   conflicts?: unknown[];
+  stopped?: boolean;
   blocked?: string;
   message?: string;
   will_lose?: { commits: { subject: string }[]; files?: string[] };
@@ -47,7 +49,7 @@ export async function copyText(text: string, what: string) {
 }
 
 /** Says it is done, with the way back. */
-function told(root: string, done: Done, text: string) {
+export function told(root: string, done: Done, text: string) {
   notify({
     kind: "success",
     text,
@@ -97,17 +99,22 @@ const some = (list: { subject: string }[] = []) =>
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
 /** Runs something that may stop in a conflict or be refused by the identity rules. */
-function change(root: string, cmd: string, params: Record<string, unknown>, text: string) {
+export function change(
+  root: string,
+  cmd: string,
+  params: Record<string, unknown>,
+  text: string,
+  then?: () => void,
+) {
   if (!savedFirst(root)) return;
   void act(async () => {
     const r = await call<Done>(cmd, { root, ...params }, 120_000);
     if (r.blocked) throw new Error(`Not done: ${r.message ?? r.blocked}`);
     // Never call something done that only came back with a question.
     if (r.confirm_required) throw new Error("Not done: it would lose something.");
-    if (r.conflicts?.length)
-      throw new Error(
-        `${many(r.conflicts.length, "file clashes", "files clash")}. Edit the marked places and tick the files in Changes, then go on from the bar on the Git page; or take it back there.`,
-      );
+    then?.();
+    if (clashed(root, r)) return undefined;
+    if (r.stopped) return "Stopped where you asked: change or split the commit, then go on.";
     told(root, r, text);
     return undefined;
   });
@@ -373,6 +380,18 @@ export function commitMenu(root: string, c: LogCommit, at: At, onBranch: boolean
           },
         ]
       : []),
+    {
+      label: "Put the commits after this one in order…",
+      disabled: !onBranch || isHead || !at.branch,
+      reason: isHead ? "Nothing comes after it" : off,
+      run: () => openRebase(root, c.sha, `“${c.subject}”`),
+    },
+    {
+      label: "It worked here: find what broke it since",
+      disabled: !onBranch || isHead,
+      reason: isHead ? "Nothing comes after it" : off,
+      run: () => startBisect(root, c.sha),
+    },
     { label: "Move the branch back to here…", disabled: isHead, run: () => resetTo(root, c) },
     "-",
     { label: "Compare with…", run: () => void compareWith(root, c.sha) },
@@ -424,6 +443,11 @@ export function branchMenu(root: string, b: Local, here: string | null): MenuEnt
       label: `Put my commits on top of it (rebase ${here ?? ""})`,
       disabled: b.current || !here,
       run: () => change(root, "git.rebase", { onto: b.name }, `${here} now starts from ${b.name}.`),
+    },
+    {
+      label: "The same, but put them in order first…",
+      disabled: b.current || !here,
+      run: () => openRebase(root, b.name, b.name),
     },
     {
       label: "Compare with my branch",
@@ -858,15 +882,6 @@ export function bringBack(g: Ghost, after: () => unknown) {
     ],
   });
 }
-
-/** Goes on with what stopped half way. */
-export const goOn = (root: string) =>
-  void act(async () => {
-    const r = await call<Done>("git.continue", { root }, 120_000);
-    if (r.blocked) throw new Error(`Not done: ${r.message ?? r.blocked}`);
-    if (r.conflicts?.length) throw new Error("There are still files that clash.");
-    return "Done.";
-  });
 
 /** Takes back what stopped half way; files already settled are named first. */
 export const takeBack = (root: string) =>

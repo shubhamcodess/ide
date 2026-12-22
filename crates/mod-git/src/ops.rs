@@ -751,7 +751,7 @@ pub(crate) fn pull(repo: &Repo, p: Value) -> R<Outcome> {
         args.push(remote.clone());
         args.push(branch.clone());
     }
-    let out = repo.exec(&args, &no_editor(), None)?;
+    let out = repo.replay(&args, &no_editor())?;
     if let Some(op) = repo.in_progress()? {
         let pending = json!({
             "event": "git.pulled", "before": before, "branch": branch,

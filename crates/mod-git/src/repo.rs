@@ -103,6 +103,25 @@ impl Repo {
             .map_err(g)
     }
 
+    /// Like [`Self::exec`] for what can stop in a conflict: git remembers how
+    /// a conflict was solved and answers the same one by itself next time
+    /// (`rerere`), unless the person turned that off.
+    pub(crate) fn replay<S: AsRef<OsStr>>(
+        &self,
+        args: &[S],
+        env: &[(&str, &OsStr)],
+    ) -> R<core_git::Exec> {
+        let mut all: Vec<&OsStr> = Vec::with_capacity(args.len() + 2);
+        if self
+            .try_run(["config", "--get", "rerere.enabled"])?
+            .is_none()
+        {
+            all.extend([OsStr::new("-c"), OsStr::new("rerere.enabled=true")]);
+        }
+        all.extend(args.iter().map(AsRef::as_ref));
+        self.exec(&all, env, None)
+    }
+
     /// Runs git with extra environment and optional stdin; any exit code.
     pub(crate) fn exec<I, S>(
         &self,

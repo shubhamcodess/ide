@@ -198,6 +198,9 @@ agent edits and pull requests. No screen draws its own.
   old lines back, a tick to keep (stage) it, filled in `--c-add` once kept. Unified: the same in words
   above the block. No vertical margins on anything inside the text: lines and buttons would drift.
 - Single or selected lines are staged or taken out from the right-click menu, on either side.
+- Three sides (a conflict): mine left, theirs right, the result between them and level with both. An open
+  clash has the warn wash, a settled one the added wash. What can be taken stands on a row above the clash,
+  in all three columns, on the side it comes from.
 - Its size is told at a glance: `+8 −2` and five small blocks in proportion.
 - A focused text box has one quiet edge (`accent-line`), never an outline as well. Buttons and rows
   keep their visible keyboard focus.

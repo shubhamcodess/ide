@@ -28,6 +28,7 @@ mod identity;
 mod ops;
 mod projection;
 mod read;
+mod replay;
 mod repo;
 mod travel;
 mod undo;
@@ -96,6 +97,12 @@ pub const COMMANDS: &[&str] = &[
     "git.abort",
     "git.skip",
     "git.resolve",
+    "git.reopen",
+    "git.rebase.preview",
+    "git.rebase.split",
+    "git.bisect.start",
+    "git.bisect.mark",
+    "git.bisect.stop",
     "git.tag.create",
     "git.tag.delete",
     "git.submodule.update",
@@ -588,6 +595,10 @@ impl Module for GitModule {
             "git.submodules" => view(&p, read::submodules).await,
             "git.conflicts" => view(&p, read::conflicts).await,
             "git.state" => view(&p, read::state).await,
+            "git.rebase.preview" => {
+                let q = p.clone();
+                view(&p, move |r| replay::preview(r, q)).await
+            }
             "git.reflog" => view(&p, travel::reflog).await,
             "git.worktrees" => view(&p, travel::worktrees).await,
             "git.containing" => {
@@ -771,6 +782,27 @@ impl Module for GitModule {
                 let q = p.clone();
                 run(self, ctx, &p, Check::None, false, move |r, _| {
                     history_ops::resolve(r, q)
+                })
+                .await
+            }
+            "git.reopen" => {
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    replay::reopen(r, q)
+                })
+                .await
+            }
+            "git.rebase.split" => {
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    replay::split(r)
+                })
+                .await
+            }
+            "git.bisect.start" | "git.bisect.mark" | "git.bisect.stop" => {
+                let cmd = command.to_owned();
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    replay::bisect(r, &cmd, q)
                 })
                 .await
             }

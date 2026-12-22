@@ -13,9 +13,11 @@ import { call } from "../core/rpc";
 import { openBranches, short } from "../editor/branches";
 import { compareWithHead } from "../editor/compare";
 import { startWork } from "../editor/gitActions";
+import { openConflicts } from "../editor/replay";
 import { filesTick, gitTick, setFilesTick, setGitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
+import { HalfDoneAt } from "./halfDone";
 
 export interface Changed {
   path: string;
@@ -344,6 +346,7 @@ export function Changes() {
                   </button>
                 </Show>
               </div>
+              <HalfDoneAt root={r.root} />
               <Show when={isOpen(r.root)}>
                 <For each={groupsOf(r.files)}>
                   {(g) => {
@@ -413,7 +416,11 @@ export function Changes() {
                                   type="button"
                                   class="change-name"
                                   title={f.path}
-                                  onClick={() => compareWithHead(r.root, f.path)}
+                                  onClick={() =>
+                                    f.conflicted
+                                      ? openConflicts(r.root, f.path)
+                                      : compareWithHead(r.root, f.path)
+                                  }
                                 >
                                   <span class="truncate">{f.path.split("/").pop()}</span>
                                   <span class="meta truncate">

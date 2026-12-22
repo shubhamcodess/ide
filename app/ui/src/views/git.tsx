@@ -98,7 +98,8 @@ function Side(props: { at: LogPlace }) {
 
   const rows = createMemo((): Row[] => {
     const d = all.error ? undefined : all.latest;
-    if (!d) return [];
+    // Right after a switch these are still the other repository's.
+    if (!d || d.root !== root()) return [];
     const r = d.root;
     const q = filter().trim();
     const here = d.b.local.find((x) => x.current)?.name ?? null;

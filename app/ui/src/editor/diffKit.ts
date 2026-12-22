@@ -76,7 +76,7 @@ export interface DiffHandle {
 const CODE = /\.(java|kts?|groovy|gradle|scala|[cm]?[jt]sx?|go|rs|c|cc|cpp|h|hpp|cs|swift)$/i;
 
 /** Code colours for the visible lines, by a small lexer (both sides are plain texts, not files). */
-function codeColours(path: string): Extension {
+export function codeColours(path: string): Extension {
   if (!CODE.test(path)) return [];
   const paint = (view: EditorView): DecorationSet => {
     const out: Range<Decoration>[] = [];

@@ -28,6 +28,7 @@ import {
   refactorThis,
   renameSymbol,
 } from "../editor/refactor";
+import { openConflicts, rebaseMine } from "../editor/replay";
 import {
   activeFile,
   activeSurface,
@@ -598,6 +599,18 @@ export function commands(): Command[] {
       title: "Start work on a ticket",
       category: "Git",
       run: () => void withRepo((r) => void startWork(r)),
+    },
+    {
+      id: "git.conflicts",
+      title: "Solve the files that clash",
+      category: "Git",
+      run: () => void withRepo((r) => openConflicts(r)),
+    },
+    {
+      id: "git.rebase",
+      title: "Put my commits in order: join, reword, leave out (rebase)",
+      category: "Git",
+      run: () => void withRepo((r) => void rebaseMine(r)),
     },
     {
       id: "git.undoList",

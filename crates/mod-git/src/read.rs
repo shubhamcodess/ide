@@ -699,7 +699,8 @@ fn blob_text(repo: &Repo, spec: &str) -> R<(Option<String>, bool)> {
     if !out.ok() {
         return Ok((None, false));
     }
-    let binary = out.stdout.contains('\0') || out.stdout.len() > MAX_TEXT;
+    // Text in another encoding would be damaged by saving it: a side is taken whole.
+    let binary = out.stdout.contains(['\0', '\u{fffd}']) || out.stdout.len() > MAX_TEXT;
     Ok(if binary {
         (None, true)
     } else {
@@ -719,9 +720,9 @@ pub(crate) fn conflicts(repo: &Repo) -> R<Value> {
         let binary = b1
             || b2
             || b3
-            || merged
-                .as_ref()
-                .is_some_and(|m| m.contains(&0) || m.len() > MAX_TEXT);
+            || merged.as_ref().is_some_and(|m| {
+                std::str::from_utf8(m).is_err() || m.contains(&0) || m.len() > MAX_TEXT
+            });
         let kind = match (
             base.is_some() || b1,
             ours.is_some() || b2,
@@ -743,7 +744,7 @@ pub(crate) fn conflicts(repo: &Repo) -> R<Value> {
             "merged": if binary { None } else { merged.map(|m| String::from_utf8_lossy(&m).into_owned()) },
         }));
     }
-    Ok(json!({ "state": state, "files": list }))
+    Ok(json!({ "state": state, "sides": crate::replay::sides(repo)?, "files": list }))
 }
 
 pub(crate) fn state(repo: &Repo) -> R<Value> {
@@ -767,6 +768,13 @@ pub(crate) fn state(repo: &Repo) -> R<Value> {
             .ok()
             .map(|s| s.trim().to_owned());
     }
+    let stopped_subject = match &stopped_at {
+        Some(s) => repo
+            .try_run(["log", "-1", "--format=%s", s, "--"])?
+            .map(|t| t.trim().to_owned()),
+        None => None,
+    };
+    let can_split = op == Some(crate::repo::InProgress::Rebase) && crate::replay::can_split(repo)?;
     Ok(json!({
         "state": op.map(crate::repo::InProgress::name),
         "head": repo.head()?,
@@ -777,6 +785,9 @@ pub(crate) fn state(repo: &Repo) -> R<Value> {
         "todo": todo,
         "done": done,
         "stopped_at": stopped_at,
+        "stopped_subject": stopped_subject,
+        "can_split": can_split,
+        "bisect": crate::replay::bisect_state(repo)?,
     }))
 }
 

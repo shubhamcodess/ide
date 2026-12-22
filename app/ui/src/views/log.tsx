@@ -13,22 +13,17 @@ import { ago } from "../core/estate";
 import { openView, setViewProps } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { call } from "../core/rpc";
-import {
-  newBranch,
-  pickRepo,
-  type RepoAt,
-  reposByOrg,
-  short,
-  switchBranch,
-} from "../editor/branches";
-import { commitMenu, copyText, goOn, takeBack } from "../editor/gitActions";
+import { pickRepo, type RepoAt, reposByOrg, short } from "../editor/branches";
+import { commitMenu, copyText } from "../editor/gitActions";
 import { type GraphRow, graphRows, type LogCommit, refsOf } from "../editor/graph";
+import { empty, noticeOutside, type RepoState, type StateAt, stateAt } from "../editor/replay";
 import { gitTick } from "../editor/state";
 import { remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
 import { revealRow, VirtualList } from "../kit/VirtualList";
 import { CommitFacts, DetailPane, type FileDiff, FileList, type Shown } from "./commitDetail";
+import { HalfDone } from "./halfDone";
 import { Chip, pickAuthor, pickScope, pickTime, timeLabel } from "./logBar";
 import type { ViewProps } from "./registry";
 
@@ -46,14 +41,6 @@ export interface Compared {
   /** A stash keeps its new files in a commit of their own. */
   also?: string;
 }
-interface RepoState {
-  state: string | null;
-  head: string | null;
-  branch: string | null;
-  previous_branch: string | null;
-  detached_only: { subject: string }[];
-  conflicts: unknown[];
-}
 export interface LogPlace {
   root: () => string;
   repos: () => RepoAt[];
@@ -66,70 +53,6 @@ export interface LogPlace {
 }
 
 const [sideOpen, setSideOpen] = remembered("git.side.open", true);
-
-/** Said while no branch is checked out, or something stopped half way. */
-function Standing(props: { root: string; at: RepoState }) {
-  const lone = () => props.at.detached_only.length;
-  const verb = () => (props.at.state ?? "").replace("_", "-");
-  return (
-    <>
-      <Show when={props.at.state}>
-        <div class="log-note">
-          <span class="grow">
-            A {verb()} stopped half way
-            {props.at.conflicts.length
-              ? `: ${props.at.conflicts.length} ${props.at.conflicts.length === 1 ? "file clashes" : "files clash"}.`
-              : "; nothing clashes any more."}
-          </span>
-          <Show when={!props.at.conflicts.length}>
-            <button
-              type="button"
-              class="btn sm"
-              title={`git ${verb()} --continue`}
-              onClick={() => goOn(props.root)}
-            >
-              Go on
-            </button>
-          </Show>
-          <button
-            type="button"
-            class="btn ghost sm"
-            title={`git ${verb()} --abort`}
-            onClick={() => takeBack(props.root)}
-          >
-            Take it back
-          </button>
-        </div>
-      </Show>
-      <Show when={!props.at.state && !props.at.branch && props.at.head}>
-        <div class="log-note">
-          <span class="grow">
-            You are looking at commit <span class="mono">{props.at.head?.slice(0, 8)}</span>, on no
-            branch (detached HEAD).{" "}
-            {lone()
-              ? `${lone()} ${lone() === 1 ? "commit" : "commits"} made here would be lost: make a branch to keep them.`
-              : "Commits made here belong to no branch."}
-          </span>
-          <button type="button" class="btn sm" onClick={() => newBranch(props.root)}>
-            Make a branch here
-          </button>
-          <Show when={props.at.previous_branch}>
-            {(b) => (
-              <button
-                type="button"
-                class="btn ghost sm"
-                title={`git switch ${b()}`}
-                onClick={() => switchBranch(props.root, b())}
-              >
-                Go back to {b()}
-              </button>
-            )}
-          </Show>
-        </div>
-      </Show>
-    </>
-  );
-}
 
 function Graph(props: { row: GraphRow; col: number; lanes: number }) {
   const x = (c: number) => c * LANE + LANE / 2;
@@ -211,9 +134,12 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
   };
   const [state] = createResource(
     () => (root() ? { root: root(), tick: gitTick() } : null),
-    (q) => call<RepoState>("git.state", { root: q.root }),
+    (q): Promise<StateAt | undefined> => stateAt(q.root),
+    empty<StateAt>(),
   );
-  const standing = () => (state.error ? undefined : state.latest);
+  noticeOutside(() => (state.error ? undefined : state.latest));
+  const standing = () =>
+    state.error || state.latest?.root !== root() ? undefined : state.latest?.at;
   createEffect(
     on([root, all, grep, rev, author, since, path], () => {
       setLimit(PAGE);
@@ -263,7 +189,8 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
   const at = createMemo(() => commits().findIndex((c) => c.sha === sha()));
   const [shown] = createResource(
     () => (sha() && root() ? { root: root(), rev: sha() } : null),
-    (q) => call<Shown>("git.show", { ...q, context: 0 }),
+    (q): Promise<Shown | undefined> => call<Shown>("git.show", { ...q, context: 0 }),
+    empty<Shown>(),
   );
   const [between] = createResource(
     () => {
@@ -486,7 +413,7 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
           />
         </Show>
       </div>
-      <Show when={standing()}>{(s) => <Standing root={root()} at={s()} />}</Show>
+      <Show when={standing()}>{(s) => <HalfDone root={root()} at={s()} />}</Show>
       <div class="log-main">
         <Show when={sideOpen() ? props.side : undefined}>{(side) => side()(place)}</Show>
         <div class="log-rest">

@@ -159,6 +159,20 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(() => import("./git"), "GitPage"),
   },
+  conflicts: {
+    title: "Conflicts",
+    icon: "alert",
+    home: "main",
+    singleton: true,
+    component: pick(() => import("./conflicts"), "Conflicts"),
+  },
+  rebase: {
+    title: "Rebase",
+    icon: "commit",
+    home: "main",
+    singleton: true,
+    component: pick(() => import("./rebase"), "Rebase"),
+  },
   diff: {
     title: "Diff",
     icon: "layers",
