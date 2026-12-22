@@ -5,6 +5,7 @@
 import type { MenuEntry, MenuItem } from "../core/menu";
 import { notify } from "../core/notify";
 import { inShell, openFile, opensOutside } from "../core/os";
+import { addLibrary } from "../editor/addLibrary";
 import { absolute, loadBuild } from "../editor/build";
 import { type DataFormat, dataFormat } from "../editor/data";
 import {
@@ -60,6 +61,7 @@ export function buildItems(f: FileAt): MenuEntry[] {
       : ["clean", "classes", "test", "assemble", "build"];
     const say = maven ? "Maven" : "Gradle";
     return [
+      { label: "Add a dependency…", run: () => void addLibrary(f) },
       { label: `Load ${say} changes`, run: () => void loadBuild(absolute(f.root, f.path)) },
       {
         label: `Run ${say}`,

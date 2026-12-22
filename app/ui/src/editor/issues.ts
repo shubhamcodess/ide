@@ -25,8 +25,9 @@ import {
 } from "@codemirror/view";
 import type { Issue, Pos } from "./doc";
 
-export type Origin = "syntax" | "server" | "build";
-const ORIGINS: Origin[] = ["syntax", "server", "build"];
+/** `model`: what a build file asks for (buildFile.ts). */
+export type Origin = "syntax" | "server" | "build" | "model";
+const ORIGINS: Origin[] = ["syntax", "server", "model", "build"];
 export type Severity = NonNullable<Issue["severity"]>;
 export interface ShownIssue {
   message: string;
@@ -40,6 +41,7 @@ interface Sets {
   syntax: DecorationSet;
   server: DecorationSet;
   build: DecorationSet;
+  model: DecorationSet;
   fresh: Freshness;
 }
 
@@ -53,6 +55,7 @@ const field = StateField.define<Sets>({
     syntax: Decoration.none,
     server: Decoration.none,
     build: Decoration.none,
+    model: Decoration.none,
     fresh: "unchecked",
   }),
   update(sets, tr) {
@@ -63,6 +66,7 @@ const field = StateField.define<Sets>({
         server: sets.server.map(tr.changes),
         // A build speaks of the text it saw: gone with the first edit.
         build: Decoration.none,
+        model: sets.model.map(tr.changes),
         fresh: sets.fresh === "current" ? "stale" : sets.fresh,
       };
     }
@@ -76,6 +80,7 @@ const field = StateField.define<Sets>({
     EditorView.decorations.from(f, (s) => s.syntax),
     EditorView.decorations.from(f, (s) => s.server),
     EditorView.decorations.from(f, (s) => s.build),
+    EditorView.decorations.from(f, (s) => s.model),
     EditorView.editorAttributes.from(f, (s) => ({ "data-issues": s.fresh })),
   ],
 });
@@ -198,7 +203,7 @@ export function worstOn(state: EditorState, line: { from: number; to: number }):
   const sets = state.field(field, false);
   if (!sets) return null;
   let best: OnLine | null = null;
-  for (const set of [sets.server, sets.syntax, sets.build]) {
+  for (const set of [sets.server, sets.syntax, sets.model, sets.build]) {
     set.between(line.from, line.to, (from, _to, d) => {
       const i = d.spec.issue as ShownIssue;
       if (from < line.from || i.severity === "info") return;

@@ -9,13 +9,21 @@
 //! - **Classpath** (`build.classpath`): the resolved classpath per module and
 //!   source set, from Maven or Gradle run once as a supervised job and cached
 //!   until a build file or the chosen JDK changes.
+//! - **Editing** (`build.check`, `build.complete`, `build.target`, `build.libraries`,
+//!   `build.versions`, `build.add`): help while a build file is written, from the checkout
+//!   and the libraries this computer has; Maven Central only when asked for.
 
+pub mod add;
+pub mod central;
 pub mod classpath;
 mod gradle;
 pub mod links;
+pub mod local;
 mod maven;
 pub mod model;
 mod module;
+pub mod pom;
+mod xml;
 
 use std::path::{Path, PathBuf};
 

@@ -8,6 +8,7 @@ import { openBranches, openLog, withRepo } from "../editor/branches";
  * "Category: Title".
  */
 
+import { addLibrary } from "../editor/addLibrary";
 import { toggleAnnotate } from "../editor/annotate";
 import { undoRefactoring } from "../editor/apply";
 import { absolute, loadBuild } from "../editor/build";
@@ -565,6 +566,12 @@ export function commands(): Command[] {
     },
     { id: "terminal.toggle", title: "Terminal", category: "View", run: toggleTerminal },
     { id: "terminal.new", title: "New terminal", category: "View", run: newTerminal },
+    {
+      id: "build.addDependency",
+      title: "Add a dependency",
+      category: "Build",
+      run: () => void addLibrary(),
+    },
     {
       id: "build.load",
       title: "Load Maven or Gradle changes",

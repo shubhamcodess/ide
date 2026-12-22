@@ -355,7 +355,10 @@ async fn configuration_files_are_read() {
         "edits": [{ "range": { "start": at, "end": at }, "text": "a: 2\n" }] });
     assert_eq!(call(&k, "doc.edit", edit).await["issues"], 1);
     let e = call(&k, "doc.issues", json!({ "id": d["id"] })).await;
-    assert_eq!(e["issues"][0]["message"], "`a` is there already in this block");
+    assert_eq!(
+        e["issues"][0]["message"],
+        "`a` is there already in this block"
+    );
     assert_eq!(e["issues"][0]["range"]["start"]["line"], 2);
     let o = call(&k, "doc.outline", json!({ "id": d["id"] })).await;
     assert!(o.to_string().contains("\"b\""), "{o}");

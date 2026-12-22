@@ -172,9 +172,7 @@ impl Sql<'_> {
         let mut i = at + 1;
         while i < self.s.text.len() {
             let b = self.s.byte(i);
-            if b == b'\\' && self.backslash {
-                i += 2;
-            } else if b == quote && self.s.byte(i + 1) == quote {
+            if (b == b'\\' && self.backslash) || (b == quote && self.s.byte(i + 1) == quote) {
                 i += 2;
             } else if b == quote {
                 self.s.at = i + 1;

@@ -6,8 +6,10 @@ import {
   autocompletion,
   type Completion,
   type CompletionContext,
+  type CompletionResult,
   completionKeymap,
   insertCompletionText,
+  startCompletion,
 } from "@codemirror/autocomplete";
 import { Prec } from "@codemirror/state";
 import { type EditorView, keymap } from "@codemirror/view";
@@ -136,24 +138,81 @@ export function completion(lsp: LspFile, root: string, path: string) {
       validFor: /^[\w$]*$/,
     };
   };
-  return [
-    autocompletion({
-      override: [source],
-      icons: false,
-      activateOnTypingDelay: 120,
-      addToOptions: [
-        {
-          position: 90,
-          render: (c) => {
-            const el = document.createElement("span");
-            el.className = "cm-completion-kind";
-            el.textContent = (c.type ?? "").replace(/-/g, " ");
-            return el;
-          },
+  return [shown(source), signatures(lsp)];
+}
+
+/** The list as it looks in every language: the kind as a word. */
+const shown = (source: (ctx: CompletionContext) => Promise<CompletionResult | null>) => [
+  autocompletion({
+    override: [source],
+    icons: false,
+    activateOnTypingDelay: 120,
+    addToOptions: [
+      {
+        position: 90,
+        render: (c) => {
+          const el = document.createElement("span");
+          el.className = "cm-completion-kind";
+          el.textContent = (c.type ?? "").replace(/-/g, " ");
+          return el;
         },
-      ],
-    }),
-    Prec.high(keymap.of(completionKeymap)),
-    signatures(lsp),
-  ];
+      },
+    ],
+  }),
+  Prec.high(keymap.of(completionKeymap)),
+];
+
+interface Choice {
+  label: string;
+  detail: string;
+  kind: string;
+  /** `|` is where the cursor goes. */
+  insert: string;
+}
+
+/** Elements, libraries, versions and properties of a pom.xml, from the daemon. */
+export function pomCompletion(f: { root: string; path: string }) {
+  return shown(async (ctx) => {
+    const word = ctx.matchBefore(/[\w.-]*/);
+    const lead = ctx.state.sliceDoc(Math.max(0, (word?.from ?? ctx.pos) - 1), word?.from);
+    // Unasked, between elements, it would only be in the way.
+    if (!ctx.explicit && !word?.text && !/[<>{]/.test(lead)) return null;
+    if (
+      !ctx.explicit &&
+      !word?.text &&
+      lead === ">" &&
+      ctx.state.sliceDoc(ctx.pos, ctx.pos + 2) !== "</"
+    )
+      return null;
+    const r = await call<{ from: number; to: number; choices: Choice[] }>("build.complete", {
+      ...f,
+      text: ctx.state.doc.toString(),
+      at: ctx.pos,
+    }).catch(() => null);
+    if (ctx.aborted || !r?.choices.length) return null;
+    return {
+      from: r.from,
+      to: r.to,
+      // The daemon chose them for what is typed, and in their order.
+      filter: false,
+      options: r.choices.map((c) => ({
+        label: c.label,
+        detail: c.detail || undefined,
+        type: c.kind,
+        apply: (view: EditorView, _c: Completion, from: number, to: number) => {
+          const cursor = c.insert.indexOf("|");
+          const text = c.insert.replace("|", "");
+          view.dispatch({
+            changes: { from, to, insert: text },
+            selection: { anchor: from + (cursor < 0 ? text.length : cursor) },
+            userEvent: "input.complete",
+            scrollIntoView: true,
+          });
+          // A library is asked for right away.
+          if (c.kind === "element" && /<(groupId|artifactId|version|scope)>\|/.test(c.insert))
+            startCompletion(view);
+        },
+      })),
+    };
+  });
 }

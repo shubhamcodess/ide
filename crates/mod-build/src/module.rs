@@ -9,10 +9,22 @@ use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::add::{Add, to_gradle, to_pom};
 use crate::classpath::{self, Classpath};
+use crate::local::{Local, finished};
 
 /// Commands this module contributes.
-pub const COMMANDS: &[&str] = &["build.model", "build.links", "build.classpath"];
+pub const COMMANDS: &[&str] = &[
+    "build.model",
+    "build.links",
+    "build.classpath",
+    "build.check",
+    "build.complete",
+    "build.target",
+    "build.libraries",
+    "build.versions",
+    "build.add",
+];
 
 const DEFAULT_TIMEOUT_MS: u64 = 10 * 60 * 1000;
 
@@ -56,15 +68,25 @@ struct ClasspathParams {
 pub struct BuildModule {
     probe: Probe,
     jdks: OnceLock<Vec<Jdk>>,
+    local: Arc<Local>,
+    fetch: OnceLock<Arc<core_fetch::Fetcher>>,
 }
 
 impl BuildModule {
     /// A module that finds JDKs where `probe` says.
     #[must_use]
     pub fn with_probe(probe: Probe) -> Self {
+        Self::with_local(probe, Local::from_env())
+    }
+
+    /// The same, with libraries kept in `local`.
+    #[must_use]
+    pub fn with_local(probe: Probe, local: Local) -> Self {
         Self {
             probe,
             jdks: OnceLock::new(),
+            local: Arc::new(local),
+            fetch: OnceLock::new(),
         }
     }
 
@@ -126,6 +148,164 @@ async fn workspace_paths(ctx: &ModuleContext, ws: Option<&str>, all: bool) -> Ve
         .collect()
 }
 
+/// A build file as it is on screen.
+#[derive(Debug, Deserialize)]
+struct TextParams {
+    root: PathBuf,
+    path: String,
+    text: String,
+    /// Offset in UTF-16 units.
+    #[serde(default)]
+    at: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct LibrariesParams {
+    words: String,
+    /// Asks Maven Central; else only this computer.
+    #[serde(default)]
+    online: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct VersionsParams {
+    group: String,
+    artifact: String,
+    #[serde(default)]
+    online: bool,
+    /// The build file it is for: a parent may give the version.
+    #[serde(default)]
+    root: Option<PathBuf>,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct AddParams {
+    path: String,
+    text: String,
+    group: String,
+    artifact: String,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    scope: String,
+}
+
+/// UTF-16 units before a byte.
+fn units(text: &str, byte: usize) -> usize {
+    text.get(..byte)
+        .map_or(0, |t| t.chars().map(char::len_utf16).sum())
+}
+
+/// The byte at a number of UTF-16 units.
+fn byte_at(text: &str, at: usize) -> usize {
+    let mut n = 0;
+    for (i, c) in text.char_indices() {
+        if n >= at {
+            return i;
+        }
+        n += c.len_utf16();
+    }
+    text.len()
+}
+
+/// Reads files off the async runtime.
+async fn off<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, PluginError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| fail(e.to_string()))
+}
+
+fn in_pom(
+    command: &str,
+    q: &TextParams,
+    local: &Local,
+    cache: Option<&Path>,
+) -> Result<Value, PluginError> {
+    let file = q.root.join(&q.path);
+    let text = q.text.as_str();
+    let at = byte_at(text, q.at);
+    match command {
+        "build.check" => {
+            let found: Vec<Value> = crate::pom::check(&file, text, local)
+                .into_iter()
+                .map(|p| {
+                    json!({ "from": units(text, p.from), "to": units(text, p.to), "message": p.message,
+                        "severity": if p.warning { "warning" } else { "error" } })
+                })
+                .collect();
+            Ok(json!({ "problems": found }))
+        }
+        "build.complete" => {
+            let (from, to, choices) = crate::pom::complete(&file, text, at, local);
+            Ok(json!({ "from": units(text, from), "to": units(text, to), "choices": choices }))
+        }
+        _ => {
+            let Some(t) = crate::pom::target(&q.root, &file, text, at, local) else {
+                return Ok(json!({ "target": null }));
+            };
+            let there = if t.file == file {
+                text.to_owned()
+            } else {
+                std::fs::read_to_string(&t.file).map_err(|e| fail(e.to_string()))?
+            };
+            let before = there.get(..t.at).unwrap_or_default();
+            let line = before.matches('\n').count();
+            let start = before.rfind('\n').map_or(0, |i| i + 1);
+            let col = units(
+                before.get(start..).unwrap_or_default(),
+                before.len() - start,
+            );
+            let root = q.root.canonicalize().unwrap_or_else(|_| q.root.clone());
+            let real = t.file.canonicalize().unwrap_or_else(|_| t.file.clone());
+            let (root, path) = if let Ok(rel) = real.strip_prefix(&root) {
+                (q.root.clone(), rel.to_path_buf())
+            } else {
+                // A published pom is shown as a copy, so nobody edits the repository's own.
+                let dir = cache
+                    .ok_or_else(|| fail("the host has no cache directory"))?
+                    .join("build/library");
+                let name = PathBuf::from(real.file_name().unwrap_or_default());
+                keep_copy(&dir.join(&name), &there).map_err(|e| fail(e.to_string()))?;
+                (dir, name)
+            };
+            Ok(json!({ "target": { "root": root, "line": line, "col": col,
+                "path": path.to_string_lossy().replace('\\', "/") } }))
+        }
+    }
+}
+
+fn keep_copy(at: &Path, text: &str) -> std::io::Result<()> {
+    if std::fs::read_to_string(at).is_ok_and(|t| t == text) {
+        return Ok(());
+    }
+    if let Some(d) = at.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(at, text)
+}
+
+fn add(p: &AddParams) -> Result<Value, PluginError> {
+    let lib = Add {
+        group: p.group.clone(),
+        artifact: p.artifact.clone(),
+        version: p.version.clone().filter(|v| !v.is_empty()),
+        scope: p.scope.clone(),
+    };
+    let made = if p.path.ends_with(".xml") {
+        to_pom(&p.text, &lib)
+            .map_err(fail)?
+            .ok_or_else(|| fail("this pom.xml has no place for dependencies"))?
+    } else {
+        to_gradle(&p.text, p.path.ends_with(".kts"), &lib).map_err(fail)?
+    };
+    Ok(json!({ "at": units(&p.text, made.at), "text": made.text,
+        "cursor": units(&made.text, made.cursor) }))
+}
+
 #[async_trait]
 impl Module for BuildModule {
     fn manifest(&self) -> Manifest {
@@ -148,7 +328,7 @@ impl Module for BuildModule {
                 on: strings(&["command:build.*"]),
             },
             permissions: plugin_sdk::Permissions {
-                network: Vec::new(),
+                network: strings(&crate::central::HOSTS),
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read", "toolchains:read", "cache:write"]),
                 process: true,
@@ -198,12 +378,114 @@ impl Module for BuildModule {
                 )
             }
             "build.classpath" => self.classpath(ctx, params(p)?).await,
+            "build.check" | "build.complete" | "build.target" => {
+                let q: TextParams = params(p)?;
+                let local = Arc::clone(&self.local);
+                let cache = ctx.data_dir("cache");
+                let what = command.to_owned();
+                off(move || in_pom(&what, &q, &local, cache.as_deref())).await?
+            }
+            "build.libraries" => self.libraries(ctx, params(p)?).await,
+            "build.versions" => self.versions(ctx, params(p)?).await,
+            "build.add" => add(&params(p)?),
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }
 }
 
 impl BuildModule {
+    fn fetcher(&self) -> Arc<core_fetch::Fetcher> {
+        Arc::clone(
+            self.fetch
+                .get_or_init(|| Arc::new(core_fetch::Fetcher::new(&mod_toolchains::user_agent()))),
+        )
+    }
+
+    /// Libraries whose names hold every word.
+    async fn libraries(
+        &self,
+        ctx: &ModuleContext,
+        q: LibrariesParams,
+    ) -> Result<Value, PluginError> {
+        if q.online {
+            let f = self.fetcher();
+            let local = Arc::clone(&self.local);
+            let allow = mod_toolchains::network_allow(ctx, "");
+            let hits = mod_toolchains::blocking(move || {
+                let all = local.libraries();
+                let used = |g: &str| all.iter().any(|l| l.group == g);
+                crate::central::search(&f, &q.words, &used, &allow)
+            })
+            .await?;
+            return Ok(json!({ "libraries": hits }));
+        }
+        let local = Arc::clone(&self.local);
+        off(move || {
+            let low = q.words.to_lowercase();
+            let words: Vec<&str> = low
+                .split(|c: char| c == ':' || c.is_whitespace())
+                .filter(|w| !w.is_empty())
+                .collect();
+            let all = local.libraries();
+            let mut found: Vec<_> = all
+                .iter()
+                .filter(|l| {
+                    let name = format!("{}:{}", l.group, l.artifact).to_lowercase();
+                    words.iter().all(|w| name.contains(w))
+                })
+                .collect();
+            // The name itself before names that only hold the word.
+            found.sort_by_key(|l| {
+                let a = l.artifact.to_lowercase();
+                let last = words.last().copied().unwrap_or_default();
+                (a != last, !a.starts_with(last), a.len())
+            });
+            let list: Vec<Value> = found
+                .into_iter()
+                .take(60)
+                .map(|l| {
+                    json!({ "group": l.group, "artifact": l.artifact,
+                        "version": l.versions.first(), "versions": l.versions.len() })
+                })
+                .collect();
+            json!({ "libraries": list })
+        })
+        .await
+    }
+
+    async fn versions(&self, ctx: &ModuleContext, q: VersionsParams) -> Result<Value, PluginError> {
+        let local = Arc::clone(&self.local);
+        let (g, a) = (q.group.clone(), q.artifact.clone());
+        let (here, given) = off(move || {
+            let given = q.root.filter(|_| q.path.ends_with(".xml")).and_then(|r| {
+                let file = r.join(&q.path);
+                crate::pom::managed(
+                    &file,
+                    &q.text,
+                    &local,
+                    &format!("{}:{}", q.group, q.artifact),
+                )
+            });
+            (local.versions(&q.group, &q.artifact), given)
+        })
+        .await?;
+        let mut all = here.clone();
+        if q.online {
+            let f = self.fetcher();
+            let allow = mod_toolchains::network_allow(ctx, "");
+            let found =
+                mod_toolchains::blocking(move || crate::central::list(&f, &g, &a, &allow)).await?;
+            all.extend(found);
+            all.sort_by(|a, b| crate::local::newer(a, b));
+            all.dedup();
+        }
+        let list: Vec<Value> = all
+            .iter()
+            .map(|v| json!({ "version": v, "finished": finished(v), "here": here.contains(v) }))
+            .collect();
+        Ok(json!({ "versions": list, "managed": given }))
+    }
+
     async fn classpath(
         &self,
         ctx: &ModuleContext,

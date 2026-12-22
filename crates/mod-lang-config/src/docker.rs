@@ -133,7 +133,7 @@ impl<'t> Docker<'t> {
         let args = self.s.slice(from, end);
         self.arguments(&name, from, end);
         if name == "FROM" {
-            self.from_image(at, word_end, end);
+            self.image(at, word_end, end);
         } else {
             if self.count == 0 && name != "ARG" && !self.early {
                 self.early = true;
@@ -195,7 +195,7 @@ impl<'t> Docker<'t> {
         self.s.text.len()
     }
 
-    fn from_image(&mut self, at: usize, word_end: usize, end: usize) {
+    fn image(&mut self, at: usize, word_end: usize, end: usize) {
         self.end_stage();
         self.count += 1;
         let line = self.s.slice(word_end, end);
@@ -280,7 +280,7 @@ impl<'t> Docker<'t> {
                     }
                     self.s.paint(i, e, TokenKind::Annotation);
                     if self.s.slice(i, e) == "--from" {
-                        self.from_flag(e + 1, end);
+                        self.stage_flag(e + 1, end);
                     }
                     i = e;
                     continue;
@@ -316,7 +316,7 @@ impl<'t> Docker<'t> {
     }
 
     /// `--from=2`: a stage that is not there yet.
-    fn from_flag(&mut self, at: usize, end: usize) {
+    fn stage_flag(&mut self, at: usize, end: usize) {
         let mut e = at;
         while e < end && !self.s.byte(e).is_ascii_whitespace() {
             e += 1;

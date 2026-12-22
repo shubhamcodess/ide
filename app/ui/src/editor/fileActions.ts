@@ -40,10 +40,11 @@ export async function copyText(text: string, said: string) {
 }
 
 /** The file's text as it is on screen: unsaved text of a hidden tab too. */
-const textNow = async (f: FileAt) => unsavedText.get(abs(f))?.text ?? currentText(f.root, f.path);
+export const textNow = async (f: FileAt) =>
+  unsavedText.get(abs(f))?.text ?? currentText(f.root, f.path);
 
 /** Puts new text in a file: in its editor, or on disk with an undo. */
-async function rewrite(f: FileAt, before: string, after: string, label: string) {
+export async function rewrite(f: FileAt, before: string, after: string, label: string) {
   if (before === after) {
     notify({ kind: "info", text: `${label}: nothing to change.` });
     return;

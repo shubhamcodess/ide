@@ -47,6 +47,7 @@ import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import { Annotations, isAnnotated } from "./annotate";
 import { buildIssues } from "./buildErrors";
+import { goFromPom, isPom, modelProblems } from "./buildFile";
 import { ChangeMarks } from "./changeMarks";
 import {
   DocSession,
@@ -62,7 +63,14 @@ import { fileInfo } from "./fileActions";
 import { hover, hoverAtCursor } from "./hover";
 import { Inheritance, inheritGutter } from "./inherit";
 import { issueNote } from "./issueNote";
-import { currentIssues, issueMarks, issueOnLine, setFreshness, showIssues } from "./issues";
+import {
+  currentIssues,
+  issueMarks,
+  issueOnLine,
+  type Origin,
+  setFreshness,
+  showIssues,
+} from "./issues";
 import { type LocateKind, type Location, LspFile } from "./lsp";
 import { commentTokens, markup } from "./markup";
 import { editorMenu } from "./menu";
@@ -134,6 +142,8 @@ export interface EditorSurface {
   /** Open the find bar (with replace focused when asked); loads search on first use. */
   find(replace: boolean): Promise<void>;
   gotoLine(line: number, col?: number): void;
+  /** In a pom.xml: to what the name at the cursor leads to. */
+  followName?: () => void;
   destroy(): void;
 }
 
@@ -461,7 +471,7 @@ export async function openSurface(
   };
 
   // Syntax issues (tree-sitter, instant) and server diagnostics (JDT LS) are shown together.
-  const issues = (origin: "syntax" | "server" | "build", list: Issue[]) => {
+  const issues = (origin: Origin, list: Issue[]) => {
     showIssues(view, origin, list);
     opts.onIssues?.(currentIssues(view.state));
   };
@@ -486,6 +496,8 @@ export async function openSurface(
   const file = `${root.replace(/[\\/]+$/, "")}/${path}`;
   const changes = isLibrary(root) ? null : new ChangeMarks(root, path);
   const who = isLibrary(root) ? null : new Annotations(file, () => saved);
+  /** Its model is checked and its names lead somewhere (buildFile.ts). */
+  const pom = isPom(path) && !isLibrary(root);
   const activate = () => {
     setActiveSurface(surface);
     setActiveFile({ root, path });
@@ -503,9 +515,10 @@ export async function openSurface(
   const completionSlot = new Compartment();
   /** Completion loads as its own chunk after the file shows; the index answers until the server is ready. */
   const enableCompletion = async () => {
-    if (!lsp) return;
+    if (!lsp && !pom) return;
     const m = await import("./complete");
-    view.dispatch({ effects: completionSlot.reconfigure(m.completion(lsp, root, file)) });
+    const made = lsp ? m.completion(lsp, root, file) : m.pomCompletion({ root, path });
+    view.dispatch({ effects: completionSlot.reconfigure(made) });
   };
   let searchLoaded = false;
 
@@ -667,13 +680,17 @@ export async function openSurface(
             return true;
           },
           mousedown(e, v) {
-            if (!lsp || !(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
+            if (!(lsp || isPom(path)) || !(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
             const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
             if (pos == null) return false;
             e.preventDefault();
             v.dispatch({ selection: { anchor: pos } });
             setActiveSurface(surface);
             setActiveFile({ root, path });
+            if (!lsp) {
+              void goFromPom(v, { root, path }, pos);
+              return true;
+            }
             const line = v.state.doc.lineAt(pos);
             void goToDeclaration(lsp, { line: line.number - 1, col: pos - line.from }, e);
             return true;
@@ -696,6 +713,7 @@ export async function openSurface(
             who?.changed();
             const edits = toEdits(u);
             lsp?.changed();
+            model?.soon();
             void doc
               .edit(edits, () => view.state.doc.toString())
               .then((found) => {
@@ -718,6 +736,8 @@ export async function openSurface(
     }),
   });
 
+  const model = pom ? modelProblems(view, { root, path }, (l) => issues("model", l)) : null;
+  model?.soon(0);
   const arrows = lsp ? new Inheritance(view, lsp) : null;
   const uses = lsp ? new UsageCounts(view, lsp) : null;
   let saved = view.state.doc;
@@ -864,8 +884,8 @@ export async function openSurface(
     });
     return dispose;
   });
-  if (lsp) {
-    void lsp.start(doc.text);
+  if (lsp) void lsp.start(doc.text);
+  if (lsp || pom) {
     setTimeout(() => void enableCompletion(), 0);
   }
   view.dispatch({ effects: setOutline.of(doc.snap.outline ?? []) });
@@ -1004,7 +1024,11 @@ export async function openSurface(
       view.dispatch({ changes: { from: start, to: start + n }, userEvent: "delete" });
       return times;
     },
+    followName: isPom(path)
+      ? () => void goFromPom(view, { root, path }, view.state.selection.main.head)
+      : undefined,
     destroy() {
+      model?.stop();
       dropDisk();
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);

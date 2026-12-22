@@ -222,6 +222,7 @@ export async function navigate(kind: LocateKind) {
   if (!s) return;
   if (kind === "references") return findUsages();
   if (kind === "implementation") return fromCursor("down");
+  if (kind === "definition" && s.followName) return s.followName();
   if (kind === "definition" && lsp) return goToDeclaration(lsp, s.at(), s.cursorPoint());
   const found = await seek(s, kind, s.locate(kind));
   if (found) openLocations(found, kind);

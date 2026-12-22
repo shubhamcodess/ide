@@ -60,7 +60,7 @@ pub(crate) fn read(text: &str) -> Reading {
         loop {
             let line = s.slice(from, stop).trim_end_matches('\r');
             let slashes = line.len() - line.trim_end_matches('\\').len();
-            if slashes % 2 == 0 || stop >= text.len() {
+            if slashes.is_multiple_of(2) || stop >= text.len() {
                 break;
             }
             stop = s.line_end(stop + 1);

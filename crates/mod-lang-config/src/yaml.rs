@@ -358,9 +358,8 @@ impl Yaml<'_> {
         let mut i = at + 1;
         while i < self.s.text.len() {
             let b = self.s.byte(i);
-            if b == b'\\' && quote == b'"' {
-                i += 2;
-            } else if b == quote && quote == b'\'' && self.s.byte(i + 1) == quote {
+            let doubled = quote == b'\'' && b == quote && self.s.byte(i + 1) == quote;
+            if doubled || (b == b'\\' && quote == b'"') {
                 i += 2;
             } else if b == quote {
                 self.s.at = i + 1;
