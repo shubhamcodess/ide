@@ -21,7 +21,7 @@ use std::time::SystemTime;
 use core_secrets::Secret;
 use serde::Serialize;
 
-pub use remote::{RemoteParts, remote_parts};
+pub use remote::{RemoteParts, remote_parts, token_origin};
 
 /// Errors from running git.
 #[derive(Debug, thiserror::Error)]
@@ -160,7 +160,9 @@ pub struct IndexFile {
 #[derive(Debug, Clone)]
 pub struct Git {
     program: PathBuf,
-    auth: Option<Secret>,
+    /// Where a token goes, and the token.
+    auth: Option<(String, Secret)>,
+    ssh_key: Option<PathBuf>,
 }
 
 impl Default for Git {
@@ -204,13 +206,22 @@ impl Git {
         Self {
             program: PathBuf::from("git"),
             auth: None,
+            ssh_key: None,
         }
     }
 
-    /// Uses a token for HTTPS remotes.
+    /// Uses a token for the server of `url`, and for no other: git may talk to
+    /// a second remote or a submodule's server in the same command.
     #[must_use]
-    pub fn with_token(mut self, token: Option<Secret>) -> Self {
-        self.auth = token;
+    pub fn with_token(mut self, token: Option<Secret>, url: &str) -> Self {
+        self.auth = remote::token_origin(url).zip(token);
+        self
+    }
+
+    /// Uses this SSH key and no other. Its file is only named, never read here.
+    #[must_use]
+    pub fn with_ssh_key(mut self, key: Option<PathBuf>) -> Self {
+        self.ssh_key = key;
         self
     }
 
@@ -224,9 +235,16 @@ impl Git {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(token) = &self.auth {
+        if let Some(key) = &self.ssh_key {
+            let quoted = key.to_string_lossy().replace('\'', "'\\''");
+            cmd.env(
+                "GIT_SSH_COMMAND",
+                format!("ssh -i '{quoted}' -o IdentitiesOnly=yes -o BatchMode=yes"),
+            );
+        }
+        if let Some((origin, token)) = &self.auth {
             cmd.env("GIT_CONFIG_COUNT", "1")
-                .env("GIT_CONFIG_KEY_0", "http.extraHeader")
+                .env("GIT_CONFIG_KEY_0", format!("http.{origin}/.extraHeader"))
                 .env("GIT_CONFIG_VALUE_0", basic_header(token.expose()));
         }
         cmd

@@ -211,6 +211,15 @@ async fn a_folder_moves_a_waiting_shell_but_not_a_running_program() {
     .await;
     let (_, since) = until(&k, id, since, "done").await;
     assert!(dir.join("here").exists());
+    let now = call(&k, "terminal.where", json!({ "id": id })).await;
+    assert_eq!(
+        now["cwd"],
+        if cfg!(windows) {
+            json!(root)
+        } else {
+            json!(dir)
+        }
+    );
 
     // `cat` has the terminal: the path is only typed.
     call(&k, "terminal.write", json!({ "id": id, "data": "cat\r" })).await;

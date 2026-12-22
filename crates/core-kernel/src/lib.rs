@@ -225,6 +225,10 @@ impl HostServices for Services {
         self.secrets.set(key, &value).map_err(|e| e.to_string())
     }
 
+    fn delete_secret(&self, key: &str) -> Result<(), String> {
+        self.secrets.delete(key).map_err(|e| e.to_string())
+    }
+
     fn setting_locked(&self, key: &str) -> bool {
         self.settings
             .read()

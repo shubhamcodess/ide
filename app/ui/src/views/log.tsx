@@ -120,6 +120,16 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
       },
     ),
   );
+  createEffect(
+    on(
+      () => props.view.props?.rev,
+      (r) => {
+        if (!r) return;
+        setSha("");
+        setRev(r);
+      },
+    ),
+  );
   // Opened to compare two points: their files, and the commits between them.
   createEffect(
     on(

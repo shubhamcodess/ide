@@ -5,11 +5,17 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { onCleanup, onMount } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { isRefusal, type Refusal, repair } from "../core/access";
 import { dropTarget } from "../core/drag";
-import { setViewProps } from "../core/layout";
+import { openView, setViewProps } from "../core/layout";
 import { notify } from "../core/notify";
+import { openWeb } from "../core/os";
 import { call } from "../core/rpc";
+import { goTo } from "../editor/goto";
+import { linksIn, refusalIn, type TermLink } from "../editor/termLinks";
+import { pageOf } from "../editor/whoText";
+import { Icon } from "../kit/icons";
 import type { ViewProps } from "./registry";
 
 interface ReadReply {
@@ -70,6 +76,74 @@ function theme(el: HTMLElement) {
 export function TerminalView(props: ViewProps) {
   let host!: HTMLDivElement;
   let live = true;
+  const [refusal, setRefusal] = createSignal<Refusal | null>(null);
+  /** Where the shell is now, for what its output names. */
+  const cwd = () =>
+    call<{ cwd: string }>("terminal.where", { id: Number(props.view.props?.term) }).then(
+      (r) => r.cwd,
+      () => props.view.props?.cwd || props.ws.root || "",
+    );
+
+  const problem = (e: unknown) =>
+    notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+  /** Branch names of the folder, read when a line is first pointed at and kept for a while. */
+  let names: { at: number; list: Promise<Set<string>> } | null = null;
+  const branches = () => {
+    if (!names || Date.now() - names.at > 10_000)
+      names = {
+        at: Date.now(),
+        list: cwd()
+          .then((root) => call<{ local: { name: string }[] }>("git.branches", { root }))
+          .then(
+            (b) => new Set(b.local.map((x) => x.name)),
+            () => new Set<string>(),
+          ),
+      };
+    return names.list;
+  };
+  const follow = async (l: TermLink) => {
+    const root = l.kind === "web" ? "" : await cwd();
+    if (l.kind === "web") await openWeb(l.url);
+    else if (l.kind === "commit") {
+      const c = await call<{ sha: string }>("git.show", { root, rev: l.sha, files: false }).catch(
+        () => null,
+      );
+      if (c) openView("git", { singleton: true, props: { root, sha: c.sha } });
+      else notify({ kind: "info", text: `${l.sha} is no commit of this repository.` });
+    } else if (l.kind === "branch")
+      openView("git", { singleton: true, props: { root, rev: l.name } });
+    else if (l.kind === "pull") {
+      const { web } = await call<{ web: string | null }>("git.web", { root });
+      if (web) await openWeb(pageOf(web, "pull", l.number));
+      else notify({ kind: "info", text: "This repository has no page on the web." });
+    } else {
+      const at = await call<{ root: string; path: string } | null>("terminal.find", {
+        id: Number(props.view.props?.term),
+        root: props.ws.root,
+        path: l.path,
+      });
+      if (at) goTo(at.root, at.path, l.line ?? 1, l.col);
+      else notify({ kind: "info", text: `${l.path} was not found from this folder.` });
+    }
+  };
+  /** The last output, to see a refused sign-in that comes in pieces. */
+  let tail = "";
+  let asking = 0;
+  const watch = (data: string) => {
+    tail = (tail + data).slice(-4000);
+    clearTimeout(asking);
+    asking = window.setTimeout(() => {
+      const said = refusalIn(tail);
+      tail = "";
+      if (!said) return;
+      void cwd()
+        .then((root) =>
+          call<Refusal | { blocked: null }>("access.explain", { root, text: said, typed: true }),
+        )
+        .then((r) => live && isRefusal(r) && setRefusal(r))
+        .catch(() => {});
+    }, 300);
+  };
 
   onMount(() => {
     const term = new Terminal({
@@ -110,7 +184,11 @@ export function TerminalView(props: ViewProps) {
           return;
         }
         if (!live) return;
-        if (r.data) term.write(r.data);
+        if (r.data) {
+          term.write(r.data);
+          // What a tab shown again replays was answered before.
+          if (since) watch(r.data);
+        }
         since = r.next;
         if (!r.running) {
           term.write(
@@ -182,7 +260,47 @@ export function TerminalView(props: ViewProps) {
       }),
     );
 
+    const linked = term.registerLinkProvider({
+      provideLinks(y, done) {
+        const buf = term.buffer.active;
+        // A long line goes over several rows: found from its first to its last.
+        let first = y - 1;
+        while (first > 0 && buf.getLine(first)?.isWrapped) first--;
+        let line = "";
+        const at: { x: number; y: number }[] = [];
+        for (let row = first; row < buf.length && row < first + 40; row++) {
+          const l = buf.getLine(row);
+          if (!l || (row > first && !l.isWrapped)) break;
+          for (let x = 0; x < l.length; x++) {
+            const cell = l.getCell(x);
+            if (!cell?.getWidth()) continue;
+            const chars = cell.getChars() || " ";
+            for (let i = 0; i < chars.length; i++) at.push({ x: x + 1, y: row + 1 });
+            line += chars;
+          }
+        }
+        if (!line.trim()) return done(undefined);
+        void branches().then((b) =>
+          done(
+            linksIn(line, b).flatMap((l) => {
+              const start = at[l.start];
+              const end = at[l.end - 1];
+              if (!start || !end) return [];
+              return [
+                {
+                  range: { start, end },
+                  text: line.slice(l.start, l.end),
+                  activate: () => void follow(l).catch(problem),
+                },
+              ];
+            }),
+          ),
+        );
+      },
+    });
+
     const input = term.onData((data) => {
+      if (data.includes("\r")) setRefusal(null);
       if (id) void call("terminal.write", { id, data }).catch(() => {});
     });
     const sized = term.onResize(({ cols, rows }) => {
@@ -200,11 +318,50 @@ export function TerminalView(props: ViewProps) {
     onCleanup(() => {
       live = false;
       ro.disconnect();
+      clearTimeout(asking);
+      linked.dispose();
       input.dispose();
       sized.dispose();
       term.dispose();
     });
   });
 
-  return <div class="terminal-host" ref={host} />;
+  return (
+    <div class="term-wrap">
+      <div class="terminal-host" ref={host} />
+      <Show when={refusal()} keyed>
+        {(r) => (
+          <div class="term-say" role="status">
+            <span class="grow truncate" title={r.message}>
+              {r.message}
+            </span>
+            <For
+              each={r.repairs.filter((x) => x.id !== "terminal" && (x.id !== "ssh_add" || r.key))}
+            >
+              {(x) => (
+                <button
+                  type="button"
+                  class="btn sm"
+                  onClick={() => {
+                    setRefusal(null);
+                    void cwd().then((root) => repair(r, x, { root }));
+                  }}
+                >
+                  {x.label}
+                </button>
+              )}
+            </For>
+            <button
+              type="button"
+              class="fbox-btn"
+              aria-label="Dismiss"
+              onClick={() => setRefusal(null)}
+            >
+              <Icon name="close" size={12} />
+            </button>
+          </div>
+        )}
+      </Show>
+    </div>
+  );
 }

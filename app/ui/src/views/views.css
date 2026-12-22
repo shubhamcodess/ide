@@ -2511,3 +2511,92 @@ button.log-ref:hover {
     justify-content: flex-start;
   }
 }
+
+/* Keys (Settings) */
+.signin-row.wrap {
+  flex-wrap: wrap;
+}
+.signin-label {
+  flex: none;
+  width: 72px;
+}
+.signin-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  width: 100%;
+}
+.signin p {
+  margin: 0;
+}
+.signin-error,
+.key-warn {
+  color: var(--c-warn);
+}
+.keylist {
+  padding: var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+.keylist h3 {
+  margin: 0;
+  font-size: var(--fs-3);
+}
+.keys-bar,
+.keys-org {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.keys-bar p {
+  margin: 0;
+}
+.keys-bar .btn {
+  flex: none;
+}
+.keys-org {
+  padding-bottom: var(--sp-3);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.keys-add {
+  max-width: 560px;
+}
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-4) 0;
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.key-row.slim {
+  padding: var(--sp-2) 0;
+}
+.key-main {
+  flex: 1;
+  min-width: 0;
+}
+.key-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+.term-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.term-wrap .terminal-host {
+  flex: 1;
+  min-height: 0;
+}
+.term-say {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+  background: var(--c-panel);
+}

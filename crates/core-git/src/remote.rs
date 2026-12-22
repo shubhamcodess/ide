@@ -53,9 +53,44 @@ pub fn remote_parts(url: &str) -> RemoteParts {
     RemoteParts { host, owner, name }
 }
 
+/// `https://host:port` of a remote a token may be sent to: HTTPS, or plain HTTP
+/// on this computer. `None` for SSH, files and unprotected servers.
+#[must_use]
+pub fn token_origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let at = authority.rsplit('@').next()?.to_ascii_lowercase();
+    let host = at.split(':').next()?;
+    let fine = scheme.eq_ignore_ascii_case("https")
+        || (scheme.eq_ignore_ascii_case("http") && matches!(host, "127.0.0.1" | "localhost"));
+    (fine && !host.is_empty()).then(|| format!("{}://{at}", scheme.to_ascii_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_goes_only_where_it_is_safe() {
+        let o = |u: &str| token_origin(u);
+        assert_eq!(
+            o("https://me@Git.Corp.example:8443/a/b.git").as_deref(),
+            Some("https://git.corp.example:8443")
+        );
+        assert_eq!(
+            o("http://127.0.0.1:99/a/b").as_deref(),
+            Some("http://127.0.0.1:99")
+        );
+        for bad in [
+            "http://git.corp.example/a/b",
+            "git@github.com:a/b.git",
+            "ssh://git@h/a/b",
+            "file:///a/b",
+            "/a/b",
+        ] {
+            assert_eq!(o(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn remote_urls() {

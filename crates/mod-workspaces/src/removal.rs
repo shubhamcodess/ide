@@ -102,7 +102,7 @@ pub(crate) async fn remove(m: &WorkspacesModule, ctx: &ModuleContext, p: Value) 
     let store = store_row(ctx, &repo)
         .await?
         .ok_or_else(|| fail(format!("no bare store for `{repo}`")))?;
-    let git = git_for(ctx, store.source.as_deref())?;
+    let git = git_for(ctx, &repo, None).await?;
     let lock = m.repo_lock(&repo);
     let _guard = lock.lock().await;
     let wt = PathBuf::from(&path);
@@ -242,7 +242,7 @@ pub(crate) async fn ghost_check(m: &WorkspacesModule, ctx: &ModuleContext, p: Va
         let (Some(store), Some(branch)) = (str_field(&g, "store"), str_field(&g, "branch")) else {
             continue;
         };
-        let git = git_for(ctx, str_field(&g, "source"))?;
+        let git = git_for(ctx, str_field(&g, "repo").unwrap_or_default(), None).await?;
         let (bare, branch) = (PathBuf::from(store), branch.to_owned());
         let last = str_field(&g, "last_sha").map(str::to_owned);
         let default = str_field(&g, "default_branch").unwrap_or("main").to_owned();
@@ -335,7 +335,7 @@ pub(crate) async fn ghost_restore(m: &WorkspacesModule, ctx: &ModuleContext, p: 
         }
     };
     let path = worktree_path(&worktree_root(ctx, &ws).await?, &repo, &branch);
-    let git = git_for(ctx, store.source.as_deref())?;
+    let git = git_for(ctx, &repo, None).await?;
     let lock = m.repo_lock(&repo);
     let _guard = lock.lock().await;
     let (bare, pth, b, ob) = (

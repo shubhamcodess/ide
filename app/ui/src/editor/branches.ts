@@ -1,4 +1,5 @@
 /** Branches (U4): switch, make, rename and delete, from one list you type into. */
+import { Told } from "../core/access";
 import type { RepoState } from "../core/estate";
 import { ago } from "../core/estate";
 import { openView, ws } from "../core/layout";
@@ -51,7 +52,7 @@ export async function act(job: () => Promise<string | undefined>) {
     const done = await job();
     if (done) notify({ kind: "success", text: done });
   } catch (e) {
-    notify({ kind: "error", text: said(e) });
+    if (!(e instanceof Told)) notify({ kind: "error", text: said(e) });
   }
   setGitTick(gitTick() + 1);
   setFilesTick(filesTick() + 1);

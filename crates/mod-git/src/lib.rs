@@ -87,6 +87,7 @@ pub const COMMANDS: &[&str] = &[
     "git.branch.rename",
     "git.branch.delete",
     "git.fetch",
+    "git.remote.set",
     "git.pull",
     "git.push",
     "git.stash.push",
@@ -424,17 +425,97 @@ async fn guard(
     })
 }
 
-/// Git with the right HTTPS token: the identity's credential, else the
-/// token of the catalog source the repository came from.
-fn git_with_token(ctx: &ModuleContext, id: Option<&Identity>, place: &Place) -> R<Git> {
-    let key = id
-        .and_then(|i| i.credential.clone())
-        .or_else(|| place.source.as_ref().map(|s| format!("catalog/{s}")));
-    let token = match key {
-        Some(k) => ctx.secret(&k)?,
-        None => None,
+/// Whether a stored credential belongs to the server of `url`. Those of the
+/// catalog know their server; one the person tied to an identity by hand
+/// (`git/…`) is theirs to place.
+async fn fits(ctx: &ModuleContext, credential: &str, url: &str) -> bool {
+    let Some(id) = credential.strip_prefix("catalog/") else {
+        return true;
     };
-    Ok(Git::new().with_token(token))
+    let rows = ctx
+        .query(
+            "SELECT api_base FROM catalog_sources WHERE id = ?1",
+            vec![json!(id)],
+        )
+        .await
+        .unwrap_or_default();
+    let api = rows
+        .first()
+        .and_then(|r| r.get("api_base"))
+        .and_then(Value::as_str)
+        .and_then(|a| core_git::remote_parts(a).host);
+    let api = api.map(|h| {
+        if h == "api.github.com" {
+            "github.com".to_owned()
+        } else {
+            h
+        }
+    });
+    api.is_none() || api == core_git::remote_parts(url).host
+}
+
+/// Git with the right access for `url`: the identity's credential, else the
+/// key that the access module chooses, else the token of the catalog source
+/// the repository came from. The second value is what the access module said.
+async fn git_with_access(
+    ctx: &ModuleContext,
+    id: Option<&Identity>,
+    place: &Place,
+    url: &str,
+) -> R<(Git, Value)> {
+    if let Some(c) = id.and_then(|i| i.credential.as_deref())
+        && fits(ctx, c, url).await
+        && let Some(token) = ctx.secret(c)?
+    {
+        return Ok((Git::new().with_token(Some(token), url), Value::Null));
+    }
+    match ctx
+        .invoke(
+            "access.for",
+            json!({ "url": url, "repo": place.facts.repo }),
+        )
+        .await
+    {
+        Ok(a) => {
+            let token = match a.get("secret").and_then(Value::as_str) {
+                Some(k) => ctx.secret(k)?,
+                None => None,
+            };
+            let ssh = a.get("ssh_path").and_then(Value::as_str).map(PathBuf::from);
+            Ok((Git::new().with_token(token, url).with_ssh_key(ssh), a))
+        }
+        Err(PluginError::UnknownCommand(_)) => {
+            let token = match &place.source {
+                Some(s) => ctx.secret(&format!("catalog/{s}"))?,
+                None => None,
+            };
+            Ok((Git::new().with_token(token, url), Value::Null))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The refusal with its repairs, when a failure was about access.
+async fn refusal(
+    ctx: &ModuleContext,
+    place: &Place,
+    url: &str,
+    access: &Value,
+    text: &str,
+) -> Option<Value> {
+    let said = ctx
+        .invoke(
+            "access.explain",
+            json!({ "url": url, "repo": place.facts.repo, "text": text,
+                    "key": access.pointer("/key/id") }),
+        )
+        .await
+        .ok()?;
+    said.get("blocked").is_some_and(|b| !b.is_null()).then(|| {
+        let mut said = said;
+        said["url"] = json!(url);
+        said
+    })
 }
 
 /// Records one event of an operation, adding the worktree and repository.
@@ -468,6 +549,7 @@ where
 {
     let repo = open(root_of(p)?).await?;
     let place = place(ctx, &repo, ws_of(p)).await?;
+    let mut remote_url = String::new();
     if network {
         let r = repo.clone();
         let remote = p
@@ -483,6 +565,7 @@ where
         {
             ctx.check_network(&host)?;
         }
+        remote_url = url.unwrap_or_default();
     }
     let lock = m.lock(&repo.root);
     let _held = lock.lock().await;
@@ -493,14 +576,30 @@ where
             Err(blocked) => return Ok(blocked),
         },
     };
-    let repo = if network {
-        repo.with_git(git_with_token(ctx, id.as_ref(), &place)?)
+    let (repo, access) = if network {
+        let (git, access) = git_with_access(ctx, id.as_ref(), &place, &remote_url).await?;
+        (repo.with_git(git), access)
     } else {
-        repo
+        (repo, Value::Null)
     };
     let r = repo.clone();
-    let out = blocking(move || f(&r, id.as_ref())).await?;
+    let out = match blocking(move || f(&r, id.as_ref())).await {
+        Ok(out) => out,
+        Err(e) if network => {
+            return match refusal(ctx, &place, &remote_url, &access, &e.to_string()).await {
+                Some(said) => Ok(said),
+                None => Err(e),
+            };
+        }
+        Err(e) => return Err(e),
+    };
     let mut reply = out.reply;
+    // A key found by itself is said once.
+    if access.get("fresh") == Some(&json!(true))
+        && let Value::Object(map) = &mut reply
+    {
+        map.insert("access".into(), access["key"].clone());
+    }
     let mut last = None;
     for (event, data) in out.events {
         last = Some(record(ctx, &repo, &place, event, data).await?);
@@ -546,7 +645,7 @@ impl Module for GitModule {
                 secrets: strings(&["catalog/*", "git/*"]),
                 fs: strings(&["repos:write", "worktrees:write"]),
                 process: true,
-                commands: Vec::new(),
+                commands: strings(&["access.for", "access.explain"]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
@@ -731,6 +830,13 @@ impl Module for GitModule {
                 let q = p.clone();
                 run(self, ctx, &p, Check::Commit, false, move |r, _| {
                     travel::move_commits(r, q)
+                })
+                .await
+            }
+            "git.remote.set" => {
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    ops::remote_set(r, q)
                 })
                 .await
             }

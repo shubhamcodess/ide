@@ -94,6 +94,21 @@ pub(crate) async fn source_add(ctx: &ModuleContext, p: Value) -> R<Value> {
     Ok(json!({ "id": id, "api_base": api_base }))
 }
 
+/// Forgets a source with its token; clones made from it stay.
+pub(crate) async fn source_remove(m: &WorkspacesModule, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let p: SourceAdd = params(p)?;
+    if !sources(ctx).await?.iter().any(|(id, _)| *id == p.id) {
+        return Err(fail(format!("no source `{}`", p.id)));
+    }
+    ctx.delete_secret(&format!("catalog/{}", p.id))?;
+    m.catalog
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&p.id);
+    record(ctx, "catalog.source.removed", None, json!({ "id": p.id })).await?;
+    Ok(json!({ "removed": p.id }))
+}
+
 /// The configured sources, and whether the GitHub CLI could provide a sign-in.
 pub(crate) async fn source_list(m: &WorkspacesModule, ctx: &ModuleContext) -> R<Value> {
     let mut out = Vec::new();
@@ -165,6 +180,11 @@ pub(crate) async fn sync(m: &WorkspacesModule, ctx: &ModuleContext, p: Value) ->
     let mut reports = Vec::new();
     for (id, base) in targets {
         ctx.check_network(host_of(&base))?;
+        // An App's key lasts an hour: the access module renews it first.
+        match ctx.invoke("access.for", json!({ "key": id })).await {
+            Ok(_) | Err(plugin_sdk::PluginError::UnknownCommand(_)) => {}
+            Err(e) => return Err(e),
+        }
         let token = ctx
             .secret(&format!("catalog/{id}"))?
             .ok_or_else(|| fail(format!("no token stored for source `{id}`")))?;

@@ -4,6 +4,7 @@
  * the git command to copy, and everything lands in the undo list.
  */
 
+import { remote } from "../core/access";
 import { ago } from "../core/estate";
 import { openFolder, openView, ws } from "../core/layout";
 import type { MenuEntry } from "../core/menu";
@@ -489,6 +490,13 @@ export function remoteMenu(root: string, name: string, here: string | null): Men
   ];
 }
 
+function pushTag(root: string, name: string) {
+  void act(async () => {
+    await remote("git.push", { root, tag: name }, () => pushTag(root, name));
+    return `Pushed ${name}.`;
+  });
+}
+
 export function tagMenu(root: string, t: { name: string; sha: string }): MenuEntry[] {
   return [
     { label: "Look at it", run: () => lookAt(root, t.sha) },
@@ -497,11 +505,7 @@ export function tagMenu(root: string, t: { name: string; sha: string }): MenuEnt
     "-",
     {
       label: "Push the tag",
-      run: () =>
-        void act(async () => {
-          await call("git.push", { root, tag: t.name }, 120_000);
-          return `Pushed ${t.name}.`;
-        }),
+      run: () => pushTag(root, t.name),
     },
     { label: "Copy name", run: () => void copyText(t.name, t.name) },
     {

@@ -5,6 +5,7 @@
 
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
+import { failed, isRefusal, refused } from "../core/access";
 import {
   ago,
   type CatalogRepo,
@@ -151,7 +152,10 @@ export function Catalog(props: { onOpened?: (s: Space) => void }) {
         { ws: into.id, repo, ...(branch().trim() ? { branch: branch().trim() } : {}), mode },
         1_800_000,
       );
-      if (r.action === "choose") setJobs(repo, { state: "choose", other: r.existing?.ws });
+      if (isRefusal(r)) {
+        setJobs(repo, { state: "failed", text: r.message });
+        refused(r, {}, () => void open(repo, into, mode));
+      } else if (r.action === "choose") setJobs(repo, { state: "choose", other: r.existing?.ws });
       else
         setJobs(repo, {
           state: "ready",
@@ -251,7 +255,13 @@ export function Catalog(props: { onOpened?: (s: Space) => void }) {
               <p class="fg2">
                 Every repository you can see is listed here. Nothing is cloned until you choose it.
               </p>
-              <SignIn cli={sources()?.cli ?? false} onDone={() => void again()} />
+              <SignIn
+                noSsh
+                onDone={async (k) => {
+                  await call("catalog.sync", { source: k.id }, 180_000).catch((e) => failed(e));
+                  await again();
+                }}
+              />
             </div>
           }
         >

@@ -4,6 +4,7 @@
  */
 
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { failed, remote } from "../core/access";
 import { runCommand } from "../core/commands";
 import {
   ago,
@@ -130,10 +131,10 @@ function Repos(props: { entry: Entry }) {
   const fetch = async (c: Checkout) => {
     setBusy(c.path);
     try {
-      await call("git.fetch", { root: c.path }, 120_000);
+      await remote("git.fetch", { root: c.path }, () => void fetch(c), 120_000);
       await refetch();
     } catch (e) {
-      notify({ kind: "error", text: `Fetch failed: ${e instanceof Error ? e.message : e}` });
+      failed(e, "Fetch failed: ");
     } finally {
       setBusy("");
     }

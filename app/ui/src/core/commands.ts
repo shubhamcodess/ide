@@ -27,6 +27,7 @@ import {
   reloadFile,
 } from "../editor/fileActions";
 import { openFind } from "../editor/find";
+import { createGist } from "../editor/gist";
 import { openLost, openRules, openUndoList, startWork } from "../editor/gitActions";
 import { goBack, goForward } from "../editor/goto";
 import { showHierarchy } from "../editor/hierarchy";
@@ -75,6 +76,7 @@ import {
 import { openNew } from "../views/newFile";
 import { VIEW_TYPES } from "../views/registry";
 import { askRename, deleteAll, onTree, paste, toClipboard } from "../views/treeActions";
+import { door, openKeys, pickKey } from "./access";
 import { createSpace, openSpace } from "./estate";
 import { cycleFocus, focusEditor } from "./focus";
 import { isMac, PRESET_NAMES, type PresetId, preset } from "./keymap";
@@ -280,6 +282,7 @@ async function measureTyping() {
   });
 }
 
+door.open = () => openPage("settings");
 /** Settings and Keymap: a view in the workspace, or a full page when no folder is open. */
 export type PageId = "settings" | "keymap" | "estate" | "catalog" | "start";
 export const [page, setPage] = createSignal<PageId | null>(null);
@@ -1011,6 +1014,27 @@ export function commands(): Command[] {
       run: () => {
         openView("files", { singleton: true, where: "left" });
         setRevealTick((n) => n + 1);
+      },
+    },
+    {
+      id: "ui.keys.open",
+      title: "Keys and sign-in",
+      category: "Preferences",
+      run: () => openKeys({}),
+    },
+    {
+      id: "git.key",
+      title: "Choose the key of this repository",
+      category: "Git",
+      run: () => void withRepo((root) => void pickKey({ root })),
+    },
+    {
+      id: "file.gist",
+      title: "Create a gist from the file or the selection",
+      category: "File",
+      run: () => {
+        const f = activeFile();
+        if (f) void createGist(f);
       },
     },
     {

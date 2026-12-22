@@ -691,6 +691,38 @@ fn remote_name(q: &RemoteP) -> R<String> {
     Ok(r)
 }
 
+/// Gives a remote another address (SSH to HTTPS and back). The answer has the
+/// one before, for the way back.
+pub(crate) fn remote_set(repo: &Repo, p: Value) -> R<Outcome> {
+    let q: RemoteP = params(p.clone())?;
+    let remote = remote_name(&q)?;
+    let url = p.get("url").and_then(Value::as_str).unwrap_or_default();
+    let parts = core_git::remote_parts(url);
+    let secret = url.split_once("://").is_some_and(|(_, r)| {
+        r.split('/')
+            .next()
+            .unwrap_or(r)
+            .split('@')
+            .next()
+            .is_some_and(|u| u.contains(':') && r.contains('@'))
+    });
+    if url.starts_with('-') || parts.full().is_none() || url.contains(char::is_whitespace) || secret
+    {
+        return Err(fail(
+            "this is not an address of a repository, or it holds a password",
+        ));
+    }
+    let before = repo
+        .remote_url(&remote)?
+        .ok_or_else(|| fail(format!("no remote `{remote}`")))?;
+    repo.run(["remote", "set-url", &remote, url])?;
+    Ok(Outcome::with(
+        json!({ "url": url, "before": before }),
+        "git.remote.changed",
+        json!({ "summary": format!("{remote} is now at {}", parts.full().unwrap_or_default()) }),
+    ))
+}
+
 fn remote_refs(repo: &Repo, remote: &str) -> R<Vec<String>> {
     Ok(repo
         .run([

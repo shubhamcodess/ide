@@ -19,7 +19,7 @@ mod buffer;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -38,6 +38,8 @@ pub const COMMANDS: &[&str] = &[
     "terminal.list",
     "terminal.close",
     "terminal.go",
+    "terminal.find",
+    "terminal.where",
 ];
 
 const BUFFER: usize = 1024 * 1024;
@@ -121,6 +123,59 @@ struct GoParams {
 
 /// A path as one word for a POSIX shell. A control character would act as a
 /// key press in a terminal, so a path with one is refused.
+#[cfg(target_os = "linux")]
+fn folder_of(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+/// macOS tells it only through `lsof`, which is part of the system.
+#[cfg(target_os = "macos")]
+fn folder_of(pid: u32) -> Option<PathBuf> {
+    let out = std::process::Command::new("/usr/sbin/lsof")
+        .args(["-a", "-w", "-d", "cwd", "-Fn", "-p", &pid.to_string()])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix('n').map(PathBuf::from))
+}
+
+/// Windows does not tell the folder of another program.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn folder_of(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
+/// A path that a program printed.
+#[derive(Debug, Clone, Deserialize)]
+struct FindParams {
+    #[serde(default)]
+    id: Option<u64>,
+    /// The workspace's folder: nothing outside it is found.
+    root: PathBuf,
+    path: String,
+}
+
+/// The file a printed path means, relative to the workspace: as it stands, or
+/// from the terminal's folder and the ones above it up to the workspace's.
+fn find(f: &FindParams, from: Option<&Path>) -> Option<String> {
+    let root = f.root.canonicalize().ok()?;
+    let inside = |p: PathBuf| {
+        let p = p.canonicalize().ok().filter(|p| p.is_file())?;
+        let rel = p.strip_prefix(&root).ok()?;
+        Some(rel.to_string_lossy().replace('\\', "/"))
+    };
+    let path = Path::new(&f.path);
+    if path.is_absolute() {
+        return inside(path.to_path_buf());
+    }
+    from.unwrap_or(&f.root)
+        .ancestors()
+        .take(12)
+        .find_map(|dir| inside(dir.join(path)))
+}
+
 fn quoted(path: &str) -> R<String> {
     if path.chars().any(char::is_control) {
         return Err(fail("this path has control characters and is not typed"));
@@ -166,6 +221,15 @@ impl std::fmt::Debug for Term {
 }
 
 impl Term {
+    /// The folder the shell is in now; the one it was opened in when the
+    /// system does not say.
+    fn folder(&self) -> PathBuf {
+        self.pid
+            .and_then(folder_of)
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(|| self.cwd.clone())
+    }
+
     fn info(&self, id: u64) -> Value {
         let exit = *self
             .shared
@@ -443,7 +507,7 @@ impl Module for TerminalModule {
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read"]),
                 process: true,
-                commands: Vec::new(),
+                commands: strings(&["access.lend"]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
@@ -456,7 +520,18 @@ impl Module for TerminalModule {
         ctx.check_process()?;
         match command {
             "terminal.open" => {
-                let op: OpenParams = params(p)?;
+                let mut op: OpenParams = params(p)?;
+                // Keys lent to git in the person's own shell, when they switched it on.
+                if op.program.is_none()
+                    && let Ok(lent) = ctx.invoke("access.lend", json!({ "root": op.cwd })).await
+                    && let Some(env) = lent["env"].as_object()
+                {
+                    for (k, v) in env {
+                        if let Some(v) = v.as_str() {
+                            op.env.entry(k.clone()).or_insert_with(|| v.to_owned());
+                        }
+                    }
+                }
                 self.open(op)
             }
             "terminal.write" => {
@@ -464,6 +539,26 @@ impl Module for TerminalModule {
                 let t = self.get(w.id)?;
                 t.type_in(&w.data)?;
                 Ok(json!({ "written": w.data.len() }))
+            }
+            "terminal.find" => {
+                let f: FindParams = params(p)?;
+                let root = f.root.clone();
+                let from = f.id.and_then(|id| self.get(id).ok());
+                Ok(tokio::task::spawn_blocking(move || {
+                    find(&f, from.map(|t| t.folder()).as_deref())
+                })
+                .await
+                .map_err(|e| fail(e.to_string()))?
+                .map_or(Value::Null, |path| json!({ "root": root, "path": path })))
+            }
+            "terminal.where" => {
+                let i: IdParam = params(p)?;
+                let t = self.get(i.id)?;
+                Ok(
+                    tokio::task::spawn_blocking(move || json!({ "cwd": t.folder() }))
+                        .await
+                        .map_err(|e| fail(e.to_string()))?,
+                )
             }
             "terminal.go" => {
                 let g: GoParams = params(p)?;
@@ -528,6 +623,7 @@ impl Drop for TerminalModule {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
@@ -537,6 +633,34 @@ mod tests {
         assert_eq!(quoted("/it's").ok().as_deref(), Some("'/it'\\''s'"));
         assert!(quoted("/a\nrm").is_err());
         assert!(quoted("/a\u{3}").is_err());
+    }
+
+    #[test]
+    fn a_printed_path_is_found_from_the_folder_and_above_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("w");
+        let deep = root.join("svc/src");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("A.java"), "").unwrap();
+        std::fs::write(tmp.path().join("out.txt"), "").unwrap();
+        let look = |path: &str, from: &Path| {
+            find(
+                &FindParams {
+                    id: None,
+                    root: root.clone(),
+                    path: path.to_owned(),
+                },
+                Some(from),
+            )
+        };
+        let there = Some("svc/src/A.java".to_owned());
+        assert_eq!(look("A.java", &deep), there);
+        assert_eq!(look("svc/src/A.java", &deep), there);
+        assert_eq!(look(&deep.join("A.java").to_string_lossy(), &root), there);
+        assert_eq!(look("B.java", &deep), None);
+        // Nothing outside the workspace is opened by a line of output.
+        assert_eq!(look("../../../out.txt", &deep), None);
+        assert_eq!(look("out.txt", &root), None);
     }
 
     #[test]

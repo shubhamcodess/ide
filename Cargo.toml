@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "crates/core-git", "crates/catalog-github", "crates/mod-workspaces", "crates/core-syntax", "crates/core-index",
+members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "crates/core-git", "crates/catalog-github", "crates/host-github", "crates/mod-access", "crates/mod-workspaces", "crates/core-syntax", "crates/core-index",
     "crates/mod-index", "crates/mod-editor", "crates/mod-terminal", "crates/mod-toolchains", "crates/mod-build", "crates/core-fetch", "crates/core-lsp", "crates/mod-lsp", "crates/mod-lang-config", "crates/mod-lang-java", "crates/mod-lang-kotlin", "crates/mod-lang-xml", "crates/mod-shapes", "crates/mod-moves", "crates/mod-tests", "crates/mod-git", "crates/mod-history", "crates/mod-run", "crates/mod-ai", "crates/mod-kafka", "crates/mod-containers", "app/daemon", "app/shell-tauri"]
 
 [workspace.package]
@@ -20,6 +20,7 @@ core-supervisor = { path = "crates/core-supervisor" }
 core-settings = { path = "crates/core-settings" }
 core-git = { path = "crates/core-git" }
 catalog-github = { path = "crates/catalog-github" }
+host-github = { path = "crates/host-github" }
 core-syntax = { path = "crates/core-syntax" }
 core-index = { path = "crates/core-index" }
 mod-index = { path = "crates/mod-index" }
@@ -84,6 +85,8 @@ tree-sitter-kotlin-ng = "1.1"
 tree-sitter-xml = "0.7"
 ureq = { version = "3.6", default-features = false, features = ["native-tls", "gzip"] }
 sha2 = "0.10"
+ring = "0.17"
+base64 = "0.23"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 tar = { version = "0.4", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

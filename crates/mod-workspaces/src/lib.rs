@@ -40,6 +40,7 @@ pub const COMMANDS: &[&str] = &[
     "workspace.settings.get",
     "workspace.settings.set",
     "catalog.source.add",
+    "catalog.source.remove",
     "catalog.source.list",
     "catalog.source.from_cli",
     "catalog.sync",
@@ -159,13 +160,55 @@ pub(crate) fn data_dir(ctx: &ModuleContext, kind: &str) -> R<PathBuf> {
         .ok_or_else(|| fail(format!("host provides no `{kind}` directory")))
 }
 
-/// Git, with the token of the catalog source the repository came from.
-pub(crate) fn git_for(ctx: &ModuleContext, source: Option<&str>) -> R<Git> {
-    let token = match source {
-        Some(src) => ctx.secret(&format!("catalog/{src}"))?,
+/// Git with the key for a repository: what the access module chooses, else the
+/// token of the catalog source it came from. `url` and `source` are given while
+/// it is not cloned yet, otherwise its store says them.
+pub(crate) async fn git_for(
+    ctx: &ModuleContext,
+    repo: &str,
+    fresh: Option<(&str, Option<&str>)>,
+) -> R<Git> {
+    let (url, source) = match fresh {
+        Some((u, s)) => (u.to_owned(), s.map(str::to_owned)),
+        None => {
+            let rows = query(
+                ctx,
+                "SELECT url, source FROM workspace_stores WHERE repo = ?1",
+                vec![Value::from(repo)],
+            )
+            .await?;
+            let at = |k| {
+                rows.first()
+                    .and_then(|r| str_field(r, k))
+                    .map(str::to_owned)
+            };
+            (at("url").unwrap_or_default(), at("source"))
+        }
+    };
+    if core_git::remote_parts(&url).host.is_none() {
+        return Ok(Git::new());
+    }
+    let mut ssh = None;
+    let key = match ctx
+        .invoke(
+            "access.for",
+            serde_json::json!({ "url": url, "repo": repo }),
+        )
+        .await
+    {
+        Ok(a) if a["key"].is_null() => source.map(|s| format!("catalog/{s}")),
+        Ok(a) => {
+            ssh = str_field(&a, "ssh_path").map(PathBuf::from);
+            str_field(&a, "secret").map(str::to_owned)
+        }
+        Err(PluginError::UnknownCommand(_)) => source.map(|s| format!("catalog/{s}")),
+        Err(e) => return Err(e),
+    };
+    let token = match key {
+        Some(k) => ctx.secret(&k)?,
         None => None,
     };
-    Ok(Git::new().with_token(token))
+    Ok(Git::new().with_token(token, &url).with_ssh_key(ssh))
 }
 
 pub(crate) fn str_field<'a>(row: &'a Value, k: &str) -> Option<&'a str> {
@@ -198,7 +241,7 @@ impl Module for WorkspacesModule {
                 secrets: strings(&["catalog/*"]),
                 fs: strings(&["repos:write", "worktrees:write"]),
                 process: true,
-                commands: Vec::new(),
+                commands: strings(&["access.for", "access.explain"]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
@@ -216,6 +259,7 @@ impl Module for WorkspacesModule {
             "workspace.settings.get" => spaces::settings_get(ctx, p).await,
             "workspace.settings.set" => spaces::settings_set(ctx, p).await,
             "catalog.source.add" => catalog::source_add(ctx, p).await,
+            "catalog.source.remove" => catalog::source_remove(self, ctx, p).await,
             "catalog.source.list" => catalog::source_list(self, ctx).await,
             "catalog.source.from_cli" => local::source_from_cli(ctx, p).await,
             "catalog.sync" => catalog::sync(self, ctx, p).await,

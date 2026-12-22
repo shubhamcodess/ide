@@ -1,6 +1,6 @@
 # ADR-0044: Git hosts, access per repository and review worktrees
 
-- Status: Proposed (accepted when U4d starts)
+- Status: Accepted (U4d, 2026-12-23); the parts for access are detailed in ADR-0057
 - Date: 2026-12-22
 - Decision: D-143 to D-145, D-147
 

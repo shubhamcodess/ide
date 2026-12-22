@@ -2,22 +2,28 @@
 //! `<data>/run/api.json` and runs until Ctrl-C or SIGTERM.
 //!
 //! ```text
-//! daemon [--home <dir>] [--port <n>] [--no-api]
+//! daemon [--home <dir>] [--port <n>] [--no-api] [--memory-secrets]
+//! daemon credential <key> <settings dir> get     (git asks, in a lent terminal)
 //! ```
 //! Log level comes from the `<PREFIX>_LOG` environment variable
 //! (for example `IDE_LOG=debug`), the prefix being the product's.
 
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use core_kernel::{Kernel, KernelConfig};
-use core_settings::Paths;
+use core_secrets::{KeychainStore, MemoryStore, SecretStore};
+use core_settings::{Paths, Settings};
 
 #[derive(Debug, Default)]
 struct Args {
     home: Option<PathBuf>,
     port: Option<u16>,
     no_api: bool,
+    /// Secrets are kept in memory only: for tests, which must not touch the keychain.
+    memory_secrets: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -31,6 +37,7 @@ fn parse_args() -> Result<Args, String> {
                 args.port = Some(v.parse().map_err(|_| format!("invalid port `{v}`"))?);
             }
             "--no-api" => args.no_api = true,
+            "--memory-secrets" => args.memory_secrets = true,
             "-h" | "--help" => {
                 return Err("usage: daemon [--home <dir>] [--port <n>] [--no-api]".into());
             }
@@ -78,6 +85,39 @@ async fn wait_for_shutdown() {
     }
 }
 
+/// Answers git's question for a key (`credential <key> <settings dir> get`): asked by git
+/// itself in a terminal that keys are lent to, and only while the person has
+/// that switched on.
+fn credential() -> Option<Result<(), String>> {
+    let mut it = std::env::args().skip(1);
+    if it.next().as_deref() != Some("credential") {
+        return None;
+    }
+    let mut word = || it.next().unwrap_or_default();
+    let (key, dir, what) = (word(), word(), word());
+    // `store` and `erase`: the key is not git's to change.
+    if what != "get" {
+        return Some(Ok(()));
+    }
+    let answer = || {
+        let settings = Settings::load(&dir, serde_json::json!({})).map_err(|e| e.to_string())?;
+        if settings.get("terminal.lend_keys") != Some(serde_json::json!(true)) {
+            return Err("lending keys to git is switched off".to_owned());
+        }
+        let token = KeychainStore::default()
+            .get(&format!("catalog/{key}"))
+            .map_err(|e| e.to_string())?
+            .ok_or("no such key")?;
+        writeln!(
+            std::io::stdout(),
+            "username=x-access-token\npassword={}",
+            token.expose()
+        )
+        .map_err(|e| e.to_string())
+    };
+    Some(answer())
+}
+
 async fn run(args: Args) -> Result<(), String> {
     let paths = match args.home {
         Some(home) => Paths::under(home),
@@ -86,6 +126,9 @@ async fn run(args: Args) -> Result<(), String> {
     let mut config = KernelConfig::new(paths);
     config.api_enabled = !args.no_api;
     config.api_port = args.port;
+    if args.memory_secrets {
+        config.secrets = Arc::new(MemoryStore::default());
+    }
     let (module, projectors) = mod_workspaces::WorkspacesModule::bundle();
     config.modules.push(module);
     config.projectors.extend(projectors);
@@ -102,6 +145,9 @@ async fn run(args: Args) -> Result<(), String> {
     config.modules.push(mod_tests::TestsModule::bundle());
     config.modules.push(mod_shapes::ShapesModule::bundle());
     config.modules.push(mod_moves::MovesModule::bundle());
+    let (access, access_projectors) = mod_access::AccessModule::bundle();
+    config.modules.push(access);
+    config.projectors.extend(access_projectors);
     let (git, git_projectors) = mod_git::GitModule::bundle();
     config.modules.push(git);
     config.projectors.extend(git_projectors);
@@ -127,6 +173,14 @@ async fn run(args: Args) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    match credential() {
+        Some(Ok(())) => return ExitCode::SUCCESS,
+        Some(Err(e)) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+        None => {}
+    }
     let args = match parse_args() {
         Ok(a) => a,
         Err(msg) => {

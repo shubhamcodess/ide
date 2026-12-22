@@ -20,6 +20,8 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | tokio-tungstenite | local WebSocket API | MIT |
 | futures-util | stream/sink helpers for the WebSocket API | MIT/Apache-2.0 |
 | keyring | OS keychain access | MIT/Apache-2.0 |
+| ring 0.17 | signs the short-lived token of a GitHub App (RS256) in `host-github`; already in the build through rustls | Apache-2.0 AND ISC |
+| base64 0.23 | encodes that token and reads the App's key file; already in the build | MIT/Apache-2.0 |
 | nix (Unix) | signals to process groups, setpgid | MIT |
 | rlimit (Unix) | per-process memory cap | MIT |
 | win32job (Windows) | Job Objects for tree kill and memory caps | MIT |

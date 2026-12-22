@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 core-kernel = { path = "../../crates/core-kernel", features = ["os-keychain"] }
 core-product.workspace = true
+core-secrets.workspace = true
 core-settings.workspace = true
 mod-editor = { path = "../../crates/mod-editor" }
 mod-terminal = { path = "../../crates/mod-terminal" }
@@ -20,6 +21,7 @@ mod-toolchains = { path = "../../crates/mod-toolchains" }
 mod-build = { path = "../../crates/mod-build" }
 mod-lsp = { path = "../../crates/mod-lsp" }
 mod-moves = { path = "../../crates/mod-moves" }
+mod-access = { path = "../../crates/mod-access" }
 mod-shapes = { path = "../../crates/mod-shapes" }
 mod-tests = { path = "../../crates/mod-tests" }
 mod-git = { path = "../../crates/mod-git" }
@@ -30,6 +32,7 @@ mod-kafka = { path = "../../crates/mod-kafka" }
 mod-containers = { path = "../../crates/mod-containers" }
 mod-index = { path = "../../crates/mod-index" }
 mod-workspaces = { path = "../../crates/mod-workspaces" }
+serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -38,6 +41,4 @@ tracing-subscriber.workspace = true
 workspace = true
 
 [dev-dependencies]
-core-secrets.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true

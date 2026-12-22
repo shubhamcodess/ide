@@ -3,6 +3,7 @@
  * trash, with Restore) and copy paths. Names are typed in the palette, as
  * renaming a symbol is.
  */
+
 import { openView, splitView, ws } from "../core/layout";
 import { type MarkAs, markFolder, markOf } from "../core/marks";
 import type { MenuEntry } from "../core/menu";
@@ -10,6 +11,7 @@ import { notify } from "../core/notify";
 import { copyToClipboard, fileManager, inShell, showFile } from "../core/os";
 import { compareBase, compareFiles, compareWithHead, setCompareBase } from "../editor/compare";
 import type { FileInfo } from "../editor/fileActions";
+import { createGist } from "../editor/gist";
 import { openHistory, openTimelineOf } from "../editor/history";
 import { openTerminalAt } from "../editor/terminal";
 import { keptItems, kindItems, outsideItem } from "./fileMenu";
@@ -181,6 +183,9 @@ export function treeMenu(
       : []),
     "-",
     { label: "Copy path", run: () => void copy(abs(t.root, t.path).replace(/\/$/, "")) },
+    ...(t.dir || !t.path
+      ? []
+      : [{ label: "Create gist…", run: () => void createGist({ root: t.root, path: t.path }) }]),
     ...(t.path ? [{ label: "Copy relative path", run: () => void copy(t.path) }] : []),
   );
   return items;

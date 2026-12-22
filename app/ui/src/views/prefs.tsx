@@ -4,7 +4,8 @@
  * organisation set is shown with a lock and cannot be changed here.
  */
 
-import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { keysAsk } from "../core/access";
 import { commands } from "../core/commands";
 import {
   type Binding,
@@ -45,6 +46,7 @@ import {
   whoAtLine,
   wrapLines,
 } from "../editor/state";
+import { ticketPage } from "../editor/whoText";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import {
@@ -55,6 +57,7 @@ import {
   SEEDS,
   saveAppearance,
 } from "../kit/theme";
+import { KeysPage } from "./keys";
 
 type Tree = Record<string, unknown>;
 
@@ -115,11 +118,25 @@ interface Row {
   control: () => JSX.Element;
 }
 
-const SECTIONS = ["Appearance", "Editor", "Keymap", "Advanced", "Organisation"] as const;
+const SECTIONS = [
+  "Appearance",
+  "Editor",
+  "Keymap",
+  "Keys",
+  "Git",
+  "Advanced",
+  "Organisation",
+] as const;
 
 export function Settings() {
-  const [section, setSection] = createSignal<string>("Appearance");
   const [query, setQuery] = createSignal("");
+  const [section, setSection] = createSignal<string>(keysAsk() ? "Keys" : "Appearance");
+  // Asked to sign in from somewhere else: the page turns to the keys.
+  createEffect(() => {
+    if (!keysAsk()) return;
+    setQuery("");
+    setSection("Keys");
+  });
   const [look, setLook] = createSignal<Appearance>(loadAppearance());
   const [data, { refetch }] = createRead(
     () => status() === "connected",
@@ -134,6 +151,11 @@ export function Settings() {
     saveAppearance(next);
     saveAppearancePref(next);
   };
+
+  const effective = (key: string): unknown =>
+    key
+      .split(".")
+      .reduce<unknown>((at, k) => (at as Tree | undefined)?.[k], data.latest?.effective);
 
   const known: Row[] = [
     {
@@ -276,6 +298,58 @@ export function Settings() {
       ),
     },
     {
+      key: "git.ticket_link",
+      section: "Git",
+      title: "Ticket links",
+      description:
+        "Where a ticket named in a commit (PAY-12) opens. Write {ticket} where its number goes.",
+      control: () => (
+        <input
+          class="input mono value"
+          placeholder="https://tickets.example.com/browse/{ticket}"
+          value={String(effective("git.ticket_link") ?? "")}
+          aria-label="Ticket links"
+          disabled={isLocked("git.ticket_link")}
+          spellcheck={false}
+          onChange={async (e) => {
+            const v = e.currentTarget.value.trim();
+            if (v && !ticketPage(v, "PAY-12")) {
+              notify({
+                kind: "error",
+                text: "A ticket link starts with https:// and has {ticket} in it.",
+              });
+              return;
+            }
+            if (await savePref("git.ticket_link", v)) {
+              notify({
+                kind: "success",
+                text: v
+                  ? `PAY-12 opens ${ticketPage(v, "PAY-12")}`
+                  : "Tickets are plain text again.",
+              });
+              void refetch();
+            }
+          }}
+        />
+      ),
+    },
+    {
+      key: "terminal.lend_keys",
+      section: "Git",
+      title: "Use the keys in terminals",
+      description:
+        "Git typed in a new terminal signs in with the key of the repository it was opened in, on that key's server only. Off, git uses this computer's own sign-in.",
+      control: () => (
+        <OnOff
+          value={effective("terminal.lend_keys") === true}
+          disabled={isLocked("terminal.lend_keys")}
+          onPick={async (on) => {
+            if (await savePref("terminal.lend_keys", on)) void refetch();
+          }}
+        />
+      ),
+    },
+    {
       key: "editor.keymap",
       section: "Keymap",
       title: "Keymap",
@@ -363,10 +437,13 @@ export function Settings() {
           />
         </div>
         <div class="prefs-list scroll">
+          <Show when={section() === "Keys" && !query()}>
+            <KeysPage />
+          </Show>
           <For
-            each={rows()}
+            each={section() === "Keys" && !query() ? [] : rows()}
             fallback={
-              <div class="prefs-empty">
+              <div class="prefs-empty" hidden={section() === "Keys" && !query()}>
                 {section() === "Organisation" && !query()
                   ? "Your organisation has not locked any settings."
                   : "No settings match."}

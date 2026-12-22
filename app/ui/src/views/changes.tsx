@@ -5,6 +5,7 @@
  */
 
 import { createMemo, createRenderEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { failed, keysTick, type RepoAccess, remote } from "../core/access";
 import { openView, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -113,7 +114,7 @@ export function Changes() {
       await job();
       return true;
     } catch (e) {
-      notify({ kind: "error", text: text(e) });
+      failed(e);
       return false;
     } finally {
       setBusy("");
@@ -193,8 +194,27 @@ export function Changes() {
         { id: "go", label: `${verb} on ${r.branch} anyway`, icon: "check", run: go },
       ],
     });
+  // What the key may do is known before the push; asked quietly, and again when keys change.
+  const [access] = createRead(
+    () => ({ root: current()?.root, tick: keysTick() }),
+    async (q) =>
+      q.root
+        ? {
+            root: q.root,
+            ...(await call<RepoAccess>("access.repo", { root: q.root, quiet: true }, 30_000)),
+          }
+        : null,
+  );
+  const mayNot = (r: Status) => {
+    const a = access.error ? null : access.latest;
+    return a?.root === r.root && a.push === false ? a.why : null;
+  };
   const push = async (r: Status, sure = false) => {
-    const done = await call<Reply>("git.push", { root: r.root, protected_ok: sure }, 180_000);
+    const done = await remote<Reply>(
+      "git.push",
+      { root: r.root, protected_ok: sure },
+      () => void run("Pushing…", () => push(r, sure)),
+    );
     if (done.protected) {
       askProtected(r, "Push", () => void run("Pushing…", () => push(r, true)));
       return;
@@ -328,7 +348,8 @@ export function Changes() {
                   <button
                     type="button"
                     class="btn sm"
-                    disabled={!!busy()}
+                    disabled={!!busy() || !!mayNot(r())}
+                    title={mayNot(r()) ?? undefined}
                     onClick={() => void run("Pushing…", () => push(r()))}
                   >
                     {r().ahead ? `Push ${r().ahead}` : "Push"}

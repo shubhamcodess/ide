@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 5, 0);
+pub const API_VERSION: Version = Version::new(1, 6, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +218,14 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
     /// Backend failure or unsupported host.
     fn set_secret(&self, _key: &str, _value: Secret) -> Result<(), String> {
         Err("set_secret is not supported by this host".to_owned())
+    }
+
+    /// Forgets a secret; an absent one is no error. Since API 1.6.
+    ///
+    /// # Errors
+    /// Backend failure or unsupported host.
+    fn delete_secret(&self, _key: &str) -> Result<(), String> {
+        Err("delete_secret is not supported by this host".to_owned())
     }
 
     /// Whether org policy locks a setting. Since API 1.1.
@@ -812,6 +820,25 @@ impl ModuleContext {
         }
         self.services
             .set_secret(key, value)
+            .map_err(PluginError::Failed)
+    }
+
+    /// Forgets a secret, if `permissions.secrets` allows the key.
+    ///
+    /// # Errors
+    /// Permission denied or backend failure.
+    pub fn delete_secret(&self, key: &str) -> Result<(), PluginError> {
+        if !self
+            .manifest
+            .permissions
+            .secrets
+            .iter()
+            .any(|p| glob_match(p, key))
+        {
+            return Err(self.deny(format!("secret `{key}`")));
+        }
+        self.services
+            .delete_secret(key)
             .map_err(PluginError::Failed)
     }
 

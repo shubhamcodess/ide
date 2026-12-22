@@ -37,13 +37,12 @@ pub(crate) struct Open {
 pub(crate) struct Store {
     pub path: PathBuf,
     pub default_branch: Option<String>,
-    pub source: Option<String>,
 }
 
 pub(crate) async fn store_row(ctx: &ModuleContext, repo: &str) -> R<Option<Store>> {
     Ok(query(
         ctx,
-        "SELECT repo, path, default_branch, source FROM workspace_stores WHERE repo = ?1",
+        "SELECT repo, path, default_branch FROM workspace_stores WHERE repo = ?1",
         vec![json!(repo)],
     )
     .await?
@@ -51,7 +50,6 @@ pub(crate) async fn store_row(ctx: &ModuleContext, repo: &str) -> R<Option<Store
     .map(|r| Store {
         path: PathBuf::from(str_field(r, "path").unwrap_or_default()),
         default_branch: str_field(r, "default_branch").map(str::to_owned),
-        source: str_field(r, "source").map(str::to_owned),
     }))
 }
 
@@ -101,7 +99,7 @@ pub(crate) async fn ensure_store(
     url: Option<String>,
 ) -> R<(Store, bool, Option<String>)> {
     if let Some(store) = store_row(ctx, repo).await? {
-        let git = git_for(ctx, store.source.as_deref())?;
+        let git = git_for(ctx, repo, None).await?;
         let path = store.path.clone();
         let warning = blocking(move || git.fetch(&path))
             .await
@@ -126,7 +124,7 @@ pub(crate) async fn ensure_store(
     let path = data_dir(ctx, "repos")?
         .join(host_dir(&url))
         .join(format!("{repo}.git"));
-    let git = git_for(ctx, source.as_deref())?;
+    let git = git_for(ctx, repo, Some((&url, source.as_deref()))).await?;
     let (u, pth) = (url.clone(), path.clone());
     let adopted = path.join("HEAD").exists();
     let default_branch = blocking(move || {
@@ -150,7 +148,6 @@ pub(crate) async fn ensure_store(
         Store {
             path,
             default_branch,
-            source,
         },
         !adopted,
         None,
@@ -173,7 +170,30 @@ pub(crate) fn inspect(git: &Git, path: &Path) -> Value {
 }
 
 pub(crate) async fn open(m: &WorkspacesModule, ctx: &ModuleContext, p: Value) -> R<Value> {
-    open_inner(m, ctx, params(p)?).await
+    let p: Open = params(p)?;
+    let (repo, url) = (p.repo.clone(), p.url.clone());
+    let e = match open_inner(m, ctx, p).await {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    // A refused clone comes back with its repair.
+    let url = match url {
+        Some(u) => Some(u),
+        None => m.find_repo(ctx, &repo).await?.map(|(_, r)| r.clone_url),
+    };
+    let said = ctx
+        .invoke(
+            "access.explain",
+            json!({ "url": url.unwrap_or_default(), "repo": repo, "text": e.to_string() }),
+        )
+        .await;
+    match said {
+        Ok(mut v) if v["blocked"] == "access" => {
+            v["action"] = json!("blocked");
+            Ok(v)
+        }
+        _ => Err(e),
+    }
 }
 
 pub(crate) async fn open_inner(m: &WorkspacesModule, ctx: &ModuleContext, p: Open) -> R<Value> {
@@ -192,7 +212,7 @@ pub(crate) async fn open_inner(m: &WorkspacesModule, ctx: &ModuleContext, p: Ope
         .clone()
         .or_else(|| store.default_branch.clone())
         .ok_or_else(|| fail("repository has no default branch; give `branch`"))?;
-    let git = git_for(ctx, store.source.as_deref())?;
+    let git = git_for(ctx, &p.repo, None).await?;
     let rows = query(
         ctx,
         "SELECT ws, path FROM workspace_worktrees WHERE repo = ?1 AND branch = ?2 ORDER BY seq",

@@ -123,6 +123,14 @@ struct ApiRepo {
     description: Option<String>,
 }
 
+/// A page of repositories: a list for a person, wrapped for an App.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum ApiPage {
+    Person(Vec<ApiRepo>),
+    App { repositories: Vec<ApiRepo> },
+}
+
 impl From<ApiRepo> for CatalogRepo {
     fn from(r: ApiRepo) -> Self {
         Self {
@@ -261,11 +269,14 @@ impl GitHubSource {
             rate_remaining: None,
         };
         let mut page_no = 1_usize;
+        // A GitHub App's token stands for an installation, not for a person.
+        let path = if token.expose().starts_with("ghs_") {
+            "installation/repositories?per_page=100"
+        } else {
+            "user/repos?per_page=100&sort=full_name&affiliation=owner,collaborator,organization_member"
+        };
         loop {
-            let url = format!(
-                "{}/user/repos?per_page=100&sort=full_name&affiliation=owner,collaborator,organization_member&page={page_no}",
-                self.api_base
-            );
+            let url = format!("{}/{path}&page={page_no}", self.api_base);
             let cached = old.pages.get(page_no - 1);
             let mut req = self
                 .agent
@@ -310,8 +321,10 @@ impl GitHubSource {
                         .limit(32 * 1024 * 1024)
                         .read_to_vec()
                         .map_err(|e| decode(e.to_string()))?;
-                    let body: Vec<ApiRepo> =
-                        serde_json::from_slice(&bytes).map_err(|e| decode(e.to_string()))?;
+                    let body = match serde_json::from_slice::<ApiPage>(&bytes) {
+                        Ok(ApiPage::Person(r) | ApiPage::App { repositories: r }) => r,
+                        Err(e) => return Err(decode(e.to_string())),
+                    };
                     CachedPage {
                         etag,
                         has_next,
