@@ -61,16 +61,24 @@ fn attach_or_start(paths: &Paths) -> Result<Endpoint, String> {
     let bin = daemon_binary().ok_or("the daemon binary is not installed next to the shell")?;
     // A stale endpoint from a daemon that is gone.
     let _ = std::fs::remove_file(&file);
-    Command::new(&bin)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("cannot start the daemon at {}: {e}", bin.display()))?;
+    let start = || {
+        Command::new(&bin)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("cannot start the daemon at {}: {e}", bin.display()))
+    };
+    let mut child = start()?;
     let started = Instant::now();
     while started.elapsed() < START_TIMEOUT {
         if let Some(ep) = read_endpoint(&file).filter(|ep| reachable(&ep.url)) {
             return Ok(ep);
+        }
+        // It ends at once while an earlier one is still closing: try again.
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            std::thread::sleep(Duration::from_millis(250));
+            child = start()?;
         }
         std::thread::sleep(Duration::from_millis(40));
     }
