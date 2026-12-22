@@ -488,7 +488,23 @@ pub(crate) struct Entry {
     /// The folders below that hold nothing but the next one: `corp/shop`.
     #[serde(skip_serializing_if = "Option::is_none")]
     only: Option<String>,
+    /// A folder with a build file or a repository in it: a project of its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    project: bool,
 }
+
+/// Files whose folder is a project.
+const PROJECT: [&str; 9] = [
+    ".git",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "package.json",
+    "Cargo.toml",
+    "pyproject.toml",
+];
 
 /// Follows folders that hold one folder and nothing else.
 fn only(dir: &Path) -> Option<String> {
@@ -562,6 +578,7 @@ pub(crate) fn list(root: &Path, rel: &str, chains: bool) -> R<Vec<Entry>> {
                 name: e.file_name().to_string_lossy().into_owned(),
                 dir: meta.is_dir(),
                 size: if meta.is_dir() { 0 } else { meta.len() },
+                project: meta.is_dir() && PROJECT.iter().any(|f| e.path().join(f).exists()),
                 only: (chains && meta.is_dir()).then(|| only(&e.path())).flatten(),
             })
         })

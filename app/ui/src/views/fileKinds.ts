@@ -1,5 +1,5 @@
 /** What a file or folder is by its name and place: its icon, and whether it is a test or build output. */
-import type { IconName } from "../kit/icons";
+import type { FileKind } from "../kit/fileIcons";
 
 export type Area = "test" | "build" | "excluded";
 
@@ -39,20 +39,74 @@ export function areaOf(
 /** Source folders of a build: `src/main/java`. */
 export const isSourceFolder = (path: string) => /(^|\/)src\/[\w-]+\/(java|kotlin)$/.test(path);
 
-const ICONS: [RegExp, IconName][] = [
-  [/\.(java|kt|kts|groovy|scala)$/i, "class"],
-  [/^(mvnw|gradlew)$|\.(sh|bash|zsh|cmd|bat|ps1)$/i, "terminal"],
-  [/\.(properties|ya?ml|toml|ini|conf|cfg|env)$|^\.(editorconfig|env.*)$/i, "settings"],
-  [/\.(sql|db)$/i, "database"],
-  [/\.(xml|html?|json|avsc)$/i, "markup"],
-  [/^(dockerfile|containerfile)|^(docker-)?compose.*\.ya?ml$/i, "server"],
-  [/^\.git(ignore|attributes|modules)$/, "branch"],
-  [/\.(md|adoc|txt|log|csv)$/i, "list"],
+/** The first that fits. Names come before endings. */
+const KINDS: [RegExp, FileKind][] = [
+  [/(Tests?|TestCase|IT|Spec)\.(java|kt|groovy|scala)$/, "test"],
+  [TEST_FILE, "test"],
+  [/^pom\.xml$|\.pom$|^mvnw(\.cmd)?$|^maven-wrapper/i, "maven"],
+  [
+    /\.gradle(\.kts)?$|^gradlew(\.bat)?$|^gradle(-wrapper)?\.properties$|\.versions\.toml$/i,
+    "gradle",
+  ],
+  [/^(application|bootstrap)([-.].*)?\.(ya?ml|properties)$/i, "spring"],
+  [
+    /^(dockerfile|containerfile)|\.dockerfile$|^(docker-)?compose.*\.ya?ml$|^\.dockerignore$/i,
+    "docker",
+  ],
+  [
+    /^(\.gitlab-ci\.ya?ml|jenkinsfile.*|azure-pipelines\.ya?ml|\.travis\.yml|bitbucket-pipelines\.yml)$/i,
+    "pipeline",
+  ],
+  [/^\.git(ignore|attributes|modules|keep)$|^codeowners$/i, "git"],
+  [/(^|[-.])lock(file)?(\.(json|ya?ml))?$/i, "lock"],
+  [/^\.env(\..*)?$|\.(pem|key|crt|cer|p12|pfx|jks|keystore|truststore)$/i, "secret"],
+  [/\.java$|\.jav$/i, "java"],
+  [/\.kts?$/i, "kotlin"],
+  [/\.(json[c5]?|ndjson|har)$/i, "json"],
+  [/\.(avsc|avdl|proto|graphqls?|xsd|wsdl|openapi)$/i, "schema"],
+  [/\.ya?ml$/i, "yaml"],
+  [/\.(properties|toml|ini|conf|cfg|env)$|^\.(editorconfig|.*rc)$/i, "settings"],
+  [/\.x?html?$/i, "html"],
+  [/\.(css|scss|less)$/i, "css"],
+  [/\.([cm]?js|jsx)$/i, "js"],
+  [/\.([cm]?ts|tsx)$/i, "ts"],
+  [/\.(png|jpe?g|gif|webp|svg|ico|bmp|icns)$/i, "image"],
+  [/\.(xml|xslt?|fxml|jrxml|iml)$/i, "xml"],
+  [/\.(sql|ddl|dml|db|sqlite3?)$/i, "sql"],
+  [/\.(sh|bash|zsh|fish|cmd|bat|ps1)$/i, "shell"],
+  [/\.(md|mdx|markdown|adoc|asciidoc|rst)$/i, "markdown"],
+  [/\.log(\.\d+)?$/i, "log"],
+  [/\.(csv|tsv|xlsx?)$/i, "table"],
+  [/\.(jar|war|ear|zip|tar|t?gz|bz2|7z|rar)$/i, "archive"],
+  [/\.(class|bin|exe|so|dylib|dll|o)$/i, "binary"],
+  [/\.(http|rest)$/i, "http"],
+  [
+    /\.(groovy|scala|py|rb|go|rs|c|h|cc|cpp|hpp|cs|swift|php|lua|r|pl|dart|vue|tf)$|^makefile$/i,
+    "script",
+  ],
+  [/\.(txt|text|pdf|docx?)$|^(licen[cs]e|notice|authors|changelog|readme)$/i, "text"],
 ];
 
-export function iconOf(name: string, dir: boolean): IconName {
-  if (dir) return "folder";
-  if (/^(docker-)?compose.*\.ya?ml$/i.test(name)) return "server";
-  if (/\.gradle(\.kts)?$/i.test(name)) return "settings";
-  return ICONS.find(([re]) => re.test(name))?.[1] ?? "file";
+export function fileKind(path: string): FileKind {
+  const name = path.split(/[\\/]/).pop() ?? path;
+  return KINDS.find(([re]) => re.test(name))?.[1] ?? "file";
+}
+
+/** What a folder is, by its place: its area comes first, then sources and packages. */
+export function folderKind(f: {
+  path: string;
+  area?: Area;
+  source?: boolean;
+  package?: boolean;
+  project?: boolean;
+}): FileKind {
+  if (f.area === "excluded") return "excluded";
+  if (f.area === "build") return "output";
+  if (f.source && f.area !== "test") return "source";
+  if (f.area === "test") return "testFolder";
+  const name = f.path.split("/").pop() ?? "";
+  if (/(^|\/)src\/[\w-]+\/(resources|webapp)$/.test(f.path)) return "resources";
+  if (/^\.(git|github|gitlab)$/.test(name)) return "gitFolder";
+  if (f.package) return "package";
+  return f.project ? "module" : "folder";
 }

@@ -273,6 +273,9 @@
 .stack.focused .tab.on {
   color: var(--c-fg);
 }
+.tab:not(.on, :hover) .fi {
+  opacity: 0.75;
+}
 .stack.focused .tab.on .icon {
   color: var(--c-accent);
 }

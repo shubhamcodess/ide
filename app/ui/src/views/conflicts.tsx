@@ -14,8 +14,10 @@ import { type ConflictDraft, type ConflictHandle, mountConflict } from "../edito
 import { hasMarkers, linesOf, rebuildWith, type Side, type Span } from "../editor/merge3";
 import { noticeOutside, type RepoState, runInTerminal, stateOf } from "../editor/replay";
 import { gitTick } from "../editor/state";
+import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
+import { fileKind } from "./fileKinds";
 import { HalfDone } from "./halfDone";
 import type { ViewProps } from "./registry";
 
@@ -259,6 +261,7 @@ export function Conflicts(props: ViewProps) {
                   }}
                 >
                   <Icon name="alert" size={14} class="s-warn" />
+                  <FileIcon kind={fileKind(f.path)} />
                   <span class="truncate">{f.path.split("/").pop()}</span>
                   <span class="meta truncate">{f.path.split("/").slice(0, -1).join("/")}</span>
                 </button>

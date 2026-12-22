@@ -99,8 +99,12 @@ button {
     scrollbar-color: var(--c-control-hover) transparent;
   }
 }
-.icon {
+.icon,
+.fi {
   flex: none;
+}
+.fi-fill {
+  fill-opacity: 0.2;
 }
 .mono {
   font-family: var(--font-mono);

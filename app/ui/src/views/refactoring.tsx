@@ -2,6 +2,7 @@
  * Refactoring preview (bottom stack): files and changed lines with
  * checkboxes, the selected change before and after, Apply only the ticked.
  */
+
 import { createEffect, createMemo, For, Show } from "solid-js";
 import { relative } from "../editor/navigate";
 import {
@@ -15,7 +16,9 @@ import {
   textOf,
   toggle,
 } from "../editor/preview";
+import { FileIcon } from "../kit/fileIcons";
 import { Keys } from "../kit/Keys";
+import { fileKind } from "./fileKinds";
 
 interface Row {
   ci: number;
@@ -203,6 +206,7 @@ export function Refactoring() {
                             }
                           />
                         </Show>
+                        <FileIcon kind={fileKind(g.path)} />
                         <span class="truncate">{name(g.path)}</span>
                         <span class="meta truncate">{folder(g.path)}</span>
                         <For each={g.ops}>{(op) => <span class="meta rf-op">{op}</span>}</For>

@@ -5,6 +5,8 @@ import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import type { Location } from "../editor/lsp";
 import { references, relative, show } from "../editor/navigate";
+import { FileIcon } from "../kit/fileIcons";
+import { fileKind } from "./fileKinds";
 
 /** Lines of a workspace file, read once per result group (files outside the workspace: none). */
 function useLines(path: () => string | null) {
@@ -86,6 +88,7 @@ export function References() {
                   aria-selected={false}
                   tabIndex={-1}
                 >
+                  <FileIcon kind={fileKind(file)} />
                   <span class="truncate">{file.split("/").pop()}</span>
                   <span class="meta truncate">{file.split("/").slice(0, -1).join("/")}</span>
                   <span class="meta num">{items.length}</span>

@@ -1,4 +1,5 @@
 /** Find and replace in files: query, options, results by file; replace goes through the preview. */
+
 import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from "solid-js";
 import {
   error,
@@ -14,8 +15,10 @@ import {
 import { type FindRow, fileKey, findRows, matchLine } from "../editor/findRows";
 import { goTo } from "../editor/goto";
 import type { Tok } from "../editor/hoverText";
+import { FileIcon } from "../kit/fileIcons";
 import { Icon, type IconName } from "../kit/icons";
 import { revealRow, VirtualList } from "../kit/VirtualList";
+import { fileKind } from "./fileKinds";
 
 const ROW = 24;
 
@@ -349,6 +352,7 @@ export function Find() {
               {r.kind === "file" ? (
                 <>
                   <Icon name="chevron" size={12} class={r.open ? "" : "rot"} />
+                  <FileIcon kind={fileKind(r.file.path)} />
                   <span class="find-name truncate">{r.file.path.split("/").pop()}</span>
                   <span class="find-dir meta truncate" title={r.file.path}>
                     {r.file.path.split("/").slice(0, -1).join("/")}

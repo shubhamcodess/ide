@@ -12,6 +12,8 @@ export interface PickItem {
   label: string;
   description?: string;
   icon?: IconName;
+  /** A file: its own icon in place of `icon`. */
+  file?: string;
   keys?: string;
   group?: string;
   disabled?: boolean;

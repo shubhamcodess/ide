@@ -26,8 +26,10 @@ import { openContextMenu } from "../core/menu";
 import { areaOfFile } from "../editor/areas";
 import { isLibrary } from "../editor/library";
 import { dirtyFiles, goneFiles } from "../editor/state";
+import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
+import { fileKind } from "../views/fileKinds";
 import { VIEW_TYPES, viewTitle } from "../views/registry";
 import { folderOf, splitName, tabLabel } from "./tabLabel";
 import { stackMenu, tabMenu } from "./tabMenu";
@@ -77,7 +79,9 @@ function TabName(props: { view: ViewInst; ws: Workspace; stack: StackNode }) {
   };
   return (
     <>
-      <Icon name={icon()} size={14} />
+      <Show when={icon() === "file" && label()?.file} fallback={<Icon name={icon()} size={14} />}>
+        {(f) => <FileIcon kind={fileKind(f())} />}
+      </Show>
       <Show when={label()} fallback={<span class="truncate">{viewTitle(props.view)}</span>}>
         {(l) => (
           <>

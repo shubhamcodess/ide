@@ -3,6 +3,7 @@
  * and pickers. It opens over the title-bar search field, so it reads as that
  * field expanding rather than a dialog. No dimming; a click outside closes it.
  */
+
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import { commands } from "../core/commands";
 import { keyFor } from "../core/keymap";
@@ -23,8 +24,10 @@ import {
 import { call } from "../core/rpc";
 import { goTo } from "../editor/goto";
 import { activeFile, activeOutline, activeSurface } from "../editor/state";
+import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
+import { fileKind } from "../views/fileKinds";
 import { flattenOutline } from "../views/structure";
 
 interface Row extends PickItem {
@@ -124,7 +127,7 @@ function fileItems(): PickItem[] {
     id: `file:${f.root}|${f.path}`,
     label: f.path.split("/").pop() ?? f.path,
     description: f.path.split("/").slice(0, -1).join("/"),
-    icon: "file" as const,
+    file: f.path,
     group: "Files",
     run: () => openView("editor", { props: { root: f.root, path: f.path } }),
   }));
@@ -388,6 +391,7 @@ export function Palette() {
                     accept(i());
                   }}
                 >
+                  <Show when={row.file}>{(p) => <FileIcon kind={fileKind(p())} />}</Show>
                   <Show when={row.icon}>{(ic) => <Icon name={ic()} size={14} />}</Show>
                   <Label text={row.label} hits={row.hits} />
                   <Show when={row.description}>

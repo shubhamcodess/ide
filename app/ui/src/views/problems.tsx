@@ -3,7 +3,9 @@
 import { createMemo, For, Show } from "solid-js";
 import { goTo } from "../editor/goto";
 import { problems } from "../editor/state";
+import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
+import { fileKind } from "./fileKinds";
 
 export function Problems() {
   const files = createMemo(() =>
@@ -25,6 +27,7 @@ export function Problems() {
                 aria-selected={false}
                 tabIndex={-1}
               >
+                <FileIcon kind={fileKind(f.path)} />
                 <span class="truncate">{f.path.split("/").pop()}</span>
                 <span class="meta truncate">{f.path.split("/").slice(0, -1).join("/")}</span>
                 <span class="meta num">{f.issues.length}</span>

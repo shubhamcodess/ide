@@ -36,9 +36,6 @@
 .tree-row.in-test:not(.on, :hover) {
   background: color-mix(in oklab, var(--c-ok) 7%, transparent);
 }
-.tree-row.in-test .icon {
-  color: color-mix(in oklab, var(--c-ok) 70%, var(--c-fg-3));
-}
 /* Made by a tool, not to be edited: faded as well. */
 .tree-row.in-build {
   color: var(--c-fg-3);
@@ -46,8 +43,8 @@
 .tree-row.in-build:not(.on, :hover) {
   background: color-mix(in oklab, var(--c-warn) 6%, transparent);
 }
-.tree-row.in-build .icon {
-  color: color-mix(in oklab, var(--c-warn) 60%, var(--c-fg-3));
+.tree-row:is(.in-build, .in-excluded) .fi {
+  opacity: 0.7;
 }
 /* Put aside: neither searched nor compiled. */
 .tree-row.in-excluded {
@@ -55,9 +52,6 @@
 }
 .tree-row.in-excluded:not(.on, :hover) {
   background: color-mix(in oklab, var(--c-fg-3) 7%, transparent);
-}
-.tree-row.is-source .icon:not(.rot):last-of-type {
-  color: var(--c-accent);
 }
 /* What Git says about a name, in the colours of a diff. */
 .tree-row.git-new .mid {

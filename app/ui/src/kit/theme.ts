@@ -128,6 +128,37 @@ const STEPS = {
   },
 };
 
+/**
+ * Hues of file icons, by family. Two take the accent; the rest keep a hue people know
+ * from other tools, leaning a little to the seed so that they belong to the theme.
+ */
+const KINDS = {
+  java: 48,
+  kotlin: 305,
+  test: 150,
+  maven: 28,
+  gradle: 190,
+  json: 88,
+  yaml: 345,
+  settings: 255,
+  html: 38,
+  css: 245,
+  sql: 215,
+  docker: 238,
+  shell: 135,
+  git: 32,
+  markdown: 265,
+  image: 325,
+  archive: 72,
+  secret: 20,
+  output: 62,
+} as const;
+export type KindHue = keyof typeof KINDS | "plain" | "folder" | "source";
+
+/** `hue`, a fraction of the way to `to`, the short way round. */
+const lean = (hue: number, to: number, by: number) =>
+  hue + (((((to - hue) % 360) + 540) % 360) - 180) * by;
+
 const STATUS = { ok: 150, warn: 65, danger: 25, info: 210 };
 
 export function palette(seed: string, mode: "dark" | "light" | "contrast"): Record<string, string> {
@@ -189,6 +220,13 @@ export function palette(seed: string, mode: "dark" | "light" | "contrast"): Reco
   out["ansi-bright-black"] = n(dark ? 0.55 : 0.55);
   out["ansi-white"] = dark ? n(s.fg2) : n(s.lineStrong);
   out["ansi-bright-white"] = dark ? n(s.fg) : n(s.panel);
+  // Calmer beside a quiet accent, stronger beside a strong one.
+  const kc = 0.075 + ac * 0.3;
+  for (const [name, hue] of Object.entries(KINDS))
+    out[`kind-${name}`] = ok(s.accent - (dark ? 0.03 : 0), kc, lean(hue, h, 0.08));
+  out["kind-plain"] = n(dark ? s.fg3 + 0.08 : s.fg3);
+  out["kind-folder"] = ok(dark ? s.accent - 0.12 : s.accent + 0.02, ac * 0.55, h);
+  out["kind-source"] = ok(s.accent, Math.max(ac, 0.08), h);
   for (const [name, hue] of Object.entries(STATUS)) {
     out[name] = ok(s.accent, 0.13, hue);
     out[`${name}-soft`] = ok(s.accent, 0.13, hue, s.soft);

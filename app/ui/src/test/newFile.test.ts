@@ -23,7 +23,7 @@ vi.mock("../core/rpc", () => ({
 }));
 
 import { picker } from "../core/palette";
-import { areaOf, iconOf } from "../views/fileKinds";
+import { areaOf, fileKind, folderKind } from "../views/fileKinds";
 import {
   newChoices,
   newMenu,
@@ -116,10 +116,26 @@ describe("areas of the tree", () => {
     expect(areaOf(undefined, "ui/src/x", "a.test.ts", false, [])).toBe("test");
   });
   it("give files their icon", () => {
-    expect(
-      ["A.java", "mvnw", "a.yml", "docker-compose.yml", "x.sql", "b", ".gitignore"].map((n) =>
-        iconOf(n, false),
-      ),
-    ).toEqual(["class", "terminal", "settings", "server", "database", "file", "branch"]);
+    const of = (l: string) => l.split(" ").map(fileKind).join(" ");
+    expect(of("A.java B.kt b.kts OrderTest.java OrderIT.kt Audit.java a.spec.ts")).toBe(
+      "java kotlin kotlin test test java test",
+    );
+    expect(of("pom.xml mvnw build.gradle.kts gradlew libs.versions.toml logback.xml")).toBe(
+      "maven maven gradle gradle gradle xml",
+    );
+    expect(of("application-dev.yml a.yaml a.properties compose.yaml Dockerfile a.sql")).toBe(
+      "spring yaml settings docker docker sql",
+    );
+    expect(of("README.md .gitignore package-lock.json a.json .env a.pem .gitlab-ci.yml x")).toBe(
+      "markdown git lock json secret secret pipeline file",
+    );
+  });
+  it("give folders theirs by what they are for", () => {
+    expect(folderKind({ path: "a/src/main/java", source: true })).toBe("source");
+    expect(folderKind({ path: "a/src/test/java", source: true, area: "test" })).toBe("testFolder");
+    expect(folderKind({ path: "a/src/main/resources" })).toBe("resources");
+    expect(folderKind({ path: "a/target", area: "build" })).toBe("output");
+    expect(folderKind({ path: "a", project: true })).toBe("module");
+    expect(folderKind({ path: "docs" })).toBe("folder");
   });
 });

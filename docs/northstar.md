@@ -1574,6 +1574,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-173 | Moving, renaming and copying code is planned by our own engine on source and index (`mod-moves`), for Java, Kotlin and configuration; the editor applies it as one edit set (ADR-0051). A class renamed in its folder still asks the Java server first | 3, 9 |
 | D-174 | Marked folders are one user setting (`folders.marks`), read by the Java server, the searches and the tree; excluded folders stay indexed and are left out of answers | 3, 6 |
 | D-175 | A click in the tree opens the file and leaves the keys in the tree; Enter or a double click goes to the text | 9 |
+| D-176 | Files and folders have coloured icons of their own, drawn by us, by name and place; hues lean to the seed (docs/ui.md §8) | 9 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

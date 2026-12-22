@@ -3,6 +3,7 @@
  * to stage them, write the message, commit and push. Discarding says what is
  * lost, asks, and can be undone.
  */
+
 import { createMemo, createRenderEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 import { openView, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
@@ -16,9 +17,11 @@ import { startWork } from "../editor/gitActions";
 import { BUILD, type Changed, type Status, workIn } from "../editor/gitStatus";
 import { openConflicts } from "../editor/replay";
 import { filesTick, gitTick, setFilesTick, setGitTick } from "../editor/state";
+import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
 import { Rows } from "../kit/Rows";
+import { fileKind } from "./fileKinds";
 import { HalfDoneAt } from "./halfDone";
 
 interface Reply {
@@ -412,6 +415,7 @@ export function Changes() {
                                       : compareWithHead(r().root, f().path)
                                   }
                                 >
+                                  <FileIcon kind={fileKind(f().path)} />
                                   <span class="truncate">{f().path.split("/").pop()}</span>
                                   <span class="meta truncate">
                                     {f().path.split("/").slice(0, -1).join("/")}

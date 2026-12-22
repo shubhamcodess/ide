@@ -156,6 +156,11 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
   miter joins** to match the square language. Drawn at 14 px in rows, 16 px in toolbars.
 - An icon always sits next to a label, or has an `aria-label` and a tooltip.
 - Icons are `fg-3`; the active item's icon takes `accent`. No coloured icon backgrounds.
+- **Files and folders have icons of their own** (`kit/fileIcons.tsx`, the product owner's wish,
+  2026-12-23): the shape says what it is (a cup for Java, a flask for tests), the colour its family.
+  Drawn at 15 px with a 20% fill inside the shape and its outline, wherever a file is named: tree,
+  tabs, search, problems, changes. Colours are `--c-kind-*`: known hues leaning to the seed, calmer
+  beside a quiet accent; folders and sources take the accent. No logos of products.
 
 ## 9. Motion
 

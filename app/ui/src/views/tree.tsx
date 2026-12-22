@@ -39,10 +39,11 @@ import {
   revealTick,
   setFilesTick,
 } from "../editor/state";
+import { FileIcon, type FileKind } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
 import { revealRow, VirtualList } from "../kit/VirtualList";
-import { type Area, areaOf, iconOf, isSourceFolder, JVM_BUILD } from "./fileKinds";
+import { type Area, areaOf, fileKind, folderKind, isSourceFolder, JVM_BUILD } from "./fileKinds";
 import {
   clearTreeHere,
   newChoices,
@@ -62,6 +63,8 @@ interface Entry {
   size: number;
   /** Folders below that hold nothing but the next one: `corp/shop`. */
   only?: string;
+  /** A build file or a repository is in it. */
+  project?: boolean;
 }
 interface Row {
   path: string;
@@ -71,6 +74,7 @@ interface Row {
   area?: Area;
   /** Marked as sources, or a source folder of the build. */
   source?: boolean;
+  icon: FileKind;
 }
 
 /** Most folders *Expand all* opens at once. */
@@ -307,7 +311,16 @@ export function FileTree(props: { root: string }) {
               : (mark ?? areaOf(above, path, e.name, e.dir, list));
         const name = p === first ? e.name : `${e.name}.${e.only?.replaceAll("/", ".")}`;
         const source = mark === "sources" || (e.dir && !area && isSourceFolder(p));
-        out.push({ path: p, name, dir: e.dir, depth, area, source });
+        const icon = e.dir
+          ? folderKind({
+              path: p,
+              area,
+              source,
+              package: packageAt(props.root, p) !== null,
+              project: e.project,
+            })
+          : fileKind(e.name);
+        out.push({ path: p, name, dir: e.dir, depth, area, source, icon });
         if (e.dir && open[p]) walk(p, depth + 1, area);
       }
     };
@@ -631,7 +644,7 @@ export function FileTree(props: { root: string }) {
             <Show when={r.dir}>
               <Icon name="chevron" size={12} class={open[r.path] ? "" : "rot"} />
             </Show>
-            <Icon name={iconOf(r.name, r.dir)} size={14} />
+            <FileIcon kind={r.icon} open={r.dir && !!open[r.path]} />
             <Mid text={r.name} />
           </div>
         )}

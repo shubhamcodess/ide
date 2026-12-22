@@ -8,9 +8,11 @@ import { call } from "../core/rpc";
 import { copyText } from "../editor/gitActions";
 import { byFolder, type LogCommit, refsOf } from "../editor/graph";
 import { gitTick } from "../editor/state";
+import { FileIcon } from "../kit/fileIcons";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { DiffStat } from "./diff";
+import { fileKind } from "./fileKinds";
 
 export interface FileDiff {
   path: string;
@@ -227,6 +229,7 @@ export function FileList(props: {
       }}
     >
       <span class={`log-kind ${p.f.status}`}>{KIND[p.f.status] ?? "M"}</span>
+      <FileIcon kind={fileKind(p.f.path)} />
       <span class="find-name truncate">{p.f.path.split("/").pop()}</span>
       <span class="find-dir meta truncate">
         {grouped() ? "" : p.f.path.split("/").slice(0, -1).join("/")}
