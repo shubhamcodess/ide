@@ -1,5 +1,7 @@
 /** The Hierarchy view: callers or callees, supertypes or subtypes, as a lazy tree. */
-import { createResource, createSignal, For, Show } from "solid-js";
+
+import { createSignal, For, Show } from "solid-js";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { goTo } from "../editor/goto";
 import { DIRECTIONS, hierarchyStart } from "../editor/hierarchy";
@@ -46,7 +48,7 @@ function Node(props: {
   depth: number;
 }) {
   const [open, setOpen] = createSignal(false);
-  const [kids] = createResource(
+  const [kids] = createRead(
     () => (open() ? props.item.item : null),
     async (raw) =>
       grouped(
@@ -109,7 +111,7 @@ export function Hierarchy() {
   const start = hierarchyStart;
   const command = () => (start()?.kind === "calls" ? "lsp.call_hierarchy" : "lsp.type_hierarchy");
   const direction = () => dir() ?? DIRECTIONS[start()?.kind ?? "calls"][0]?.[0] ?? "incoming";
-  const [data] = createResource(
+  const [data] = createRead(
     () => {
       const s = start();
       return s ? { ...s, d: direction() } : null;

@@ -2,11 +2,13 @@
  * The Git page (northstar §9.5): what there is on the left — branches as
  * folders, tags, stashes, worktrees — and the history of it on the right.
  */
-import { createMemo, createResource, createSignal, Show } from "solid-js";
+
+import { createMemo, createSignal, Show } from "solid-js";
 import { ago, loadSpaces } from "../core/estate";
 import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { match } from "../core/palette";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import {
   type Branches,
@@ -18,6 +20,7 @@ import {
   switchBranch,
 } from "../editor/branches";
 import { folders } from "../editor/branchTree";
+import { compareName, compares, dropCompare, point } from "../editor/compares";
 import {
   branchMenu,
   bringBack,
@@ -35,6 +38,7 @@ import {
   type Worktree,
   worktreeMenu,
 } from "../editor/gitActions";
+import { openTimeline } from "../editor/history";
 import { gitTick } from "../editor/state";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon, type IconName } from "../kit/icons";
@@ -83,7 +87,7 @@ function Side(props: { at: LogPlace }) {
   const [filter, setFilter] = createSignal("");
   const [on, setOn] = createSignal("");
   const ask = () => (root() ? { root: root(), tick: gitTick() } : null);
-  const [all] = createResource(ask, async (q) => {
+  const [all] = createRead(ask, async (q) => {
     const at = { root: q.root };
     const space = ws()?.space;
     const [b, t, s, w, g] = await Promise.all([
@@ -248,6 +252,43 @@ function Side(props: { at: LogPlace }) {
           })),
       () => [{ label: "Stash my changes, or bring one back…", run: () => void openStashes(r) }],
     );
+    const kept = compares()[r] ?? [];
+    section(
+      "compare",
+      "Comparisons",
+      kept.length,
+      true,
+      () =>
+        kept
+          .filter((c) => match(q, compareName(c)))
+          .map((c) => ({
+            key: `compare:${c.from}:${c.to}`,
+            label: compareName(c),
+            depth: 1,
+            icon: "layers" as const,
+            title: `What ${c.to ? point(c.to) : "the files now"} ${c.to ? "has" : "have"} different from ${point(c.from)}`,
+            click: () => props.at.compare({ title: "", ...c }),
+            menu: (): MenuEntry[] => [
+              ...(c.to
+                ? [
+                    {
+                      label: "The other way round",
+                      run: () => props.at.compare({ title: "", from: c.to, to: c.from }),
+                    },
+                  ]
+                : []),
+              { label: "Remove from the list", run: () => dropCompare(r, c) },
+            ],
+          })),
+      () => [
+        {
+          label: "Remove all",
+          run: () => {
+            for (const c of kept) dropCompare(r, c);
+          },
+        },
+      ],
+    );
     const removed = d.ghosts;
     section(
       "tree",
@@ -379,6 +420,8 @@ function Side(props: { at: LogPlace }) {
                 "-",
                 { label: "Undo a Git action…", run: () => void openUndoList(root()) },
                 { label: "Find a lost commit…", run: () => void openLost(root()) },
+                "-",
+                { label: "Timeline of this repository", run: () => openTimeline(root()) },
                 "-",
                 {
                   label: "Clean up merged branches…",

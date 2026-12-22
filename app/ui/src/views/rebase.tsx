@@ -3,19 +3,12 @@
  * out, beside what comes of it. It is tried on the side first, so a clash is
  * known before anything runs.
  */
-import {
-  createEffect,
-  createMemo,
-  createResource,
-  createSignal,
-  For,
-  Index,
-  on,
-  Show,
-} from "solid-js";
+
+import { createEffect, createMemo, createSignal, For, Index, on, Show } from "solid-js";
 import { ago } from "../core/estate";
 import { closeView } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { said, short } from "../editor/branches";
 import { change } from "../editor/gitActions";
@@ -30,7 +23,7 @@ import {
   problemOf,
   todoOf,
 } from "../editor/rebasePlan";
-import { empty, type RepoState, stateOf } from "../editor/replay";
+import { type RepoState, stateOf } from "../editor/replay";
 import { gitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { HalfDone } from "./halfDone";
@@ -46,12 +39,11 @@ interface Tried {
 export function Rebase(props: ViewProps) {
   const root = () => props.view.props?.root ?? "";
   const onto = () => props.view.props?.onto ?? "";
-  const [state] = createResource(
+  const [state] = createRead(
     () => (root() ? { root: root(), tick: gitTick() } : null),
     (q): Promise<RepoState | undefined> => stateOf(q.root),
-    empty<RepoState>(),
   );
-  const [read] = createResource(
+  const [read] = createRead(
     () => (root() && onto() ? { root: root(), onto: onto(), tick: gitTick() } : null),
     async (q) => {
       const list = (rev: string) =>
@@ -115,7 +107,7 @@ export function Rebase(props: ViewProps) {
       timer = setTimeout(() => setAsk({ root: root(), onto: onto(), rows: r }), 300);
     }),
   );
-  const [tried] = createResource(
+  const [tried] = createRead(
     ask,
     (q): Promise<Tried | undefined> =>
       call<Tried>(
@@ -127,7 +119,6 @@ export function Rebase(props: ViewProps) {
         },
         60_000,
       ),
-    empty<Tried>(),
   );
   const answer = () =>
     tried.error || !ask() || !tried.latest?.supported ? undefined : tried.latest;

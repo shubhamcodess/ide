@@ -3,7 +3,8 @@
  * ordinary views. Values come from the daemon's layered settings; a value the
  * organisation set is shown with a lock and cannot be changed here.
  */
-import { createMemo, createResource, createSignal, For, type JSX, Show } from "solid-js";
+
+import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { commands } from "../core/commands";
 import {
   type Binding,
@@ -28,6 +29,7 @@ import {
   savePref,
   savePreset,
 } from "../core/prefs";
+import { createRead } from "../core/read";
 import { status } from "../core/rpc";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
@@ -91,7 +93,7 @@ export function Settings() {
   const [section, setSection] = createSignal<string>("Appearance");
   const [query, setQuery] = createSignal("");
   const [look, setLook] = createSignal<Appearance>(loadAppearance());
-  const [data, { refetch }] = createResource(
+  const [data, { refetch }] = createRead(
     () => status() === "connected",
     () => readSettings(),
   );

@@ -294,6 +294,41 @@ pub(crate) struct LogQuery {
     pub(crate) grep: Option<String>,
     /// Nothing older: `2026-12-01`, or `7 days ago`.
     pub(crate) since: Option<String>,
+    /// Nothing newer.
+    pub(crate) until: Option<String>,
+    /// Only commits that added or removed this text.
+    pub(crate) changed: Option<String>,
+}
+
+/// Which commits are on one side only: made here and on no server yet, and
+/// on the server's side of the current branch but not in it.
+fn standing(repo: &Repo, q: &LogQuery) -> R<Value> {
+    let some = repo.run(["for-each-ref", "--count=1", "--format=x", "refs/remotes"])?;
+    if some.trim().is_empty() {
+        // Without a server nothing waits to be sent.
+        return Ok(json!({}));
+    }
+    let ids = |args: &[&str]| -> R<Vec<String>> {
+        let mut all = vec!["rev-list", "--max-count=2000"];
+        all.extend(args);
+        // A branch without an upstream, or one whose upstream is gone, has none.
+        Ok(repo
+            .try_run(&all)?
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    };
+    let scope = match &q.rev {
+        _ if q.all => "--branches",
+        Some(rev) => rev.as_str(),
+        None => "HEAD",
+    };
+    Ok(json!({
+        "unpushed": ids(&[scope, "--not", "--remotes"])?,
+        "incoming": ids(&["HEAD..@{upstream}"])?,
+        "ahead": ids(&["@{upstream}..HEAD"])?.len(),
+    }))
 }
 
 /// The branches, here and on the server, that hold a commit.
@@ -341,6 +376,12 @@ pub(crate) fn log(repo: &Repo, q: &LogQuery) -> R<Value> {
     if let Some(s) = &q.since {
         args.push(format!("--since={s}"));
     }
+    if let Some(u) = &q.until {
+        args.push(format!("--until={u}"));
+    }
+    if let Some(t) = &q.changed {
+        args.push(format!("-S{t}"));
+    }
     if q.all {
         // A stash is made of helper commits; it is shown as a stash, not here.
         args.push("--exclude=refs/stash".into());
@@ -352,11 +393,14 @@ pub(crate) fn log(repo: &Repo, q: &LogQuery) -> R<Value> {
     args.push("--".into());
     if let Some(p) = &q.path {
         repo.file(p)?;
-        args.push(p.clone());
+        // `[id].ts` is a name here, not a pattern.
+        args.push(format!(":(literal){p}"));
     }
     let mut commits = parse_log(&repo.run(&args)?);
     lanes(&mut commits);
-    Ok(json!({ "commits": commits }))
+    let mut reply = standing(repo, q)?;
+    reply["commits"] = json!(commits);
+    Ok(reply)
 }
 
 /// Refuses a revision that git would read as an option.
@@ -373,7 +417,8 @@ pub(crate) fn empty_tree(repo: &Repo) -> R<String> {
     Ok(out.into_result().map_err(crate::repo::g)?.trim().to_owned())
 }
 
-pub(crate) fn show(repo: &Repo, rev: &str, context: u32) -> R<Value> {
+/// A commit with its whole message and its files; `context: None` leaves the files out.
+pub(crate) fn show(repo: &Repo, rev: &str, context: Option<u32>) -> R<Value> {
     reject_option(rev)?;
     let out = repo.run(["show", "-s", LOG_FORMAT, rev])?;
     let commit = parse_log(&out)
@@ -381,6 +426,9 @@ pub(crate) fn show(repo: &Repo, rev: &str, context: u32) -> R<Value> {
         .next()
         .ok_or_else(|| crate::fail(format!("`{rev}` is not a commit")))?;
     let body = repo.run(["show", "-s", "--format=%B", &commit.sha])?;
+    let Some(context) = context else {
+        return Ok(json!({ "commit": commit, "message": body.trim_end() }));
+    };
     let base = match commit.parents.first() {
         Some(p) => p.clone(),
         None => empty_tree(repo)?,
@@ -408,6 +456,10 @@ pub(crate) struct BlameCommit {
     summary: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     previous: Option<String>,
+    /// The file's path in this commit, and in the one before it.
+    path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -451,7 +503,14 @@ pub(crate) fn parse_blame(out: &str) -> (Vec<BlameLine>, HashMap<String, BlameCo
             "author-mail" => c.email = v.trim_matches(['<', '>']).to_owned(),
             "author-time" => c.time = v.parse().unwrap_or(0),
             "summary" => c.summary = v.to_owned(),
-            "previous" => c.previous = v.split(' ').next().map(str::to_owned),
+            "previous" => {
+                if let Some((sha, path)) = v.split_once(' ') {
+                    c.previous = Some(sha.to_owned());
+                    c.previous_path = Some(diff::unquote(path));
+                }
+            }
+            // Lines may come from several files of a commit; the first one is kept.
+            "filename" if c.path.is_empty() => c.path = diff::unquote(v),
             _ => {}
         }
     }

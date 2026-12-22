@@ -352,3 +352,361 @@ input[type="checkbox"]:indeterminate::before {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Who changed it: the author after the line, its card, and the authors above methods. */
+.cm-line-who {
+  position: absolute;
+  padding-left: 3ch;
+  color: var(--c-fg-3);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2);
+  white-space: pre;
+  cursor: default;
+  user-select: none;
+}
+.cm-line-who::after {
+  content: attr(data-text);
+}
+.cm-line-who:hover {
+  color: var(--c-fg-2);
+}
+.cm-sticky .cm-line-who {
+  display: none;
+}
+/* It never makes a wrapped file scroll sideways. */
+.cm-content.cm-lineWrapping {
+  overflow-x: clip;
+}
+.cm-authors {
+  height: 18px;
+  overflow: hidden;
+  line-height: 18px;
+}
+.cm-authors button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-fg-3);
+  font: var(--fs-2) / 18px var(--font-ui);
+  cursor: pointer;
+}
+.cm-authors button:hover {
+  color: var(--c-accent);
+}
+/* The newer a line, the stronger its tint; the oldest has none. */
+.cm-host .cm-who-gutter .cm-age-1 {
+  background: color-mix(in oklab, var(--c-accent) 5%, transparent);
+}
+.cm-host .cm-who-gutter .cm-age-2 {
+  background: color-mix(in oklab, var(--c-accent) 10%, transparent);
+}
+.cm-host .cm-who-gutter .cm-age-3 {
+  background: color-mix(in oklab, var(--c-accent) 16%, transparent);
+}
+.cm-host .cm-who-gutter .cm-age-4 {
+  background: color-mix(in oklab, var(--c-accent) 22%, transparent);
+}
+.cm-host .cm-who-gutter .cm-age-5 {
+  background: color-mix(in oklab, var(--c-accent) 30%, transparent);
+}
+.who-card {
+  width: min(440px, 90vw);
+  font-family: var(--font-ui);
+  font-size: var(--fs-3);
+  white-space: normal;
+}
+.wc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  line-height: 18px;
+}
+.wc-text {
+  max-height: 160px;
+  color: var(--c-fg-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wc-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.wc-foot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 14px 5px 5px;
+  border-top: var(--line-w) solid var(--c-line);
+}
+
+/* History of a file or of lines */
+.hist-main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.hist-side {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 160px;
+}
+.hist-list {
+  flex: 1;
+  min-width: 0;
+}
+.hist-row {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+  height: 40px;
+  padding: 0 var(--sp-4);
+}
+.hist-top,
+.hist-by {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  line-height: 17px;
+}
+.hist-by,
+.hist-by .num {
+  color: var(--c-fg-3);
+}
+.hist-by .hist-was {
+  color: var(--c-warn);
+}
+.hist-diff {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.diff-host.gone {
+  display: none;
+}
+.st-who {
+  min-width: 0;
+  max-width: 260px;
+}
+
+/* Timeline */
+.tl {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+.tl-crumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.tl-crumbs button {
+  min-width: 0;
+  height: 24px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--c-fg);
+}
+.tl-crumbs button:hover {
+  background: var(--c-control-hover);
+}
+.tl-chart {
+  display: flex;
+  flex: none;
+  gap: var(--sp-3);
+  height: 170px;
+  padding: var(--sp-5) var(--sp-5) var(--sp-2);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.tl-scale {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 28px;
+  margin: -7px 0 13px;
+  color: var(--c-fg-3);
+  font-size: var(--fs-meta);
+  line-height: 14px;
+  text-align: right;
+}
+.tl-plot {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.tl-bars {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  /* Zero, the half and the top. */
+  background:
+    linear-gradient(var(--c-line), var(--c-line)) 0 0 / 100% 1px no-repeat,
+    linear-gradient(var(--c-line), var(--c-line)) 0 50% / 100% 1px no-repeat,
+    linear-gradient(var(--c-line-strong), var(--c-line-strong)) 0 100% / 100% 1px no-repeat;
+}
+.tl-bar {
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.tl-bar:disabled {
+  opacity: 1;
+}
+.tl-bar > span {
+  width: calc(100% - 2px);
+  max-width: 24px;
+  border-radius: 2px 2px 0 0;
+  background: var(--c-accent);
+}
+.tl-bar:hover:not(:disabled) {
+  background: var(--c-control);
+}
+.tl-bar.off > span {
+  opacity: 0.4;
+}
+.tl-ticks {
+  position: relative;
+  flex: none;
+  height: 20px;
+  overflow: hidden;
+  color: var(--c-fg-3);
+  font-size: var(--fs-meta);
+}
+.tl-ticks span {
+  position: absolute;
+  top: 5px;
+  white-space: nowrap;
+}
+.tl-tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin: 0 var(--sp-3);
+  padding: 4px 9px;
+  border-radius: var(--radius-overlay);
+  background: var(--c-overlay);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--fs-2);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tl-note {
+  padding: var(--sp-2) var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+  font-size: var(--fs-2);
+}
+.tl-lists {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.tl-lists > section {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.tl-lists > section + section {
+  border-left: var(--line-w) solid var(--c-line);
+}
+.tl-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  height: 28px;
+  margin: 0;
+  padding: 0 var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  font-weight: normal;
+}
+.tl-rows {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.tl-rows.scroll {
+  padding: var(--sp-2) 0;
+}
+.tl-rows > .vlist {
+  flex: 1;
+  min-height: 0;
+}
+.tl-row {
+  flex: none;
+  gap: var(--sp-3);
+  height: 24px;
+  padding: 0 var(--sp-5);
+}
+.tl-n {
+  flex: 0 0 52px;
+  text-align: right;
+}
+.tl-stat {
+  display: flex;
+  flex: 0 0 132px;
+  justify-content: flex-end;
+}
+.tl-when {
+  flex: 0 0 84px;
+  color: var(--c-fg-3);
+  text-align: right;
+  white-space: nowrap;
+}
+@container (max-width: 1100px) {
+  .tl-stat {
+    display: none;
+  }
+}
+@container (max-width: 720px) {
+  .tl-lists {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .tl-lists > section {
+    flex: none;
+    height: 260px;
+  }
+  .tl-lists > section + section {
+    border-top: var(--line-w) solid var(--c-line);
+    border-left: 0;
+  }
+}
+.log-apart {
+  display: inline-flex;
+  gap: var(--sp-3);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  white-space: nowrap;
+}
+.log-side {
+  display: inline-flex;
+  flex: none;
+  color: var(--c-fg-3);
+}

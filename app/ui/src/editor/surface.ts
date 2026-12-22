@@ -69,6 +69,8 @@ import {
   setActiveSurface,
   stickyLinesOn,
   unsavedText,
+  whoAbove,
+  whoAtLine,
   wrapLines,
 } from "./state";
 import { outlineState, setOutline, stickyLines } from "./sticky";
@@ -700,7 +702,9 @@ export async function openSurface(
   who?.attach(view);
   const dropGit = createRoot((dispose) => {
     createEffect(on(gitTick, () => void changes?.reload(), { defer: true }));
-    createEffect(on([() => isAnnotated(file), gitTick], () => void who?.sync()));
+    createEffect(
+      on([() => isAnnotated(file), whoAtLine, whoAbove, gitTick], () => void who?.sync()),
+    );
     return dispose;
   });
   const dropBuild = createRoot((dispose) => {

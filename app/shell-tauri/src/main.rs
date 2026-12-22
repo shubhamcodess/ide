@@ -90,6 +90,37 @@ fn daemon_endpoint() -> Result<Value, String> {
     Ok(json!({ "url": ep.url, "token": ep.token }))
 }
 
+/// Whether an address is one for the person's browser: the web and nothing else.
+fn is_web(url: &str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && url.len() < 4096
+        && url
+            .chars()
+            .all(|c| c.is_ascii_graphic() && !"\"'`<>\\^{|}".contains(c))
+}
+
+/// Opens a web page in the person's own browser.
+#[tauri::command]
+fn open_web(url: String) -> Result<(), String> {
+    if !is_web(&url) {
+        return Err("Only web pages are opened this way.".to_owned());
+    }
+    let (program, before): (&str, &[&str]) = match std::env::consts::OS {
+        "macos" => ("open", &[]),
+        // Not `cmd /c start`: it would read `&` in an address as a command.
+        "windows" => ("rundll32", &["url.dll,FileProtocolHandler"]),
+        _ => ("xdg-open", &[]),
+    };
+    let mut child = std::process::Command::new(program)
+        .args(before)
+        .arg(&url)
+        .spawn()
+        .map_err(|e| format!("Could not open the browser: {e}"))?;
+    // Some of them stay until the browser closes.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let started = Instant::now();
     let perf = std::env::var_os("SHELL_PERF").is_some();
@@ -117,7 +148,7 @@ fn run() -> Result<(), String> {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![daemon_endpoint])
+        .invoke_handler(tauri::generate_handler![daemon_endpoint, open_web])
         .on_page_load(move |_, load| {
             if perf && load.event() == tauri::webview::PageLoadEvent::Finished {
                 eprintln!(
@@ -157,6 +188,25 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("{}: {e}", core_product::DISPLAY_NAME);
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_web;
+
+    #[test]
+    fn only_web_pages_open() {
+        assert!(is_web("https://git.example.com/pay/core/pull/12?a=1&b=2#c"));
+        for no in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://x.example/a b",
+            "https://x.example/\"&calc",
+            "-a Calculator",
+        ] {
+            assert!(!is_web(no), "{no}");
         }
     }
 }

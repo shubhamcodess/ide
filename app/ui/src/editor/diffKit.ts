@@ -8,12 +8,15 @@
 import {
   type Chunk,
   getChunks,
+  getOriginalDoc,
   goToNextChunk,
   goToPreviousChunk,
   MergeView,
+  originalDocChangeEffect,
   unifiedMergeView,
 } from "@codemirror/merge";
 import {
+  ChangeSet,
   EditorState,
   type Extension,
   type Range,
@@ -50,7 +53,8 @@ export interface BlockAction {
   icon: "revert" | "keep";
   /** Already so (a kept block). */
   on?: boolean;
-  run: () => void;
+  /** Says no when nothing came of it, so the button goes back to what it was. */
+  run: () => undefined | Promise<boolean>;
 }
 
 export interface DiffInput {
@@ -58,6 +62,10 @@ export interface DiffInput {
   after: string;
   path: string;
   unified?: boolean;
+  /** Which difference this is: another one starts afresh, folded and at its top. */
+  of?: string;
+  /** The number of the first line on either side, when the texts are a part of a file. */
+  start?: { old: number; new: number };
   /** A right-click on lines (1-based) of one side; the selection's when it is inside one. */
   onMenu?: (side: "old" | "new", from: number, to: number, e: MouseEvent) => void;
   /** What can be done to each block: buttons between the sides, or above it when unified. */
@@ -70,6 +78,8 @@ export interface DiffHandle {
   added: number;
   removed: number;
   step(dir: 1 | -1): void;
+  /** Shows new texts or actions in the same editors; null when it has to be built anew. */
+  update(input: DiffInput): DiffHandle | null;
   destroy(): void;
 }
 
@@ -119,7 +129,9 @@ const marks = StateField.define<{ lines: DecorationSet; numbers: RangeSet<Gutter
   create: () => ({ lines: Decoration.none, numbers: RangeSet.empty }),
   update(v, tr) {
     for (const e of tr.effects) if (e.is(setMarks)) return e.value;
-    return v;
+    return tr.docChanged
+      ? { lines: v.lines.map(tr.changes), numbers: v.numbers.map(tr.changes) }
+      : v;
   },
   provide: (f) => [
     EditorView.decorations.from(f, (v) => v.lines),
@@ -211,7 +223,11 @@ function changeMap(host: HTMLElement, view: EditorView, chunks: readonly Chunk[]
   const watch = new ResizeObserver(() => requestAnimationFrame(place));
   watch.observe(view.contentDOM);
   watch.observe(host);
-  return () => watch.disconnect();
+  place();
+  return () => {
+    watch.disconnect();
+    map.remove();
+  };
 }
 
 const ICON = {
@@ -226,6 +242,11 @@ function actionButton(a: BlockAction, words: boolean): HTMLButtonElement {
   b.title = a.title;
   b.setAttribute("aria-label", a.title);
   if (a.icon === "keep") b.setAttribute("aria-pressed", String(!!a.on));
+  const show = (on: boolean) => {
+    b.className = on ? `${a.icon} on` : a.icon;
+    b.setAttribute("aria-pressed", String(on));
+    if (words) b.textContent = on ? "Kept" : "Keep";
+  };
   if (words) b.textContent = a.label;
   else {
     const NS = "http://www.w3.org/2000/svg";
@@ -242,18 +263,35 @@ function actionButton(a: BlockAction, words: boolean): HTMLButtonElement {
     e.preventDefault();
     e.stopPropagation();
   });
-  b.addEventListener("click", a.run);
+  b.addEventListener("click", () => {
+    const done = a.run();
+    if (a.icon !== "keep") return;
+    // It shows at once; git's answer follows.
+    show(!a.on);
+    void done?.then((ok) => {
+      if (!ok) show(!!a.on);
+    });
+  });
   return b;
 }
 
+/** What can be done to one block; the same key means the same block, texts and state. */
+interface Doable {
+  key: string;
+  list: BlockAction[];
+}
+
 class Actions extends WidgetType {
-  constructor(readonly list: BlockAction[]) {
+  constructor(readonly all: Doable) {
     super();
+  }
+  override eq(other: Actions) {
+    return other.all.key === this.all.key;
   }
   override toDOM() {
     const bar = document.createElement("div");
     bar.className = "df-actions";
-    bar.append(...this.list.map((a) => actionButton(a, true)));
+    bar.append(...this.all.list.map((a) => actionButton(a, true)));
     return bar;
   }
   override ignoreEvent() {
@@ -270,50 +308,52 @@ const actionsField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(v, tr) {
     for (const e of tr.effects) if (e.is(setActions)) return e.value;
-    return v;
+    return v.map(tr.changes);
   },
   provide: (f) => EditorView.decorations.from(f),
 });
 const setActions = StateEffect.define<DecorationSet>();
 
 /** Unified: a quiet row above each block with what can be done to it. */
-function addBlockActions(
-  view: EditorView,
-  chunks: readonly Chunk[],
-  make: (c: Chunk) => BlockAction[],
-) {
+function addBlockActions(view: EditorView, chunks: readonly Chunk[], make: (c: Chunk) => Doable) {
   const doc = view.state.doc;
   const out: Range<Decoration>[] = [];
   for (const c of chunks) {
-    const list = make(c);
-    if (list.length)
+    const all = make(c);
+    if (all.list.length)
       out.push(
-        Decoration.widget({ widget: new Actions(list), block: true, side: -1 }).range(
+        Decoration.widget({ widget: new Actions(all), block: true, side: -1 }).range(
           doc.lineAt(Math.min(c.fromB, doc.length)).from,
         ),
       );
   }
   view.dispatch({
-    effects: [StateEffect.appendConfig.of(actionsField), setActions.of(Decoration.set(out, true))],
+    effects: setActions.of(Decoration.set(out, true)),
   });
 }
 
-export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
+function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
   host.textContent = "";
   const { before, after, path } = input;
+  /** What it shows now; an update puts a newer one here. */
+  let shown = input;
+  const numbers = (side: "old" | "new") => {
+    const first = input.start?.[side] ?? 1;
+    return lineNumbers(first > 1 ? { formatNumber: (n) => String(n + first - 1) } : {});
+  };
   const base: Extension = [
-    lineNumbers(),
     EditorView.editable.of(false),
     EditorState.readOnly.of(true),
     EditorView.lineWrapping,
     codeColours(path),
     marks,
+    actionsField,
   ];
   const menu = (side: "old" | "new") =>
     EditorView.domEventHandlers({
       contextmenu: (e, view) => {
         const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-        if (!input.onMenu || pos === null) return false;
+        if (!shown.onMenu || pos === null) return false;
         const doc = view.state.doc;
         const sel = view.state.selection.main;
         // Beside the selected text, on one of its lines, still means the selection.
@@ -323,7 +363,7 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
         const end = doc.lineAt(span.to);
         // A selection that ends at the start of a line does not hold that line.
         const to = end.from === span.to && end.number > from ? end.number - 1 : end.number;
-        input.onMenu(side, from, to, e);
+        shown.onMenu(side, from, to, e);
         return true;
       },
     });
@@ -335,35 +375,55 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
       parent: host,
       state: EditorState.create({
         doc: after || before,
-        extensions: [base, menu(after ? "new" : "old")],
+        extensions: [numbers(after ? "new" : "old"), base, menu(after ? "new" : "old")],
       }),
     });
     host.dataset.kind = kind;
-    return {
+    const handle: DiffHandle = {
       kind,
       changes: kind === "same" ? 0 : 1,
       added: kind === "new" ? count(after) : 0,
       removed: kind === "deleted" ? count(before) : 0,
       step: () => {},
+      update: (next) => {
+        if (next.before !== before || next.after !== after || !alike(shown, next)) return null;
+        shown = next;
+        return handle;
+      },
       destroy: () => view.destroy(),
     };
+    return handle;
   }
 
   host.dataset.kind = "changed";
-  const old = EditorState.create({ doc: before }).doc;
-  const now = EditorState.create({ doc: after }).doc;
-  const make = input.blockActions;
-  const actions = (c: Chunk) => make?.(blockOf(now, c), revertEdit(old, now, c)) ?? [];
+  let old = EditorState.create({ doc: before }).doc;
+  let now = EditorState.create({ doc: after }).doc;
+  const actions = (c: Chunk): Doable => {
+    const [block, back] = [blockOf(now, c), revertEdit(old, now, c)];
+    const list = shown.blockActions?.(block, back) ?? [];
+    const state = list.map((a) => [a.label, a.on]);
+    return { key: JSON.stringify([block, back, state]), list };
+  };
   const collapse = { margin: 3, minSize: 6 };
   let focus: EditorView;
   let destroy: () => void;
-  let removed = 0;
+  let merge: MergeView | undefined;
+  /** The buttons between the sides, for the block they stand beside now. */
+  const fill = (box: HTMLElement) => {
+    const c = merge?.chunks[Number(box.dataset.chunk)];
+    if (!c) return;
+    const all = actions(c);
+    if (box.dataset.key === all.key) return;
+    box.dataset.key = all.key;
+    box.replaceChildren(...all.list.map((a) => actionButton(a, false)));
+  };
   if (input.unified) {
     const view = new EditorView({
       parent: host,
       state: EditorState.create({
         doc: after,
         extensions: [
+          numbers("new"),
           base,
           menu("new"),
           unifiedMergeView({
@@ -379,52 +439,111 @@ export function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
     focus = view;
     destroy = () => view.destroy();
   } else {
-    const merge: MergeView = new MergeView({
+    merge = new MergeView({
       parent: host,
-      a: { doc: before, extensions: [base, menu("old")] },
-      b: { doc: after, extensions: [base, menu("new")] },
+      a: { doc: before, extensions: [numbers("old"), base, menu("old")] },
+      b: { doc: after, extensions: [numbers("new"), base, menu("new")] },
       collapseUnchanged: collapse,
       highlightChanges: false,
       gutter: false,
       // The library keeps the buttons beside their blocks; what they do is ours.
-      revertControls: make ? "a-to-b" : undefined,
+      revertControls: input.blockActions ? "a-to-b" : undefined,
       renderRevertControl: () => {
         const box = document.createElement("div");
         box.className = "df-between";
         // It says which block this is only after we return.
-        queueMicrotask(() => {
-          const c = merge.chunks[Number(box.dataset.chunk)];
-          if (c) box.append(...actions(c).map((a) => actionButton(a, false)));
-        });
+        queueMicrotask(() => fill(box));
         return box;
       },
     });
-    wash(merge.a, "del", merge.chunks);
     focus = merge.b;
-    destroy = () => merge.destroy();
+    destroy = () => merge?.destroy();
   }
-  const chunks = getChunks(focus.state)?.chunks ?? [];
-  const added = wash(focus, "add", chunks);
-  for (const c of chunks)
-    if (c.fromA < c.toA)
-      removed +=
-        old.lineAt(Math.min(Math.max(c.fromA, c.toA - 1), old.length)).number -
-        old.lineAt(Math.min(c.fromA, old.length)).number +
-        1;
-  const stopMap = changeMap(host, focus, chunks);
-  if (make && input.unified) addBlockActions(focus, chunks, actions);
-  return {
+
+  let stopMap = () => {};
+  /** Tones, counts, the map and the buttons, for the texts as they are now. */
+  const paint = (texts: boolean): DiffHandle => {
+    const chunks = getChunks(focus.state)?.chunks ?? [];
+    if (texts) {
+      if (merge) wash(merge.a, "del", chunks);
+      handle.added = wash(focus, "add", chunks);
+      handle.changes = chunks.length;
+      handle.removed = 0;
+      for (const c of chunks)
+        if (c.fromA < c.toA)
+          handle.removed +=
+            old.lineAt(Math.min(Math.max(c.fromA, c.toA - 1), old.length)).number -
+            old.lineAt(Math.min(c.fromA, old.length)).number +
+            1;
+      stopMap();
+      stopMap = changeMap(host, focus, chunks);
+    }
+    if (input.unified) addBlockActions(focus, chunks, actions);
+    else for (const box of host.querySelectorAll<HTMLElement>(".df-between")) fill(box);
+    return { ...handle };
+  };
+  const handle: DiffHandle = {
     kind: "changed",
-    changes: chunks.length,
-    added,
-    removed,
+    changes: 0,
+    added: 0,
+    removed: 0,
     step(dir) {
       (dir > 0 ? goToNextChunk : goToPreviousChunk)(focus);
       focus.focus();
+    },
+    update(next) {
+      const { before, after } = next;
+      if (before === after || !before || !after || !alike(shown, next)) return null;
+      shown = next;
+      const [a, b] = [
+        EditorState.create({ doc: before }).doc,
+        EditorState.create({ doc: after }).doc,
+      ];
+      const [left, right] = [between(old, a), between(now, b)];
+      old = a;
+      now = b;
+      if (left && merge) merge.a.dispatch({ changes: left });
+      else if (left) {
+        const was = getOriginalDoc(focus.state);
+        const change = ChangeSet.of(left, was.length);
+        focus.dispatch({ effects: originalDocChangeEffect(focus.state, change) });
+      }
+      if (right) focus.dispatch({ changes: right });
+      return paint(!!left || !!right);
     },
     destroy() {
       stopMap();
       destroy();
     },
   };
+  return paint(true);
+}
+
+/** Whether the same editors can show both. */
+const alike = (a: DiffInput, b: DiffInput) =>
+  a.path === b.path &&
+  a.of === b.of &&
+  !a.unified === !b.unified &&
+  !a.blockActions === !b.blockActions &&
+  a.start?.old === b.start?.old &&
+  a.start?.new === b.start?.new;
+
+/** The one stretch that turns a text into another, or null when they are the same. */
+function between(a: Text, b: Text): { from: number; to: number; insert: Text } | null {
+  if (a.eq(b)) return null;
+  const [x, y] = [a.toString(), b.toString()];
+  const most = Math.min(x.length, y.length);
+  let from = 0;
+  while (from < most && x[from] === y[from]) from++;
+  let end = 0;
+  while (end < most - from && x[x.length - 1 - end] === y[y.length - 1 - end]) end++;
+  return { from, to: x.length - end, insert: b.slice(from, y.length - end) };
+}
+
+/** Shows a difference in `host`, in the editors that are there when they can take it. */
+export function showDiff(host: HTMLElement, last: DiffHandle | null, input: DiffInput): DiffHandle {
+  const same = last?.update(input);
+  if (same) return same;
+  last?.destroy();
+  return mountDiff(host, input);
 }

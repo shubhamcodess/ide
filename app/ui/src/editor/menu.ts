@@ -7,6 +7,7 @@ import type { EditorView } from "@codemirror/view";
 import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
 import type { LspFile } from "./lsp";
+import { whoAbove, whoAtLine } from "./state";
 
 async function copy(text: string) {
   try {
@@ -65,7 +66,30 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
         { label: "With clipboard", command: "edit.compareWithClipboard" },
       ],
     },
-    { label: "Annotate with authors", command: "git.annotate" },
+    {
+      label: "Git",
+      items: [
+        { label: "History of the file", command: "git.fileHistory" },
+        {
+          label: "History of the selected lines",
+          command: "git.linesHistory",
+          disabled: !text,
+          reason: "Select some lines first",
+        },
+        { label: "History of this method", command: "git.methodHistory" },
+        { label: "Timeline of the file", command: "git.fileTimeline" },
+        "-",
+        { label: "Annotate with authors", command: "git.annotate" },
+        {
+          label: whoAtLine() ? "Hide the author at the line’s end" : "Author at the line’s end",
+          command: "git.lineAuthor",
+        },
+        {
+          label: whoAbove() ? "Hide the authors above methods" : "Authors above methods",
+          command: "git.authorsAbove",
+        },
+      ],
+    },
     "-",
     {
       label: "Cut",

@@ -143,6 +143,10 @@ struct LogP {
     grep: Option<String>,
     #[serde(default)]
     since: Option<String>,
+    #[serde(default)]
+    until: Option<String>,
+    #[serde(default)]
+    changed: Option<String>,
 }
 
 pub(crate) async fn log(p: Value) -> R<Value> {
@@ -160,6 +164,8 @@ pub(crate) async fn log(p: Value) -> R<Value> {
                 author: q.author,
                 grep: q.grep,
                 since: q.since,
+                until: q.until,
+                changed: q.changed.filter(|c| !c.is_empty()),
             },
         )
     })

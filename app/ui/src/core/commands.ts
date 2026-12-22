@@ -18,6 +18,7 @@ import { openFind } from "../editor/find";
 import { openLost, openRules, openUndoList, startWork } from "../editor/gitActions";
 import { goBack, goForward } from "../editor/goto";
 import { showHierarchy } from "../editor/hierarchy";
+import { methodAt, openHistory, openTimeline, openTimelineOf } from "../editor/history";
 import { install, lspLabel, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
 import { goToSuper, navigate } from "../editor/navigate";
 import {
@@ -31,11 +32,16 @@ import {
 import { openConflicts, rebaseMine } from "../editor/replay";
 import {
   activeFile,
+  activeOutline,
   activeSurface,
   setRevealTick,
   setStickyLines,
+  setWhoAbove,
+  setWhoAtLine,
   setWrapLines,
   stickyLinesOn,
+  whoAbove,
+  whoAtLine,
   wrapLines,
 } from "../editor/state";
 import { newTerminal, toggleTerminal } from "../editor/terminal";
@@ -383,6 +389,72 @@ export function commands(): Command[] {
         const f = activeFile();
         if (f) toggleAnnotate(`${f.root.replace(/[\\/]+$/, "")}/${f.path}`);
       },
+    },
+    {
+      id: "git.fileHistory",
+      title: "History of the file",
+      category: "Git",
+      run: () => {
+        const s = activeSurface();
+        if (s) void openHistory(s.file);
+      },
+    },
+    {
+      id: "git.linesHistory",
+      title: "History of the selected lines",
+      category: "Git",
+      run: () => {
+        const s = activeSurface();
+        if (!s) return;
+        const { start, end } = s.selection();
+        // A selection that ends at the start of a line does not hold that line.
+        const to = end.col === 0 && end.line > start.line ? end.line : end.line + 1;
+        void openHistory(s.file, { from: start.line + 1, to });
+      },
+    },
+    {
+      id: "git.methodHistory",
+      title: "History of this method",
+      category: "Git",
+      run: () => {
+        const s = activeSurface();
+        if (!s) return;
+        const m = methodAt(activeOutline(), s.at().line);
+        if (!m) notify({ kind: "info", text: "The cursor is not in a method." });
+        else
+          void openHistory(s.file, {
+            from: m.range.start.line + 1,
+            to: m.range.end.line + 1,
+            name: m.name,
+          });
+      },
+    },
+    {
+      id: "git.fileTimeline",
+      title: "Timeline of the file: when, how much, by whom",
+      category: "Git",
+      run: () => {
+        const s = activeSurface();
+        if (s) void openTimelineOf(s.file, false);
+      },
+    },
+    {
+      id: "git.timeline",
+      title: "Timeline of a repository: when, who, the most changed files",
+      category: "Git",
+      run: () => void withRepo((root) => openTimeline(root)),
+    },
+    {
+      id: "git.lineAuthor",
+      title: "Author at the end of the current line (on or off)",
+      category: "Git",
+      run: () => setWhoAtLine(!whoAtLine()),
+    },
+    {
+      id: "git.authorsAbove",
+      title: "Authors above classes and methods (on or off)",
+      category: "Git",
+      run: () => setWhoAbove(!whoAbove()),
     },
     {
       id: "git.compareWithHead",

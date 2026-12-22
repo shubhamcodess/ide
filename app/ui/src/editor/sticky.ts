@@ -12,7 +12,8 @@ import type { OutlineItem } from "./doc";
 /** Hands the editor a fresh outline. */
 export const setOutline = StateEffect.define<OutlineItem[]>();
 
-const outlineField = StateField.define<OutlineItem[]>({
+/** The outline the editor holds now. */
+export const outlineField = StateField.define<OutlineItem[]>({
   create: () => [],
   update: (v, tr) => {
     for (const e of tr.effects) if (e.is(setOutline)) return e.value;
@@ -21,7 +22,7 @@ const outlineField = StateField.define<OutlineItem[]>({
 });
 
 /** Kinds that open a scope worth pinning (not fields, constants or packages). */
-const SCOPES =
+export const SCOPES =
   /^(class|interface|enum|record|annotation|method|constructor|function|module|namespace|struct|object|trait|impl|type)$/i;
 const MAX_ROWS = 4;
 

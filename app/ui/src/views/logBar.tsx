@@ -160,3 +160,23 @@ export function pickTime(then: (since: string) => void) {
 }
 export const timeLabel = (since: string) =>
   TIMES.find((x) => x.id === since)?.label ?? `Since ${since.replace(" 00:00", "")}`;
+
+/** Text that a commit added or removed: asked for as a whole, since it reads all the code there was. */
+export function pickChanged(now: string, then: (text: string) => void) {
+  openPicker({
+    title: "Commits that added or removed",
+    placeholder: now ? `Now: ${now}` : "Code, such as retryCount( (capitals matter)",
+    asTyped: true,
+    items: (q) =>
+      q.trim()
+        ? [
+            {
+              id: "changed",
+              label: `Find “${q.trim()}” in what commits changed`,
+              icon: "search",
+              run: () => then(q.trim()),
+            },
+          ]
+        : [],
+  });
+}

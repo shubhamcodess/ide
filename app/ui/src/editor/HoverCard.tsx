@@ -3,7 +3,9 @@
  * lives, its signature in the theme's colours), its documentation as prose, and
  * a foot with where it comes from and where to go.
  */
-import { createResource, For, type JSX, Show } from "solid-js";
+
+import { For, type JSX, Show } from "solid-js";
+import { createRead } from "../core/read";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { type DocBlock, type Inline, parseHover, type Signature, tokens } from "./hoverText";
@@ -162,8 +164,8 @@ function homeOf(l: Location): string {
 
 export function HoverCard(props: HoverCardProps) {
   const parts = props.text ? parseHover(props.text) : null;
-  const [fixes] = createResource(async () => (await props.fixes?.()) ?? []);
-  const [origin] = createResource(async () => (parts ? ((await props.origin?.()) ?? null) : null));
+  const [fixes] = createRead(async () => (await props.fixes?.()) ?? []);
+  const [origin] = createRead(async () => (parts ? ((await props.origin?.()) ?? null) : null));
   return (
     <>
       <Show when={props.issues.length}>

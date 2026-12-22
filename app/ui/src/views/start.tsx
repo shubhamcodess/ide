@@ -1,9 +1,11 @@
 /** First run: keys, theme, where the code is, and Java, on one page. */
-import { createResource, createSignal, For, onMount, Show } from "solid-js";
+
+import { createSignal, For, onMount, Show } from "solid-js";
 import { runCommand, setPage } from "../core/commands";
 import { openSpace, type Source } from "../core/estate";
 import { overrides, PRESET_NAMES, type PresetId, preset, setKeymap } from "../core/keymap";
 import { saveAppearancePref, savePref } from "../core/prefs";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { applyTheme, loadAppearance, type Mode, saveAppearance } from "../kit/theme";
 import { Catalog } from "./catalog";
@@ -29,15 +31,15 @@ export const finishStart = () => {
 export function Start() {
   const [mode, setMode] = createSignal(loadAppearance().mode);
   const [step, setStep] = createSignal<"look" | "code">("look");
-  const [jdks] = createResource(() =>
+  const [jdks] = createRead(() =>
     call<{ jdks: Jdk[] }>("jdk.list", {}).catch(() => ({ jdks: [] })),
   );
-  const [memory] = createResource(async () => {
+  const [memory] = createRead(async () => {
     const r = await call<{ governor?: { physical_mb: number; economy: boolean } }>("run.list", {});
     return r.governor;
   });
   const [economy, setEconomy] = createSignal(false);
-  const [sources] = createResource(() =>
+  const [sources] = createRead(() =>
     call<{ sources: Source[] }>("catalog.source.list", {}).catch(() => ({ sources: [] })),
   );
   onMount(() => setMode(loadAppearance().mode));

@@ -2,24 +2,17 @@
  * The conflict editor (U4b): the files that clash, and the open one as mine,
  * result and theirs. What only one side changed is merged already.
  */
-import {
-  createEffect,
-  createMemo,
-  createResource,
-  createSignal,
-  For,
-  on,
-  onCleanup,
-  Show,
-} from "solid-js";
+
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { setViewProps } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { act, said, short } from "../editor/branches";
 import { type ConflictDraft, type ConflictHandle, mountConflict } from "../editor/conflictKit";
 import { hasMarkers, linesOf, rebuildWith, type Side, type Span } from "../editor/merge3";
-import { empty, noticeOutside, type RepoState, runInTerminal, stateOf } from "../editor/replay";
+import { noticeOutside, type RepoState, runInTerminal, stateOf } from "../editor/replay";
 import { gitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
@@ -63,7 +56,7 @@ const [settled, setSettled] = createSignal<Record<string, string[]>>({});
 export function Conflicts(props: ViewProps) {
   const root = () => props.view.props?.root ?? "";
   // Both at once: the answers belong to the step they were read at.
-  const [data] = createResource(
+  const [data] = createRead(
     () => (root() ? { root: root(), tick: gitTick() } : null),
     async (q): Promise<Read | undefined> => {
       const [at, clashes] = await Promise.all([
@@ -72,7 +65,6 @@ export function Conflicts(props: ViewProps) {
       ]);
       return { root: q.root, at, clashes };
     },
-    empty<Read>(),
   );
   const read = () => (data.error || data.latest?.root !== root() ? undefined : data.latest);
   noticeOutside(read);

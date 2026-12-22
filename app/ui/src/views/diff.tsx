@@ -4,20 +4,54 @@
  */
 
 import { Text } from "@codemirror/state";
-import { createEffect, createResource, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js";
 import { keyFor } from "../core/keymap";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { applyEditSet, lastApplied, undoRefactoring } from "../editor/apply";
 import { type Block, type Hunk, type LineSel, linesAt, linesOfBlock } from "../editor/blocks";
 import { headOf, loadSides } from "../editor/compare";
-import { type BlockAction, type BlockEdit, type DiffHandle, mountDiff } from "../editor/diffKit";
+import { type BlockAction, type BlockEdit, type DiffHandle, showDiff } from "../editor/diffKit";
 import { gitTick, openEditors, setGitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import type { ViewProps } from "./registry";
 
 const UNIFIED = "ui.diff.unified";
+const [unified, setUnified] = createSignal(localStorage.getItem(UNIFIED) === "1");
+
+export { unified };
+
+/** Side by side, or one text; the same for every difference in the app. */
+export function DiffLayout() {
+  const layout = (one: boolean) => {
+    setUnified(one);
+    localStorage.setItem(UNIFIED, one ? "1" : "0");
+  };
+  return (
+    <div class="segmented">
+      <button
+        type="button"
+        class="btn sm"
+        classList={{ on: !unified() }}
+        aria-pressed={!unified()}
+        onClick={() => layout(false)}
+      >
+        Split
+      </button>
+      <button
+        type="button"
+        class="btn sm"
+        classList={{ on: unified() }}
+        aria-pressed={unified()}
+        onClick={() => layout(true)}
+      >
+        Unified
+      </button>
+    </div>
+  );
+}
 
 /** `+8 −2` and five small blocks in proportion, as a glance at the size of a change. */
 export function DiffStat(props: { added: number; removed: number }) {
@@ -46,11 +80,10 @@ export function DiffStat(props: { added: number; removed: number }) {
 }
 
 export function Diff(props: ViewProps) {
-  const [sides] = createResource(
+  const [sides] = createRead(
     () => ({ ...(props.view.props ?? {}), tick: String(gitTick()) }),
     (p) => loadSides(p),
   );
-  const [unified, setUnified] = createSignal(localStorage.getItem(UNIFIED) === "1");
   const head = () => props.view.props?.mode === "head";
   /** Full path of the side on the right, the one that can change. */
   const file = () => {
@@ -70,7 +103,7 @@ export function Diff(props: ViewProps) {
     return { repo, unstaged, staged };
   };
   /** For a file against HEAD: its unstaged and staged hunks, to keep blocks one by one. */
-  const [hunks] = createResource(
+  const [hunks] = createRead(
     () => (head() ? { ...props.view.props, tick: gitTick() } : null),
     () => askHunks().catch(() => null),
   );
@@ -79,17 +112,22 @@ export function Diff(props: ViewProps) {
   const stage = async (
     pick: (h: { unstaged: Hunk[]; staged: Hunk[] }) => { unstaged: LineSel[]; staged: LineSel[] },
     on: boolean,
-  ) => {
+  ): Promise<boolean> => {
+    let done = false;
     try {
       const open = openEditors.get(file() ?? "");
       if (open && open.text() !== open.savedText()) await open.save();
       const now = await askHunks();
       const lines = now && pick(now)[on ? "unstaged" : "staged"];
-      if (lines?.length) await call(on ? "git.stage" : "git.unstage", { ...now?.repo, lines });
+      if (lines?.length) {
+        await call(on ? "git.stage" : "git.unstage", { ...now?.repo, lines });
+        done = true;
+      }
     } catch (e) {
       notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
     }
     setGitTick(gitTick() + 1);
+    return done;
   };
   /** Puts the old text of a block back into the file; one undo brings the change back. */
   const revert = async (e: BlockEdit) => {
@@ -178,7 +216,7 @@ export function Diff(props: ViewProps) {
         icon: "keep",
         on: kept,
         title: kept ? "Staged for the commit; click to take it out" : "Keep: stage for the commit",
-        run: () => void stage((h) => linesOfBlock(b, h.unstaged, h.staged), !kept),
+        run: () => stage((h) => linesOfBlock(b, h.unstaged, h.staged), !kept),
       });
     }
     return out;
@@ -193,11 +231,8 @@ export function Diff(props: ViewProps) {
     hunks();
     queueMicrotask(() => {
       if (!s || !host || sides.error) return;
-      const scroller = () => host?.querySelector(":scope > .cm-mergeView, .cm-scroller");
-      const top = scroller()?.scrollTop ?? 0;
-      diff()?.destroy();
       setDiff(
-        mountDiff(host, {
+        showDiff(host, untrack(diff), {
           before: s.left,
           after: s.right,
           path: path(),
@@ -206,15 +241,10 @@ export function Diff(props: ViewProps) {
           onMenu: head() ? lineMenu : undefined,
         }),
       );
-      if (top) requestAnimationFrame(() => scroller()?.scrollTo({ top }));
     });
   });
   onCleanup(() => diff()?.destroy());
 
-  const layout = (one: boolean) => {
-    setUnified(one);
-    localStorage.setItem(UNIFIED, one ? "1" : "0");
-  };
   const step = (dir: 1 | -1) => diff()?.step(dir);
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "F7") {
@@ -276,26 +306,7 @@ export function Diff(props: ViewProps) {
           >
             <Icon name="down" size={14} />
           </button>
-          <div class="segmented">
-            <button
-              type="button"
-              class="btn sm"
-              classList={{ on: !unified() }}
-              aria-pressed={!unified()}
-              onClick={() => layout(false)}
-            >
-              Split
-            </button>
-            <button
-              type="button"
-              class="btn sm"
-              classList={{ on: unified() }}
-              aria-pressed={unified()}
-              onClick={() => layout(true)}
-            >
-              Unified
-            </button>
-          </div>
+          <DiffLayout />
         </Show>
       </div>
       <div

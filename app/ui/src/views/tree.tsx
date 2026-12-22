@@ -3,10 +3,12 @@
  * virtualised list. Keyboard: ↑ ↓ move, → opens a folder or steps in, ← closes
  * or steps out, Enter opens, Home/End jump.
  */
+
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { openView } from "../core/layout";
 import { openContextMenu } from "../core/menu";
+import { settle } from "../core/read";
 import { call } from "../core/rpc";
 import { activeFile, filesTick, revealTick, setFilesTick } from "../editor/state";
 import { Icon } from "../kit/icons";
@@ -45,11 +47,12 @@ export function FileTree(props: { root: string }) {
   let box: HTMLDivElement | undefined;
 
   const pendingLoads = new Map<string, Promise<void>>();
-  const load = (path: string): Promise<void> => {
-    if (Array.isArray(children[path])) return Promise.resolve();
+  const load = (path: string, again = false): Promise<void> => {
+    if (!again && Array.isArray(children[path])) return Promise.resolve();
     const going = pendingLoads.get(path);
-    if (going) return going;
-    setChildren(path, "loading");
+    if (going && !again) return going;
+    // What is listed stays until the new list is there.
+    if (!Array.isArray(children[path])) setChildren(path, "loading");
     const p = call<{ entries: Entry[] }>("file.list", { root: props.root, path })
       .then((r) => {
         setChildren(
@@ -104,9 +107,8 @@ export function FileTree(props: { root: string }) {
 
   /** Re-reads a folder after a change made here (create, rename, delete). */
   const reload = (dir: string) => {
-    setChildren(dir, "loading");
     if (dir) setOpen(dir, true);
-    void load(dir);
+    void load(dir, true);
   };
   const menuAt = (e: MouseEvent, path: string, dir: boolean) => {
     e.preventDefault();
@@ -114,7 +116,7 @@ export function FileTree(props: { root: string }) {
     openContextMenu(e.clientX, e.clientY, treeMenu({ root: props.root, path, dir }, reload));
   };
 
-  const rows = createMemo(() => {
+  const rows = createMemo<Row[]>((last) => {
     const out: Row[] = [];
     const walk = (path: string, depth: number) => {
       const list = children[path];
@@ -126,8 +128,8 @@ export function FileTree(props: { root: string }) {
       }
     };
     walk("", 0);
-    return out;
-  });
+    return settle(last, out);
+  }, []);
 
   const toggle = (r: Row, to = !open[r.path]) => {
     setOpen(r.path, to);

@@ -9,7 +9,7 @@ import { openPalette } from "../core/palette";
 import { status } from "../core/rpc";
 import { goTo } from "../editor/goto";
 import { lspLabel, lspState } from "../editor/lsp";
-import { activeFile, activeOutline, cursor, work } from "../editor/state";
+import { activeFile, activeOutline, cursor, lineWho, work } from "../editor/state";
 import { scopeChain } from "../editor/sticky";
 import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
@@ -179,6 +179,12 @@ function Crumbs() {
   );
 }
 
+/** Who last changed the line the cursor is on. */
+const whoHere = () => {
+  const f = activeFile();
+  return f && cursor() ? lineWho[`${f.root.replace(/[\\/]+$/, "")}/${f.path}`] : undefined;
+};
+
 export function StatusLine() {
   return (
     <footer class="statusbar">
@@ -224,6 +230,19 @@ export function StatusLine() {
             onClick={() => w().cancel()}
           >
             <span class="busy-ring" aria-hidden="true" /> {w().text}…
+          </button>
+        )}
+      </Show>
+      <Show when={whoHere()}>
+        {(w) => (
+          <button
+            type="button"
+            class="st st-btn st-who"
+            title={w().title}
+            disabled={!w().show}
+            onClick={() => w().show?.()}
+          >
+            <Icon name="user" size={13} /> <span class="truncate">{w().text}</span>
           </button>
         )}
       </Show>

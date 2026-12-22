@@ -1,22 +1,17 @@
 /** Git log (U4): the graph, searchable; a commit shows its message and files, a file its difference. */
-import {
-  createEffect,
-  createMemo,
-  createResource,
-  createSignal,
-  For,
-  type JSX,
-  on,
-  Show,
-} from "solid-js";
+
+import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from "solid-js";
 import { ago } from "../core/estate";
 import { openView, setViewProps } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { pickRepo, type RepoAt, reposByOrg, short } from "../editor/branches";
+import { keepCompare, point } from "../editor/compares";
 import { commitMenu, copyText } from "../editor/gitActions";
 import { type GraphRow, graphRows, type LogCommit, refsOf } from "../editor/graph";
-import { empty, noticeOutside, type RepoState, type StateAt, stateAt } from "../editor/replay";
+import { openHistory, openTimeline } from "../editor/history";
+import { noticeOutside, type RepoState, type StateAt, stateAt } from "../editor/replay";
 import { gitTick } from "../editor/state";
 import { remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
@@ -24,7 +19,7 @@ import { Mid } from "../kit/Mid";
 import { revealRow, VirtualList } from "../kit/VirtualList";
 import { CommitFacts, DetailPane, type FileDiff, FileList, type Shown } from "./commitDetail";
 import { HalfDone } from "./halfDone";
-import { Chip, pickAuthor, pickScope, pickTime, timeLabel } from "./logBar";
+import { Chip, pickAuthor, pickChanged, pickScope, pickTime, timeLabel } from "./logBar";
 import type { ViewProps } from "./registry";
 
 const ROW = 24;
@@ -40,6 +35,13 @@ export interface Compared {
   to: string;
   /** A stash keeps its new files in a commit of their own. */
   also?: string;
+}
+interface LogReply {
+  commits: LogCommit[];
+  /** Made here and on no server yet; on the server and not in this branch. */
+  unpushed?: string[];
+  incoming?: string[];
+  ahead?: number;
 }
 export interface LogPlace {
   root: () => string;
@@ -91,7 +93,9 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
   const [author, setAuthor] = createSignal("");
   const [since, setSince] = createSignal("");
   const [path, setPath] = createSignal("");
-  const [repos] = createResource(gitTick, () => reposByOrg().catch(() => [] as RepoAt[]));
+  /** Code that a commit added or removed. */
+  const [changed, setChanged] = createSignal("");
+  const [repos] = createRead(gitTick, () => reposByOrg().catch(() => [] as RepoAt[]));
   // Opened for a repository again: that one is shown.
   createEffect(
     on(
@@ -127,21 +131,21 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
   );
   const root = () => picked() || repos.latest?.[0]?.path || "";
   const compare = (c: Compared) => {
+    if (!c.also) keepCompare(root(), { from: c.from, to: c.to });
     pickSha("");
     setCompared(c);
     // A stash is not between anything: the history stays as it is.
     if (!c.also) setRev(`${c.from}..${c.to || "HEAD"}`);
   };
-  const [state] = createResource(
+  const [state] = createRead(
     () => (root() ? { root: root(), tick: gitTick() } : null),
     (q): Promise<StateAt | undefined> => stateAt(q.root),
-    empty<StateAt>(),
   );
   noticeOutside(() => (state.error ? undefined : state.latest));
   const standing = () =>
     state.error || state.latest?.root !== root() ? undefined : state.latest?.at;
   createEffect(
-    on([root, all, grep, rev, author, since, path], () => {
+    on([root, all, grep, rev, author, since, path, changed], () => {
       setLimit(PAGE);
       if (list) list.scrollTop = 0;
     }),
@@ -152,7 +156,7 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
     clearTimeout(timer);
     timer = setTimeout(() => setGrep(v.trim()), 250);
   };
-  const [log] = createResource(
+  const [log] = createRead(
     () =>
       root()
         ? {
@@ -163,36 +167,53 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
             author: author(),
             since: since(),
             path: path(),
+            changed: changed(),
             limit: limit(),
             tick: gitTick(),
           }
         : null,
     (q) =>
-      call<{ commits: LogCommit[] }>("git.log", {
+      call<LogReply>(
+        "git.log",
+        {
+          root: q.root,
+          all: q.all,
+          rev: q.rev || undefined,
+          grep: q.grep || undefined,
+          author: q.author || undefined,
+          since: q.since || undefined,
+          path: q.path || undefined,
+          changed: q.changed || undefined,
+          limit: q.limit,
+        },
+        // Looking for code reads every commit there is.
+        q.changed ? 300_000 : 60_000,
+      ).then((r) => ({
+        ...r,
         root: q.root,
-        all: q.all,
-        rev: q.rev || undefined,
-        grep: q.grep || undefined,
-        author: q.author || undefined,
-        since: q.since || undefined,
-        path: q.path || undefined,
-        limit: q.limit,
-      }).then((r) => r.commits),
+        up: new Set(r.unpushed),
+        down: new Set(r.incoming),
+      })),
   );
-  const commits = () => (log.error ? [] : (log.latest ?? []));
+  const read = () => (log.error ? undefined : log.latest);
+  const commits = () => read()?.commits ?? [];
+  /** How far the branch and its server are apart. */
+  const apart = () => {
+    const r = read();
+    return r?.root === root() ? { up: r.ahead ?? 0, down: r.down.size } : { up: 0, down: 0 };
+  };
   const graph = createMemo(() => graphRows(commits()));
   // Commits that only match a search are not joined to each other.
-  const some = () => !!(grep() || author() || path());
+  const some = () => !!(grep() || author() || path() || changed());
   const lanes = createMemo(() =>
     some() ? 0 : Math.min(MAX_LANES, Math.max(1, ...graph().map((g) => g.width))),
   );
   const at = createMemo(() => commits().findIndex((c) => c.sha === sha()));
-  const [shown] = createResource(
+  const [shown] = createRead(
     () => (sha() && root() ? { root: root(), rev: sha() } : null),
     (q): Promise<Shown | undefined> => call<Shown>("git.show", { ...q, context: 0 }),
-    empty<Shown>(),
   );
-  const [between] = createResource(
+  const [between] = createRead(
     () => {
       const c = compared();
       return c && root() ? { root: root(), c, tick: c.to ? 0 : gitTick() } : null;
@@ -233,7 +254,6 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
     if (log.loading || commits().length < limit()) return;
     if (el.scrollTop + el.clientHeight > el.scrollHeight - 40 * ROW) setLimit(limit() + PAGE * 2);
   };
-  const point = (r: string) => (/^[0-9a-f]{40}$/.test(r) ? r.slice(0, 8) : r);
   const openBetween = (c: Compared, f: FileDiff, fresh = false) => {
     openView("diff", {
       props: {
@@ -311,10 +331,18 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
       "-",
       {
         label: "History of this file",
+        run: () => void openHistory(`${root()}/${f.path}`),
+      },
+      {
+        label: "Only commits that changed this file",
         run: () => {
           setPath(f.path);
           setRev("");
         },
+      },
+      {
+        label: "Timeline of this file",
+        run: () => openTimeline(root(), f.path),
       },
       "-",
       { label: "Copy path", run: () => void copyText(`${root()}/${f.path}`, "the path") },
@@ -403,6 +431,14 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
           pick={() => pickTime(setSince)}
           clear={() => setSince("")}
         />
+        <Chip
+          name="Code"
+          value={changed() || "Any"}
+          set={!!changed()}
+          title="Only commits that added or removed this text in a file. Click to type it."
+          pick={() => pickChanged(changed(), setChanged)}
+          clear={() => setChanged("")}
+        />
         <Show when={path()}>
           <Chip
             name="File"
@@ -411,6 +447,19 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
             title={`Only commits that changed ${path()}`}
             clear={() => setPath("")}
           />
+        </Show>
+        <Show when={apart().up || apart().down}>
+          <span
+            class="log-apart num"
+            title={`${standing()?.branch ?? "This branch"}: ${apart().up} to push, ${apart().down} on the server to bring here`}
+          >
+            <Show when={apart().up}>
+              <span>↑{apart().up} to push</span>
+            </Show>
+            <Show when={apart().down}>
+              <span>↓{apart().down} to pull</span>
+            </Show>
+          </span>
         </Show>
       </div>
       <Show when={standing()}>{(s) => <HalfDone root={root()} at={s()} />}</Show>
@@ -424,7 +473,9 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
                 {log.error
                   ? String((log.error as Error).message ?? log.error)
                   : log.loading || repos.loading
-                    ? "Reading the log…"
+                    ? changed()
+                      ? "Looking through every commit’s code…"
+                      : "Reading the log…"
                     : grep()
                       ? `No commit message holds “${grep()}”.`
                       : some() || since()
@@ -511,6 +562,16 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
                     <span class="log-subject truncate" title={c.subject}>
                       {c.subject}
                     </span>
+                    <Show when={read()?.up.has(c.sha)}>
+                      <span class="log-side" title="Not on the server yet">
+                        <Icon name="up" size={12} />
+                      </span>
+                    </Show>
+                    <Show when={read()?.down.has(c.sha)}>
+                      <span class="log-side" title="On the server, not in your branch yet">
+                        <Icon name="down" size={12} />
+                      </span>
+                    </Show>
                     <span class="log-who meta truncate">{c.author}</span>
                     <span class="log-when meta num" title={new Date(c.date).toLocaleString()}>
                       {ago(c.date)}

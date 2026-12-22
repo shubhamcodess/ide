@@ -180,6 +180,20 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: false,
     component: pick(diffView, "Diff"),
   },
+  history: {
+    title: "History",
+    icon: "clock",
+    home: "main",
+    singleton: false,
+    component: pick(() => import("./history"), "History"),
+  },
+  timeline: {
+    title: "Timeline",
+    icon: "clock",
+    home: "main",
+    singleton: false,
+    component: pick(() => import("./timeline"), "Timeline"),
+  },
   editor: {
     title: "Editor",
     icon: "file",

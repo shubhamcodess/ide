@@ -2,7 +2,8 @@
  * Home (Estate): every workspace with its repositories and what each needs:
  * changes, commits to push, how far behind, stashes, the last fetch.
  */
-import { createMemo, createResource, createSignal, For, onMount, Show } from "solid-js";
+
+import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { runCommand } from "../core/commands";
 import {
   ago,
@@ -16,6 +17,7 @@ import {
 import { closeWorkspace, state, switchWorkspace, ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
+import { createRead, settle } from "../core/read";
 import { call } from "../core/rpc";
 import { bringBack, type Ghost } from "../editor/gitActions";
 import { Icon } from "../kit/icons";
@@ -33,7 +35,7 @@ interface Entry {
 const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
 
 function Machine() {
-  const [info] = createResource(async () => {
+  const [info] = createRead(async () => {
     const [lsp, run] = await Promise.all([
       call<{ servers: unknown[] }>("lsp.status", {}).catch(() => ({ servers: [] })),
       call<{
@@ -110,15 +112,20 @@ function remove(space: string, repo: string, c: Checkout, after: () => void) {
 }
 
 function Repos(props: { entry: Entry }) {
-  const [list, { refetch }] = createResource(async () => {
+  const [list, { refetch }] = createRead(async () => {
     const r = props.entry.space
       ? await call<{ repos: RepoState[] }>("repo.dashboard", { ws: props.entry.space }, 60_000)
       : await call<{ repos: RepoState[] }>("repo.scan", { path: props.entry.root }, 60_000);
     return r.repos;
   });
   const [busy, setBusy] = createSignal("");
-  const rows = createMemo(() =>
-    (list() ?? []).flatMap((r) => r.worktrees.map((c, i) => ({ r, c, first: i === 0 }))),
+  const rows = createMemo<{ r: RepoState; c: Checkout; first: boolean }[]>(
+    (last) =>
+      settle(
+        last,
+        (list() ?? []).flatMap((r) => r.worktrees.map((c, i) => ({ r, c, first: i === 0 }))),
+      ),
+    [],
   );
   const fetch = async (c: Checkout) => {
     setBusy(c.path);
@@ -185,7 +192,7 @@ function Repos(props: { entry: Entry }) {
 
 /** Checkouts taken away; each can come back. */
 function Removed() {
-  const [list, { refetch }] = createResource(() =>
+  const [list, { refetch }] = createRead(() =>
     call<Ghost[]>("ghost.list", {}).catch(() => [] as Ghost[]),
   );
   const back = async () => {
@@ -219,7 +226,7 @@ function Removed() {
 
 /** The last things done here, from the history the daemon keeps. */
 function Recent() {
-  const [list] = createResource(async () => {
+  const [list] = createRead(async () => {
     const r = await call<{
       entries: { seq: number; ts: string; summary: string; repo: string | null }[];
     }>("history.timeline", { limit: 8 }).catch(() => ({ entries: [] }));

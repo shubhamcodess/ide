@@ -1,6 +1,8 @@
 /** What the status line shows about the focused editor. */
+
 import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
+import { remembered } from "../kit/Grip";
 import type { Issue, OutlineItem } from "./doc";
 import type { Cursor, EditorSurface } from "./surface";
 
@@ -102,6 +104,15 @@ export function setStickyLines(on: boolean) {
   localStorage.setItem(STICKY_KEY, on ? "1" : "0");
   setStickySignal(on);
 }
+
+/** The author at the end of the current line, and in the status bar. */
+export const [whoAtLine, setWhoAtLine] = remembered("editor.who", true);
+/** Authors above classes and methods. */
+export const [whoAbove, setWhoAbove] = remembered("editor.authors", false);
+/** Who last changed the cursor's line, by absolute path. */
+export const [lineWho, setLineWho] = createStore<
+  Record<string, { text: string; title: string; show?: () => void } | undefined>
+>({});
 
 /** Open files with unsaved text, by absolute path (the tab shows a dot). */
 export const [dirtyFiles, setDirtyFiles] = createStore<Record<string, boolean>>({});

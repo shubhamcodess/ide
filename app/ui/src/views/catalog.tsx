@@ -2,7 +2,8 @@
  * Repositories: everything the person's GitHub sign-in can see, filtered as
  * they type, and opened (cloned when needed) into a workspace, several at once.
  */
-import { createMemo, createResource, createSignal, For, onMount, Show } from "solid-js";
+
+import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import {
   ago,
@@ -18,6 +19,7 @@ import {
 import { ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { Icon } from "../kit/icons";
 import { VirtualList } from "../kit/VirtualList";
@@ -71,11 +73,11 @@ export function pickSpace(done: (s: Space) => void) {
 }
 
 export function Catalog(props: { onOpened?: (s: Space) => void }) {
-  const [sources, { refetch: again }] = createResource(() =>
+  const [sources, { refetch: again }] = createRead(() =>
     call<{ sources: Source[]; cli: boolean }>("catalog.source.list", {}),
   );
   const ready = () => sources()?.sources.some((s) => s.signed_in);
-  const [repos, { refetch }] = createResource(
+  const [repos, { refetch }] = createRead(
     () => (ready() ? true : null),
     async () => (await call<{ repos: CatalogRepo[] }>("catalog.list", { limit: 5000 })).repos,
   );

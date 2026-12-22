@@ -1,12 +1,14 @@
 /** Usages and other multi-location results, grouped by file; click to go there. */
-import { createMemo, createResource, For, Show } from "solid-js";
+
+import { createMemo, For, Show } from "solid-js";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import type { Location } from "../editor/lsp";
 import { references, relative, show } from "../editor/navigate";
 
 /** Lines of a workspace file, read once per result group (files outside the workspace: none). */
 function useLines(path: () => string | null) {
-  const [lines] = createResource(
+  const [lines] = createRead(
     () => relative(path())?.path ?? null,
     async (rel) => {
       const root = relative(path())?.root;

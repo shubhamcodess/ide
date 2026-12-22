@@ -1,11 +1,12 @@
 /** The bar for what is half way: on the Git page, in Changes and in the conflict editor. */
-import { createResource, Match, onCleanup, Show, Switch } from "solid-js";
+
+import { Match, onCleanup, Show, Switch } from "solid-js";
+import { createRead } from "../core/read";
 import { newBranch, openLog, switchBranch } from "../editor/branches";
 import { takeBack } from "../editor/gitActions";
 import {
   type Bisect,
   bisectByTest,
-  empty,
   goOn,
   markBisect,
   noticeOutside,
@@ -226,10 +227,9 @@ export function HalfDone(props: { root: string; at: RepoState; solving?: boolean
 
 /** The same bar where the state is not at hand. */
 export function HalfDoneAt(props: { root: string }) {
-  const [at] = createResource(
+  const [at] = createRead(
     () => ({ root: props.root, tick: gitTick() }),
     (q): Promise<StateAt | undefined> => stateAt(q.root).catch(() => undefined),
-    empty<StateAt>(),
   );
   noticeOutside(() => at.latest);
   return (

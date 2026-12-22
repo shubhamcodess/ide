@@ -52,7 +52,7 @@ pub(crate) struct FileDiff {
     pub(crate) header: Vec<String>,
 }
 
-fn unquote(s: &str) -> String {
+pub(crate) fn unquote(s: &str) -> String {
     let Some(inner) = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
         return s.to_owned();
     };

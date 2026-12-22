@@ -160,6 +160,8 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 ## 9. Motion
 
 - Only `background-color`, `color` and `border-color` transition, 100 ms, ease-out.
+- A refresh is silent (ADR-0046): no blank panel, no "Loading…" over content that is there, no lost scroll,
+  focus or press. Views read with `createRead`, rows with controls use `Rows`. What a person ticks shows at once.
 - Opening a menu, the summon bar or a tool window is instant (budget ≤ 100 ms to paint).
 - No loops. A caret in a terminal or editor is static unless the person is typing in it
   (then the platform's own caret is used).
@@ -201,6 +203,8 @@ agent edits and pull requests. No screen draws its own.
 - Three sides (a conflict): mine left, theirs right, the result between them and level with both. An open
   clash has the warn wash, a settled one the added wash. What can be taken stands on a row above the clash,
   in all three columns, on the side it comes from.
+- It is updated in place: *Keep*, *Revert* and changes from outside move only what differs, and the place
+  one is reading stays.
 - Its size is told at a glance: `+8 −2` and five small blocks in proportion.
 - A focused text box has one quiet edge (`accent-line`), never an outline as well. Buttons and rows
   keep their visible keyboard focus.

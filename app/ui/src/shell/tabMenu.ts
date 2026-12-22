@@ -72,6 +72,7 @@ export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[
   };
   const rename = fromTree("Rename…");
   const compare = fromTree("Compare with HEAD");
+  const git = fromTree("Git");
   const where = (to: string, label: string): MenuItem => ({
     label,
     disabled: stack.id === to,
@@ -135,6 +136,7 @@ export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[
             },
           },
           ...(compare ? [compare] : []),
+          ...(git ? [git] : []),
           ...(rename ? [{ ...rename, label: "Rename file…" }] : []),
         ] as MenuEntry[])
       : []),

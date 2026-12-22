@@ -47,8 +47,6 @@ export type Stopped = Reply &
   };
 
 export const stateOf = (root: string) => call<RepoState>("git.state", { root });
-/** Starting values for loaders, so a page never blanks while one reads. */
-export const empty = <T>() => ({ initialValue: undefined as T | undefined });
 export type StateAt = { root: string; at: RepoState };
 /** The state with whose it is: right after a switch the last one is another repository's. */
 export const stateAt = async (root: string): Promise<StateAt> => ({

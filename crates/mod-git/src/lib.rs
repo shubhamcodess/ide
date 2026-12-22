@@ -32,6 +32,7 @@ mod replay;
 mod repo;
 mod travel;
 mod undo;
+mod who;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -55,6 +56,9 @@ pub const COMMANDS: &[&str] = &[
     "git.show",
     "git.file",
     "git.blame",
+    "git.history",
+    "git.timeline",
+    "git.web",
     "git.branches",
     "git.tags",
     "git.stashes",
@@ -563,7 +567,8 @@ impl Module for GitModule {
                     .and_then(Value::as_str)
                     .unwrap_or("HEAD")
                     .to_owned();
-                let ctxl = context_lines(&p);
+                let files = p.get("files") != Some(&Value::Bool(false));
+                let ctxl = files.then(|| context_lines(&p));
                 view(&p, move |r| read::show(r, &rev, ctxl)).await
             }
             "git.file" => {
@@ -589,6 +594,15 @@ impl Module for GitModule {
                 let rev = p.get("rev").and_then(Value::as_str).map(str::to_owned);
                 view(&p, move |r| read::blame(r, &path, rev.as_deref())).await
             }
+            "git.history" => {
+                let q: who::HistoryQuery = params(p.clone())?;
+                view(&p, move |r| who::history(r, &q)).await
+            }
+            "git.timeline" => {
+                let q: who::TimelineQuery = params(p.clone())?;
+                view(&p, move |r| who::timeline(r, &q)).await
+            }
+            "git.web" => view(&p, who::web).await,
             "git.branches" => view(&p, read::branches).await,
             "git.tags" => view(&p, read::tags).await,
             "git.stashes" => view(&p, read::stashes).await,

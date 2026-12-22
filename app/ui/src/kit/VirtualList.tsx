@@ -25,15 +25,28 @@ export function VirtualList<T>(props: {
     const count = Math.ceil(height() / props.rowHeight) + OVERSCAN * 2;
     return { first, last: Math.min(props.items.length, first + count) };
   });
-  const slice = createMemo(() =>
-    props.items
-      .slice(range().first, range().last)
-      .map((item, i) => ({ item, index: range().first + i })),
+  // A row that is still in view keeps its element: scrolling builds only what comes in.
+  const slice = createMemo<{ first: number; rows: { item: T; index: number }[] }>(
+    (last) => {
+      const { first } = range();
+      return {
+        first,
+        rows: props.items.slice(first, range().last).map((item, i) => {
+          const was = last.rows[first + i - last.first];
+          return was && was.item === item ? was : { item, index: first + i };
+        }),
+      };
+    },
+    { first: 0, rows: [] },
   );
 
   onMount(() => {
     if (!el) return;
-    const ro = new ResizeObserver(() => setHeight(el?.clientHeight ?? 600));
+    const ro = new ResizeObserver(() => {
+      setHeight(el?.clientHeight ?? 600);
+      // Shown again after it was hidden, the browser may have moved it without saying so.
+      setTop(el?.scrollTop ?? 0);
+    });
     ro.observe(el);
     onCleanup(() => ro.disconnect());
   });
@@ -55,7 +68,7 @@ export function VirtualList<T>(props: {
     >
       <div style={{ height: `${props.items.length * props.rowHeight}px`, position: "relative" }}>
         <div style={{ transform: `translateY(${range().first * props.rowHeight}px)` }}>
-          <For each={slice()}>{(r) => props.children(r.item, r.index)}</For>
+          <For each={slice().rows}>{(r) => props.children(r.item, r.index)}</For>
         </div>
       </div>
     </div>

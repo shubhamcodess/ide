@@ -1,7 +1,9 @@
 /** What a commit, a stash or a comparison holds: message, who, where it is, files by folder. */
-import { createMemo, createResource, createSignal, For, type JSX, Show } from "solid-js";
+
+import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { ago } from "../core/estate";
 import { type MenuEntry, openContextMenu } from "../core/menu";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { copyText } from "../editor/gitActions";
 import { byFolder, type LogCommit, refsOf } from "../editor/graph";
@@ -95,7 +97,7 @@ export function CommitFacts(props: {
     const [first = "", ...rest] = props.s.message.split("\n");
     return { first, rest: rest.join("\n").trim() };
   };
-  const [held] = createResource(
+  const [held] = createRead(
     () => ({ root: props.root, rev: c().sha, tick: gitTick() }),
     (q) =>
       call<{ local: string[]; remote: string[] }>("git.containing", {

@@ -10,6 +10,7 @@ import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
 import { closeDeleted, followMove } from "../editor/apply";
 import { compareBase, compareFiles, compareWithHead, setCompareBase } from "../editor/compare";
+import { openHistory, openTimelineOf } from "../editor/history";
 
 export interface TreeTarget {
   root: string;
@@ -245,6 +246,17 @@ export function treeMenu(t: TreeTarget, reload: (dir: string) => void): MenuEntr
         : []),
     );
   }
+  const at = abs(t.root, t.path).replace(/\/$/, "");
+  items.push("-", {
+    label: "Git",
+    items: [
+      ...(t.dir ? [] : [{ label: "History of the file", run: () => void openHistory(at) }]),
+      {
+        label: t.dir ? "Timeline of the folder" : "Timeline of the file",
+        run: () => void openTimelineOf(at, t.dir),
+      },
+    ],
+  });
   items.push(
     "-",
     { label: "Copy path", run: () => void copy(abs(t.root, t.path).replace(/\/$/, "")) },

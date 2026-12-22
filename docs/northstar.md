@@ -507,7 +507,7 @@ Git gets its own page, like every large part of the product. Aim: no Git task th
 | Worktrees | Start work: ticket or title → branch by the rules → its own worktree, in one step; remove safely; removed ones listed and restored (§8.5) | ✓ |
 | | Copy or move uncommitted work to another worktree | ○ |
 | Graph | Lanes, refs, search, one branch or all, files and diffs of a commit | ✓ |
-| | Search by author, file and date, focus on one branch (✓); changed text, ahead and behind, unpushed marked (○) | ◐ |
+| | Search by author, file and date, focus on one branch; changed text, ahead and behind, unpushed marked | ✓ |
 | On a commit | New branch here, copy | ✓ |
 | | Cherry-pick (one or several), revert, tag, reset (soft, mixed, hard: says what is lost), look at this commit (*detached*), compare with anything, move it and newer ones to another branch, copy as a patch (✓); several at once, fix up into it, apply a patch (○) | ◐ |
 | Rebase | Visual interactive rebase: drag to order, squash, fix up, reword, drop, split; the result previewed in the graph before it runs; continue, skip, stop always in view. Clashes are known beforehand | ✓ |
@@ -517,10 +517,10 @@ Git gets its own page, like every large part of the product. Aim: no Git task th
 | Rescue | The undo list; lost commits found from the reflog, named by what happened; restore a deleted branch or stash | ✓ |
 | | Find the commit that broke it (*bisect*): good and bad buttons, or a test run that answers by itself | ✓ |
 | Who and why | Annotate beside the lines | ✓ |
-| | The author at the end of the current line and in the status bar (off or on); hover with message, pull request and ticket; age colours; authors above classes and methods | ○ |
-| | History of a file, a selection or a method, through renames; step back and forward through a file's versions | ○ |
-| | Timeline of a file or folder: when, how much, by whom; the most changed parts of a repository; contributors | ○ |
-| Compare | Any two of branch, tag, commit, or one with the files as they are now (✓); kept as a list (○) | ◐ |
+| | The author at the end of the current line and in the status bar (off or on); hover with message, pull request and ticket; age colours; authors above classes and methods | ✓ |
+| | History of a file, a selection or a method, through renames; step back and forward through a file's versions | ✓ |
+| | Timeline of a file or folder: when, how much, by whom; the most changed parts of a repository; contributors | ✓ |
+| Compare | Any two of branch, tag, commit, or one with the files as they are now; kept as a list | ✓ |
 | Stashes | Stash all, bring back | ✓ |
 | | See the files and diffs, drop with *Undo* (✓); only some files, into another worktree or a new branch (○) | ◐ |
 | Also | Submodules, tags pushed and deleted, large files (LFS) recognised, sparse checkout, signed commits shown as verified, clean of untracked files with a list first, `.gitignore` from the tree | ◐ |
@@ -1326,7 +1326,9 @@ The UI stage turns the built backend into the product, one phase at a time (§24
   - **U4b, rebase and conflicts (built 2026-12-22).** The visual rebase and the three-way conflict editor, the bar for a half-finished operation, bisect (ADR-0045).
     *Built:* the **conflict editor** (`views/conflicts.tsx`): mine, result, theirs, level with each other; what one side changed is merged; a side, both or the old lines taken per clash, or typed; undo brings back text and choice; who changed each side and why; F7 between clashes, ⌥1–3 to choose; unfinished answers kept while the app is open; settled files opened again; a remembered answer shown to confirm or forget; deleted and binary files as a choice; lock files with the command that rebuilds them. The **visual rebase** (`views/rebase.tsx`): drag, ⌥↑/↓, letters or a menu to order, join, fix up, reword (the whole message), stop to edit or split, leave out; beside it the commits as they will be, what will clash, whether files end up different, and what is on the server already. The **bar** (`views/halfDone.tsx`) on the Git page, in *Changes* and in the editor: where it stands, solve, go on, skip, split, take back. **Bisect:** from a commit that worked, by buttons or by a command in a terminal. The Git views notice what Git did in a terminal when files change or the window comes back. *New backend:* `git.rebase.preview`, `git.rebase.split`, `git.reopen`, `git.bisect.start|mark|stop`; `git.conflicts` names the sides, `git.state` says more. *Fixed:* right after a switch of repository, menus judged by the one before.
     *Checked:* backend tests through the kernel (`tests/replay.rs`), unit tests for the comparison, the merge, the editor and the plan; every step above in Chromium on real repositories, light, dark and narrow; 10,000 lines with 50 clashes open in 50 ms. *Not checked:* the native window by hand, Windows and Linux, a lock file's rebuild command actually run. *Left out here:* differing words marked inside a clash, stacked branches rebased together, updating a branch from its base in one step, several commits chosen in the log at once.
-  - **U4c, who and why.** Author at the line's end, hover, file, selection and method history, timeline, compare anything, graph search.
+  - **U4c, who and why (built 2026-12-22).** The author at the line's end and in the status line, with a card on hover (message, pull request, ticket, history of the line); age tints; authors above classes and methods; history of a file, lines or a method through renames; the timeline; code search, unpushed and incoming commits in the log; comparisons kept as a list. Also, from the product owner's review: every view refreshes in place (ADR-0046).
+    *Checked:* backend tests through the kernel (`tests/who.rs`); in Chromium on a real repository, light, dark and narrow: each of the above, and that a refresh without news takes nothing off the page. Times on a repository of 54,000 commits: authors of a 5,400-line file 3 s (once, then kept), history of a file 0.3 s, of lines 1 s, timeline 3 s, code search 8 s. *Not checked:* the native window by hand, Windows and Linux, pull request pages of servers other than GitHub and GitLab.
+    *Limits:* a timeline reads the last 5,000 commits and lists 200 files, and says when there are more. Tickets open with the setting `git.ticket_link` (`https://…/{ticket}`); a form for it comes with U4d.
   - **U4d, access and the terminal.** Organisations with their keys (tokens, SSH keys, GitHub Apps, `gh`), the binding set by itself or asked for once, `gh` sign-in from the app, rights known beforehand, repairs, rate limits; links and repairs in the terminal. *New backend:* the host interface (ADR-0044).
   - **U4e, pull requests and review.** §9.7: list, review worktree, copy settings, comments in the editor, finish, open one's own (**a sketch of the review page first**). Running uses the terminal and the test and run commands that exist; the Run screens come in U5.
   - **U4f, history and commit help.** Timeline, notes, daily update; identity settings; the commit rule check and message draft; code colours on removed lines in *Unified*.
@@ -1540,6 +1542,9 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-151 | The conflict editor merges by lines itself; Git decides which files clash; changes that touch are a clash, nothing is guessed | 9 |
 | D-152 | A rebase is tried on the side (scratch objects, no ref, index or file touched) and says what will clash before it runs | 9 |
 | D-153 | `rerere` is on for each merge, rebase, cherry-pick and revert unless the person configured it; a remembered answer is confirmed, never taken unseen | 9 |
+| D-154 | Reads refresh in place: the last answer stays, equal parts stay the same objects, differences are updated in their editors (ADR-0046) | 24 |
+| D-155 | One reading of a file's authors serves the column, the line's end, the card and the names above methods; it follows edits and is read again only when Git changed | 9 |
+| D-156 | Web pages open through the system's browser, `http` and `https` only, never through a shell | 9 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

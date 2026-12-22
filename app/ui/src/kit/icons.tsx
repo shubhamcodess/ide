@@ -1,6 +1,7 @@
 // One inline icon set: 24-unit grid, stroke 1.6, square caps, miter joins (docs/ui.md §8).
 const PATHS = {
   search: "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20",
+  clock: "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16zM12 8v4l3 2",
   layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
   file: "M14 3H6v18h12V7zM14 3v4h4",
   folder: "M3 6h6l2 2h10v11H3z",
