@@ -370,6 +370,7 @@ input[type="checkbox"]:indeterminate::before {
 .cm-line-who:hover {
   color: var(--c-fg-2);
 }
+.cm-sticky .cm-uses,
 .cm-sticky .cm-line-who {
   display: none;
 }
@@ -377,8 +378,26 @@ input[type="checkbox"]:indeterminate::before {
 .cm-content.cm-lineWrapping {
   overflow-x: clip;
 }
+/* How often a declaration is used, after its line. */
+.cm-uses {
+  position: absolute;
+  padding-left: 3ch;
+  color: var(--c-fg-3);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2);
+  white-space: pre;
+  cursor: default;
+  user-select: none;
+}
+.cm-uses::after {
+  content: attr(data-text);
+}
+.cm-uses:hover {
+  color: var(--c-accent);
+}
 .cm-authors {
   height: 18px;
+  cursor: default;
   overflow: hidden;
 }
 .cm-authors > * {
@@ -395,7 +414,10 @@ input[type="checkbox"]:indeterminate::before {
   background: transparent;
   color: var(--c-fg-3);
   font: var(--fs-2) / 18px var(--font-ui);
-  cursor: pointer;
+}
+.cm-authors button + button,
+.cm-authors span + button {
+  margin-left: 14px;
 }
 .cm-authors button:hover {
   color: var(--c-accent);

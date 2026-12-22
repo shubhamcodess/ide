@@ -476,7 +476,7 @@
   color: var(--issue);
   font: var(--fs-2) / 18px var(--font-ui);
   white-space: normal;
-  cursor: pointer;
+  cursor: default;
   user-select: none;
 }
 .cm-issue-note[hidden] {
@@ -1603,7 +1603,7 @@
   padding: 1px;
   border-radius: var(--radius-item);
   color: var(--c-fg-3);
-  cursor: pointer;
+  cursor: default;
 }
 .cm-inherit.down {
   color: var(--c-accent);

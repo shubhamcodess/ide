@@ -38,12 +38,12 @@ import { call } from "../core/rpc";
 import { iconElement } from "../kit/icons";
 import { openLog } from "./branches";
 import { headOf } from "./compare";
-import type { OutlineItem } from "./doc";
 import { openHistory } from "./history";
 import { issuesTouched, worstOn } from "./issues";
 import { diffLines } from "./lineDiff";
 import { gitTick, setLineWho, whoAbove, whoAtLine } from "./state";
 import { outlineField, SCOPES, setOutline } from "./sticky";
+import { countsTouched, declarations, endText, inRows, usesElement, usesOf } from "./usages";
 import { WhoCard } from "./WhoCard";
 import { ages, authorsOf, shortName } from "./whoText";
 
@@ -296,15 +296,20 @@ function showChange(root: string, sha: string, c: Commit) {
 
 /** The words are drawn by CSS, so they are never part of the line's text. */
 class LineWho extends WidgetType {
-  constructor(readonly text: string) {
+  constructor(
+    readonly text: string,
+    /** Letters of the usage count before it. */
+    readonly after: number,
+  ) {
     super();
   }
   override eq(o: LineWho) {
-    return o.text === this.text;
+    return o.text === this.text && o.after === this.after;
   }
   toDOM() {
     const el = document.createElement("span");
     el.className = "cm-line-who";
+    if (this.after) el.style.marginLeft = `${this.after + 2}ch`;
     el.dataset.text = this.text;
     return el;
   }
@@ -327,6 +332,7 @@ const currentLine = (file: string, root: () => string | undefined, card: Card) =
           u.docChanged ||
           u.selectionSet ||
           issuesTouched(u.transactions) ||
+          u.transactions.some(countsTouched) ||
           u.startState.field(notes, false) !== u.state.field(notes, false)
         )
           this.decorations = this.build(u.state);
@@ -349,7 +355,10 @@ const currentLine = (file: string, root: () => string | undefined, card: Card) =
         // One note per line: a problem comes first, and the status bar still says who.
         if (worstOn(state, line)) return Decoration.none;
         return Decoration.set(
-          Decoration.widget({ widget: new LineWho(text), side: 1 }).range(line.to),
+          Decoration.widget({
+            widget: new LineWho(text, endText(state, line.to).length),
+            side: 2,
+          }).range(line.to),
         );
       }
       destroy() {
@@ -382,18 +391,26 @@ class Authors extends WidgetType {
     readonly to: number,
     readonly name: string,
     readonly file: string,
+    /** How often it is used, and what to ask for on a click. */
+    readonly uses: string,
+    readonly key: string,
   ) {
     super();
   }
   override eq(o: Authors) {
     return (
-      o.text === this.text && o.indent === this.indent && o.from === this.from && o.to === this.to
+      o.text === this.text &&
+      o.uses === this.uses &&
+      o.key === this.key &&
+      o.indent === this.indent &&
+      o.from === this.from &&
+      o.to === this.to
     );
   }
   override get estimatedHeight() {
     return 18;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const el = document.createElement("div");
     el.className = "cm-authors";
     el.style.paddingLeft = `calc(${this.indent}ch + 6px)`;
@@ -403,6 +420,7 @@ class Authors extends WidgetType {
       const mine = document.createElement("span");
       mine.append(iconElement("user", 11), this.text);
       el.append(mine);
+      this.addUses(el, view);
       return el;
     }
     const b = document.createElement("button");
@@ -415,7 +433,12 @@ class Authors extends WidgetType {
       void openHistory(this.file, { from: this.from, to: this.to, name: this.name });
     });
     el.append(b);
+    this.addUses(el, view);
     return el;
+  }
+  /** After the author, so that a count that comes later moves nothing. */
+  private addUses(el: HTMLElement, view: EditorView) {
+    if (this.uses) el.append(usesElement(view, this.key, this.uses, "button"));
   }
   override ignoreEvent() {
     return true;
@@ -429,46 +452,45 @@ function authorsAbove(state: EditorState, file: string): DecorationSet {
   const read = state.field(known, false);
   const out: Range<Decoration>[] = [];
   const taken = new Set<number>();
-  const visit = (items: OutlineItem[]) => {
-    for (const it of items) {
-      if (!it.generated && SCOPES.test(it.kind) && !/^(package|module|namespace)$/i.test(it.kind)) {
-        const from = it.range.start.line + 1;
-        const to = Math.min(it.range.end.line + 1, doc.lines);
-        if (from <= to && !taken.has(from)) {
-          taken.add(from);
-          const lines: { who: string; time: number; sha: string }[] = [];
-          set.between(doc.line(from).from, doc.line(to).to, (_f, _t, m) => {
-            if (m instanceof Who) lines.push({ who: m.c.author, time: m.c.time, sha: m.sha });
-          });
-          const { names, last } = authorsOf(lines);
-          const start = doc.line(from);
-          const more = names.length > 1 ? ` and ${names.length - 1} more` : "";
-          const text = last
-            ? `${shortName(names[0] ?? "")}${more}, ${ago(last.time)}`
-            : read
-              ? NOT_YET
-              : "";
-          out.push(
-            Decoration.widget({
-              block: true,
-              side: -1,
-              widget: new Authors(
-                text,
-                /^[\t ]*/.exec(start.text)?.[0].replaceAll("\t", " ".repeat(state.tabSize))
-                  .length ?? 0,
-                from,
-                to,
-                it.name,
-                file,
-              ),
-            }).range(start.from),
-          );
-        }
+  for (const d of declarations(state.field(outlineField, false) ?? [])) {
+    const it = d.item;
+    if (SCOPES.test(it.kind)) {
+      const from = it.range.start.line + 1;
+      const to = Math.min(it.range.end.line + 1, doc.lines);
+      if (from <= to && !taken.has(from)) {
+        taken.add(from);
+        const lines: { who: string; time: number; sha: string }[] = [];
+        set.between(doc.line(from).from, doc.line(to).to, (_f, _t, m) => {
+          if (m instanceof Who) lines.push({ who: m.c.author, time: m.c.time, sha: m.sha });
+        });
+        const { names, last } = authorsOf(lines);
+        const start = doc.line(from);
+        const more = names.length > 1 ? ` and ${names.length - 1} more` : "";
+        const text = last
+          ? `${shortName(names[0] ?? "")}${more}, ${ago(last.time)}`
+          : read
+            ? NOT_YET
+            : "";
+        out.push(
+          Decoration.widget({
+            block: true,
+            side: -1,
+            widget: new Authors(
+              text,
+              /^[\t ]*/.exec(start.text)?.[0].replaceAll("\t", " ".repeat(state.tabSize)).length ??
+                0,
+              from,
+              to,
+              it.name,
+              file,
+              text ? usesOf(state, d) : "",
+              d.key,
+            ),
+          }).range(start.from),
+        );
       }
-      if (it.children) visit(it.children);
     }
-  };
-  visit(state.field(outlineField, false) ?? []);
+  }
   return Decoration.set(out, true);
 }
 
@@ -476,7 +498,7 @@ const above = (file: string) =>
   StateField.define<DecorationSet>({
     create: (state) => authorsAbove(state, file),
     update(set, tr) {
-      if (tr.effects.some((e) => e.is(setNotes) || e.is(setOutline)))
+      if (tr.effects.some((e) => e.is(setNotes) || e.is(setOutline)) || countsTouched(tr))
         return authorsAbove(tr.state, file);
       return tr.docChanged ? set.map(tr.changes) : set;
     },
@@ -559,7 +581,7 @@ export class Annotations {
           })
         : [],
       on.includes("line") ? currentLine(file, () => this.base?.root, card) : [],
-      on.includes("above") ? above(file) : [],
+      on.includes("above") ? [inRows.of(true), above(file)] : [],
     ];
   }
 

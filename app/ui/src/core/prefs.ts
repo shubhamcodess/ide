@@ -4,6 +4,7 @@
  * mode. The theme is also cached locally so the first paint has no flash.
  */
 import { createSignal } from "solid-js";
+import { setAutoSave } from "../editor/state";
 import { type Appearance, applyTheme, loadAppearance, saveAppearance } from "../kit/theme";
 import { type Binding, overrides, type PresetId, preset, setKeymap } from "./keymap";
 import { notify } from "./notify";
@@ -30,6 +31,8 @@ export async function loadPrefs() {
       keymap === "vscode" ? "vscode" : "intellij",
       Array.isArray(extra) ? (extra as Binding[]) : [],
     );
+    const auto = read(s.effective, "editor.autosave");
+    if (typeof auto === "boolean") setAutoSave(auto);
     const look = read(s.effective, "ui.appearance") as Partial<Appearance> | undefined;
     if (look && typeof look === "object") {
       const a = { ...loadAppearance(), ...look };
@@ -57,6 +60,11 @@ export async function savePref(key: string, value: unknown): Promise<boolean> {
     notify({ kind: "error", text: `Could not save ${key}: ${e instanceof Error ? e.message : e}` });
     return false;
   }
+}
+
+/** Turns autosave on or off, everywhere the person works. */
+export async function saveAutoSave(on: boolean) {
+  if (await savePref("editor.autosave", on)) setAutoSave(on);
 }
 
 export async function savePreset(id: PresetId) {

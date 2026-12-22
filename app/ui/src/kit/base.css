@@ -38,6 +38,12 @@ textarea,
   user-select: text;
   -webkit-user-select: text;
 }
+/* Where there is text to put a cursor in, the pointer is the text cursor. */
+.cm-content,
+.xterm-screen,
+.selectable {
+  cursor: text;
+}
 img,
 svg,
 a {

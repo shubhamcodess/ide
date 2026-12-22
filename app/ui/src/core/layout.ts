@@ -230,7 +230,10 @@ export function openView(
       (opts.singleton ||
         (opts.props?.path !== undefined &&
           v.props?.path === opts.props.path &&
-          v.props?.root === opts.props.root)),
+          v.props?.root === opts.props.root &&
+          // One file has many comparisons: only the same one comes forward.
+          (type !== "diff" ||
+            ["mode", "rev", "base", "ref", "now"].every((k) => v.props?.[k] === opts.props?.[k])))),
   );
   if (match) {
     // An open view comes forward where it is; the user may have moved it on purpose.

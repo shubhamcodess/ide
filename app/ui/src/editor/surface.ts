@@ -65,17 +65,20 @@ import { editorMenu } from "./menu";
 import { goToDeclaration, isLibrary } from "./navigate";
 import { refreshRunLenses, runGutter } from "./runGutter";
 import {
+  autoSave,
   gitTick,
   openEditors,
   setActiveFile,
   setActiveSurface,
   stickyLinesOn,
   unsavedText,
+  usageCounts,
   whoAbove,
   whoAtLine,
   wrapLines,
 } from "./state";
 import { outlineState, setOutline, stickyLines } from "./sticky";
+import { UsageCounts, usagesExtension } from "./usages";
 
 export interface Cursor {
   line: number;
@@ -406,12 +409,17 @@ const braceIndent = indentService.of((ctx, pos) => {
   return Math.max(0, col);
 });
 
+/** Editors that were closed and still finish their last save, by file. */
+const leaving = new Map<string, Promise<void>>();
+
 export async function openSurface(
   parent: HTMLElement,
   root: string,
   path: string,
   opts: SurfaceOptions = {},
 ): Promise<EditorSurface> {
+  // A tab left a moment ago may still be writing this file.
+  await leaving.get(`${root.replace(/[\\/]+$/, "")}/${path}`);
   const doc = await DocSession.open(root, path);
   const crlf = doc.text.includes("\r\n");
   let tokenTimer: ReturnType<typeof setTimeout> | undefined;
@@ -459,7 +467,10 @@ export async function openSurface(
           (d, current) => {
             issues("server", d);
             setFreshness(view, current ? "current" : "stale");
-            if (current) arrows?.refresh();
+            if (current) {
+              arrows?.refresh();
+              uses?.refresh();
+            }
           },
           () => view.state.doc.toString(),
         )
@@ -482,6 +493,7 @@ export async function openSurface(
   };
   const searchSlot = new Compartment();
   const wrapSlot = new Compartment();
+  const usesSlot = new Compartment();
   const stickySlot = new Compartment();
   const completionSlot = new Compartment();
   /** Completion loads as its own chunk after the file shows; the index answers until the server is ready. */
@@ -508,14 +520,77 @@ export async function openSurface(
     }, 400);
   };
 
-  const saveNow = async () => {
-    const at = view.state.doc;
-    await doc.save();
-    saved = at;
-    opts.onDirty?.(!view.state.doc.eq(saved));
+  let saving: Promise<unknown> = Promise.resolve();
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Saving by itself failed (the file changed outside): it waits for the person to save. */
+  let stuck = false;
+  const isDirty = () => !view.state.doc.eq(saved);
+  /** While it saves by itself, unsaved text is not worth a mark. */
+  const tellDirty = () => opts.onDirty?.(isDirty() && (!autoSave() || stuck));
+  /** One save at a time: the next one must know the version the last one wrote. */
+  const saveNow = () => {
+    clearTimeout(saveTimer);
+    const run = async () => {
+      const at = view.state.doc;
+      await doc.save();
+      saved = at;
+      stuck = false;
+      tellDirty();
+    };
+    const done = saving.then(run);
+    saving = done.catch(() => {});
+    return done;
+  };
+  /** The file and the text here went different ways: the person says which one stays. */
+  const askWhich = () => {
+    const attempt = (run: () => Promise<unknown>) => () => {
+      if (!view.dom.isConnected) return;
+      run().catch(failed);
+    };
+    notify({
+      kind: "error",
+      text: `${path.split("/").pop()} changed outside while you had unsaved text. Nothing was overwritten.`,
+      actions: [
+        {
+          label: "Keep mine",
+          run: attempt(async () => {
+            await doc.reopen(view.state.doc.toString());
+            await saveNow();
+          }),
+        },
+        {
+          label: "Take the file",
+          run: attempt(async () => {
+            const f = await call<{ text: string | null }>("file.read", { root, path });
+            if (f.text != null) await take(f.text, true);
+          }),
+        },
+      ],
+    });
+  };
+  const failed = (e: unknown) => {
+    stuck = true;
+    tellDirty();
+    const m = e instanceof Error ? e.message : String(e);
+    if (!/changed on disk/.test(m)) opts.onError?.(m);
+    // Its tab was left: it asks when the tab is shown again.
+    else if (view.dom.isConnected) askWhich();
+  };
+  const autoSaveNow = async () => {
+    clearTimeout(saveTimer);
+    if (!autoSave() || stuck || reloading || !isDirty()) return;
+    try {
+      await saveNow();
+    } catch (e) {
+      failed(e);
+    }
+  };
+  const autoSaveSoon = () => {
+    clearTimeout(saveTimer);
+    if (autoSave()) saveTimer = setTimeout(() => void autoSaveNow(), 1000);
   };
   const save = () => {
-    saveNow().catch((e: Error) => opts.onError?.(e.message));
+    saveNow().catch(failed);
     return true;
   };
 
@@ -541,6 +616,7 @@ export async function openSurface(
           },
         }),
         lsp ? inheritGutter(lsp, activate) : [],
+        usesSlot.of([]),
         doc.snap.language === "java" || doc.snap.language === "kotlin" ? runGutter : [],
         who?.extension ?? [],
         changes?.extension ?? [],
@@ -616,7 +692,8 @@ export async function openSurface(
                 refreshTokens();
                 refreshStructure();
               });
-            opts.onDirty?.(!u.state.doc.eq(saved));
+            tellDirty();
+            autoSaveSoon();
           } else if (u.viewportChanged) {
             refreshTokens();
           }
@@ -631,9 +708,25 @@ export async function openSurface(
   });
 
   const arrows = lsp ? new Inheritance(view, lsp) : null;
+  const uses = lsp ? new UsageCounts(view, lsp) : null;
   let saved = view.state.doc;
   let reloading = false;
 
+  /** Shows the file as it is on disk; with `undoable`, one undo brings the own text back. */
+  const take = async (disk: string, undoable: boolean) => {
+    reloading = true;
+    try {
+      surface.setText(disk, undoable);
+    } finally {
+      reloading = false;
+    }
+    await doc.reopen(disk);
+    saved = view.state.doc;
+    stuck = false;
+    tellDirty();
+    refreshTokens();
+    refreshStructure();
+  };
   /** Takes the file from disk if it changed outside and nothing here is unsaved. */
   const reloadFromDisk = async () => {
     let disk: string | null;
@@ -653,17 +746,7 @@ export async function openSurface(
     if (!view.state.doc.eq(saved)) return;
     const cur = view.state.doc.toString();
     if (disk == null || disk === cur || !view.state.doc.eq(saved)) return;
-    reloading = true;
-    try {
-      surface.setText(disk, false);
-    } finally {
-      reloading = false;
-    }
-    await doc.reopen(disk);
-    saved = view.state.doc;
-    opts.onDirty?.(false);
-    refreshTokens();
-    refreshStructure();
+    await take(disk, false);
   };
   const onFocus = () => {
     void reloadFromDisk();
@@ -671,11 +754,14 @@ export async function openSurface(
     void changes?.reload();
     // A class that implements this one may have been added meanwhile.
     arrows?.refresh(true);
+    uses?.refresh();
   };
+  const onBlur = () => void autoSaveNow();
   const onVisible = () => {
     if (document.visibilityState === "visible") onFocus();
   };
   window.addEventListener("focus", onFocus);
+  window.addEventListener("blur", onBlur);
   document.addEventListener("visibilitychange", onVisible);
 
   // First colours straight from the open snapshot (whole file).
@@ -701,11 +787,12 @@ export async function openSurface(
   unsavedText.delete(file);
   if (kept && kept.text !== doc.text) {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: kept.text } });
-    if (kept.saved !== doc.text)
-      notify({
-        kind: "error",
-        text: `${path} changed on disk while its tab was hidden; your unsaved text is kept (save to overwrite).`,
-      });
+    if (kept.saved !== doc.text) {
+      // Not by itself: that would lose what was written outside.
+      stuck = true;
+      tellDirty();
+      askWhich();
+    }
   }
 
   view.dispatch({ effects: setFolds.of(doc.snap.folding ?? []) });
@@ -714,6 +801,25 @@ export async function openSurface(
   who?.attach(view);
   const dropGit = createRoot((dispose) => {
     createEffect(on(gitTick, () => void changes?.reload(), { defer: true }));
+    createEffect(
+      on(usageCounts, (shown) => {
+        if (!lsp) return;
+        view.dispatch({
+          effects: usesSlot.reconfigure(shown ? usagesExtension(lsp, activate) : []),
+        });
+        if (shown) uses?.refresh();
+      }),
+    );
+    createEffect(
+      on(
+        autoSave,
+        () => {
+          tellDirty();
+          if (isDirty()) autoSaveSoon();
+        },
+        { defer: true },
+      ),
+    );
     createEffect(
       on([() => isAnnotated(file), whoAtLine, whoAbove, gitTick], () => void who?.sync()),
     );
@@ -863,6 +969,8 @@ export async function openSurface(
     },
     destroy() {
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+      clearTimeout(saveTimer);
       document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(tokenTimer);
       clearTimeout(structureTimer);
@@ -871,15 +979,25 @@ export async function openSurface(
       changes?.destroy();
       who?.destroy();
       arrows?.destroy();
+      uses?.destroy();
       lsp?.dispose();
       if (openEditors.get(file) === surface) {
         openEditors.delete(file);
         // Keep unsaved text for when the tab is shown again (tabs unmount when hidden).
-        if (!view.state.doc.eq(saved))
-          unsavedText.set(file, { text: view.state.doc.toString(), saved: saved.toString() });
+        if (isDirty()) {
+          const mine = { text: view.state.doc.toString(), saved: saved.toString() };
+          unsavedText.set(file, mine);
+          void autoSaveNow().then(() => {
+            if (!isDirty() && unsavedText.get(file) === mine) unsavedText.delete(file);
+          });
+        }
       }
       view.destroy();
-      doc.close();
+      const last = saving.then(() => {
+        doc.close();
+        if (leaving.get(file) === last) leaving.delete(file);
+      });
+      leaving.set(file, last);
     },
   };
   if (!openEditors.has(file)) openEditors.set(file, surface);

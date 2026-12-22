@@ -109,6 +109,14 @@ export function setStickyLines(on: boolean) {
 export const [whoAtLine, setWhoAtLine] = remembered("editor.who", true);
 /** Authors above classes and methods (on by default, as in IntelliJ). */
 export const [whoAbove, setWhoAbove] = remembered("editor.authors", true);
+/** How often classes, methods and fields are used, beside them (on by default, as in IntelliJ). */
+export const [usageCounts, setUsageCounts] = remembered("editor.usages", true);
+/**
+ * Saves by itself: a second after typing stops, and when the window or the tab
+ * is left. Follows the person as the setting `editor.autosave` (core/prefs.ts);
+ * the copy here is for the first paint. Off until switched on.
+ */
+export const [autoSave, setAutoSave] = remembered("editor.autosave", false);
 /** Who last changed the cursor's line, by absolute path. */
 export const [lineWho, setLineWho] = createStore<
   Record<string, { text: string; title: string; show?: () => void } | undefined>

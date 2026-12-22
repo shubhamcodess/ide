@@ -19,6 +19,7 @@ mod actions;
 mod debug;
 mod inherit;
 mod library;
+mod usages;
 use crate::servers::{self, Language, Probe};
 
 /// Commands this module contributes.
@@ -46,6 +47,7 @@ pub const COMMANDS: &[&str] = &[
     "lsp.super",
     "lsp.inheritance",
     "lsp.relatives",
+    "lsp.usages",
     "lsp.change_signature",
     "lsp.files_changed",
     "lsp.extract",
@@ -1689,6 +1691,7 @@ impl Module for LspModule {
             "lsp.library" => inner.library(ctx, params(p)?).await,
             "lsp.inheritance" => inner.inheritance(params(p)?).await,
             "lsp.relatives" => inner.relatives(params(p)?).await,
+            "lsp.usages" => inner.usages(params(p)?).await,
             "lsp.super" => inner.super_of(params(p)?).await,
             "lsp.rename" => inner.rename(ctx, params(p)?).await,
             "lsp.change_signature" => inner.change_signature(params(p)?).await,

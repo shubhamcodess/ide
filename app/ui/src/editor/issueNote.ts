@@ -147,10 +147,14 @@ export const issueNote = (open: (view: EditorView, at: number) => void) =>
       read(v: EditorView): Placed {
         if (!this.now || this.now.from > v.state.doc.length) return null;
         const line = v.state.doc.lineAt(this.now.from);
-        const end = v.coordsAtPos(line.to, -1) ?? v.coordsAtPos(line.to);
+        let end: { left: number; right: number; top: number; bottom: number } | null =
+          v.coordsAtPos(line.to, -1) ?? v.coordsAtPos(line.to);
         const at = v.domAtPos(line.from).node;
         const el = (at instanceof HTMLElement ? at : at.parentElement)?.closest(".cm-line");
         if (!end || !el) return null;
+        // It goes after the usage count at the line's end.
+        const uses = el.querySelector(".cm-uses")?.getBoundingClientRect();
+        if (uses) end = { ...end, right: uses.right };
         if (!this.textWidth) {
           const ctx = document.createElement("canvas").getContext("2d");
           if (ctx) {

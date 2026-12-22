@@ -34,12 +34,15 @@ import {
   activeFile,
   activeOutline,
   activeSurface,
+  autoSave,
   setRevealTick,
   setStickyLines,
+  setUsageCounts,
   setWhoAbove,
   setWhoAtLine,
   setWrapLines,
   stickyLinesOn,
+  usageCounts,
   whoAbove,
   whoAtLine,
   wrapLines,
@@ -75,7 +78,7 @@ import {
 import { history, markRead, notify } from "./notify";
 import { pickFolder } from "./os";
 import { openPalette, openPicker, type PickItem } from "./palette";
-import { saveAppearancePref, savePreset } from "./prefs";
+import { saveAppearancePref, saveAutoSave, savePreset } from "./prefs";
 import { call } from "./rpc";
 
 export interface Command {
@@ -455,6 +458,23 @@ export function commands(): Command[] {
       title: "Authors above classes and methods (on or off)",
       category: "Git",
       run: () => setWhoAbove(!whoAbove()),
+    },
+    {
+      id: "editor.toggleUsages",
+      title: "Usage counts beside classes, methods and fields (on or off)",
+      category: "View",
+      run: () => setUsageCounts(!usageCounts()),
+    },
+    {
+      id: "editor.toggleAutosave",
+      title: "Autosave (on or off)",
+      category: "File",
+      run: () => {
+        const on = !autoSave();
+        void saveAutoSave(on).then(() =>
+          notify({ kind: "info", text: `Autosave is ${autoSave() ? "on" : "off"}.` }),
+        );
+      },
     },
     {
       id: "git.compareWithHead",

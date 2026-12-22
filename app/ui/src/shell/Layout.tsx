@@ -19,6 +19,7 @@ import {
   setLens,
   stacks,
   toggleStack,
+  type ViewInst,
   type Workspace,
 } from "../core/layout";
 import { openContextMenu } from "../core/menu";
@@ -26,6 +27,7 @@ import { dirtyFiles, goneFiles } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { VIEW_TYPES, viewTitle } from "../views/registry";
+import { folderOf, splitName, tabLabel } from "./tabLabel";
 import { stackMenu, tabMenu } from "./tabMenu";
 
 const fileOfView = (v: { type: string; props?: Record<string, string> }) =>
@@ -36,6 +38,68 @@ const dirtyOf = (v: { type: string; props?: Record<string, string> }) =>
   Boolean(dirtyFiles[fileOfView(v)]);
 const goneOf = (v: { type: string; props?: Record<string, string> }) =>
   Boolean(goneFiles[fileOfView(v)]);
+
+/** Says in words what the tab shows by its look. */
+function tabTitle(v: ViewInst): string | undefined {
+  const l = tabLabel(v);
+  if (!l) return undefined;
+  if (l.against) return `${l.file}\nComparison (${l.against}), read only`;
+  const state = goneOf(v)
+    ? "Deleted from disk"
+    : l.readOnly
+      ? "Library source, read only"
+      : dirtyOf(v)
+        ? "Not saved yet"
+        : "";
+  return state ? `${l.file}\n${state}` : l.file;
+}
+
+/** A tab's icon and name: a file, a read-only source or a comparison, never to be mixed up. */
+function TabName(props: { view: ViewInst; ws: Workspace; stack: StackNode }) {
+  const label = () => tabLabel(props.view);
+  const icon = () => {
+    const l = label();
+    if (l?.against) return "compare";
+    if (l?.readOnly) return "lock";
+    return VIEW_TYPES[props.view.type]?.icon ?? "file";
+  };
+  const parts = () => splitName(label()?.name ?? "");
+  const folder = () => {
+    const file = label()?.file;
+    if (!file) return "";
+    const open = props.stack.views.flatMap((id) => {
+      const v = props.ws.views[id];
+      return (v && tabLabel(v)?.file) || [];
+    });
+    return folderOf(file, open);
+  };
+  return (
+    <>
+      <Icon name={icon()} size={14} />
+      <Show when={label()} fallback={<span class="truncate">{viewTitle(props.view)}</span>}>
+        {(l) => (
+          <>
+            <span
+              class="tab-name"
+              classList={{ "tab-gone": goneOf(props.view), long: (label()?.name.length ?? 0) > 26 }}
+            >
+              <Show when={parts()[0]}>
+                <span class="tab-start">{parts()[0]}</span>
+              </Show>
+              <span>{parts()[1]}</span>
+            </span>
+            <Show when={folder()}>
+              <span class="tab-folder truncate">{folder()}</span>
+            </Show>
+            <Show when={l().against}>
+              <span class="tab-against truncate">{l().against}</span>
+            </Show>
+          </>
+        )}
+      </Show>
+    </>
+  );
+}
 
 const DOCK_NAME: Record<string, string> = {
   left: "left",
@@ -185,7 +249,11 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                     {(view) => (
                       <div
                         class="tab"
-                        classList={{ on: props.stack.active === id }}
+                        classList={{
+                          on: props.stack.active === id,
+                          unsaved: dirtyOf(view()),
+                          against: Boolean(tabLabel(view())?.against),
+                        }}
                         role="tab"
                         aria-selected={props.stack.active === id}
                         tabIndex={props.stack.active === id ? 0 : -1}
@@ -221,21 +289,14 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                           e.preventDefault();
                           openContextMenu(e.clientX, e.clientY, tabMenu(props.ws, props.stack, id));
                         }}
-                        title={
-                          view().type === "editor" && view().props?.root
-                            ? `${view().props?.root?.replace(/[\\/]+$/, "")}/${view().props?.path}`
-                            : undefined
-                        }
+                        title={tabTitle(view())}
                       >
-                        <Icon name={VIEW_TYPES[view().type]?.icon ?? "file"} size={14} />
-                        <span class="truncate" classList={{ "tab-gone": goneOf(view()) }}>
-                          {viewTitle(view())}
-                        </span>
+                        <TabName view={view()} ws={props.ws} stack={props.stack} />
                         <button
                           type="button"
                           class="tab-x"
                           classList={{ dirty: dirtyOf(view()) }}
-                          aria-label="Close"
+                          aria-label={dirtyOf(view()) ? "Close (not saved)" : "Close"}
                           onClick={(e) => {
                             e.stopPropagation();
                             closeView(id);

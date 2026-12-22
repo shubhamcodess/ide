@@ -3,6 +3,7 @@ const PATHS = {
   search: "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20",
   clock: "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16zM12 8v4l3 2",
   layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
+  compare: "M3 4h7v16H3zM14 4h7v16h-7zM5.5 9h2M5.5 13h2M16.5 9h2M16.5 13h2",
   file: "M14 3H6v18h12V7zM14 3v4h4",
   folder: "M3 6h6l2 2h10v11H3z",
   terminal: "M4 5h16v14H4zM7 9l3 3-3 3M12 15h5",

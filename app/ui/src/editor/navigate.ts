@@ -2,12 +2,14 @@
  * Navigation results from the language server: one location opens directly;
  * several (usages, implementations) go to the References view.
  */
+
 import { createSignal } from "solid-js";
 import { openView, ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import { goTo } from "./goto";
+import { isLibrary } from "./library";
 import type { LocateKind, Location, LspFile } from "./lsp";
 import { activeSurface, withWork } from "./state";
 import type { EditorSurface } from "./surface";
@@ -37,7 +39,7 @@ export function relative(path: string | null): { root: string; path: string } | 
 }
 
 /** Where library sources are kept; files there are read-only and need no server. */
-export const isLibrary = (root: string) => /[\\/]lsp[\\/]library$/.test(root);
+export { isLibrary };
 
 /** A class of a library, from its sources or decompiled, opened read-only. */
 async function showLibrary(l: Location) {

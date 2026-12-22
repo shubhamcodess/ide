@@ -25,12 +25,26 @@ import {
   locked,
   readSettings,
   saveAppearancePref,
+  saveAutoSave,
   saveOverrides,
   savePref,
   savePreset,
 } from "../core/prefs";
 import { createRead } from "../core/read";
 import { status } from "../core/rpc";
+import {
+  autoSave,
+  setStickyLines,
+  setUsageCounts,
+  setWhoAbove,
+  setWhoAtLine,
+  setWrapLines,
+  stickyLinesOn,
+  usageCounts,
+  whoAbove,
+  whoAtLine,
+  wrapLines,
+} from "../editor/state";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import {
@@ -79,6 +93,20 @@ function Choice<T extends string>(props: {
   );
 }
 
+function OnOff(props: { value: boolean; disabled?: boolean; onPick: (on: boolean) => void }) {
+  return (
+    <Choice
+      value={props.value ? "on" : "off"}
+      disabled={props.disabled}
+      options={[
+        ["on", "On"],
+        ["off", "Off"],
+      ]}
+      onPick={(v) => props.onPick(v === "on")}
+    />
+  );
+}
+
 interface Row {
   key: string;
   section: string;
@@ -87,7 +115,7 @@ interface Row {
   control: () => JSX.Element;
 }
 
-const SECTIONS = ["Appearance", "Keymap", "Advanced", "Organisation"] as const;
+const SECTIONS = ["Appearance", "Editor", "Keymap", "Advanced", "Organisation"] as const;
 
 export function Settings() {
   const [section, setSection] = createSignal<string>("Appearance");
@@ -180,6 +208,74 @@ export function Settings() {
       ),
     },
     {
+      key: "editor.autosave",
+      section: "Editor",
+      title: "Autosave",
+      description:
+        "Saves a second after you stop typing, and when you leave the tab or the window. A file that changed outside is never overwritten.",
+      control: () => (
+        <OnOff
+          value={autoSave()}
+          disabled={isLocked("editor.autosave")}
+          onPick={(on) => void saveAutoSave(on)}
+        />
+      ),
+    },
+    {
+      key: "ui.editor.usages",
+      section: "Editor",
+      title: "Usage counts",
+      description:
+        "How often classes, methods and fields are used, beside them. Click a count to list the usages.",
+      control: () => (
+        <OnOff
+          value={usageCounts()}
+          disabled={isLocked("ui.editor.usages")}
+          onPick={setUsageCounts}
+        />
+      ),
+    },
+    {
+      key: "ui.editor.authors",
+      section: "Editor",
+      title: "Authors above classes and methods",
+      description: "Who changed them, and when.",
+      control: () => (
+        <OnOff value={whoAbove()} disabled={isLocked("ui.editor.authors")} onPick={setWhoAbove} />
+      ),
+    },
+    {
+      key: "ui.editor.who",
+      section: "Editor",
+      title: "Author at the end of the line",
+      description: "Who changed the line the cursor is on.",
+      control: () => (
+        <OnOff value={whoAtLine()} disabled={isLocked("ui.editor.who")} onPick={setWhoAtLine} />
+      ),
+    },
+    {
+      key: "ui.editor.wrap",
+      section: "Editor",
+      title: "Wrap long lines",
+      description: "Off, long lines scroll sideways.",
+      control: () => (
+        <OnOff value={wrapLines()} disabled={isLocked("ui.editor.wrap")} onPick={setWrapLines} />
+      ),
+    },
+    {
+      key: "ui.editor.sticky",
+      section: "Editor",
+      title: "Pin class and method lines",
+      description: "The lines around the code in view stay at the top while scrolling.",
+      control: () => (
+        <OnOff
+          value={stickyLinesOn()}
+          disabled={isLocked("ui.editor.sticky")}
+          onPick={setStickyLines}
+        />
+      ),
+    },
+    {
       key: "editor.keymap",
       section: "Keymap",
       title: "Keymap",
@@ -199,7 +295,7 @@ export function Settings() {
     const eff = data()?.effective;
     if (!eff) return [];
     return flatten(eff)
-      .filter(([k]) => !k.startsWith("ui.") && k !== "editor.keymap")
+      .filter(([k]) => !k.startsWith("ui.") && !known.some((r) => r.key === k))
       .map(([key, value]) => ({
         key,
         section: isLocked(key) ? "Organisation" : "Advanced",

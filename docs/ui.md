@@ -40,7 +40,7 @@ the product owner's own list.
 - No accent stripe down one side of a box, row, selected line or the tool in front in the dock. Selection is a background (product owner, 2026-12-19).
 - No icon off-centre in its button: icon-only buttons use `.icon-btn`, or set `padding: 0` with grid centring (the browser's default button padding pushes a small icon aside). The smoke test checks every visible one.
 - No wavy (squiggly) underline for problems. A problem is a pale wash of its colour over the exact range (danger, amber, neutral for unresolved or not indexed), with a hair-thin solid underline only where the wash would be too faint; details on hover (product owner, 2026-12-19; built in the U3 opening batch).
-- No dots or shapes in the gutter for problems: that place means breakpoints, run icons, inheritance arrows and changes. Its columns keep their width, so nothing moves when marks arrive. A problem colours its line number (errors also bold) and its word; the cursor's line shows the message. One note beside a line, never two: a problem before the author. A long message is said in fewer words and wraps over the empty space beside the code; it covers no code and moves no line, and a click opens the card with all of it. Without room for most of it, only its sign shows.
+- No dots or shapes in the gutter for problems: that place means breakpoints, run icons, inheritance arrows and changes. Its columns keep their width, so nothing moves when marks arrive. A problem colours its line number (errors also bold) and its word; the cursor's line shows the message. One note beside a line, never two: a problem before the author. A long message is said in fewer words and wraps over the empty space beside the code; it covers no code and moves no line, and a click opens the card with all of it. Without room for most of it, only its sign shows. Usage counts (`3 usages`) stand in the authors' row after the author, else at the line's end before the note; faint, never moving code, and silent where zero would mislead (tests, endpoints, overrides).
 - No browser-like window chrome: on macOS the traffic lights sit in the app's own top bar, never above it in a separate title strip.
 - No floating cards with gaps and shadows; no cards inside cards; no card per item.
 - No hard offset ("neo-brutalist") shadows. No shadows at all except one for overlays.
@@ -216,7 +216,7 @@ agent edits and pull requests. No screen draws its own.
 |---|---|
 | Button | 26 px, 4 px radius, 1 px `line`, `control` fill. Variants: default, primary (accent fill, `on-accent` text, one per region), ghost (no border until hover), danger (danger text and border). `sm` 22 px. |
 | Icon button | 24 px square, ghost by default; `on` state = `control-active` fill + accent icon. |
-| Tab | Flush cells divided by 1 px lines. Active tab takes the content's surface (`canvas`) and loses its bottom line, so it joins the content; inactive tabs sit on `panel`. No top or bottom accent bar. |
+| Tab | Flush cells divided by 1 px lines. Active tab takes the content's surface (`canvas`) and loses its bottom line, so it joins the content; inactive tabs sit on `panel`. No top or bottom accent bar. A file shows its name; unsaved text an accent dot in place of the close button and the name in `fg`; a library source a lock. A comparison never passes for the file: its own two-page icon and a small tag (`vs HEAD`, a commit). Files of one name add the folder that tells them apart, in `fg-3`. A long name gives up its middle, never its ending; the tooltip has the path and the state in words. |
 | Stack | No radius, no shadow. Focused stack: its tab bar's active tab text in `fg`, others `fg-2`; no glowing outline. |
 | Row (list, tree, table) | 26 px, full width, hover `control`, selected `accent-soft` background with `fg` text. No left stripe. |
 | Chip | 18 px, 2 px radius, 1 px line, 10.5 px text. Only for a real state or count; at most one per row. |
@@ -259,7 +259,8 @@ The product owner's rule (2026-12-19): nothing may feel like a website. The base
 - **Selection.** Chrome text (tabs, menus, trees, buttons, labels, headers, status line) is not
   selectable. Text people work with is: the editor, the terminal, inputs, and anything marked
   `.selectable` (error messages, log output, paths shown for copying).
-- **Pointer.** The arrow cursor everywhere, buttons included, as in native apps. The hand only
+- **Pointer.** The text cursor over text one can put a cursor in or select (code, terminal, inputs,
+  `.selectable`); the arrow everywhere else, buttons, gutters and notes in the code included, as in native apps. The hand only
   on real links: ⌘/Ctrl+click navigation in code and links to the web.
 - **Context menu.** Never the browser's (Back, Reload, Inspect). Our own menu where there is
   something to do (section 10 "Context menu"); text fields keep the system's Cut/Copy/Paste.

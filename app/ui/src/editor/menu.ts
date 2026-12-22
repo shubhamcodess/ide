@@ -7,7 +7,7 @@ import type { EditorView } from "@codemirror/view";
 import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
 import type { LspFile } from "./lsp";
-import { whoAbove, whoAtLine } from "./state";
+import { usageCounts, whoAbove, whoAtLine } from "./state";
 
 async function copy(text: string) {
   try {
@@ -127,6 +127,10 @@ export function editorMenu(view: EditorView, lsp: LspFile | null): MenuEntry[] {
     "-",
     code("Format file", "code.format"),
     code("Organise imports", "code.organizeImports"),
+    {
+      label: usageCounts() ? "Hide usage counts" : "Show usage counts",
+      command: "editor.toggleUsages",
+    },
     { label: "Find in file", command: "edit.find" },
   ];
 }

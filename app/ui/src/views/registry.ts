@@ -175,7 +175,7 @@ export const VIEW_TYPES: Record<string, ViewType> = {
   },
   diff: {
     title: "Diff",
-    icon: "layers",
+    icon: "compare",
     home: "main",
     singleton: false,
     component: pick(diffView, "Diff"),

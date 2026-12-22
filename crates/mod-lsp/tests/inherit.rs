@@ -258,5 +258,19 @@ async fn arrows_up_and_down_a_hierarchy() {
         .await;
         assert_eq!(names(&r), want, "{} {line} {dir}: {r}", f.display());
     }
+
+    // Usages in both modules, in the order asked: the type, `send` (called
+    // through the interface), a method nobody calls and the field.
+    let count = |f: &PathBuf, at: Value| {
+        let q = json!({ "path": f, "at": at });
+        let k = &k;
+        async move { call(k, "lsp.usages", q).await["counts"].clone() }
+    };
+    let at = |line: u32, character: u32| json!({ "line": line, "character": character });
+    let pay_counts = count(&pay, json!([at(2, 17), at(3, 9), at(7, 14)])).await;
+    assert!(pay_counts[0].as_u64().unwrap() >= 4, "{pay_counts}");
+    assert_eq!(pay_counts[1], 1);
+    assert_eq!(pay_counts[2], 0);
+    assert_eq!(count(&using, json!([at(5, 15)])).await, json!([1]));
     k.shutdown().await.unwrap();
 }
