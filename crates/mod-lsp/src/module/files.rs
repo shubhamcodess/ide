@@ -48,6 +48,12 @@ pub(super) struct WillRename {
     to: PathBuf,
 }
 
+/// `lsp.build_state` and `lsp.load_build`: the build a file belongs to.
+#[derive(Debug, Deserialize)]
+pub(super) struct BuildOf {
+    path: PathBuf,
+}
+
 /// How the generated Java project was made, to make it again when source
 /// folders come or go while the server runs.
 pub(super) struct Layout {
@@ -221,6 +227,85 @@ impl Server {
 }
 
 impl Inner {
+    /// Whether the libraries of a file's build are the ones its files ask for:
+    /// `fresh`, `stale`, `none` (never resolved) or `unreadable`.
+    pub(super) async fn build_state(&self, q: BuildOf) -> Result<Value, PluginError> {
+        let root = find_root(&real(&q.path));
+        let (tool, status) = match mod_build::read(&root) {
+            Ok(None) => return Ok(json!({ "root": root, "tool": null, "status": "none" })),
+            Err(e) => {
+                // Half written, or broken: its own problems say where.
+                tracing::debug!(error = %e, "build files not read");
+                let maven = root.join("pom.xml").is_file();
+                (
+                    json!(if maven { "maven" } else { "gradle" }),
+                    json!("unreadable"),
+                )
+            }
+            Ok(Some(p)) => {
+                let known = self
+                    .ctx()?
+                    .invoke("build.classpath", json!({ "path": root }))
+                    .await?;
+                (json!(p.tool), known["status"].clone())
+            }
+        };
+        Ok(json!({ "root": root, "tool": tool, "status": status }))
+    }
+
+    /// Runs the build tool for its libraries and hands them to the running
+    /// server, which goes on with its open files: no restart.
+    pub(super) async fn load_build(&self, q: BuildOf) -> Result<Value, PluginError> {
+        let ctx = self.ctx()?;
+        let root = find_root(&real(&q.path));
+        if !super::trusted(ctx.setting("trust.folders").as_ref(), &root) {
+            return Ok(json!({ "root": root, "status": "untrusted", "reason": super::UNTRUSTED }));
+        }
+        // Not while the same repository's server resolves them to start.
+        let gate = self.service_gate(&format!("start-{}", root.display()));
+        let _loading = gate.lock().await;
+        let r = ctx
+            .invoke(
+                "build.classpath",
+                json!({ "path": root, "resolve": true, "force": true }),
+            )
+            .await?;
+        if r["status"] == "failed" {
+            return Ok(json!({ "root": root, "status": "failed", "reason": r["reason"] }));
+        }
+        let key = Key {
+            lang: Language::Java,
+            root: root.clone(),
+        };
+        let mut restart = false;
+        if let Some(s) = self.live(&key).await
+            && let Some(l) = &s.layout
+        {
+            if let Some(f) = r["fingerprint"].as_str() {
+                f.clone_into(&mut lock(&l.fingerprint));
+            }
+            // Another Java version is another JDK: only a new start takes it.
+            let wanted = mod_toolchains::requirements(&root).first().map(|r| r.major);
+            restart = wanted.is_some() && wanted != l.java_major;
+            if !restart {
+                s.relink();
+                self.news.send_modify(|_| {});
+            }
+        }
+        let jars: std::collections::BTreeSet<PathBuf> =
+            serde_json::from_value::<mod_build::classpath::Classpath>(r["classpath"].clone())
+                .map(|c| {
+                    c.modules
+                        .into_values()
+                        .flat_map(std::collections::BTreeMap::into_values)
+                        .flat_map(|s| s.compile.into_iter().chain(s.runtime))
+                        .filter(|p| p.extension().is_some_and(|e| e == "jar"))
+                        .collect()
+                })
+                .unwrap_or_default();
+        Ok(json!({ "root": root, "status": "loaded", "libraries": jars.len(), "restart": restart }))
+    }
+
     pub(super) fn files_changed(&self, q: FilesChanged) -> Result<Value, PluginError> {
         let mut events = Vec::with_capacity(q.changes.len());
         for c in q.changes {

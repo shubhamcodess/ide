@@ -218,3 +218,123 @@ async fn files_come_and_go_without_a_restart() {
     .await;
     k.shutdown().await.unwrap();
 }
+
+/// A changed build file: its new library is there after `lsp.load_build`,
+/// in the same server, and a build that fails says why and breaks nothing.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_build_is_loaded_into_the_running_server() {
+    if std::env::var_os("JDTLS_HOME").is_none() {
+        eprintln!("skipped: JDTLS_HOME is not set");
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path().canonicalize().unwrap();
+    // A library of one class.
+    let lib = write(
+        &base,
+        "lib/org/mail/Mail.java",
+        "package org.mail;\npublic class Mail {}\n",
+    );
+    let dir = base.join("lib");
+    let run = |cmd: &str, args: &[&str]| {
+        let done = std::process::Command::new(cmd)
+            .args(args)
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(done.success(), "{cmd}");
+    };
+    run("javac", &["--release", "17", lib.to_str().unwrap()]);
+    run("jar", &["cf", "mail.jar", "org"]);
+    // Stands in for Maven: it knows the library once the pom asks for it.
+    let root = base.join("repo");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    let pom = |more: &str| {
+        format!(
+            "<project><modelVersion>4.0.0</modelVersion><groupId>a</groupId><artifactId>shop</artifactId><version>1</version>{more}</project>"
+        )
+    };
+    let mail = "<dependencies><dependency><groupId>org.mail</groupId><artifactId>mail</artifactId><version>1</version></dependency></dependencies>";
+    write(&root, "pom.xml", &pom(""));
+    write(
+        &root,
+        "mvnw",
+        &format!(
+            "mkdir -p target; : > target/classpath-deps.txt\ngrep -q broken pom.xml && echo '[ERROR] Could not find artifact x:broken:jar:1 -> [Help 1]' && exit 1\ngrep -q org.mail pom.xml && echo '   org.mail:mail:jar:1:compile:{}/mail.jar' >> target/classpath-deps.txt\nexit 0\n",
+            dir.display()
+        ),
+    );
+    let text = "package com.acme;\npublic class App {\n  org.mail.Mail mail;\n}\n";
+    let app = write(&root, "src/main/java/com/acme/App.java", text);
+    let mut c = KernelConfig::new(core_settings::Paths::under(base.join("home")));
+    c.secrets = Arc::new(core_secrets::MemoryStore::default());
+    c.api_enabled = false;
+    c.snapshot_every = 0;
+    c.modules = vec![
+        mod_build::BuildSystemModule::bundle(),
+        mod_lsp::LspModule::bundle(),
+    ];
+    let k = Kernel::start(c).await.unwrap();
+    let file = root.join("pom.xml");
+    let of = json!({ "path": file });
+    let state = call(&k, "lsp.build_state", of.clone()).await;
+    assert_eq!(
+        (&state["tool"], &state["status"]),
+        (&json!("maven"), &json!("none")),
+        "{state}"
+    );
+    let r = call(&k, "lsp.load_build", of.clone()).await;
+    assert_eq!(r["status"], "untrusted", "{r}");
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .set_user("trust.folders", json!([root]))
+        .unwrap();
+
+    call(&k, "lsp.open", json!({ "path": app })).await;
+    until(&k, &app, "library unknown", has("cannot be resolved")).await;
+    assert_eq!(
+        call(&k, "lsp.build_state", of.clone()).await["status"],
+        "fresh"
+    );
+    let pid = call(&k, "lsp.status", Value::Null).await["servers"][0]["pid"].clone();
+
+    write(&root, "pom.xml", &pom(mail));
+    assert_eq!(
+        call(&k, "lsp.build_state", of.clone()).await["status"],
+        "stale"
+    );
+    let r = call(&k, "lsp.load_build", of.clone()).await;
+    assert_eq!(
+        (&r["status"], &r["libraries"], &r["restart"]),
+        (&json!("loaded"), &json!(1), &json!(false)),
+        "{r}"
+    );
+    until(&k, &app, "library loaded", <[String]>::is_empty).await;
+    assert_eq!(
+        call(&k, "lsp.build_state", of.clone()).await["status"],
+        "fresh"
+    );
+
+    write(&root, "pom.xml", &pom("<name>broken</name>"));
+    let r = call(&k, "lsp.load_build", of.clone()).await;
+    assert_eq!(
+        (&r["status"], &r["reason"]),
+        (
+            &json!("failed"),
+            &json!("Could not find artifact x:broken:jar:1")
+        ),
+        "{r}"
+    );
+    until(&k, &app, "old libraries stay", <[String]>::is_empty).await;
+    write(&root, "pom.xml", "<project><a></project>");
+    let state = call(&k, "lsp.build_state", of).await;
+    assert_eq!(state["status"], "unreadable", "{state}");
+    assert_eq!(
+        call(&k, "lsp.status", Value::Null).await["servers"][0]["pid"],
+        pid
+    );
+    k.shutdown().await.unwrap();
+}

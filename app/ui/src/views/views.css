@@ -1449,6 +1449,27 @@
   background: var(--c-accent-soft);
   color: var(--c-accent);
 }
+.etool-build {
+  white-space: nowrap;
+}
+.etool-build.wanted {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.etool-build.wanted:hover {
+  background: var(--c-accent);
+  color: var(--c-on-accent);
+}
+.etool-build:disabled {
+  color: var(--c-fg-2);
+}
+/* What waits to be loaded is not faint. */
+.etools:has(.wanted, .etool-build:disabled) {
+  opacity: 1;
+}
+.cm-host .cm-tag-pair {
+  background: var(--c-accent-soft);
+}
 .etool-count {
   gap: var(--sp-3);
 }

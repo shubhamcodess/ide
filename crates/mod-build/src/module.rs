@@ -44,6 +44,9 @@ struct ClasspathParams {
     path: PathBuf,
     #[serde(default)]
     resolve: bool,
+    /// Resolves again although nothing changed (a snapshot may be newer).
+    #[serde(default)]
+    force: bool,
     #[serde(default)]
     timeout_ms: Option<u64>,
 }
@@ -221,7 +224,7 @@ impl BuildModule {
         let fresh = cached
             .as_ref()
             .is_some_and(|c| c.fingerprint == project.fingerprint && c.java_home == java_home);
-        if fresh || !cp.resolve {
+        if (fresh && !cp.force) || !cp.resolve {
             let status = match (&cached, fresh) {
                 (_, true) => "fresh",
                 (Some(_), false) => "stale",
@@ -258,7 +261,8 @@ impl BuildModule {
             let why = if result.timed_out {
                 format!("stopped after {timeout_ms} ms")
             } else {
-                "the build tool failed".to_owned()
+                classpath::reason(&result.output)
+                    .unwrap_or_else(|| "the build tool failed".to_owned())
             };
             return Ok(failed(why));
         }

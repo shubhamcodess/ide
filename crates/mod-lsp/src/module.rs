@@ -52,6 +52,8 @@ pub const COMMANDS: &[&str] = &[
     "lsp.change_signature",
     "lsp.files_changed",
     "lsp.watch",
+    "lsp.build_state",
+    "lsp.load_build",
     "lsp.will_rename",
     "lsp.extract",
     "lsp.organize_imports",
@@ -1538,6 +1540,8 @@ impl Module for LspModule {
                 Ok(json!({ "uri": uri }))
             }
             "lsp.files_changed" => inner.files_changed(params(p)?),
+            "lsp.build_state" => inner.build_state(params(p)?).await,
+            "lsp.load_build" => inner.load_build(params(p)?).await,
             "lsp.watch" => Ok(inner.watch(params(p)?).await),
             "lsp.will_rename" => inner.will_rename(params(p)?).await,
             "lsp.diagnostics" => {

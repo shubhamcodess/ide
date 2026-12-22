@@ -46,6 +46,7 @@ const PATHS = {
   settings: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
   lock: "M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3",
   user: "M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7zM5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2",
+  reload: "M19 12a7 7 0 1 1-2.2-5.1M17 3v4h-4",
   wrap: "M4 6h16M4 12h13a3 3 0 0 1 0 6h-4M15 16l-2 2 2 2M4 18h5",
   replace: "M4 7h13M13 3l4 4-4 4M20 17H7M11 13l-4 4 4 4",
   filter: "M4 5h16l-6 8v6l-4-2v-4z",

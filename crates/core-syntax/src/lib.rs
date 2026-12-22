@@ -35,7 +35,7 @@ pub use document::{Document, SyntaxIssue, TextEdit};
 pub use folding::{FoldKind, FoldRange};
 pub use highlight::{Token, TokenKind, encode as encode_tokens};
 pub use imports::{FileInfo, Import, Reference};
-pub use language::{Language, LanguageSpec, Registry};
+pub use language::{ExtraTokens, Found, Language, LanguageSpec, Registry};
 pub use lines::{LineIndex, Pos, Range};
 pub use symbols::{OutlineItem, SymbolDef, SymbolKind};
 /// The tree-sitter version the engine is built on, for language crates.

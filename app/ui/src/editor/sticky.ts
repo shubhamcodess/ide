@@ -23,7 +23,7 @@ export const outlineField = StateField.define<OutlineItem[]>({
 
 /** Kinds that open a scope worth pinning (not fields, constants or packages). */
 export const SCOPES =
-  /^(class|interface|enum|record|annotation|method|constructor|function|module|namespace|struct|object|trait|impl|type)$/i;
+  /^(class|interface|enum|record|annotation|method|constructor|function|module|namespace|struct|object|trait|impl|type|element)$/i;
 const MAX_ROWS = 4;
 
 /** Enclosing scopes of `line` (0-based) whose declaration line is above it, outermost first. */

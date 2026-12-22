@@ -1,0 +1,18 @@
+[package]
+name = "mod-lang-xml"
+description = "XML language support: the tree-sitter grammar and queries, and a check that says what is wrong with a tag."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+core-syntax.workspace = true
+tree-sitter-xml.workspace = true
+
+[dev-dependencies]
+roxmltree.workspace = true
+
+[lints]
+workspace = true

@@ -42,10 +42,12 @@ pub enum SymbolKind {
     EnumMember,
     /// Type alias.
     TypeAlias,
+    /// Element of a markup file.
+    Element,
 }
 
 impl SymbolKind {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Package,
         Self::Class,
         Self::Interface,
@@ -61,6 +63,7 @@ impl SymbolKind {
         Self::Constant,
         Self::EnumMember,
         Self::TypeAlias,
+        Self::Element,
     ];
 
     /// Capture / wire name.
@@ -82,6 +85,7 @@ impl SymbolKind {
             Self::Constant => "constant",
             Self::EnumMember => "enum_member",
             Self::TypeAlias => "type_alias",
+            Self::Element => "element",
         }
     }
 
@@ -102,6 +106,7 @@ impl SymbolKind {
                 | Self::Record
                 | Self::Annotation
                 | Self::Object
+                | Self::Element
         )
     }
 

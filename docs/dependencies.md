@@ -32,6 +32,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | tree-sitter | incremental parsing for Tier 0 syntax (C core compiled with `cc`) | MIT |
 | tree-sitter-java | Java grammar | MIT |
 | tree-sitter-kotlin-ng | Kotlin grammar (tree-sitter-grammars org; builds against current tree-sitter) | MIT |
+| tree-sitter-xml | XML grammar (tree-sitter-grammars org) for `pom.xml` and configuration files | MIT |
 | tantivy (mmap, lz4) | symbol index: prefix grams, exact lookups by qualified name | MIT |
 | regex, regex-syntax | text search; the parsed pattern drives the trigram plan; ticket patterns in commit rules (ADR-0028); Kafka message filters and topic-to-code patterns (ADR-0029) | MIT/Apache-2.0 |
 | sha1_smol | git blob ids for modified and untracked files; pool keys | BSD-3-Clause |

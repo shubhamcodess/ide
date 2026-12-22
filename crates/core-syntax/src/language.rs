@@ -41,6 +41,24 @@ pub struct LanguageSpec {
     /// know yet. It must keep every byte offset (same length, same line
     /// breaks) and returns `None` when the text needs nothing.
     pub prepare: Option<fn(&str) -> Option<String>>,
+    /// The language's own check, in place of the grammar's errors.
+    pub check: Option<fn(&str) -> Vec<Found>>,
+    /// Tokens the grammar has no node for (byte range and kind); they win.
+    pub extra_tokens: Option<ExtraTokens>,
+}
+
+/// Finds tokens in a text, as byte ranges.
+pub type ExtraTokens = fn(&str) -> Vec<(usize, usize, TokenKind)>;
+
+/// Something a language's own check found, as a byte range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// First byte.
+    pub start: usize,
+    /// End byte.
+    pub end: usize,
+    /// What is wrong, in words.
+    pub message: String,
 }
 
 /// Role of a capture in the symbols query.
@@ -71,6 +89,8 @@ pub struct Language {
     pub(crate) qualified_nodes: &'static [&'static str],
     pub(crate) default_imports: &'static [&'static str],
     pub(crate) prepare: Option<fn(&str) -> Option<String>>,
+    pub(crate) check: Option<fn(&str) -> Vec<Found>>,
+    pub(crate) extra_tokens: Option<ExtraTokens>,
 }
 
 /// Role of a capture in the imports query.
@@ -195,6 +215,8 @@ impl Language {
             qualified_nodes: spec.qualified_nodes,
             default_imports: spec.default_imports,
             prepare: spec.prepare,
+            check: spec.check,
+            extra_tokens: spec.extra_tokens,
         }))
     }
 

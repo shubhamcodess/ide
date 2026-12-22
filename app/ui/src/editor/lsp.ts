@@ -38,9 +38,8 @@ let watching = false;
 function watchStops() {
   if (watching) return;
   watching = true;
-  void subscribe(["lsp.stopped", "lsp.preparing", "lsp.build_changed"], (e) => {
+  void subscribe(["lsp.stopped", "lsp.preparing"], (e) => {
     if (e.topic === "lsp.preparing" && lspState() === "starting") setLspState("libraries");
-    if (e.topic === "lsp.build_changed") askReload();
     if (e.topic !== "lsp.stopped") return;
     const p = e.payload as { data?: { reason?: string }; reason?: string } | undefined;
     const reason = p?.data?.reason ?? p?.reason;
@@ -51,21 +50,6 @@ function watchStops() {
   }).catch(() => {
     watching = false;
   });
-}
-
-let asking = false;
-/** `pom.xml` or a Gradle file changed: its libraries are loaded when the person says so. */
-function askReload() {
-  if (asking) return;
-  asking = true;
-  notify({
-    kind: "info",
-    text: "The build files changed. Reload to use the new libraries and modules.",
-    actions: [{ label: "Reload", run: () => void restartAll() }],
-  });
-  setTimeout(() => {
-    asking = false;
-  }, 10_000);
 }
 
 const told = new Set<string>();

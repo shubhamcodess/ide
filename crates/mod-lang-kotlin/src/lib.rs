@@ -42,6 +42,8 @@ pub fn spec() -> LanguageSpec {
             "java.lang",
         ],
         prepare: Some(blank_multi_dollar),
+        check: None,
+        extra_tokens: None,
     }
 }
 

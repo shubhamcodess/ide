@@ -235,6 +235,19 @@ impl Document {
     /// Syntax errors and missing tokens (at most 50).
     #[must_use]
     pub fn issues(&self) -> Vec<SyntaxIssue> {
+        if let Some(check) = self.lang.check {
+            return check(&self.text)
+                .into_iter()
+                .take(MAX_ISSUES)
+                .map(|f| SyntaxIssue {
+                    range: Range {
+                        start: self.lines.pos(&self.text, f.start),
+                        end: self.lines.pos(&self.text, f.end),
+                    },
+                    message: f.message,
+                })
+                .collect();
+        }
         let mut out = Vec::new();
         if !self.tree.root_node().has_error() {
             return out;

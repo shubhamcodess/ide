@@ -142,6 +142,72 @@ pub fn tool_launcher(project: &Project) -> Result<(PathBuf, Vec<String>), BuildE
     }
 }
 
+/// What a failed Maven or Gradle run says is wrong, from its last lines.
+#[must_use]
+pub fn reason(output: &[String]) -> Option<String> {
+    const LONGEST: usize = 300;
+    let said = |l: &str| {
+        let l = l.split(" -> [Help").next().unwrap_or(l);
+        let l = l.trim().trim_start_matches("> ").trim();
+        (!l.is_empty()).then(|| {
+            if l.chars().count() > LONGEST {
+                format!("{}…", l.chars().take(LONGEST).collect::<String>())
+            } else {
+                l.to_owned()
+            }
+        })
+    };
+    let lines = || output.iter().map(|l| l.trim());
+    // Maven numbers problems of the build file itself, and says the rest in one line.
+    let errors = || {
+        lines()
+            .filter_map(|l| l.strip_prefix("[ERROR]"))
+            .map(str::trim)
+    };
+    // The library it stumbled over, which newer versions name further down.
+    let missing = [
+        "Could not find artifact",
+        "Could not transfer artifact",
+        "has not been downloaded",
+        "was not found in",
+    ];
+    if let Some(l) =
+        errors().find(|l| !l.starts_with("Failed to") && missing.iter().any(|m| l.contains(m)))
+    {
+        return said(l);
+    }
+    let maven = lines()
+        .filter_map(|l| {
+            l.strip_prefix("[FATAL]")
+                .or_else(|| l.strip_prefix("[ERROR]"))
+        })
+        .map(str::trim)
+        .find(|l| {
+            !l.is_empty()
+                && !l.contains("Some problems were encountered")
+                && !l.starts_with("The build could not read")
+                && !l.starts_with("The project ")
+        });
+    if let Some(m) = maven {
+        let short = m
+            .split_once("Could not resolve dependencies for project")
+            .and_then(|(_, r)| r.split_once(": ").map(|(_, r)| r))
+            .unwrap_or(m);
+        // "Failed to execute goal … on project x: reason -> [Help 1]"
+        return said(short.split(" -> [Help").next().unwrap_or(short));
+    }
+    let mut rest = lines().skip_while(|l| !l.starts_with("* What went wrong"));
+    rest.next()?;
+    said(
+        &rest
+            .take_while(|l| !l.starts_with("* Try"))
+            .filter(|l| !l.is_empty())
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 /// The job that resolves `project`, and where its answer lands.
 ///
 /// # Errors
@@ -405,5 +471,28 @@ mod tests {
             sets["main"].runtime[0],
             PathBuf::from("/w/app/target/classes")
         );
+    }
+
+    #[test]
+    fn a_failed_build_says_why() {
+        let out = |t: &str| t.lines().map(str::to_owned).collect::<Vec<_>>();
+        let r = |t: &str| super::reason(&out(t));
+        assert_eq!(
+            r("[INFO] Scanning\n[ERROR] [ERROR] Some problems were encountered while processing the POMs:\n[FATAL] Non-parseable POM /r/pom.xml: end tag missing @ line 5, column 3\n[ERROR] The build could not read 1 project -> [Help 1]").as_deref(),
+            Some("Non-parseable POM /r/pom.xml: end tag missing @ line 5, column 3")
+        );
+        assert_eq!(
+            r("[ERROR] Failed to execute goal on project shop: Could not resolve dependencies for project a:shop:jar:1: Could not find artifact x:y:jar:1 in central (https://repo) -> [Help 1]").as_deref(),
+            Some("Could not find artifact x:y:jar:1 in central (https://repo)")
+        );
+        assert_eq!(
+            r("FAILURE: Build failed\n\n* What went wrong:\nCould not resolve all files.\n> Could not find x:y:1.\n\n* Try:\n> Run").as_deref(),
+            Some("Could not resolve all files. > Could not find x:y:1.")
+        );
+        assert_eq!(
+            r("[ERROR] Failed to execute goal on project lib: Could not resolve dependencies for project a:lib:jar:1.0\n[ERROR] dependency: x:y:jar:1 (compile)\n[ERROR] \tCould not find artifact x:y:jar:1 in central (https://repo) -> [Help 1]").as_deref(),
+            Some("Could not find artifact x:y:jar:1 in central (https://repo)")
+        );
+        assert_eq!(r("nothing"), None);
     }
 }

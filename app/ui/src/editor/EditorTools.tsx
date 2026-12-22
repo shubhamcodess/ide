@@ -7,6 +7,7 @@ import { createMemo, For, type JSX, onCleanup, Show } from "solid-js";
 import { keyFor } from "../core/keymap";
 import { openView } from "../core/layout";
 import { Icon } from "../kit/icons";
+import { BuildReload } from "./BuildReload";
 import { lspState } from "./lsp";
 import { isLibrary } from "./navigate";
 import { problems, setWrapLines, work, wrapLines } from "./state";
@@ -159,6 +160,7 @@ export function EditorTools(p: ToolProps) {
   };
   return (
     <div class="etools" role="toolbar" aria-label="File tools" ref={measure}>
+      <BuildReload {...p} />
       <Busy />
       <Problems {...p} />
       <For each={extra}>{(tool) => tool(p)}</For>

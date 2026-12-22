@@ -154,6 +154,18 @@ pub(crate) fn tokens(
             slot.fill(v);
         }
     }
+    if let Some(extra) = lang.extra_tokens {
+        let comment = TokenKind::Comment as u8;
+        for (s, e, kind) in extra(text) {
+            let (s, e) = (s.max(from), e.min(to));
+            if s < e
+                && let Some(slot) = map.get_mut(s - from..e - from)
+                && slot.first() != Some(&comment)
+            {
+                slot.fill(kind as u8);
+            }
+        }
+    }
     runs(text, lines, from, to, &map)
 }
 

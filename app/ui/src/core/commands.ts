@@ -10,6 +10,7 @@ import { openBranches, openLog, withRepo } from "../editor/branches";
 
 import { toggleAnnotate } from "../editor/annotate";
 import { undoRefactoring } from "../editor/apply";
+import { absolute, loadBuild } from "../editor/build";
 import { changeSignature } from "../editor/changeSignature";
 import { copyReference, runTestAtCursor } from "../editor/codeTools";
 import { compareWithClipboard, compareWithHead } from "../editor/compare";
@@ -497,6 +498,16 @@ export function commands(): Command[] {
     },
     { id: "terminal.toggle", title: "Terminal", category: "View", run: toggleTerminal },
     { id: "terminal.new", title: "New terminal", category: "View", run: newTerminal },
+    {
+      id: "build.load",
+      title: "Load Maven or Gradle changes",
+      category: "Build",
+      run: () => {
+        const f = activeFile();
+        const root = f?.root ?? ws()?.root;
+        if (root) void loadBuild(f ? absolute(f.root, f.path) : absolute(root, "pom.xml"));
+      },
+    },
     {
       id: "editor.toggleWrap",
       title: "Toggle word wrap",

@@ -62,6 +62,7 @@ import { Inheritance, inheritGutter } from "./inherit";
 import { issueNote } from "./issueNote";
 import { currentIssues, issueMarks, issueOnLine, setFreshness, showIssues } from "./issues";
 import { type LocateKind, type Location, LspFile } from "./lsp";
+import { commentTokens, markup } from "./markup";
 import { editorMenu } from "./menu";
 import { goToDeclaration, isLibrary } from "./navigate";
 import { refreshRunLenses, runGutter } from "./runGutter";
@@ -602,9 +603,12 @@ export async function openSurface(
       extensions: [
         crlf ? EditorState.lineSeparator.of("\r\n") : [],
         indentUnit.of(detectIndent(doc.text)),
+        doc.snap.language === "xml" ? markup : [],
         braceIndent,
         indentOnInput(),
-        EditorState.languageData.of(() => [{ indentOnInput: /^\s*[}\])]$/ }]),
+        EditorState.languageData.of(() => [
+          { indentOnInput: /^\s*(?:[}\])]|<\/.*>)$/, commentTokens: commentTokens(path) },
+        ]),
         lineNumbers({
           domEventHandlers: {
             // The coloured number of a line with a problem opens it, with its fixes.

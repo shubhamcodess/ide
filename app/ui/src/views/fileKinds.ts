@@ -8,6 +8,9 @@ const PROJECT =
   /^(pom\.xml|(build|settings)\.gradle(\.kts)?|Cargo\.toml|package\.json|pyproject\.toml)$/;
 /** The build files of a Java or Kotlin module. */
 export const JVM_BUILD = /^(pom\.xml|build\.gradle(\.kts)?)$/;
+/** Files that decide which libraries and modules a build has. */
+export const BUILD_FILE =
+  /^(pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.properties|libs\.versions\.toml)$/;
 const OUTPUT = /^(target|build|out|dist)$/;
 const TESTS = /^(tests?|__tests__|e2e|it)$/i;
 const TEST_FILE = /[._](test|spec)\.[cm]?[jt]sx?$/;

@@ -727,7 +727,10 @@ impl Module for EditorModule {
         let cache = ctx
             .data_dir("cache")
             .ok_or_else(|| fail("host provides no cache directory"))?;
-        let registry = mod_index::languages().map_err(|e| fail(e.to_string()))?;
+        // XML is for reading and editing only: its tags are no names to search for.
+        let registry = mod_index::languages()
+            .and_then(|r| r.with(&mod_lang_xml::spec()))
+            .map_err(|e| fail(e.to_string()))?;
         let _ = self.trash.set(cache.join("trash"));
         self.nav.set_dir(cache.join("session"));
         let _ = self.registry.set(Arc::new(registry));
