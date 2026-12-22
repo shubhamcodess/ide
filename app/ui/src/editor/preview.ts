@@ -7,7 +7,14 @@
 import { createStore, produce } from "solid-js/store";
 import { openView } from "../core/layout";
 import { notify } from "../core/notify";
-import { applyEditSet, type Change, type EditSet, readTexts, type TextEdit } from "./apply";
+import {
+  applyEditSet,
+  type Change,
+  type EditSet,
+  isEmpty,
+  readTexts,
+  type TextEdit,
+} from "./apply";
 
 export interface PreviewState {
   label: string;
@@ -241,7 +248,7 @@ export async function applyPreview() {
   const p = state.p;
   if (!p) return;
   const set = ticked(p.changes, p.off);
-  if (!set.edits) {
+  if (isEmpty(set)) {
     notify({ kind: "info", text: `${p.label}: no changes are ticked.` });
     return;
   }

@@ -679,12 +679,12 @@ export async function openSurface(
         EditorView.updateListener.of((u) => {
           if (u.docChanged && reloading) {
             // Reloaded from disk: the document reopens instead of taking edits.
-            lsp?.changed(() => view.state.doc.toString());
+            lsp?.changed();
           } else if (u.docChanged) {
             changes?.changed();
             who?.changed();
             const edits = toEdits(u);
-            lsp?.changed(() => view.state.doc.toString());
+            lsp?.changed();
             void doc
               .edit(edits, () => view.state.doc.toString())
               .then((found) => {

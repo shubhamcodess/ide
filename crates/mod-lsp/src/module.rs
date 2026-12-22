@@ -17,6 +17,7 @@ use crate::nav;
 mod across;
 mod actions;
 mod debug;
+mod files;
 mod inherit;
 mod library;
 mod usages;
@@ -50,6 +51,8 @@ pub const COMMANDS: &[&str] = &[
     "lsp.usages",
     "lsp.change_signature",
     "lsp.files_changed",
+    "lsp.watch",
+    "lsp.will_rename",
     "lsp.extract",
     "lsp.organize_imports",
     "lsp.format",
@@ -141,11 +144,20 @@ struct Key {
     root: PathBuf,
 }
 
+/// Diagnostics as last received for a file.
+#[derive(Debug, Clone)]
+struct Said {
+    at: Instant,
+    /// Counts up over all servers.
+    seq: u64,
+    list: Value,
+}
+
 /// What the server pushed to us.
 #[derive(Debug, Default)]
 struct Pushed {
-    /// uri → (when received, diagnostics).
-    diagnostics: HashMap<String, (Instant, Value)>,
+    /// uri → what was last said about it.
+    diagnostics: HashMap<String, Said>,
     /// Last `language/status` message (JDT LS).
     status: Option<String>,
     /// While a server command runs: the edits the server asks us to apply
@@ -156,6 +168,7 @@ struct Pushed {
 struct ServerHandler {
     pushed: Arc<Mutex<Pushed>>,
     settings: Value,
+    news: files::News,
 }
 
 impl Handler for ServerHandler {
@@ -164,9 +177,17 @@ impl Handler for ServerHandler {
             "textDocument/publishDiagnostics" => {
                 if let Some(uri) = params.get("uri").and_then(Value::as_str) {
                     let diags = params.get("diagnostics").cloned().unwrap_or(json!([]));
-                    lock(&self.pushed)
-                        .diagnostics
-                        .insert(uri.to_owned(), (Instant::now(), diags));
+                    self.news.send_modify(|seq| {
+                        *seq += 1;
+                        lock(&self.pushed).diagnostics.insert(
+                            uri.to_owned(),
+                            Said {
+                                at: Instant::now(),
+                                seq: *seq,
+                                list: diags,
+                            },
+                        );
+                    });
                 }
             }
             "language/status" => {
@@ -229,6 +250,8 @@ struct Server {
     watch: Mutex<Option<crate::watch::RootWatch>>,
     /// The latest completion list, as sent, for `lsp.completion_resolve`.
     completions: Mutex<Vec<Value>>,
+    /// How the generated Java project was made.
+    layout: Option<files::Layout>,
 }
 
 impl Server {
@@ -281,6 +304,8 @@ struct Inner {
     wake: tokio::sync::Notify,
     /// Debug sessions (ADR-0025).
     debug: debug::Sessions,
+    /// Wakes `lsp.watch` when a server says something.
+    news: files::News,
 }
 
 /// The language-server module.
@@ -312,6 +337,7 @@ impl LspModule {
                 reaper: Mutex::new(None),
                 wake: tokio::sync::Notify::new(),
                 debug: debug::Sessions::default(),
+                news: Arc::new(tokio::sync::watch::Sender::new(0)),
             }),
         }
     }
@@ -331,20 +357,6 @@ struct OpenParams {
     path: PathBuf,
     #[serde(default)]
     text: Option<String>,
-}
-
-/// Files the editor wrote, created or deleted on disk (a refactoring across
-/// files), so the servers drop stale copies and re-read them.
-#[derive(Debug, Deserialize)]
-struct FilesChanged {
-    changes: Vec<FileChange>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FileChange {
-    path: PathBuf,
-    /// `created`, `changed` or `deleted`.
-    kind: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -683,12 +695,13 @@ impl Inner {
         // Outside changes reach the server; the watch ends with it. It does not
         // count as use, so build churn never keeps an idle server alive.
         let weak = Arc::downgrade(&server);
-        *lock(&server.watch) = crate::watch::start(&server.key.root, move |changes| {
+        let ctx = self.ctx()?.clone();
+        let news = Arc::clone(&self.news);
+        *lock(&server.watch) = crate::watch::start(&server.key.root, move |paths| {
             if let Some(s) = weak.upgrade() {
-                let _ = s.client.notify(
-                    "workspace/didChangeWatchedFiles",
-                    json!({ "changes": changes }),
-                );
+                s.outside(&ctx, paths);
+                // An open file may have gone or come back.
+                news.send_modify(|_| {});
             }
         });
         lock(&self.servers).insert(key, Arc::clone(&server));
@@ -749,6 +762,7 @@ impl Inner {
         let handler = Arc::new(ServerHandler {
             pushed: Arc::clone(&pushed),
             settings: launch.settings.clone(),
+            news: Arc::clone(&self.news),
         });
         let client = Client::start(io.stdout, io.stdin, handler);
         let root_uri = path_to_uri(&launch.workspace);
@@ -771,6 +785,7 @@ impl Inner {
                     "workspaceFolders": true,
                     "didChangeConfiguration": { "dynamicRegistration": true },
                     "didChangeWatchedFiles": { "dynamicRegistration": true },
+                    "fileOperations": { "dynamicRegistration": false, "willRename": true },
                 },
                 "textDocument": {
                     "synchronization": { "didSave": true, "dynamicRegistration": false },
@@ -862,6 +877,7 @@ impl Inner {
             exec: tokio::sync::Mutex::new(()),
             watch: Mutex::new(None),
             completions: Mutex::new(Vec::new()),
+            layout: launch.layout,
         })
     }
 
@@ -912,6 +928,8 @@ impl Inner {
                 },
                 "configuration": { "updateBuildConfiguration": "disabled" },
                 "autobuild": { "enabled": true },
+                // A change in one open file shows in the others.
+                "edit": { "validateAllOpenBuffersOnChanges": true },
                 "maven": { "downloadSources": false },
             }
         });
@@ -930,6 +948,17 @@ impl Inner {
                 "default": true,
             }]);
         }
+        let layout = files::Layout {
+            dir: workspace.clone(),
+            classpath: cp_file,
+            java_major: wanted.or(repo_jdk.as_ref().map(|j| j.major)),
+            formatter: profile
+                .as_ref()
+                .map(|p| p.prefs.clone())
+                .unwrap_or_default(),
+            sources: Mutex::new(shadow.folders),
+            fingerprint: Mutex::new(project.fingerprint.clone()),
+        };
         let bundle = debug_bundle(ctx);
         let detail = json!({
             "debug_bundle": bundle,
@@ -953,6 +982,7 @@ impl Inner {
                 settings,
                 init_options,
                 detail,
+                layout: Some(layout),
             });
         }
         let setting_home = ctx
@@ -1015,6 +1045,7 @@ impl Inner {
             settings,
             init_options,
             detail,
+            layout: Some(layout),
         })
     }
 
@@ -1039,6 +1070,7 @@ impl Inner {
             settings: json!({}),
             init_options: json!({}),
             detail: json!({ "import": "by the server" }),
+            layout: None,
         })
     }
 
@@ -1049,6 +1081,7 @@ impl Inner {
     ) -> Result<(Arc<Server>, String), PluginError> {
         let path = file(path)?;
         let server = self.server_for(&path).await?;
+        server.learn(&path);
         let uri = path_to_uri(&path);
         let text = match text {
             Some(t) => t,
@@ -1212,11 +1245,13 @@ impl Inner {
         loop {
             let got = lock(&server.pushed).diagnostics.get(&uri).cloned();
             match got {
-                Some((at, d)) if at >= since => {
-                    return Ok(json!({ "uri": uri, "diagnostics": d, "current": true }));
+                Some(d) if d.at >= since => {
+                    return Ok(
+                        json!({ "uri": uri, "diagnostics": d.list, "seq": d.seq, "current": true }),
+                    );
                 }
                 other if Instant::now() >= deadline || server.client.is_closed() => {
-                    let d = other.map_or(json!([]), |(_, d)| d);
+                    let d = other.map_or(json!([]), |d| d.list);
                     return Ok(json!({ "uri": uri, "diagnostics": d, "current": false }));
                 }
                 _ => tokio::time::sleep(Duration::from_millis(50)).await,
@@ -1231,6 +1266,7 @@ struct Launch {
     settings: Value,
     init_options: Value,
     detail: Value,
+    layout: Option<files::Layout>,
 }
 
 /// Why libraries are unknown while the person has not trusted the folder.
@@ -1403,7 +1439,12 @@ impl Module for LspModule {
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
-                ledger_events: strings(&["lsp.installed", "lsp.preparing", "lsp.stopped"]),
+                ledger_events: strings(&[
+                    "lsp.installed",
+                    "lsp.preparing",
+                    "lsp.stopped",
+                    "lsp.build_changed",
+                ]),
             },
         }
     }
@@ -1496,52 +1537,9 @@ impl Module for LspModule {
                 }
                 Ok(json!({ "uri": uri }))
             }
-            "lsp.files_changed" => {
-                let FilesChanged { changes } = params(p)?;
-                let mut events = Vec::with_capacity(changes.len());
-                for c in &changes {
-                    let kind = match c.kind.as_str() {
-                        "created" => 1,
-                        "changed" => 2,
-                        "deleted" => 3,
-                        other => {
-                            return Err(fail(format!(
-                                "unknown change `{other}`: use created, changed or deleted"
-                            )));
-                        }
-                    };
-                    let path = file(&c.path).unwrap_or_else(|_| c.path.clone());
-                    events.push((path, kind));
-                }
-                let mut told = 0;
-                for s in inner.running() {
-                    let mine: Vec<Value> = events
-                        .iter()
-                        .filter(|(path, _)| path.starts_with(&s.key.root))
-                        .map(|(path, kind)| {
-                            let uri = path_to_uri(path);
-                            // A copy the server holds open would shadow the file on disk.
-                            if lock(&s.docs).remove(&uri).is_some() {
-                                let _ = s.client.notify(
-                                    "textDocument/didClose",
-                                    json!({ "textDocument": { "uri": uri } }),
-                                );
-                            }
-                            json!({ "uri": uri, "type": kind })
-                        })
-                        .collect();
-                    if mine.is_empty() {
-                        continue;
-                    }
-                    let _ = s.client.notify(
-                        "workspace/didChangeWatchedFiles",
-                        json!({ "changes": mine }),
-                    );
-                    s.touch();
-                    told += 1;
-                }
-                Ok(json!({ "servers": told }))
-            }
+            "lsp.files_changed" => inner.files_changed(params(p)?),
+            "lsp.watch" => Ok(inner.watch(params(p)?).await),
+            "lsp.will_rename" => inner.will_rename(params(p)?).await,
             "lsp.diagnostics" => {
                 let PathParams { path, wait_ms } = params(p)?;
                 inner

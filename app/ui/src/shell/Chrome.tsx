@@ -8,7 +8,7 @@ import { unread } from "../core/notify";
 import { openPalette } from "../core/palette";
 import { status } from "../core/rpc";
 import { goTo } from "../editor/goto";
-import { lspLabel, lspState } from "../editor/lsp";
+import { checking, lspLabel, lspState } from "../editor/lsp";
 import { activeFile, activeOutline, cursor, lineWho, work } from "../editor/state";
 import { scopeChain } from "../editor/sticky";
 import { Icon, type IconName } from "../kit/icons";
@@ -259,7 +259,9 @@ export function StatusLine() {
           class="st st-btn"
           classList={{
             "s-danger": lspState() === "error" || lspState() === "missing",
-            "s-warn": ["starting", "libraries", "installing"].includes(lspState()),
+            "s-warn":
+              ["starting", "libraries", "installing"].includes(lspState()) ||
+              (lspState() === "ready" && checking()),
           }}
           onClick={() => runCommand("java.server.menu")}
           title="Java language server: status and actions"

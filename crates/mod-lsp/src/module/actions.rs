@@ -422,7 +422,7 @@ impl Inner {
         let diags: Vec<Value> = lock(&server.pushed)
             .diagnostics
             .get(uri)
-            .and_then(|(_, d)| d.as_array().cloned())
+            .and_then(|d| d.list.as_array().cloned())
             .unwrap_or_default()
             .into_iter()
             .filter(|d| d.get("range").is_some_and(|r| touches(r, a, b)))

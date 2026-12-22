@@ -16,9 +16,11 @@ pub struct Shadow {
     pub dir: PathBuf,
     /// Linked source folders.
     pub sources: usize,
+    /// Those folders.
+    pub folders: Vec<PathBuf>,
     /// Libraries on the classpath.
     pub libraries: usize,
-    /// Whether any file changed (a running server must restart to see it).
+    /// Whether any file changed (a running server must be told).
     pub changed: bool,
 }
 
@@ -74,6 +76,19 @@ fn project_name(root: &Path) -> String {
     }
 }
 
+/// A name for a source folder in the generated project: its path, readable
+/// and with a mark of its own (`lib/src` and `lib-src` differ).
+fn link_name(path: &str) -> String {
+    let clean: String = path
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let mark = path.bytes().fold(5381_u32, |h, b| {
+        h.wrapping_mul(33).wrapping_add(u32::from(b))
+    });
+    format!("src-{clean}-{mark:08x}")
+}
+
 /// Writes `dir/.project`, `dir/.classpath` and the compiler and formatter
 /// settings (`formatter`: the repository's own formatter keys) for the
 /// build at `project.root`. Jars come from `classpath` (all modules and
@@ -106,7 +121,8 @@ pub fn write_shadow(
             if !abs.is_dir() || !seen.insert(abs.clone()) {
                 continue;
             }
-            links.push((format!("src-{}", links.len()), abs, test));
+            // Named after the folder, so another one coming or going leaves it alone.
+            links.push((link_name(&src.path), abs, test));
         }
     }
 
@@ -234,6 +250,7 @@ pub fn write_shadow(
     Ok(Shadow {
         dir: dir.to_path_buf(),
         sources: links.len(),
+        folders: links.into_iter().map(|(_, abs, _)| abs).collect(),
         libraries: main_libs.len() + test_only.len(),
         changed,
     })

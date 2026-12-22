@@ -45,23 +45,54 @@ pub fn announced(root: &Path, path: &Path) -> bool {
 }
 
 /// The `didChangeWatchedFiles` changes for a batch of paths: a path that
-/// exists now is changed (or created, which servers treat alike), one that
-/// does not is deleted. Directories are left out: their files come too.
+/// exists now is changed (or created when it is young), one that does not is
+/// deleted. A folder stands for the files in it: one moved here is announced
+/// by the system as itself alone.
 #[must_use]
 pub fn changes(root: &Path, paths: &[PathBuf]) -> Vec<Value> {
     let mut seen = std::collections::BTreeSet::new();
     paths
         .iter()
         .filter(|p| announced(root, p) && seen.insert((*p).clone()))
-        .filter_map(|p| {
-            let kind = match std::fs::metadata(p) {
-                Ok(m) if m.is_dir() => return None,
-                Ok(_) => 2,
-                Err(_) => 3,
-            };
-            Some(json!({ "uri": path_to_uri(p), "type": kind }))
+        .flat_map(|p| match std::fs::metadata(p) {
+            Ok(m) if m.is_dir() => inside(root, p, 1),
+            Ok(m) => vec![json!({ "uri": path_to_uri(p), "type": if young(&m) { 1 } else { 2 } })],
+            Err(_) => vec![json!({ "uri": path_to_uri(p), "type": 3 })],
         })
         .collect()
+}
+
+/// Made within the last moments, as far as the file system tells.
+fn young(m: &std::fs::Metadata) -> bool {
+    m.created()
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < Duration::from_secs(5))
+}
+
+/// The most files of one folder that are announced one by one.
+const MOST: usize = 5000;
+
+/// The files in a folder, all as `kind`.
+#[must_use]
+pub fn inside(root: &Path, dir: &Path, kind: u8) -> Vec<Value> {
+    let (mut out, mut open) = (Vec::new(), vec![dir.to_path_buf()]);
+    while let Some(d) = open.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let path = e.path();
+            // Links are not followed: they may lead round in a circle.
+            let Ok(t) = e.file_type() else { continue };
+            if !announced(root, &path) {
+                continue;
+            }
+            if t.is_dir() {
+                open.push(path);
+            } else if out.len() < MOST {
+                out.push(json!({ "uri": path_to_uri(&path), "type": kind }));
+            }
+        }
+    }
+    out
 }
 
 /// A running watch; dropping it stops watching.
@@ -75,12 +106,12 @@ impl std::fmt::Debug for RootWatch {
     }
 }
 
-/// Starts watching `root`; `send` gets each non-empty batch of changes.
+/// Starts watching `root`; `send` gets the paths of each batch worth telling.
 /// `None` when the platform watcher cannot start (logged; refactorings then
 /// rely on the editor's own announcements).
 pub fn start<F>(root: &Path, send: F) -> Option<RootWatch>
 where
-    F: Fn(Vec<Value>) + Send + 'static,
+    F: Fn(&[PathBuf]) + Send + 'static,
 {
     // Events name real paths (`/private/var/...` on macOS), as do the server's.
     let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -88,10 +119,13 @@ where
     let root_owned = root.to_path_buf();
     let handler = move |batch: DebounceEventResult| match batch {
         Ok(DebouncedEventBatch::Events(events)) => {
-            let paths: Vec<PathBuf> = events.into_iter().map(|e| e.path).collect();
-            let list = changes(&root_owned, &paths);
-            if !list.is_empty() {
-                send(list);
+            let paths: Vec<PathBuf> = events
+                .into_iter()
+                .map(|e| e.path)
+                .filter(|p| announced(&root_owned, p))
+                .collect();
+            if !paths.is_empty() {
+                send(&paths);
             }
         }
         Ok(_) => tracing::warn!(root = %root_owned.display(), "file watcher missed changes"),
@@ -145,10 +179,12 @@ mod tests {
             &root,
             &[kept.clone(), gone.clone(), kept.clone(), root.join("src")],
         );
-        assert_eq!(list.len(), 2, "{list:?}");
-        assert_eq!(list[0]["type"], 2);
+        // The folder stands for what is in it.
+        assert_eq!(list.len(), 3, "{list:?}");
         assert_eq!(list[0]["uri"], path_to_uri(&kept));
+        assert_ne!(list[0]["type"], 3);
         assert_eq!(list[1]["type"], 3);
+        assert_eq!(list[2]["uri"], path_to_uri(&kept));
     }
 
     #[test]
@@ -158,18 +194,14 @@ mod tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let w = start(&root, move |c| {
-            let _ = tx.send(c);
+            let _ = tx.send(c.to_vec());
         })
         .expect("watcher");
         std::thread::sleep(Duration::from_millis(200));
         std::fs::write(root.join("src/C.java"), "class C {}").unwrap();
         std::fs::write(root.join("target.txt"), "x").unwrap();
         let got = rx.recv_timeout(Duration::from_secs(5)).expect("a batch");
-        assert!(
-            got.iter()
-                .any(|c| c["uri"].as_str().unwrap().ends_with("src/C.java")),
-            "{got:?}"
-        );
+        assert!(got.iter().any(|c| c.ends_with("src/C.java")), "{got:?}");
         drop(w);
     }
 }

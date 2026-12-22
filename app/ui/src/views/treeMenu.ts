@@ -8,11 +8,18 @@ import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
 import { fileManager, inShell, showFile } from "../core/os";
 import { call } from "../core/rpc";
-import { closeDeleted, followMove } from "../editor/apply";
+import {
+  applyEditSet,
+  closeDeleted,
+  type EditSet,
+  followMove,
+  isEmpty,
+  saveBeforeMove,
+} from "../editor/apply";
 import { compareBase, compareFiles, compareWithHead, setCompareBase } from "../editor/compare";
 import { openHistory, openTimelineOf } from "../editor/history";
 import { openTerminalAt } from "../editor/terminal";
-import { askName, join } from "./newFile";
+import { askName, join, parseName } from "./newFile";
 
 export interface TreeTarget {
   root: string;
@@ -31,6 +38,33 @@ async function copy(text: string) {
   } catch {
     notify({ kind: "error", text: "Copying is not allowed here." });
   }
+}
+
+const tell = (changes: { path: string; kind: string }[]) =>
+  void call("lsp.files_changed", { changes }).catch(() => {});
+
+/** Renames a file with the class in it and all that uses it, as one step to undo; else on disk alone. */
+async function renameFile(t: TreeTarget, to: string) {
+  const [from, at] = [abs(t.root, t.path), abs(t.root, to)];
+  const same = parent(t.path) === parent(to);
+  const type = (p: string) => /([^/]+)\.java$/.exec(p)?.[1];
+  await saveBeforeMove(from);
+  if (!t.dir && same && type(t.path) && parseName(type(to) ?? "", "java")?.pkg.length === 0) {
+    const set = await call<EditSet>("lsp.will_rename", { from, to: at }, 60_000).catch(() => null);
+    if (set && !isEmpty(set)) {
+      await applyEditSet(
+        { ...set, changes: [...(set.changes ?? []), { kind: "rename", from, to: at }] },
+        `Rename to ${to.split("/").pop()}`,
+      );
+      return;
+    }
+  }
+  await call("file.rename", { root: t.root, from: t.path, to });
+  tell([
+    { path: from, kind: "deleted" },
+    { path: at, kind: "created" },
+  ]);
+  followMove(from, at);
 }
 
 /** `reload(dir)` re-reads a folder of the tree after a change; `make` is the *New* submenu. */
@@ -68,9 +102,8 @@ export function treeMenu(
           askName(`Rename ${name}`, name, "Rename to", async (n) => {
             const to = join(parent(t.path), n);
             try {
-              await call("file.rename", { root: t.root, from: t.path, to });
+              await renameFile(t, to);
               reload(parent(t.path));
-              followMove(abs(t.root, t.path), abs(t.root, to));
             } catch (e) {
               notify({ kind: "error", text: `Could not rename ${name}: ${message(e)}` });
             }
@@ -96,6 +129,7 @@ export function treeMenu(
           void call<{ trash_id: string }>("file.delete", { root: t.root, path: t.path })
             .then((d) => {
               reload(parent(t.path));
+              tell([{ path: abs(t.root, t.path), kind: "deleted" }]);
               closeDeleted(abs(t.root, t.path));
               notify({
                 kind: "info",
@@ -105,7 +139,10 @@ export function treeMenu(
                     label: "Restore",
                     run: () =>
                       void call("file.restore", { id: d.trash_id })
-                        .then(() => reload(parent(t.path)))
+                        .then(() => {
+                          reload(parent(t.path));
+                          tell([{ path: abs(t.root, t.path), kind: "created" }]);
+                        })
                         .catch((e) =>
                           notify({
                             kind: "error",

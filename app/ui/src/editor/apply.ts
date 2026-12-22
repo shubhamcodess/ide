@@ -13,11 +13,11 @@
  * 4. One undo puts every file back, file by file, unless it changed since.
  */
 import { createSignal } from "solid-js";
-import { closeView, openView, ws } from "../core/layout";
+import { closeView, setViewProps, ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import type { Pos } from "./doc";
-import { filesChanged, openEditors, unsavedText } from "./state";
+import { filesChanged, openEditors, setPendingGoto, unsavedText } from "./state";
 
 export interface TextEdit {
   range: { start: Pos; end: Pos };
@@ -91,17 +91,42 @@ export function closeDeleted(path: string) {
   }
 }
 
-/** Close editors showing `from` and open `to` in their place. */
+/** Whether an edit set does nothing. Making, renaming and deleting files are not text edits. */
+export const isEmpty = (set: EditSet) =>
+  !(set.changes ?? []).some((c) => c.kind !== "text" || c.edits?.length);
+
+/** Tabs of a moved file, or of files in a moved folder, stay where they are and show it there. */
 export function followMove(from: string, to: string) {
   const w = ws();
   const at = locate(to);
   if (!w || !at) return;
   for (const [id, v] of Object.entries(w.views)) {
     const p = v.props as { root?: string; path?: string } | undefined;
-    if (v.type === "editor" && p?.root && p.path && `${trim(p.root)}/${p.path}` === from) {
-      closeView(id);
-      openView("editor", { props: { root: at.root, path: at.path } });
+    if (v.type !== "editor" || !p?.root || !p.path) continue;
+    const file = `${trim(p.root)}/${p.path}`;
+    if (file !== from && !file.startsWith(`${from}/`)) continue;
+    const now = locate(to + file.slice(from.length));
+    if (!now) continue;
+    const ed = openEditors.get(file);
+    if (ed) {
+      const { line, col } = ed.at();
+      setPendingGoto({ ...now, line: line + 1, col: col + 1 });
     }
+    setViewProps(id, now);
+  }
+}
+
+/** Saves what is unsaved in a file, or in files of a folder, before it moves on disk. */
+export async function saveBeforeMove(path: string) {
+  const mine = (f: string) => f === path || f.startsWith(`${path}/`);
+  for (const [f, ed] of openEditors) if (mine(f) && ed.text() !== ed.savedText()) await ed.save();
+  for (const [f, kept] of unsavedText) {
+    const at = locate(f);
+    if (!mine(f) || !at) continue;
+    const disk = await call<{ text: string | null; version: string }>("file.read", at);
+    if (disk.text !== kept.saved) throw new Error(`${at.path} changed outside; open it first`);
+    await call("file.write", { ...at, text: kept.text, expected_version: disk.version });
+    unsavedText.delete(f);
   }
 }
 
@@ -158,7 +183,7 @@ export async function applyEditSet(
   opts: { expect?: Record<string, string> } = {},
 ): Promise<number> {
   const changes = set.changes ?? [];
-  if (!changes.length || !(set.edits ?? 1)) {
+  if (isEmpty(set)) {
     notify({ kind: "info", text: `${label}: nothing to change.` });
     return 0;
   }
@@ -166,6 +191,7 @@ export async function applyEditSet(
   // 1. Read what is not in an editor, then check the whole set against it.
   let read: Awaited<ReturnType<typeof readTexts>>;
   try {
+    for (const c of changes) if (c.kind === "rename" && c.from) await saveBeforeMove(c.from);
     read = await readTexts(changes);
     for (const [p, t] of Object.entries(opts.expect ?? {})) {
       if (p in read.texts && read.texts[p] !== t) {
@@ -271,18 +297,22 @@ export async function applyEditSet(
   const files = new Set([
     ...steps.filter((s) => s.kind === "editor").map((s) => (s as { file: string }).file),
     ...written,
-    ...preview.deleted,
+    ...preview.deleted.filter((p) => !renamedFrom.has(p)),
   ]).size;
   setLastApplied({ label, steps });
   const count = changes.reduce((n, c) => n + (c.edits?.length ?? 1), 0);
-  if (files > 1) {
+  const moved = preview.renamed[0];
+  if (files > 1 || moved) {
     notify({
       kind: "success",
-      text: `${label}: ${count} changes in ${files} files.`,
+      text:
+        files > 1
+          ? `${label}: ${count} changes in ${files} files.`
+          : `Renamed to ${moved?.to.split("/").pop()}.`,
       actions: [{ label: "Undo", run: () => void undoRefactoring() }],
     });
   }
-  return files;
+  return Math.max(files, preview.renamed.length);
 }
 
 /** The mounted editor of a written file, if one was opened since. */
@@ -345,6 +375,7 @@ async function revert(steps: Step[]): Promise<string[]> {
       );
   }
   if (back.length) await call("lsp.files_changed", { changes: back }).catch(() => {});
+  if (steps.some((s) => s.kind !== "editor")) filesChanged();
   for (const s of steps)
     if (s.kind === "rename") followMove(`${s.root}/${s.to}`, `${s.root}/${s.from}`);
   return skipped;

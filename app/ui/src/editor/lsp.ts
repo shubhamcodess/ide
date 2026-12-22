@@ -23,17 +23,24 @@ const REASON: Record<string, string> = {
   cap: "stopped (limit)",
   exited: "stopped (exited)",
 };
+/** The server runs but has not yet looked at the text as it is now. */
+export const [checking, setChecking] = createSignal(false);
 /** The status line's word for the server's state. */
 export const lspLabel = () =>
-  lspState() === "stopped" ? (REASON[stopReason() ?? ""] ?? "stopped") : LSP_LABEL[lspState()];
+  lspState() === "ready" && checking()
+    ? "checking"
+    : lspState() === "stopped"
+      ? (REASON[stopReason() ?? ""] ?? "stopped")
+      : LSP_LABEL[lspState()];
 
 let watching = false;
 /** The daemon stops idle servers on its own; the status line follows. */
 function watchStops() {
   if (watching) return;
   watching = true;
-  void subscribe(["lsp.stopped", "lsp.preparing"], (e) => {
+  void subscribe(["lsp.stopped", "lsp.preparing", "lsp.build_changed"], (e) => {
     if (e.topic === "lsp.preparing" && lspState() === "starting") setLspState("libraries");
+    if (e.topic === "lsp.build_changed") askReload();
     if (e.topic !== "lsp.stopped") return;
     const p = e.payload as { data?: { reason?: string }; reason?: string } | undefined;
     const reason = p?.data?.reason ?? p?.reason;
@@ -44,6 +51,21 @@ function watchStops() {
   }).catch(() => {
     watching = false;
   });
+}
+
+let asking = false;
+/** `pom.xml` or a Gradle file changed: its libraries are loaded when the person says so. */
+function askReload() {
+  if (asking) return;
+  asking = true;
+  notify({
+    kind: "info",
+    text: "The build files changed. Reload to use the new libraries and modules.",
+    actions: [{ label: "Reload", run: () => void restartAll() }],
+  });
+  setTimeout(() => {
+    asking = false;
+  }, 10_000);
 }
 
 const told = new Set<string>();
@@ -99,6 +121,42 @@ export interface Location {
 
 let asked = false;
 const live = new Set<LspFile>();
+const busy = new Set<LspFile>();
+
+let following = false;
+/**
+ * One question for all open files, answered when the server says something new
+ * about any of them: a class they use changed, or was made, moved or deleted.
+ */
+async function follow() {
+  if (following) return;
+  following = true;
+  let since = 0;
+  try {
+    for (;;) {
+      const files = [...live].filter((f) => f.ready);
+      if (!files.length) return;
+      // Short enough that a file opened meanwhile is soon asked about too.
+      const r = await call<{
+        seq: number;
+        files: { path: string; diagnostics: LspDiagnostic[]; current: boolean }[];
+        reopen: string[];
+      }>("lsp.watch", { paths: files.map((f) => f.path), since, wait_ms: 5000 }, 30_000);
+      since = r.seq;
+      for (const f of files) {
+        const said = r.files.find((x) => x.path === f.path);
+        if (said) f.told(said.diagnostics, said.current);
+        if (r.reopen.includes(f.path)) f.again();
+      }
+      // A file being opened again is not there at once.
+      if (r.reopen.length) await new Promise((done) => setTimeout(done, 500));
+    }
+  } catch {
+    // The connection went: the next file opened, or typed in, starts it again.
+  } finally {
+    following = false;
+  }
+}
 let installing: Promise<void> | null = null;
 
 function askInstall(retry: () => void) {
@@ -156,6 +214,7 @@ export class LspFile {
   private open = false;
   private disposed = false;
   private pulls = 0;
+  private starting = false;
 
   constructor(
     readonly path: string,
@@ -169,67 +228,109 @@ export class LspFile {
   /** The server was stopped: forget the open state and clear its diagnostics. */
   detach() {
     this.open = false;
+    this.pulls++;
+    this.setBusy(false);
     this.onDiagnostics([], false);
   }
 
   /** Open the file in the server (starts it on demand). */
   async start(text: string) {
+    this.starting = true;
     try {
       if (lspState() !== "ready") setLspState("starting");
       // The first start in a repository may resolve its libraries with Maven or Gradle.
       const r = await call<{
         server?: { service?: string; detail?: { classpath_error?: string; untrusted?: boolean } };
       }>("lsp.open", { path: this.path, text }, 600_000);
+      this.starting = false;
+      if (this.disposed) {
+        // Its tab was closed meanwhile.
+        void call("lsp.close", { path: this.path }).catch(() => {});
+        return;
+      }
       this.open = true;
       const detail = r.server?.detail;
       tellLibraries(r.server?.service, detail?.classpath_error, detail?.untrusted);
       setStopReason(null);
       setLspState("ready");
-      void this.pull(8000);
+      // What was typed while it started.
+      if (this.text() !== text) await this.send();
+      else void this.pull();
+      follow();
     } catch (e) {
+      this.starting = false;
       const m = e instanceof Error ? e.message : String(e);
-      if (NOT_INSTALLED.test(m)) askInstall(() => void this.start(text));
+      if (NOT_INSTALLED.test(m)) askInstall(() => void this.start(this.text()));
       else setLspState("error");
     }
   }
 
   /** Full text after edits, debounced; then fresh diagnostics. */
-  changed(text: () => string) {
+  changed() {
     if (!this.open) {
       // Stopped by the daemon (idle): typing starts it again, quietly.
-      if (lspState() === "stopped" && stopReason()) void this.start(text());
+      if (!this.starting && lspState() === "stopped" && stopReason()) void this.start(this.text());
       return;
     }
     clearTimeout(this.timer);
-    this.timer = setTimeout(async () => {
-      try {
-        await call("lsp.change", { path: this.path, text: text() });
-        void this.pull(2000);
-      } catch {
-        // The next edit sends the whole text again.
-      }
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.send();
     }, 350);
   }
 
-  private async pull(waitMs: number) {
+  private async send() {
     try {
-      // While the server is still working on this text, keep asking (a first start takes a while).
-      for (let tries = 0; tries < 6; tries++) {
-        const mine = ++this.pulls;
+      await call("lsp.change", { path: this.path, text: this.text() });
+      void this.pull();
+    } catch {
+      // The next edit, or the watch, sends the whole text again.
+    }
+  }
+
+  /** The server lost the file (deleted and back, moved): it gets the text again. */
+  again() {
+    if (this.open && !this.timer) void this.send();
+  }
+
+  /** What the server said by itself, as another file changed what this one uses. */
+  told(list: LspDiagnostic[], current: boolean) {
+    // Not about the text here when some of it is still to be sent.
+    if (!this.open || this.disposed || this.timer || !current) return;
+    this.onDiagnostics(list.map(toIssue), true);
+  }
+
+  /** Asks until the server has looked at this text: in a large repository that may take minutes. */
+  private async pull() {
+    const mine = ++this.pulls;
+    const slow = setTimeout(() => this.setBusy(true), 1500);
+    try {
+      while (!this.disposed && this.open && mine === this.pulls) {
         const r = await call<{ diagnostics: LspDiagnostic[]; current?: boolean }>(
           "lsp.diagnostics",
-          { path: this.path, wait_ms: waitMs },
-          waitMs + 15_000,
+          { path: this.path, wait_ms: 8000 },
+          30_000,
         );
-        if (this.disposed || mine !== this.pulls) return;
+        if (this.disposed || !this.open || mine !== this.pulls) return;
         const current = r.current !== false;
         if (current || r.diagnostics?.length)
           this.onDiagnostics((r.diagnostics ?? []).map(toIssue), current);
         if (current) return;
+        // A server that is going away answers at once.
+        await new Promise((done) => setTimeout(done, 200));
       }
     } catch {
-      // Diagnostics are a convenience.
+      // The watch brings them when the server answers again.
+    } finally {
+      clearTimeout(slow);
+      if (mine === this.pulls) this.setBusy(false);
     }
+  }
+
+  private setBusy(on: boolean) {
+    if (on) busy.add(this);
+    else busy.delete(this);
+    setChecking(busy.size > 0);
   }
 
   /** Whether an absolute path (the server resolves links, so `/private/var` for `/var`) is this file. */
@@ -245,8 +346,10 @@ export class LspFile {
   async flush() {
     if (!this.open) return;
     clearTimeout(this.timer);
+    this.timer = undefined;
     try {
       await call("lsp.change", { path: this.path, text: this.text() });
+      void this.pull();
     } catch {
       // The next edit resends the text.
     }
@@ -341,6 +444,7 @@ export class LspFile {
   dispose() {
     live.delete(this);
     this.disposed = true;
+    this.setBusy(false);
     clearTimeout(this.timer);
     if (this.open) void call("lsp.close", { path: this.path }).catch(() => {});
   }
