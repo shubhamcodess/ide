@@ -17,6 +17,7 @@ const PATHS = {
   edit: "M4 20v-4L16 4l4 4L8 20zM13 7l4 4",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
   close: "M7 7l10 10M17 7L7 17",
+  minimize: "M5 12h14",
   more: "M5 11h2v2H5zM11 11h2v2h-2zM17 11h2v2h-2z",
   chevron: "M6 9l6 6 6-6",
   palette: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",

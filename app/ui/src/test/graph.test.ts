@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { graphRows, type LogCommit, refsOf } from "../editor/graph";
+import { fits, type RepoAt } from "../editor/branches";
+import { byFolder, graphRows, type LogCommit, refsOf } from "../editor/graph";
+import { tailOf } from "../kit/Mid";
 
 const c = (sha: string, parents: string[], col: number, parent_cols: number[]): LogCommit => ({
   sha,
@@ -49,4 +51,34 @@ describe("log graph", () => {
       ],
     );
   });
+});
+
+it("puts changed files under their folders", () => {
+  const files = ["b/x/2.java", "README.md", "a/1.java", "b/x/1.java"].map((path) => ({ path }));
+  expect(byFolder(files).map((g) => [g.dir, g.files.length])).toEqual([
+    ["", 1],
+    ["a", 1],
+    ["b/x", 2],
+  ]);
+});
+
+it("finds repositories by the words typed, loosely only when nothing holds them", () => {
+  const r = (org: string, name: string): RepoAt => ({
+    path: name,
+    name,
+    org,
+    branch: "main",
+    dirty: false,
+  });
+  const all = [r("git.example/payments", "job-front"), r("git.example/platform", "invoice-export")];
+  expect(fits(all, "export").map((x) => x.name)).toEqual(["invoice-export"]);
+  expect(fits(all, "payments").map((x) => x.name)).toEqual(["job-front"]);
+  expect(fits(all, "invxp").map((x) => x.name)).toEqual(["invoice-export"]);
+});
+
+it("keeps the end of a long name, from a word border", () => {
+  expect(tailOf("orders")).toBe("");
+  expect(tailOf("CBS-platform-ordermicroservice-core-sql")).toBe("-core-sql");
+  expect(tailOf("CBS-platform-ordermicroservice-invoice-export")).toBe("-invoice-export");
+  expect(tailOf("a".repeat(40))).toBe("a".repeat(12));
 });

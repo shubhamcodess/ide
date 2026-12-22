@@ -72,5 +72,7 @@ it("tells times roughly", () => {
   expect(ago(now / 1000 - 30, now)).toBe("just now");
   expect(ago("2026-12-20T09:00:00Z", now)).toBe("3 h ago");
   expect(ago("2026-12-10T12:00:00Z", now)).toBe("10 days ago");
+  expect(ago("2026-02-10T12:00:00Z", now)).toBe("10 months ago");
+  expect(ago("2024-01-10T12:00:00Z", now)).toBe("3 years ago");
   expect(ago(null, now)).toBe("");
 });

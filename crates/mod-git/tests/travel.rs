@@ -4,7 +4,7 @@
 mod common;
 
 use common::{call, canonical, commit, err, git, me, read, repo, root, start, subjects, write};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn reset_and_its_undo_lose_nothing() {
@@ -71,7 +71,25 @@ async fn an_old_commit_is_looked_at_and_lone_commits_are_found_again() {
     let r = root(&dir);
     let main = git(&dir, &["branch", "--show-current"]).trim().to_owned();
     let first = git(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
-    commit(&dir, "a.txt", "a2\n", "Second");
+    let second = commit(&dir, "a.txt", "a2\n", "[ABC-1] Second");
+
+    // Only this branch holds it; typed text is searched as it is; a date cuts.
+    let held = call(&k, "git.containing", json!({ "root": r, "rev": second })).await;
+    assert_eq!(held, json!({ "local": [main], "remote": [] }));
+    let count = |q: Value| {
+        let k = &k;
+        async move {
+            let log = call(k, "git.log", q).await;
+            log["commits"].as_array().unwrap().len()
+        }
+    };
+    assert_eq!(count(json!({ "root": r, "grep": "[abc-1]" })).await, 1);
+    assert_eq!(count(json!({ "root": r, "since": "2 days ago" })).await, 2);
+    assert_eq!(
+        count(json!({ "root": r, "since": "2099-01-01 00:00" })).await,
+        0
+    );
+    assert_eq!(count(json!({ "root": r, "author": "NOBODY" })).await, 0);
 
     call(&k, "git.checkout", json!({ "root": r, "rev": first })).await;
     let st = call(&k, "git.state", json!({ "root": r })).await;

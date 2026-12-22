@@ -1758,6 +1758,7 @@
 }
 .log-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-3);
   padding: var(--sp-2) var(--sp-4);
@@ -1767,7 +1768,7 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  max-width: 30%;
+  max-width: 60%;
   height: 24px;
   padding: 0 var(--sp-2);
   border: 0;
@@ -1780,7 +1781,8 @@
   background: var(--c-control-hover);
 }
 .log-search {
-  flex: 0 1 320px;
+  flex: 0 1 260px;
+  min-width: 140px;
   height: 26px;
 }
 .log-body {
@@ -1789,6 +1791,7 @@
   min-height: 0;
 }
 .log-list {
+  container-type: inline-size;
   flex: 1 1 60%;
   min-width: 0;
 }
@@ -1853,32 +1856,136 @@
   color: var(--c-fg-3);
 }
 .log-when {
-  flex: 0 0 84px;
+  flex: 0 0 auto;
+  min-width: 92px;
   color: var(--c-fg-3);
   text-align: right;
+  white-space: nowrap;
 }
 .log-detail {
-  flex: 0 1 38%;
-  min-width: 240px;
-  overflow-y: auto;
-  border-left: var(--line-w) solid var(--c-line);
-}
-.log-message {
-  padding: var(--sp-4) var(--sp-5) var(--sp-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-.log-meta {
   display: flex;
-  flex-wrap: wrap;
+  flex: 0 1 420px;
+  flex-direction: column;
+  min-width: 220px;
+  min-height: 0;
+}
+.log-detail-bar {
+  display: flex;
+  flex: none;
   align-items: center;
-  gap: var(--sp-1) var(--sp-4);
-  padding: 0 var(--sp-5) var(--sp-3);
+  gap: var(--sp-1);
+  height: 28px;
+  padding: 0 var(--sp-2) 0 var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
   color: var(--c-fg-3);
   font-size: var(--fs-2);
 }
+.log-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.log-message {
+  padding: var(--sp-4) var(--sp-5) var(--sp-3);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.log-text {
+  margin-top: var(--sp-2);
+  color: var(--c-fg-2);
+  white-space: pre-wrap;
+}
+.log-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-4);
+  margin: 0;
+  padding: 0 var(--sp-5) var(--sp-4);
+  font-size: var(--fs-2);
+}
+.log-facts dt {
+  color: var(--c-fg-3);
+}
+.log-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.log-mail {
+  color: var(--c-fg-3);
+}
+button.log-ref {
+  border: 0;
+}
+button.log-ref:hover {
+  background: var(--c-control-hover);
+}
+.log-file.inside {
+  padding-left: 28px;
+}
+.log-kind {
+  flex: none;
+  width: 12px;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.log-kind.added {
+  color: var(--c-ok);
+}
+.log-kind.deleted {
+  color: var(--c-danger);
+}
+.log-dir {
+  color: var(--c-fg-2);
+}
+/* A long path keeps its end, which is the part that tells folders apart. */
+.log-dir-name {
+  flex: 1;
+  direction: rtl;
+  text-align: left;
+}
+.log-chip {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 340px;
+  height: 24px;
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-item);
+}
+.log-chip button {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--c-fg);
+}
+.log-chip button:hover:not(:disabled) {
+  background: var(--c-control-hover);
+}
+.log-chip-name {
+  flex: none;
+  color: var(--c-fg-3);
+}
+.log-chip.set {
+  background: var(--c-accent-soft);
+}
+.log-chip .log-chip-x {
+  flex: none;
+  padding: 0 5px;
+}
 .log-id {
+  margin-left: -3px;
   padding: 0 3px;
   border: 0;
   border-radius: var(--radius-item);
@@ -1889,6 +1996,9 @@
   background: var(--c-control-hover);
 }
 .log-files-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
   padding: var(--sp-2) var(--sp-5);
   border-top: var(--line-w) solid var(--c-line);
   color: var(--c-fg-3);
@@ -1916,27 +2026,12 @@
 .log-note .btn {
   flex: none;
 }
-.log-only {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-  max-width: 40%;
-  height: 22px;
-  padding: 0 var(--sp-2) 0 var(--sp-3);
-  border: 0;
-  border-radius: var(--radius-item);
-  background: var(--c-accent-soft);
-  color: var(--c-accent);
-  font-size: var(--fs-2);
-}
 .git-side {
   display: flex;
-  flex: 0 0 260px;
-  min-width: 0;
+  flex: 0 1 260px;
+  min-width: 160px;
   flex-direction: column;
   min-height: 0;
-  border-right: var(--line-w) solid var(--c-line);
 }
 .git-side-top {
   display: flex;
@@ -1978,11 +2073,6 @@
   color: var(--c-fg-3);
   font-size: var(--fs-2);
 }
-@container (max-width: 760px) {
-  .git-side {
-    flex-basis: 200px;
-  }
-}
 @container (max-width: 640px) {
   .log-body {
     flex-direction: column;
@@ -1991,8 +2081,25 @@
     display: none;
   }
   .log-detail {
-    flex: 0 1 45%;
+    max-height: 45%;
+    min-width: 0;
     border-top: var(--line-w) solid var(--c-line);
-    border-left: 0;
+  }
+  .log-body > .gutter,
+  .log-main > .gutter {
+    display: none;
+  }
+  /* Beside each other there is no room: the branches go above the history. */
+  .log-main {
+    flex-direction: column;
+  }
+  .git-side {
+    max-height: 40%;
+    border-bottom: var(--line-w) solid var(--c-line);
+  }
+}
+@container (max-width: 520px) {
+  .log-list .log-who {
+    display: none;
   }
 }

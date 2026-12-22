@@ -29,6 +29,9 @@ export interface Checkout {
 }
 export interface RepoState {
   repo: string;
+  /** Where it is on a server: host and organisation. */
+  host?: string | null;
+  owner?: string | null;
   worktrees: Checkout[];
   stashes?: number | null;
   last_fetch?: number | null;
@@ -100,7 +103,8 @@ export function ago(t: number | string | null | undefined, now = Date.now()): st
   if (s < 5400) return `${Math.round(s / 60)} min ago`;
   if (s < 129_600) return `${Math.round(s / 3600)} h ago`;
   if (s < 5_184_000) return `${Math.round(s / 86_400)} days ago`;
-  return `${Math.round(s / 2_592_000)} months ago`;
+  if (s < 63_072_000) return `${Math.round(s / 2_592_000)} months ago`;
+  return `${Math.round(s / 31_536_000)} years ago`;
 }
 
 export interface CatalogFilter {

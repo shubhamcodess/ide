@@ -75,6 +75,7 @@ pub const COMMANDS: &[&str] = &[
     "git.move_commits",
     "git.reflog",
     "git.patch",
+    "git.containing",
     "git.worktrees",
     "git.worktree.add",
     "git.worktree.remove",
@@ -464,7 +465,11 @@ where
             .unwrap_or("origin")
             .to_owned();
         let url = blocking(move || r.remote_url(&remote)).await?;
-        if let Some(host) = url.as_deref().map(repo::remote_parts).and_then(|x| x.host) {
+        if let Some(host) = url
+            .as_deref()
+            .map(core_git::remote_parts)
+            .and_then(|x| x.host)
+        {
             ctx.check_network(&host)?;
         }
     }
@@ -585,6 +590,14 @@ impl Module for GitModule {
             "git.state" => view(&p, read::state).await,
             "git.reflog" => view(&p, travel::reflog).await,
             "git.worktrees" => view(&p, travel::worktrees).await,
+            "git.containing" => {
+                let rev = p
+                    .get("rev")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| fail("`rev` is required"))?
+                    .to_owned();
+                view(&p, move |r| read::containing(r, &rev)).await
+            }
             "git.patch" => {
                 let rev = p
                     .get("rev")

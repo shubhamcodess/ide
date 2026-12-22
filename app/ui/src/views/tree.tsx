@@ -10,6 +10,7 @@ import { openContextMenu } from "../core/menu";
 import { call } from "../core/rpc";
 import { activeFile, filesTick, revealTick, setFilesTick } from "../editor/state";
 import { Icon } from "../kit/icons";
+import { Mid } from "../kit/Mid";
 import { revealRow, VirtualList } from "../kit/VirtualList";
 import type { ViewProps } from "./registry";
 import { treeMenu } from "./treeMenu";
@@ -232,7 +233,7 @@ export function FileTree(props: { root: string }) {
               <Icon name="chevron" size={12} class={open[r.path] ? "" : "rot"} />
             </Show>
             <Icon name={r.dir ? "folder" : "file"} size={14} />
-            <span class="truncate">{r.name}</span>
+            <Mid text={r.name} />
           </div>
         )}
       </VirtualList>

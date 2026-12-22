@@ -157,7 +157,7 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     icon: "commit",
     home: "bottom",
     singleton: true,
-    component: pick(() => import("./log"), "Log"),
+    component: pick(() => import("./git"), "GitPage"),
   },
   diff: {
     title: "Diff",

@@ -6,6 +6,7 @@ import { runCommand } from "../core/commands";
 import {
   activate,
   BASE_STACKS,
+  canHide,
   closeView,
   dragging,
   focusStack,
@@ -16,8 +17,8 @@ import {
   type StackNode,
   setDragging,
   setLens,
-  splitView,
   stacks,
+  toggleStack,
   type Workspace,
 } from "../core/layout";
 import { openContextMenu } from "../core/menu";
@@ -25,7 +26,7 @@ import { dirtyFiles, goneFiles } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { VIEW_TYPES, viewTitle } from "../views/registry";
-import { tabMenu } from "./tabMenu";
+import { stackMenu, tabMenu } from "./tabMenu";
 
 const fileOfView = (v: { type: string; props?: Record<string, string> }) =>
   v.type === "editor" && v.props?.root
@@ -35,15 +36,6 @@ const dirtyOf = (v: { type: string; props?: Record<string, string> }) =>
   Boolean(dirtyFiles[fileOfView(v)]);
 const goneOf = (v: { type: string; props?: Record<string, string> }) =>
   Boolean(goneFiles[fileOfView(v)]);
-
-/** Open a menu upward when it would run past the bottom of the window. */
-export function fitMenu(el: HTMLElement) {
-  requestAnimationFrame(() => {
-    const r = el.getBoundingClientRect();
-    if (r.bottom > window.innerHeight - 4) el.classList.add("up");
-    if (r.left < 4) el.classList.add("right");
-  });
-}
 
 const DOCK_NAME: Record<string, string> = {
   left: "left",
@@ -122,7 +114,6 @@ function Gutter(props: { split: SplitNode; a: number; b: number }) {
 }
 
 export function StackView(props: { stack: StackNode; ws: Workspace }) {
-  const [menu, setMenu] = createSignal(false);
   const [over, setOver] = createSignal(false);
   const focused = () => props.ws.focus === props.stack.id;
   const active = () => (props.stack.active ? props.ws.views[props.stack.active] : undefined);
@@ -132,10 +123,6 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
     setOver(false);
     setDragging(null);
     if (id) moveView(id, props.stack.id);
-  };
-  const act = (fn: () => void) => () => {
-    setMenu(false);
-    fn();
   };
 
   return (
@@ -281,68 +268,25 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
               type="button"
               class="icon-btn"
               aria-label="Stack actions"
-              onClick={() => setMenu(!menu())}
+              title="Move, split or close this view"
+              onClick={(e) => {
+                const v = active();
+                const box = e.currentTarget.getBoundingClientRect();
+                if (v) openContextMenu(box.left, box.bottom + 2, stackMenu(props.stack, v));
+              }}
             >
               <Icon name="more" size={16} />
             </button>
-            <Show when={menu() && active()}>
-              {(v) => (
-                <>
-                  <div class="scrim" onPointerDown={() => setMenu(false)} />
-                  <div class="menu pop" role="menu" ref={fitMenu}>
-                    <div class="section-label menu-label">Move “{viewTitle(v())}” to</div>
-                    <For each={["main", "left", "right", "bottom"]}>
-                      {(to) => (
-                        <button
-                          type="button"
-                          class="menu-item"
-                          disabled={to === props.stack.id}
-                          onClick={act(() => moveView(v().id, to))}
-                        >
-                          {to === "main"
-                            ? "Main (centre)"
-                            : to === "bottom"
-                              ? "Tray (bottom)"
-                              : to[0]?.toUpperCase() + to.slice(1)}
-                        </button>
-                      )}
-                    </For>
-                    <hr />
-                    <button
-                      type="button"
-                      class="menu-item"
-                      onClick={act(() => splitView(v().id, "row"))}
-                    >
-                      Split right
-                    </button>
-                    <button
-                      type="button"
-                      class="menu-item"
-                      onClick={act(() => splitView(v().id, "col"))}
-                    >
-                      Split down
-                    </button>
-                    <button
-                      type="button"
-                      class="menu-item"
-                      onClick={act(() => {
-                        activate(v().id);
-                        setLens(true);
-                      })}
-                    >
-                      Open in Lens
-                    </button>
-                    <hr />
-                    <button
-                      type="button"
-                      class="menu-item danger"
-                      onClick={act(() => closeView(v().id))}
-                    >
-                      Close
-                    </button>
-                  </div>
-                </>
-              )}
+            <Show when={canHide(props.ws.layout, props.stack.id)}>
+              <button
+                type="button"
+                class="icon-btn"
+                aria-label="Hide this panel"
+                title="Hide this panel (its icon at the side brings it back)"
+                onClick={() => toggleStack(props.stack.id)}
+              >
+                <Icon name="minimize" size={15} />
+              </button>
             </Show>
           </div>
         </header>

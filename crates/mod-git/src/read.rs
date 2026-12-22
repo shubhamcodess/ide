@@ -292,6 +292,27 @@ pub(crate) struct LogQuery {
     pub(crate) skip: u32,
     pub(crate) author: Option<String>,
     pub(crate) grep: Option<String>,
+    /// Nothing older: `2026-12-01`, or `7 days ago`.
+    pub(crate) since: Option<String>,
+}
+
+/// The branches, here and on the server, that hold a commit.
+pub(crate) fn containing(repo: &Repo, rev: &str) -> R<Value> {
+    reject_option(rev)?;
+    let out = repo.run([
+        "for-each-ref",
+        &format!("--contains={rev}"),
+        "--format=%(refname)",
+        "refs/heads",
+        "refs/remotes",
+    ])?;
+    let of = |prefix: &str| -> Vec<&str> {
+        out.lines()
+            .filter_map(|l| l.strip_prefix(prefix))
+            .filter(|n| !n.ends_with("/HEAD"))
+            .collect()
+    };
+    Ok(json!({ "local": of("refs/heads/"), "remote": of("refs/remotes/") }))
 }
 
 pub(crate) fn log(repo: &Repo, q: &LogQuery) -> R<Value> {
@@ -306,12 +327,19 @@ pub(crate) fn log(repo: &Repo, q: &LogQuery) -> R<Value> {
         format!("--max-count={}", q.limit.clamp(1, 5000)),
         format!("--skip={}", q.skip),
     ];
+    if q.author.is_some() || q.grep.is_some() {
+        // What a person types is text, not a pattern: `[ABC-1]` finds itself.
+        args.push("--regexp-ignore-case".into());
+        args.push("--fixed-strings".into());
+    }
     if let Some(a) = &q.author {
         args.push(format!("--author={a}"));
     }
     if let Some(g) = &q.grep {
-        args.push("--regexp-ignore-case".into());
         args.push(format!("--grep={g}"));
+    }
+    if let Some(s) = &q.since {
+        args.push(format!("--since={s}"));
     }
     if q.all {
         // A stash is made of helper commits; it is shown as a stash, not here.

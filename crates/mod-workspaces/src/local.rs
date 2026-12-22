@@ -73,15 +73,22 @@ pub(crate) async fn scan(p: Value) -> R<Value> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let at = path.clone();
-        let (status, stashes) = blocking(move || {
+        let (status, stashes, on) = blocking(move || {
             let git = Git::new();
-            Ok((inspect(&git, &at), git.stash_count(&at).ok()))
+            let url = git
+                .run(Some(&at), ["config", "--get", "remote.origin.url"])
+                .unwrap_or_default();
+            Ok((
+                inspect(&git, &at),
+                git.stash_count(&at).ok(),
+                core_git::remote_parts(&url),
+            ))
         })
         .await
-        .unwrap_or_else(|e| (json!({ "error": e.to_string() }), None));
+        .unwrap_or_else(|e| (json!({ "error": e.to_string() }), None, core_git::RemoteParts::default()));
         let last_fetch = Git::last_fetch(&path.join(".git")).map(epoch_secs);
         json!({
-            "repo": name, "worktree_count": 1, "stashes": stashes, "last_fetch": last_fetch,
+            "repo": name, "host": on.host, "owner": on.owner, "worktree_count": 1, "stashes": stashes, "last_fetch": last_fetch,
             "worktrees": [{
                 "branch": status["branch"], "path": path, "linked": false, "status": status,
             }],

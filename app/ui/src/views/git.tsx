@@ -10,6 +10,7 @@ import { match } from "../core/palette";
 import { call } from "../core/rpc";
 import {
   type Branches,
+  fits,
   type Local,
   newBranch,
   openStashes,
@@ -35,7 +36,9 @@ import {
   worktreeMenu,
 } from "../editor/gitActions";
 import { gitTick } from "../editor/state";
+import { Grip, remembered } from "../kit/Grip";
 import { Icon, type IconName } from "../kit/icons";
+import { Mid } from "../kit/Mid";
 import { revealRow, VirtualList } from "../kit/VirtualList";
 import { Log, type LogPlace } from "./log";
 import type { ViewProps } from "./registry";
@@ -63,6 +66,8 @@ interface Row {
   enter?: () => void;
   menu?: () => MenuEntry[];
 }
+
+const [width, setWidth] = remembered("git.side", 260);
 
 /** Sections and folders that were folded or opened by hand; the rest have a default. */
 const [flipped, setFlipped] = createSignal<ReadonlySet<string>>(new Set<string>());
@@ -97,6 +102,9 @@ function Side(props: { at: LogPlace }) {
     const r = d.root;
     const q = filter().trim();
     const here = d.b.local.find((x) => x.current)?.name ?? null;
+    // Where you are and the main branch lead; the rest stay by last commit.
+    const first = (b: Local) => (b.current ? 2 : b.name === d.b.default ? 1 : 0);
+    const local = [...d.b.local].sort((a, b) => first(b) - first(a));
     // While filtering, everything that fits is on screen.
     const isOpen = (key: string, normally: boolean) => !!q || flipped().has(key) !== normally;
     const out: Row[] = [];
@@ -141,13 +149,42 @@ function Side(props: { at: LogPlace }) {
         .filter(Boolean)
         .join(" ");
 
+    const repos = props.at.repos();
+    section("repos", "Repositories", repos.length > 1 ? repos.length : 0, false, () => {
+      const by = new Map<string, typeof repos>();
+      for (const x of q ? fits(repos, q) : repos) by.set(x.org, [...(by.get(x.org) ?? []), x]);
+      return [...by].flatMap(([org, list]): Row[] => {
+        const key = `repos:${org}`;
+        const open = isOpen(key, true);
+        return [
+          {
+            key,
+            label: org || "Without a server",
+            depth: 1,
+            icon: "server",
+            open,
+            meta: String(list.length),
+          },
+          ...(open ? list : []).map((x) => ({
+            key: `repo:${x.path}`,
+            label: x.name,
+            depth: 2,
+            icon: "folder" as const,
+            here: x.path === r,
+            meta: `${x.branch}${x.dirty ? " · changed" : ""}`,
+            title: `${x.name}\n${x.path}\n${x.branch}`,
+            click: () => x.path !== r && props.at.setRoot(x.path),
+          })),
+        ];
+      });
+    });
     section(
       "local",
       "Branches",
       d.b.local.length,
       true,
       () =>
-        tree("local", d.b.local, (b) => ({
+        tree("local", local, (b) => ({
           icon: b.worktree && !b.current ? "layers" : "branch",
           here: b.current,
           gone: b.upstream_gone || (b.merged && !b.current && b.name !== d.b.default),
@@ -300,115 +337,125 @@ function Side(props: { at: LogPlace }) {
   };
 
   return (
-    <div class="git-side">
-      <div class="git-side-top">
-        <div class="fbox">
-          <Icon name="filter" size={14} />
-          <input
-            aria-label="Filter branches, tags and stashes"
-            placeholder="Filter"
-            spellcheck={false}
-            value={filter()}
-            onInput={(e) => setFilter(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && filter()) {
-                e.stopPropagation();
-                setFilter("");
-              }
-              if (e.key !== "ArrowDown") return;
-              e.preventDefault();
-              list?.focus();
-              go(Math.max(0, at()));
-            }}
-          />
-        </div>
-        <button type="button" class="btn sm" onClick={() => void startWork(root())}>
-          Start work
-        </button>
-        <button
-          type="button"
-          class="icon-btn"
-          title="More"
-          aria-label="More"
-          onClick={(e) => {
-            const box = e.currentTarget.getBoundingClientRect();
-            const d = all.latest;
-            openContextMenu(box.left, box.bottom + 2, [
-              { label: "New branch…", run: () => newBranch(root()) },
-              { label: "New tag…", run: () => newTag(root(), "HEAD") },
-              { label: "Stashes…", run: () => void openStashes(root()) },
-              "-",
-              { label: "Undo a Git action…", run: () => void openUndoList(root()) },
-              { label: "Find a lost commit…", run: () => void openLost(root()) },
-              "-",
-              {
-                label: "Clean up merged branches…",
-                disabled: !d,
-                run: () => d && cleanUp(root(), d.b),
-              },
-              { label: "Naming and branching rules…", run: openRules },
-            ]);
-          }}
-        >
-          <Icon name="more" size={14} />
-        </button>
-      </div>
-      <Show
-        when={rows().length}
-        fallback={
-          <div class="view-empty">
-            {all.error
-              ? String((all.error as Error).message ?? all.error)
-              : filter()
-                ? "Nothing fits."
-                : "Reading the branches…"}
-          </div>
-        }
-      >
-        <VirtualList
-          items={rows()}
-          rowHeight={ROW}
-          role="tree"
-          label="Branches, stashes, worktrees and tags"
-          class="git-side-list"
-          activeId={at() >= 0 ? `git-${at()}` : undefined}
-          ref={(el) => {
-            list = el;
-          }}
-          onKeyDown={keys}
-        >
-          {(x, i) => (
-            <button
-              type="button"
-              role="treeitem"
-              id={`git-${i}`}
-              tabIndex={-1}
-              aria-level={x.depth + 1}
-              aria-selected={on() === x.key}
-              aria-expanded={x.open}
-              class="row tree-row git-row"
-              classList={{ on: on() === x.key, head: x.head, here: x.here, gone: x.gone }}
-              style={{ "padding-left": `${8 + x.depth * 14}px` }}
-              title={x.title}
-              onClick={() => choose(x)}
-              onDblClick={() => x.enter?.()}
-              onContextMenu={(e) => {
+    <>
+      <div class="git-side" style={{ "flex-basis": `${width()}px` }}>
+        <div class="git-side-top">
+          <div class="fbox">
+            <Icon name="filter" size={14} />
+            <input
+              aria-label="Filter branches, tags and stashes"
+              placeholder="Filter"
+              spellcheck={false}
+              value={filter()}
+              onInput={(e) => setFilter(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && filter()) {
+                  e.stopPropagation();
+                  setFilter("");
+                }
+                if (e.key !== "ArrowDown") return;
                 e.preventDefault();
-                setOn(x.key);
-                if (x.menu) openContextMenu(e.clientX, e.clientY, x.menu());
+                list?.focus();
+                go(Math.max(0, at()));
               }}
-            >
-              <Show when={x.open !== undefined}>
-                <Icon name="chevron" size={12} class={x.open ? "" : "rot"} />
-              </Show>
-              <Show when={x.icon}>{(n) => <Icon name={n()} size={14} />}</Show>
-              <span class="git-name truncate">{x.label}</span>
-              <span class="meta truncate">{x.meta}</span>
-            </button>
-          )}
-        </VirtualList>
-      </Show>
-    </div>
+            />
+          </div>
+          <button type="button" class="btn sm" onClick={() => void startWork(root())}>
+            Start work
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            title="More"
+            aria-label="More"
+            onClick={(e) => {
+              const box = e.currentTarget.getBoundingClientRect();
+              const d = all.latest;
+              openContextMenu(box.left, box.bottom + 2, [
+                { label: "New branch…", run: () => newBranch(root()) },
+                { label: "New tag…", run: () => newTag(root(), "HEAD") },
+                { label: "Stashes…", run: () => void openStashes(root()) },
+                "-",
+                { label: "Undo a Git action…", run: () => void openUndoList(root()) },
+                { label: "Find a lost commit…", run: () => void openLost(root()) },
+                "-",
+                {
+                  label: "Clean up merged branches…",
+                  disabled: !d,
+                  run: () => d && cleanUp(root(), d.b),
+                },
+                { label: "Naming and branching rules…", run: openRules },
+              ]);
+            }}
+          >
+            <Icon name="more" size={14} />
+          </button>
+        </div>
+        <Show
+          when={rows().length}
+          fallback={
+            <div class="view-empty">
+              {all.error
+                ? String((all.error as Error).message ?? all.error)
+                : filter()
+                  ? "Nothing fits."
+                  : "Reading the branches…"}
+            </div>
+          }
+        >
+          <VirtualList
+            items={rows()}
+            rowHeight={ROW}
+            role="tree"
+            label="Branches, stashes, worktrees and tags"
+            class="git-side-list"
+            activeId={at() >= 0 ? `git-${at()}` : undefined}
+            ref={(el) => {
+              list = el;
+            }}
+            onKeyDown={keys}
+          >
+            {(x, i) => (
+              <button
+                type="button"
+                role="treeitem"
+                id={`git-${i}`}
+                tabIndex={-1}
+                aria-level={x.depth + 1}
+                aria-selected={on() === x.key}
+                aria-expanded={x.open}
+                class="row tree-row git-row"
+                classList={{ on: on() === x.key, head: x.head, here: x.here, gone: x.gone }}
+                style={{ "padding-left": `${8 + x.depth * 14}px` }}
+                title={x.title}
+                onClick={() => choose(x)}
+                onDblClick={() => x.enter?.()}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setOn(x.key);
+                  if (x.menu) openContextMenu(e.clientX, e.clientY, x.menu());
+                }}
+              >
+                <Show when={x.open !== undefined}>
+                  <Icon name="chevron" size={12} class={x.open ? "" : "rot"} />
+                </Show>
+                <Show when={x.icon}>{(n) => <Icon name={n()} size={14} />}</Show>
+                <Mid text={x.label} class="git-name" />
+                <span class="meta truncate">{x.meta}</span>
+              </button>
+            )}
+          </VirtualList>
+        </Show>
+      </div>
+      <Grip
+        label="Width of the branches"
+        size={width()}
+        min={180}
+        max={560}
+        grows="right"
+        set={setWidth}
+      />
+    </>
   );
 }
 

@@ -10,11 +10,12 @@ import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
-import { openBranches } from "../editor/branches";
+import { openBranches, short } from "../editor/branches";
 import { compareWithHead } from "../editor/compare";
 import { startWork } from "../editor/gitActions";
 import { filesTick, gitTick, setFilesTick, setGitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
+import { Mid } from "../kit/Mid";
 
 export interface Changed {
   path: string;
@@ -309,7 +310,7 @@ export function Changes() {
                   }}
                 >
                   <Icon name="chevron" size={12} class={isOpen(r.root) ? "" : "rot"} />
-                  <span class="strong truncate">{r.root.split(/[\\/]/).pop()}</span>
+                  <Mid text={short(r.root)} class="strong" />
                   <Show when={!isOpen(r.root) && r.files.length}>
                     <span class="meta num">{r.files.length}</span>
                   </Show>

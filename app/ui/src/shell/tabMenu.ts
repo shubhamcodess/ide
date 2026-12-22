@@ -140,3 +140,37 @@ export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[
       : []),
   ];
 }
+
+/** The `⋯` of a stack: where its view goes. Same names as the tab's own menu. */
+export function stackMenu(stack: StackNode, v: ViewInst): MenuEntry[] {
+  const to = (id: string, label: string): MenuItem => ({
+    label: `Move to ${label}`,
+    disabled: stack.id === id,
+    reason: "It is there",
+    run: () => moveView(v.id, id),
+  });
+  const split = (label: string, dir: "row" | "col"): MenuItem => ({
+    label,
+    disabled: stack.views.length < 2,
+    reason: "Needs another tab in this stack",
+    run: () => splitView(v.id, dir),
+  });
+  return [
+    to("main", "main (centre)"),
+    to("left", "left"),
+    to("right", "right"),
+    to("bottom", "tray (bottom)"),
+    "-",
+    split("Split right", "row"),
+    split("Split down", "col"),
+    {
+      label: "Open in Lens",
+      run: () => {
+        activate(v.id);
+        setLens(true);
+      },
+    },
+    "-",
+    { label: "Close", run: () => closeView(v.id) },
+  ];
+}

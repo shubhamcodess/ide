@@ -609,10 +609,27 @@ async fn a_plain_folder_and_the_workspace_folder() {
                 .success()
         );
     }
+    core_git::Git::new()
+        .run(
+            Some(&repo),
+            [
+                "remote",
+                "add",
+                "origin",
+                "https://me:key@git.example/acme/orders.git",
+            ],
+        )
+        .unwrap();
     std::fs::write(repo.join("new.txt"), "x").unwrap();
     let seen = call(&k, "repo.scan", json!({ "path": folder })).await;
     let r = &seen["repos"][0];
     assert_eq!(r["repo"], "orders");
+    // The organisation is told, the key in the address is not.
+    assert_eq!(
+        (&r["host"], &r["owner"]),
+        (&json!("git.example"), &json!("acme"))
+    );
+    assert!(!seen.to_string().contains("key@"));
     assert_eq!(r["worktrees"][0]["branch"], "main");
     assert_eq!(r["worktrees"][0]["status"]["untracked"], 1);
 

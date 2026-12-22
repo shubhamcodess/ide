@@ -476,6 +476,11 @@
 .pl-label {
   flex: 0 1 auto;
 }
+/* The hint gives way first: a long name stays whole as long as it fits. */
+.pl-row .pl-desc {
+  flex-shrink: 1000;
+  min-width: 0;
+}
 .pl-label b {
   font-weight: var(--w-title);
   color: var(--c-accent);
@@ -965,4 +970,14 @@
   padding: var(--sp-3) var(--sp-5);
   border-bottom: var(--line-w) solid var(--c-line);
   background: var(--c-warn-soft);
+}
+
+/* A name cut in its middle */
+.mid {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+.mid-end {
+  flex: none;
 }

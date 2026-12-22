@@ -57,14 +57,68 @@ export async function act(job: () => Promise<string | undefined>) {
   setFilesTick(filesTick() + 1);
 }
 
-/** Every repository of the workspace. */
-export async function reposHere(): Promise<string[]> {
+export interface RepoAt {
+  path: string;
+  name: string;
+  /** Organisation, with its server when that is not github.com; empty without a server. */
+  org: string;
+  branch: string;
+  dirty: boolean;
+}
+
+/** Every repository of the workspace, by organisation. */
+export async function reposByOrg(): Promise<RepoAt[]> {
   const w = ws();
   if (!w?.root) return [];
   const found = w.space
     ? await call<{ repos: RepoState[] }>("repo.dashboard", { ws: w.space }, 60_000)
     : await call<{ repos: RepoState[] }>("repo.scan", { path: w.root }, 60_000);
-  return found.repos.flatMap((r) => r.worktrees.map((c) => c.path));
+  return found.repos
+    .flatMap((r) => {
+      const cut = r.repo.lastIndexOf("/");
+      const owner = r.owner ?? r.repo.slice(0, Math.max(0, cut));
+      const host = r.host && r.host !== "github.com" ? `${r.host}/` : "";
+      return r.worktrees.map((c) => ({
+        path: c.path,
+        name: r.repo.slice(cut + 1),
+        org: owner ? host + owner : "",
+        branch: c.branch ?? "",
+        dirty: !!c.status?.dirty,
+      }));
+    })
+    .sort(
+      (a, b) =>
+        Number(!a.org) - Number(!b.org) ||
+        a.org.localeCompare(b.org) ||
+        a.name.localeCompare(b.name),
+    );
+}
+export const reposHere = async () => (await reposByOrg()).map((r) => r.path);
+
+/** Those that hold every typed word; only when none does, a looser match. */
+export function fits(all: RepoAt[], q: string): RepoAt[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = (r: RepoAt) => `${r.org}/${r.name} ${r.branch}`.toLowerCase();
+  const exact = all.filter((r) => words.every((w) => text(r).includes(w)));
+  return exact.length ? exact : all.filter((r) => match(q.trim(), r.name));
+}
+
+/** A picker of repositories under their organisations; long names stay whole. */
+export function pickRepo(title: string, all: RepoAt[], then: (r: RepoAt) => void) {
+  openPicker({
+    title,
+    placeholder: "Repository, organisation or branch",
+    asTyped: true,
+    items: (q) =>
+      fits(all, q).map((r) => ({
+        id: r.path,
+        label: r.name,
+        description: `${r.branch}${r.dirty ? " · changed" : ""}`,
+        group: r.org || "Without a server",
+        icon: "folder" as const,
+        run: () => then(r),
+      })),
+  });
 }
 
 /** The repository of the open file, or the only one, or the one the person picks. */
@@ -75,23 +129,10 @@ export async function withRepo(then: (root: string) => void) {
       const at = await headOf(`${f.root.replace(/[\\/]+$/, "")}/${f.path}`).catch(() => null);
       if (at?.repo) return then(at.repo.root);
     }
-    const all = await reposHere();
-    if (all.length === 1 && all[0]) return then(all[0]);
+    const all = await reposByOrg();
+    if (all.length === 1 && all[0]) return then(all[0].path);
     if (!all.length) return notify({ kind: "info", text: "There is no Git repository here." });
-    openPicker({
-      title: "Which repository?",
-      placeholder: "Repository",
-      items: (q) =>
-        all
-          .filter((r) => match(q, short(r)))
-          .map((r) => ({
-            id: r,
-            label: short(r),
-            description: r,
-            icon: "folder" as const,
-            run: () => then(r),
-          })),
-    });
+    pickRepo("Which repository?", all, (r) => then(r.path));
   } catch (e) {
     notify({ kind: "error", text: said(e) });
   }

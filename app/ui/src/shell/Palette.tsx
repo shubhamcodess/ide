@@ -380,6 +380,7 @@ export function Palette() {
                   id={`pl-opt-${i()}`}
                   tabIndex={-1}
                   aria-selected={sel() === i()}
+                  title={row.description ? `${row.label}\n${row.description}` : row.label}
                   data-i={i()}
                   onPointerMove={() => !row.disabled && sel() !== i() && setSel(i())}
                   onPointerDown={(e) => {

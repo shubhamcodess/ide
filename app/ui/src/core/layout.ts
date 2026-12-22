@@ -121,6 +121,21 @@ function parentOf(n: LayoutNode, id: string): SplitNode | undefined {
   return undefined;
 }
 
+/** The side a stack belongs to: itself and what was split off it, never the centre. */
+export function areaOf(n: LayoutNode, id: string): StackNode[] {
+  let at: LayoutNode | undefined = findStack(n, id);
+  while (at) {
+    const up = parentOf(n, at.id);
+    if (!up || findStack(up, "main")) return stacks(at);
+    at = up;
+  }
+  return [];
+}
+
+/** Left, right and bottom can be put away; the centre stays. */
+export const canHide = (n: LayoutNode, id: string) =>
+  areaOf(n, id).some((s) => ["left", "right", "bottom"].includes(s.id));
+
 /** Drop empty extra stacks and splits left with one child. Base stacks stay. */
 function prune(n: LayoutNode): LayoutNode {
   if (n.kind === "stack") return n;
@@ -156,7 +171,7 @@ export function activate(viewId: string) {
     const s = stackOf(w.layout, viewId);
     if (!s) return;
     s.active = viewId;
-    s.hidden = false;
+    for (const x of areaOf(w.layout, s.id)) x.hidden = false;
     w.focus = s.id;
   });
 }
@@ -268,8 +283,10 @@ export function setDockPlace(type: string, place: DockPlace) {
 
 export function toggleStack(id: string) {
   update((w) => {
-    const s = findStack(w.layout, id);
-    if (s) s.hidden = !s.hidden;
+    const area = areaOf(w.layout, id);
+    const hide = area.some((s) => !s.hidden && s.views.length > 0);
+    for (const s of area) s.hidden = hide;
+    if (hide && area.some((s) => s.id === w.focus)) w.focus = "main";
   });
 }
 

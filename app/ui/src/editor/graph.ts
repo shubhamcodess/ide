@@ -5,6 +5,9 @@ export interface LogCommit {
   author: string;
   email: string;
   date: string;
+  committer?: string;
+  committer_email?: string;
+  committed?: string;
   refs?: string[];
   subject: string;
   col: number;
@@ -58,4 +61,16 @@ export function refsOf(refs: string[] = [], remotes: string[] = ["origin", "upst
     if (r.endsWith("/HEAD")) return [];
     return [{ name: r, kind: remotes.some((m) => r.startsWith(`${m}/`)) ? "remote" : "branch" }];
   });
+}
+
+/** Files under their folders, in the order of their paths; the top folder's name is empty. */
+export function byFolder<T extends { path: string }>(files: T[]): { dir: string; files: T[] }[] {
+  const at = new Map<string, T[]>();
+  for (const f of files) {
+    const dir = f.path.split("/").slice(0, -1).join("/");
+    const g = at.get(dir);
+    if (g) g.push(f);
+    else at.set(dir, [f]);
+  }
+  return [...at].map(([dir, files]) => ({ dir, files })).sort((a, b) => a.dir.localeCompare(b.dir));
 }

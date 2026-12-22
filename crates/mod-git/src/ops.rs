@@ -141,6 +141,8 @@ struct LogP {
     author: Option<String>,
     #[serde(default)]
     grep: Option<String>,
+    #[serde(default)]
+    since: Option<String>,
 }
 
 pub(crate) async fn log(p: Value) -> R<Value> {
@@ -157,6 +159,7 @@ pub(crate) async fn log(p: Value) -> R<Value> {
                 skip: q.skip.unwrap_or(0),
                 author: q.author,
                 grep: q.grep,
+                since: q.since,
             },
         )
     })

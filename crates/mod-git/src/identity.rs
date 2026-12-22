@@ -9,8 +9,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::repo::{Repo, remote_parts};
+use crate::repo::Repo;
 use crate::{R, fail};
+use core_git::remote_parts;
 
 /// A stored identity. Secrets are never stored here: `credential` names a
 /// secret in the host's store.

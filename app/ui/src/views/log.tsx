@@ -10,17 +10,26 @@ import {
   Show,
 } from "solid-js";
 import { ago } from "../core/estate";
-import { openView } from "../core/layout";
-import { openContextMenu } from "../core/menu";
-import { openPicker } from "../core/palette";
+import { openView, setViewProps } from "../core/layout";
+import { type MenuEntry, openContextMenu } from "../core/menu";
 import { call } from "../core/rpc";
-import { newBranch, reposHere, short, switchBranch } from "../editor/branches";
+import {
+  newBranch,
+  pickRepo,
+  type RepoAt,
+  reposByOrg,
+  short,
+  switchBranch,
+} from "../editor/branches";
 import { commitMenu, copyText, goOn, takeBack } from "../editor/gitActions";
 import { type GraphRow, graphRows, type LogCommit, refsOf } from "../editor/graph";
 import { gitTick } from "../editor/state";
+import { remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
+import { Mid } from "../kit/Mid";
 import { revealRow, VirtualList } from "../kit/VirtualList";
-import { DiffStat } from "./diff";
+import { CommitFacts, DetailPane, type FileDiff, FileList, type Shown } from "./commitDetail";
+import { Chip, pickAuthor, pickScope, pickTime, timeLabel } from "./logBar";
 import type { ViewProps } from "./registry";
 
 const ROW = 24;
@@ -29,18 +38,6 @@ const PAGE = 400;
 /** Wider graphs are cut here, so the subject keeps its place. */
 const MAX_LANES = 12;
 
-interface FileDiff {
-  path: string;
-  old_path?: string | null;
-  status: string;
-  binary?: boolean;
-  hunks: { lines: { kind: string }[] }[];
-}
-interface Shown {
-  commit: LogCommit;
-  message: string;
-  files: FileDiff[];
-}
 /** Two points against each other; `to` empty is the files as they are now. */
 export interface Compared {
   title: string;
@@ -59,12 +56,16 @@ interface RepoState {
 }
 export interface LogPlace {
   root: () => string;
+  repos: () => RepoAt[];
+  setRoot: (root: string) => void;
   state: () => RepoState | undefined;
   rev: () => string;
   /** The history of one branch, tag or range; empty is all of it. */
   showRev: (rev: string, sha?: string) => void;
   compare: (c: Compared) => void;
 }
+
+const [sideOpen, setSideOpen] = remembered("git.side.open", true);
 
 /** Said while no branch is checked out, or something stopped half way. */
 function Standing(props: { root: string; at: RepoState }) {
@@ -164,7 +165,10 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
     setCompared(null);
     pickSha(s);
   };
-  const [repos] = createResource(() => reposHere().catch(() => []));
+  const [author, setAuthor] = createSignal("");
+  const [since, setSince] = createSignal("");
+  const [path, setPath] = createSignal("");
+  const [repos] = createResource(gitTick, () => reposByOrg().catch(() => [] as RepoAt[]));
   // Opened for a repository again: that one is shown.
   createEffect(
     on(
@@ -175,6 +179,7 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
         // A branch or commit chosen before is of the other repository.
         setSha("");
         setRev("");
+        setPath("");
       },
     ),
   );
@@ -197,7 +202,7 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
       },
     ),
   );
-  const root = () => picked() || repos()?.[0] || "";
+  const root = () => picked() || repos.latest?.[0]?.path || "";
   const compare = (c: Compared) => {
     pickSha("");
     setCompared(c);
@@ -210,7 +215,7 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
   );
   const standing = () => (state.error ? undefined : state.latest);
   createEffect(
-    on([root, all, grep, rev], () => {
+    on([root, all, grep, rev, author, since, path], () => {
       setLimit(PAGE);
       if (list) list.scrollTop = 0;
     }),
@@ -229,6 +234,9 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
             all: all() && !rev(),
             rev: rev(),
             grep: grep(),
+            author: author(),
+            since: since(),
+            path: path(),
             limit: limit(),
             tick: gitTick(),
           }
@@ -239,14 +247,18 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
         all: q.all,
         rev: q.rev || undefined,
         grep: q.grep || undefined,
+        author: q.author || undefined,
+        since: q.since || undefined,
+        path: q.path || undefined,
         limit: q.limit,
       }).then((r) => r.commits),
   );
   const commits = () => (log.error ? [] : (log.latest ?? []));
   const graph = createMemo(() => graphRows(commits()));
   // Commits that only match a search are not joined to each other.
+  const some = () => !!(grep() || author() || path());
   const lanes = createMemo(() =>
-    grep() ? 0 : Math.min(MAX_LANES, Math.max(1, ...graph().map((g) => g.width))),
+    some() ? 0 : Math.min(MAX_LANES, Math.max(1, ...graph().map((g) => g.width))),
   );
   const at = createMemo(() => commits().findIndex((c) => c.sha === sha()));
   const [shown] = createResource(
@@ -282,6 +294,8 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
     }
     return seen;
   });
+  // Chosen from elsewhere (a branch, a parent): bring it into view.
+  createEffect(on(at, (i) => i >= 0 && revealRow(list, i, ROW)));
   const move = (i: number) => {
     const to = Math.max(0, Math.min(commits().length - 1, i));
     setSha(commits()[to]?.sha ?? "");
@@ -312,6 +326,9 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
   };
   const place: LogPlace = {
     root,
+    repos: () => repos.latest ?? [],
+    // Kept with the view, so it stays when the view moves to another side.
+    setRoot: (r) => setViewProps(props.view.id, { root: r, sha: "", from: "", to: "" }),
     state: standing,
     rev,
     showRev: (r, s = "") => {
@@ -334,55 +351,79 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
       },
     });
   };
-  const size = (f: FileDiff, kind: string) =>
-    f.hunks.reduce((n, h) => n + h.lines.filter((l) => l.kind === kind).length, 0);
-  const name = short;
-  const FileRow = (p: { f: FileDiff; open: () => void }) => (
-    <button
-      type="button"
-      class="row tree-row"
-      title={p.f.old_path && p.f.old_path !== p.f.path ? `${p.f.old_path} → ${p.f.path}` : p.f.path}
-      disabled={p.f.binary}
-      onClick={p.open}
-    >
-      <span class="find-name truncate">{p.f.path.split("/").pop()}</span>
-      <span class="find-dir meta truncate">{p.f.path.split("/").slice(0, -1).join("/")}</span>
-      <Show when={!p.f.binary} fallback={<span class="meta">binary</span>}>
-        <DiffStat added={size(p.f, "+")} removed={size(p.f, "-")} />
-      </Show>
-    </button>
-  );
+  const here = () => repos.latest?.find((r) => r.path === root());
+  const showAll = () => {
+    setAll(true);
+    setRev("");
+    setCompared(null);
+  };
+  const closeDetail = () => {
+    setSha("");
+    list?.focus();
+  };
+  const scope = () =>
+    rev()
+      ? rev().split("..").map(point).join(" → ")
+      : all()
+        ? "All branches"
+        : (standing()?.branch ?? "current commit");
+  const fileMenu =
+    (from: string, open: (f: FileDiff) => void) =>
+    (f: FileDiff): MenuEntry[] => [
+      { label: "Show what changed", disabled: f.binary, run: () => open(f) },
+      {
+        label: "Compare with the file as it is now",
+        disabled: f.binary || f.status === "deleted",
+        run: () => openBetween({ title: "", from, to: "" }, { ...f, old_path: f.path }),
+      },
+      {
+        label: "Open the file",
+        disabled: f.binary || f.status === "deleted",
+        run: () => openView("editor", { props: { root: root(), path: f.path } }),
+      },
+      "-",
+      {
+        label: "History of this file",
+        run: () => {
+          setPath(f.path);
+          setRev("");
+        },
+      },
+      "-",
+      { label: "Copy path", run: () => void copyText(`${root()}/${f.path}`, "the path") },
+      { label: "Copy relative path", run: () => void copyText(f.path, "the path") },
+    ];
 
   return (
     <div class="log">
       <div class="log-bar">
+        <Show when={props.side}>
+          <button
+            type="button"
+            class="icon-btn"
+            classList={{ on: sideOpen() }}
+            aria-pressed={sideOpen()}
+            title={sideOpen() ? "Hide the branches" : "Show branches, stashes and tags"}
+            aria-label="Branches, stashes and tags"
+            onClick={() => setSideOpen(!sideOpen())}
+          >
+            <Icon name="panelLeft" size={15} />
+          </button>
+        </Show>
         <button
           type="button"
           class="log-repo"
-          title="Choose a repository"
-          disabled={(repos()?.length ?? 0) < 2}
+          title={`${here()?.org ? `${here()?.org}/` : ""}${here()?.name ?? ""}\n${root()}\nClick to choose a repository`}
+          disabled={(repos.latest?.length ?? 0) < 2}
           onClick={() =>
-            openPicker({
-              title: "Log of",
-              placeholder: "Repository",
-              items: (q) =>
-                (repos() ?? [])
-                  .filter((r) => name(r).toLowerCase().includes(q.toLowerCase()))
-                  .map((r) => ({
-                    id: r,
-                    label: name(r),
-                    description: r,
-                    icon: "folder" as const,
-                    run: () => {
-                      setPicked(r);
-                      place.showRev("");
-                    },
-                  })),
+            pickRepo("Repository", repos.latest ?? [], (r) => {
+              place.setRoot(r.path);
+              showAll();
             })
           }
         >
-          <span class="strong truncate">{name(root())}</span>
-          <Show when={(repos()?.length ?? 0) > 1}>
+          <Mid text={here()?.name ?? short(root())} class="strong" />
+          <Show when={(repos.latest?.length ?? 0) > 1}>
             <Icon name="chevron" size={12} />
           </Show>
         </button>
@@ -402,31 +443,52 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
             }}
           />
         </div>
-        <button
-          type="button"
-          class="fbox-btn words"
-          classList={{ on: all() }}
-          aria-pressed={all()}
-          title="Every branch, or only the current one"
-          onClick={() => setAll(!all())}
-        >
-          All branches
-        </button>
-        <Show when={rev()}>
-          <button
-            type="button"
-            class="log-only"
-            title="Show the whole history again"
-            onClick={() => place.showRev("")}
-          >
-            <span class="truncate">{rev().split("..").map(point).join(" → ")}</span>
-            <Icon name="close" size={12} />
-          </button>
+        <Chip
+          name="Branch"
+          value={scope()}
+          set={!all() || !!rev()}
+          title="Which branch's history is shown. Click to choose."
+          pick={() =>
+            void pickScope(root(), standing()?.branch ?? null, {
+              all: showAll,
+              current: () => {
+                setAll(false);
+                setRev("");
+              },
+              rev: (r) => place.showRev(r),
+            })
+          }
+          clear={showAll}
+        />
+        <Chip
+          name="Author"
+          value={author() || "Anyone"}
+          set={!!author()}
+          title="Whose commits are shown. Click to choose."
+          pick={() => pickAuthor(commits(), setAuthor)}
+          clear={() => setAuthor("")}
+        />
+        <Chip
+          name="Date"
+          value={since() ? timeLabel(since()) : "Any time"}
+          set={!!since()}
+          title="How far back. Click to choose."
+          pick={() => pickTime(setSince)}
+          clear={() => setSince("")}
+        />
+        <Show when={path()}>
+          <Chip
+            name="File"
+            value={path().split("/").pop() ?? path()}
+            set={true}
+            title={`Only commits that changed ${path()}`}
+            clear={() => setPath("")}
+          />
         </Show>
       </div>
       <Show when={standing()}>{(s) => <Standing root={root()} at={s()} />}</Show>
       <div class="log-main">
-        <Show when={props.side}>{(side) => side()(place)}</Show>
+        <Show when={sideOpen() ? props.side : undefined}>{(side) => side()(place)}</Show>
         <div class="log-rest">
           <Show
             when={commits().length || compared()}
@@ -438,7 +500,9 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
                     ? "Reading the log…"
                     : grep()
                       ? `No commit message holds “${grep()}”.`
-                      : "No commits yet."}
+                      : some() || since()
+                        ? "No commit fits these filters."
+                        : "No commits yet."}
               </div>
             }
           >
@@ -455,6 +519,10 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
                   el.addEventListener("scroll", more, { passive: true });
                 }}
                 onKeyDown={(e) => {
+                  if (e.key === "Escape" && (sha() || compared())) {
+                    e.preventDefault();
+                    return closeDetail();
+                  }
                   const page = Math.max(1, Math.floor((list?.clientHeight ?? 240) / ROW) - 1);
                   const step: Record<string, number> = {
                     ArrowDown: at() + 1,
@@ -525,47 +593,42 @@ export function Log(props: ViewProps & { side?: (at: LogPlace) => JSX.Element })
               </VirtualList>
               <Show when={sha() && !shown.error ? shown.latest : undefined}>
                 {(s) => (
-                  <div class="log-detail scroll">
-                    <div class="log-message">{s().message}</div>
-                    <div class="log-meta">
-                      <span>{s().commit.author}</span>
-                      <span>{new Date(s().commit.date).toLocaleString()}</span>
-                      <button
-                        type="button"
-                        class="log-id mono"
-                        title="Copy commit id"
-                        onClick={() => void copyText(s().commit.sha, s().commit.sha.slice(0, 8))}
-                      >
-                        {s().commit.sha.slice(0, 8)}
-                      </button>
-                    </div>
-                    <div class="log-files-head">
-                      {s().files.length} {s().files.length === 1 ? "file" : "files"}
-                    </div>
-                    <For each={s().files}>
-                      {(f) => <FileRow f={f} open={() => openFile(s(), f)} />}
-                    </For>
-                  </div>
+                  <DetailPane
+                    title="Commit"
+                    close={closeDetail}
+                    more={() => {
+                      const at = standing();
+                      const c = s().commit;
+                      return at ? commitMenu(root(), c, at, mine().has(c.sha)) : [];
+                    }}
+                  >
+                    <CommitFacts root={root()} s={s()} showRev={place.showRev} />
+                    <FileList
+                      files={s().files}
+                      open={(f) => openFile(s(), f)}
+                      menu={fileMenu(s().commit.sha, (f) => openFile(s(), f))}
+                    />
+                  </DetailPane>
                 )}
               </Show>
               <Show when={compared() && !between.error ? between.latest : undefined}>
                 {(c) => (
-                  <div class="log-detail scroll">
-                    <div class="log-message">
+                  <DetailPane
+                    title={c().also ? "Stash" : "Comparison"}
+                    close={() => {
+                      closeDetail();
+                      if (rev().includes("..")) setRev("");
+                    }}
+                  >
+                    <div class="log-message strong">
                       {c().title ||
                         `What ${c().to ? point(c().to) : "the files now"} ${c().to ? "has" : "have"} different from ${point(c().from)}`}
                     </div>
-                    <div class="log-files-head">
-                      {c().files.length + c().fresh.length || "No"}{" "}
-                      {c().files.length + c().fresh.length === 1 ? "file" : "files"}
-                    </div>
-                    <For each={c().files}>
-                      {(f) => <FileRow f={f} open={() => openBetween(c(), f)} />}
-                    </For>
-                    <For each={c().fresh}>
-                      {(f) => <FileRow f={f} open={() => openBetween(c(), f, true)} />}
-                    </For>
-                  </div>
+                    <FileList
+                      files={[...c().files, ...c().fresh]}
+                      open={(f) => openBetween(c(), f, c().fresh.includes(f))}
+                    />
+                  </DetailPane>
                 )}
               </Show>
             </div>

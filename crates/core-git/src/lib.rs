@@ -11,6 +11,7 @@
 
 #[cfg(feature = "fixtures")]
 pub mod fixture;
+mod remote;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,8 @@ use std::time::SystemTime;
 
 use core_secrets::Secret;
 use serde::Serialize;
+
+pub use remote::{RemoteParts, remote_parts};
 
 /// Errors from running git.
 #[derive(Debug, thiserror::Error)]
