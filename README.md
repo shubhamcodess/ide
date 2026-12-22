@@ -43,7 +43,8 @@ U0–U8.
 | `core-lsp` | small Language Server Protocol client: framing, requests, timeouts, server requests |
 | `mod-lsp` | built-in module: JDT LS and kotlin-lsp started on open, stopped when idle, capped; Java debugging (breakpoints, stepping, variables, evaluate) through the java-debug bundle |
 | `mod-moves` | built-in module: what follows when files and packages move, are renamed or copied, and who uses what is deleted |
-| `mod-shapes` | built-in module: a Java or Kotlin type as sample JSON, a type from JSON, YAML, JSON and properties into one another |
+| `mod-lang-config` | built-in module: colours, folds and problems of JSON, YAML, properties, TOML, Dockerfile, SQL and shell files |
+| `mod-shapes` | built-in module: a Java or Kotlin type as sample JSON, a type from JSON, YAML, JSON and properties into one another; XML and YAML laid out; Java as Kotlin |
 | `mod-tests` | built-in module: JUnit, TestNG, kotlin.test and Kotest tests found from source; runs through Maven or Gradle with a result per test |
 | `mod-git` | built-in module: git operations with previews, undo from the ledger, commit identities applied per worktree and the identity guard, commit rules checked before a commit |
 | `mod-history` | built-in module: history per workspace, repository and ticket, work notes, daily update from a template |

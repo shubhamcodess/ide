@@ -2,6 +2,7 @@
  * The part of the right-click menus that depends on what a file is (FA2).
  * The tree puts it first; the editor's own menu takes what it lacks.
  */
+
 import type { MenuEntry, MenuItem } from "../core/menu";
 import { notify } from "../core/notify";
 import { inShell, openFile, opensOutside } from "../core/os";
@@ -38,6 +39,7 @@ import {
 import { showHierarchy } from "../editor/hierarchy";
 import { findUsages } from "../editor/navigate";
 import { openEditors } from "../editor/state";
+import { toKotlin } from "../editor/toKotlin";
 import { sourceRoot } from "./newFile";
 
 const nameOf = (p: string) => p.split("/").pop() ?? p;
@@ -52,8 +54,6 @@ const FORMATS: Record<DataFormat, string> = {
 const RUNS = /\.(sh|bash|zsh|command|py|rb|pl|js|mjs)$|^[^.]+$/i;
 
 /** Maven, Gradle, containers and scripts: what a build file can start in a terminal. */
-import { toKotlin } from "../editor/toKotlin";
-
 export function buildItems(f: FileAt): MenuEntry[] {
   const name = nameOf(f.path);
   const maven = name === "pom.xml";

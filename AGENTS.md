@@ -76,7 +76,7 @@ cargo test --release -p core-index --test perf -- --nocapture   # search budget
 
 Optional real-system tests run only when their variable is set:
 `JDTLS_HOME` (a JDT LS install), `JAVA_DEBUG_JAR` (the java-debug plugin jar),
-`KAFKA_TEST_HOME` (a Kafka distribution), `CONTAINERS_TEST_HOST` (a container
+`KAFKA_TEST_HOME` (a Kafka distribution), `KOTLIN_HOME` (a Kotlin compiler), `CONTAINERS_TEST_HOST` (a container
 engine socket; read-only calls only). Set `CARGO_INCREMENTAL=0` on small
 disks and delete `target/release` after release runs.
 

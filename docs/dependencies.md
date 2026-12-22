@@ -12,7 +12,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | rusqlite (bundled) | derived state store; bundled SQLite avoids system lib drift | MIT |
 | crc32c | fast hardware-accelerated record checksums | MIT/Apache-2.0 |
 | time | UTC clock for ledger timestamps; local-day windows for the daily update (`macros` feature in `mod-history`); the `date` token in commit templates | MIT/Apache-2.0 |
-| toml | settings, policy and plugin manifests; run profiles shared as files (`run.profile.export`); a repository's `.ide/commit.toml` | MIT/Apache-2.0 |
+| toml | settings, policy and plugin manifests; run profiles shared as files (`run.profile.export`); a repository's `.ide/commit.toml`; problems in TOML files; Gradle version catalogs | MIT/Apache-2.0 |
 | dirs | per-OS data directory | MIT/Apache-2.0 |
 | semver | plugin API compatibility | MIT/Apache-2.0 |
 | async-trait | object-safe async `Module` trait | MIT/Apache-2.0 |
@@ -39,10 +39,11 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | notify, notify-debouncer-mini | file watching that keeps indexes current and tells language servers about outside changes (FSEvents, inotify, ReadDirectoryChanges) | MIT/Apache-2.0, CC0-1.0 |
 | similar (inline) | line diffs (patience, with a deadline) and word emphasis | Apache-2.0 |
 | portable-pty | pseudo-terminals for the integrated terminal (openpty, ConPTY) | MIT |
-| roxmltree | reading `pom.xml` files for the static build model | MIT/Apache-2.0 |
+| roxmltree | reading `pom.xml` files for the static build model, and checking XML that was laid out again | MIT/Apache-2.0 |
 | rdkafka (cmake-build, ssl-vendored, libz-static, zstd, curl-static) | Kafka client (ADR-0029); librdkafka 2.16 built from source with its own OpenSSL 3, zlib, zstd and curl, so no system libraries | MIT (librdkafka BSD-2-Clause, OpenSSL Apache-2.0, curl curl licence, zstd BSD) |
 | bollard (http, pipe, ssl) | container engine client over the Docker API (ADR-0030): Unix sockets, Windows named pipes, TCP with TLS through rustls and ring (no system OpenSSL) | Apache-2.0 (bollard-stubs Apache-2.0; hyper, hyper-util MIT; rustls, tokio-rustls Apache-2.0/ISC/MIT; ring Apache-2.0 AND ISC; webpki ISC) |
-| yaml-rust2 | reading compose files, and YAML that is converted to JSON or properties (pure Rust) | MIT/Apache-2.0 |
+| encoding_rs | reading and saving files that are not UTF-8 | (Apache-2.0 OR MIT) AND BSD-3-Clause |
+| yaml-rust2 | reading compose files, YAML that is converted to JSON or properties, and problems in YAML files (pure Rust) | MIT/Apache-2.0 |
 | tempfile (dev) | isolated test directories | MIT/Apache-2.0 |
 
 External programs the user installs (not bundled, not downloaded by the IDE): GitHub's

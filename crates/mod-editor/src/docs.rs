@@ -138,8 +138,7 @@ impl Docs {
         root: PathBuf,
         path: String,
         text: String,
-        crlf: bool,
-        encoding: Encoding,
+        (encoding, crlf): (Encoding, bool),
         disk: Option<String>,
     ) -> R<Value> {
         let name = std::path::Path::new(&path);

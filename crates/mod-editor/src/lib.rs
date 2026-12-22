@@ -464,7 +464,7 @@ impl EditorModule {
                 let registry = self.registry()?;
                 let text = files::line_ends(&text, false);
                 self.docs
-                    .open(&registry, root, path, text, crlf, encoding, disk_version)
+                    .open(&registry, root, path, text, (encoding, crlf), disk_version)
             }
             "doc.edit" => self.docs.edit(&params(p)?),
             "doc.tokens" => self.docs.tokens(&params(p)?),
