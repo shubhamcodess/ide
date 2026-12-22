@@ -6,6 +6,9 @@
 //!   declares, and whether a very large one was cut short.
 //! - `code.from_json {json, name, style, package?}`: a Java record or class
 //!   or a Kotlin data class that reads this JSON. Answers `{text}`.
+//! - `code.to_kotlin {text, root?}`: Java as Kotlin; with a root, enums of
+//!   constants after `case` are looked up in the index. Answers `{text, notes}`, a note
+//!   `{line, message}` for each place to look at, by its line in the Java.
 //! - `data.convert {text, from, to}`: `json`, `yaml` or `properties` as
 //!   another of them. Answers `{text}`.
 //! - `data.format {text, format}`: `xml` or `yaml` laid out again, white space
@@ -14,6 +17,7 @@
 pub mod convert;
 pub mod generate;
 pub mod json;
+pub mod kotlin;
 pub mod layout;
 pub mod sample;
 pub mod shape;
@@ -30,6 +34,7 @@ use serde_json::{Value, json};
 pub const COMMANDS: &[&str] = &[
     "code.sample",
     "code.from_json",
+    "code.to_kotlin",
     "data.convert",
     "data.format",
 ];
@@ -52,6 +57,13 @@ struct SampleParams {
     col: usize,
     #[serde(default)]
     text: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct JavaParams {
+    text: String,
+    #[serde(default)]
+    root: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,7 +126,7 @@ impl Module for ShapesModule {
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read"]),
                 process: false,
-                commands: strings(&["nav.resolve"]),
+                commands: strings(&["nav.resolve", "search.symbols"]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
@@ -140,6 +152,16 @@ impl Module for ShapesModule {
                 let text = generate::source(&v, &q.name, &q.package, q.style).map_err(fail)?;
                 Ok(json!({ "text": text }))
             }
+            "code.to_kotlin" => {
+                let q: JavaParams = params(p)?;
+                let text = q.text.replace("\r\n", "\n");
+                let mut k = kotlin::convert(&text).map_err(fail)?;
+                let known = enums_of(ctx, q.root.as_deref(), &k.unknown).await;
+                if !known.is_empty() {
+                    k = kotlin::convert_with(&text, &known).map_err(fail)?;
+                }
+                Ok(json!({ "text": k.text, "notes": k.notes }))
+            }
             "data.convert" => {
                 let q: ConvertParams = params(p)?;
                 Ok(json!({ "text": convert::convert(&q.text, q.from, q.to).map_err(fail)? }))
@@ -157,6 +179,70 @@ impl Module for ShapesModule {
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }
+}
+
+/// The enums that have all constants of a `switch`, from the index: this
+/// repository's first, then any. Two that fit are no answer.
+async fn enums_of(
+    ctx: &ModuleContext,
+    root: Option<&std::path::Path>,
+    unknown: &[Vec<String>],
+) -> Vec<kotlin::EnumOf> {
+    let mut out: Vec<kotlin::EnumOf> = Vec::new();
+    let Some(root) = root else { return out };
+    for names in unknown {
+        if out.iter().any(|e| &e.names == names) {
+            continue;
+        }
+        for scope in [json!({ "roots": [root] }), json!({ "all": true })] {
+            let mut left: Option<std::collections::BTreeSet<(String, String)>> = None;
+            for name in names {
+                let mut q = scope.clone();
+                q["query"] = json!(name);
+                q["limit"] = json!(200);
+                let Ok(found) = ctx.invoke("search.symbols", q).await else {
+                    return out;
+                };
+                let here = symbols(&found)
+                    .filter(|s| s["kind"] == "enum_member" && s["name"] == name.as_str())
+                    .filter_map(|s| {
+                        Some((
+                            s["package"].as_str()?.to_owned(),
+                            s["container"].as_str()?.to_owned(),
+                        ))
+                    })
+                    .collect();
+                left = Some(match left {
+                    None => here,
+                    Some(l) => l.intersection(&here).cloned().collect(),
+                });
+            }
+            let left = left.unwrap_or_default();
+            if left.len() == 1
+                && let Some((package, show)) = left.into_iter().next()
+            {
+                let outer = show.split('.').next().unwrap_or_default();
+                let import = if package.is_empty() {
+                    outer.to_owned()
+                } else {
+                    format!("{package}.{outer}")
+                };
+                out.push(kotlin::EnumOf {
+                    names: names.clone(),
+                    show,
+                    import,
+                });
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The hits of a symbol search.
+fn symbols(answer: &Value) -> impl Iterator<Item = &Value> {
+    let list = answer.as_array().or_else(|| answer["symbols"].as_array());
+    list.into_iter().flatten()
 }
 
 #[cfg(test)]

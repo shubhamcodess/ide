@@ -1,0 +1,297 @@
+package demo.shop
+
+import java.util.ArrayList
+import java.util.Comparator
+import java.util.HashMap
+import java.util.Objects
+import java.util.function.Function
+import java.util.stream.Collectors
+
+/**
+ * A small shop that uses much of the language.
+ */
+class Shop(private val stock: MutableMap<String, Int>, var owner: String) {
+    // What is sold.
+    private val items: MutableList<Item> = ArrayList()
+
+    private var open: Boolean = false
+
+    init {
+        counter++
+    }
+
+    constructor() : this(HashMap(), "nobody")
+
+    fun isOpen(): Boolean {
+        return open
+    }
+
+    fun toggle() {
+        open = !open
+    }
+
+    /** Adds one. */
+    fun add(item: Item): Shop {
+        items.add(item)
+        stock.put(item.name, stock.getOrDefault(item.name, 0) + 1)
+        return this // to go on
+    }
+
+    fun find(name: String): Item? {
+        for (i in items) {
+            if (i.name == name) {
+                return i
+            }
+        }
+        return null
+    }
+
+    fun total(rate: Double): Double {
+        var sum = 0.0
+        for (i in 0 until items.size) {
+            sum += items.get(i).price * rate
+        }
+        return sum
+    }
+
+    override fun equals(o: Any?): Boolean {
+        if (this === o) return true
+        if (o !is Shop) return false
+        val other = o as Shop
+        return open == other.open && owner == other.owner
+    }
+
+    override fun hashCode(): Int {
+        return Objects.hash(owner, open)
+    }
+
+    enum class Kind(private val code: String) {
+        FOOD("f"),
+        DRINK("d") {
+            override fun label(): String {
+                return "wet"
+            }
+        },
+        TOOL("t"); // last
+
+        open fun label(): String {
+            return "$code${ordinal}"
+        }
+    }
+
+    fun interface Priced {
+        fun price(): Double
+
+        fun shown(): String {
+            return String.format("%.2f", price())
+        }
+    }
+
+    @JvmRecord
+    data class Point(val x: Int, val y: Int) {
+        fun sum(): Int {
+            return x + y
+        }
+
+        companion object {
+            @JvmStatic
+            fun origin(): Point {
+                return Point(0, 0)
+            }
+        }
+    }
+
+    class Item(val name: String, @JvmField val price: Double, val kind: Kind) : Priced {
+        override fun price(): Double {
+            return price
+        }
+    }
+
+    abstract class Base protected constructor(protected var level: Int) {
+        abstract fun go(): String
+
+        open fun twice(): String {
+            return go() + go()
+        }
+    }
+
+    class Derived : Base(3) {
+        override fun go(): String {
+            return "L$level"
+        }
+    }
+
+    companion object {
+        private const val MAX: Int = 0x10
+        const val NAME = "Shop \$1"
+        private var counter = 0
+
+        @JvmStatic
+        fun counter(): Int {
+            return counter
+        }
+
+        @JvmStatic
+        fun mix(a: Int, b: Int): Int {
+            var a = a
+            a = (a shl 2) or (b and 3)
+            return a xor (b.inv() ushr 1)
+        }
+
+        @JvmStatic
+        fun kind(k: Kind): String {
+            when (k) {
+                Kind.FOOD, Kind.DRINK -> return "eat"
+                Kind.TOOL -> return "use"
+                else -> return "?"
+            }
+        }
+
+        @JvmStatic
+        fun walk(n: Int): Int {
+            var steps = 0
+            var i: Int = n
+            var j = 0
+            while (i > 1) {
+                if (i == 5) {
+                    i = if (i % 2 == 0) i / 2 else 3 * i + 1
+                    j++
+                    continue
+                }
+                steps += j
+                i = if (i % 2 == 0) i / 2 else 3 * i + 1
+                j++
+            }
+            return steps
+        }
+
+        @JvmStatic
+        fun describe(o: Any?): String {
+            if (o is String && o.length > 2) {
+                return "text ${o.uppercase()}"
+            } else if (o is Int) {
+                return "number ${(o as Int) + 1}"
+            }
+            return if (o == null) "nothing" else o.toString()
+        }
+
+        @JvmStatic
+        fun loops(): String {
+            val sb = StringBuilder()
+            for (i in 10 downTo 1 step 3) {
+                sb.append(i).append(',')
+            }
+            for (i in 0..2) {
+                var c = 'a'
+                while (c < 'd') {
+                    if (c == 'b') {
+                        c++
+                        continue
+                    }
+                    sb.append(c)
+                    c++
+                }
+            }
+            var x = 0
+            outer@ while (true) {
+                do {
+                    x++
+                    if (x > 5) break@outer
+                } while (x < 100)
+            }
+            val numbers = intArrayOf(3, 1, 2)
+            val grid = Array(2) { IntArray(3) }
+            grid[1][2] = numbers[0]
+            val big: Long = 5
+            var a: Int
+            var b: Int
+            b = 7
+            a = b
+            sb.append(x).append(numbers.size).append(grid[1][2]).append(big).append(a + b)
+            return sb.toString()
+        }
+
+        @JvmStatic
+        fun risky(text: String): String {
+            try {
+                val v: Int = text.toInt()
+                return "ok$v"
+            } catch (e: NumberFormatException) {
+                return "bad"
+            } catch (e: NullPointerException) {
+                return "bad"
+            } finally {
+                counter += 10
+            }
+        }
+
+        @JvmStatic
+        fun main(args: Array<String>) {
+            val shop = Shop()
+            shop.add(Item("bread", 2.5, Kind.FOOD))
+                .add(Item("tea", 4.0, Kind.DRINK))
+                .add(Item("saw", 12.0, Kind.TOOL))
+            shop.owner = "Ada"
+            shop.toggle()
+            println("${shop.owner} ${shop.isOpen()} ${shop.total(2.0)} $NAME$MAX")
+            println(shop.find("tea")!!.kind.label() + shop.find("saw")!!.kind.label())
+            println(shop.find("none") == null)
+            println(shop.find("tea")!!.shown())
+            println("${mix(5, 6)} ${kind(Kind.DRINK)}${kind(Kind.TOOL)} ${walk(7)}")
+            println(describe("abc") + describe(4) + describe(null) + describe("x"))
+            println(loops())
+            println(risky("12") + risky("x") + counter())
+            println("${Shop() == Shop()} ${shop == null}")
+            println("${Point(1, 2).sum() + Point.origin().x} ${Point(3, 4).y}")
+            println(Derived().twice())
+            val names: MutableList<String> = shop.items.stream()
+                .filter { i -> i.price > 3 }
+                .map(Item::name)
+                .sorted(Comparator.reverseOrder())
+                .collect(Collectors.toList())
+            println(names)
+            val twice = Function<Int, Int> { n ->
+                if (n < 0) {
+                    return@Function 0
+                }
+                n * 2
+            }
+            println(twice.apply(4) + twice.apply(-1))
+            val r = Runnable { println("ran") }
+            r.run()
+            val p: Priced = object : Priced {
+                override fun price(): Double {
+                    return 1.0
+                }
+            }
+            println(p.shown())
+            for (e in shop.stock.entries) {
+                if (e.key.startsWith("b")) {
+                    println("${e.key}=${e.value}")
+                }
+            }
+            val day = 3
+            val part: String = when (day) {
+                1, 7 -> "end"
+                3 -> {
+                    val t = "mid"
+                    "${t}week"
+                }
+                else -> "week"
+            }
+            println(part)
+            val block = """
+            Dear ${'$'}you,
+              "hello"
+
+            """.trimIndent()
+            print(block)
+            var i = 0
+            val j: Int = i++ + ++i
+            println("${i + j}!$i$j")
+            var c = 'a'
+            c += 1
+            println("${c.code + ((c.code + 1).toChar()).code}${3.7.toLong()}")
+        }
+    }
+}

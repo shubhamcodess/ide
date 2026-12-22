@@ -62,6 +62,7 @@ import {
   wrapLines,
 } from "../editor/state";
 import { newTerminal, toggleTerminal } from "../editor/terminal";
+import { isJava, toKotlin } from "../editor/toKotlin";
 import {
   type Appearance,
   applyTheme,
@@ -418,6 +419,16 @@ export function commands(): Command[] {
       title: "Copy the key’s path (JSON, YAML, properties)",
       category: "Edit",
       run: () => void copyKeyPath(),
+    },
+    {
+      id: "code.toKotlin",
+      title: "Convert to Kotlin",
+      category: "Code",
+      run: () => {
+        const f = activeFile();
+        if (f && isJava(f.path)) void toKotlin(f);
+        else notify({ kind: "info", text: "Open a Java file first." });
+      },
     },
     {
       id: "code.copyAsJson",

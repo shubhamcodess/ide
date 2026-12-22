@@ -731,6 +731,25 @@
 .toast-text {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+.toast-acts {
+  display: contents;
+}
+/* Two buttons or more go under the text, which keeps its width. */
+.toast.many {
+  flex-wrap: wrap;
+}
+.toast.many .toast-text {
+  flex-basis: calc(100% - 80px);
+}
+.toast.many .toast-acts {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  order: 1;
+  gap: var(--sp-3);
+  padding-left: calc(14px + var(--sp-4));
 }
 
 /* Settings or Keymap as a full page (no folder open) */

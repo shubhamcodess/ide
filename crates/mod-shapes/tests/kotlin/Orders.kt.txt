@@ -1,0 +1,72 @@
+package demo.orders
+
+import org.slf4j.LoggerFactory
+import java.time.Duration
+import java.util.Optional
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RestController
+
+/** Orders over HTTP. */
+@RestController
+@RequestMapping(value = ["/orders"], produces = ["application/json"])
+class Orders(
+    // Where they are kept.
+    private val store: Store
+) {
+    @Autowired
+    private lateinit var clock: Clock
+
+    @Value("\${orders.limit:10}")
+    private var limit: Int = 0
+
+    @GetMapping("/{id}")
+    fun one(@PathVariable id: String): ResponseEntity<Order> {
+        val order: Order? = store.find(id)
+        if (order == null) {
+            log.warn("no order {}", id)
+            return ResponseEntity.notFound().build<Order>()
+        }
+        order.note = "seen by ${clock.zone()}"
+        return ResponseEntity.ok(order)
+    }
+
+    @GetMapping
+    fun all(): Map<String, Any?> {
+        val found: List<Order> = store.all()
+        return mapOf("count" to found.size, "limit" to limit, "orders" to found)
+    }
+
+    @Throws(InterruptedException::class)
+    fun pause(seconds: Int) {
+        Thread.sleep(Duration.ofSeconds(seconds.toLong()).toMillis())
+    }
+
+    fun note(order: Order): Optional<String> {
+        return Optional.ofNullable(order.note).filter { n -> !n.isEmpty() }
+    }
+
+    data class Order(
+        val id: String,
+        var note: String = "none",
+        @get:JvmName("isPaid") var paid: Boolean = false
+    )
+
+    interface Store {
+        fun find(id: String): Order?
+
+        fun all(): List<Order>
+    }
+
+    fun interface Clock {
+        fun zone(): String
+    }
+
+    companion object {
+        private val log = LoggerFactory.getLogger(Orders::class.java)
+    }
+}

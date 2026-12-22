@@ -13,6 +13,7 @@ import { type FileAt, type FileInfo, isJvm, isTest } from "./fileActions";
 import { isLibrary } from "./library";
 import type { LspFile } from "./lsp";
 import { usageCounts, whoAbove, whoAtLine } from "./state";
+import { isJava } from "./toKotlin";
 
 async function copy(text: string) {
   try {
@@ -77,6 +78,9 @@ export function editorMenu(
         "-",
         code("Rename…", "code.rename"),
         code("Change signature…", "code.changeSignature"),
+        ...(own && isJava(f.path)
+          ? ["-" as const, { label: "Convert to Kotlin", command: "code.toKotlin" }]
+          : []),
       ],
     },
     code("Generate…", "code.generate"),

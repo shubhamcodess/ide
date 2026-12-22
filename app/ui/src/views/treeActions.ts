@@ -306,7 +306,8 @@ interface Use {
   name: string;
 }
 
-async function remove(root: string, paths: string[]) {
+/** To the trash, with a way back. */
+export async function remove(root: string, paths: string[]) {
   const gone: { path: string; id: string }[] = [];
   try {
     for (const path of paths) {

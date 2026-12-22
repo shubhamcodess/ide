@@ -52,6 +52,8 @@ const FORMATS: Record<DataFormat, string> = {
 const RUNS = /\.(sh|bash|zsh|command|py|rb|pl|js|mjs)$|^[^.]+$/i;
 
 /** Maven, Gradle, containers and scripts: what a build file can start in a terminal. */
+import { toKotlin } from "../editor/toKotlin";
+
 export function buildItems(f: FileAt): MenuEntry[] {
   const name = nameOf(f.path);
   const maven = name === "pom.xml";
@@ -239,6 +241,7 @@ export function kindItems(t: FileAt & { dir: boolean }, module: boolean): MenuEn
                   label: "Organise imports",
                   run: () => void tidy(f, false, "organize_imports"),
                 },
+                { label: "Convert to Kotlin", run: () => void toKotlin(f) },
                 "-",
               ] as MenuEntry[])
             : []),
