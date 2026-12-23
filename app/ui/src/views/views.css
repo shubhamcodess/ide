@@ -2610,13 +2610,73 @@ button.log-ref:hover {
   padding: var(--sp-2) var(--sp-3);
 }
 .pull-row {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
+  align-items: flex-start;
+  gap: var(--sp-4);
   height: auto;
-  padding: var(--sp-2) var(--sp-5);
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
 }
-.pull-top,
+.pull-top {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.pull-mark {
+  flex: none;
+  margin-top: 2px;
+  color: var(--c-fg-3);
+}
+.pull-mark.ok {
+  color: var(--c-ok);
+}
+.pull-mark.bad {
+  color: var(--c-danger);
+}
+.pull-mark.warn {
+  color: var(--c-warn);
+}
+.pull-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.pull-parts {
+  flex: none;
+  display: flex;
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.pull-parts .btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 var(--sp-3);
+}
+.choice {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  height: 28px;
+  padding: 0 var(--sp-3);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  font-size: var(--fs-3);
+  text-align: left;
+}
+.choice:hover {
+  border-color: var(--c-line-strong);
+}
+.choice .icon {
+  flex: none;
+  color: var(--c-fg-3);
+}
 .pull-under,
 .pull-title {
   display: flex;
@@ -2642,15 +2702,25 @@ button.log-ref:hover {
   color: var(--c-warn);
 }
 .pull-trouble {
+  display: flex;
   flex: none;
-  padding: var(--sp-3) var(--sp-5);
+  align-items: flex-start;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
   border-bottom: var(--line-w) solid var(--c-line);
   color: var(--c-fg-2);
   overflow-wrap: anywhere;
 }
-.pull-none {
-  padding: var(--sp-2) var(--sp-5);
-  color: var(--c-fg-3);
+.pull-trouble .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--c-warn);
+}
+.pull-trouble .grow {
+  min-width: 0;
+}
+.pull-trouble .btn {
+  flex: none;
 }
 .pull {
   display: flex;

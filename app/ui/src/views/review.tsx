@@ -21,6 +21,7 @@ import { dirtyFiles, setFilesTick, setGitTick } from "../editor/state";
 import { openTerminalAt } from "../editor/terminal";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
+import { Choice } from "./Choice";
 import { fileKind, KIND } from "./fileKinds";
 
 interface Settings {
@@ -293,20 +294,16 @@ function Panel(props: { root: string; r: Review }) {
               when={q().sources.length}
               fallback={<div class="meta">This repository has no other worktree.</div>}
             >
-              <select
-                class="input"
-                aria-label="Copy from"
+              <Choice
+                label="Copy from"
                 value={q().from ?? ""}
-                onChange={(e) => void readSettings(e.currentTarget.value)}
-              >
-                <For each={q().sources}>
-                  {(s) => (
-                    <option value={s.path}>
-                      {s.path.split("/").pop()} {s.branch ? `(${s.branch})` : ""}
-                    </option>
-                  )}
-                </For>
-              </select>
+                choose={(v) => void readSettings(v)}
+                options={q().sources.map((s) => ({
+                  value: s.path,
+                  label: s.path.split("/").pop() ?? s.path,
+                  meta: s.branch ?? undefined,
+                }))}
+              />
               <For
                 each={q().files}
                 fallback={<div class="meta">No settings files that git leaves out.</div>}

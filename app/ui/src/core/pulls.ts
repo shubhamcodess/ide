@@ -250,6 +250,12 @@ export function askPull() {
 }
 
 /** The one thing to do about a trouble; none when only waiting helps. */
+/** A fault in words a person can act on. */
+export function plain(message: string): string {
+  if (!message.startsWith("keychain error")) return message;
+  return "The key could not be read from the keychain: its prompt was closed or refused.";
+}
+
 export function remedy(t: Trouble, server: string, again: () => void) {
   if (t.kind === "sign_in")
     return { label: "Sign in", run: () => openKeys({ server, after: again }) };

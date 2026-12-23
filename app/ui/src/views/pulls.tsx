@@ -12,7 +12,9 @@ import { openWeb } from "../core/os";
 import {
   markSeen,
   openPull,
+  type Part,
   parts,
+  plain,
   pullRef,
   type RepoPulls,
   type Row,
@@ -28,10 +30,18 @@ import { call } from "../core/rpc";
 import { copyText } from "../editor/gitActions";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
+import { Choice } from "./Choice";
 import { DiffStat } from "./diff";
 
 /** While the list is on screen, it is read again now and then. */
 const EVERY = 5 * 60_000;
+/** The parts as short tabs, and what an empty one says. */
+const TABS = {
+  asked: ["Review", "Nothing waits for your review."],
+  own: ["Mine", "You have no open pull request."],
+  given: ["Assigned", "Nothing is assigned to you."],
+  all: ["All", "No open pull request."],
+} as const;
 /** Rows drawn at once in one part. */
 const SHOWN = 100;
 
@@ -99,8 +109,15 @@ export function Pulls() {
     }
     return [...by.values()];
   });
-  const [open, setOpen] = createSignal<Record<string, boolean>>({ asked: true, own: true });
-  const isOpen = (id: string) => !!filter().trim() || !!open()[id];
+  /** The tab the person chose; until then, the first with something in it. */
+  const [picked, setPicked] = createSignal<Part["id"] | null>(null);
+  // What is typed is looked for in everything.
+  const shown = createMemo(() => {
+    if (filter().trim()) return "all";
+    return picked() ?? all().find((x) => x.rows.length)?.id ?? "all";
+  });
+  const part = () => all().find((x) => x.id === shown());
+  const rows = () => part()?.rows ?? [];
   const [whole, setWhole] = createSignal("");
   const go = (p: Row) => {
     markSeen(p);
@@ -133,17 +150,20 @@ export function Pulls() {
           ]);
         }}
       >
-        <span class="pull-top">
-          <span class="truncate grow" classList={{ strong: unread(p.r()) }}>
+        <Icon name="pull" size={14} class={`pull-mark ${w().tone}`} />
+        <span class="pull-text">
+          <span class="pull-top" classList={{ strong: unread(p.r()) }}>
             {p.r().title}
           </span>
-          <DiffStat added={p.r().added} removed={p.r().removed} />
-        </span>
-        <span class="pull-under">
-          <span class="truncate grow">
-            {p.r().repo.split("/").pop()} #{p.r().number} · {p.r().author} · {ago(p.r().updated)}
+          <span class="pull-under">
+            <span class="truncate">
+              {p.r().repo.split("/").pop()} #{p.r().number} · {p.r().author} · {ago(p.r().updated)}
+            </span>
           </span>
-          <span class={`pull-state ${w().tone}`}>{w().text}</span>
+          <span class="pull-under">
+            <span class={`pull-state grow truncate ${w().tone}`}>{w().text}</span>
+            <DiffStat added={p.r().added} removed={p.r().removed} />
+          </span>
         </span>
       </button>
     );
@@ -176,24 +196,38 @@ export function Pulls() {
       </div>
       <Show when={(repos()?.length ?? 0) > 1}>
         <div class="pull-bar">
-          <select
-            class="input grow"
-            aria-label="Repository"
+          <Choice
+            label="Repository"
             value={one()}
-            onChange={(e) => setOne(e.currentTarget.value)}
-          >
-            <option value="">All repositories</option>
-            <For each={repos()}>
-              {(r) => (
-                <option
-                  value={`${r.server}/${r.repo}`}
-                  selected={one() === `${r.server}/${r.repo}`}
-                >
-                  {r.repo}
-                </option>
-              )}
-            </For>
-          </select>
+            choose={setOne}
+            options={[
+              { value: "", label: "All repositories" },
+              ...(repos() ?? []).map((r) => ({
+                value: `${r.server}/${r.repo}`,
+                label: r.repo,
+                meta: r.total ? String(r.total) : undefined,
+              })),
+            ]}
+          />
+        </div>
+      </Show>
+      <Show when={repos()?.length}>
+        <div class="segmented pull-parts">
+          <For each={all().map((x) => x.id)}>
+            {(id) => (
+              <button
+                type="button"
+                class="btn sm"
+                classList={{ on: shown() === id }}
+                aria-pressed={shown() === id}
+                title={all().find((x) => x.id === id)?.title}
+                onClick={() => setPicked(id)}
+              >
+                <span class="truncate">{TABS[id][0]}</span>
+                <span class="meta num">{all().find((x) => x.id === id)?.total}</span>
+              </button>
+            )}
+          </For>
         </div>
       </Show>
       <div class="scroll grow">
@@ -202,14 +236,15 @@ export function Pulls() {
             const fix = remedy(x.t, x.server, refresh);
             return (
               <div class="pull-trouble">
-                {x.t.message}{" "}
-                <Show when={x.at}>
-                  {(at) => <span class="fg3">Shown as read {ago(at())}. </span>}
-                </Show>
-                <Show when={x.n > 1}>
-                  <span class="fg3">({x.n} repositories) </span>
-                </Show>
-                <button type="button" class="log-ref" onClick={fix.run}>
+                <Icon name="warning" size={14} />
+                <span class="grow">
+                  {plain(x.t.message)}
+                  <Show when={x.n > 1}> ({x.n} repositories)</Show>
+                  <Show when={x.at}>
+                    {(at) => <span class="fg3"> Shown as read {ago(at())}.</span>}
+                  </Show>
+                </span>
+                <button type="button" class="btn sm" onClick={fix.run}>
                   {fix.label}
                 </button>
               </div>
@@ -217,7 +252,13 @@ export function Pulls() {
           }}
         </For>
         <Show when={fresh.error}>
-          <div class="pull-trouble">{String(fresh.error?.message)}</div>
+          <div class="pull-trouble">
+            <Icon name="warning" size={14} />
+            <span class="grow">{plain(String(fresh.error?.message))}</span>
+            <button type="button" class="btn sm" onClick={refresh}>
+              Try again
+            </button>
+          </div>
         </Show>
         <Show
           when={repos()?.length}
@@ -229,46 +270,26 @@ export function Pulls() {
             </div>
           }
         >
-          <For each={["asked", "own", "given", "all"]}>
-            {(id) => {
-              const part = () => all().find((x) => x.id === id);
-              const rows = () => part()?.rows ?? [];
-              return (
-                <section class="space">
-                  <div class="space-head">
-                    <button
-                      type="button"
-                      class="space-toggle"
-                      aria-expanded={isOpen(id)}
-                      onClick={() => setOpen({ ...open(), [id]: !open()[id] })}
-                    >
-                      <Icon name="chevron" size={12} class={isOpen(id) ? "" : "rot"} />
-                      <span class="strong">{part()?.title}</span>
-                      <span class="meta">{part()?.total}</span>
-                    </button>
-                  </div>
-                  <Show when={isOpen(id)}>
-                    <Rows
-                      each={whole() === id ? rows() : rows().slice(0, SHOWN)}
-                      by={(r) => `${r.server}/${r.repo}#${r.number}`}
-                      fallback={
-                        <div class="pull-none">
-                          {fresh.loading && !fresh.latest ? "Asking the server…" : "Nothing here."}
-                        </div>
-                      }
-                    >
-                      {(r) => <Line r={r} />}
-                    </Rows>
-                    <Show when={rows().length > SHOWN && whole() !== id}>
-                      <button type="button" class="btn ghost sm" onClick={() => setWhole(id)}>
-                        Show the other {rows().length - SHOWN}
-                      </button>
-                    </Show>
-                  </Show>
-                </section>
-              );
-            }}
-          </For>
+          <Rows
+            each={whole() === shown() ? rows() : rows().slice(0, SHOWN)}
+            by={(r) => `${r.server}/${r.repo}#${r.number}`}
+            fallback={
+              <div class="view-empty">
+                {fresh.loading && !fresh.latest
+                  ? "Asking the server…"
+                  : filter().trim()
+                    ? "Nothing matches."
+                    : TABS[shown()][1]}
+              </div>
+            }
+          >
+            {(r) => <Line r={r} />}
+          </Rows>
+          <Show when={rows().length > SHOWN && whole() !== shown()}>
+            <button type="button" class="btn ghost sm" onClick={() => setWhole(shown())}>
+              Show the other {rows().length - SHOWN}
+            </button>
+          </Show>
         </Show>
       </div>
     </div>

@@ -8,7 +8,7 @@ import { ago } from "../core/estate";
 import { openFolder, openView, setViewProps } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { openWeb } from "../core/os";
-import { markSeen, type PullAnswer, type Run, remedy, waits } from "../core/pulls";
+import { markSeen, type PullAnswer, plain, type Run, remedy, waits } from "../core/pulls";
 import { createRead } from "../core/read";
 import { loadReview, reviewOf, showReview } from "../core/review";
 import { call } from "../core/rpc";
@@ -384,11 +384,14 @@ export function PullView(props: ViewProps) {
               : { label: "Try again", run: refresh };
           return (
             <div class="pull-trouble">
-              {t().message}{" "}
-              <Show when={answer()?.at}>
-                {(when) => <span class="fg3">Shown as read {ago(when())}. </span>}
-              </Show>
-              <button type="button" class="log-ref" onClick={() => fix().run()}>
+              <Icon name="warning" size={14} />
+              <span class="grow">
+                {plain(t().message)}
+                <Show when={answer()?.at}>
+                  {(when) => <span class="fg3"> Shown as read {ago(when())}.</span>}
+                </Show>
+              </span>
+              <button type="button" class="btn sm" onClick={() => fix().run()}>
                 {fix().label}
               </button>
             </div>
