@@ -303,6 +303,11 @@ function openPage(which: PageId) {
   else setPage(which);
 }
 
+export function openAccounts() {
+  setSettingsAt("Accounts");
+  openPage("settings");
+}
+
 function javaPicker() {
   const st = lspState();
   const items: PickItem[] = [
@@ -546,6 +551,12 @@ export function commands(): Command[] {
         const s = activeSurface();
         if (s) void openTimelineOf(s.file, false);
       },
+    },
+    {
+      id: "work.daily",
+      title: "My work: daily update, notes and timeline",
+      category: "Git",
+      run: () => openView("work", { singleton: true }),
     },
     {
       id: "git.timeline",

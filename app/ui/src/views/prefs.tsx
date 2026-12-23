@@ -343,6 +343,27 @@ export function Settings() {
       ),
     },
     {
+      key: "history.daily_template",
+      section: "Git",
+      title: "Layout of the daily update",
+      description:
+        "{date}, {done}, {notes}, {next} and {blockers} are filled in. Empty: the usual layout.",
+      control: () => (
+        <textarea
+          class="input mono value daily-layout"
+          rows={6}
+          placeholder={"Update for {date}\n\nDone:\n{done}"}
+          value={String(effective("history.daily_template") ?? "")}
+          aria-label="Layout of the daily update"
+          disabled={isLocked("history.daily_template")}
+          spellcheck={false}
+          onChange={async (e) => {
+            if (await savePref("history.daily_template", e.currentTarget.value)) void refetch();
+          }}
+        />
+      ),
+    },
+    {
       key: "terminal.lend_keys",
       section: "Git",
       title: "Use the keys in terminals",

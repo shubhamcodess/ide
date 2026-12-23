@@ -4,8 +4,19 @@
  * lost, asks, and can be undone.
  */
 
-import { createMemo, createRenderEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createRenderEffect,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
 import { failed, keysTick, type RepoAccess, remote } from "../core/access";
+import { openAccounts } from "../core/commands";
+import { type IdCheck, idTick, setIdTick, whoText } from "../core/identity";
 import { openView, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { openNewPull } from "../core/newPull";
@@ -26,12 +37,40 @@ import { Rows } from "../kit/Rows";
 import { fileKind } from "./fileKinds";
 import { HalfDoneAt } from "./halfDone";
 
+interface Problem {
+  level: "error" | "warning";
+  message: string;
+}
+/** The words of a title without the ticket in front, which the rules put there again. */
+export const ownWords = (message: string) =>
+  (message.trim().split("\n")[0] ?? "").replace(/^\[?[A-Z][A-Z0-9]*-\d+\]?[\s:–-]*/, "").trim();
+
+interface Drafted {
+  message: string;
+  title: string;
+  trailers: string[];
+  note?: string;
+}
+/** The drafted title over the person's own text, with the trailers that the rules want. */
+export function fitted(before: string, d: Omit<Drafted, "note">): string {
+  const own = before.trim().split("\n").slice(1).join("\n").trim();
+  if (!own) return d.message.trim();
+  const missing = d.trailers.filter((t) => !own.includes(t));
+  // Trailers are one block: a new one joins those that are there.
+  const block = /(^|\n\n)([\w-]+: .+\n?)+$/.test(own);
+  return (
+    [d.title, own].join("\n\n") +
+    (missing.length ? (block ? "\n" : "\n\n") : "") +
+    missing.join("\n")
+  );
+}
+
 interface Reply {
   protected?: string;
   seq?: number;
   subject?: string;
   blocked?: string;
-  problems?: { message?: string }[];
+  problems?: Problem[];
   confirm_required?: boolean;
   reason?: string;
   will_lose?: { path: string }[];
@@ -237,6 +276,55 @@ export function Changes() {
       .catch(() => "");
     if (on && !message().trim()) setMessage(last);
     else if (!on && message().trim() === last.trim()) setMessage("");
+  };
+  // Whose name the commit gets, known before it is made.
+  const [who] = createRead(
+    () => ({ root: current()?.root, tick: idTick(), git: gitTick() }),
+    async (q) => (q.root ? await call<IdCheck>("git.identity.check", { root: q.root }) : null),
+  );
+  const author = () => {
+    const w = who.error ? null : who.latest;
+    return w && w.root === current()?.root ? w : null;
+  };
+  // The rules are asked while the message is written, a moment after the last key.
+  const [found, setFound] = createSignal<{ of: string; ok: boolean; problems: Problem[] } | null>(
+    null,
+  );
+  const asked = () => `${current()?.root ?? ""}\n${current()?.branch ?? ""}\n${message()}`;
+  createEffect(() => {
+    const of = asked();
+    const root = current()?.root;
+    const said = message().trim();
+    if (!root || !said) return void setFound(null);
+    const wait = setTimeout(() => {
+      call<{ ok: boolean; problems: Problem[] }>("git.commit_validate", { root, message: said })
+        .then((r) => of === asked() && setFound({ of, ...r }))
+        // A rule file that cannot be read is told when committing.
+        .catch(() => of === asked() && setFound(null));
+    }, 300);
+    onCleanup(() => clearTimeout(wait));
+  });
+  /** A first message from the branch, the staged files and the rules; own words stay in it. */
+  const draft = (r: Status) => {
+    const before = message();
+    return run("Writing a message…", async () => {
+      const d = await call<Drafted>(
+        "ai.commit.draft",
+        { root: r.root, summary: ownWords(before) || undefined },
+        180_000,
+      );
+      // Typed on, or another repository by now: what is there stays.
+      if (message() !== before || current()?.root !== r.root) return;
+      const now = fitted(before, d);
+      setMessage(now);
+      if (before.trim() && before.trim() !== now)
+        notify({
+          kind: "info",
+          text: "The message follows the rules now.",
+          actions: [{ label: "Put mine back", run: () => setMessage(before) }],
+        });
+      else if (d.note) notify({ kind: "info", text: d.note });
+    });
   };
   const canCommit = () => !busy() && !!message().trim() && (ready() > 0 || amend());
   const commit = (r: Status, andPush: boolean, confirm = false, sure = false): Promise<boolean> =>
@@ -489,6 +577,58 @@ export function Changes() {
                   void commit(r(), false);
               }}
             />
+            <Show when={message().trim() && found()?.problems.length}>
+              <ul class="commit-says">
+                <For each={found()?.problems}>
+                  {(p) => (
+                    <li>
+                      <Icon
+                        name="warning"
+                        size={12}
+                        class={p.level === "error" && !found()?.ok ? "s-danger" : "key-warn"}
+                      />
+                      <span>{p.message}</span>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+            <Show when={author()}>
+              {(a) => (
+                <div class="commit-row">
+                  <span
+                    class="grow truncate"
+                    classList={{ meta: a().ok, "key-warn": !a().ok }}
+                    title={whoText(a().effective)}
+                  >
+                    {a().effective.email
+                      ? `As ${whoText(a().effective)}`
+                      : "Git has no name for your commits yet"}
+                  </span>
+                  <Show when={!a().ok}>
+                    <button
+                      type="button"
+                      class="btn sm"
+                      disabled={!!busy()}
+                      title={a().expected ? `Commit as ${whoText(a().expected ?? {})}` : undefined}
+                      onClick={() =>
+                        a().expected
+                          ? void run("", async () => {
+                              await call("git.identity.apply", {
+                                root: r().root,
+                                identity: a().expected?.id,
+                              });
+                              setIdTick(idTick() + 1);
+                            })
+                          : openAccounts()
+                      }
+                    >
+                      {a().expected ? `Use ${a().expected?.email}` : "Set it up…"}
+                    </button>
+                  </Show>
+                </div>
+              )}
+            </Show>
             <div class="commit-row">
               <span class="meta grow truncate" role="status">
                 {busy() ||
@@ -496,6 +636,19 @@ export function Changes() {
                     ? `${ready()} ${ready() === 1 ? "file" : "files"} selected`
                     : "No files selected")}
               </span>
+              <button
+                type="button"
+                class="btn ghost sm"
+                disabled={!!busy() || !ready()}
+                title={
+                  message().trim()
+                    ? "Fit your words to the commit rules"
+                    : "Write a first message from the branch and the selected files"
+                }
+                onClick={() => void draft(r())}
+              >
+                {message().trim() ? "Fit to rules" : "Draft"}
+              </button>
               <label
                 class="commit-amend"
                 title="Add to the last commit instead of making a new one"

@@ -15,7 +15,7 @@ import {
   type RepoState,
   spaces,
 } from "../core/estate";
-import { closeWorkspace, state, switchWorkspace, ws } from "../core/layout";
+import { closeWorkspace, openView, state, switchWorkspace, ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { createRead, settle } from "../core/read";
@@ -237,7 +237,16 @@ function Recent() {
     <Show when={list()?.length}>
       <section class="space">
         <div class="space-head">
-          <span class="strong fg2">Recent work</span>
+          <span class="strong fg2 grow">Recent work</span>
+          <Show when={ws()}>
+            <button
+              type="button"
+              class="btn ghost sm"
+              onClick={() => openView("work", { singleton: true })}
+            >
+              Daily update…
+            </button>
+          </Show>
         </div>
         <For each={list()}>
           {(e) => (

@@ -119,6 +119,42 @@ export function codeColours(path: string): Extension {
   );
 }
 
+/** Removed lines in one text are drawn by the library as plain text; they get the same colours. */
+function removedColours(path: string): Extension {
+  if (!CODE.test(path)) return [];
+  const colour = (view: EditorView) => {
+    for (const del of view.dom.querySelectorAll<HTMLElement>(".cm-deletedLine > del")) {
+      if (del.dataset.lit) continue;
+      del.dataset.lit = "1";
+      const text = del.textContent ?? "";
+      if (!text) continue;
+      del.replaceChildren(
+        ...lineTokens(text).map((t) => {
+          if (!t.cls) return document.createTextNode(t.text);
+          const s = document.createElement("span");
+          s.className = t.cls;
+          s.textContent = t.text;
+          return s;
+        }),
+      );
+    }
+  };
+  return ViewPlugin.fromClass(
+    class {
+      constructor(v: EditorView) {
+        this.later(v);
+      }
+      update(u: ViewUpdate) {
+        this.later(u.view);
+      }
+      /** The blocks are on the page only after the update. */
+      later(view: EditorView) {
+        view.requestMeasure({ key: this, read: () => null, write: () => colour(view) });
+      }
+    },
+  );
+}
+
 class Tone extends GutterMarker {
   constructor(override readonly elementClass: string) {
     super();
@@ -441,6 +477,7 @@ function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
             gutter: false,
             collapseUnchanged: collapse,
           }),
+          removedColours(path),
         ],
       }),
     });

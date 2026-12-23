@@ -1894,6 +1894,20 @@
 .change-branch span {
   line-height: 16px;
 }
+.commit-says {
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  list-style: none;
+}
+.commit-says li {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: baseline;
+}
 .commit-row.end {
   justify-content: flex-end;
 }
@@ -3212,4 +3226,70 @@ button.log-ref:hover {
 }
 .prefs > .keymap {
   min-width: 0;
+}
+
+/* My work */
+.work-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.work-day {
+  min-width: 11ch;
+  text-align: center;
+}
+.work-day-split {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  min-height: 0;
+  overflow: auto;
+}
+.work-col {
+  padding: var(--sp-4) var(--sp-5);
+}
+.work-col h4 {
+  margin: var(--sp-4) 0 var(--sp-2);
+  font-size: var(--fs-3);
+  font-weight: var(--w-title);
+}
+.work-group {
+  margin-bottom: var(--sp-3);
+}
+.work-row {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: baseline;
+  padding: var(--sp-1) 0;
+}
+.work-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.work-time {
+  flex: none;
+  width: 6ch;
+}
+.work-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--fs-3) / 1.5 var(--font-ui);
+  user-select: text;
+}
+.daily-layout {
+  height: auto;
+  resize: vertical;
+}
+.work-prev {
+  transform: rotate(90deg);
+}
+.work-next {
+  transform: rotate(-90deg);
+}
+.work-bar .choice {
+  flex: none;
+  width: 14ch;
 }

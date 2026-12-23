@@ -17,7 +17,7 @@ export function OrgForm(props: {
   orgs: Org[];
   keys: Key[];
   sources: Source[];
-  onDone: (name: string) => void;
+  onDone: (name: string, owners: string[]) => void;
   onCancel: () => void;
   onRemove?: () => void;
 }) {
@@ -54,7 +54,7 @@ export function OrgForm(props: {
         owners: owners(),
         keys: keys(),
       });
-      props.onDone(name().trim());
+      props.onDone(name().trim(), owners());
     } catch (e) {
       setError(text(e));
       setBusy(false);

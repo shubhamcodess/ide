@@ -1,0 +1,93 @@
+/** Who commits: names and e-mail addresses, and which repositories take which (northstar §9.2). */
+import { createSignal } from "solid-js";
+import { call } from "./rpc";
+
+export interface Identity {
+  id: string;
+  label?: string | null;
+  name: string;
+  email: string;
+  signing_format?: "ssh" | "openpgp" | "x509" | null;
+  signing_key?: string | null;
+  credential?: string | null;
+}
+export interface IdRule {
+  scope: string;
+  value: string;
+  identity: string;
+}
+export interface Who {
+  name?: string | null;
+  email?: string | null;
+}
+export interface IdCheck {
+  root: string;
+  effective: Who;
+  expected: (Who & { id: string }) | null;
+  ok: boolean;
+}
+export const whoText = (w: Who) =>
+  w.name && w.email ? `${w.name} <${w.email}>` : w.email || w.name || "";
+
+/** Goes up when an identity or a rule changes. */
+export const [idTick, setIdTick] = createSignal(0);
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** Everything that no other rule names. */
+export const REST: IdRule = { scope: "host", value: "*", identity: "" };
+
+/** The identity that all of these owners share: its id, "" for none, null when they differ. */
+export function sharedBy(owners: string[], rules: IdRule[]): string | null {
+  const ids = owners.map(
+    (o) => rules.find((r) => r.scope === "org" && same(r.value, o))?.identity ?? "",
+  );
+  return ids.every((i) => i === ids[0]) ? (ids[0] ?? "") : null;
+}
+
+/** What to save and to forget when the owners of an organisation change. */
+export function movedOwners(before: string[], after: string[], rules: IdRule[]) {
+  const identity = before.length ? sharedBy(before, rules) : "";
+  const gone = before.filter((o) => !after.some((a) => same(a, o)));
+  return {
+    save: identity ? after.filter((o) => !before.some((b) => same(b, o))) : [],
+    forget: identity ? gone : [],
+    identity: identity ?? "",
+  };
+}
+
+/** A name for the store, from the address; another one when it is taken. */
+export function newId(email: string, taken: string[]): string {
+  const base =
+    email
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "identity";
+  for (let n = 1; ; n++) {
+    const id = n === 1 ? base : `${base}-${n}`;
+    if (!taken.includes(id)) return id;
+  }
+}
+
+export async function readIdentities(): Promise<{ identities: Identity[]; rules: IdRule[] }> {
+  const [a, b] = await Promise.all([
+    call<{ identities: Identity[] }>("git.identity.list", {}),
+    call<{ rules: IdRule[] }>("git.rule.list", {}),
+  ]);
+  return { ...a, ...b };
+}
+
+/** One identity for some owners (`null`: for the rest), and for their repositories that are open here. */
+export async function useIdentity(owners: string[] | null, id: string, roots: string[]) {
+  const at = owners ? owners.map((value) => ({ scope: "org", value })) : [REST];
+  for (const { scope, value } of at)
+    if (id) await call("git.rule.save", { scope, value, identity: id });
+    else await call("git.rule.remove", { scope, value });
+  let failed = 0;
+  if (id)
+    for (const root of roots)
+      await call("git.identity.apply", { root }).catch(() => {
+        failed++;
+      });
+  setIdTick(idTick() + 1);
+  return { done: id ? roots.length - failed : 0, failed };
+}

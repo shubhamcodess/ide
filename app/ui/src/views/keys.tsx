@@ -26,6 +26,7 @@ import {
   useText,
   whyText,
 } from "../core/access";
+import { type Identity, idTick, movedOwners, readIdentities, setIdTick } from "../core/identity";
 import { ws } from "../core/layout";
 import { cleanMenu, type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -35,6 +36,7 @@ import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { Icon } from "../kit/icons";
 import { Choice } from "./Choice";
+import { CommitsAs, IdentityForm, IdentityList } from "./identities";
 import { OrgForm, type Source } from "./orgForm";
 import { SignIn } from "./signin";
 
@@ -201,6 +203,24 @@ export function KeysPage() {
       { label: "Remove…", danger: true, run: () => void remove(k) },
     ]);
   const [form, setForm] = createSignal<{ org?: Org } | null>(null);
+  const [names] = createRead(idTick, readIdentities);
+  const [naming, setNaming] = createSignal<{
+    identity?: Identity;
+    /** Not called `then`: an object with that is taken for a promise. */
+    after?: (id: string) => void;
+  } | null>(null);
+  /** An organisation's name in commits goes along with the owners it takes in or gives away. */
+  const follow = async (before: string[], after: string[]) => {
+    const m = movedOwners(before, after, names.latest?.rules ?? []);
+    try {
+      for (const value of m.save)
+        await call("git.rule.save", { scope: "org", value, identity: m.identity });
+      for (const value of m.forget) await call("git.rule.remove", { scope: "org", value });
+      if (m.save.length || m.forget.length) setIdTick(idTick() + 1);
+    } catch (e) {
+      failed(e);
+    }
+  };
   const keys = () => list.latest?.keys ?? [];
   const orgs = () => list.latest?.orgs ?? [];
   const bindings = () => list.latest?.bindings ?? [];
@@ -444,6 +464,17 @@ export function KeysPage() {
               {(o) => <OwnerRow o={o} />}
             </For>
           </Show>
+          <Show when={names.latest && (base() || p.org.owners.length)}>
+            <CommitsAs
+              org={base() ? undefined : p.org}
+              identities={names.latest?.identities ?? []}
+              rules={names.latest?.rules ?? []}
+              roots={own().flatMap((o) => o.repos.map((r) => r.root))}
+              onNew={(after) => {
+                setNaming({ after });
+              }}
+            />
+          </Show>
         </section>
       </Show>
     );
@@ -487,8 +518,9 @@ export function KeysPage() {
               orgs={orgs()}
               keys={keys()}
               sources={sources()}
-              onDone={(name) => {
+              onDone={(name, after) => {
                 setForm(null);
+                void follow(f.org?.owners ?? [], after);
                 keysChanged();
                 say(`${name} is saved.`);
               }}
@@ -515,6 +547,28 @@ export function KeysPage() {
       <For each={[...named(), orgs().find((o) => o.id === "default") ?? BASE]}>
         {(o) => <Group org={o} />}
       </For>
+      <Show when={naming()} keyed>
+        {(n) => (
+          <section class="keys-add" aria-label="Name in commits">
+            <h3>{n.identity ? "Edit the name in commits" : "New name in commits"}</h3>
+            <IdentityForm
+              identity={n.identity}
+              identities={names.latest?.identities ?? []}
+              root={owners()[0]?.repos[0]?.root}
+              onDone={(id) => {
+                setNaming(null);
+                n.after?.(id);
+              }}
+              onCancel={() => setNaming(null)}
+            />
+          </section>
+        )}
+      </Show>
+      <IdentityList
+        identities={names.latest?.identities ?? []}
+        rules={names.latest?.rules ?? []}
+        onEdit={(identity) => setNaming({ identity })}
+      />
       <Show when={ruled().length}>
         <section>
           <div class="keys-org">
