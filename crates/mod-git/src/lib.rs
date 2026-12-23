@@ -87,6 +87,7 @@ pub const COMMANDS: &[&str] = &[
     "git.branch.rename",
     "git.branch.delete",
     "git.fetch",
+    "git.fetch.pull",
     "git.remote.set",
     "git.pull",
     "git.push",
@@ -844,6 +845,13 @@ impl Module for GitModule {
                 let q = p.clone();
                 run(self, ctx, &p, Check::None, true, move |r, _| {
                     ops::fetch(r, q)
+                })
+                .await
+            }
+            "git.fetch.pull" => {
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, true, move |r, _| {
+                    ops::fetch_pull(r, q)
                 })
                 .await
             }

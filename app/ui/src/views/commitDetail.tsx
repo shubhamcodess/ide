@@ -205,6 +205,8 @@ export function FileList(props: {
   files: FileDiff[];
   open: (f: FileDiff) => void;
   menu?: (f: FileDiff) => MenuEntry[];
+  /** The path of the file that is shown beside the list. */
+  chosen?: string;
 }) {
   const [whole, setWhole] = createSignal(false);
   const files = () => (whole() ? props.files : props.files.slice(0, FILES));
@@ -219,7 +221,10 @@ export function FileList(props: {
     <button
       type="button"
       class="row tree-row log-file"
-      classList={{ inside: grouped() && p.f.path.includes("/") }}
+      classList={{
+        inside: grouped() && p.f.path.includes("/"),
+        on: props.chosen === p.f.path,
+      }}
       title={p.f.old_path && p.f.old_path !== p.f.path ? `${p.f.old_path} → ${p.f.path}` : p.f.path}
       onClick={() => !p.f.binary && props.open(p.f)}
       onContextMenu={(e) => {

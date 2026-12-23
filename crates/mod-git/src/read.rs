@@ -385,6 +385,8 @@ pub(crate) fn log(repo: &Repo, q: &LogQuery) -> R<Value> {
     if q.all {
         // A stash is made of helper commits; it is shown as a stash, not here.
         args.push("--exclude=refs/stash".into());
+        // Nor what was fetched to look at a pull request.
+        args.push("--exclude=refs/pulls/*".into());
         args.push("--all".into());
     } else if let Some(rev) = &q.rev {
         reject_option(rev)?;

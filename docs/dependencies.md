@@ -45,7 +45,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | rdkafka (cmake-build, ssl-vendored, libz-static, zstd, curl-static) | Kafka client (ADR-0029); librdkafka 2.16 built from source with its own OpenSSL 3, zlib, zstd and curl, so no system libraries | MIT (librdkafka BSD-2-Clause, OpenSSL Apache-2.0, curl curl licence, zstd BSD) |
 | bollard (http, pipe, ssl) | container engine client over the Docker API (ADR-0030): Unix sockets, Windows named pipes, TCP with TLS through rustls and ring (no system OpenSSL) | Apache-2.0 (bollard-stubs Apache-2.0; hyper, hyper-util MIT; rustls, tokio-rustls Apache-2.0/ISC/MIT; ring Apache-2.0 AND ISC; webpki ISC) |
 | encoding_rs | reading and saving files that are not UTF-8 | (Apache-2.0 OR MIT) AND BSD-3-Clause |
-| yaml-rust2 | reading compose files, YAML that is converted to JSON or properties, and problems in YAML files (pure Rust) | MIT/Apache-2.0 |
+| yaml-rust2 | reading compose files, YAML that is converted to JSON or properties, problems in YAML files, and the account list of `gh` (pure Rust) | MIT/Apache-2.0 |
 | tempfile (dev) | isolated test directories | MIT/Apache-2.0 |
 
 External programs the user installs (not bundled, not downloaded by the IDE): GitHub's

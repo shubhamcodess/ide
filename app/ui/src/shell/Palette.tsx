@@ -21,6 +21,7 @@ import {
   remember,
   setPaletteText,
 } from "../core/palette";
+import { openPull, pullRef } from "../core/pulls";
 import { call } from "../core/rpc";
 import { goTo } from "../editor/goto";
 import { activeFile, activeOutline, activeSurface } from "../editor/state";
@@ -185,7 +186,19 @@ function build(text: string): Row[] {
         ...it,
         ...(match(q, it.label) ?? { hits: [], score: 0 }),
       }));
+      const ref = pullRef(q);
       return [
+        ...(ref
+          ? [
+              {
+                id: "pull",
+                label: `Open pull request #${ref.number}`,
+                hits: [],
+                score: 0,
+                run: () => void openPull(ref),
+              },
+            ]
+          : []),
         ...rows.filter((r) => r.group === "Classes"),
         ...rows.filter((r) => r.group !== "Classes"),
       ];

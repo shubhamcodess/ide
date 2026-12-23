@@ -19,6 +19,7 @@ const PATHS = {
   stop: "M6 6h12v12H6z",
   server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h2M8 17h2",
   branch: "M6 3v18M18 3v5a5 5 0 0 1-5 5H6",
+  pull: "M6 9v12M6 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 15V9a3 3 0 0 0-3-3h-4M13 3l-3 3 3 3M18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   commit: "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM12 2v6M12 16v6",
   edit: "M4 20v-4L16 4l4 4L8 20zM13 7l4 4",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",

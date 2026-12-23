@@ -148,6 +148,7 @@ async fn run(args: Args) -> Result<(), String> {
     let (access, access_projectors) = mod_access::AccessModule::bundle();
     config.modules.push(access);
     config.projectors.extend(access_projectors);
+    config.modules.push(mod_pulls::PullsModule::bundle());
     let (git, git_projectors) = mod_git::GitModule::bundle();
     config.modules.push(git);
     config.projectors.extend(git_projectors);

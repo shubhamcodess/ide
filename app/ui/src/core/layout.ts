@@ -228,6 +228,9 @@ export function openView(
     (v) =>
       v.type === type &&
       (opts.singleton ||
+        (opts.props?.number !== undefined &&
+          v.props?.number === opts.props.number &&
+          v.props?.root === opts.props.root) ||
         (opts.props?.path !== undefined &&
           v.props?.path === opts.props.path &&
           v.props?.root === opts.props.root &&

@@ -98,6 +98,7 @@ import { history, markRead, notify } from "./notify";
 import { pickFolder } from "./os";
 import { openPalette, openPicker, type PickItem } from "./palette";
 import { saveAppearancePref, saveAutoSave, savePreset } from "./prefs";
+import { askPull } from "./pulls";
 import { call } from "./rpc";
 
 export interface Command {
@@ -783,6 +784,18 @@ export function commands(): Command[] {
       title: "Changes: stage, commit, push",
       category: "Git",
       run: () => openView("changes", { singleton: true, where: "left" }),
+    },
+    {
+      id: "pulls.list",
+      title: "Pull requests",
+      category: "Git",
+      run: () => openView("pulls", { singleton: true, where: "left" }),
+    },
+    {
+      id: "pulls.open",
+      title: "Open a pull request by number or link",
+      category: "Git",
+      run: askPull,
     },
     {
       id: "git.branches",

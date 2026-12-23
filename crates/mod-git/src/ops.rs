@@ -669,7 +669,7 @@ pub(crate) fn branch(repo: &Repo, cmd: &str, p: Value) -> R<Outcome> {
 
 // ---------------------------------------------------------------- remotes
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct RemoteP {
     #[serde(default)]
     remote: Option<String>,
@@ -763,6 +763,91 @@ pub(crate) fn fetch(repo: &Repo, p: Value) -> R<Outcome> {
             "summary": format!("Fetched {remote}: {changed} branch{} updated", if changed == 1 { "" } else { "es" }),
         }),
     ))
+}
+
+#[derive(Deserialize)]
+struct PullP {
+    number: u64,
+    #[serde(default)]
+    remote: Option<String>,
+    /// The branch it goes into; the default branch when not known.
+    #[serde(default)]
+    base: Option<String>,
+    /// Where that branch was; needed once the pull request is merged.
+    #[serde(default)]
+    base_sha: Option<String>,
+    /// Take what was fetched before: there is no network now.
+    #[serde(default)]
+    kept: bool,
+}
+
+/// Fetches a pull request to look at it: no branch, no worktree and nothing
+/// of the person's own changes. Works without the server's API.
+pub(crate) fn fetch_pull(repo: &Repo, p: Value) -> R<Outcome> {
+    let q: PullP = params(p)?;
+    let remote = remote_name(&RemoteP {
+        remote: q.remote,
+        ..RemoteP::default()
+    })?;
+    let at = format!("refs/pulls/{remote}/{}", q.number);
+    let (head, into) = (format!("{at}/head"), format!("{at}/base"));
+    if q.kept
+        && repo
+            .try_run(["rev-parse", "--verify", "--quiet", &head])?
+            .is_none()
+    {
+        return Err(fail(format!("#{} was not fetched before", q.number)));
+    }
+    let base = match q.base {
+        Some(b) => b,
+        None if q.kept => String::new(),
+        None => {
+            let said = repo.run(["ls-remote", "--symref", &remote, "HEAD"])?;
+            said.lines()
+                .find_map(|l| l.strip_prefix("ref: refs/heads/")?.split('\t').next())
+                .ok_or_else(|| fail("the server names no default branch"))?
+                .to_owned()
+        }
+    };
+    let sha = q
+        .base_sha
+        .filter(|s| s.len() >= 40 && s.chars().all(|c| c.is_ascii_hexdigit()));
+    if base.starts_with('-') || base.contains([':', '*', ' ', '\n']) {
+        return Err(fail(format!("invalid branch `{base}`")));
+    }
+    let from = sha.unwrap_or_else(|| format!("refs/heads/{base}"));
+    if !q.kept {
+        repo.exec(
+            [
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                &remote,
+                &format!("+refs/pull/{}/head:{head}", q.number),
+                &format!("+{from}:{into}"),
+            ],
+            &[],
+            None,
+        )?
+        .into_result()
+        .map_err(g)?;
+    }
+    let tip = repo.run(["rev-parse", &head])?.trim().to_owned();
+    let fork = repo
+        .try_run(["merge-base", &into, &head])?
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            fail(format!(
+                "#{} has no history in common with {base}",
+                q.number
+            ))
+        })?;
+    // A light clone fetches file contents when they are read: now, with the key.
+    let _ = repo.try_run(["diff", "--numstat", &fork, &tip]);
+    Ok(Outcome::reply(json!({
+        "number": q.number, "head": tip, "from": fork, "base": base,
+    })))
 }
 
 pub(crate) fn pull(repo: &Repo, p: Value) -> R<Outcome> {

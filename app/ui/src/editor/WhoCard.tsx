@@ -5,6 +5,7 @@ import { ago } from "../core/estate";
 import { notify } from "../core/notify";
 import { copyToClipboard, openWeb } from "../core/os";
 import { readSettings } from "../core/prefs";
+import { showPull } from "../core/pulls";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { pageOf, refsIn, ticketPage } from "./whoText";
@@ -61,8 +62,13 @@ export function WhoCard(props: WhoCardProps) {
       ...refs().pulls.map((n) => ({
         label: `Pull request #${n}`,
         url: web ? pageOf(web, "pull", n) : null,
+        run: () => showPull({ root: props.root, number: n }),
       })),
-      ...refs().tickets.map((t) => ({ label: t, url: ticketPage(ready()?.pattern, t) })),
+      ...refs().tickets.map((t) => ({
+        label: t,
+        url: ticketPage(ready()?.pattern, t),
+        run: undefined,
+      })),
     ];
   };
   return (
@@ -95,8 +101,8 @@ export function WhoCard(props: WhoCardProps) {
                     <button
                       type="button"
                       class="log-ref"
-                      title={`Open ${url()} in your browser`}
-                      onClick={() => void go(url())}
+                      title={l.run ? "Open it here" : `Open ${url()} in your browser`}
+                      onClick={() => (l.run ? l.run() : void go(url()))}
                     >
                       {l.label}
                     </button>

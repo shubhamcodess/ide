@@ -1343,6 +1343,12 @@ The UI stage turns the built backend into the product, one phase at a time (§24
     *Checked:* through the kernel and in the app against a server of our own that speaks as GitHub does, with real Git pushes, a stand-in for `gh`, and keys in memory. *Not verified:* a real GitHub sign-in, single sign-on, a real GitHub App, Enterprise Server, keys lent to a terminal with the real keychain, Windows, Linux.
     *Left:* a terminal that moves to a repository of another owner keeps its first key; one identity and one key chosen together (U4f); a pull button for one repository; lists by GraphQL come with U4e.
   - **U4e, pull requests and review.** §9.7: list, review worktree, copy settings, comments in the editor, finish, open one's own (**a sketch of the review page first**). Running uses the terminal and the test and run commands that exist; the Run screens come in U5.
+    - ~~**1, the list and the page.**~~ Built 2026-12-23. *Pull requests* at the side: *Needs my review* (also through a team), *Mine*, *Assigned to me*, *All open* across the workspace's repositories, filtered as typed, each with size, age and what it waits for; bold until opened. By number or link from there, a command, `#12` in the search box, a terminal and the card of a commit. The page: overview with its text laid out, reviewers and labels; files as a tree beside their difference; commits, each to be looked at alone; checks with their time and link. Kept for no network. Files and commits through git alone, so they are there with an SSH key.
+      *Checked:* through the kernel and in the app against a server of our own that speaks as GitHub does, with real Git fetches. *Not verified:* GitHub.com itself, Enterprise Server, fine-grained tokens without the right to read checks, Windows, Linux.
+      *Left:* pictures and tables in the text are links and plain text; more than 50 open ones of one repository are found by number or when they concern the person; at most 100 checks and 250 commits.
+    - **2, the review worktree.** *Open for review*, copy settings, new commits offered, viewed ticks, since my last look.
+    - **3, comments and finish.** Drafts, suggestions, threads, *Comment*, *Approve*, *Request changes*.
+    - **4, one's own.** Open one from a branch, merge, checks run again.
   - **U4f, history and commit help.** Timeline, notes, daily update; identity settings; the commit rule check and message draft; code colours on removed lines in *Unified*.
   - *Exit, added:* a pull request found, opened in its own worktree, run, commented on in the editor and approved, on GitHub.com, without a browser or a typed command; with an SSH key only, the same up to sending; a token without the right names that right and the repair; an hour of ordinary use stays under 10% of the rate limit.
 
@@ -1589,6 +1595,9 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-186 | Terminals get no key unless the person switches it on; then through a credential helper for one server, never in the environment (ADR-0057) | 1 |
 | D-187 | What a key may do is kept ten minutes and asked again after a refusal (ADR-0057) | 2 |
 | D-188 | Tests keep secrets in memory (`--memory-secrets`) and speak to a server of our own, never to an account or keychain of a person (ADR-0057) | 1 |
+| D-189 | The accounts of `gh` are read from its own list, not asked with `gh auth status`: that calls every server, and a sign-in to an account that was there is seen by the list being written again. The list of keys never reads the keychain, which may stop to ask the person | 1 |
+| D-190 | Pull requests are asked for with GraphQL, six repositories in one question, and three searches for what concerns the person; what was read is a file in the cache, not events: the server has it (ADR-0044) | 1, 6 |
+| D-191 | A pull request to look at is fetched to `refs/pulls/<remote>/<n>/`, outside branches and the log, and compared from where it left its base as the server knew it, so a merged one still shows its change (ADR-0044) | 1 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

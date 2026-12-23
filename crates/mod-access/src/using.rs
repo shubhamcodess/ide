@@ -308,6 +308,30 @@ fn brief(k: &Key) -> Value {
     json!({ "id": k.id, "name": k.name, "kind": k.kind, "server": k.server, "login": k.login })
 }
 
+/// The key for a server's API: also a repository that uses SSH needs a token
+/// for it. `refused` says that this key was just turned down; one that can
+/// renew itself does so, and `renewed` says whether it did.
+pub(crate) async fn api(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let refused = p.get("refused").and_then(Value::as_str).map(str::to_owned);
+    let mut w = Where::of(ctx, p).await?;
+    let at = remote_parts(&w.url);
+    if token_origin(&w.url).is_none()
+        && let (Some(h), Some(r)) = (&at.host, at.full())
+    {
+        w.url = format!("https://{h}/{r}");
+    }
+    let renewed = match &refused {
+        Some(id) => renewed(m, ctx, &one_key(ctx, id).await?).await?,
+        None => false,
+    };
+    let mut a = which(m, ctx, json!({ "url": w.url, "repo": w.repo })).await?;
+    if let Some(id) = a["key"]["id"].as_str().map(str::to_owned) {
+        a["api"] = json!(one_key(ctx, &id).await?.api);
+    }
+    a["renewed"] = json!(renewed);
+    Ok(a)
+}
+
 /// The key for an operation on a remote: `secret` names its token in the
 /// store, `ssh_path` its file. Both absent: git's own ways are used.
 pub(crate) async fn which(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<Value> {

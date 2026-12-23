@@ -11,10 +11,10 @@ import { dropTarget } from "../core/drag";
 import { openView, setViewProps } from "../core/layout";
 import { notify } from "../core/notify";
 import { openWeb } from "../core/os";
+import { showPull } from "../core/pulls";
 import { call } from "../core/rpc";
 import { goTo } from "../editor/goto";
 import { linksIn, refusalIn, type TermLink } from "../editor/termLinks";
-import { pageOf } from "../editor/whoText";
 import { Icon } from "../kit/icons";
 import type { ViewProps } from "./registry";
 
@@ -113,9 +113,7 @@ export function TerminalView(props: ViewProps) {
     } else if (l.kind === "branch")
       openView("git", { singleton: true, props: { root, rev: l.name } });
     else if (l.kind === "pull") {
-      const { web } = await call<{ web: string | null }>("git.web", { root });
-      if (web) await openWeb(pageOf(web, "pull", l.number));
-      else notify({ kind: "info", text: "This repository has no page on the web." });
+      showPull({ root, number: Number(l.number) });
     } else {
       const at = await call<{ root: string; path: string } | null>("terminal.find", {
         id: Number(props.view.props?.term),

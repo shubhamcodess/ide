@@ -233,7 +233,7 @@ impl Client {
     /// # Errors
     /// [`HostError`].
     pub fn get(&self, path: &str) -> Result<Answer, HostError> {
-        self.ask(path, None)
+        self.ask(&self.url(path), None)
     }
 
     /// Creates or changes something.
@@ -242,10 +242,51 @@ impl Client {
     /// [`HostError`].
     pub fn post(&self, path: &str, body: &Value) -> Result<Answer, HostError> {
         let _one = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
-        self.ask(path, Some(body))
+        self.ask(&self.url(path), Some(body))
     }
 
-    fn ask(&self, path: &str, body: Option<&Value>) -> Result<Answer, HostError> {
+    /// Asks a GraphQL question; it changes nothing, so it waits for no other.
+    /// Parts that were refused are named in the body's `errors`.
+    ///
+    /// # Errors
+    /// [`HostError`], also when the server answered with nothing but errors.
+    pub fn query(&self, text: &str, variables: &Value) -> Result<Answer, HostError> {
+        // A company's own server has it beside its other API, not below it.
+        let url = match self.api.strip_suffix("/api/v3") {
+            Some(server) => format!("{server}/api/graphql"),
+            None => format!("{}/graphql", self.api),
+        };
+        let a = self.ask(
+            &url,
+            Some(&serde_json::json!({ "query": text, "variables": variables })),
+        )?;
+        let empty = match &a.body["data"] {
+            Value::Object(o) => o.values().all(Value::is_null),
+            _ => true,
+        };
+        let Some(first) = a.body["errors"].get(0).filter(|_| empty) else {
+            return Ok(a);
+        };
+        if first["type"] == "RATE_LIMITED" {
+            return Err(HostError::Wait { until: now() + 300 });
+        }
+        Err(HostError::Refused {
+            status: if first["type"] == "NOT_FOUND" {
+                404
+            } else {
+                403
+            },
+            message: first["message"].as_str().unwrap_or("refused").to_owned(),
+            sso: None,
+            accepted: None,
+        })
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/{}", self.api, path.trim_start_matches('/'))
+    }
+
+    fn ask(&self, url: &str, body: Option<&Value>) -> Result<Answer, HostError> {
         if let Some(l) = limit_of(&self.key)
             && l.not_before > now()
         {
@@ -254,7 +295,6 @@ impl Client {
             });
         }
         let host = server_of(&self.api);
-        let url = format!("{}/{}", self.api, path.trim_start_matches('/'));
         let offline = |e: ureq::Error| HostError::Offline {
             host: host.clone(),
             message: e.to_string(),
@@ -263,14 +303,14 @@ impl Client {
         let mut resp = match body {
             None => self
                 .agent
-                .get(&url)
+                .get(url)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .header("Authorization", &auth)
                 .call(),
             Some(b) => self
                 .agent
-                .post(&url)
+                .post(url)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .header("Content-Type", "application/json")

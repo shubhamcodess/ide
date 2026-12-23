@@ -1144,6 +1144,7 @@ dependencies = [
  "mod-kafka",
  "mod-lsp",
  "mod-moves",
+ "mod-pulls",
  "mod-run",
  "mod-shapes",
  "mod-terminal",
@@ -3408,6 +3409,26 @@ dependencies = [
  "tempfile",
  "tokio",
  "tree-sitter",
+]
+
+[[package]]
+name = "mod-pulls"
+version = "0.1.0"
+dependencies = [
+ "core-kernel",
+ "core-secrets",
+ "core-settings",
+ "host-github",
+ "mod-access",
+ "mod-git",
+ "mod-workspaces",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

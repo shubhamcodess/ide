@@ -464,7 +464,13 @@ pub(crate) fn web(repo: &Repo) -> R<Value> {
         (Some(h), Some(full)) if h.contains('.') => Some(format!("https://{h}/{full}")),
         _ => None,
     };
-    Ok(json!({ "web": web, "host": at.host }))
+    // The address without a name or a password somebody wrote into it.
+    let clean = at.full().and_then(|full| {
+        let origin = core_git::token_origin(&url)
+            .or_else(|| at.host.as_ref().map(|h| format!("https://{h}")))?;
+        Some(format!("{origin}/{full}"))
+    });
+    Ok(json!({ "web": web, "host": at.host, "remote": name, "repo": at.full(), "url": clean }))
 }
 
 #[cfg(test)]
