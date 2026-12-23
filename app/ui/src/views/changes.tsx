@@ -8,6 +8,7 @@ import { createMemo, createRenderEffect, createSignal, onCleanup, onMount, Show 
 import { failed, keysTick, type RepoAccess, remote } from "../core/access";
 import { openView, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
+import { openNewPull } from "../core/newPull";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { createRead } from "../core/read";
@@ -219,7 +220,14 @@ export function Changes() {
       askProtected(r, "Push", () => void run("Pushing…", () => push(r, true)));
       return;
     }
-    notify({ kind: "success", text: `Pushed ${r.branch}.` });
+    const branch = r.branch;
+    notify({
+      kind: "success",
+      text: `Pushed ${branch}.`,
+      actions: branch
+        ? [{ label: "Pull request…", run: () => openNewPull(r.root, branch) }]
+        : undefined,
+    });
   };
   /** The last commit takes the ticked files and this message; its message is there to start from. */
   const setAmending = async (r: Status, on: boolean) => {

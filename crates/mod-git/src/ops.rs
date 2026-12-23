@@ -119,7 +119,14 @@ pub(crate) async fn diff(p: Value) -> R<Value> {
             args.push(path.clone());
         }
         let out = repo.run(&args)?;
-        Ok(json!({ "files": diff::parse(&out) }))
+        // Where the two parted: what a view of one file compares with.
+        let base = match (&d.from, &d.to) {
+            (Some(from), Some(to)) if d.merge_base => repo
+                .try_run(["merge-base", from, to])?
+                .map(|s| s.trim().to_owned()),
+            _ => None,
+        };
+        Ok(json!({ "files": diff::parse(&out), "base": base }))
     })
     .await
 }

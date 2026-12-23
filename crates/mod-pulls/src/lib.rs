@@ -1,13 +1,14 @@
 //! Pull requests of the repositories in a workspace (northstar §9.7,
 //! ADR-0044): the lists, and one with its text and checks.
 //!
-//! Only questions to the server's API live here, and what the person wrote and
-//! has not sent (`review`, `talk`; ADR-0059). The commits and files of a
+//! Questions to the server's API live here, what the person wrote and has not
+//! sent (`review`, `talk`; ADR-0059), and what changes one (`act`; ADR-0060). The commits and files of a
 //! pull request come through git (`git.fetch.pull`), so looking at one works
 //! with an SSH key alone. What was read last is kept on this computer and is
 //! shown while there is no network. A key is chosen by the access module; no
 //! answer ever holds one.
 
+mod act;
 mod projection;
 pub mod read;
 pub mod review;
@@ -19,7 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use host_github::{Client, HostError};
+use host_github::{Answer, Client, HostError};
 use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -35,6 +36,14 @@ pub const COMMANDS: &[&str] = &[
     "pulls.draft.drop",
     "pulls.review.plan",
     "pulls.review.send",
+    "pulls.new",
+    "pulls.people",
+    "pulls.open",
+    "pulls.merge.plan",
+    "pulls.merge",
+    "pulls.change",
+    "pulls.checks.rerun",
+    "pulls.suggestion.commit",
 ];
 
 /// Repositories in one question: more would run into GitHub's time limit.
@@ -83,6 +92,8 @@ struct Place {
     server: String,
     repo: String,
     url: String,
+    /// The repository that branches go to: a fork, where there is one.
+    pushes: String,
 }
 
 impl Place {
@@ -101,6 +112,7 @@ impl Place {
                 server: s("host")?,
                 repo: s("repo")?,
                 url: s("url")?,
+                pushes: s("pushes").or_else(|| s("repo"))?,
             })
         })())
     }
@@ -172,7 +184,7 @@ async fn ready(ctx: &ModuleContext, at: &Place, refused: Option<&str>) -> R<Resu
     })
 }
 
-/// Asks, and once more when the key could renew itself.
+/// Asks a question, and once more when the key could renew itself.
 async fn ask(
     ctx: &ModuleContext,
     at: &Place,
@@ -180,20 +192,37 @@ async fn ask(
     text: String,
     vars: Value,
 ) -> R<Result<Value, Value>> {
-    let go = |c: Client, text: String, vars: Value| {
-        blocking(move || c.query(&text, &vars).map(|a| a.body))
+    asked(ctx, at, r, move |c| c.query(&text, &vars)).await
+}
+
+/// The same for what only the older API can do.
+async fn post(
+    ctx: &ModuleContext,
+    at: &Place,
+    r: &Ready,
+    path: String,
+    body: Value,
+) -> R<Result<Value, Value>> {
+    asked(ctx, at, r, move |c| c.post(&path, &body)).await
+}
+
+async fn asked<F>(ctx: &ModuleContext, at: &Place, r: &Ready, how: F) -> R<Result<Value, Value>>
+where
+    F: Fn(&Client) -> Result<Answer, HostError> + Send + Sync + 'static,
+{
+    let how = Arc::new(how);
+    let go = |c: Client| {
+        let how = Arc::clone(&how);
+        blocking(move || how(&c).map(|a| a.body))
     };
-    let first = go(r.client.clone(), text.clone(), vars.clone()).await?;
-    let e = match first {
+    let e = match go(r.client.clone()).await? {
         Ok(b) => return Ok(Ok(b)),
         Err(e) => e,
     };
     if matches!(e, HostError::Refused { status: 401, .. })
         && let Ok(again) = ready(ctx, at, r.key["id"].as_str()).await?
     {
-        return Ok(go(again.client, text, vars)
-            .await?
-            .map_err(|e| problem(&e, &again.key)));
+        return Ok(go(again.client).await?.map_err(|e| problem(&e, &again.key)));
     }
     Ok(Err(problem(&e, &r.key)))
 }
@@ -511,7 +540,7 @@ impl Module for PullsModule {
                 secrets: strings(&["catalog/*", "access/*"]),
                 fs: Vec::new(),
                 process: false,
-                commands: strings(&["git.web", "git.diff", "access.api"]),
+                commands: strings(&["git.web", "git.diff", "git.file", "access.api"]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
@@ -534,6 +563,14 @@ impl Module for PullsModule {
             "pulls.draft.drop" => self.drop_draft(ctx, p).await,
             "pulls.review.plan" => self.plan_review(ctx, p).await,
             "pulls.review.send" => self.send_review(ctx, p).await,
+            "pulls.new" => self.new_pull(ctx, p).await,
+            "pulls.people" => self.people(ctx, p).await,
+            "pulls.open" => self.open_pull(ctx, p).await,
+            "pulls.merge.plan" => self.merge_plan(ctx, p).await,
+            "pulls.merge" => self.merge(ctx, p).await,
+            "pulls.change" => self.change(ctx, p).await,
+            "pulls.checks.rerun" => self.rerun(ctx, p).await,
+            "pulls.suggestion.commit" => self.take(ctx, p).await,
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }

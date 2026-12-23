@@ -74,7 +74,7 @@ pub fn threads() -> String {
     reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes {
       id isResolved isOutdated path line startLine originalLine originalStartLine diffSide subjectType
       viewerCanReply viewerCanResolve viewerCanUnresolve resolvedBy { login }
-      comments(first: 50) { totalCount nodes { body createdAt url author { login } viewerDidAuthor state
+      comments(first: 50) { totalCount nodes { body createdAt url author { login ... on User { databaseId } } viewerDidAuthor state
         diffHunk originalCommit { oid } } } } }
   } } }"
         .to_owned()
@@ -157,10 +157,48 @@ pub fn talk(pull: &Value) -> Vec<Value> {
                 "comments": said.iter().map(|c| json!({
                     "who": c["author"]["login"].as_str().unwrap_or("ghost"),
                     "body": c["body"], "at": c["createdAt"], "url": c["url"], "mine": c["viewerDidAuthor"],
+                    "who_id": c["author"]["databaseId"],
                 })).collect::<Vec<_>>(),
             }))
         })
         .collect()
+}
+
+/// Whether a comment suggests exactly this code.
+#[must_use]
+pub fn suggests(body: &str, code: &str) -> bool {
+    let body = body.replace("\r\n", "\n");
+    let mut lines = body.split('\n');
+    while let Some(l) = lines.next() {
+        let l = l.trim();
+        let fence = l.len() - l.trim_start_matches('`').len();
+        if fence < 3 || l[fence..].trim() != "suggestion" {
+            continue;
+        }
+        let end = |x: &&str| {
+            let x = x.trim();
+            !(x.len() >= fence && x.bytes().all(|b| b == b'`'))
+        };
+        let inside: Vec<&str> = lines.by_ref().take_while(end).collect();
+        if inside.join("\n") == code {
+            return true;
+        }
+    }
+    false
+}
+
+/// The run and the job of GitHub Actions a check's address leads to. The
+/// numbers of the question itself end at two thousand million, and these do not.
+fn action(url: &Value) -> (Option<u64>, Option<u64>) {
+    let Some((_, rest)) = url.as_str().and_then(|u| u.split_once("/actions/runs/")) else {
+        return (None, None);
+    };
+    let mut parts = rest.split(['/', '?', '#']);
+    let run = parts.next().and_then(|n| n.parse().ok());
+    let job = (parts.next() == Some("job"))
+        .then(|| parts.next()?.parse().ok())
+        .flatten();
+    (run, job)
 }
 
 fn nodes(v: &Value) -> &[Value] {
@@ -266,7 +304,8 @@ fn check(c: &Value) -> Value {
         (Some("COMPLETED"), _) => "fail",
         _ => "running",
     };
-    json!({ "name": c["name"], "state": how, "url": c["detailsUrl"],
+    let (run, job) = action(&c["detailsUrl"]);
+    json!({ "name": c["name"], "state": how, "url": c["detailsUrl"], "run": run, "job": job,
             "group": c["checkSuite"]["workflowRun"]["workflow"]["name"],
             "started": c["startedAt"], "ended": c["completedAt"] })
 }
@@ -284,6 +323,17 @@ mod tests {
             "{q}"
         );
         assert!(!q.contains("search"));
+    }
+
+    #[test]
+    fn a_suggestion_is_known_by_its_code_and_a_job_by_its_address() {
+        let body =
+            "Try\r\n```suggestion\r\nlet a = 1;\r\n\r\nb\r\n```\nor\n````suggestion\n```x\n````";
+        assert!(suggests(body, "let a = 1;\n\nb") && suggests(body, "```x"));
+        assert!(!suggests(body, "let a = 1;") && !suggests("```rust\nx\n```", "x"));
+        let u = json!("https://github.com/a/b/actions/runs/30000000000/job/40000000001?pr=3");
+        assert_eq!(action(&u), (Some(30_000_000_000), Some(40_000_000_001)));
+        assert_eq!(action(&json!("https://ci/x/1")), (None, None));
     }
 
     #[test]

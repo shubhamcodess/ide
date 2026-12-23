@@ -2,11 +2,11 @@
  * Beside the tree of a review copy (U4e): what was ticked, what the author
  * added since, settings to copy in so it runs, and removing it when done.
  */
-import { createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onMount, Show } from "solid-js";
 import { remote } from "../core/access";
 import { closeWorkspace, openView, ws } from "../core/layout";
 import { notify } from "../core/notify";
-import { type PullAnswer, showPull } from "../core/pulls";
+import { type PullAnswer, pullsTick, showPull } from "../core/pulls";
 import {
   loadReview,
   openChanged,
@@ -94,6 +94,8 @@ function Panel(props: { root: string; r: Review }) {
     setBusy(false);
   };
   onMount(() => void look(false));
+  // Merged, or with a new commit, from here.
+  createEffect(on(pullsTick, () => void look(false), { defer: true }));
 
   const update = async () => {
     setBusy(true);

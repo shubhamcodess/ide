@@ -2766,6 +2766,85 @@ button.log-ref:hover {
 .pull-run {
   width: 60px;
 }
+.pull-check {
+  display: flex;
+  align-items: center;
+  padding-right: var(--sp-4);
+}
+.pull-check .pull-line {
+  min-width: 0;
+}
+.pull-again {
+  padding: var(--sp-4) var(--sp-5);
+}
+.merge {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.merge-line,
+.newpull-line,
+.newpull-way {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.merge-line .grow,
+.newpull-line .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.merge-ok {
+  color: var(--c-ok);
+}
+.merge-form,
+.newpull-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-4);
+  max-width: 820px;
+}
+.merge-form > .segmented {
+  align-self: flex-start;
+}
+.newpull-form {
+  padding: var(--sp-5);
+}
+.newpull-way .choice {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 140px;
+  max-width: 340px;
+}
+.newpull-tick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.newpull-shown {
+  min-height: 120px;
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+}
+.newpull-drop {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-fg-3);
+}
+.newpull-drop:hover {
+  color: var(--c-fg);
+}
+.newpull-part {
+  padding: var(--sp-4) var(--sp-5) var(--sp-3);
+  border-top: var(--line-w) solid var(--c-line);
+}
 .pull-split {
   display: flex;
   flex: 1;

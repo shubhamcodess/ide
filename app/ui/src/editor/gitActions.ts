@@ -8,6 +8,7 @@ import { remote } from "../core/access";
 import { ago } from "../core/estate";
 import { openFolder, openView, ws } from "../core/layout";
 import type { MenuEntry } from "../core/menu";
+import { openNewPull } from "../core/newPull";
 import { notify } from "../core/notify";
 import { copyToClipboard } from "../core/os";
 import { match, openPicker, type PickItem } from "../core/palette";
@@ -458,6 +459,7 @@ export function branchMenu(root: string, b: Local, here: string | null): MenuEnt
       run: () => here && compareOnPage(root, here, b.name),
     },
     { label: "Compare with…", run: () => void compareWith(root, b.name) },
+    { label: "New pull request from it…", run: () => openNewPull(root, b.name) },
     "-",
     { label: "Rename…", run: () => renameBranch(root, b.name) },
     { label: "Copy name", run: () => void copyText(b.name, b.name) },

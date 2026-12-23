@@ -8,7 +8,9 @@ import { keysTick } from "../core/access";
 import { ago } from "../core/estate";
 import { ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
+import { openNewPull } from "../core/newPull";
 import { openWeb } from "../core/os";
+import { openPicker } from "../core/palette";
 import {
   markSeen,
   openPull,
@@ -16,6 +18,7 @@ import {
   parts,
   plain,
   pullRef,
+  pullsTick,
   type RepoPulls,
   type Row,
   remedy,
@@ -68,7 +71,7 @@ export function Pulls() {
   const [fresh] = createRead(
     () => {
       const w = at();
-      return w ? { ...w, tick: tick(), keys: keysTick() } : null;
+      return w ? { ...w, tick: tick(), keys: keysTick(), done: pullsTick() } : null;
     },
     async (w) => {
       const roots = await repoRoots(w);
@@ -122,6 +125,22 @@ export function Pulls() {
   const go = (p: Row) => {
     markSeen(p);
     showPull(p);
+  };
+  const fresher = () => {
+    const c = chosen();
+    const all = c ? [c] : (repos() ?? []);
+    const [first] = all;
+    if (first && all.length === 1) return openNewPull(first.root);
+    openPicker({
+      title: "New pull request in",
+      placeholder: "Which repository",
+      items: () =>
+        all.map((r) => ({
+          id: `${r.server}/${r.repo}`,
+          label: r.repo,
+          run: () => openNewPull(r.root),
+        })),
+    });
   };
   const enter = () => {
     const ref = pullRef(filter());
@@ -183,6 +202,16 @@ export function Pulls() {
             onKeyDown={(e) => e.key === "Enter" && enter()}
           />
         </div>
+        <button
+          type="button"
+          class="icon-btn"
+          title="New pull request"
+          aria-label="New pull request"
+          disabled={!repos()?.length}
+          onClick={fresher}
+        >
+          <Icon name="plus" size={14} />
+        </button>
         <button
           type="button"
           class="icon-btn"

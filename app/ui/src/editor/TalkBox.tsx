@@ -5,6 +5,7 @@ import { ago } from "../core/estate";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { openWeb } from "../core/os";
+import { bumpPulls, plain, type Trouble } from "../core/pulls";
 import { reviewOf } from "../core/review";
 import { call } from "../core/rpc";
 import {
@@ -15,6 +16,7 @@ import {
   fresh,
   type Item,
   lines,
+  loadTalk,
   newId,
   type PrFile,
   partsOf,
@@ -97,20 +99,108 @@ async function applyIt(f: PrFile, t: Thread, code: string) {
   }
 }
 
-function Body(props: { text: string; before: string; apply?: (code: string) => void }) {
+/** Commits a suggestion on the branch of the pull request; no folder here changes. */
+async function commitIt(f: PrFile, t: Thread, comment: number, code: string, title: string) {
+  try {
+    const a = await call<{ problem?: Trouble; branch: string }>(
+      "pulls.suggestion.commit",
+      { root: f.root, number: f.number, head: f.head, thread: t.id, comment, code, title },
+      120_000,
+    );
+    if (a.problem) return void notify({ kind: "error", text: plain(a.problem.message) });
+    notify({
+      kind: "success",
+      text: `Committed on ${a.branch}, on the server. A folder with that branch gets it with the next pull.`,
+    });
+    await loadTalk(f);
+    bumpPulls();
+  } catch (e) {
+    notify({ kind: "error", text: text(e) });
+  }
+}
+
+/** Two buttons under a suggestion; the second asks for the words of the commit first. */
+function TakeIt(props: {
+  code: string;
+  apply?: (code: string) => void;
+  commit?: (code: string, title: string) => Promise<void>;
+}) {
+  const [title, setTitle] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const go = async () => {
+    const t = title()?.trim();
+    if (!t || busy()) return;
+    setBusy(true);
+    await props.commit?.(props.code, t);
+    setBusy(false);
+  };
+  return (
+    <div class="talk-foot">
+      <Show
+        when={title() !== null}
+        fallback={
+          <>
+            <Show when={props.apply}>
+              {(run) => (
+                <button type="button" class="btn sm" onClick={() => run()(props.code)}>
+                  Put it into the file
+                </button>
+              )}
+            </Show>
+            <Show when={props.commit}>
+              <button
+                type="button"
+                class="btn sm"
+                title="On the branch of the pull request, on the server"
+                onClick={() => setTitle("Apply suggestion from review")}
+              >
+                Commit it…
+              </button>
+            </Show>
+          </>
+        }
+      >
+        <input
+          class="input sm grow"
+          aria-label="Message of the commit"
+          value={title() ?? ""}
+          ref={(el) => requestAnimationFrame(() => el.select())}
+          onInput={(e) => setTitle(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") void go();
+            else if (e.key === "Escape") setTitle(null);
+          }}
+        />
+        <button type="button" class="btn ghost sm" onClick={() => setTitle(null)}>
+          Not yet
+        </button>
+        <button
+          type="button"
+          class="btn primary sm"
+          disabled={busy() || !title()?.trim()}
+          onClick={() => void go()}
+        >
+          {busy() ? "Committing…" : "Commit"}
+        </button>
+      </Show>
+    </div>
+  );
+}
+
+function Body(props: {
+  text: string;
+  before: string;
+  apply?: (code: string) => void;
+  commit?: (code: string, title: string) => Promise<void>;
+}) {
   return (
     <For each={partsOf(props.text)}>
       {(p) => (
         <Show when={p.kind === "suggestion"} fallback={<Markdown text={p.text} open={web} />}>
           <Change before={props.before} after={p.text} />
-          <Show when={props.apply}>
-            {(run) => (
-              <div class="talk-foot">
-                <button type="button" class="btn sm" onClick={() => run()(p.text)}>
-                  Put it into the file
-                </button>
-              </div>
-            )}
+          <Show when={props.apply || props.commit}>
+            <TakeIt code={p.text} apply={props.apply} commit={props.commit} />
           </Show>
         </Show>
       )}
@@ -391,7 +481,7 @@ function ThreadCard(props: { file: PrFile; t: Thread }) {
           </pre>
         </Show>
         <For each={t().comments}>
-          {(c) => (
+          {(c, n) => (
             <div class="talk-said">
               <div class="talk-who">
                 <span class="strong">{c.who}</span> <span class="meta">{ago(c.at)}</span>
@@ -402,6 +492,16 @@ function ThreadCard(props: { file: PrFile; t: Thread }) {
                 apply={
                   copy() && t().side === "new" && spotOf(props.file, t())
                     ? (code) => void applyIt(props.file, t(), code)
+                    : undefined
+                }
+                commit={
+                  // Only for the lines as they are at its last commit.
+                  t().side === "new" &&
+                  t().to !== null &&
+                  !t().resolved &&
+                  t().sha === props.file.head &&
+                  talkOf(props.file)?.open !== false
+                    ? (code, title) => commitIt(props.file, t(), n(), code, title)
                     : undefined
                 }
               />

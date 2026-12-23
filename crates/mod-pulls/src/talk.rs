@@ -58,7 +58,7 @@ fn place_of(at: &Place, number: u64) -> String {
     format!("{}#{number}", at.id())
 }
 
-async fn at(ctx: &ModuleContext, root: &str) -> R<Place> {
+pub(crate) async fn at(ctx: &ModuleContext, root: &str) -> R<Place> {
     Place::of(ctx, root)
         .await?
         .ok_or_else(|| fail("this repository has no server with pull requests"))
@@ -92,7 +92,7 @@ async fn drop_items(ctx: &ModuleContext, place: &str, ids: &[String]) -> R<()> {
         .map(|_| ())
 }
 
-fn is_sha(s: &str) -> bool {
+pub(crate) fn is_sha(s: &str) -> bool {
     (40..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -139,7 +139,7 @@ impl PullsModule {
         Ok(out)
     }
 
-    async fn read_threads(
+    pub(crate) async fn read_threads(
         &self,
         ctx: &ModuleContext,
         at: &Place,

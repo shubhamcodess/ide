@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
 core-ledger.workspace = true
 core-state.workspace = true
 host-github.workspace = true

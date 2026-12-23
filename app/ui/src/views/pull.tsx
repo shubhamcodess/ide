@@ -2,13 +2,34 @@
  * One pull request (U4e). Its text and checks come from the server; its files
  * and commits through git, so those are there with an SSH key alone.
  */
-import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  on,
+  onCleanup,
+  Show,
+  Switch,
+} from "solid-js";
 import { failed, keysTick, remote } from "../core/access";
 import { ago } from "../core/estate";
 import { openFolder, openView, setViewProps } from "../core/layout";
 import { openContextMenu } from "../core/menu";
+import { notify } from "../core/notify";
 import { openWeb } from "../core/os";
-import { markSeen, type PullAnswer, plain, type Run, remedy, waits } from "../core/pulls";
+import {
+  bumpPulls,
+  markSeen,
+  type PullAnswer,
+  plain,
+  pullsTick,
+  type Run,
+  remedy,
+  type Trouble,
+  waits,
+} from "../core/pulls";
 import { createRead } from "../core/read";
 import { loadReview, reviewOf, showReview } from "../core/review";
 import { call } from "../core/rpc";
@@ -20,6 +41,7 @@ import { Icon } from "../kit/icons";
 import { Markdown } from "../kit/Markdown";
 import { type FileDiff, FileList, type Shown } from "./commitDetail";
 import { Diff } from "./diff";
+import { MergeBox, type Stands, type Turn, turn } from "./merge";
 import type { ViewProps } from "./registry";
 import { TalkList } from "./talk";
 
@@ -92,6 +114,79 @@ export function PullView(props: ViewProps) {
   );
   const answer = () => (said.error ? undefined : said.latest);
   const pull = () => answer()?.pull;
+  // Something was done to it from here, on this page or another.
+  createEffect(on(pullsTick, refresh, { defer: true }));
+
+  /** Whether and how it can be merged. GitHub works that out after each push: asked a few times. */
+  const [asks, setAsks] = createSignal(0);
+  const [plan] = createRead(
+    () => {
+      const [a, p] = [answer(), pull()];
+      if (!a || !p || a.problem || p.state === "merged") return null;
+      return {
+        root: root(),
+        number: number(),
+        sha: p.sha,
+        state: p.state,
+        tick: tick(),
+        asks: asks(),
+      };
+    },
+    async (q) => {
+      const s = await call<Stands>("pulls.merge.plan", { root: q.root, number: q.number }, 60_000);
+      return { ...s, of: q.sha };
+    },
+  );
+  const stands = () => {
+    const s = plan.error ? undefined : plan.latest;
+    const p = pull();
+    return s && !s.problem && p && p.state !== "merged" && s.of === p.sha ? s : undefined;
+  };
+  let left = 4;
+  createEffect(
+    on(stands, (s) => {
+      if (!s?.unknown) left = 4;
+      else if (left-- > 0) {
+        const timer = setTimeout(() => setAsks((n) => n + 1), 3000);
+        onCleanup(() => clearTimeout(timer));
+      }
+    }),
+  );
+  const to = (t: Turn) => {
+    const s = stands();
+    if (s) void turn({ root: root(), number: number() }, s.head, t, bumpPulls);
+  };
+  const [starting, setStarting] = createSignal(false);
+  /** Runs one job of the checks again, or everything that failed. */
+  const again = async (which: Run[]) => {
+    setStarting(true);
+    const one = which.length === 1;
+    const runs = one ? which : [...new Map(which.map((r) => [r.run, r])).values()];
+    let done = 0;
+    for (const r of runs) {
+      try {
+        const a = await call<{ problem?: Trouble }>(
+          "pulls.checks.rerun",
+          { root: root(), run: r.run, job: one ? r.job : undefined },
+          60_000,
+        );
+        if (a.problem) notify({ kind: "error", text: plain(a.problem.message) });
+        else done++;
+      } catch (e) {
+        failed(e);
+      }
+    }
+    if (done) {
+      notify({
+        kind: "success",
+        text: one ? `${which[0]?.name} runs again.` : "The failed checks run again.",
+      });
+      // The server needs a moment to show them as running.
+      setTimeout(bumpPulls, 2500);
+    }
+    setStarting(false);
+  };
+  const lost = () => (pull()?.runs ?? []).filter((r) => r.state === "fail" && r.run);
   createEffect(() => {
     const [p, a] = [pull(), answer()];
     if (p && a) markSeen({ repo: a.repo, number: p.number, updated: p.updated });
@@ -349,6 +444,22 @@ export function PullView(props: ViewProps) {
                   disabled: !head,
                   run: () => head && void copyText(head, "Commit"),
                 },
+                ...(stands()?.state === "open"
+                  ? ([
+                      "-",
+                      {
+                        label: "Make it a draft",
+                        disabled: stands()?.draft || !stands()?.can_change,
+                        run: () => to("draft"),
+                      },
+                      {
+                        label: "Close without a merge",
+                        danger: true,
+                        disabled: !stands()?.can_close,
+                        run: () => to("close"),
+                      },
+                    ] as const)
+                  : []),
               ]);
             }}
           >
@@ -467,6 +578,18 @@ export function PullView(props: ViewProps) {
                       <dd>{p().threads}</dd>
                     </Show>
                   </dl>
+                  <Show when={stands()}>
+                    {(s) => (
+                      <MergeBox
+                        root={root()}
+                        number={number()}
+                        repo={answer()?.repo ?? ""}
+                        server={answer()?.server ?? ""}
+                        s={s()}
+                        after={bumpPulls}
+                      />
+                    )}
+                  </Show>
                   <Show
                     when={p().body.trim()}
                     fallback={<div class="pull-none">No description.</div>}
@@ -573,6 +696,18 @@ export function PullView(props: ViewProps) {
         </Match>
         <Match when={tab() === "checks"}>
           <div class="pull-body scroll">
+            <Show when={lost().length}>
+              <div class="pull-again">
+                <button
+                  type="button"
+                  class="btn sm"
+                  disabled={starting()}
+                  onClick={() => void again(lost())}
+                >
+                  Run the failed ones again
+                </button>
+              </div>
+            </Show>
             <For
               each={runs()}
               fallback={
@@ -582,23 +717,37 @@ export function PullView(props: ViewProps) {
               }
             >
               {(r) => (
-                <button
-                  type="button"
-                  class="row pull-line"
-                  disabled={!r.url}
-                  title={r.url ? "Open it in your browser" : undefined}
-                  onClick={() => r.url && web(r.url)}
-                >
-                  <span
-                    class={`pull-state pull-run ${r.state === "pass" ? "ok" : r.state === "fail" ? "bad" : ""}`}
+                <div class="pull-check">
+                  <button
+                    type="button"
+                    class="row pull-line grow"
+                    disabled={!r.url}
+                    title={r.url ? "Open it in your browser" : undefined}
+                    onClick={() => r.url && web(r.url)}
                   >
-                    {WORD[r.state]}
-                  </span>
-                  <span class="truncate grow">
-                    {r.name} <span class="fg3">{r.group ?? r.text ?? ""}</span>
-                  </span>
-                  <span class="meta">{took(r)}</span>
-                </button>
+                    <span
+                      class={`pull-state pull-run ${r.state === "pass" ? "ok" : r.state === "fail" ? "bad" : ""}`}
+                    >
+                      {WORD[r.state]}
+                    </span>
+                    <span class="truncate grow">
+                      {r.name} <span class="fg3">{r.group ?? r.text ?? ""}</span>
+                    </span>
+                    <span class="meta">{took(r)}</span>
+                  </button>
+                  <Show when={r.job && r.state !== "running"}>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      title="Run it again"
+                      aria-label={`Run ${r.name} again`}
+                      disabled={starting()}
+                      onClick={() => void again([r])}
+                    >
+                      <Icon name="reload" size={14} />
+                    </button>
+                  </Show>
+                </div>
               )}
             </For>
             <Show when={(pull()?.runs_total ?? 0) > runs().length}>

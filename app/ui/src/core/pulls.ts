@@ -11,6 +11,10 @@ import { openWeb } from "./os";
 import { openPicker } from "./palette";
 import { call } from "./rpc";
 
+/** One was opened, merged or changed from here: what shows them reads again. */
+export const [pullsTick, setPullsTick] = createSignal(0);
+export const bumpPulls = () => void setPullsTick((n) => n + 1);
+
 export type CheckState = "pass" | "fail" | "running" | "skipped";
 export interface Pull {
   number: number;
@@ -48,6 +52,9 @@ export interface Run {
   group?: string | null;
   started?: string | null;
   ended?: string | null;
+  /** Of GitHub Actions: these can be run again from here. */
+  run?: number | null;
+  job?: number | null;
 }
 export interface PullPage extends Pull {
   body: string;

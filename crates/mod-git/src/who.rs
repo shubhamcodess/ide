@@ -470,7 +470,15 @@ pub(crate) fn web(repo: &Repo) -> R<Value> {
             .or_else(|| at.host.as_ref().map(|h| format!("https://{h}")))?;
         Some(format!("{origin}/{full}"))
     });
-    Ok(json!({ "web": web, "host": at.host, "remote": name, "repo": at.full(), "url": clean }))
+    // Branches are pushed to a fork, where there is one.
+    let own = if *name == "origin" || !names.contains(&"origin") {
+        at.full()
+    } else {
+        core_git::remote_parts(&repo.run(["remote", "get-url", "origin"])?).full()
+    };
+    Ok(
+        json!({ "web": web, "host": at.host, "remote": name, "repo": at.full(), "url": clean, "pushes": own }),
+    )
 }
 
 #[cfg(test)]

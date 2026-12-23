@@ -94,6 +94,7 @@ import {
   toggleStack,
   ws,
 } from "./layout";
+import { openNewPull } from "./newPull";
 import { history, markRead, notify } from "./notify";
 import { pickFolder } from "./os";
 import { openPalette, openPicker, type PickItem } from "./palette";
@@ -810,6 +811,12 @@ export function commands(): Command[] {
       title: "Review: suggest a change to the selected lines",
       category: "Git",
       run: () => sayHere(true),
+    },
+    {
+      id: "pulls.new",
+      title: "New pull request from a branch",
+      category: "Git",
+      run: () => void withRepo((root) => openNewPull(root)),
     },
     {
       id: "pulls.open",

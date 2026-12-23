@@ -28,6 +28,16 @@ struct Desk {
     resolved: bool,
     head: String,
     own: bool,
+    /// Said first in the thread, when it is not the usual.
+    said: Option<String>,
+    /// Pull requests opened, merges and commits, as they were asked for.
+    opened: Vec<Value>,
+    merged: Vec<Value>,
+    commits: Vec<Value>,
+    /// What stands on the server's branch, and how the merge stands.
+    status: Option<&'static str>,
+    mode: Option<u64>,
+    deleted: bool,
     /// The question with this word is carried out, and its answer lost.
     lose: Option<&'static str>,
     /// The question with this word is refused.
@@ -55,7 +65,7 @@ fn at_desk(d: &mut Desk, body: &str) -> Option<Value> {
             let mut t = json!({ "id": id, "isResolved": d.resolved, "isOutdated": false, "path": "a", "line": 2,
                 "startLine": null, "diffSide": "RIGHT", "viewerCanReply": true, "viewerCanResolve": true,
                 "comments": { "totalCount": 2, "nodes": [
-                    { "body": "Why?", "author": { "login": "bo" }, "state": "SUBMITTED", "originalCommit": { "oid": "old1" } },
+                    { "body": d.said.as_deref().unwrap_or("Why?"), "author": { "login": "bo", "databaseId": 42 }, "state": "SUBMITTED", "originalCommit": { "oid": "old1" } },
                     { "body": "not said yet", "author": { "login": "ann" }, "state": "PENDING" } ] } });
             t.as_object_mut()
                 .unwrap()
@@ -105,6 +115,46 @@ fn at_desk(d: &mut Desk, body: &str) -> Option<Value> {
         assert_eq!(d.reviews[i]["state"], "PENDING");
         d.reviews.remove(i);
         json!({ "deletePullRequestReview": { "pullRequestReview": { "id": "x" } } })
+    } else if text.contains("pullRequestTemplates") {
+        json!({ "viewer": { "login": "ann" }, "repository": { "id": "REPO", "viewerPermission": "WRITE",
+            "defaultBranchRef": { "name": "main" }, "pullRequestTemplates": [{ "filename": "t.md", "body": "## Why" }],
+            "assignableUsers": { "totalCount": 2, "nodes": [{ "id": "U1", "login": "ann" }, { "id": "U2", "login": "bo" }] },
+            "labels": { "nodes": [{ "id": "L1", "name": "bug" }] },
+            "pullRequests": { "nodes": d.opened.iter().map(|o| json!({ "number": 5, "url": "https://web/5",
+                "baseRefName": o["baseRefName"], "headRepository": { "nameWithOwner": "acme/pay" } }))
+                .chain([json!({ "number": 4, "baseRefName": "main", "headRepository": { "nameWithOwner": "else/pay" } })])
+                .collect::<Vec<_>>() } } })
+    } else if text.contains("ref(qualifiedName") {
+        json!({ "repository": { "id": "REPO", "ref": { "target": { "oid": d.head } } } })
+    } else if text.contains("createPullRequest(") {
+        d.opened.push(input.clone());
+        json!({ "createPullRequest": { "pullRequest": { "id": "PR5", "number": 5, "url": "https://web/5" } } })
+    } else if text.contains("requestReviews(") || text.contains("addLabelsToLabelable(") {
+        d.opened.push(v.clone());
+        json!({ "x": { "clientMutationId": null, "ok": true } })
+    } else if text.contains("mergeStateStatus") {
+        json!({ "repository": { "viewerPermission": "WRITE", "squashMergeAllowed": true, "mergeCommitAllowed": true,
+            "viewerDefaultMergeMethod": "SQUASH", "deleteBranchOnMerge": false,
+            "pullRequest": { "id": "PR", "state": if d.merged.is_empty() { "OPEN" } else { "MERGED" }, "isDraft": false,
+                "headRefOid": d.head, "headRefName": "feature", "baseRefName": "main", "isCrossRepository": false,
+                "mergeable": "MERGEABLE", "mergeStateStatus": d.status.unwrap_or("CLEAN"),
+                "viewerCanEnableAutoMerge": true, "autoMergeRequest": null,
+                "headRef": if d.deleted { Value::Null } else { json!({ "id": "REF" }) },
+                "squash_title": "Retry (#1)", "squash_body": "" } } })
+    } else if text.contains("mergePullRequest(") {
+        d.merged.push(input.clone());
+        json!({ "mergePullRequest": { "pullRequest": { "state": "MERGED" } } })
+    } else if text.contains("deleteRef(") {
+        d.deleted = true;
+        json!({ "deleteRef": { "clientMutationId": null } })
+    } else if text.contains("on Commit { file(") {
+        json!({ "viewer": { "login": "ann" }, "repository": {
+            "object": { "file": { "mode": d.mode.unwrap_or(0o100_644) } },
+            "pullRequest": { "state": "OPEN", "headRefOid": d.head, "headRefName": "feature",
+                "headRepository": { "nameWithOwner": "acme/pay" } } } })
+    } else if text.contains("createCommitOnBranch(") {
+        d.commits.push(input.clone());
+        json!({ "createCommitOnBranch": { "commit": { "oid": "new1" } } })
     } else if text.contains("esolveReviewThread(") {
         d.resolved = !text.contains("unresolve");
         json!({ "thread": { "id": "t1" } })
@@ -139,6 +189,8 @@ fn reply(path: &str, token: &str, body: &str) -> (&'static str, String, Value) {
         "/api/repos/acme/pay" | "/api/repos/acme/stock" => {
             json!({ "permissions": { "push": true } })
         }
+        "/api/repos/acme/pay/actions/runs/30000000000/rerun-failed-jobs"
+        | "/api/repos/acme/pay/actions/jobs/7/rerun" => json!({}),
         "/api/graphql" if body.contains("$number") => {
             let n = serde_json::from_str::<Value>(body).unwrap()["variables"]["number"].clone();
             if n == 9 {
@@ -650,4 +702,167 @@ async fn nothing_is_sent_twice_or_in_part() {
     assert_eq!(r.reviews().len(), 2);
     assert_eq!(r.threads().await["drafts"][0]["id"], "c3");
     b.k.shutdown().await.unwrap();
+}
+
+/// A repository with one commit, which the server has as the branch too.
+async fn with_commit(b: &Bench) -> (String, String) {
+    b.sign_in("tok-ann").await;
+    let root = repo(b, "pay");
+    std::fs::write(Path::new(&root).join("a"), "one\r\ntwo\r\nthree\r\n").unwrap();
+    // Whatever this computer is set to, the file goes in as it is.
+    git(Path::new(&root), &["-c", "core.autocrlf=false", "add", "."]);
+    git(Path::new(&root), &["commit", "-qm", "First"]);
+    let head = git(Path::new(&root), &["rev-parse", "HEAD"]);
+    b.fake.desk.lock().unwrap().head.clone_from(&head);
+    (root, head)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_is_opened_once_with_its_reviewers() {
+    let b = Bench::new().await;
+    let (root, head) = with_commit(&b).await;
+    let form = b
+        .call("pulls.new", json!({ "root": root, "branch": "feature" }))
+        .await;
+    assert_eq!(form["default"], "main", "{form}");
+    assert_eq!(form["templates"][0]["body"], "## Why");
+    assert_eq!(form["people"], json!([{ "id": "U2", "login": "bo" }]));
+    assert_eq!(
+        form["there"],
+        json!([]),
+        "a fork's branch of the same name is another one"
+    );
+
+    let new = |head: &str| {
+        json!({ "root": root, "branch": "feature", "head": head, "base": "main", "title": " Retry ",
+                "body": "Because", "draft": true, "reviewers": ["U2"], "labels": ["L1"] })
+    };
+    let early = b.call("pulls.open", new(&"0".repeat(40))).await;
+    assert!(
+        early["problem"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Push it first"),
+        "{early}"
+    );
+    assert!(b.fake.desk.lock().unwrap().opened.is_empty());
+
+    // The answer to the first try is lost after it was opened; the second finds it.
+    b.fake.desk.lock().unwrap().lose = Some("createPullRequest(");
+    let lost = b.call("pulls.open", new(&head)).await;
+    assert_eq!(lost["problem"]["kind"], "offline", "{lost}");
+    let again = b.call("pulls.open", new(&head)).await;
+    assert_eq!(
+        (&again["number"], &again["was_there"]),
+        (&json!(5), &json!(true))
+    );
+    assert_eq!(b.fake.desk.lock().unwrap().opened.len(), 1);
+
+    b.fake.desk.lock().unwrap().opened.clear();
+    b.fake.desk.lock().unwrap().refuse = Some("requestReviews(");
+    let done = b.call("pulls.open", new(&head)).await;
+    assert_eq!(done["number"], 5);
+    assert_eq!(
+        done["left"],
+        json!(["The reviewers were not asked: Not this one (status 403)"]).clone(),
+        "{done}"
+    );
+    let d = b.fake.desk.lock().unwrap();
+    assert_eq!(d.opened[0]["title"], "Retry");
+    assert_eq!(d.opened[0]["draft"], true);
+    assert!(d.opened[0].get("headRepositoryId").is_none());
+    assert_eq!(d.opened[1]["labels"], json!(["L1"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_keeps_to_the_rules_and_happens_once() {
+    let b = Bench::new().await;
+    let (root, head) = with_commit(&b).await;
+    let go = |head: &str| {
+        json!({ "root": root, "number": 1, "head": head, "how": "squash", "title": "Retry (#1)",
+                "body": "", "delete_branch": true })
+    };
+    b.fake.desk.lock().unwrap().status = Some("BLOCKED");
+    let plan = b
+        .call("pulls.merge.plan", json!({ "root": root, "number": 1 }))
+        .await;
+    assert_eq!(
+        (&plan["now"], &plan["later"]),
+        (&json!(false), &json!(true)),
+        "{plan}"
+    );
+    let no = b.call("pulls.merge", go(&head)).await;
+    assert!(
+        no["problem"]["message"].as_str().unwrap().contains("rules"),
+        "{no}"
+    );
+    b.fake.desk.lock().unwrap().status = None;
+    let old = b.call("pulls.merge", go(&"0".repeat(40))).await;
+    assert!(
+        old["problem"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("newer"),
+        "{old}"
+    );
+    assert!(b.fake.desk.lock().unwrap().merged.is_empty());
+
+    b.fake.desk.lock().unwrap().lose = Some("mergePullRequest(");
+    let lost = b.call("pulls.merge", go(&head)).await;
+    assert_eq!(lost["problem"]["kind"], "offline", "{lost}");
+    let done = b.call("pulls.merge", go(&head)).await;
+    assert_eq!(
+        done,
+        json!({ "merged": true, "was_there": true, "deleted": true })
+    );
+    let d = b.fake.desk.lock().unwrap();
+    assert_eq!(d.merged.len(), 1);
+    assert_eq!(d.merged[0]["mergeMethod"], "SQUASH");
+    assert_eq!(d.merged[0]["expectedHeadOid"], head);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checks_run_again_and_a_suggestion_becomes_a_commit() {
+    let b = Bench::new().await;
+    let (root, head) = with_commit(&b).await;
+    b.call(
+        "pulls.checks.rerun",
+        json!({ "root": root, "run": 30_000_000_000_u64 }),
+    )
+    .await;
+    let one = json!({ "root": root, "run": 30_000_000_000_u64, "job": 7 });
+    assert_eq!(
+        b.call("pulls.checks.rerun", one).await,
+        json!({ "started": true })
+    );
+
+    b.fake.desk.lock().unwrap().said = Some("So:\n```suggestion\nTWO\n2\n```".to_owned());
+    let take = |code: &str| {
+        json!({ "root": root, "number": 1, "head": head, "thread": "t1", "comment": 0, "code": code,
+                "title": "Apply suggestion" })
+    };
+    let other = b
+        .call("pulls.suggestion.commit", take("not what they wrote"))
+        .await;
+    assert_eq!(other["problem"]["kind"], "refused", "{other}");
+    b.fake.desk.lock().unwrap().mode = Some(0o100_755);
+    let script = b.call("pulls.suggestion.commit", take("TWO\n2")).await;
+    assert_eq!(script["problem"]["kind"], "refused", "{script}");
+    b.fake.desk.lock().unwrap().mode = None;
+    let done = b.call("pulls.suggestion.commit", take("TWO\n2")).await;
+    assert_eq!(done, json!({ "sha": "new1", "branch": "feature" }));
+    let d = b.fake.desk.lock().unwrap();
+    assert_eq!(d.commits.len(), 1);
+    let c = &d.commits[0];
+    // one, TWO, 2, three, each with the line ends of the file.
+    assert_eq!(
+        c["fileChanges"]["additions"][0]["contents"],
+        "b25lDQpUV08NCjINCnRocmVlDQo="
+    );
+    assert_eq!(
+        c["message"]["body"],
+        "Co-authored-by: bo <42+bo@users.noreply.127.0.0.1>"
+    );
+    assert_eq!(c["expectedHeadOid"], head);
+    assert!(d.resolved);
 }
