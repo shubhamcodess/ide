@@ -4,7 +4,7 @@
  */
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { remote } from "../core/access";
-import { closeWorkspace, ws } from "../core/layout";
+import { closeWorkspace, openView, ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { type PullAnswer, showPull } from "../core/pulls";
 import {
@@ -16,6 +16,7 @@ import {
   setViewed,
 } from "../core/review";
 import { call } from "../core/rpc";
+import { type Comment, setSeek, type Thread } from "../core/talk";
 import { isTrusted, trust, trusted, untrust } from "../core/trust";
 import { dirtyFiles, setFilesTick, setGitTick } from "../editor/state";
 import { openTerminalAt } from "../editor/terminal";
@@ -23,6 +24,7 @@ import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Choice } from "./Choice";
 import { fileKind, KIND } from "./fileKinds";
+import { TalkList } from "./talk";
 
 interface Settings {
   fork: boolean;
@@ -123,6 +125,19 @@ function Panel(props: { root: string; r: Review }) {
     setBusy(false);
   };
 
+  const [sent, setSent] = createSignal(false);
+  /** The lines of a comment, in the view its file can be read in. */
+  const go = (x: Thread | Comment) => {
+    setSeek(x.id);
+    const f = r().files.find((f) => f.path === x.path);
+    if (!f) return void openView("editor", { props: { root: root(), path: x.path } });
+    // The whole file shows no old lines.
+    openChanged(
+      root(),
+      x.path,
+      x.side === "old" && reviewView() === "file" ? "split" : reviewView(),
+    );
+  };
   const [sinceOnly, setSinceOnly] = createSignal(false);
   const since = () => (sinceOnly() ? r().since : null);
   const files = createMemo(() => (since() ? r().files.filter((f) => f.since) : r().files));
@@ -234,6 +249,16 @@ function Panel(props: { root: string; r: Review }) {
             when={!r().changed}
             fallback={<span>The copy holds changes of yours, so it stays.</span>}
           >
+            <button type="button" class="log-ref" onClick={() => void remove()}>
+              Remove the review copy
+            </button>
+          </Show>
+        </div>
+      </Show>
+      <Show when={sent() && state() === "open"}>
+        <div class="review-note">
+          Your review is sent.{" "}
+          <Show when={!r().changed}>
             <button type="button" class="log-ref" onClick={() => void remove()}>
               Remove the review copy
             </button>
@@ -381,6 +406,14 @@ function Panel(props: { root: string; r: Review }) {
           </div>
         )}
       </For>
+      <TalkList
+        root={root()}
+        number={r().number}
+        head={r().head}
+        from={r().from}
+        go={go}
+        sent={() => setSent(true)}
+      />
     </div>
   );
 }

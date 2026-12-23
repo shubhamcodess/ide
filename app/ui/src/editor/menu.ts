@@ -13,6 +13,7 @@ import { type FileAt, type FileInfo, isJvm, isTest } from "./fileActions";
 import { isLibrary } from "./library";
 import type { LspFile } from "./lsp";
 import { usageCounts, whoAbove, whoAtLine } from "./state";
+import { canComment } from "./talkMarks";
 import { isJava } from "./toKotlin";
 
 async function copy(text: string) {
@@ -89,7 +90,15 @@ export function editorMenu(
     "-",
     code("Run test", "code.runTest"),
   ];
+  const review: MenuEntry[] = canComment(view)
+    ? [
+        { label: "Comment on the lines", command: "review.comment" },
+        { label: "Suggest a change", command: "review.suggest" },
+        "-",
+      ]
+    : [];
   return [
+    ...review,
     ...(coded ? forCode : kind),
     "-",
     {

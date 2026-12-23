@@ -4,20 +4,33 @@
  */
 
 import { Text } from "@codemirror/state";
-import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
 import { keyFor } from "../core/keymap";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { copyToClipboard } from "../core/os";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
+import {
+  carry,
+  comment,
+  lines,
+  loadTalk,
+  type PrFile,
+  type Row,
+  rowsOf,
+  type Side,
+  talkOf,
+} from "../core/talk";
 import { applyEditSet, lastApplied, undoRefactoring } from "../editor/apply";
 import { type Block, type Hunk, type LineSel, linesAt, linesOfBlock } from "../editor/blocks";
 import { headOf, loadSides } from "../editor/compare";
 import { type BlockAction, type BlockEdit, type DiffHandle, showDiff } from "../editor/diffKit";
 import { setUnified, unified } from "../editor/diffLayout";
+import { diffLines } from "../editor/lineDiff";
 import { ReviewViews } from "../editor/ReviewViews";
 import { gitTick, openEditors, setGitTick } from "../editor/state";
+import { ofSide, talkMarks } from "../editor/talkMarks";
 import { Icon } from "../kit/icons";
 import type { ViewProps } from "./registry";
 
@@ -167,6 +180,72 @@ export function Diff(props: ViewProps) {
       ],
     });
   };
+  /** The pull request this compares a file of, as a whole; comments go to its lines. */
+  const prFile = createMemo<PrFile | null>(
+    () => {
+      const p = props.view.props ?? {};
+      if (!p.pull || !p.root || !p.path || !p.rev || !p.from) return null;
+      return { root: p.root, number: Number(p.pull), path: p.path, head: p.rev, from: p.from };
+    },
+    null,
+    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
+  );
+  createEffect(() => {
+    const f = prFile();
+    if (f && !untrack(() => talkOf(f))) void loadTalk(f);
+  });
+  /** Since the last look the left side is another text than the one comments go to. */
+  const sayable = (side: Side) =>
+    side === "new" || props.view.props?.base === props.view.props?.from;
+  const extra = (side: Side, both: boolean) => {
+    const rows = (): Row[] => {
+      const f = prFile();
+      const s = sides();
+      if (!f || !s) return [];
+      const all = rowsOf(f);
+      if (!both) return sayable(side) ? ofSide(all, side) : [];
+      const old = sayable("old") ? ofSide(all, "old") : [];
+      const edits = old.length ? diffLines(lines(s.left), lines(s.right)) : [];
+      // A line that was taken out: its box stands where the line was.
+      const at = (n: number) => carry(edits, n, true) ?? 1;
+      return [
+        ...ofSide(all, "new"),
+        ...old.map((r) => ({ ...r, spot: { from: at(r.spot.from), to: at(r.spot.to) } })),
+      ];
+    };
+    return talkMarks({
+      file: () => (sayable(side) && prFile() && talkOf(prFile() as PrFile) ? prFile() : null),
+      rows,
+      add: (at, quote, suggest) => {
+        const f = prFile();
+        if (f) comment(f, side, at, quote, suggest);
+      },
+    });
+  };
+  const sayMenu = (side: Side, from: number, to: number, e: MouseEvent) => {
+    const f = prFile();
+    const all = lines((side === "old" ? sides()?.left : sides()?.right) ?? "");
+    if (!f || !talkOf(f) || !sayable(side)) return;
+    e.preventDefault();
+    const what = from === to ? "this line" : "these lines";
+    const quote = all.slice(from - 1, to).join("\n");
+    const picked = window.getSelection()?.toString() ?? "";
+    openContextMenu(e.clientX, e.clientY, [
+      { label: `Comment on ${what}`, run: () => comment(f, side, { from, to }, quote) },
+      {
+        label: "Suggest a change",
+        disabled: side === "old",
+        reason: "Only the new code can be changed",
+        run: () => comment(f, side, { from, to }, quote, true),
+      },
+      "-",
+      {
+        label: "Copy",
+        disabled: !picked,
+        run: () => void copyToClipboard(picked).catch(() => {}),
+      },
+    ]);
+  };
   const lineMenu = (side: "old" | "new", from: number, to: number, e: MouseEvent) => {
     const h = hunks();
     if (!h) return;
@@ -235,7 +314,8 @@ export function Diff(props: ViewProps) {
           path: path(),
           unified: one,
           blockActions: file() ? actionsFor : undefined,
-          onMenu: head() ? lineMenu : undefined,
+          onMenu: head() ? lineMenu : prFile() ? sayMenu : undefined,
+          extra: prFile() ? extra : undefined,
         }),
       );
     });

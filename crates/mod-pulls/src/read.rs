@@ -57,11 +57,110 @@ pub fn one() -> String {
     body mergedAt closedAt labels(first: 20) {{ nodes {{ name }} }}
     latestReviews(first: 30) {{ nodes {{ author {{ login }} state submittedAt }} }}
     reviewThreads {{ totalCount }}
+    talk: comments(last: 50) {{ nodes {{ author {{ login }} body createdAt url }} }}
+    said: reviews(last: 50) {{ nodes {{ author {{ login }} body state submittedAt url }} }}
     last: commits(last: 1) {{ totalCount nodes {{ commit {{ statusCheckRollup {{ contexts(first: 100) {{ totalCount nodes {{ __typename
       ... on CheckRun {{ name status conclusion detailsUrl startedAt completedAt checkSuite {{ workflowRun {{ workflow {{ name }} }} }} }}
       ... on StatusContext {{ context state targetUrl description }} }} }} }} }} }} }}
   }} }} }}\n{BRIEF}"
     )
+}
+
+/// Threads on lines, a hundred at a time.
+#[must_use]
+pub fn threads() -> String {
+    "query($owner: String!, $name: String!, $number: Int!, $after: String) { viewer { login }
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { state headRefOid viewerDidAuthor
+    reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes {
+      id isResolved isOutdated path line startLine originalLine originalStartLine diffSide subjectType
+      viewerCanReply viewerCanResolve viewerCanUnresolve resolvedBy { login }
+      comments(first: 50) { totalCount nodes { body createdAt url author { login } viewerDidAuthor state
+        diffHunk originalCommit { oid } } } } }
+  } } }"
+        .to_owned()
+}
+
+/// What has to be known right before a review is sent.
+#[must_use]
+pub fn before_sending() -> String {
+    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
+  pullRequest(number: $number) { id state reviews(states: PENDING, first: 1) { nodes {
+    id url comments(first: 100) { nodes { path body } } } } } } }"
+        .to_owned()
+}
+
+/// How a review stands that was begun before.
+#[must_use]
+pub fn review() -> String {
+    "query($id: ID!) { node(id: $id) { ... on PullRequestReview { state url } } }".to_owned()
+}
+
+/// Begins a review; without an event only its author sees it.
+#[must_use]
+pub fn begin() -> String {
+    "mutation($input: AddPullRequestReviewInput!) { addPullRequestReview(input: $input) { pullRequestReview { id } } }".to_owned()
+}
+
+#[must_use]
+pub fn reply() -> String {
+    "mutation($input: AddPullRequestReviewThreadReplyInput!) { addPullRequestReviewThreadReply(input: $input) { comment { id } } }".to_owned()
+}
+
+#[must_use]
+pub fn submit() -> String {
+    "mutation($input: SubmitPullRequestReviewInput!) { submitPullRequestReview(input: $input) { pullRequestReview { state url } } }".to_owned()
+}
+
+/// Only a review that was not published can be taken back.
+#[must_use]
+pub fn take_back() -> String {
+    "mutation($id: ID!) { deletePullRequestReview(input: { pullRequestReviewId: $id }) { pullRequestReview { id } } }".to_owned()
+}
+
+#[must_use]
+pub fn resolve(done: bool) -> String {
+    let what = if done {
+        "resolveReviewThread"
+    } else {
+        "unresolveReviewThread"
+    };
+    format!("mutation($id: ID!) {{ {what}(input: {{ threadId: $id }}) {{ thread {{ id }} }} }}")
+}
+
+/// The threads of one answer, each with the commit its lines are of.
+#[must_use]
+pub fn talk(pull: &Value) -> Vec<Value> {
+    nodes(&pull["reviewThreads"])
+        .iter()
+        .filter_map(|t| {
+            // What the person began on the web is not said yet.
+            let said: Vec<&Value> = nodes(&t["comments"])
+                .iter()
+                .filter(|c| c["state"] != "PENDING")
+                .collect();
+            let first = said.first()?;
+            let moved = t["isOutdated"] == true || t["line"].is_null();
+            let (line, start, sha) = if moved {
+                (&t["originalLine"], &t["originalStartLine"], &first["originalCommit"]["oid"])
+            } else {
+                (&t["line"], &t["startLine"], &pull["headRefOid"])
+            };
+            Some(json!({
+                "id": t["id"], "path": t["path"], "sha": sha, "outdated": t["isOutdated"],
+                "side": if t["diffSide"] == "LEFT" { "old" } else { "new" },
+                "whole": t["subjectType"] == "FILE",
+                "to": line, "from": if start.is_null() { line } else { start },
+                "resolved": t["isResolved"], "by": t["resolvedBy"]["login"],
+                "can_reply": t["viewerCanReply"],
+                "can_resolve": t["viewerCanResolve"] == true || t["viewerCanUnresolve"] == true,
+                "hunk": first["diffHunk"], "total": t["comments"]["totalCount"],
+                "comments": said.iter().map(|c| json!({
+                    "who": c["author"]["login"].as_str().unwrap_or("ghost"),
+                    "body": c["body"], "at": c["createdAt"], "url": c["url"], "mine": c["viewerDidAuthor"],
+                })).collect::<Vec<_>>(),
+            }))
+        })
+        .collect()
 }
 
 fn nodes(v: &Value) -> &[Value] {
@@ -129,6 +228,23 @@ pub fn page(p: &Value, me: &str) -> Value {
         })
         .collect();
     v["threads"] = p["reviewThreads"]["totalCount"].clone();
+    let mut talk: Vec<Value> = nodes(&p["talk"])
+        .iter()
+        .map(|c| (c, &c["createdAt"], Value::Null))
+        .chain(nodes(&p["said"]).iter().map(|r| {
+            let how = r["state"].as_str().unwrap_or_default().to_ascii_lowercase();
+            (r, &r["submittedAt"], json!(how))
+        }))
+        .filter(|(c, _, how)| {
+            how != "pending" && c["body"].as_str().is_some_and(|b| !b.trim().is_empty())
+        })
+        .map(|(c, at, how)| {
+            json!({ "who": c["author"]["login"].as_str().unwrap_or("ghost"), "body": c["body"],
+                    "at": at, "url": c["url"], "how": how })
+        })
+        .collect();
+    talk.sort_by(|a, b| a["at"].as_str().cmp(&b["at"].as_str()));
+    v["talk"] = json!(talk);
     let contexts =
         nodes(&p["last"]).first().map_or(
             &Value::Null,

@@ -287,6 +287,14 @@ door.open = () => openPage("settings");
 /** Settings and Keymap: a view in the workspace, or a full page when no folder is open. */
 export type PageId = "settings" | "keymap" | "estate" | "catalog" | "start";
 export const [page, setPage] = createSignal<PageId | null>(null);
+/** Writes about the selected lines of a file that is open from a pull request. */
+function sayHere(suggest: boolean) {
+  if (!activeSurface()?.comment(suggest))
+    notify({
+      kind: "info",
+      text: "Open a file of a pull request's review copy first; its lines can be commented on.",
+    });
+}
 function openPage(which: PageId) {
   if (ws()) openView(which, { singleton: true });
   else setPage(which);
@@ -790,6 +798,18 @@ export function commands(): Command[] {
       title: "Pull requests",
       category: "Git",
       run: () => openView("pulls", { singleton: true, where: "left" }),
+    },
+    {
+      id: "review.comment",
+      title: "Review: comment on the selected lines",
+      category: "Git",
+      run: () => sayHere(false),
+    },
+    {
+      id: "review.suggest",
+      title: "Review: suggest a change to the selected lines",
+      category: "Git",
+      run: () => sayHere(true),
     },
     {
       id: "pulls.open",

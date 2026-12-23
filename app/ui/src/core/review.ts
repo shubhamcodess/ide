@@ -156,6 +156,8 @@ export function openChanged(
         name: `#${r.number}`,
         baseName: since ? "Last look" : r.base,
         review: "1",
+        pull: String(r.number),
+        from: r.from,
       },
     });
   }

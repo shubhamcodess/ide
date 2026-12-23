@@ -12,6 +12,7 @@ import { markSeen, type PullAnswer, plain, type Run, remedy, waits } from "../co
 import { createRead } from "../core/read";
 import { loadReview, reviewOf, showReview } from "../core/review";
 import { call } from "../core/rpc";
+import { setSeek, talkOf } from "../core/talk";
 import { copyText } from "../editor/gitActions";
 import type { LogCommit } from "../editor/graph";
 import { Grip, remembered } from "../kit/Grip";
@@ -20,6 +21,7 @@ import { Markdown } from "../kit/Markdown";
 import { type FileDiff, FileList, type Shown } from "./commitDetail";
 import { Diff } from "./diff";
 import type { ViewProps } from "./registry";
+import { TalkList } from "./talk";
 
 interface Code {
   head: string;
@@ -28,7 +30,7 @@ interface Code {
   files: FileDiff[];
   commits: LogCommit[];
 }
-type Tab = "overview" | "files" | "commits" | "checks";
+type Tab = "overview" | "files" | "comments" | "commits" | "checks";
 const COMMITS = 250;
 /** What a page held when its tab went behind another: the way back is instant and in the same place. */
 interface Held {
@@ -181,6 +183,8 @@ export function PullView(props: ViewProps) {
         base: c ? (c.parents[0] ?? "") : a.from,
         name: c ? c.sha.slice(0, 8) : `#${number()}`,
         baseName: c ? "Before it" : a.base,
+        // One commit alone is not what a comment is about.
+        ...(c ? {} : { pull: String(number()), from: a.from }),
       } as Record<string, string>;
     },
     null,
@@ -253,6 +257,13 @@ export function PullView(props: ViewProps) {
     ];
   };
   const runs = () => pull()?.runs ?? [];
+  const talk = () => talkOf({ root: root(), number: number() });
+  const talks = () => {
+    const t = talk();
+    const waiting = t?.drafts.filter((d) => d.kind !== "summary").length ?? 0;
+    const n = (t?.threads.length ?? pull()?.threads ?? 0) + waiting;
+    return t || pull() ? n : undefined;
+  };
   const failedRuns = () => runs().filter((r) => r.state === "fail").length;
   const count = (n: number | undefined) => (n === undefined ? "" : ` ${n}`);
   const Tab = (p: { id: Tab; label: string; n?: number }) => (
@@ -361,6 +372,7 @@ export function PullView(props: ViewProps) {
           <div class="segmented">
             <Tab id="overview" label="Overview" />
             <Tab id="files" label="Files" n={at()?.files.length ?? pull()?.files} />
+            <Tab id="comments" label="Comments" n={talks()} />
             <Tab id="commits" label="Commits" n={at()?.commits.length} />
             <Tab id="checks" label="Checks" n={pull() ? runs().length : undefined} />
           </div>
@@ -461,6 +473,20 @@ export function PullView(props: ViewProps) {
                   >
                     <Markdown text={p().body} open={web} />
                   </Show>
+                  <For each={p().talk ?? []}>
+                    {(c) => (
+                      <section class="pull-said">
+                        <div class="talk-who">
+                          <span class="strong">{c.who}</span>{" "}
+                          <span class="meta">
+                            {c.how ? `${REVIEW[c.how] ?? c.how} · ` : ""}
+                            {ago(c.at)}
+                          </span>
+                        </div>
+                        <Markdown text={c.body} open={web} />
+                      </section>
+                    )}
+                  </For>
                 </>
               )}
             </Show>
@@ -488,6 +514,27 @@ export function PullView(props: ViewProps) {
                     )}
                   </Show>
                 </div>
+              </div>
+            )}
+          </Show>
+        </Match>
+        <Match when={tab() === "comments"}>
+          <Show when={at()} fallback={<NoCode />}>
+            {(a) => (
+              <div class="pull-body pull-talk scroll">
+                <TalkList
+                  root={root()}
+                  number={number()}
+                  head={a().head}
+                  from={a().from}
+                  go={(x) => {
+                    setOnly(null);
+                    setPath(x.path);
+                    setTab("files");
+                    setSeek(x.id);
+                  }}
+                  sent={refresh}
+                />
               </div>
             )}
           </Show>

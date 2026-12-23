@@ -70,6 +70,8 @@ export interface DiffInput {
   onMenu?: (side: "old" | "new", from: number, to: number, e: MouseEvent) => void;
   /** What can be done to each block: buttons between the sides, or above it when unified. */
   blockActions?: (block: Block, revert: BlockEdit) => BlockAction[];
+  /** More for one side's editor; `both` when that one text shows the old lines too. */
+  extra?: (side: "old" | "new", both: boolean) => Extension;
 }
 export interface DiffHandle {
   /** `new` and `deleted` have one side only. */
@@ -375,7 +377,12 @@ function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
       parent: host,
       state: EditorState.create({
         doc: after || before,
-        extensions: [numbers(after ? "new" : "old"), base, menu(after ? "new" : "old")],
+        extensions: [
+          numbers(after ? "new" : "old"),
+          base,
+          menu(after ? "new" : "old"),
+          input.extra?.(after ? "new" : "old", false) ?? [],
+        ],
       }),
     });
     host.dataset.kind = kind;
@@ -426,6 +433,7 @@ function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
           numbers("new"),
           base,
           menu("new"),
+          input.extra?.("new", true) ?? [],
           unifiedMergeView({
             original: before,
             mergeControls: false,
@@ -441,8 +449,14 @@ function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
   } else {
     merge = new MergeView({
       parent: host,
-      a: { doc: before, extensions: [numbers("old"), base, menu("old")] },
-      b: { doc: after, extensions: [numbers("new"), base, menu("new")] },
+      a: {
+        doc: before,
+        extensions: [numbers("old"), base, menu("old"), input.extra?.("old", false) ?? []],
+      },
+      b: {
+        doc: after,
+        extensions: [numbers("new"), base, menu("new"), input.extra?.("new", false) ?? []],
+      },
       collapseUnchanged: collapse,
       highlightChanges: false,
       gutter: false,
@@ -525,6 +539,7 @@ const alike = (a: DiffInput, b: DiffInput) =>
   a.of === b.of &&
   !a.unified === !b.unified &&
   !a.blockActions === !b.blockActions &&
+  !a.extra === !b.extra &&
   a.start?.old === b.start?.old &&
   a.start?.new === b.start?.new;
 

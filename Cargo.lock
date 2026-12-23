@@ -3416,8 +3416,10 @@ name = "mod-pulls"
 version = "0.1.0"
 dependencies = [
  "core-kernel",
+ "core-ledger",
  "core-secrets",
  "core-settings",
+ "core-state",
  "host-github",
  "mod-access",
  "mod-git",

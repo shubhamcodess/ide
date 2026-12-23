@@ -59,6 +59,7 @@ import {
   TOKEN_KINDS,
   unix,
 } from "./doc";
+import { editorTalk } from "./editorTalk";
 import { type FileInfo, fileInfo } from "./fileActions";
 import { hover, hoverAtCursor } from "./hover";
 import { Inheritance, inheritGutter } from "./inherit";
@@ -91,6 +92,7 @@ import {
   wrapLines,
 } from "./state";
 import { outlineState, setOutline, stickyLines } from "./sticky";
+import { commentHere } from "./talkMarks";
 import { UsageCounts, usagesExtension } from "./usages";
 
 export interface Cursor {
@@ -118,6 +120,8 @@ export interface EditorSurface {
   save(): Promise<void>;
   /** The text as last saved or loaded. */
   savedText(): string;
+  /** Writes a comment about the selected lines; false where that is not possible. */
+  comment(suggest: boolean): boolean;
   /** The main selection's text ("" when empty). */
   selectedText(): string;
   /** Soft-wrap long lines, or scroll sideways. */
@@ -515,6 +519,7 @@ export async function openSurface(
   const wrapSlot = new Compartment();
   const usesSlot = new Compartment();
   const stickySlot = new Compartment();
+  const talkSlot = new Compartment();
   const completionSlot = new Compartment();
   /** Completion loads as its own chunk after the file shows; the index answers until the server is ready. */
   const enableCompletion = async () => {
@@ -648,6 +653,7 @@ export async function openSurface(
         doc.snap.language === "java" || doc.snap.language === "kotlin" ? runGutter : [],
         who?.extension ?? [],
         changes?.extension ?? [],
+        talkSlot.of([]),
         highlightActiveLineGutter(),
         highlightSpecialChars(),
         history(),
@@ -859,6 +865,11 @@ export async function openSurface(
   view.dispatch({ effects: setFolds.of(doc.snap.folding ?? []) });
   issues("syntax", doc.snap.issues ?? []);
   changes?.attach(view);
+  // A review copy: comments beside its lines.
+  if (!isLibrary(root))
+    void editorTalk(root, path, () => view).then((more) => {
+      if (more && view.dom.isConnected) view.dispatch({ effects: talkSlot.reconfigure(more) });
+    });
   who?.attach(view);
   const dropGit = createRoot((dispose) => {
     createEffect(on(gitTick, () => void changes?.reload(), { defer: true }));
@@ -905,6 +916,7 @@ export async function openSurface(
   surface = {
     file,
     text: () => view.state.doc.toString(),
+    comment: (suggest) => commentHere(view, suggest),
     setText(text, history = true) {
       // Replace only what differs, so the cursor and scroll stay where they are.
       const cur = view.state.doc.toString();

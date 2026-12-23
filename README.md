@@ -48,7 +48,7 @@ U0–U8.
 | `mod-tests` | built-in module: JUnit, TestNG, kotlin.test and Kotest tests found from source; runs through Maven or Gradle with a result per test |
 | `host-github` | the GitHub API for `.com` and Enterprise Server: one request at a time for changes, limits counted, GitHub App tokens, the accounts of `gh` |
 | `mod-access` | built-in module: organisations, their keys, which key a repository uses, what a refusal means and its repairs, gists |
-| `mod-pulls` | built-in module: pull requests of the workspace, one with its text and checks, kept for work without a network; reviewing one in its own folder is `git.review.*` of `mod-git` (ADR-0058) |
+| `mod-pulls` | built-in module: pull requests of the workspace, one with its text and checks, kept for work without a network; threads, comments that wait here, and a review sent as a whole (ADR-0059); reviewing one in its own folder is `git.review.*` of `mod-git` (ADR-0058) |
 | `mod-git` | built-in module: git operations with previews, undo from the ledger, commit identities applied per worktree and the identity guard, commit rules checked before a commit |
 | `mod-history` | built-in module: history per workspace, repository and ticket, work notes, daily update from a template |
 | `mod-run` | built-in module: run profiles with layered settings and keychain secrets, direct JVM launch with a dev profile, service groups, resource governor, freeze, logs and memory hints |

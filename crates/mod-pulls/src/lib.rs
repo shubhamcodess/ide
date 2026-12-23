@@ -1,13 +1,19 @@
 //! Pull requests of the repositories in a workspace (northstar §9.7,
 //! ADR-0044): the lists, and one with its text and checks.
 //!
-//! Only questions to the server's API live here. The commits and files of a
+//! Only questions to the server's API live here, and what the person wrote and
+//! has not sent (`review`, `talk`; ADR-0059). The commits and files of a
 //! pull request come through git (`git.fetch.pull`), so looking at one works
 //! with an SSH key alone. What was read last is kept on this computer and is
 //! shown while there is no network. A key is chosen by the access module; no
 //! answer ever holds one.
 
+mod projection;
 pub mod read;
+pub mod review;
+mod talk;
+
+pub use projection::PullsProjector;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -20,13 +26,22 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 /// Commands this module contributes.
-pub const COMMANDS: &[&str] = &["pulls.list", "pulls.get"];
+pub const COMMANDS: &[&str] = &[
+    "pulls.list",
+    "pulls.get",
+    "pulls.threads",
+    "pulls.thread.resolve",
+    "pulls.draft.save",
+    "pulls.draft.drop",
+    "pulls.review.plan",
+    "pulls.review.send",
+];
 
 /// Repositories in one question: more would run into GitHub's time limit.
 const TOGETHER: usize = 6;
 /// Marks one pull request among what is kept, and how many of them stay.
 const PAGE: &str = "page:";
-const PAGES: usize = 60;
+const PAGES: usize = 120;
 /// Questions at the same time.
 const AT_ONCE: usize = 4;
 
@@ -56,6 +71,8 @@ pub struct PullsModule {
     /// The last list of each `server/owner/name` and the last pages; `None`
     /// until the file is read.
     kept: Mutex<Option<HashMap<String, Value>>>,
+    /// One review goes out at a time, and its draft stands still meanwhile.
+    sending: tokio::sync::Mutex<()>,
 }
 
 /// Where a repository's pull requests are.
@@ -200,10 +217,10 @@ struct Get {
 }
 
 impl PullsModule {
-    /// The module, ready to register; it keeps no tables.
+    /// The module and the projector of its drafts, ready to register.
     #[must_use]
-    pub fn bundle() -> Arc<dyn Module> {
-        Arc::new(Self::default())
+    pub fn bundle() -> (Arc<dyn Module>, Vec<Box<dyn core_state::Projector>>) {
+        (Arc::new(Self::default()), vec![Box::new(PullsProjector)])
     }
 
     fn kept(&self, ctx: &ModuleContext) -> MutexGuard<'_, Option<HashMap<String, Value>>> {
@@ -494,11 +511,11 @@ impl Module for PullsModule {
                 secrets: strings(&["catalog/*", "access/*"]),
                 fs: Vec::new(),
                 process: false,
-                commands: strings(&["git.web", "access.api"]),
+                commands: strings(&["git.web", "git.diff", "access.api"]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
-                ledger_events: Vec::new(),
+                ledger_events: strings(&["pulls.*"]),
             },
         }
     }
@@ -511,6 +528,12 @@ impl Module for PullsModule {
         match command {
             "pulls.list" => self.list(ctx, p).await,
             "pulls.get" => self.get(ctx, p).await,
+            "pulls.threads" => self.threads(ctx, p).await,
+            "pulls.thread.resolve" => self.resolve(ctx, p).await,
+            "pulls.draft.save" => self.save_draft(ctx, p).await,
+            "pulls.draft.drop" => self.drop_draft(ctx, p).await,
+            "pulls.review.plan" => self.plan_review(ctx, p).await,
+            "pulls.review.send" => self.send_review(ctx, p).await,
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }

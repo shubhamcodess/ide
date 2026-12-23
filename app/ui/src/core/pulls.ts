@@ -56,6 +56,8 @@ export interface PullPage extends Pull {
   labels: string[];
   reviews: { who: string; state: string; at: string | null }[];
   threads: number;
+  /** What was said about it as a whole, oldest first. */
+  talk?: { who: string; body: string; at: string; url: string; how: string | null }[];
   runs: Run[];
   runs_total: number | null;
 }
@@ -249,13 +251,13 @@ export function askPull() {
   });
 }
 
-/** The one thing to do about a trouble; none when only waiting helps. */
 /** A fault in words a person can act on. */
 export function plain(message: string): string {
   if (!message.startsWith("keychain error")) return message;
   return "The key could not be read from the keychain: its prompt was closed or refused.";
 }
 
+/** The one thing to do about a trouble. */
 export function remedy(t: Trouble, server: string, again: () => void) {
   if (t.kind === "sign_in")
     return { label: "Sign in", run: () => openKeys({ server, after: again }) };
