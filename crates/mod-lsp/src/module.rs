@@ -1279,18 +1279,33 @@ struct Launch {
 pub const UNTRUSTED: &str = "the folder is not trusted yet";
 
 /// Whether `root` lies in a folder the person trusts (`trust.folders`). Only
-/// then may the app run the repository's build by itself (ADR-0043).
+/// then may the app run the repository's build by itself (ADR-0043). A review
+/// copy holds somebody else's code, so a trusted folder around it does not
+/// count: it has to be trusted itself (ADR-0058).
 #[must_use]
 pub fn trusted(folders: Option<&Value>, root: &Path) -> bool {
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let root = real(root);
+    let own = root
+        .ancestors()
+        .find(|at| review_copy(at))
+        .map(Path::to_path_buf);
     folders
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .filter(|f| !f.trim().is_empty())
-        .any(|f| root.starts_with(real(Path::new(f))))
+        .map(|f| real(Path::new(f)))
+        .any(|f| root.starts_with(&f) && own.as_ref().is_none_or(|own| f.starts_with(own)))
+}
+
+/// The top folder of a worktree made to review a pull request.
+fn review_copy(folder: &Path) -> bool {
+    std::fs::read_to_string(folder.join(".git"))
+        .ok()
+        .and_then(|t| t.strip_prefix("gitdir:").map(|d| folder.join(d.trim())))
+        .is_some_and(|dir| dir.join("review.json").is_file())
 }
 
 /// Resolves the libraries of a Maven or Gradle repository before its Java
@@ -1892,5 +1907,27 @@ impl Inner {
             }
             Err(e) => json!({ "installed": false, "error": e.to_string() }),
         }
+    }
+}
+
+#[cfg(test)]
+mod trust_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_review_copy_is_trusted_only_by_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let copy = tmp.path().join("shop.worktrees/pr-7");
+        let git = tmp.path().join("git");
+        std::fs::create_dir_all(copy.join("app")).unwrap();
+        std::fs::create_dir_all(&git).unwrap();
+        std::fs::write(copy.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
+        let above = json!([tmp.path()]);
+        assert!(trusted(Some(&above), &copy), "a plain worktree");
+        std::fs::write(git.join("review.json"), "{}").unwrap();
+        assert!(!trusted(Some(&above), &copy));
+        assert!(!trusted(Some(&above), &copy.join("app")));
+        assert!(trusted(Some(&json!([copy])), &copy.join("app")));
     }
 }

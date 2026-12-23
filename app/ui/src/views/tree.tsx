@@ -24,6 +24,14 @@ import { marks } from "../core/marks";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { settle } from "../core/read";
+import {
+  onlyChanged,
+  openChanged,
+  reviewOf,
+  setOnlyChanged,
+  showReview,
+  touched,
+} from "../core/review";
 import { call } from "../core/rpc";
 import { fileInfo } from "../editor/fileActions";
 import { gitMarks, type Status, workIn } from "../editor/gitStatus";
@@ -43,7 +51,15 @@ import { FileIcon, type FileKind } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
 import { revealRow, VirtualList } from "../kit/VirtualList";
-import { type Area, areaOf, fileKind, folderKind, isSourceFolder, JVM_BUILD } from "./fileKinds";
+import {
+  type Area,
+  areaOf,
+  fileKind,
+  folderKind,
+  isSourceFolder,
+  JVM_BUILD,
+  KIND,
+} from "./fileKinds";
 import {
   clearTreeHere,
   newChoices,
@@ -75,6 +91,8 @@ interface Row {
   /** Marked as sources, or a source folder of the build. */
   source?: boolean;
   icon: FileKind;
+  /** Deleted by the pull request under review: not on disk. */
+  gone?: boolean;
 }
 
 /** Most folders *Expand all* opens at once. */
@@ -93,8 +111,28 @@ export function FileTree(props: { root: string }) {
   let anchor = "";
   const base = props.root.replace(/[\\/]+$/, "");
   const full = (p: string) => (p ? `${base}/${p}` : base);
+  /** In a review copy: what the pull request touches. */
+  const review = () => reviewOf(props.root);
+  const pr = createMemo(() => {
+    const r = review();
+    return r ? touched(base, r.files) : null;
+  });
   /** The row a listed folder shows: itself, or the last of the packages that share it. */
-  const deepest = (p: string, e: Entry) => (compactPackages() && e.only ? `${p}/${e.only}` : p);
+  const deepest = (p: string, e: Entry) => {
+    if (!compactPackages() || !e.only) return p;
+    // A folder on the way that lost something does not share its row.
+    let at = p;
+    for (const next of e.only.split("/")) {
+      if (
+        pr()
+          ?.gone.get(at)
+          ?.some((g) => g.name !== next)
+      )
+        return p;
+      at = `${at}/${next}`;
+    }
+    return at;
+  };
   let box: HTMLDivElement | undefined;
 
   /** The mark each folder had when it was read, to know when to read it again. */
@@ -243,7 +281,8 @@ export function FileTree(props: { root: string }) {
     ),
   );
   onCleanup(() => clearTimeout(gitTimer));
-  const gitOf = createMemo(() => gitMarks(base, status()));
+  // A review compares with where the pull request left its base, not with HEAD.
+  const gitOf = createMemo(() => pr()?.mark ?? gitMarks(base, status()));
   /** Files with errors, and every folder above them. */
   const broken = createMemo(() => {
     const out = new Set<string>();
@@ -296,12 +335,20 @@ export function FileTree(props: { root: string }) {
   const rows = createMemo<Row[]>((last) => {
     const out: Row[] = [];
     const markAt = new Map(marks().map((m) => [m.path, m.as]));
+    const t = pr();
+    const only = !!t && onlyChanged();
     const walk = (path: string, depth: number, above?: Area) => {
-      const list = children[path];
-      if (!Array.isArray(list)) return;
+      const listed = children[path];
+      let list: (Entry & { gone?: boolean })[] = Array.isArray(listed) ? listed : [];
+      const lost = t?.gone.get(path)?.filter((g) => !list.some((e) => e.name === g.name));
+      if (lost?.length)
+        list = [...list, ...lost.map((g) => ({ ...g, size: 0, gone: true }))].sort(
+          (a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name),
+        );
       for (const e of list) {
         const first = path ? `${path}/${e.name}` : e.name;
         const p = deepest(first, e);
+        if (only && !t.has(p)) continue;
         const mark = markAt.get(full(p));
         const area =
           mark === "sources"
@@ -320,7 +367,7 @@ export function FileTree(props: { root: string }) {
               project: e.project,
             })
           : fileKind(e.name);
-        out.push({ path: p, name, dir: e.dir, depth, area, source, icon });
+        out.push({ path: p, name, dir: e.dir, depth, area, source, icon, gone: e.gone });
         if (e.dir && open[p]) walk(p, depth + 1, area);
       }
     };
@@ -342,8 +389,26 @@ export function FileTree(props: { root: string }) {
     if (to) void load(r.path);
     setOpen(r.path, to);
   };
-  const activate = (r: Row) =>
-    r.dir ? toggle(r) : openView("editor", { props: { root: props.root, path: r.path } });
+  const activate = (r: Row) => {
+    if (r.dir) return toggle(r);
+    // A touched file of a review opens the way the person reads reviews.
+    if (pr()?.file(r.path)) return openChanged(props.root, r.path);
+    openView("editor", { props: { root: props.root, path: r.path } });
+  };
+  /** Opens the folders down to everything the pull request touches, once per commit. */
+  createEffect(
+    on(
+      createMemo(() => review()?.head),
+      async (head) => {
+        if (!head) return;
+        const folders = [...(pr()?.folders ?? [])].sort().slice(0, MOST_OPEN);
+        for (const d of folders) {
+          await load(d);
+          setOpen(d, true);
+        }
+      },
+    ),
+  );
   const move = (i: number, extend = false) => {
     const n = Math.max(0, Math.min(i, rows().length - 1));
     const r = rows()[n];
@@ -393,7 +458,7 @@ export function FileTree(props: { root: string }) {
     } else {
       move(i);
       // Keys stay here for the next one, as in other trees; a double click goes to the text.
-      if (!r.dir && e.detail < 2) openQuietly(full(r.path));
+      if (!r.dir && !r.gone && e.detail < 2) openQuietly(full(r.path));
       if (e.detail < 2 || r.dir) activate(r);
       else toText(r);
     }
@@ -571,9 +636,28 @@ export function FileTree(props: { root: string }) {
   };
 
   return (
-    <>
+    <div class="tree-wrap">
       <Show when={children[""] === "error"}>
         <div class="editor-error">This folder cannot be read.</div>
+      </Show>
+      <Show when={review()}>
+        {(r) => (
+          <div class="review-head">
+            <span class="chip warn">Review</span>
+            <button type="button" class="log-ref" title="Show the review" onClick={showReview}>
+              #{r().number}
+            </button>
+            <span class="grow" />
+            <label class="review-check">
+              <input
+                type="checkbox"
+                checked={onlyChanged()}
+                onChange={(e) => setOnlyChanged(e.currentTarget.checked)}
+              />
+              Only its {r().files.length} {r().files.length === 1 ? "file" : "files"}
+            </label>
+          </div>
+        )}
       </Show>
       <VirtualList
         items={rows()}
@@ -613,6 +697,8 @@ export function FileTree(props: { root: string }) {
               "git-new": gitOf()(r.path) === "new",
               "git-changed": gitOf()(r.path) === "changed",
               "git-conflict": gitOf()(r.path) === "conflict",
+              "pr-gone": r.gone,
+              "pr-file": !r.dir && !!pr()?.file(r.path),
               broken: broken().has(r.path),
               cut: cutPaths()?.root === base && cutPaths()?.paths.includes(r.path),
               "drop-here": into() === r.path,
@@ -621,6 +707,7 @@ export function FileTree(props: { root: string }) {
               broken().has(r.path) ? (r.dir ? "Has files with errors" : "Has errors") : undefined
             }
             onPointerDown={(e) => {
+              if (r.gone) return;
               const all = chosen().has(r.path) ? chosenRows().map((x) => full(x.path)) : [];
               dragFrom(e, {
                 path: full(r.path),
@@ -635,6 +722,8 @@ export function FileTree(props: { root: string }) {
             }}
             onClick={(e) => click(e, r, i)}
             onContextMenu={(e) => {
+              // Nothing can be done to a file that is not there.
+              if (r.gone) return e.preventDefault();
               box?.focus({ preventScroll: true });
               if (chosen().has(r.path)) setSel(i);
               else move(i);
@@ -646,10 +735,13 @@ export function FileTree(props: { root: string }) {
             </Show>
             <FileIcon kind={r.icon} open={r.dir && !!open[r.path]} />
             <Mid text={r.name} />
+            <Show when={!r.dir && pr()?.file(r.path)}>
+              {(f) => <span class={`pr-kind log-kind ${f().status}`}>{KIND[f().status]}</span>}
+            </Show>
           </div>
         )}
       </VirtualList>
-    </>
+    </div>
   );
 }
 

@@ -5,11 +5,12 @@
 import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js";
 import { failed, keysTick, remote } from "../core/access";
 import { ago } from "../core/estate";
-import { setViewProps } from "../core/layout";
+import { openFolder, openView, setViewProps } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { openWeb } from "../core/os";
 import { markSeen, type PullAnswer, type Run, remedy, waits } from "../core/pulls";
 import { createRead } from "../core/read";
+import { loadReview, reviewOf, showReview } from "../core/review";
 import { call } from "../core/rpc";
 import { copyText } from "../editor/gitActions";
 import type { LogCommit } from "../editor/graph";
@@ -193,6 +194,52 @@ export function PullView(props: ViewProps) {
       setViewProps(props.view.id, { ...props.view.props, title });
   });
 
+  const [opening, setOpening] = createSignal(false);
+  /** The pull request's own folder: fetched, opened, the person's work untouched. */
+  const review = async () => {
+    const a = answer();
+    const p = pull();
+    if (!a || reviewOf(root())?.number === number()) return showReview();
+    setOpening(true);
+    try {
+      const got = await remote<{ head: string; from: string; base: string }>(
+        "git.fetch.pull",
+        {
+          root: root(),
+          number: number(),
+          remote: a.remote,
+          base: p?.base,
+          base_sha: p?.base_sha,
+          kept: a.problem?.kind === "offline",
+        },
+        () => void review(),
+      );
+      const open = await call<{ path: string }>(
+        "git.review.open",
+        {
+          root: root(),
+          number: number(),
+          remote: a.remote,
+          head: got.head,
+          from: got.from,
+          base: got.base,
+          server: a.server,
+          repo: a.repo,
+          title: p?.title,
+          fork: p?.fork,
+        },
+        180_000,
+      );
+      openFolder(open.path, { name: `Review ${a.repo.split("/").pop()} #${number()}` });
+      await loadReview(open.path);
+      showReview();
+      openView("files", { singleton: true });
+    } catch (e) {
+      failed(e);
+    }
+    setOpening(false);
+  };
+
   const people = () => {
     const p = pull();
     if (!p) return [];
@@ -244,6 +291,17 @@ export function PullView(props: ViewProps) {
             {pull()?.title ?? `Pull request #${number()}`}
           </span>
           <span class="grow" />
+          <Show when={reviewOf(root())?.number !== number()}>
+            <button
+              type="button"
+              class="btn primary sm"
+              title="In its own folder; your branch and files stay as they are"
+              disabled={opening() || !answer()}
+              onClick={() => void review()}
+            >
+              {opening() ? "Opening…" : "Open for review"}
+            </button>
+          </Show>
           <button
             type="button"
             class="icon-btn"

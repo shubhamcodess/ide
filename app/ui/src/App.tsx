@@ -1,5 +1,6 @@
 import {
   type Component,
+  createEffect,
   createSignal,
   For,
   lazy,
@@ -14,7 +15,8 @@ import { focusEditor } from "./core/focus";
 import { defineContext, resolveKeyDown, resolveKeyUp } from "./core/keymap";
 import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
-import { work } from "./editor/state";
+import { loadReview } from "./core/review";
+import { filesTick, gitTick, work } from "./editor/state";
 import { Keys } from "./kit/Keys";
 import { StatusLine, TopStrip } from "./shell/Chrome";
 import { ContextMenu } from "./shell/ContextMenu";
@@ -140,6 +142,13 @@ export default function App() {
   const onDrop = (e: DragEvent) => {
     if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
   };
+  // Whether the open folder is a review copy, and how far it got.
+  createEffect(() => {
+    gitTick();
+    filesTick();
+    const root = ws()?.root;
+    if (root) void loadReview(root);
+  });
   onMount(() => {
     if (!ws() && !localStorage.getItem("ui.started")) setPage("start");
     window.addEventListener("contextmenu", onContextMenu);

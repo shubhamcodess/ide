@@ -358,7 +358,7 @@ function defaultArrangement(left: string[], main: string[]): LayoutNode {
 }
 
 /** Open a folder as its own workspace (or switch to it if it is open). */
-export function openFolder(root: string, named?: { name: string; space: string }) {
+export function openFolder(root: string, named?: { name: string; space?: string }) {
   const clean = root.replace(/[\\/]+$/, "");
   const found = state.workspaces.find((w) => w.root === clean);
   if (found) {

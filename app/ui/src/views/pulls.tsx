@@ -81,7 +81,13 @@ export function Pulls() {
     const k = kept.error ? undefined : kept.latest;
     return k?.of === here ? k?.repos : undefined;
   });
-  const all = createMemo(() => parts(repos() ?? [], filter()));
+  /** One repository alone; kept while the list is open. */
+  const [one, setOne] = createSignal("");
+  const chosen = () => (repos() ?? []).find((r) => `${r.server}/${r.repo}` === one());
+  const all = createMemo(() => {
+    const c = chosen();
+    return parts(c ? [c] : (repos() ?? []), filter());
+  });
   /** One line for each thing in the way, however many repositories it stops. */
   const troubles = createMemo(() => {
     const by = new Map<string, { t: Trouble; server: string; n: number; at: number | null }>();
@@ -150,7 +156,7 @@ export function Pulls() {
           <Icon name="search" size={14} />
           <input
             aria-label="Filter pull requests"
-            placeholder="Filter, or #12, or a link"
+            placeholder="Filter, or paste a link or #12"
             spellcheck={false}
             value={filter()}
             onInput={(e) => setFilter(e.currentTarget.value)}
@@ -168,6 +174,28 @@ export function Pulls() {
           <Icon name="reload" size={14} />
         </button>
       </div>
+      <Show when={(repos()?.length ?? 0) > 1}>
+        <div class="pull-bar">
+          <select
+            class="input grow"
+            aria-label="Repository"
+            value={one()}
+            onChange={(e) => setOne(e.currentTarget.value)}
+          >
+            <option value="">All repositories</option>
+            <For each={repos()}>
+              {(r) => (
+                <option
+                  value={`${r.server}/${r.repo}`}
+                  selected={one() === `${r.server}/${r.repo}`}
+                >
+                  {r.repo}
+                </option>
+              )}
+            </For>
+          </select>
+        </div>
+      </Show>
       <div class="scroll grow">
         <For each={troubles()}>
           {(x) => {

@@ -12,7 +12,7 @@ import { FileIcon } from "../kit/fileIcons";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { DiffStat } from "./diff";
-import { fileKind } from "./fileKinds";
+import { fileKind, KIND } from "./fileKinds";
 
 export interface FileDiff {
   path: string;
@@ -295,10 +295,3 @@ export function FileList(props: {
     </>
   );
 }
-const KIND: Record<string, string> = {
-  added: "A",
-  deleted: "D",
-  modified: "M",
-  renamed: "R",
-  copied: "C",
-};

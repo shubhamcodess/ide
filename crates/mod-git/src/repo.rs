@@ -64,6 +64,11 @@ impl Repo {
         Ok(Self { root: top, git })
     }
 
+    /// How git is run here, to run it in another worktree.
+    pub(crate) fn git(&self) -> Git {
+        self.git.clone()
+    }
+
     /// Same worktree, another set of credentials.
     pub(crate) fn with_git(&self, git: Git) -> Self {
         Self {

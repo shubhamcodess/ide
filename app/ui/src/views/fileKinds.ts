@@ -3,6 +3,15 @@ import type { FileKind } from "../kit/fileIcons";
 
 export type Area = "test" | "build" | "excluded";
 
+/** A changed file's letter, as Git says it. */
+export const KIND: Record<string, string> = {
+  added: "A",
+  deleted: "D",
+  modified: "M",
+  renamed: "R",
+  copied: "C",
+};
+
 /** Files that make a folder a project, whose `target` or `build` is made by a tool. */
 const PROJECT =
   /^(pom\.xml|(build|settings)\.gradle(\.kts)?|Cargo\.toml|package\.json|pyproject\.toml)$/;

@@ -15,21 +15,17 @@ import { applyEditSet, lastApplied, undoRefactoring } from "../editor/apply";
 import { type Block, type Hunk, type LineSel, linesAt, linesOfBlock } from "../editor/blocks";
 import { headOf, loadSides } from "../editor/compare";
 import { type BlockAction, type BlockEdit, type DiffHandle, showDiff } from "../editor/diffKit";
+import { setUnified, unified } from "../editor/diffLayout";
+import { ReviewViews } from "../editor/ReviewViews";
 import { gitTick, openEditors, setGitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import type { ViewProps } from "./registry";
-
-const UNIFIED = "ui.diff.unified";
-const [unified, setUnified] = createSignal(localStorage.getItem(UNIFIED) === "1");
 
 export { unified };
 
 /** Side by side, or one text; the same for every difference in the app. */
 export function DiffLayout() {
-  const layout = (one: boolean) => {
-    setUnified(one);
-    localStorage.setItem(UNIFIED, one ? "1" : "0");
-  };
+  const layout = setUnified;
   return (
     <div class="segmented">
       <button
@@ -307,7 +303,17 @@ export function Diff(props: ViewProps) {
           >
             <Icon name="down" size={14} />
           </button>
-          <DiffLayout />
+          <Show when={!props.view.props?.review}>
+            <DiffLayout />
+          </Show>
+        </Show>
+        <Show when={props.view.props?.review}>
+          <ReviewViews
+            root={props.view.props?.root ?? ""}
+            path={path()}
+            now={unified() ? "unified" : "split"}
+            diff={props.view.id}
+          />
         </Show>
       </div>
       <div

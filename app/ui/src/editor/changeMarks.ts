@@ -24,8 +24,11 @@ import {
   type Tooltip,
 } from "@codemirror/view";
 import { render } from "solid-js/web";
+import { reviewFor } from "../core/review";
+import { call } from "../core/rpc";
 import { ChangeCard } from "./ChangeCard";
-import { compareWithHead, headOf } from "./compare";
+import { compareWithHead, type HeadFile, headOf } from "./compare";
+import { unix } from "./doc";
 
 export type ChangeKind = "add" | "mod" | "del";
 type Span = Pick<Chunk, "fromA" | "toA" | "endA" | "fromB" | "toB" | "endB">;
@@ -149,9 +152,25 @@ export class ChangeMarks {
   async reload() {
     const mine = ++this.asked;
     // Not in a repository, or git is not there: no marks.
-    const file = await headOf(`${this.root.replace(/[\\/]+$/, "")}/${this.path}`).catch(() => null);
+    const review = await reviewFor(this.root);
+    const touched = review?.files.find((f) => f.path === this.path);
+    // In a review, what the pull request changed, from where it left its base.
+    const file = await (touched
+      ? call<HeadFile>("git.file", {
+          root: this.root,
+          path: touched.old_path ?? this.path,
+          rev: review?.from,
+        }).then((f) => ({ ...f, text: f.text == null ? null : unix(f.text) }))
+      : headOf(`${this.root.replace(/[\\/]+$/, "")}/${this.path}`)
+    ).catch(() => null);
     if (mine !== this.asked || !this.view) return;
-    this.head = file?.exists && file.text !== null ? Text.of(file.text.split(/\r?\n/)) : null;
+    this.head =
+      file?.exists && file.text !== null
+        ? Text.of(file.text.split(/\r?\n/))
+        : // A file the pull request adds: every line of it is new.
+          touched?.status === "added"
+          ? Text.empty
+          : null;
     await this.compare();
   }
 

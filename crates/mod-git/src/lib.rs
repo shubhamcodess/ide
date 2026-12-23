@@ -30,6 +30,7 @@ mod projection;
 mod read;
 mod replay;
 mod repo;
+mod review;
 mod travel;
 mod undo;
 mod who;
@@ -89,6 +90,14 @@ pub const COMMANDS: &[&str] = &[
     "git.fetch",
     "git.fetch.pull",
     "git.remote.set",
+    "git.review.open",
+    "git.review.get",
+    "git.review.viewed",
+    "git.review.looked",
+    "git.review.update",
+    "git.review.settings",
+    "git.review.copy",
+    "git.review.remove",
     "git.pull",
     "git.push",
     "git.stash.push",
@@ -823,6 +832,27 @@ impl Module for GitModule {
                         "git.checkout" => travel::checkout(r, q),
                         "git.worktree.add" => travel::worktree_add(r, q),
                         _ => travel::worktree_remove(r, q),
+                    }
+                })
+                .await
+            }
+            "git.review.get" => view(&p, review::get).await,
+            "git.review.settings" => {
+                let q = p.clone();
+                view(&p, move |r| review::settings(r, q)).await
+            }
+            "git.review.open" | "git.review.viewed" | "git.review.looked" | "git.review.update"
+            | "git.review.copy" | "git.review.remove" => {
+                let cmd = command.to_owned();
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    match cmd.as_str() {
+                        "git.review.open" => review::open(r, q),
+                        "git.review.viewed" => review::viewed(r, q),
+                        "git.review.looked" => review::looked(r),
+                        "git.review.update" => review::update(r),
+                        "git.review.copy" => review::copy(r, q),
+                        _ => review::remove(r),
                     }
                 })
                 .await

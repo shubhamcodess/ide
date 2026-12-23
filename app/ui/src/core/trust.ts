@@ -5,6 +5,7 @@
 import { createSignal } from "solid-js";
 import { ws } from "./layout";
 import { savePref } from "./prefs";
+import { reviewOf } from "./review";
 import { call } from "./rpc";
 
 /** null until read from the daemon, so the question never flashes up. */
@@ -14,7 +15,9 @@ const [later, setLater] = createSignal<string[]>([]);
 const under = (root: string, folder: string) =>
   root === folder || root.startsWith(`${folder.replace(/[\\/]+$/, "")}/`);
 
-export const isTrusted = (root: string) => (trusted() ?? []).some((f) => under(root, f));
+/** A review copy holds somebody else's code: it counts only when trusted itself. */
+export const isTrusted = (root: string) =>
+  (trusted() ?? []).some((f) => under(root, f) && (!reviewOf(root) || under(f, root)));
 
 export async function loadTrust() {
   try {
@@ -35,6 +38,15 @@ export const undecided = (): string | null => {
 };
 
 export const askLater = (root: string) => setLater([...later(), root]);
+
+/** Takes the trust of a folder and all below it back. */
+export async function untrust(root: string): Promise<boolean> {
+  const next = (trusted() ?? []).filter((f) => !under(f, root));
+  if (next.length === (trusted() ?? []).length) return true;
+  if (!(await savePref("trust.folders", next))) return false;
+  setTrusted(next);
+  return true;
+}
 
 export async function trust(root: string): Promise<boolean> {
   const next = [...(trusted() ?? []), root];

@@ -2773,3 +2773,89 @@ button.log-ref:hover {
 .md-link:hover {
   text-decoration: underline;
 }
+
+/* A review copy: its tree's head and the panel beside it. */
+.tree-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.tree-wrap > .tree {
+  flex: 1;
+  min-height: 0;
+}
+.tree-row.pr-gone .mid {
+  color: var(--c-danger);
+  text-decoration: line-through;
+}
+.review-head,
+.review-line {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.review-head {
+  padding: var(--sp-2) var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+}
+.review-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.review {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}
+.review-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.review-note {
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+  background: var(--c-warn-soft);
+  overflow-wrap: anywhere;
+}
+.review-risk {
+  display: block;
+  text-align: left;
+}
+.review-file {
+  gap: var(--sp-3);
+  padding: 0 var(--sp-5);
+}
+.review-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+/* What the pull request touches is easy to find; selection and hover come first. */
+.tree-row.pr-file:not(.on, :hover) {
+  background: color-mix(in oklab, var(--c-accent) 12%, transparent);
+}
+.tree-row.pr-file .mid {
+  font-weight: 550;
+}
+.pr-kind {
+  flex: none;
+  margin-left: auto;
+  padding-right: var(--sp-3);
+}

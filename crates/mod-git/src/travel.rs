@@ -333,6 +333,8 @@ pub(crate) fn worktrees(repo: &Repo) -> R<Value> {
             "current": Path::new(path) == repo.root,
             // The first one is the repository's own folder.
             "main": list.is_empty() && repo.common_dir()? == PathBuf::from(path).join(".git"),
+            // The pull request a review copy is of.
+            "review": crate::review::record_at(Path::new(path)).map(|r| r.number),
         }));
     }
     Ok(json!({ "worktrees": list }))
@@ -419,6 +421,10 @@ pub(crate) fn worktree_remove(repo: &Repo, p: Value) -> R<Outcome> {
     if found["main"] == true {
         return Err(fail("this is the repository's own folder"));
     }
+    // A review copy knows more about what in it is the person's own.
+    if found["missing"] != true && crate::review::record_at(Path::new(&path)).is_some() {
+        return crate::review::remove(&Repo::open(&path, repo.git())?);
+    }
     if found["branch"].is_null() && found["missing"] != true {
         let sha = found["sha"].as_str().unwrap_or_default();
         let lone = repo.run([
@@ -429,6 +435,8 @@ pub(crate) fn worktree_remove(repo: &Repo, p: Value) -> R<Outcome> {
             "--branches",
             "--remotes",
             "--tags",
+            // Fetched pull requests hold their own commits.
+            "--glob=refs/pulls/*",
         ])?;
         if lone.trim() != "0" {
             return Err(fail(

@@ -140,6 +140,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: false,
     component: pick(() => import("./pull"), "PullView"),
   },
+  review: {
+    title: "Review",
+    icon: "pull",
+    home: "right",
+    singleton: true,
+    component: pick(() => import("./review"), "ReviewPanel"),
+  },
   find: {
     title: "Find in files",
     icon: "search",
