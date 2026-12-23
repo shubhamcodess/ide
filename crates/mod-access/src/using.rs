@@ -469,7 +469,7 @@ async fn renewed(m: &AccessModule, ctx: &ModuleContext, k: &Key) -> R<bool> {
             else {
                 return Ok(false);
             };
-            let old = ctx.secret(&k.secret())?;
+            let old = crate::secret(ctx, k.secret()).await?;
             if old.is_some_and(|o| o.expose() == new.expose()) {
                 return Ok(false);
             }

@@ -67,6 +67,12 @@ where
         .map_err(|e| fail(e.to_string()))
 }
 
+/// Reads a secret beside the other work: the keychain may ask the person first.
+pub(crate) async fn secret(ctx: &ModuleContext, key: String) -> R<Option<Secret>> {
+    let ctx = ctx.clone();
+    blocking(move || ctx.secret(&key)).await?
+}
+
 /// What is known of a key; never the key.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -164,7 +170,7 @@ impl AccessModule {
         if k.kind == "app" {
             let ends = held(&self.hours).get(&k.id).copied().unwrap_or(0);
             if ends < host_github::now() + 300 {
-                let pem = ctx.secret(&k.pem())?.ok_or_else(|| {
+                let pem = secret(ctx, k.pem()).await?.ok_or_else(|| {
                     fail(format!(
                         "the private key of {} is gone; add it again",
                         k.name
@@ -187,9 +193,15 @@ impl AccessModule {
                 return Ok(Ok(minted.token));
             }
         }
-        ctx.secret(&k.secret())?
-            .map(Ok)
-            .ok_or_else(|| fail(format!("the key {} is no longer in the keychain", k.name)))
+        // Gone from the keychain is the same to the person as ended: renew it.
+        Ok(secret(ctx, k.secret())
+            .await?
+            .ok_or_else(|| HostError::Refused {
+                status: 401,
+                message: format!("the key {} is no longer in the keychain", k.name),
+                sso: None,
+                accepted: None,
+            }))
     }
 
     /// A client of the key's server.

@@ -51,6 +51,7 @@ export interface Keys {
 export interface Found {
   cli: boolean;
   home: string | null;
+  changed: number;
   accounts: { server: string; login: string; active: boolean; added: boolean }[];
   ssh: { path: string; hosts: string[]; public: boolean; added: boolean }[];
 }

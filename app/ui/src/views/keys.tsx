@@ -213,7 +213,12 @@ export function KeysPage() {
   return (
     <div class="keylist">
       <Show when={list.error}>
-        <div class="prefs-empty">{String(list.error?.message)}</div>
+        <div class="prefs-empty">
+          The keys could not be read: {String(list.error?.message)}.{" "}
+          <button type="button" class="log-ref" onClick={() => void refetch()}>
+            Try again
+          </button>
+        </div>
       </Show>
       <Show
         when={asked()}

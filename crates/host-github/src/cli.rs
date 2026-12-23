@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use core_secrets::Secret;
+use yaml_rust2::{Yaml, YamlLoader};
 
 /// The program, also where a desktop app's short PATH does not look.
 #[must_use]
@@ -37,42 +38,82 @@ pub fn is_server(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c))
 }
 
-/// The accounts of `gh`; none when it is not installed.
-#[must_use]
-pub fn accounts() -> Vec<Account> {
-    let Some(gh) = find() else { return Vec::new() };
-    Command::new(gh)
-        .args(["auth", "status"])
-        .stdin(Stdio::null())
-        .output()
-        .map(|o| {
-            let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
-            text.push_str(&String::from_utf8_lossy(&o.stderr));
-            read(&text)
-        })
-        .unwrap_or_default()
+/// The accounts of `gh`, and when its list of them was last written.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Accounts {
+    /// Every account of every server.
+    pub list: Vec<Account>,
+    /// Milliseconds since 1970: a sign-in writes the list, also when the
+    /// account was there before.
+    pub changed: u64,
 }
 
-fn read(text: &str) -> Vec<Account> {
-    let mut out: Vec<Account> = Vec::new();
-    for l in text.lines() {
-        if let Some((_, rest)) = l.split_once("Logged in to ") {
-            // "github.com account NAME (keyring)"; older: "github.com as NAME (…)".
-            let mut w = rest.split_whitespace();
-            if let (Some(server), Some("account" | "as"), Some(login)) =
-                (w.next(), w.next(), w.next())
-            {
-                out.push(Account {
-                    server: server.to_owned(),
-                    login: login.to_owned(),
-                    active: true,
-                });
+/// Where `gh` keeps its settings, by its own rules.
+fn settings() -> Option<PathBuf> {
+    let var = |n: &str| {
+        std::env::var_os(n)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    var("GH_CONFIG_DIR")
+        .or_else(|| var("XDG_CONFIG_HOME").map(|d| d.join("gh")))
+        .or_else(|| {
+            if cfg!(windows) {
+                var("APPDATA").map(|d| d.join("GitHub CLI"))
+            } else {
+                var("HOME").map(|d| d.join(".config/gh"))
             }
-        } else if l.contains("Active account: false")
-            && let Some(a) = out.last_mut()
+        })
+}
+
+/// The accounts of `gh`, read from its own list. `gh auth status` would ask
+/// every server first, which takes long and fails without a network.
+#[must_use]
+pub fn accounts() -> Accounts {
+    let Some(file) = settings().map(|d| d.join("hosts.yml")) else {
+        return Accounts::default();
+    };
+    let changed = std::fs::metadata(&file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+    Accounts {
+        list: std::fs::read_to_string(&file)
+            .map(|t| read(&t))
+            .unwrap_or_default(),
+        changed,
+    }
+}
+
+/// Only names are taken: a token that `gh` keeps in the file is passed over.
+fn read(text: &str) -> Vec<Account> {
+    let Ok(docs) = YamlLoader::load_from_str(text) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (server, at) in docs.first().and_then(Yaml::as_hash).into_iter().flatten() {
+        let Some(server) = server.as_str().filter(|s| is_server(s)) else {
+            continue;
+        };
+        let active = at["user"].as_str();
+        let mut logins: Vec<&str> = at["users"]
+            .as_hash()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, _)| k.as_str())
+            .collect();
+        // Before it knew several accounts, `gh` named only one.
+        if let Some(a) = active
+            && !logins.contains(&a)
         {
-            a.active = false;
+            logins.push(a);
         }
+        out.extend(logins.into_iter().map(|l| Account {
+            server: server.to_owned(),
+            login: l.to_owned(),
+            active: active == Some(l),
+        }));
     }
     out
 }
@@ -112,7 +153,7 @@ mod tests {
     #[test]
     fn accounts_are_read_from_its_words() {
         let a = read(
-            "github.com\n  ✓ Logged in to github.com account ann (keyring)\n  - Active account: true\n\n  ✓ Logged in to github.com account ann-work (keyring)\n  - Active account: false\ngit.corp.example\n  ✓ Logged in to git.corp.example as bo (oauth_token)\n",
+            "github.com:\n    users:\n        ann:\n        ann-work:\n            oauth_token: x\n    git_protocol: https\n    user: ann\ngit.corp.example:\n    user: bo\n    oauth_token: x\n",
         );
         let got: Vec<_> = a
             .iter()

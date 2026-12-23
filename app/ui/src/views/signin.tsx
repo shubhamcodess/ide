@@ -69,7 +69,8 @@ export function SignIn(props: {
         ...(props.renew ? { id: props.renew.id } : {}),
         ...more,
       },
-      60_000,
+      // macOS may ask for the keychain first, and a person answers that.
+      300_000,
     );
   const take = async (r: Reply) => {
     if ("choose_installation" in r) {
@@ -104,37 +105,34 @@ export function SignIn(props: {
       setError("This is not a server name.");
       return;
     }
-    const before = new Set(
-      (found.latest?.accounts ?? []).filter((a) => a.server === host).map((a) => a.login),
-    );
-    if (!runInTerminal("Sign in", found.latest?.home ?? undefined, command())) {
+    const look = () => call<Found>("access.found", {}, 30_000);
+    let before: Found;
+    try {
+      before = await look();
+    } catch (e) {
+      setError(text(e));
+      return;
+    }
+    const known = new Set(before.accounts.filter((a) => a.server === host).map((a) => a.login));
+    if (!runInTerminal("Sign in", before.home ?? undefined, command())) {
       await copyToClipboard(command()).catch(() => {});
       setError("Copied the command. Run it in a terminal; the account is noticed here.");
     }
     const mine = ++waiting;
     setBusy("Finish the sign-in in the terminal and your browser…");
-    for (let i = 0; i < 150 && !gone && mine === waiting; i++) {
-      await new Promise((r) => setTimeout(r, 4000));
+    // Fifteen minutes, as long as GitHub's code is good for.
+    for (let i = 0; i < 450 && !gone && mine === waiting; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const now = await look().catch(() => null);
       if (gone || mine !== waiting) return;
-      if (props.renew) {
-        const r = await add({ kind: "gh" }).catch(() => null);
-        if (r && "key" in r && !isRefusal(r)) return void finishWith(r);
-        continue;
-      }
-      const now = await call<Found>("access.found", {}, 30_000).catch(() => null);
-      const fresh = now?.accounts.find((a) => a.server === host && !before.has(a.login));
-      if (fresh) return void finish({ kind: "gh", login: fresh.login });
+      const there = now?.accounts.filter((a) => a.server === host) ?? [];
+      // Signing in again to an account that was there writes the list again.
+      const done =
+        there.find((a) => !known.has(a.login)) ??
+        (now && now.changed > before.changed ? there.find((a) => a.active) : undefined);
+      if (done) return void finish({ kind: "gh", login: done.login });
     }
     if (!gone && mine === waiting) setBusy("");
-  };
-  const finishWith = async (r: Reply) => {
-    try {
-      await take(r);
-    } catch (e) {
-      setError(text(e));
-    } finally {
-      setBusy("");
-    }
   };
   const stopWaiting = () => {
     waiting++;

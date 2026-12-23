@@ -81,7 +81,7 @@ pub(crate) async fn adopt(ctx: &ModuleContext) -> R<()> {
         let (Some(id), Some(api)) = (r["id"].as_str(), r["api_base"].as_str()) else {
             continue;
         };
-        if have.iter().any(|k| k.id == id) || ctx.secret(&format!("catalog/{id}"))?.is_none() {
+        if have.iter().any(|k| k.id == id) {
             continue;
         }
         let server = server_of(api);
@@ -112,9 +112,9 @@ pub(crate) async fn list(ctx: &ModuleContext) -> R<Value> {
     for k in all_keys(ctx).await? {
         let there = match &k.path {
             Some(p) => Path::new(p).is_file(),
-            None => ctx
-                .secret(&if k.kind == "app" { k.pem() } else { k.secret() })?
-                .is_some(),
+            // Not looked up: the keychain may stop to ask the person, and a list
+            // must never wait for that. A key that is gone says so when used.
+            None => true,
         };
         let used = uses(&k, &binds, &cloned);
         let mut v = serde_json::to_value(&k).map_err(|e| fail(e.to_string()))?;
@@ -174,7 +174,9 @@ pub(crate) async fn found(ctx: &ModuleContext) -> R<Value> {
         )
     })
     .await?;
+    let changed = accounts.changed;
     let accounts: Vec<_> = accounts
+        .list
         .into_iter()
         .map(|a| {
             let added = keys
@@ -190,7 +192,9 @@ pub(crate) async fn found(ctx: &ModuleContext) -> R<Value> {
             json!({ "path": f.path, "hosts": f.hosts, "public": f.public, "added": added })
         })
         .collect();
-    Ok(json!({ "cli": cli_there, "accounts": accounts, "ssh": ssh, "home": ssh::home() }))
+    Ok(
+        json!({ "cli": cli_there, "accounts": accounts, "changed": changed, "ssh": ssh, "home": ssh::home() }),
+    )
 }
 
 #[derive(Deserialize)]
