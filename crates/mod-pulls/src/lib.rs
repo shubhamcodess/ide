@@ -144,6 +144,47 @@ fn no_key(server: &str) -> Value {
     json!({ "kind": "sign_in", "message": format!("Sign in to {server} to see its pull requests.") })
 }
 
+/// No key opens the repository: what each one was told. Said by owner, so that
+/// twelve repositories of one organisation are one line.
+fn not_opened(at: &Place, tried: &[Value]) -> Value {
+    let owner = at.repo.split('/').next().unwrap_or_default();
+    let all = |why: &str| tried.iter().all(|t| t["why"] == why);
+    if tried.is_empty() {
+        return no_key(&at.server);
+    }
+    if all("offline") {
+        return json!({ "kind": "offline", "message": format!("{} could not be reached.", at.server) });
+    }
+    if all("wait") {
+        return json!({ "kind": "wait", "message": tried[0]["said"] });
+    }
+    let told: Vec<String> = tried
+        .iter()
+        .map(|t| {
+            // One kept before anybody asked whose it is has only its server's name.
+            let name = t["key"]["name"]
+                .as_str()
+                .filter(|n| *n != at.server)
+                .unwrap_or("A key of an unknown account");
+            match t["why"].as_str().unwrap_or_default() {
+                "expired" => format!("{name} is no longer accepted."),
+                "sso" => format!("{name} has to be approved there (single sign-on)."),
+                "unseen" => format!("{name} has no access."),
+                "offline" => format!("{name} could not be asked."),
+                _ => format!(
+                    "{name}: {}.",
+                    t["said"]
+                        .as_str()
+                        .unwrap_or("refused")
+                        .trim_end_matches('.')
+                ),
+            }
+        })
+        .collect();
+    json!({ "kind": "unseen", "owner": owner, "tried": tried,
+            "message": format!("None of your keys opens the repositories of {owner}. {}", told.join(" ")) })
+}
+
 /// The key for the API of a place, or what is in the way.
 async fn ready(ctx: &ModuleContext, at: &Place, refused: Option<&str>) -> R<Result<Ready, Value>> {
     let a = match ctx
@@ -164,7 +205,8 @@ async fn ready(ctx: &ModuleContext, at: &Place, refused: Option<&str>) -> R<Resu
         a["api"].as_str().map(str::to_owned),
         a["key"]["id"].as_str().map(str::to_owned),
     ) else {
-        return Ok(Err(no_key(&at.server)));
+        let tried = a["tried"].as_array().map_or(&[][..], Vec::as_slice);
+        return Ok(Err(not_opened(at, tried)));
     };
     if refused.is_some() && a["renewed"] != true {
         return Ok(Err(Value::Null));

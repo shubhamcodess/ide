@@ -99,7 +99,7 @@ pub(crate) async fn adopt(ctx: &ModuleContext) -> R<()> {
     Ok(())
 }
 
-pub(crate) async fn list(ctx: &ModuleContext) -> R<Value> {
+pub(crate) async fn list(m: &AccessModule, ctx: &ModuleContext) -> R<Value> {
     adopt(ctx).await?;
     let binds = ctx
         .query(
@@ -119,6 +119,8 @@ pub(crate) async fn list(ctx: &ModuleContext) -> R<Value> {
         let used = uses(&k, &binds, &cloned);
         let mut v = serde_json::to_value(&k).map_err(|e| fail(e.to_string()))?;
         v["there"] = json!(there);
+        // `null`: nobody asked the server with it since the start.
+        v["takes"] = json!(held(&m.takes).get(&k.id));
         v["limit"] = json!(host_github::limit_of(&k.id).filter(|l| l.limit > 0));
         v["used_by"] = json!(used);
         out.push(v);
@@ -281,6 +283,44 @@ fn learn(k: &mut Key, a: &host_github::Answer) {
     k.login = a.body["login"].as_str().map(str::to_owned);
     k.scopes.clone_from(&a.scopes);
     k.expires.clone_from(&a.expires);
+}
+
+/// A key that only had its server's name gets its account's.
+async fn call_it(ctx: &ModuleContext, k: &mut Key) -> R<()> {
+    let Some(login) = k.login.clone().filter(|_| k.name == k.server) else {
+        return Ok(());
+    };
+    let twin = all_keys(ctx)
+        .await?
+        .iter()
+        .any(|o| o.id != k.id && o.name == login);
+    k.name = if twin {
+        format!("{login}, access token")
+    } else {
+        login
+    };
+    Ok(())
+}
+
+/// Finds out whose a token is that was kept before anybody asked. What the
+/// server says is kept, so this happens once.
+pub(crate) async fn name_them(m: &AccessModule, ctx: &ModuleContext) -> R<()> {
+    for mut k in all_keys(ctx).await? {
+        if k.kind != "token" || k.login.is_some() || held(&m.takes).contains_key(&k.id) {
+            continue;
+        }
+        let got = match m.client(ctx, &k).await? {
+            Ok(c) => blocking(move || c.get("user")).await?,
+            Err(e) => Err(e),
+        };
+        m.heard(&k, &got);
+        if let Ok(a) = got {
+            learn(&mut k, &a);
+            call_it(ctx, &mut k).await?;
+            save(ctx, &k).await?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) async fn add(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<Value> {
@@ -490,7 +530,7 @@ pub(crate) async fn add(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<Va
         ctx.set_secret(&k.secret(), t)?;
         host_github::remember(&k.id, limit);
     }
-    held(&m.rights).retain(|(key, _), _| *key != k.id);
+    m.forget(&k.id);
     save(ctx, &k).await?;
     if !k.ssh() {
         catalog(
@@ -592,10 +632,13 @@ pub(crate) async fn check(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<
         }
         Err(e) => Err(e),
     };
+    m.forget(&k.id);
+    m.heard(&k, &got);
     match got {
         Ok(a) => {
             if !app {
                 learn(&mut k, &a);
+                call_it(ctx, &mut k).await?;
                 save(ctx, &k).await?;
             }
             Ok(json!({ "key": k, "limit": host_github::limit_of(&k.id) }))

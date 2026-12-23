@@ -91,13 +91,6 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(prefs, "Settings"),
   },
-  keymap: {
-    title: "Keymap",
-    icon: "keyboard",
-    home: "main",
-    singleton: true,
-    component: pick(prefs, "KeymapEditor"),
-  },
   structure: {
     title: "Structure",
     icon: "outline",

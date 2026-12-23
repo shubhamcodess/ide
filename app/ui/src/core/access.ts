@@ -7,7 +7,7 @@ import { createSignal } from "solid-js";
 import { openView, ws } from "./layout";
 import { type NoteAction, notify } from "./notify";
 import { openWeb } from "./os";
-import { openPicker } from "./palette";
+import { openPicker, type PickItem } from "./palette";
 import { savePref } from "./prefs";
 import { call } from "./rpc";
 
@@ -35,8 +35,27 @@ export interface Key extends KeyBrief {
   expires: string | null;
   path: string | null;
   there: boolean;
+  /** Whether its server takes it; `null` when nobody asked since the start. */
+  takes: boolean | null;
   limit: Limit | null;
   used_by: Use[];
+}
+/** A key that was asked for a repository and turned down. */
+export interface Tried {
+  key: KeyBrief;
+  why: "expired" | "sso" | "unseen" | "right" | "offline" | "wait";
+  url: string | null;
+  said: string;
+}
+/** One owner of this workspace's repositories, and the key that opens them. */
+export interface Owner {
+  server: string;
+  owner: string;
+  key: KeyBrief | null;
+  tried: Tried[];
+  /** Git itself goes over SSH there. */
+  ssh: boolean;
+  repos: { root: string; repo: string }[];
 }
 export interface Binding extends Use {
   server: string;
@@ -95,7 +114,7 @@ export function failed(e: unknown, before = "") {
 export const isRefusal = (r: unknown): r is Refusal =>
   !!r && typeof r === "object" && (r as { blocked?: unknown }).blocked === "access";
 
-/** What the Keys page is asked to do, and what goes on when it is done. */
+/** What the Accounts page is asked to do, and what goes on when it is done. */
 export interface Ask {
   server?: string;
   renew?: string;
@@ -189,6 +208,121 @@ export async function pickKey(
         label: "Add a key…",
         icon: "plus" as const,
         run: () => openKeys({ server, after: then }),
+      },
+    ],
+  });
+}
+
+/** A key kept before anybody asked whose it is has only its server's name. */
+export const nameOf = (k: Pick<KeyBrief, "name" | "server">) =>
+  k.name === k.server ? "Unknown account" : k.name;
+
+/** Why a key does not open something, after its name. */
+export function whyText(t: Tried): string {
+  switch (t.why) {
+    case "expired":
+      return "is no longer accepted";
+    case "sso":
+      return "has to be approved there (single sign-on)";
+    case "unseen":
+      return "has no access";
+    case "offline":
+      return "could not be asked: no connection";
+    default:
+      return `was refused: ${t.said}`;
+  }
+}
+
+/** Where GitHub shows, and lets one change, what a key reaches. */
+export function reachPage(k: KeyBrief): string {
+  const at = `https://${k.server}/settings`;
+  // GitHub CLI signs in as one application, the same for everybody.
+  if (k.kind === "gh" && k.server === "github.com")
+    return `${at}/connections/applications/178c6fc778ccc68e1d6a`;
+  return k.kind === "app" ? `${at}/installations` : `${at}/tokens`;
+}
+
+/** What can be done when no key opens the repositories of an owner. */
+export function openFix(o: Pick<Owner, "server" | "owner" | "tried">, again: () => void) {
+  openPicker({
+    title: `Open the repositories of ${o.owner}`,
+    placeholder: "What to do",
+    items: () => [
+      {
+        id: "add",
+        label: "Sign in with another account",
+        description: `one that belongs to ${o.owner}`,
+        icon: "plus" as const,
+        run: () => openKeys({ server: o.server, after: again }),
+      },
+      ...o.tried.flatMap((t): PickItem[] =>
+        t.why === "expired"
+          ? [
+              {
+                id: t.key.id,
+                label: `Renew ${nameOf(t.key)}`,
+                description: KINDS[t.key.kind],
+                icon: "lock" as const,
+                run: () => openKeys({ server: o.server, renew: t.key.id, after: again }),
+              },
+            ]
+          : t.why === "offline" || t.why === "wait"
+            ? []
+            : [
+                {
+                  id: t.key.id,
+                  label: `Allow ${nameOf(t.key)} for ${o.owner} on GitHub`,
+                  description: "opens the page for it",
+                  icon: "server" as const,
+                  run: () => web(t.url ?? reachPage(t.key)),
+                },
+              ],
+      ),
+      { id: "again", label: "Look again", icon: "reload" as const, run: again },
+    ],
+  });
+}
+
+/** Another key for all repositories of an owner. */
+export function pickOwnerKey(o: Owner, keys: KeyBrief[], bindings: Binding[]) {
+  const use = async (k: KeyBrief) => {
+    try {
+      // What was found for single ones would win over the rule for all.
+      for (const b of bindings)
+        if (
+          b.scope === "repo" &&
+          b.way === "https" &&
+          b.server === o.server &&
+          b.value.startsWith(`${o.owner.toLowerCase()}/`)
+        )
+          await call("access.unbind", { ...b });
+      await call("access.bind", { scope: "owner", server: o.server, value: o.owner, key: k.id });
+      keysChanged();
+    } catch (e) {
+      failed(e);
+    }
+  };
+  openPicker({
+    title: `Account for ${o.owner}`,
+    placeholder: "Used for all its repositories",
+    items: () => [
+      ...keys
+        .filter((k) => k.server === o.server && k.kind !== "ssh")
+        .map((k) => {
+          const t = o.tried.find((x) => x.key.id === k.id);
+          return {
+            id: k.id,
+            label: nameOf(k),
+            description: t ? whyText(t) : k.id === o.key?.id ? "used now" : KINDS[k.kind],
+            icon: "lock" as const,
+            run: () => void use(k),
+          };
+        }),
+      {
+        id: "add",
+        label: "Sign in with another account…",
+        icon: "plus" as const,
+        run: () => openKeys({ server: o.server }),
       },
     ],
   });
@@ -330,7 +464,7 @@ export async function remote<T>(
 export function rightsText(k: Pick<Key, "kind" | "scopes">): string {
   if (k.kind === "ssh") return "Git only, not the rest of GitHub";
   if (k.kind === "app") return "What the App was given";
-  if (!k.scopes) return "Rights are set on GitHub for each repository";
+  if (!k.scopes) return "set on GitHub for each repository";
   if (!k.scopes.length) return "Public repositories only";
   return k.scopes.join(", ");
 }

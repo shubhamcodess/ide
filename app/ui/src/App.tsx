@@ -31,11 +31,9 @@ import { TrustBar } from "./shell/TrustBar";
 const PHONE = "(max-width: 760px)";
 
 const SettingsPage = lazy(async () => ({ default: (await import("./views/prefs")).Settings }));
-const KeymapPage = lazy(async () => ({ default: (await import("./views/prefs")).KeymapEditor }));
 
 const PAGES: Record<PageId, { title: string; view: Component }> = {
   settings: { title: "Settings", view: SettingsPage },
-  keymap: { title: "Keymap", view: KeymapPage },
   estate: {
     title: "Home",
     view: lazy(async () => ({ default: (await import("./views/estate")).Estate })),

@@ -285,8 +285,8 @@ async function measureTyping() {
 }
 
 door.open = () => openPage("settings");
-/** Settings and Keymap: a view in the workspace, or a full page when no folder is open. */
-export type PageId = "settings" | "keymap" | "estate" | "catalog" | "start";
+/** Settings: a view in the workspace, or a full page when no folder is open. */
+export type PageId = "settings" | "estate" | "catalog" | "start";
 export const [page, setPage] = createSignal<PageId | null>(null);
 /** Writes about the selected lines of a file that is open from a pull request. */
 function sayHere(suggest: boolean) {
@@ -296,6 +296,8 @@ function sayHere(suggest: boolean) {
       text: "Open a file of a pull request's review copy first; its lines can be commented on.",
     });
 }
+/** The part of Settings to turn to, until the page has done so. */
+export const [settingsAt, setSettingsAt] = createSignal("");
 function openPage(which: PageId) {
   if (ws()) openView(which, { singleton: true });
   else setPage(which);
@@ -1087,7 +1089,10 @@ export function commands(): Command[] {
       id: "ui.keymap.open",
       title: "Open keymap",
       category: "Preferences",
-      run: () => openPage("keymap"),
+      run: () => {
+        setSettingsAt("Keymap");
+        openPage("settings");
+      },
     },
     {
       id: "java.server.menu",
@@ -1144,7 +1149,7 @@ export function commands(): Command[] {
   ];
   for (const [type, t] of Object.entries(VIEW_TYPES)) {
     // Settings and Keymap have their own Preferences commands.
-    if (!t.singleton || type === "settings" || type === "keymap") continue;
+    if (!t.singleton || type === "settings") continue;
     list.push({
       id: `ui.open.${type}`,
       title: `Open ${t.title.toLowerCase()}`,

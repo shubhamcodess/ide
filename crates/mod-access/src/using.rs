@@ -142,6 +142,24 @@ struct Choice {
     fitting: Vec<Key>,
     /// Set just now, so it is said once.
     fresh: bool,
+    /// Keys that were asked and turned down, with the reason.
+    tried: Vec<Value>,
+}
+
+/// Why a server turned a key down, for the screen.
+fn miss(k: &Key, e: &HostError) -> Value {
+    let (why, url) = match e {
+        HostError::Offline { .. } | HostError::Decode { .. } => ("offline", None),
+        HostError::Wait { .. } => ("wait", None),
+        HostError::Refused { status: 401, .. } => ("expired", None),
+        HostError::Refused { sso: Some(u), .. } => ("sso", Some(u.clone())),
+        HostError::Refused { message, .. } if message.to_ascii_lowercase().contains("saml") => {
+            ("sso", None)
+        }
+        HostError::Refused { status: 404, .. } => ("unseen", None),
+        HostError::Refused { .. } => ("right", None),
+    };
+    json!({ "key": brief(k), "why": why, "url": url, "said": e.to_string() })
 }
 
 async fn groups_of(ctx: &ModuleContext, repo: &str) -> Vec<String> {
@@ -188,6 +206,7 @@ async fn choose(
         by: "none",
         fitting,
         fresh: false,
+        tried: Vec::new(),
     };
     // Plain HTTP to another computer gets no key at all.
     if out.fitting.is_empty() || w.url.starts_with("http://") && ssh {
@@ -256,13 +275,15 @@ async fn choose(
             .is_some_and(|l| l.eq_ignore_ascii_case(&owner))
     });
     for k in order {
-        let sees = rights(m, ctx, &k, &repo, false).await?;
-        if sees.is_ok() {
-            record(ctx, "repo", &repo, &k, "found").await?;
-            out.key = Some(k);
-            out.by = "found";
-            out.fresh = true;
-            return Ok(out);
+        match rights(m, ctx, &k, &repo, false).await? {
+            Ok(_) => {
+                record(ctx, "repo", &repo, &k, "found").await?;
+                out.key = Some(k);
+                out.by = "found";
+                out.fresh = true;
+                return Ok(out);
+            }
+            Err(e) => out.tried.push(miss(&k, &e)),
         }
     }
     Ok(out)
@@ -289,6 +310,12 @@ async fn rights(
             blocking(move || c.get(&path)).await?
         }
         Err(e) => Err(e),
+    };
+    m.heard(k, &got);
+    let seen = now();
+    match &got {
+        Ok(_) => held(&m.misses).remove(&at),
+        Err(e) => held(&m.misses).insert(at.clone(), (seen, miss(k, e))),
     };
     Ok(got.map(|a| {
         let answer =
@@ -346,11 +373,12 @@ pub(crate) async fn which(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<
             by: "asked",
             fitting: Vec::new(),
             fresh: false,
+            tried: Vec::new(),
         },
         None => choose(m, ctx, &w, &at, true).await?,
     };
     let Some(k) = &c.key else {
-        return Ok(json!({ "key": null, "by": c.by }));
+        return Ok(json!({ "key": null, "by": c.by, "tried": c.tried }));
     };
     let secret = if k.ssh() {
         None
@@ -404,6 +432,101 @@ pub(crate) async fn repo(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<V
     }
     out["limit"] = json!(host_github::limit_of(&k.id).filter(|l| l.limit > 0));
     Ok(out)
+}
+
+#[derive(Deserialize)]
+struct Here {
+    /// Folders of the workspace's repositories.
+    roots: Vec<String>,
+    /// Ask again, also what was turned down a moment ago.
+    #[serde(default)]
+    again: bool,
+}
+
+/// A refusal is asked about again after this many seconds.
+const MISS_FOR: u64 = 120;
+
+/// Who the workspace's repositories belong to, and which key opens them: one
+/// line for each owner and key, or for each owner that no key can see.
+pub(crate) async fn here(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let q: Here = params(p)?;
+    keys::adopt(ctx).await?;
+    keys::name_them(m, ctx).await?;
+    if q.again {
+        held(&m.misses).clear();
+        held(&m.rights).clear();
+    }
+    let mut lines: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for root in q.roots {
+        let mut w = Where::of(ctx, json!({ "root": root })).await?;
+        let at = remote_parts(&w.url);
+        let (Some(server), Some(repo)) = (at.host.clone(), at.full()) else {
+            continue;
+        };
+        if !seen.insert(format!("{server}/{repo}").to_ascii_lowercase()) {
+            continue;
+        }
+        // Git may go over SSH; the rest of GitHub needs a key all the same.
+        let ssh = token_origin(&w.url).is_none();
+        if ssh {
+            w.url = format!("https://{server}/{repo}");
+        }
+        let (key, tried) = opened(m, ctx, &w, &repo.to_ascii_lowercase()).await?;
+        let owner = repo.split('/').next().unwrap_or_default();
+        let whys: Vec<&str> = tried.iter().filter_map(|t| t["why"].as_str()).collect();
+        let id = format!(
+            "{server}/{}/{}/{}",
+            owner.to_ascii_lowercase(),
+            key["id"].as_str().unwrap_or_default(),
+            whys.join(",")
+        );
+        let line = lines.entry(id).or_insert_with(|| {
+            json!({ "server": server, "owner": owner, "key": key, "tried": tried, "ssh": false, "repos": [] })
+        });
+        if ssh {
+            line["ssh"] = json!(true);
+        }
+        if let Some(all) = line["repos"].as_array_mut() {
+            all.push(json!({ "root": root, "repo": repo }));
+        }
+    }
+    Ok(json!({ "owners": lines.into_values().collect::<Vec<_>>() }))
+}
+
+/// The key that opens a repository, or what each one was told.
+async fn opened(
+    m: &AccessModule,
+    ctx: &ModuleContext,
+    w: &Where,
+    repo: &str,
+) -> R<(Value, Vec<Value>)> {
+    let _one = m.deciding.lock().await;
+    let at = remote_parts(&w.url);
+    let c = choose(m, ctx, w, &at, false).await?;
+    let known = |k: &Key| {
+        held(&m.misses)
+            .get(&(k.id.clone(), repo.to_owned()))
+            .filter(|(at, _)| at + MISS_FOR > now())
+            .map(|(_, v)| v.clone())
+    };
+    let Some(k) = c.key else {
+        let told: Option<Vec<Value>> = c.fitting.iter().map(known).collect();
+        if let Some(tried) = told {
+            return Ok((Value::Null, tried));
+        }
+        let c = choose(m, ctx, w, &at, true).await?;
+        return Ok((c.key.as_ref().map_or(Value::Null, brief), c.tried));
+    };
+    // A key somebody set, or that worked once, may be turned down by now.
+    if let Some(told) = known(&k) {
+        return Ok((brief(&k), vec![told]));
+    }
+    let tried = match rights(m, ctx, &k, repo, false).await? {
+        Ok(_) => Vec::new(),
+        Err(e) => vec![miss(&k, &e)],
+    };
+    Ok((brief(&k), tried))
 }
 
 /// Reads what git said and answers with the repair, or `{blocked: null}` when

@@ -2534,6 +2534,9 @@ button.log-ref:hover {
 .key-warn {
   color: var(--c-warn);
 }
+.key-ok {
+  color: var(--c-ok);
+}
 .keylist {
   padding: var(--sp-5);
   display: flex;
@@ -3165,4 +3168,11 @@ button.log-ref:hover {
 }
 .pull-said .md {
   padding: var(--sp-2) 0 var(--sp-3);
+}
+
+.prefs-main[hidden] {
+  display: none;
+}
+.prefs > .keymap {
+  min-width: 0;
 }

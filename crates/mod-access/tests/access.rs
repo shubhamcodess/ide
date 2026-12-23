@@ -591,3 +591,59 @@ async fn a_terminal_gets_the_key_only_when_it_is_switched_on() {
     }
     b.k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workspace_says_who_opens_what_and_why_not() {
+    let b = Bench::new().await;
+    let repo = |name: &str, url: &str| {
+        let dir = b.tmp.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["remote", "add", "origin", url]);
+        dir.to_string_lossy().into_owned()
+    };
+    let roots = [
+        repo("own", &format!("{}/ann/own.git", b.fake.base)),
+        repo("one", &format!("{}/corp/one.git", b.fake.base)),
+        repo("two", &format!("{}/corp/two.git", b.fake.base)),
+        repo("alone", ""),
+    ];
+    // A token kept before anybody asked whose it is.
+    b.call(
+        "catalog.source.add",
+        json!({ "id": "work", "api_base": b.api(), "token": "tok-ann" }),
+    )
+    .await;
+    let before = b.call("access.list", json!({})).await;
+    assert_eq!(before["keys"][0]["takes"], Value::Null);
+    let here = b.call("access.here", json!({ "roots": roots })).await;
+    let lines = here["owners"].as_array().unwrap();
+    assert_eq!(lines.len(), 2, "{here}");
+    assert_eq!(lines[0]["owner"], "ann");
+    assert_eq!(lines[0]["key"]["login"], "ann");
+    assert_eq!(lines[1]["owner"], "corp");
+    assert_eq!(lines[1]["key"], Value::Null);
+    assert_eq!(lines[1]["repos"].as_array().unwrap().len(), 2);
+    assert_eq!(lines[1]["tried"][0]["why"], "unseen");
+    // The key itself is fine, says so, and has the name of its account now.
+    let list = b.call("access.list", json!({})).await;
+    assert_eq!(list["keys"][0]["takes"], true);
+    assert_eq!(list["keys"][0]["name"], "ann");
+    // What was turned down a moment ago is not asked again, unless one says so.
+    let asked = || {
+        b.fake
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.contains("/corp/one"))
+            .count()
+    };
+    assert_eq!(asked(), 1);
+    b.call("access.here", json!({ "roots": roots })).await;
+    assert_eq!(asked(), 1);
+    b.call("access.here", json!({ "roots": roots, "again": true }))
+        .await;
+    assert_eq!(asked(), 2);
+    b.k.shutdown().await.unwrap();
+}

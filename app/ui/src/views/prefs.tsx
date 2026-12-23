@@ -6,7 +6,7 @@
 
 import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { keysAsk } from "../core/access";
-import { commands } from "../core/commands";
+import { commands, setSettingsAt, settingsAt } from "../core/commands";
 import {
   type Binding,
   bindings,
@@ -122,7 +122,7 @@ const SECTIONS = [
   "Appearance",
   "Editor",
   "Keymap",
-  "Keys",
+  "Accounts",
   "Git",
   "Advanced",
   "Organisation",
@@ -130,12 +130,21 @@ const SECTIONS = [
 
 export function Settings() {
   const [query, setQuery] = createSignal("");
-  const [section, setSection] = createSignal<string>(keysAsk() ? "Keys" : "Appearance");
+  const [section, setSection] = createSignal<string>(
+    keysAsk() ? "Accounts" : settingsAt() || "Appearance",
+  );
   // Asked to sign in from somewhere else: the page turns to the keys.
   createEffect(() => {
     if (!keysAsk()) return;
     setQuery("");
-    setSection("Keys");
+    setSection("Accounts");
+  });
+  createEffect(() => {
+    const at = settingsAt();
+    if (!at) return;
+    setSettingsAt("");
+    setQuery("");
+    setSection(at);
   });
   const [look, setLook] = createSignal<Appearance>(loadAppearance());
   const [data, { refetch }] = createRead(
@@ -353,7 +362,7 @@ export function Settings() {
       key: "editor.keymap",
       section: "Keymap",
       title: "Keymap",
-      description: "Shortcuts from the IDE you already know. Change single keys in Open keymap.",
+      description: "Shortcuts from the IDE you already know. Single keys are changed under Keymap.",
       control: () => (
         <Choice
           value={preset()}
@@ -426,7 +435,10 @@ export function Settings() {
           )}
         </For>
       </nav>
-      <div class="prefs-main">
+      <Show when={section() === "Keymap" && !query()}>
+        <KeymapEditor />
+      </Show>
+      <div class="prefs-main" hidden={section() === "Keymap" && !query()}>
         <div class="prefs-bar">
           <Icon name="search" size={14} />
           <input
@@ -437,13 +449,13 @@ export function Settings() {
           />
         </div>
         <div class="prefs-list scroll">
-          <Show when={section() === "Keys" && !query()}>
+          <Show when={section() === "Accounts" && !query()}>
             <KeysPage />
           </Show>
           <For
-            each={section() === "Keys" && !query() ? [] : rows()}
+            each={section() === "Accounts" && !query() ? [] : rows()}
             fallback={
-              <div class="prefs-empty" hidden={section() === "Keys" && !query()}>
+              <div class="prefs-empty" hidden={section() === "Accounts" && !query()}>
                 {section() === "Organisation" && !query()
                   ? "Your organisation has not locked any settings."
                   : "No settings match."}

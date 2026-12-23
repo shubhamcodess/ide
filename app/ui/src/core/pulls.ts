@@ -3,7 +3,7 @@
  * part of the list each one stands, and how one is opened by number or link.
  */
 import { createSignal, untrack } from "solid-js";
-import { type Key, openKeys, text } from "./access";
+import { type Key, openFix, openKeys, type Tried, text } from "./access";
 import type { RepoState } from "./estate";
 import { openView, ws } from "./layout";
 import { notify } from "./notify";
@@ -69,10 +69,13 @@ export interface PullPage extends Pull {
   runs_total: number | null;
 }
 export interface Trouble {
-  kind: "sign_in" | "renew" | "sso" | "offline" | "wait" | "refused" | "gone";
+  kind: "sign_in" | "renew" | "sso" | "offline" | "wait" | "refused" | "gone" | "unseen";
   message: string;
   key?: Pick<Key, "id" | "name"> | null;
   url?: string | null;
+  /** `unseen`: whose repositories no key opens, and what each key was told. */
+  owner?: string;
+  tried?: Tried[];
 }
 export interface RepoPulls {
   server: string;
@@ -268,6 +271,11 @@ export function plain(message: string): string {
 export function remedy(t: Trouble, server: string, again: () => void) {
   if (t.kind === "sign_in")
     return { label: "Sign in", run: () => openKeys({ server, after: again }) };
+  if (t.kind === "unseen")
+    return {
+      label: "Fix…",
+      run: () => openFix({ server, owner: t.owner ?? server, tried: t.tried ?? [] }, again),
+    };
   if (t.kind === "renew")
     return {
       label: "Renew the key",

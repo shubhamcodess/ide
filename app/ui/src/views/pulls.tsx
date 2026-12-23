@@ -266,8 +266,10 @@ export function Pulls() {
             return (
               <div class="pull-trouble">
                 <Icon name="warning" size={14} />
-                <span class="grow">
-                  {plain(x.t.message)}
+                <span class="grow" title={x.t.message}>
+                  {x.t.kind === "unseen"
+                    ? `None of your accounts opens ${x.t.owner}.`
+                    : plain(x.t.message)}
                   <Show when={x.n > 1}> ({x.n} repositories)</Show>
                   <Show when={x.at}>
                     {(at) => <span class="fg3"> Shown as read {ago(at())}.</span>}

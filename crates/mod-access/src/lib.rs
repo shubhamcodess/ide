@@ -39,6 +39,7 @@ pub const COMMANDS: &[&str] = &[
     "access.unbind",
     "access.for",
     "access.api",
+    "access.here",
     "access.repo",
     "access.explain",
     "access.lend",
@@ -126,6 +127,10 @@ pub struct AccessModule {
     hours: Mutex<HashMap<String, u64>>,
     /// Rights by key and repository.
     rights: Mutex<HashMap<(String, String), Rights>>,
+    /// Refusals of a moment ago, for the overview of a workspace.
+    misses: Mutex<HashMap<(String, String), (u64, Value)>>,
+    /// What a server last said to a key: whether it takes it.
+    takes: Mutex<HashMap<String, bool>>,
     /// One question at a time decides on a repository's key.
     deciding: tokio::sync::Mutex<()>,
 }
@@ -163,6 +168,24 @@ impl AccessModule {
     #[must_use]
     pub fn bundle() -> (Arc<dyn Module>, Vec<Box<dyn core_state::Projector>>) {
         (Arc::new(Self::new()), vec![Box::new(AccessProjector)])
+    }
+
+    /// Keeps what an answer says about the key itself. Only 401 is about it:
+    /// "not found" and "forbidden" are said to a key the server knows.
+    pub(crate) fn heard<T>(&self, k: &Key, got: &Result<T, HostError>) {
+        let takes = match got {
+            Ok(_) => true,
+            Err(HostError::Refused { status, .. }) => *status != 401,
+            Err(_) => return,
+        };
+        held(&self.takes).insert(k.id.clone(), takes);
+    }
+
+    /// What was known of a key is no longer true.
+    pub(crate) fn forget(&self, id: &str) {
+        held(&self.rights).retain(|(k, _), _| k != id);
+        held(&self.misses).retain(|(k, _), _| k != id);
+        held(&self.takes).remove(id);
     }
 
     /// The token of a key, ready to use: an App's is fetched again when its
@@ -260,7 +283,7 @@ impl Module for AccessModule {
 
     async fn invoke(&self, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
         match command {
-            "access.list" => keys::list(ctx).await,
+            "access.list" => keys::list(self, ctx).await,
             "access.found" => keys::found(ctx).await,
             "access.org.save" => keys::org_save(ctx, p).await,
             "access.org.remove" => keys::org_remove(ctx, p).await,
@@ -273,6 +296,7 @@ impl Module for AccessModule {
             "access.for" => using::which(self, ctx, p).await,
             "access.repo" => using::repo(self, ctx, p).await,
             "access.api" => using::api(self, ctx, p).await,
+            "access.here" => using::here(self, ctx, p).await,
             "access.explain" => using::explain(self, ctx, p).await,
             "access.lend" => using::lend(self, ctx, p).await,
             "access.ssh.upload" => using::ssh_upload(self, ctx, p).await,

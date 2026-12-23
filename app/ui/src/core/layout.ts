@@ -70,7 +70,14 @@ const KEY = "ui.workspaces.v2";
 function load(): { workspaces: Workspace[]; active: string } {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as { workspaces: Workspace[]; active: string };
+    if (raw) {
+      const was = JSON.parse(raw) as { workspaces: Workspace[]; active: string };
+      // The keymap was a view of its own once; it is a part of Settings now.
+      for (const w of was.workspaces)
+        for (const v of Object.values(w.views))
+          if (v.type === "keymap") Object.assign(v, { type: "settings", title: "Settings" });
+      return was;
+    }
   } catch {
     // A broken saved layout falls back to the defaults (layouts are rebuildable).
   }

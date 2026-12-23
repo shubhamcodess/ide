@@ -380,6 +380,18 @@ async fn lists_what_waits_for_me_and_keeps_it() {
     let none = b.call("pulls.list", json!({ "roots": roots })).await;
     assert_eq!(none["repos"][0]["problem"]["kind"], "sign_in");
     b.sign_in("tok-ann").await;
+    // A key is there and opens nothing of that owner: said, not "sign in".
+    let far = b.tmp.path().join("far");
+    std::fs::create_dir_all(&far).unwrap();
+    git(&far, &["init", "-q", "-b", "main"]);
+    git(&far, &["remote", "add", "origin", &b.url("corp/far")]);
+    let shut = b.call("pulls.list", json!({ "roots": [far] })).await;
+    let why = &shut["repos"][0]["problem"];
+    assert_eq!(why["kind"], "unseen", "{why}");
+    assert_eq!(
+        why["message"],
+        "None of your keys opens the repositories of corp. ann on 127.0.0.1 has no access."
+    );
     let l = b.call("pulls.list", json!({ "roots": roots })).await;
     let pay = &l["repos"][0];
     assert_eq!(
