@@ -78,7 +78,7 @@ fn project_name(root: &Path) -> String {
 
 /// A name for a source folder in the generated project: its path, readable
 /// and with a mark of its own (`lib/src` and `lib-src` differ).
-fn link_name(path: &str) -> String {
+pub(crate) fn link_name(path: &str) -> String {
     let clean: String = path
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -216,6 +216,20 @@ pub fn write_shadow(
     }
     for p in &test_only {
         lib(&mut cp_xml, p, true);
+    }
+    // Classes made from the repository's Kotlin (`compile`).
+    let mut made: Vec<String> = std::fs::read_dir(dir.join(crate::compile::FOLDER))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.'))
+        .collect();
+    made.sort();
+    for name in &made {
+        let at = PathBuf::from(crate::compile::FOLDER).join(name);
+        lib(&mut cp_xml, &at, name.ends_with("-test"));
     }
     cp_xml.push_str("  <classpathentry kind=\"output\" path=\"bin\"/>\n</classpath>\n");
 

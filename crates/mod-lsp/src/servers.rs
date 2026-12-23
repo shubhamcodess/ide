@@ -248,6 +248,12 @@ pub fn java_bin(java_home: &Path) -> PathBuf {
     java_home.join("bin").join(exe)
 }
 
+/// The Kotlin server's folder, from its launcher in `bin`.
+#[must_use]
+pub fn kotlin_home(launcher: &Path) -> Option<PathBuf> {
+    Some(launcher.parent()?.parent()?.to_path_buf())
+}
+
 /// The Java inside the Kotlin server's own folder: what its sources are read
 /// against on a machine with no JDK, where even `String` would be unknown.
 #[must_use]

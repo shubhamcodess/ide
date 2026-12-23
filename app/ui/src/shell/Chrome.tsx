@@ -9,7 +9,7 @@ import { openPalette } from "../core/palette";
 import { status } from "../core/rpc";
 import { encodingLabel } from "../editor/encoding";
 import { goTo } from "../editor/goto";
-import { checking, LANGS, lspLabel, lspState, SERVERS } from "../editor/lsp";
+import { checking, kotlinUnseen, LANGS, lspLabel, lspState, SERVERS } from "../editor/lsp";
 import { activeFile, activeOutline, cursor, encodings, lineWho, work } from "../editor/state";
 import { scopeChain } from "../editor/sticky";
 import { Icon, type IconName } from "../kit/icons";
@@ -283,7 +283,7 @@ export function StatusLine() {
                 (lspState(l) === "ready" && checking(l)),
             }}
             onClick={() => runCommand(`${l}.server.menu`)}
-            title={`${SERVERS[l].name} language server: status and actions`}
+            title={`${SERVERS[l].name} language server: status and actions${(l === "java" && kotlinUnseen() && `\n${kotlinUnseen()}`) || ""}`}
             aria-label={`${SERVERS[l].name} language server: ${lspLabel(l)}`}
           >
             <Icon name="memory" size={13} /> {SERVERS[l].name}: {lspLabel(l)}

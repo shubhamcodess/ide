@@ -13,6 +13,7 @@
 //! stopped first). Servers run under the process supervisor as stdio
 //! services (plugin API 1.3).
 
+pub mod compile;
 pub mod dap;
 pub mod edit;
 pub mod format;

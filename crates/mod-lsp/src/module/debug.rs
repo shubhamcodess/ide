@@ -3,7 +3,8 @@
 //! Adapter Protocol port on request; we attach it to a JVM started with a
 //! JDWP agent (for example by `run.start` with `debug: true`), set
 //! breakpoints, and drive the session. Events are buffered per session and
-//! read with `debug.events`, which can wait.
+//! read with `debug.events`, which can wait. Where a repository has Kotlin the
+//! debugger of the Kotlin server is used, which knows both languages (ADR-0063).
 //!
 //! Only JVMs on this machine are attached to: services in containers are
 //! reached through ports published on loopback.
@@ -25,6 +26,8 @@ use crate::servers::Language;
 
 /// The JDT LS command that starts a debug adapter (java-debug).
 pub(super) const START_DEBUG: &str = "vscode.java.startDebugSession";
+/// The Kotlin server's command for the same; its adapter knows Java too.
+const START_KOTLIN_DEBUG: &str = "start_debug_server";
 const DAP_TIMEOUT: Duration = Duration::from_secs(30);
 const ATTACH_TIMEOUT_MS: u64 = 10_000;
 const DEFAULT_LEVELS: u64 = 50;
@@ -36,7 +39,7 @@ struct Session {
     root: PathBuf,
     host: String,
     port: u16,
-    dap: Dap,
+    dap: Arc<Dap>,
     started: Instant,
     /// Breakpoints as last set, per file.
     breakpoints: Mutex<BTreeMap<PathBuf, Value>>,
@@ -204,6 +207,10 @@ struct AttachParams {
     exceptions: Option<Vec<String>>,
     #[serde(default)]
     timeout_ms: Option<u64>,
+    /// Whose debugger: `java` or `kotlin`. Unset: Kotlin's where the
+    /// repository has Kotlin and that server is installed.
+    #[serde(default)]
+    language: Option<Language>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -407,12 +414,12 @@ fn exception_filters(names: &[String]) -> Result<Vec<String>, PluginError> {
         .collect()
 }
 
-fn can_debug(server: &Server) -> bool {
+fn can_debug(server: &Server, command: &str) -> bool {
     server
         .caps
         .pointer("/executeCommandProvider/commands")
         .and_then(Value::as_array)
-        .is_some_and(|c| c.iter().any(|x| x.as_str() == Some(START_DEBUG)))
+        .is_some_and(|c| c.iter().any(|x| x.as_str() == Some(command)))
 }
 
 impl Inner {
@@ -591,6 +598,49 @@ impl Inner {
         }
     }
 
+    /// Whose debugger fits: the Java one does not know Kotlin files.
+    async fn debug_language(&self, root: &Path, a: &AttachParams) -> Language {
+        if let Some(l) = a.language {
+            return l;
+        }
+        let kotlin = |f: &FileBreakpoints| f.path.extension().is_some_and(|e| e == "kt");
+        if a.breakpoints.iter().any(kotlin) {
+            return Language::Kotlin;
+        }
+        if self.kotlin_program().is_err() {
+            return Language::Java;
+        }
+        let root = find_root(&root.join("_"));
+        let found = tokio::task::spawn_blocking(move || {
+            let project = mod_build::read(&root)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| super::bare_project(&root));
+            crate::compile::has_kotlin(&project)
+        })
+        .await;
+        if found.unwrap_or(false) {
+            Language::Kotlin
+        } else {
+            Language::Java
+        }
+    }
+
+    /// The Kotlin server for `root`, whose debugger is part of it.
+    async fn kotlin_debug_server(&self, root: &Path) -> Result<Arc<Server>, PluginError> {
+        let server = self
+            .server_at(Key {
+                lang: Language::Kotlin,
+                root: find_root(&root.join("_")),
+            })
+            .await?;
+        if can_debug(&server, START_KOTLIN_DEBUG) {
+            Ok(server)
+        } else {
+            Err(fail("this Kotlin server has no debugger"))
+        }
+    }
+
     /// The Java server for `root`, loaded with the debugger. A server started
     /// before the debugger was installed is restarted once.
     async fn debug_server(&self, root: &Path) -> Result<Arc<Server>, PluginError> {
@@ -599,7 +649,7 @@ impl Inner {
             root: find_root(&root.join("_")),
         };
         let server = self.server_at(key.clone()).await?;
-        if can_debug(&server) {
+        if can_debug(&server, START_DEBUG) {
             return Ok(server);
         }
         let installed = debug_bundle(self.ctx()?).is_some();
@@ -607,7 +657,7 @@ impl Inner {
             tracing::info!(service = %server.service, "restarting JDT LS to load the debugger");
             self.stop(&server).await;
             let server = self.server_at(key).await?;
-            if can_debug(&server) {
+            if can_debug(&server, START_DEBUG) {
                 return Ok(server);
             }
         }
@@ -623,26 +673,34 @@ impl Inner {
         let exceptions = exception_filters(a.exceptions.as_deref().unwrap_or_default())?;
         let root = file(&a.root)?;
         let t0 = Instant::now();
-        let server = self.debug_server(&root).await?;
+        let lang = self.debug_language(&root, &a).await;
+        let (server, start, adapter_id) = match lang {
+            Language::Java => (self.debug_server(&root).await?, START_DEBUG, "java"),
+            Language::Kotlin => (
+                self.kotlin_debug_server(&root).await?,
+                START_KOTLIN_DEBUG,
+                "intellij_jvm",
+            ),
+        };
         let adapter = {
             let _one = server.exec.lock().await;
             self.request(
                 &server,
                 "workspace/executeCommand",
-                json!({ "command": START_DEBUG, "arguments": [] }),
+                json!({ "command": start, "arguments": [] }),
             )
             .await?
         };
         let adapter_port = adapter
             .as_u64()
             .and_then(|p| u16::try_from(p).ok())
-            .ok_or_else(|| fail(format!("JDT LS gave no debug port: {adapter}")))?;
-        let dap = Dap::connect(adapter_port).await.map_err(fail)?;
+            .ok_or_else(|| fail(format!("the language server gave no debug port: {adapter}")))?;
+        let dap = Arc::new(Dap::connect(adapter_port).await.map_err(fail)?);
         dap.request(
             "initialize",
             json!({
                 "clientID": "ide",
-                "adapterID": "java",
+                "adapterID": adapter_id,
                 "linesStartAt1": true,
                 "columnsStartAt1": true,
                 "pathFormat": "path",
@@ -654,25 +712,49 @@ impl Inner {
         .await
         .map_err(fail)?;
         let timeout = a.timeout_ms.unwrap_or(ATTACH_TIMEOUT_MS);
-        dap.request(
-            "attach",
-            json!({
-                "type": "java",
+        // An adapter may answer only after `configurationDone`.
+        let mut attaching = tokio::spawn({
+            let dap = Arc::clone(&dap);
+            let args = json!({
+                "type": adapter_id,
                 "name": format!("attach {host}:{}", a.port),
                 "request": "attach",
                 "hostName": host,
+                "host": host,
                 "port": a.port,
                 "timeout": timeout,
-            }),
-            DAP_TIMEOUT + Duration::from_millis(timeout),
-        )
-        .await
-        .map_err(|e| fail(format!("cannot attach to {host}:{}: {e}", a.port)))?;
-        if dap
-            .wait_for(0, &["initialized"], DAP_TIMEOUT)
-            .await
-            .is_none()
-        {
+            });
+            async move {
+                dap.request("attach", args, DAP_TIMEOUT + Duration::from_millis(timeout))
+                    .await
+            }
+        });
+        let port = a.port;
+        let place = format!("{host}:{port}");
+        let refused = |e: String| fail(format!("cannot attach to {place}: {e}"));
+        let attached = |r: Result<Result<Value, _>, tokio::task::JoinError>| match r {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => Err(refused(e)),
+            Err(e) => Err(refused(e.to_string())),
+        };
+        let mut answered = false;
+        let ready = {
+            let ready = dap.wait_for(
+                0,
+                &["initialized"],
+                DAP_TIMEOUT + Duration::from_millis(timeout),
+            );
+            tokio::pin!(ready);
+            tokio::select! {
+                r = &mut attaching => {
+                    attached(r)?;
+                    answered = true;
+                    ready.await
+                }
+                e = &mut ready => e,
+            }
+        };
+        if ready.is_none() {
             return Err(fail("the debugger attached but never became ready"));
         }
         let id = format!("dbg-{}", self.debug.next.fetch_add(1, Ordering::SeqCst) + 1);
@@ -696,12 +778,16 @@ impl Inner {
                 .await?;
         }
         session.request("configurationDone", json!({})).await?;
+        if !answered {
+            attached(attaching.await)?;
+        }
         lock(&self.debug.map).insert(id.clone(), Arc::clone(&session));
         Ok(json!({
             "session": id,
             "root": session.root,
             "port": a.port,
             "adapter_port": adapter_port,
+            "language": lang,
             "breakpoints": set,
             "exceptions": exceptions,
             "attach_ms": millis(t0.elapsed()),

@@ -274,7 +274,7 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 /// Rename edits for usages found in other repositories: each range takes the
-/// new name. Grouped per file in the `edit::normalize` shape.
+/// new name, or the `text` it carries. Grouped per file in the `edit::normalize` shape.
 #[must_use]
 pub fn rename_changes(locations: &[Value], new_name: &str) -> Value {
     let mut by_file: BTreeMap<String, Vec<Value>> = BTreeMap::new();
@@ -288,7 +288,7 @@ pub fn rename_changes(locations: &[Value], new_name: &str) -> Value {
                 "start": { "line": r["start"]["line"], "col": r["start"]["character"] },
                 "end": { "line": r["end"]["line"], "col": r["end"]["character"] },
             },
-            "text": new_name,
+            "text": l["text"].as_str().unwrap_or(new_name),
         }));
     }
     let changes: Vec<Value> = by_file

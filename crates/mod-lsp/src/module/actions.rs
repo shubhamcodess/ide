@@ -608,6 +608,24 @@ impl Inner {
         ctx: &plugin_sdk::ModuleContext,
         q: RenameParams,
     ) -> Result<Value, PluginError> {
+        // What the other language declares is renamed there.
+        let mut q = q;
+        if let Some((path, line, character)) =
+            self.declared_elsewhere(&q.path, q.line, q.character).await
+        {
+            let written = super::interop::name_at(&q.path, q.line, q.character);
+            if q.new_name.is_none() {
+                return Ok(json!({ "range": null, "placeholder": written }));
+            }
+            // `getTotal` in Java is `total` in Kotlin.
+            let there = super::interop::name_at(&path, line, character);
+            if let (Some(written), Some(there)) = (written, there) {
+                q.new_name = q
+                    .new_name
+                    .map(|n| super::interop::spelled_there(&written, &there, n.trim()));
+            }
+            (q.path, q.line, q.character) = (path, line, character);
+        }
         let (server, uri) = self.ensure_open(&q.path).await?;
         let at = json!({
             "textDocument": { "uri": uri },
@@ -639,13 +657,34 @@ impl Inner {
         if name.is_empty() {
             return Err(fail("the new name is empty"));
         }
-        let mut req = at;
-        req["newName"] = json!(name);
-        let r = self.request(&server, "textDocument/rename", req).await?;
-        if r.is_null() {
-            return Err(fail("the language server made no change for this rename"));
-        }
-        let mut edit = edit::normalize(&r).map_err(edit_err)?;
+        let both = self
+            .rename_both(&q.path, q.line, q.character, name, false)
+            .await?;
+        let mut edit = if let Some(edit) = both {
+            edit
+        } else {
+            let mut req = at;
+            req["newName"] = json!(name);
+            match self.request(&server, "textDocument/rename", req).await {
+                Ok(r) if r.is_null() => {
+                    return Err(fail("the language server made no change for this rename"));
+                }
+                Ok(r) => {
+                    let edit = edit::normalize(&r).map_err(edit_err)?;
+                    match self
+                        .rename_in_kotlin(&q.path, q.line, q.character, name)
+                        .await?
+                    {
+                        Some(kotlin) => edit::merge(&[edit, kotlin]),
+                        None => edit,
+                    }
+                }
+                Err(e) => self
+                    .rename_both(&q.path, q.line, q.character, name, true)
+                    .await?
+                    .ok_or(e)?,
+            }
+        };
         let mut skipped = Vec::new();
         if let Some(ws) = &q.workspace
             && let Some(origin) = self.origin(&q.path, q.line, q.character).await?

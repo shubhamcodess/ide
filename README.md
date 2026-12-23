@@ -41,7 +41,7 @@ U0–U8.
 | `mod-toolchains` | built-in module: installed JDKs (incl. the Windows registry), the JDK each repository asks for, per-user Temurin installs |
 | `mod-build` | built-in module: Maven and Gradle project model, links between repositories, cached classpaths |
 | `core-lsp` | small Language Server Protocol client: framing, requests, timeouts, server requests |
-| `mod-lsp` | built-in module: JDT LS and JetBrains' Kotlin server started on open, stopped when idle, capped; Java debugging (breakpoints, stepping, variables, evaluate) through the java-debug bundle |
+| `mod-lsp` | built-in module: JDT LS and JetBrains' Kotlin server started on open, stopped when idle, capped; the two languages of a repository know each other (ADR-0063); Java and Kotlin debugging (breakpoints, stepping, variables, evaluate) through java-debug and the Kotlin server |
 | `mod-moves` | built-in module: what follows when files and packages move, are renamed or copied, and who uses what is deleted |
 | `mod-lang-config` | built-in module: colours, folds and problems of JSON, YAML, properties, TOML, Dockerfile, SQL and shell files |
 | `mod-shapes` | built-in module: a Java or Kotlin type as sample JSON, a type from JSON, YAML, JSON and properties into one another; XML and YAML laid out; Java as Kotlin |

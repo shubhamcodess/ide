@@ -29,7 +29,7 @@ vi.mock("../core/rpc", () => ({
 }));
 
 import { insertPicked } from "../editor/complete";
-import { LspFile, langOf, lspState, stopAll } from "../editor/lsp";
+import { kotlinUnseen, LspFile, langOf, lspState, stopAll } from "../editor/lsp";
 
 it("knows whose file it is", () => {
   expect(["a/A.java", "A.kt", "build.gradle.kts", "pom.xml"].map(langOf)).toEqual([
@@ -58,6 +58,10 @@ it("keeps the state of each language's server apart", async () => {
     true,
     false,
   ]);
+  event({ topic: "lsp.kotlin_unseen", payload: { data: { root: "/r", unseen: true } } });
+  expect(kotlinUnseen()).toContain("last good state");
+  event({ topic: "lsp.kotlin_unseen", payload: { root: "/r", unseen: false } });
+  expect(kotlinUnseen()).toBeNull();
   await stopAll("java");
   expect(calls.find(([c]) => c === "lsp.stop")?.[1]).toEqual({ language: "java" });
   java.dispose();

@@ -81,7 +81,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const trim = (p: string) => p.replace(/[\\/]+$/, "");
 
 /** The workspace root that holds an absolute path, and the path inside it. */
-function locate(abs: string): { root: string; path: string } | null {
+export function locate(abs: string): { root: string; path: string } | null {
   const root = ws()?.root;
   if (!root) return null;
   const r = trim(root);
@@ -366,6 +366,7 @@ export async function applyEditSet(
     ...preview.deleted.filter((p) => !moved(p)),
   ]).size;
   setLastApplied({ label, steps });
+  await saveKotlin(steps);
   const count = inFiles.reduce((n, c) => n + (c.edits?.length ?? 1), 0);
   const renamed = preview.renamed[0];
   if (set.notes?.length) notify({ kind: "info", text: set.notes.join(" ") });
@@ -388,6 +389,17 @@ export async function applyEditSet(
   }
   set.after?.();
   return Math.max(files, preview.renamed.length + whole.length);
+}
+
+/**
+ * A change across both languages: Java knows Kotlin as it is saved, so open
+ * Kotlin files are saved with it, or Java would show errors that are none.
+ */
+async function saveKotlin(steps: Step[]) {
+  const names = steps.map((s) => ("file" in s ? s.file : "rel" in s ? s.rel : ""));
+  if (!names.some((n) => n.endsWith(".java"))) return;
+  for (const s of steps)
+    if (s.kind === "editor" && s.file.endsWith(".kt")) await saveBeforeMove(s.file).catch(() => {});
 }
 
 /** The mounted editor of a written file, if one was opened since. */
@@ -472,6 +484,7 @@ export async function undoRefactoring() {
   }
   setLastApplied(null);
   const skipped = await revert(last.steps);
+  await saveKotlin(last.steps);
   notify(
     skipped.length
       ? {

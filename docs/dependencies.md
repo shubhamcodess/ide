@@ -62,6 +62,7 @@ Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.
 |---|---|---|
 | Eclipse JDT LS 1.40.0, java-debug | Java code intelligence and debugging (ADR-0017, ADR-0025) | EPL-2.0, EPL-1.0 |
 | Kotlin server 271.4960.0 (JetBrains, alpha) | Kotlin code intelligence (ADR-0062); 370 MB from download.jetbrains.com, checked by SHA-256, run as published | repository Apache-2.0; parts are closed source, the archive names no licence of its own |
+| `kotlin-compiler-embeddable` (the project's own, never fetched by us) | compiles the Kotlin of mixed repositories for the Java server (ADR-0063); run from the local Maven repository or Gradle cache | Apache-2.0 |
 
 ## Frontend packages (`app/ui`)
 

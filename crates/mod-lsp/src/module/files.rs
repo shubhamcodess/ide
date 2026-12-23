@@ -62,6 +62,8 @@ pub(super) struct Layout {
     pub(super) java_major: Option<u32>,
     /// The JDK the Kotlin project names.
     pub(super) platform: Option<kotlin::Platform>,
+    /// The Kotlin server's folder, for the compiler plugins in it.
+    pub(super) server: Option<PathBuf>,
     pub(super) formatter: Vec<(String, String)>,
     /// The source folders the server knows.
     pub(super) sources: Mutex<Vec<PathBuf>>,
@@ -143,7 +145,7 @@ fn real(path: &Path) -> PathBuf {
 impl Server {
     /// Tells the server about files on disk, then has it check the open files
     /// again: they may use what changed.
-    fn announce(&self, changes: &[Value]) {
+    pub(super) fn announce(&self, changes: &[Value]) {
         if changes.is_empty() {
             return;
         }
@@ -153,6 +155,13 @@ impl Server {
         );
         if self.key.lang == Language::Java {
             self.recheck();
+            // Kotlin that Java uses, or Java that Kotlin waits for.
+            if changes.iter().any(|c| {
+                let uri = c["uri"].as_str().unwrap_or_default();
+                uri.ends_with(".kt") || uri.ends_with(".java")
+            }) {
+                self.kotlin_changed.send_replace(());
+            }
         }
         self.poke.notify_one();
     }
@@ -225,7 +234,13 @@ impl Server {
                 &[".project", ".classpath"],
             ),
             Language::Kotlin => (
-                kotlin::write_model(&l.dir, &project, cp.as_ref(), l.platform.as_ref()),
+                kotlin::write_model(
+                    &l.dir,
+                    &project,
+                    cp.as_ref(),
+                    l.platform.as_ref(),
+                    l.server.as_deref(),
+                ),
                 &[kotlin::MODEL],
             ),
         };
@@ -368,6 +383,7 @@ impl Inner {
             restart |= other;
             if !other {
                 s.relink();
+                s.kotlin_changed.send_replace(());
                 self.news.send_modify(|_| {});
             }
         }
@@ -456,12 +472,15 @@ impl Inner {
                 let Some(s) = lock(&self.servers).get(&key).cloned() else {
                     continue;
                 };
+                // A Java file may be gone since.
+                self.lend_java(&s.key.root);
                 let uri = path_to_uri(&canon);
                 let Some(changed_at) = lock(&s.docs).get(&uri).map(|d| d.changed_at) else {
                     reopen.push(path);
                     continue;
                 };
-                if let Some(d) = lock(&s.pushed).diagnostics.get(&uri)
+                if !s.held()
+                    && let Some(d) = lock(&s.pushed).diagnostics.get(&uri)
                     && d.seq > q.since
                 {
                     files.push(json!({

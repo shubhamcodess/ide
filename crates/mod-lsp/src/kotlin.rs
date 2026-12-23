@@ -25,8 +25,184 @@ pub struct Platform {
     pub major: u32,
 }
 
+/// What a compiler plugin does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// Members that Lombok makes in Java.
+    Lombok,
+    /// Classes with certain annotations are open (`spring` is a set of them).
+    AllOpen,
+    /// Classes with certain annotations have an empty constructor (`jpa`).
+    NoArg,
+    /// `serializer()` of `@Serializable` classes.
+    Serialization,
+}
+
+/// A compiler plugin the build turns on, with its options.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Plugin {
+    /// Which one.
+    pub kind: Kind,
+    /// `plugin:<id>:<key>=<value>`.
+    pub options: Vec<String>,
+}
+
+impl Plugin {
+    /// Its artifacts in a local repository: Gradle's, then Maven's.
+    #[must_use]
+    pub fn artifacts(&self) -> [&'static str; 2] {
+        match self.kind {
+            Kind::Lombok => [
+                "kotlin-lombok-compiler-plugin-embeddable",
+                "kotlin-maven-lombok",
+            ],
+            Kind::AllOpen => [
+                "kotlin-allopen-compiler-plugin-embeddable",
+                "kotlin-maven-allopen",
+            ],
+            Kind::NoArg => [
+                "kotlin-noarg-compiler-plugin-embeddable",
+                "kotlin-maven-noarg",
+            ],
+            Kind::Serialization => [
+                "kotlin-serialization-compiler-plugin-embeddable",
+                "kotlin-maven-serialization",
+            ],
+        }
+    }
+
+    /// The same plugin inside the Kotlin server's folder.
+    fn bundled(&self, server: &Path) -> Option<PathBuf> {
+        let name = match self.kind {
+            Kind::Lombok => "lombok",
+            Kind::AllOpen => "allopen",
+            Kind::NoArg => "noarg",
+            Kind::Serialization => "kotlinx.serialization",
+        };
+        let jar = server.join("plugins/kotlin/lib/modules").join(format!(
+            "intellij.libraries.kotlinc.{name}.compiler.plugin.jar"
+        ));
+        jar.is_file().then_some(jar)
+    }
+}
+
+/// `text` without XML comments and `//` line comments.
+fn code(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("<!--") {
+        out.push_str(before);
+        rest = after.split_once("-->").map_or("", |(_, r)| r);
+    }
+    out.push_str(rest);
+    out.lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .fold(String::new(), |mut s, l| {
+            s.push_str(l);
+            s.push('\n');
+            s
+        })
+}
+
+/// The annotation names in a Gradle block such as `allOpen { annotation("a.B") }`.
+fn in_block(text: &str, block: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices(block) {
+        let Some(body) = text[at + block.len()..].trim_start().strip_prefix('{') else {
+            continue;
+        };
+        let body = body.split('}').next().unwrap_or(body);
+        out.extend(
+            body.split(['"', '\''])
+                .skip(1)
+                .step_by(2)
+                .filter(|n| n.contains('.'))
+                .map(str::to_owned),
+        );
+    }
+    out
+}
+
+/// The compiler plugins a build turns on, read from its files: Lombok,
+/// all-open (and `spring`), no-arg (and `jpa`), serialization. Without them
+/// the server would show errors the build does not have.
+#[must_use]
+pub fn plugins(project: &Project) -> BTreeSet<Plugin> {
+    let text = project
+        .build_files
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(project.root.join(f)).ok())
+        .fold(String::new(), |mut all, t| {
+            all.push_str(&code(&t));
+            all.push('\n');
+            all
+        });
+    let maven = |n: &str| text.contains(&format!("<plugin>{n}</plugin>"));
+    let gradle = |n: &str, old: &str| {
+        text.contains(&format!("plugin.{n}"))
+            || text.contains(&format!("\"{old}\""))
+            || text.contains(&format!("'{old}'"))
+    };
+    let option = |prefix: &str| {
+        text.split(prefix)
+            .skip(1)
+            .filter_map(|r| r.split(['<', '\n']).next())
+            .map(|n| n.trim().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut out = BTreeSet::new();
+    let mut add = |on: bool, kind: Kind, id: &str, preset: Option<&str>, names: Vec<String>| {
+        if !on {
+            return;
+        }
+        let names: BTreeSet<String> = names.into_iter().collect();
+        out.insert(Plugin {
+            kind,
+            options: preset
+                .map(|p| format!("plugin:{id}:preset={p}"))
+                .into_iter()
+                .chain(names.iter().map(|n| format!("plugin:{id}:annotation={n}")))
+                .collect(),
+        });
+    };
+    add(
+        maven("lombok") || gradle("lombok", "kotlin-lombok"),
+        Kind::Lombok,
+        "",
+        None,
+        Vec::new(),
+    );
+    let spring = maven("spring") || gradle("spring", "kotlin-spring");
+    add(
+        spring || maven("all-open") || gradle("allopen", "kotlin-allopen"),
+        Kind::AllOpen,
+        "org.jetbrains.kotlin.allopen",
+        spring.then_some("spring"),
+        [option("all-open:annotation="), in_block(&text, "allOpen")].concat(),
+    );
+    let jpa = maven("jpa") || gradle("jpa", "kotlin-jpa");
+    add(
+        jpa || maven("no-arg") || gradle("noarg", "kotlin-noarg"),
+        Kind::NoArg,
+        "org.jetbrains.kotlin.noarg",
+        jpa.then_some("jpa"),
+        [option("no-arg:annotation="), in_block(&text, "noArg")].concat(),
+    );
+    add(
+        maven("kotlinx-serialization") || gradle("serialization", "kotlinx-serialization"),
+        Kind::Serialization,
+        "",
+        None,
+        Vec::new(),
+    );
+    out
+}
+
 /// Every module `of` sees: what it depends on, and what those depend on.
-fn reaches<'a>(of: &'a BuildModule, all: &BTreeMap<&str, &'a BuildModule>) -> BTreeSet<&'a str> {
+pub(crate) fn reaches<'a>(
+    of: &'a BuildModule,
+    all: &BTreeMap<&str, &'a BuildModule>,
+) -> BTreeSet<&'a str> {
     let mut seen = BTreeSet::new();
     let mut todo = vec![of];
     while let Some(m) = todo.pop() {
@@ -45,7 +221,11 @@ fn reaches<'a>(of: &'a BuildModule, all: &BTreeMap<&str, &'a BuildModule>) -> BT
 /// The jars (and class folders outside the worktree) of a module: those the
 /// code compiles against, and those only its tests do. A module the classpath
 /// does not name gets everything known.
-fn libraries(module: &str, cp: &Classpath, root: &Path) -> (BTreeSet<PathBuf>, BTreeSet<PathBuf>) {
+pub(crate) fn libraries(
+    module: &str,
+    cp: &Classpath,
+    root: &Path,
+) -> (BTreeSet<PathBuf>, BTreeSet<PathBuf>) {
     let (mut main, mut test) = (BTreeSet::new(), BTreeSet::new());
     let own = cp.modules.get(module);
     let sets = own
@@ -93,6 +273,7 @@ pub fn write_model(
     project: &Project,
     classpath: Option<&Classpath>,
     platform: Option<&Platform>,
+    server: Option<&Path>,
 ) -> std::io::Result<Shadow> {
     let root = project
         .root
@@ -105,6 +286,13 @@ pub fn write_model(
         .collect();
     let (mut modules, mut kotlin, mut java) = (Vec::new(), Vec::new(), Vec::new());
     let mut jars = BTreeSet::new();
+    let (mut plugin_jars, mut plugin_options) = (Vec::new(), Vec::new());
+    for p in server.iter().flat_map(|_| plugins(project)) {
+        if let Some(jar) = server.and_then(|s| p.bundled(s)) {
+            plugin_jars.push(jar);
+            plugin_options.extend(p.options);
+        }
+    }
     let mut folders: Vec<PathBuf> = Vec::new();
     let mut named = BTreeSet::new();
     for m in &project.modules {
@@ -154,6 +342,11 @@ pub fn write_model(
             // What the bytecode is made for: an inline function of a library
             // built for a newer Java is an error only below that version.
             let target = crate::java::compliance(p.major);
+            let mut arguments = json!({ "jvmTarget": target });
+            if !plugin_jars.is_empty() {
+                arguments["pluginClasspaths"] = json!(plugin_jars);
+                arguments["pluginOptions"] = json!(plugin_options);
+            }
             kotlin.push(json!({
                 "name": "Kotlin",
                 "sourceRoots": sources
@@ -175,7 +368,7 @@ pub fn write_model(
                 "isHmppEnabled": true,
                 "pureKotlinSourceFolders": [],
                 "kind": "default",
-                "compilerArguments": format!("J{}", json!({ "jvmTarget": target })),
+                "compilerArguments": format!("J{arguments}"),
                 "additionalArguments": null,
                 "scriptTemplates": null,
                 "scriptTemplatesClasspath": null,
@@ -312,11 +505,11 @@ mod tests {
             home: PathBuf::from("/jdk"),
             major: 8,
         };
-        let made = write_model(&dir, &project, Some(&cp), Some(&p)).unwrap();
+        let made = write_model(&dir, &project, Some(&cp), Some(&p), None).unwrap();
         assert!(made.changed);
         assert_eq!((made.sources, made.libraries), (4, 2));
         assert!(
-            !write_model(&dir, &project, Some(&cp), Some(&p))
+            !write_model(&dir, &project, Some(&cp), Some(&p), None)
                 .unwrap()
                 .changed
         );
@@ -365,5 +558,46 @@ mod tests {
             v["kotlinSettings"][0]["compilerArguments"],
             "J{\"jvmTarget\":\"1.8\"}"
         );
+    }
+
+    #[test]
+    fn plugins_are_those_the_build_turns_on() {
+        let t = tempfile::tempdir().unwrap();
+        let of = |file: &str, text: &str| {
+            std::fs::write(t.path().join(file), text).unwrap();
+            plugins(&Project {
+                root: t.path().to_path_buf(),
+                tool: Tool::Maven,
+                wrapper: false,
+                modules: Vec::new(),
+                build_files: vec![file.to_owned()],
+                fingerprint: String::new(),
+                notes: Vec::new(),
+            })
+            .into_iter()
+            .map(|p| (p.kind, p.options.join(" ")))
+            .collect::<Vec<_>>()
+        };
+        let m = of(
+            "pom.xml",
+            "<compilerPlugins><plugin>spring</plugin><!-- <plugin>jpa</plugin> --><plugin>lombok</plugin></compilerPlugins><option>all-open:annotation=a.Open</option>",
+        );
+        assert_eq!(
+            m,
+            [
+                (Kind::Lombok, String::new()),
+                (Kind::AllOpen, "plugin:org.jetbrains.kotlin.allopen:preset=spring plugin:org.jetbrains.kotlin.allopen:annotation=a.Open".to_owned()),
+            ]
+        );
+        let g = of(
+            "build.gradle.kts",
+            "plugins {\n kotlin(\"plugin.jpa\")\n // kotlin(\"plugin.lombok\")\n id(\"org.jetbrains.kotlin.plugin.serialization\")\n}\nnoArg {\n annotation(\"a.Empty\")\n}\n",
+        );
+        assert_eq!(g[0].0, Kind::NoArg);
+        assert!(
+            g[0].1
+                .ends_with("preset=jpa plugin:org.jetbrains.kotlin.noarg:annotation=a.Empty")
+        );
+        assert_eq!((g.len(), g[1].0), (2, Kind::Serialization));
     }
 }

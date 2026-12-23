@@ -61,18 +61,44 @@ export const lspLabel = (lang: Lang = "java") =>
       ? (REASON[stopReason(lang) ?? ""] ?? "stopped")
       : LSP_LABEL[lspState(lang)];
 
+interface Unseen {
+  root?: string;
+  unseen?: boolean;
+  no_compiler?: boolean;
+}
 interface Stopped {
   reason?: string;
   language?: Lang;
 }
+/** Java works without the latest Kotlin of its repository, and why. */
+export const [kotlinUnseen, setKotlinUnseen] = createSignal<string | null>(null);
+const NO_COMPILER =
+  "Java cannot see the Kotlin of this repository: its Kotlin compiler is not on this computer. Build the project once.";
+
 let watching = false;
 /** The daemon stops idle servers on its own; the status line follows. */
 function watchStops() {
   if (watching) return;
   watching = true;
-  void subscribe(["lsp.stopped", "lsp.preparing"], (e) => {
+  void subscribe(["lsp.stopped", "lsp.preparing", "lsp.kotlin_unseen"], (e) => {
     if (e.topic === "lsp.preparing")
       for (const l of LANGS) if (lspState(l) === "starting") setLspState(l, "libraries");
+    if (e.topic === "lsp.kotlin_unseen") {
+      const p = e.payload as ({ data?: Unseen } & Unseen) | undefined;
+      const { unseen, no_compiler, root = "" } = p?.data ?? p ?? {};
+      setKotlinUnseen(
+        !unseen
+          ? null
+          : no_compiler
+            ? NO_COMPILER
+            : "Some Kotlin does not compile, so Java sees its last good state.",
+      );
+      if (no_compiler && !told.has(root)) {
+        told.add(root);
+        notify({ kind: "error", text: NO_COMPILER });
+      }
+      return;
+    }
     if (e.topic !== "lsp.stopped") return;
     const p = e.payload as ({ data?: Stopped } & Stopped) | undefined;
     const reason = p?.data?.reason ?? p?.reason;

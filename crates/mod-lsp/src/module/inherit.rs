@@ -257,7 +257,7 @@ async fn ask(server: &Server, uri: &str, s: &Symbol, dir: Direction) -> Vec<Valu
         .request(method, params, REQUEST_TIMEOUT)
         .await
         .unwrap_or(Value::Null);
-    let mut found = others(locations(&r), uri, s);
+    let mut found = server.in_sources(others(locations(&r), uri, s), Some(&s.name));
     // `findLinks` names what it found; keep the name with its place.
     if dir == Direction::Up {
         let names: HashMap<String, Value> = r

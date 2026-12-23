@@ -34,7 +34,7 @@ pub(super) struct UsagesParams {
 impl Inner {
     /// The number of usages in this repository for each position, in the order
     /// asked; `null` where the server gave no answer.
-    pub(super) async fn usages(&self, q: UsagesParams) -> Result<Value, PluginError> {
+    pub(super) async fn usages(self: &Arc<Self>, q: UsagesParams) -> Result<Value, PluginError> {
         if q.at.len() > MOST {
             return Err(super::fail(format!("at most {MOST} positions at a time")));
         }
@@ -43,6 +43,7 @@ impl Inner {
         let mut running = JoinSet::new();
         for (i, at) in q.at.iter().copied().enumerate() {
             let (server, uri, gate) = (Arc::clone(&server), uri.clone(), Arc::clone(&gate));
+            let (inner, path) = (Arc::clone(self), q.path.clone());
             running.spawn(async move {
                 let _turn = gate.acquire().await;
                 let found = server
@@ -57,7 +58,14 @@ impl Inner {
                         REQUEST_TIMEOUT,
                     )
                     .await;
-                (i, found.ok().map(|r| locations(&r).len()))
+                let Ok(found) = found else { return (i, None) };
+                let kotlin = inner
+                    .kotlin_count(&server, &path, at.line, at.character)
+                    .await;
+                (
+                    i,
+                    Some(server.without_made(locations(&found)).len() + kotlin),
+                )
             });
         }
         let mut counts: Vec<Option<usize>> = vec![None; q.at.len()];

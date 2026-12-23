@@ -9,7 +9,7 @@ import { keyFor } from "../core/keymap";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
-import { applyEditSet, type EditSet } from "./apply";
+import { applyEditSet, type EditSet, locate, saveBeforeMove } from "./apply";
 import { changeSignature } from "./changeSignature";
 import type { LspFile } from "./lsp";
 import { offerEditSet } from "./preview";
@@ -70,7 +70,7 @@ export function renameSymbol() {
     items: (q) => {
       const name = q.trim();
       if (!/^[A-Za-z_$][\w$]*$/.test(name)) {
-        return [{ id: "hint", label: "Type a valid Java name", disabled: true, run: () => {} }];
+        return [{ id: "hint", label: "Type a valid name", disabled: true, run: () => {} }];
       }
       return [
         {
@@ -78,8 +78,10 @@ export function renameSymbol() {
           label: `Rename to ${name}`,
           description: "in every file that uses it",
           run: async () => {
-            await ctx.lsp.flush();
             try {
+              // Other files are read as they are on disk.
+              await saveBeforeMove(locate(ctx.lsp.path)?.root ?? ctx.lsp.path);
+              await ctx.lsp.flush();
               const workspace = ws()?.root;
               const set = await call<EditSet>(
                 "lsp.rename",

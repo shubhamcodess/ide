@@ -19,6 +19,7 @@ mod actions;
 mod debug;
 mod files;
 mod inherit;
+mod interop;
 mod library;
 mod pull;
 mod usages;
@@ -268,6 +269,8 @@ impl Handler for ServerHandler {
 struct Doc {
     version: i64,
     changed_at: Instant,
+    /// As last told, for the server of the other language.
+    text: Arc<str>,
 }
 
 struct Server {
@@ -291,6 +294,16 @@ struct Server {
     completions: Mutex<Vec<Value>>,
     /// How the generated project was made.
     layout: Option<files::Layout>,
+    /// Has the repository's Kotlin compiled for the Java server (`interop`).
+    kotlin_changed: tokio::sync::watch::Sender<()>,
+    made: Mutex<interop::Made>,
+    /// The Kotlin beside it was looked at once.
+    kotlin_seen: std::sync::atomic::AtomicBool,
+    /// Java files open in the editor, as this Kotlin server was told them.
+    lent: Mutex<HashMap<String, (i64, Arc<str>)>>,
+    /// Its problems wait: until it knows the Kotlin, names from there are
+    /// errors that are none.
+    held: std::sync::atomic::AtomicBool,
     /// Has the open files asked about again (`pull`).
     poke: Arc<tokio::sync::Notify>,
 }
@@ -317,6 +330,7 @@ impl Server {
             "open_documents": lock(&self.docs).len(),
             "server_status": lock(&self.pushed).status,
             "detail": self.detail,
+            "kotlin_trouble": lock(&self.made).trouble,
         })
     }
 }
@@ -664,6 +678,7 @@ impl Inner {
         let gate = self.service_gate(&server.service);
         let _stopping = gate.lock().await;
         lock(&self.servers).remove(&server.key);
+        self.lend_java(&server.key.root);
         lock(&server.watch).take();
         if !server.client.is_closed() {
             let _ = server
@@ -781,7 +796,14 @@ impl Inner {
             }
         });
         pull::start(&server, Arc::clone(&self.news));
+        interop::start(
+            &server,
+            self.ctx()?.clone(),
+            self.runtime(self.ctx()?),
+            Arc::clone(&self.news),
+        );
         lock(&self.servers).insert(key, Arc::clone(&server));
+        self.lend_java(&server.key.root);
         Ok(server)
     }
 
@@ -976,6 +998,11 @@ impl Inner {
             watch: Mutex::new(None),
             completions: Mutex::new(Vec::new()),
             layout: launch.layout,
+            kotlin_changed: tokio::sync::watch::Sender::new(()),
+            made: Mutex::new(interop::Made::default()),
+            kotlin_seen: std::sync::atomic::AtomicBool::new(false),
+            lent: Mutex::new(HashMap::new()),
+            held: std::sync::atomic::AtomicBool::new(false),
             poke,
         })
     }
@@ -1054,6 +1081,7 @@ impl Inner {
             classpath: cp_file,
             java_major: wanted.or(repo_jdk.as_ref().map(|j| j.major)),
             platform: None,
+            server: None,
             formatter: profile
                 .as_ref()
                 .map(|p| p.prefs.clone())
@@ -1205,8 +1233,14 @@ impl Inner {
                 })
             });
         let workspace = dir.join("project");
-        let made = crate::kotlin::write_model(&workspace, &project, cp.as_ref(), platform.as_ref())
-            .map_err(|e| fail(format!("cannot write the Kotlin project file: {e}")))?;
+        let made = crate::kotlin::write_model(
+            &workspace,
+            &project,
+            cp.as_ref(),
+            platform.as_ref(),
+            servers::kotlin_home(&program).as_deref(),
+        )
+        .map_err(|e| fail(format!("cannot write the Kotlin project file: {e}")))?;
         let explicit = ctx
             .setting("lsp.kotlin.heap_mb")
             .and_then(|v| v.as_u64())
@@ -1247,6 +1281,7 @@ impl Inner {
                 classpath,
                 java_major: platform.as_ref().map(|p| p.major),
                 platform,
+                server: servers::kotlin_home(&program),
                 formatter: Vec::new(),
                 sources: Mutex::new(made.folders),
                 marks: Mutex::new(marks),
@@ -1273,6 +1308,7 @@ impl Inner {
         let res = if let Some(doc) = docs.get_mut(&uri) {
             doc.version += 1;
             doc.changed_at = Instant::now();
+            doc.text = text.as_str().into();
             server.client.notify(
                 "textDocument/didChange",
                 json!({
@@ -1286,6 +1322,7 @@ impl Inner {
                 Doc {
                     version: 1,
                     changed_at: Instant::now(),
+                    text: text.as_str().into(),
                 },
             );
             server.client.notify(
@@ -1301,6 +1338,7 @@ impl Inner {
         drop(docs);
         res.map_err(|e| fail(e.to_string()))?;
         server.poke.notify_one();
+        self.lend_java(&server.key.root);
         Ok((server, uri))
     }
 
@@ -1426,7 +1464,11 @@ impl Inner {
             .map_or_else(Instant::now, |d| d.changed_at);
         let deadline = Instant::now() + wait;
         loop {
-            let got = lock(&server.pushed).diagnostics.get(&uri).cloned();
+            let got = if server.held() {
+                None
+            } else {
+                lock(&server.pushed).diagnostics.get(&uri).cloned()
+            };
             match got {
                 Some(d) if d.at >= since => {
                     return Ok(
@@ -1642,6 +1684,7 @@ impl Module for LspModule {
                     "lsp.preparing",
                     "lsp.stopped",
                     "lsp.build_changed",
+                    "lsp.kotlin_unseen",
                 ]),
             },
         }
@@ -1731,6 +1774,7 @@ impl Module for LspModule {
                             json!({ "textDocument": { "uri": uri } }),
                         );
                         s.touch();
+                        inner.lend_java(&s.key.root);
                     }
                 }
                 Ok(json!({ "uri": uri }))
@@ -1765,7 +1809,9 @@ impl Module for LspModule {
                         }),
                     )
                     .await?;
-                let mut found = locations(&r);
+                let name = interop::name_at(&q.path, q.line, q.character);
+                let name = name.filter(|_| command == "lsp.implementation");
+                let mut found = server.in_sources(locations(&r), name.as_deref());
                 let total = found.len();
                 found.truncate(q.limit.unwrap_or(500));
                 Ok(json!({ "locations": found, "total": total }))
@@ -1792,33 +1838,32 @@ impl Module for LspModule {
             }
             "lsp.definition" | "lsp.references" => {
                 let q: PosParams = params(p)?;
-                let (server, uri) = inner.ensure_open(&q.path).await?;
-                let mut req = json!({
-                    "textDocument": { "uri": uri },
-                    "position": { "line": q.line, "character": q.character },
-                });
-                let method = if command == "lsp.definition" {
-                    "textDocument/definition"
-                } else {
-                    req["context"] = json!({ "includeDeclaration": q.declaration.unwrap_or(true) });
-                    "textDocument/references"
-                };
+                let mut why = None;
                 let mut locs = if q.others_only {
                     Vec::new()
+                } else if command == "lsp.definition" {
+                    inner.definition(&q.path, q.line, q.character).await?
                 } else {
-                    locations(&inner.request(&server, method, req).await?)
+                    let (locs, w) = inner
+                        .references(&q.path, q.line, q.character, q.declaration.unwrap_or(true))
+                        .await?;
+                    why = w;
+                    locs
                 };
+                let mut skipped: Vec<Value> = why
+                    .map(|w| json!({ "root": find_root(&q.path), "reason": w }))
+                    .into_iter()
+                    .collect();
                 let (Some(ws), "lsp.references") = (&q.workspace, command) else {
-                    return Ok(json!({ "locations": locs }));
+                    return Ok(json!({ "locations": locs, "skipped": skipped }));
                 };
                 let Some(origin) = inner.origin(&q.path, q.line, q.character).await? else {
-                    return Ok(json!({ "locations": locs }));
+                    return Ok(json!({ "locations": locs, "skipped": skipped }));
                 };
                 let more = inner.across(ctx, ws, &origin).await?;
+                skipped.extend(more.skipped);
                 locs.extend(more.locations);
-                Ok(
-                    json!({ "locations": locs, "repositories": more.repos, "skipped": more.skipped }),
-                )
+                Ok(json!({ "locations": locs, "repositories": more.repos, "skipped": skipped }))
             }
             "lsp.hover" => {
                 let q: PosParams = params(p)?;
