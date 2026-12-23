@@ -41,7 +41,7 @@ U0–U8.
 | `mod-toolchains` | built-in module: installed JDKs (incl. the Windows registry), the JDK each repository asks for, per-user Temurin installs |
 | `mod-build` | built-in module: Maven and Gradle project model, links between repositories, cached classpaths |
 | `core-lsp` | small Language Server Protocol client: framing, requests, timeouts, server requests |
-| `mod-lsp` | built-in module: JDT LS and kotlin-lsp started on open, stopped when idle, capped; Java debugging (breakpoints, stepping, variables, evaluate) through the java-debug bundle |
+| `mod-lsp` | built-in module: JDT LS and JetBrains' Kotlin server started on open, stopped when idle, capped; Java debugging (breakpoints, stepping, variables, evaluate) through the java-debug bundle |
 | `mod-moves` | built-in module: what follows when files and packages move, are renamed or copied, and who uses what is deleted |
 | `mod-lang-config` | built-in module: colours, folds and problems of JSON, YAML, properties, TOML, Dockerfile, SQL and shell files |
 | `mod-shapes` | built-in module: a Java or Kotlin type as sample JSON, a type from JSON, YAML, JSON and properties into one another; XML and YAML laid out; Java as Kotlin |
@@ -141,8 +141,10 @@ Tools are installed per user, without admin rights, into `<data>/toolchains/`:
 fetches the pinned Eclipse JDT LS 1.40.0 (it runs on a JDK 21+). Every download is
 checked against its SHA-256 before it is unpacked. `toolchains.downloads = false`
 turns downloads off (org policy can lock it); `toolchains.jdk.api_url` and
-`lsp.java.download` point at a company mirror. For Kotlin, put JetBrains `kotlin-lsp`
-on `PATH` or set `lsp.kotlin.download` to `{version, url, sha256}`.
+`lsp.java.download` point at a company mirror. `lsp.install {language: "kotlin"}`
+fetches the pinned Kotlin server of JetBrains (alpha, 370 MB, 1.2 GB unpacked, with its own
+Java); `lsp.kotlin.download` points at a mirror, `lsp.kotlin.command` starts another server,
+`lsp.kotlin.heap_mb` sets its memory.
 
 Requires git 2.31 or newer.
 

@@ -56,7 +56,7 @@ async function showLibrary(l: Location) {
 }
 
 export function show(l: Location) {
-  if (!l.path && l.uri.startsWith("jdt:")) {
+  if (!l.path && /^(jdt|jar|jrt):/.test(l.uri)) {
     void showLibrary(l);
     return;
   }

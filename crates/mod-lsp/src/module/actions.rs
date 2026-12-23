@@ -139,6 +139,15 @@ pub(super) struct ApplyParams {
     texts: BTreeMap<String, String>,
 }
 
+/// Whether a completion has no text of its own: the server writes it, with
+/// its import and brackets, through the item's command.
+pub(super) fn written_by_server(item: &Value) -> bool {
+    item.pointer("/textEdit/newText").and_then(Value::as_str) == Some("")
+        && item
+            .pointer("/command/command")
+            .is_some_and(Value::is_string)
+}
+
 fn edit_err(e: edit::EditError) -> PluginError {
     fail(e.to_string())
 }
@@ -339,12 +348,57 @@ impl Inner {
     /// What else a completion changes when it is picked: usually the import
     /// of the type it names (`additionalTextEdits`, filled in by
     /// `completionItem/resolve`), as `doc.edit` edits from the end of the file.
+    /// Runs a command on the server and takes the edits it asks for, and where
+    /// it puts the cursor after them, instead of having them made.
+    async fn run_command(
+        &self,
+        server: &Server,
+        command: &Value,
+    ) -> Result<(Value, Vec<Value>, Value), PluginError> {
+        let _one = server.exec.lock().await;
+        {
+            let mut pushed = lock(&server.pushed);
+            pushed.capture = Some(Vec::new());
+            pushed.cursor = None;
+        }
+        let r = self
+            .request(
+                server,
+                "workspace/executeCommand",
+                json!({
+                    "command": command.get("command"),
+                    "arguments": command.get("arguments").cloned().unwrap_or_else(|| json!([])),
+                }),
+            )
+            .await;
+        let mut pushed = lock(&server.pushed);
+        let captured = pushed.capture.take().unwrap_or_default();
+        let cursor = pushed.cursor.take().unwrap_or(Value::Null);
+        drop(pushed);
+        Ok((r?, captured, cursor))
+    }
+
     pub(super) async fn completion_resolve(&self, q: CompletionPick) -> Result<Value, PluginError> {
         let (server, uri) = self.ensure_open(&q.path).await?;
         let item = lock(&server.completions)
             .get(q.index)
             .cloned()
             .ok_or_else(|| fail("that completion is no longer offered; complete again"))?;
+        if written_by_server(&item) {
+            let (_, captured, cursor) = self.run_command(&server, &item["command"]).await?;
+            let mut sets = Vec::with_capacity(captured.len());
+            for e in &captured {
+                sets.push(edit::normalize(e).map_err(edit_err)?);
+            }
+            let edits = edit::merge(&sets)
+                .pointer("/changes/0/edits")
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            let cursor = cursor
+                .get("line")
+                .map(|line| json!({ "line": line, "col": cursor["character"] }));
+            return Ok(json!({ "edits": edits, "cursor": cursor }));
+        }
         let resolves = server
             .caps
             .pointer("/completionProvider/resolveProvider")
@@ -524,17 +578,10 @@ impl Inner {
                     edits.push(edit::normalize(e).map_err(edit_err)?);
                 }
             } else if server_runs {
-                let _one = server.exec.lock().await;
-                lock(&server.pushed).capture = Some(Vec::new());
-                let r = self
-                    .request(
-                        server,
-                        "workspace/executeCommand",
-                        json!({ "command": name, "arguments": args }),
-                    )
-                    .await;
-                let captured = lock(&server.pushed).capture.take().unwrap_or_default();
-                result = r?;
+                let (r, captured, _) = self
+                    .run_command(server, &json!({ "command": name, "arguments": args }))
+                    .await?;
+                result = r;
                 for e in &captured {
                     edits.push(edit::normalize(e).map_err(edit_err)?);
                 }

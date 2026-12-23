@@ -1,4 +1,4 @@
-//! Classes of libraries: their source (attached, else decompiled by JDT LS) as
+//! Classes of libraries: their source (attached, else made from the class) as
 //! a read-only file in our cache, so the editor shows it like any other; and
 //! the method an overriding method overrides.
 
@@ -21,6 +21,9 @@ pub(super) struct LibraryParams {
 /// Where a class file's source goes: `<jar>/<package>/<Class>.java`.
 #[must_use]
 pub fn library_path(uri: &str) -> Option<PathBuf> {
+    if let Some(rest) = uri.strip_prefix("jar://").or(uri.strip_prefix("jrt://")) {
+        return in_archive(rest);
+    }
     let jar = uri.strip_prefix("jdt://contents/")?.split('/').next()?;
     let class = class_of_jdt_uri(uri)?;
     let safe = |s: &str| {
@@ -37,6 +40,44 @@ pub fn library_path(uri: &str) -> Option<PathBuf> {
     }
     out.extend(parts);
     Some(out.join(format!("{name}.java")))
+}
+
+/// `/m2/lib-1.0-sources.jar!/pkg/A.kt` as `lib-1.0-sources.jar/pkg/A.kt`. A
+/// JDK's own sources are all called `src.zip`, so they carry a mark of theirs.
+fn in_archive(rest: &str) -> Option<PathBuf> {
+    let (archive, inside) = rest.split_once("!/")?;
+    let safe = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.chars()
+                .all(|c| c.is_alphanumeric() || "._-$+".contains(c))
+    };
+    let name = archive.rsplit('/').next()?;
+    let mut out = if name.ends_with(".jar") {
+        safe(name).then(|| PathBuf::from(name))?
+    } else {
+        PathBuf::from(format!("jdk-{}", mod_build::cache_key(Path::new(archive))))
+    };
+    for part in inside.split('/') {
+        out.push(safe(part).then_some(part)?);
+    }
+    Some(out)
+}
+
+/// The name a class file's text is shown under: by the language it is in.
+fn as_source(rel: PathBuf, text: &str) -> PathBuf {
+    if rel
+        .extension()
+        .is_some_and(|e| e == "java" || e == "kt" || e == "kts")
+    {
+        return rel;
+    }
+    let java = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("package "))
+        .is_some_and(|p| p.trim_end().ends_with(';'));
+    rel.with_extension(if java { "java" } else { "kt" })
 }
 
 fn write_read_only(file: &Path, text: &str) -> std::io::Result<()> {
@@ -64,13 +105,20 @@ impl Inner {
     ) -> Result<Value, PluginError> {
         let rel = library_path(&q.uri).ok_or_else(|| fail("not a class of a library"))?;
         let (server, _) = self.ensure_open(&q.path).await?;
+        let (method, at) = if q.uri.starts_with("jdt:") {
+            ("java/classFileContents", None)
+        } else {
+            ("workspace/textDocumentContent", Some("text"))
+        };
         let r = self
-            .request(&server, "java/classFileContents", json!({ "uri": q.uri }))
+            .request(&server, method, json!({ "uri": q.uri }))
             .await?;
-        let text = r
-            .as_str()
+        let text = at
+            .map_or(Some(&r), |k| r.get(k))
+            .and_then(Value::as_str)
             .filter(|t| !t.trim().is_empty())
             .ok_or_else(|| fail("the server has no source for this class"))?;
+        let rel = as_source(rel, text);
         let root = ctx
             .data_dir("cache")
             .ok_or_else(|| fail("the host has no cache directory"))?
@@ -120,5 +168,25 @@ mod tests {
         );
         assert_eq!(library_path("jdt://contents/../a/B.class"), None);
         assert_eq!(library_path("file:///a/B.java"), None);
+        assert_eq!(
+            library_path("jar:///m2/k/std-2.2.jar!/kotlin/io/ConsoleKt.class").unwrap(),
+            Path::new("std-2.2.jar/kotlin/io/ConsoleKt.class")
+        );
+        assert_eq!(library_path("jar:///m2/a.jar!/../../x.kt"), None);
+        assert_eq!(library_path("jar:///m2/a.jar!/a//x.kt"), None);
+        let a = library_path("jar:///jdk17/lib/src.zip!/java.base/java/time/Duration.java");
+        let b = library_path("jar:///jdk21/lib/src.zip!/java.base/java/time/Duration.java");
+        assert!(a.is_some() && a != b);
+    }
+
+    #[test]
+    fn a_class_file_is_shown_in_its_own_language() {
+        let of = |text| as_source(PathBuf::from("a.jar/A.class"), text);
+        assert_eq!(of("// x\npackage a\n"), Path::new("a.jar/A.kt"));
+        assert_eq!(of("package a;\n"), Path::new("a.jar/A.java"));
+        assert_eq!(
+            as_source(PathBuf::from("a.jar/A.java"), "package a"),
+            Path::new("a.jar/A.java")
+        );
     }
 }

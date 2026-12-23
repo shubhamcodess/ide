@@ -20,6 +20,7 @@ mod debug;
 mod files;
 mod inherit;
 mod library;
+mod pull;
 mod usages;
 use crate::servers::{self, Language, Probe};
 
@@ -81,6 +82,9 @@ pub const COMMANDS: &[&str] = &[
     "debug.disconnect",
 ];
 
+/// The language level when the only Java is the one inside the Kotlin server.
+const BUNDLED_JAVA: u32 = 21;
+
 const DEFAULT_IDLE: Duration = Duration::from_secs(30 * 60);
 const DEFAULT_MAX_SERVERS: usize = 4;
 /// JDT LS heap by machine class (northstar §20, U2 item 5): large enterprise
@@ -99,6 +103,8 @@ pub fn default_heap_mb(physical_mb: Option<u64>) -> u32 {
 /// a 768 MB heap cap.
 const ECONOMY_IDLE: Duration = Duration::from_secs(3 * 60);
 const ECONOMY_HEAP_MB: u32 = 768;
+/// More than this the Kotlin server does not ask for by itself either.
+const KOTLIN_HEAP_MB: u32 = 2048;
 const INIT_TIMEOUT: Duration = Duration::from_secs(180);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -166,12 +172,18 @@ struct Pushed {
     /// While a server command runs: the edits the server asks us to apply
     /// (`workspace/applyEdit`), handed to the caller instead (ADR-0020).
     capture: Option<Vec<Value>>,
+    /// Where the server puts the cursor after those edits.
+    cursor: Option<Value>,
+    /// The server has read its project (one that is asked for diagnostics).
+    ready: bool,
 }
 
 struct ServerHandler {
     pushed: Arc<Mutex<Pushed>>,
     settings: Value,
     news: files::News,
+    /// Has the open files asked about again (`pull`).
+    poke: Arc<tokio::sync::Notify>,
 }
 
 impl Handler for ServerHandler {
@@ -192,6 +204,10 @@ impl Handler for ServerHandler {
                         );
                     });
                 }
+            }
+            "intellij/ready-for-test" => {
+                lock(&self.pushed).ready = true;
+                self.poke.notify_one();
             }
             "language/status" => {
                 let msg = params
@@ -217,6 +233,18 @@ impl Handler for ServerHandler {
                     "failureReason": "edits reach files only through lsp.resolve_action",
                 }),
             });
+        }
+        if method == "workspace/diagnostic/refresh" {
+            self.poke.notify_one();
+            return Ok(Value::Null);
+        }
+        if method == "window/showDocument" {
+            let mut pushed = lock(&self.pushed);
+            let shown = pushed.capture.is_some();
+            if shown {
+                pushed.cursor = params.pointer("/selection/start").cloned();
+            }
+            return Ok(json!({ "success": shown }));
         }
         core_lsp::default_request(method, params, |section| match section {
             None => self.settings.clone(),
@@ -253,8 +281,10 @@ struct Server {
     watch: Mutex<Option<crate::watch::RootWatch>>,
     /// The latest completion list, as sent, for `lsp.completion_resolve`.
     completions: Mutex<Vec<Value>>,
-    /// How the generated Java project was made.
+    /// How the generated project was made.
     layout: Option<files::Layout>,
+    /// Has the open files asked about again (`pull`).
+    poke: Arc<tokio::sync::Notify>,
 }
 
 impl Server {
@@ -412,6 +442,9 @@ struct InstallParams {
 struct StopParams {
     #[serde(default)]
     path: Option<PathBuf>,
+    /// Only the servers of this language.
+    #[serde(default)]
+    language: Option<Language>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -484,13 +517,37 @@ fn hover_text(v: &Value) -> Option<String> {
             _ => None,
         }
     };
-    match c {
+    let text = match c {
         Value::Array(a) => {
             let parts: Vec<String> = a.iter().filter_map(one).collect();
             (!parts.is_empty()).then(|| parts.join("\n\n"))
         }
         other => one(other),
+    };
+    text.map(|t| without_commands(&t))
+}
+
+/// Links that run a command of the server's own editor lead nowhere here:
+/// their words stay, the link goes.
+fn without_commands(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("](command:") {
+        let Some(end) = rest[at..].find(')') else {
+            break;
+        };
+        let head = &rest[..at];
+        match head.rfind('[') {
+            Some(open) => {
+                out.push_str(&head[..open]);
+                out.push_str(&head[open + 1..]);
+            }
+            None => out.push_str(head),
+        }
+        rest = &rest[at + end + 1..];
     }
+    out.push_str(rest);
+    out
 }
 
 impl Inner {
@@ -585,7 +642,7 @@ impl Inner {
         if let Ok(ctx) = self.ctx() {
             let _ = ctx.emit(
                 "lsp.stopped",
-                json!({ "service": server.service, "root": server.key.root, "reason": reason }),
+                json!({ "service": server.service, "language": server.key.lang, "root": server.key.root, "reason": reason }),
             );
         }
     }
@@ -670,8 +727,16 @@ impl Inner {
             return Ok(s);
         }
         let resolve_error = match key.lang {
-            Language::Java => resolve_classpath(self.ctx()?, &key.root).await,
-            Language::Kotlin => None,
+            // A custom server command brings its own project import.
+            lang if command_setting(self.ctx()?.setting(lang.command_key())).is_some() => None,
+            lang => {
+                // Said at once, not after a wait for the libraries.
+                match lang {
+                    Language::Java => drop(self.jdtls(self.ctx()?)?),
+                    Language::Kotlin => drop(self.kotlin_program()?),
+                }
+                resolve_classpath(self.ctx()?, &key.root).await
+            }
         };
         let _guard = self.start_lock.lock().await;
         if let Some(s) = self.live(&key).await {
@@ -707,8 +772,26 @@ impl Inner {
                 news.send_modify(|_| {});
             }
         });
+        pull::start(&server, Arc::clone(&self.news));
         lock(&self.servers).insert(key, Arc::clone(&server));
         Ok(server)
+    }
+
+    /// The installed Java server, or why there is none.
+    fn jdtls(&self, ctx: &ModuleContext) -> Result<crate::servers::JdtLs, PluginError> {
+        let setting_home = ctx
+            .setting("lsp.java.home")
+            .and_then(|v| v.as_str().map(PathBuf::from));
+        self.probe().find_jdtls(setting_home.as_deref()).ok_or_else(|| {
+            fail("Eclipse JDT LS is not installed: run `lsp.install` with language `java`, or set `lsp.java.home` to its folder")
+        })
+    }
+
+    /// The installed Kotlin server's launcher, or why there is none.
+    fn kotlin_program(&self) -> Result<PathBuf, PluginError> {
+        self.probe().find_kotlin(None).ok_or_else(|| {
+            fail("the Kotlin language server is not installed: run `lsp.install` with language `kotlin`, or set `lsp.kotlin.command`")
+        })
     }
 
     /// A running server for `key`; a dead one is cleaned up.
@@ -732,7 +815,7 @@ impl Inner {
         let service = format!("{}-{short}", key.lang.id());
         let mut launch = match key.lang {
             Language::Java => self.java_launch(&ctx, &key.root, &lang_dir)?,
-            Language::Kotlin => self.kotlin_launch(&ctx, &key.root)?,
+            Language::Kotlin => self.kotlin_launch(&ctx, &key.root, &lang_dir)?,
         };
         if let Some(e) = resolve_error {
             launch.detail["untrusted"] = json!(e == UNTRUSTED);
@@ -756,13 +839,15 @@ impl Inner {
                 program,
                 args,
                 cwd: Some(launch.workspace.clone()),
-                env: std::collections::BTreeMap::new(),
+                env: launch.env.clone(),
                 memory_bytes: None,
                 log_lines: 400,
             })
             .await?;
         let pushed = Arc::new(Mutex::new(Pushed::default()));
+        let poke = Arc::new(tokio::sync::Notify::new());
         let handler = Arc::new(ServerHandler {
+            poke: Arc::clone(&poke),
             pushed: Arc::clone(&pushed),
             settings: launch.settings.clone(),
             news: Arc::clone(&self.news),
@@ -785,6 +870,7 @@ impl Inner {
                     },
                     "executeCommand": { "dynamicRegistration": false },
                     "configuration": true,
+                    "diagnostics": { "refreshSupport": true },
                     "workspaceFolders": true,
                     "didChangeConfiguration": { "dynamicRegistration": true },
                     "didChangeWatchedFiles": { "dynamicRegistration": true },
@@ -793,6 +879,7 @@ impl Inner {
                 "textDocument": {
                     "synchronization": { "didSave": true, "dynamicRegistration": false },
                     "publishDiagnostics": { "relatedInformation": false, "versionSupport": true },
+                    "diagnostic": { "dynamicRegistration": false, "relatedDocumentSupport": false },
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": { "linkSupport": true },
                     "implementation": { "linkSupport": true },
@@ -831,7 +918,7 @@ impl Inner {
                     "formatting": { "dynamicRegistration": false },
                     "rangeFormatting": { "dynamicRegistration": false },
                 },
-                "window": { "workDoneProgress": false },
+                "window": { "workDoneProgress": false, "showDocument": { "support": true } },
             },
             "initializationOptions": launch.init_options,
         });
@@ -881,6 +968,7 @@ impl Inner {
             watch: Mutex::new(None),
             completions: Mutex::new(Vec::new()),
             layout: launch.layout,
+            poke,
         })
     }
 
@@ -957,6 +1045,7 @@ impl Inner {
             dir: workspace.clone(),
             classpath: cp_file,
             java_major: wanted.or(repo_jdk.as_ref().map(|j| j.major)),
+            platform: None,
             formatter: profile
                 .as_ref()
                 .map(|p| p.prefs.clone())
@@ -984,6 +1073,7 @@ impl Inner {
         if let Some(cmd) = command_setting(ctx.setting("lsp.java.command")) {
             return Ok(Launch {
                 command: cmd,
+                env: std::collections::BTreeMap::new(),
                 workspace,
                 settings,
                 init_options,
@@ -991,12 +1081,7 @@ impl Inner {
                 layout: Some(layout),
             });
         }
-        let setting_home = ctx
-            .setting("lsp.java.home")
-            .and_then(|v| v.as_str().map(PathBuf::from));
-        let ls = self.probe().find_jdtls(setting_home.as_deref()).ok_or_else(|| {
-            fail("Eclipse JDT LS is not installed: run `lsp.install` with language `java`, or set `lsp.java.home` to its folder")
-        })?;
+        let ls = self.jdtls(ctx)?;
         let runtime = self.runtime(ctx).ok_or_else(|| {
             fail(format!(
                 "JDT LS needs Java {} or newer to run, and none is installed",
@@ -1047,6 +1132,7 @@ impl Inner {
         ));
         Ok(Launch {
             command,
+            env: std::collections::BTreeMap::new(),
             workspace,
             settings,
             init_options,
@@ -1055,28 +1141,109 @@ impl Inner {
         })
     }
 
-    fn kotlin_launch(&self, ctx: &ModuleContext, root: &Path) -> Result<Launch, PluginError> {
-        let command = match command_setting(ctx.setting("lsp.kotlin.command")) {
-            Some(c) if c.len() > 1 => c,
-            Some(c) => {
-                let mut c = c;
-                c.push("--stdio".to_owned());
-                c
+    /// The Kotlin server with the project we made for it, so that it runs no
+    /// build (ADR-0062). A command of the person's own is run as it is.
+    fn kotlin_launch(
+        &self,
+        ctx: &ModuleContext,
+        root: &Path,
+        dir: &Path,
+    ) -> Result<Launch, PluginError> {
+        if let Some(mut command) = command_setting(ctx.setting("lsp.kotlin.command")) {
+            if command.len() == 1 {
+                command.push("--stdio".to_owned());
             }
-            None => {
-                let p = self.probe().find_kotlin(None).ok_or_else(|| {
-                    fail("kotlin-lsp is not installed: put it on PATH or set `lsp.kotlin.command`")
-                })?;
-                vec![p.to_string_lossy().into_owned(), "--stdio".to_owned()]
-            }
-        };
+            return Ok(Launch {
+                command,
+                env: std::collections::BTreeMap::new(),
+                workspace: root.to_path_buf(),
+                settings: json!({}),
+                init_options: json!({}),
+                detail: json!({ "import": "by the server" }),
+                layout: None,
+            });
+        }
+        let program = self.kotlin_program()?;
+        let cache = ctx
+            .data_dir("cache")
+            .ok_or_else(|| fail("the host has no cache directory"))?;
+        let mut project = mod_build::read(root)
+            .map_err(|e| fail(e.to_string()))?
+            .unwrap_or_else(|| bare_project(root));
+        let marks = files::marks(ctx.setting("folders.marks").as_ref());
+        files::mark(&mut project, &marks);
+        let classpath = mod_build::classpath_file(&cache, root);
+        let cp = mod_build::classpath::load(&classpath);
+        let jdks = self.jdks();
+        let wants = mod_toolchains::requirements(root);
+        let wanted = wants.first().map(|r| r.major);
+        // Any JDK is better than none: without one even `String` of Java is unknown.
+        let platform = mod_toolchains::choose(&jdks, wants)
+            .jdk
+            .or_else(|| {
+                jdks.iter()
+                    .filter(|j| !j.jre_only)
+                    .max_by_key(|j| j.major)
+                    .cloned()
+            })
+            .map(|j| crate::kotlin::Platform {
+                major: wanted.unwrap_or(j.major),
+                home: j.home,
+            })
+            .or_else(|| {
+                servers::bundled_java(&program).map(|home| crate::kotlin::Platform {
+                    major: wanted.unwrap_or(BUNDLED_JAVA),
+                    home,
+                })
+            });
+        let workspace = dir.join("project");
+        let made = crate::kotlin::write_model(&workspace, &project, cp.as_ref(), platform.as_ref())
+            .map_err(|e| fail(format!("cannot write the Kotlin project file: {e}")))?;
+        let explicit = ctx
+            .setting("lsp.kotlin.heap_mb")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u32::try_from(v).ok());
+        let mut heap = explicit.unwrap_or_else(|| {
+            default_heap_mb(mod_toolchains::machine::physical_mb()).min(KOTLIN_HEAP_MB)
+        });
+        if self.limits().economy {
+            heap = heap.min(ECONOMY_HEAP_MB);
+        }
+        let mut command = vec![program.to_string_lossy().into_owned()];
+        command.extend(servers::kotlin_args(dir));
         Ok(Launch {
             command,
-            workspace: root.to_path_buf(),
+            env: [(
+                "IJ_JAVA_OPTIONS".to_owned(),
+                format!("-Xmx{heap}m -XX:ReservedCodeCacheSize=256m"),
+            )]
+            .into(),
+            workspace: workspace.clone(),
             settings: json!({}),
-            init_options: json!({}),
-            detail: json!({ "import": "by the server" }),
-            layout: None,
+            // Its index is large: beside what else we keep for this worktree.
+            init_options: json!({ "indexDir": dir.join("index") }),
+            detail: json!({
+                "project": workspace,
+                "classpath": match &cp {
+                    None => "none",
+                    Some(c) if c.fingerprint == project.fingerprint => "fresh",
+                    Some(_) => "stale",
+                },
+                "sources": made.sources,
+                "libraries": made.libraries,
+                "jdk": platform.as_ref().map(|p| &p.home),
+                "heap_mb": heap,
+            }),
+            layout: Some(files::Layout {
+                dir: workspace,
+                classpath,
+                java_major: platform.as_ref().map(|p| p.major),
+                platform,
+                formatter: Vec::new(),
+                sources: Mutex::new(made.folders),
+                marks: Mutex::new(marks),
+                fingerprint: Mutex::new(project.fingerprint),
+            }),
         })
     }
 
@@ -1125,6 +1292,7 @@ impl Inner {
         };
         drop(docs);
         res.map_err(|e| fail(e.to_string()))?;
+        server.poke.notify_one();
         Ok((server, uri))
     }
 
@@ -1233,6 +1401,7 @@ impl Inner {
         params: Value,
     ) -> Result<Value, PluginError> {
         server.touch();
+        server.settled().await?;
         let r = server
             .client
             .request(method, params, REQUEST_TIMEOUT)
@@ -1268,6 +1437,7 @@ impl Inner {
 
 struct Launch {
     command: Vec<String>,
+    env: std::collections::BTreeMap<String, String>,
     workspace: PathBuf,
     settings: Value,
     init_options: Value,
@@ -1308,7 +1478,7 @@ fn review_copy(folder: &Path) -> bool {
         .is_some_and(|dir| dir.join("review.json").is_file())
 }
 
-/// Resolves the libraries of a Maven or Gradle repository before its Java
+/// Resolves the libraries of a Maven or Gradle repository before its
 /// server starts, when they are unknown or the build files changed (ADR-0040).
 /// Without them every library import, annotation and Lombok member is an
 /// error. Returns why it failed; the server then starts with what is known.
@@ -1317,8 +1487,7 @@ async fn resolve_classpath(ctx: &ModuleContext, root: &Path) -> Option<String> {
         .setting("lsp.java.resolve_classpath")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    // A custom server command brings its own project import.
-    if !on || command_setting(ctx.setting("lsp.java.command")).is_some() {
+    if !on {
         return None;
     }
     // No Maven or Gradle build (or no build module): nothing to resolve.
@@ -1517,7 +1686,7 @@ impl Module for LspModule {
                     "kotlin": {
                         "found": kotlin.is_some(),
                         "command": kotlin,
-                        "hint": if kotlin.is_none() { Some("put kotlin-lsp on PATH or set `lsp.kotlin.command`") } else { None },
+                        "hint": if kotlin.is_none() { Some("run `lsp.install` with language `kotlin`, or set `lsp.kotlin.command`") } else { None },
                     },
                 }))
             }
@@ -1699,6 +1868,10 @@ impl Module for LspModule {
                             "kind": i.get("kind"),
                             "detail": i.get("detail"),
                             "insert": i.pointer("/textEdit/newText").or_else(|| i.get("insertText")).or_else(|| i.get("label")),
+                            "signature": i.pointer("/labelDetails/detail"),
+                            "result": i.pointer("/labelDetails/description"),
+                            // The server writes the text itself when it is picked.
+                            "by_server": actions::written_by_server(i),
                             "sort": i.get("sortText"),
                         })
                     })
@@ -1722,7 +1895,7 @@ impl Module for LspModule {
             "lsp.format" => inner.format(params(p)?).await,
             "lsp.apply_edit" => actions::apply_edit(params(p)?).await,
             "lsp.stop" => {
-                let StopParams { path } = params(p)?;
+                let StopParams { path, language } = params(p)?;
                 let targets: Vec<Arc<Server>> = match path {
                     Some(path) => {
                         let root = find_root(&file(&path).unwrap_or(path));
@@ -1735,8 +1908,11 @@ impl Module for LspModule {
                     None => inner.running(),
                 };
                 let mut stopped = Vec::new();
-                for s in targets {
-                    inner.stop_for(&s, "request").await;
+                for s in targets
+                    .iter()
+                    .filter(|s| language.is_none_or(|l| l == s.key.lang))
+                {
+                    inner.stop_for(s, "request").await;
                     stopped.push(s.service.clone());
                 }
                 Ok(json!({ "stopped": stopped }))
@@ -1805,7 +1981,8 @@ impl Inner {
             Some(v) => install::from_setting(key, &v).map_err(fail)?,
             None => install::pinned(lang).ok_or_else(|| {
                 fail(format!(
-                    "kotlin-lsp has no pinned release yet; set `{key}` to {{version, url, sha256}} to install one"
+                    "there is no {} server for this system; set `{key}` to {{version, url, sha256}} to install one",
+                    lang.id()
                 ))
             })?,
         };
@@ -1914,6 +2091,15 @@ impl Inner {
 mod trust_tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn links_that_run_a_command_keep_their_words_only() {
+        assert_eq!(
+            without_commands("From [`a.B`](command:x?%5B1%5D)\nsee [docs](https://a.b)"),
+            "From `a.B`\nsee [docs](https://a.b)"
+        );
+        assert_eq!(without_commands("[x](command:open"), "[x](command:open");
+    }
 
     #[test]
     fn a_review_copy_is_trusted_only_by_itself() {

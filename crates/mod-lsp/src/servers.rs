@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 /// A language with a server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Language {
     /// Java, served by Eclipse JDT LS.
@@ -31,6 +33,15 @@ impl Language {
         match self {
             Self::Java => "java",
             Self::Kotlin => "kotlin",
+        }
+    }
+
+    /// The setting that holds a server command of the person's own.
+    #[must_use]
+    pub fn command_key(self) -> &'static str {
+        match self {
+            Self::Java => "lsp.java.command",
+            Self::Kotlin => "lsp.kotlin.command",
         }
     }
 }
@@ -219,13 +230,13 @@ impl Probe {
     }
 }
 
-/// The kotlin-lsp launcher inside an unpacked release.
+/// The Kotlin server's launcher inside an unpacked release.
 #[must_use]
 pub fn kotlin_launcher(dir: &Path) -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) {
-        &["kotlin-lsp.cmd", "kotlin-lsp.bat"]
+        &["bin/intellij-server.exe"]
     } else {
-        &["kotlin-lsp.sh", "kotlin-lsp"]
+        &["bin/intellij-server"]
     };
     names.iter().map(|n| dir.join(n)).find(|p| p.is_file())
 }
@@ -235,6 +246,27 @@ pub fn kotlin_launcher(dir: &Path) -> Option<PathBuf> {
 pub fn java_bin(java_home: &Path) -> PathBuf {
     let exe = if cfg!(windows) { "java.exe" } else { "java" };
     java_home.join("bin").join(exe)
+}
+
+/// The Java inside the Kotlin server's own folder: what its sources are read
+/// against on a machine with no JDK, where even `String` would be unknown.
+#[must_use]
+pub fn bundled_java(launcher: &Path) -> Option<PathBuf> {
+    let jbr = launcher.parent()?.parent()?.join("jbr");
+    [jbr.join("Contents/Home"), jbr]
+        .into_iter()
+        .find(|h| h.join("lib/modules").is_file())
+}
+
+/// The Kotlin server's options: over standard input and output, with its
+/// settings and logs in `dir`, and nothing sent to its maker.
+#[must_use]
+pub fn kotlin_args(dir: &Path) -> Vec<String> {
+    vec![
+        "--stdio".to_owned(),
+        format!("--system-path={}", dir.join("system").display()),
+        "--data-sharing=none".to_owned(),
+    ]
 }
 
 /// JDT LS command line (after the `java` executable). The installation's

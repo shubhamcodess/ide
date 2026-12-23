@@ -57,7 +57,7 @@ function applyWithImports(lsp: LspFile, i: CompletionItem, text: string) {
   return (view: EditorView, _c: Completion, from: number, to: number) => {
     view.dispatch(insertCompletionText(view.state, text, from, to));
     if (i.index === undefined) return;
-    void lsp.resolveCompletion(i.index).then((edits) => {
+    void lsp.resolveCompletion(i.index).then(({ edits }) => {
       if (!edits.length || !view.dom.isConnected) return;
       const changes = [];
       for (const e of edits) {
@@ -71,8 +71,58 @@ function applyWithImports(lsp: LspFile, i: CompletionItem, text: string) {
   };
 }
 
-function toOption(lsp: LspFile, i: CompletionItem): Completion {
+/**
+ * A completion the server writes itself, from the text as it is now: its name,
+ * brackets and import in one step, and the cursor where the server wants it.
+ */
+export function insertPicked(lsp: LspFile, index: number) {
+  return async (view: EditorView) => {
+    // What was typed since the list came.
+    await lsp.flush();
+    const doc = view.state.doc;
+    const { edits, cursor } = await lsp.resolveCompletion(index);
+    // Typed on meanwhile: the answer is about older text.
+    if (!edits.length || !view.dom.isConnected || view.state.doc !== doc) return;
+    const changes = [];
+    for (const e of edits) {
+      const a = offset(view, e.range.start.line, e.range.start.col);
+      const b = offset(view, e.range.end.line, e.range.end.col);
+      if (a === null || b === null) return;
+      changes.push({ from: a, to: b, insert: e.text });
+    }
+    const set = view.state.changes(changes);
+    const after = set.apply(doc);
+    // Said for the text with the edits in it.
+    const line = cursor && cursor.line < after.lines ? after.line(cursor.line + 1) : null;
+    view.dispatch({
+      changes: set,
+      selection: {
+        anchor: line
+          ? Math.min(line.from + (cursor?.col ?? 0), line.to)
+          : set.mapPos(view.state.selection.main.head, 1),
+      },
+      userEvent: "input.complete",
+      scrollIntoView: true,
+    });
+  };
+}
+
+function toOption(lsp: LspFile, i: CompletionItem, at: number): Completion {
   const kind = KIND[i.kind ?? 0] ?? "text";
+  if (i.by_server && i.index !== undefined)
+    return {
+      label: i.label,
+      displayLabel: i.signature?.startsWith("(") ? i.label + i.signature : undefined,
+      apply: insertPicked(lsp, i.index),
+      detail: i.result ?? (i.signature?.startsWith("(") ? undefined : i.signature?.trim()),
+      // The Kotlin server names no kind for a Java class: it is told by its package.
+      type:
+        !KIND[i.kind ?? 0] && i.signature?.startsWith(" (") && /^[A-Z]/.test(i.label)
+          ? "class"
+          : kind.replace(/\s/g, "-"),
+      // Its order is the better one of two that match alike.
+      boost: -at / 100,
+    };
   const text = plain(i.insert ?? i.label);
   return {
     label: i.label,
@@ -134,7 +184,7 @@ export function completion(lsp: LspFile, root: string, path: string) {
     if (ctx.aborted || !items.length) return null;
     return {
       from: word?.from ?? ctx.pos,
-      options: items.map((i) => toOption(lsp, i)),
+      options: items.map((i, at) => toOption(lsp, i, at)),
       validFor: /^[\w$]*$/,
     };
   };

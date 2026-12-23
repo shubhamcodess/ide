@@ -72,7 +72,7 @@ import {
   setFreshness,
   showIssues,
 } from "./issues";
-import { type LocateKind, type Location, LspFile } from "./lsp";
+import { type LocateKind, type Location, LspFile, langOf } from "./lsp";
 import { commentTokens, markup } from "./markup";
 import { editorMenu } from "./menu";
 import { goToDeclaration, isLibrary } from "./navigate";
@@ -477,13 +477,13 @@ export async function openSurface(
     }, 40);
   };
 
-  // Syntax issues (tree-sitter, instant) and server diagnostics (JDT LS) are shown together.
+  // Syntax issues (tree-sitter, instant) and server diagnostics (its language server) are shown together.
   const issues = (origin: Origin, list: Issue[]) => {
     showIssues(view, origin, list);
     opts.onIssues?.(currentIssues(view.state));
   };
   const lsp =
-    doc.snap.language === "java" && !isLibrary(root)
+    langOf(path) && !isLibrary(root)
       ? new LspFile(
           `${root.replace(/[\\/]+$/, "")}/${path}`,
           (d, current) => {

@@ -30,7 +30,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | sha2 | SHA-256 of downloaded JDKs, language servers and the Java debugger (ADR-0017, ADR-0025); class-data archive names per classpath (ADR-0024) | MIT/Apache-2.0 |
 | flate2 (zlib-rs) | gzip for `.tar.gz` tool archives; pure-Rust backend, shared with zip | MIT/Apache-2.0 |
 | tar | unpacking `.tar.gz` JDK and JDT LS archives (links checked by us) | MIT/Apache-2.0 |
-| zip (deflate only) | unpacking Windows JDK and kotlin-lsp `.zip` archives | MIT |
+| zip (deflate only) | unpacking Windows JDK and Kotlin server archives (links checked by us) | MIT |
 | winreg (Windows) | reading JDK install paths from the registry, read-only | MIT |
 | tree-sitter | incremental parsing for Tier 0 syntax (C core compiled with `cc`) | MIT |
 | tree-sitter-java | Java grammar | MIT |
@@ -55,6 +55,13 @@ used in its ACP mode), both under GitHub's own terms and the user's own subscrip
 any other ACP agent an org or user configures (ADR-0027).
 
 Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.
+
+## Tools downloaded after a click (not shipped)
+
+| Tool | Why | Licence |
+|---|---|---|
+| Eclipse JDT LS 1.40.0, java-debug | Java code intelligence and debugging (ADR-0017, ADR-0025) | EPL-2.0, EPL-1.0 |
+| Kotlin server 271.4960.0 (JetBrains, alpha) | Kotlin code intelligence (ADR-0062); 370 MB from download.jetbrains.com, checked by SHA-256, run as published | repository Apache-2.0; parts are closed source, the archive names no licence of its own |
 
 ## Frontend packages (`app/ui`)
 

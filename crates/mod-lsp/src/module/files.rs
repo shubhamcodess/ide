@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::{BUILD_FILES, Inner, Key, Server, fail, file, find_root, lock};
 use crate::servers::Language;
-use crate::{edit, java, watch};
+use crate::{edit, java, kotlin, watch};
 
 /// The longest one `lsp.watch` waits before it answers with nothing new.
 const LONGEST_WATCH: Duration = Duration::from_secs(60);
@@ -54,12 +54,14 @@ pub(super) struct BuildOf {
     path: PathBuf,
 }
 
-/// How the generated Java project was made, to make it again when source
+/// How the generated project was made, to make it again when source
 /// folders come or go while the server runs.
 pub(super) struct Layout {
     pub(super) dir: PathBuf,
     pub(super) classpath: PathBuf,
     pub(super) java_major: Option<u32>,
+    /// The JDK the Kotlin project names.
+    pub(super) platform: Option<kotlin::Platform>,
     pub(super) formatter: Vec<(String, String)>,
     /// The source folders the server knows.
     pub(super) sources: Mutex<Vec<PathBuf>>,
@@ -152,6 +154,7 @@ impl Server {
         if self.key.lang == Language::Java {
             self.recheck();
         }
+        self.poke.notify_one();
     }
 
     /// An edit that changes nothing makes the server check a file again.
@@ -190,9 +193,9 @@ impl Server {
         });
     }
 
-    /// Whether a Java file lies in a source folder the server does not know.
+    /// Whether a source file lies in a source folder the server does not know.
     fn unknown_source(&self, path: &Path) -> bool {
-        path.extension().is_some_and(|e| e == "java")
+        path.extension().is_some_and(|e| e == "java" || e == "kt")
             && self
                 .layout
                 .as_ref()
@@ -216,12 +219,21 @@ impl Server {
             }
         };
         let cp = mod_build::classpath::load(&l.classpath);
-        let made = java::write_shadow(&l.dir, &project, cp.as_ref(), l.java_major, &l.formatter);
+        let (made, files): (_, &[&str]) = match self.key.lang {
+            Language::Java => (
+                java::write_shadow(&l.dir, &project, cp.as_ref(), l.java_major, &l.formatter),
+                &[".project", ".classpath"],
+            ),
+            Language::Kotlin => (
+                kotlin::write_model(&l.dir, &project, cp.as_ref(), l.platform.as_ref()),
+                &[kotlin::MODEL],
+            ),
+        };
         match made {
             Ok(s) => {
                 *lock(&l.sources) = s.folders;
                 if s.changed {
-                    let changes: Vec<Value> = [".project", ".classpath"]
+                    let changes: Vec<Value> = files
                         .iter()
                         .map(|f| json!({ "uri": path_to_uri(&l.dir.join(f)), "type": 2 }))
                         .collect();
@@ -230,7 +242,7 @@ impl Server {
                 s.changed
             }
             Err(e) => {
-                tracing::warn!(error = %e, "cannot write the Java project files");
+                tracing::warn!(error = %e, "cannot write the project files");
                 false
             }
         }
@@ -337,21 +349,24 @@ impl Inner {
         if r["status"] == "failed" {
             return Ok(json!({ "root": root, "status": "failed", "reason": r["reason"] }));
         }
-        let key = Key {
-            lang: Language::Java,
-            root: root.clone(),
-        };
         let mut restart = false;
-        if let Some(s) = self.live(&key).await
-            && let Some(l) = &s.layout
-        {
+        for lang in [Language::Java, Language::Kotlin] {
+            let key = Key {
+                lang,
+                root: root.clone(),
+            };
+            let Some(s) = self.live(&key).await else {
+                continue;
+            };
+            let Some(l) = &s.layout else { continue };
             if let Some(f) = r["fingerprint"].as_str() {
                 f.clone_into(&mut lock(&l.fingerprint));
             }
             // Another Java version is another JDK: only a new start takes it.
             let wanted = mod_toolchains::requirements(&root).first().map(|r| r.major);
-            restart = wanted.is_some() && wanted != l.java_major;
-            if !restart {
+            let other = wanted.is_some() && wanted != l.java_major;
+            restart |= other;
+            if !other {
                 s.relink();
                 self.news.send_modify(|_| {});
             }

@@ -32,7 +32,17 @@ import { openLost, openRules, openUndoList, startWork } from "../editor/gitActio
 import { goBack, goForward } from "../editor/goto";
 import { showHierarchy } from "../editor/hierarchy";
 import { methodAt, openHistory, openTimeline, openTimelineOf } from "../editor/history";
-import { install, lspLabel, lspState, restartAll, startAll, stopAll } from "../editor/lsp";
+import {
+  install,
+  LANGS,
+  type Lang,
+  lspLabel,
+  lspState,
+  restartAll,
+  SERVERS,
+  startAll,
+  stopAll,
+} from "../editor/lsp";
 import { goToSuper, navigate } from "../editor/navigate";
 import {
   codeActions,
@@ -308,13 +318,14 @@ export function openAccounts() {
   openPage("settings");
 }
 
-function javaPicker() {
-  const st = lspState();
+function serverPicker(lang: Lang) {
+  const st = lspState(lang);
+  const about = SERVERS[lang];
   const items: PickItem[] = [
     {
       id: "state",
-      label: `Java language server: ${lspLabel()}`,
-      description: "Eclipse JDT LS, started on demand, stopped when idle",
+      label: `${about.name} language server: ${lspLabel(lang)}`,
+      description: `${about.server}, started on demand, stopped when idle`,
       disabled: true,
       run: () => {},
     },
@@ -323,22 +334,30 @@ function javaPicker() {
     items.push({
       id: "install",
       label: "Install language server",
-      description: "about 50 MB",
-      run: () => void install(),
+      description: `about ${about.size}`,
+      run: () => void install(lang).then(() => startAll(lang)),
     });
-  if (st === "off" || st === "stopped")
-    items.push({ id: "start", label: "Start language server", run: () => void startAll() });
+  if (st === "off" || st === "stopped" || st === "error")
+    items.push({
+      id: "start",
+      label: "Start language server",
+      run: () => void startAll(lang),
+    });
   if (st === "ready" || st === "starting" || st === "libraries") {
-    items.push({ id: "restart", label: "Restart language server", run: () => void restartAll() });
+    items.push({
+      id: "restart",
+      label: "Restart language server",
+      run: () => void restartAll(lang),
+    });
     items.push({
       id: "stop",
       label: "Stop language server",
       description: "frees its memory now",
-      run: () => void stopAll(),
+      run: () => void stopAll(lang),
     });
   }
   openPicker({
-    title: "Java language server",
+    title: `${about.name} language server`,
     placeholder: "Choose an action",
     items: () => items,
   });
@@ -1105,30 +1124,21 @@ export function commands(): Command[] {
         openPage("settings");
       },
     },
-    {
-      id: "java.server.menu",
-      title: "Language server status and actions",
-      category: "Java",
-      run: javaPicker,
-    },
-    {
-      id: "java.server.start",
-      title: "Start language server",
-      category: "Java",
-      run: () => void startAll(),
-    },
-    {
-      id: "java.server.stop",
-      title: "Stop language server",
-      category: "Java",
-      run: () => void stopAll(),
-    },
-    {
-      id: "java.server.restart",
-      title: "Restart language server",
-      category: "Java",
-      run: () => void restartAll(),
-    },
+    ...LANGS.flatMap((l): Command[] =>
+      (
+        [
+          ["menu", "Language server status and actions", () => serverPicker(l)],
+          ["start", "Start language server", () => void startAll(l)],
+          ["stop", "Stop language server", () => void stopAll(l)],
+          ["restart", "Restart language server", () => void restartAll(l)],
+        ] as const
+      ).map(([id, title, run]) => ({
+        id: `${l}.server.${id}`,
+        title,
+        category: SERVERS[l].name,
+        run,
+      })),
+    ),
     {
       id: "ui.notifications.show",
       title: "Show notifications",

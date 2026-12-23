@@ -2,9 +2,10 @@
 //!
 //! JDT LS has a pinned release whose SHA-256 is compiled in, so the
 //! download is checked against a value we chose, not one the server
-//! sends. A company can point `lsp.java.download` at its own mirror or a
-//! newer release, with its own checksum. kotlin-lsp has no pinned release
-//! yet: it installs only from `lsp.kotlin.download`.
+//! sends. So has JetBrains' Kotlin server, one archive per system
+//! (ADR-0062). A company can point `lsp.java.download` and
+//! `lsp.kotlin.download` at its own mirror or a newer release, with its own
+//! checksum.
 
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,43 @@ pub const JDTLS_VERSION: &str = "1.40.0";
 pub const JDTLS_URL: &str = "https://download.eclipse.org/jdtls/milestones/1.40.0/jdt-language-server-1.40.0-202409261450.tar.gz";
 /// Its SHA-256, as published next to it by the Eclipse Foundation.
 pub const JDTLS_SHA256: &str = "7416fc62befa450e32f06ec2b503f2eec5f22f0b1cc12f7b8ee5112bf671cf11";
+
+/// The pinned Kotlin server release.
+pub const KOTLIN_VERSION: &str = "271.4960.0";
+const KOTLIN_BASE: &str = "https://download.jetbrains.com/language-server/kotlin-server";
+
+/// The Kotlin server's archive for a system: the end of its name, and its
+/// SHA-256 as JetBrains publishes it next to the archive.
+#[must_use]
+pub fn kotlin_archive(os: &str, arch: &str) -> Option<(&'static str, &'static str)> {
+    Some(match (os, arch) {
+        ("macos", "aarch64") => (
+            "-aarch64.sit",
+            "075d383fb5401de7c57e71599ea141b83e242f1cf73280676bf742ced5169c7e",
+        ),
+        ("macos", "x86_64") => (
+            ".sit",
+            "e82dea84a057592512e4073b396a483dbaf98846fe007d27d0a4dd6d82e82a18",
+        ),
+        ("linux", "aarch64") => (
+            "-aarch64.tar.gz",
+            "d65821b18221e2bcdcc6a482d0567ac178c3e3047d3491f2fead9fc23e55bb56",
+        ),
+        ("linux", "x86_64") => (
+            ".tar.gz",
+            "97f7b150f2e5fa99ef6839f9aa6c1d2a66a9abcce04b1a6d5ba1379f9ee5ebaf",
+        ),
+        ("windows", "aarch64") => (
+            "-aarch64.win.zip",
+            "c235e2e2b37047bb4b12e9eccdcdbdc6984e19b09cd8182c60c522e17dc6c44e",
+        ),
+        ("windows", "x86_64") => (
+            ".win.zip",
+            "830f093864695e44eecada7c9fde8c5b3817aff318fddac2bfd10b04bb514303",
+        ),
+        _ => return None,
+    })
+}
 
 /// The pinned Java debugger: Microsoft's java-debug plugin for JDT LS
 /// (ADR-0025). It is a JDT LS bundle, loaded through the `bundles`
@@ -166,7 +204,14 @@ pub fn pinned(lang: Language) -> Option<Download> {
             url: JDTLS_URL.to_owned(),
             sha256: JDTLS_SHA256.to_owned(),
         }),
-        Language::Kotlin => None,
+        Language::Kotlin => {
+            let (end, sha256) = kotlin_archive(std::env::consts::OS, std::env::consts::ARCH)?;
+            Some(Download {
+                version: KOTLIN_VERSION.to_owned(),
+                url: format!("{KOTLIN_BASE}/{KOTLIN_VERSION}/kotlin-server-{KOTLIN_VERSION}{end}"),
+                sha256: sha256.to_owned(),
+            })
+        }
     }
 }
 
@@ -200,7 +245,8 @@ pub fn from_setting(key: &str, v: &Value) -> Result<Download, String> {
     if !core_fetch::is_sha256(&d.sha256) {
         return Err(format!("`{key}.sha256` must be a 64-digit hex SHA-256"));
     }
-    archive_name(&d.url).ok_or_else(|| format!("`{key}.url` must end in .tar.gz, .tgz or .zip"))?;
+    archive_name(&d.url)
+        .ok_or_else(|| format!("`{key}.url` must end in .tar.gz, .tgz, .zip or .sit"))?;
     Ok(d)
 }
 
@@ -242,7 +288,14 @@ mod tests {
             archive_name(&d.url).as_deref(),
             Some("jdt-language-server-1.40.0-202409261450.tar.gz")
         );
-        assert!(pinned(Language::Kotlin).is_none());
+        for os in ["macos", "linux", "windows"] {
+            for arch in ["aarch64", "x86_64"] {
+                let (end, sha) = kotlin_archive(os, arch).unwrap();
+                assert!(core_fetch::is_sha256(sha), "{os} {arch}");
+                assert!(archive_name(&format!("https://m/k{end}")).is_some());
+            }
+        }
+        assert!(kotlin_archive("freebsd", "x86_64").is_none());
         assert!(core_fetch::is_sha256(JAVA_DEBUG_SHA256));
         assert!(JAVA_DEBUG_URL.ends_with(".jar") && JAVA_DEBUG_URL.contains(JAVA_DEBUG_VERSION));
     }

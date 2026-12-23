@@ -37,12 +37,16 @@ fn fake_jdtls() -> Vec<u8> {
     ])
 }
 
-/// kotlin-lsp releases unpack to a directory with the launchers.
+/// Kotlin server releases unpack to a directory with the launcher in `bin`.
 fn fake_kotlin() -> Vec<u8> {
     tar_gz(&[
-        ("kotlin-lsp/kotlin-lsp.sh".into(), b"#!/bin/sh\n", 0o755),
-        ("kotlin-lsp/kotlin-lsp.cmd".into(), b"@echo off\r\n", 0o644),
-        ("kotlin-lsp/lib/a.jar".into(), b"jar", 0o644),
+        (
+            "kotlin-server/bin/intellij-server".into(),
+            b"#!/bin/sh\n",
+            0o755,
+        ),
+        ("kotlin-server/bin/intellij-server.exe".into(), b"MZ", 0o644),
+        ("kotlin-server/lib/a.jar".into(), b"jar", 0o644),
     ])
 }
 
@@ -81,13 +85,6 @@ async fn installs_servers_where_the_module_finds_them() {
     // Nothing installed yet.
     let s = p.invoke("lsp.servers", Value::Null).await.unwrap();
     assert!(s["java"]["jdtls"].is_null(), "{s}");
-
-    // kotlin-lsp has no pinned release: it needs a configured download.
-    let err = p
-        .invoke("lsp.install", json!({ "language": "kotlin" }))
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("lsp.kotlin.download"), "{err}");
 
     // A wrong checksum installs nothing.
     set(

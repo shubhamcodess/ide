@@ -18,6 +18,7 @@ pub mod edit;
 pub mod format;
 pub mod install;
 pub mod java;
+pub mod kotlin;
 pub mod lombok;
 mod module;
 pub mod nav;

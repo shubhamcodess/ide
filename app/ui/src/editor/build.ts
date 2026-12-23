@@ -8,7 +8,7 @@ import { notify } from "../core/notify";
 import { call, subscribe } from "../core/rpc";
 import { isTrusted, trust } from "../core/trust";
 import { BUILD_FILE } from "../views/fileKinds";
-import { restartAll, setNoLibraries } from "./lsp";
+import { LANGS, restartAll, setNoLibraries } from "./lsp";
 import { activeFile, openEditors } from "./state";
 
 export interface Build {
@@ -97,7 +97,7 @@ export async function loadBuild(file: string): Promise<void> {
       });
       return;
     }
-    setNoLibraries(false);
+    for (const l of LANGS) setNoLibraries(l, false);
     if (r.restart) await restartAll();
     const n = r.libraries ?? 0;
     notify({

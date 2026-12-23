@@ -21,7 +21,8 @@ impl Format {
         let n = name.to_ascii_lowercase();
         if n.ends_with(".tar.gz") || n.ends_with(".tgz") {
             Some(Self::TarGz)
-        } else if n.ends_with(".zip") {
+        } else if n.ends_with(".zip") || n.ends_with(".sit") {
+            // JetBrains names its zip archives for macOS `.sit`.
             Some(Self::Zip)
         } else {
             None
@@ -163,6 +164,7 @@ fn unpack_zip(archive: &Path, into: &Path, budget: &mut Budget) -> Result<(), Fe
     let file = std::fs::File::open(archive)?;
     let mut z =
         zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| bad(e.to_string()))?;
+    let mut links = Vec::new();
     for i in 0..z.len() {
         let mut f = z.by_index(i).map_err(|e| bad(e.to_string()))?;
         budget.entry()?;
@@ -172,9 +174,15 @@ fn unpack_zip(archive: &Path, into: &Path, budget: &mut Budget) -> Result<(), Fe
             .ok_or_else(|| bad(format!("unsafe path `{name}`")))
             .and_then(|p| checked(&p))?;
         if f.is_symlink() {
-            return Err(bad(format!(
-                "`{name}` is a symbolic link; links in zip archives are not supported"
-            )));
+            let mut target = String::new();
+            (&mut f).take(MAX_LINK_BYTES).read_to_string(&mut target)?;
+            budget.bytes(target.len() as u64)?;
+            let base = rel.parent().map(Path::to_path_buf).unwrap_or_default();
+            if target.is_empty() || !stays_inside(&base, Path::new(&target)) {
+                return Err(bad(format!("link `{name}` points outside the archive")));
+            }
+            links.push((rel, target));
+            continue;
         }
         let out = into.join(&rel);
         if f.is_dir() {
@@ -194,6 +202,38 @@ fn unpack_zip(archive: &Path, into: &Path, budget: &mut Budget) -> Result<(), Fe
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&out, std::fs::Permissions::from_mode(mode & 0o755))?;
         }
+    }
+    // After every file, so that none is written through a link.
+    make_links(into, &links)
+}
+
+/// Longest link target accepted in a zip archive.
+const MAX_LINK_BYTES: u64 = 4096;
+
+fn make_links(into: &Path, links: &[(PathBuf, String)]) -> Result<(), FetchError> {
+    if links.is_empty() {
+        return Ok(());
+    }
+    let root = into.canonicalize()?;
+    for (rel, target) in links {
+        let out = into.join(rel);
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)?;
+            // An earlier link must not lead a later one out.
+            if !parent.canonicalize()?.starts_with(&root) {
+                return Err(bad(format!(
+                    "link `{}` points outside the archive",
+                    rel.display()
+                )));
+            }
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, &out)?;
+        #[cfg(not(unix))]
+        return Err(bad(format!(
+            "`{}` is a symbolic link to `{target}`; links are not supported on this system",
+            out.display()
+        )));
     }
     Ok(())
 }
@@ -306,6 +346,7 @@ mod tests {
         assert_eq!(Format::of("a.tar.gz"), Some(Format::TarGz));
         assert_eq!(Format::of("A.TGZ"), Some(Format::TarGz));
         assert_eq!(Format::of("b.zip"), Some(Format::Zip));
+        assert_eq!(Format::of("b.sit"), Some(Format::Zip));
         assert_eq!(Format::of("c.msi"), None);
     }
 
@@ -329,5 +370,39 @@ mod tests {
         assert!(checked(Path::new("../a")).is_err());
         assert!(checked(Path::new("/a")).is_err());
         assert!(checked(Path::new(".")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_in_a_zip_are_made_when_they_stay_inside() {
+        use std::io::Write;
+        let t = tempfile::tempdir().unwrap();
+        let made = |name: &str, links: &[(&str, &str)]| {
+            let archive = t.path().join(format!("{name}.zip"));
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            z.start_file("top/base/LICENSE", o).unwrap();
+            z.write_all(b"text").unwrap();
+            for (at, to) in links {
+                z.add_symlink(*at, *to, o).unwrap();
+            }
+            z.finish().unwrap();
+            let dest = t.path().join(name);
+            install(&archive, Format::Zip, &dest, Limits::default()).map(|()| dest)
+        };
+        let ok = made("ok", &[("top/sql/LICENSE", "../base/LICENSE")]).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(ok.join("sql/LICENSE")).unwrap(),
+            "text"
+        );
+        for (name, links) in [
+            ("up", &[("top/x", "../../etc")][..]),
+            ("absolute", &[("top/x", "/etc")][..]),
+            // `b` is the folder itself, so `b/..` leaves it though it does not look so.
+            ("chain", &[("b", "."), ("a", "b/.."), ("a/evil", "b")][..]),
+        ] {
+            assert!(made(name, links).is_err(), "{name}");
+            assert!(!t.path().join(name).exists() && !t.path().join("evil").exists());
+        }
     }
 }

@@ -256,7 +256,7 @@ pub fn write_shadow(
     })
 }
 
-fn write_if_changed(path: &Path, text: &str) -> std::io::Result<bool> {
+pub(crate) fn write_if_changed(path: &Path, text: &str) -> std::io::Result<bool> {
     if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
         return Ok(false);
     }

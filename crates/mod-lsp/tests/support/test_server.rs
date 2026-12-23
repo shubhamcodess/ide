@@ -82,6 +82,12 @@ fn main() {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     let mut shut = false;
+    // Started as the Kotlin server is, it behaves like it: it is asked for
+    // diagnostics, answers "nothing" until it is ready, and writes the text
+    // of a completion itself.
+    let asked = std::env::args().any(|a| a.starts_with("--system-path="));
+    let mut texts = std::collections::HashMap::<String, String>::new();
+    let mut questions = 0;
     while let Some(msg) = read(&mut input) {
         let id = msg.get("id").cloned();
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
@@ -97,7 +103,65 @@ fn main() {
                 &json!({ "jsonrpc": "2.0", "id": id, "result": result }),
             );
         };
+        if asked && method.starts_with("textDocument/did") {
+            let text = p
+                .pointer("/textDocument/text")
+                .or_else(|| p.pointer("/contentChanges/0/text"));
+            texts.insert(
+                uri,
+                text.and_then(Value::as_str).unwrap_or_default().to_owned(),
+            );
+            continue;
+        }
         match method {
+            "initialize" if asked => reply(
+                &mut out,
+                json!({ "capabilities": { "textDocumentSync": 1, "hoverProvider": true, "completionProvider": {}, "diagnosticProvider": {}, "executeCommandProvider": { "commands": ["test.complete"] } }, "serverInfo": { "name": std::env::var("IJ_JAVA_OPTIONS").unwrap_or_default() } }),
+            ),
+            "textDocument/diagnostic" => {
+                questions += 1;
+                let mut items = Vec::new();
+                if questions > 2 && texts.get(&uri).is_some_and(|t| t.contains("ERROR")) {
+                    items.push(json!({ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 1 } }, "severity": 1, "message": "found ERROR" }));
+                }
+                reply(&mut out, json!({ "kind": "full", "items": items }));
+                if questions == 2 {
+                    send(
+                        &mut out,
+                        &json!({ "jsonrpc": "2.0", "method": "intellij/ready-for-test", "params": {} }),
+                    );
+                }
+            }
+            "textDocument/completion" if asked => reply(
+                &mut out,
+                json!({ "isIncomplete": true, "items": [{
+                    "label": "listOf",
+                    "labelDetails": { "detail": "() (kotlin.collections)", "description": "List<T>" },
+                    "textEdit": { "newText": "", "range": { "start": { "line": 1, "character": 5 }, "end": { "line": 1, "character": 5 } } },
+                    "command": { "title": "Apply", "command": "test.complete", "arguments": [uri] },
+                }] }),
+            ),
+            "workspace/executeCommand" if asked => {
+                let u = p["arguments"][0].as_str().unwrap_or_default().to_owned();
+                send(
+                    &mut out,
+                    &json!({ "jsonrpc": "2.0", "id": "s1", "method": "workspace/applyEdit", "params": { "edit": changes(&u, json!([{ "range": { "start": { "line": 1, "character": 5 }, "end": { "line": 1, "character": 5 } }, "newText": "f()" }])) } }),
+                );
+                send(
+                    &mut out,
+                    &json!({ "jsonrpc": "2.0", "id": "s2", "method": "window/showDocument", "params": { "uri": u, "selection": { "start": { "line": 1, "character": 7 }, "end": { "line": 1, "character": 7 } } } }),
+                );
+                while let Some(m) = read(&mut input) {
+                    if m.get("id") == Some(&json!("s2")) && m.get("method").is_none() {
+                        break;
+                    }
+                }
+                reply(&mut out, json!(true));
+            }
+            "workspace/textDocumentContent" => reply(
+                &mut out,
+                json!({ "text": "package kotlin.io\n\npublic fun println()\n" }),
+            ),
             "initialize" => reply(
                 &mut out,
                 json!({ "capabilities": { "textDocumentSync": 1, "hoverProvider": true, "definitionProvider": true, "completionProvider": {}, "implementationProvider": true, "typeDefinitionProvider": true, "callHierarchyProvider": true, "typeHierarchyProvider": true, "signatureHelpProvider": { "triggerCharacters": ["("] }, "codeActionProvider": { "resolveProvider": true }, "renameProvider": { "prepareProvider": true }, "documentFormattingProvider": true, "documentRangeFormattingProvider": true, "executeCommandProvider": { "commands": ["test.fix"] } }, "serverInfo": { "name": "test-server" } }),

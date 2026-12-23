@@ -9,7 +9,7 @@ import { openPalette } from "../core/palette";
 import { status } from "../core/rpc";
 import { encodingLabel } from "../editor/encoding";
 import { goTo } from "../editor/goto";
-import { checking, lspLabel, lspState } from "../editor/lsp";
+import { checking, LANGS, lspLabel, lspState, SERVERS } from "../editor/lsp";
 import { activeFile, activeOutline, cursor, encodings, lineWho, work } from "../editor/state";
 import { scopeChain } from "../editor/sticky";
 import { Icon, type IconName } from "../kit/icons";
@@ -271,23 +271,25 @@ export function StatusLine() {
           </button>
         )}
       </Show>
-      <Show when={lspState() !== "off"}>
-        <button
-          type="button"
-          class="st st-btn"
-          classList={{
-            "s-danger": lspState() === "error" || lspState() === "missing",
-            "s-warn":
-              ["starting", "libraries", "installing"].includes(lspState()) ||
-              (lspState() === "ready" && checking()),
-          }}
-          onClick={() => runCommand("java.server.menu")}
-          title="Java language server: status and actions"
-          aria-label={`Java language server: ${lspLabel()}`}
-        >
-          <Icon name="memory" size={13} /> Java: {lspLabel()}
-        </button>
-      </Show>
+      <For each={LANGS.filter((l) => lspState(l) !== "off")}>
+        {(l) => (
+          <button
+            type="button"
+            class="st st-btn"
+            classList={{
+              "s-danger": lspState(l) === "error" || lspState(l) === "missing",
+              "s-warn":
+                ["starting", "libraries", "installing"].includes(lspState(l)) ||
+                (lspState(l) === "ready" && checking(l)),
+            }}
+            onClick={() => runCommand(`${l}.server.menu`)}
+            title={`${SERVERS[l].name} language server: status and actions`}
+            aria-label={`${SERVERS[l].name} language server: ${lspLabel(l)}`}
+          >
+            <Icon name="memory" size={13} /> {SERVERS[l].name}: {lspLabel(l)}
+          </button>
+        )}
+      </For>
       <Show when={problemCount() > 0}>
         <button
           type="button"

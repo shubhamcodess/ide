@@ -8,7 +8,7 @@ import { keyFor } from "../core/keymap";
 import { openView } from "../core/layout";
 import { Icon } from "../kit/icons";
 import { BuildReload } from "./BuildReload";
-import { lspState } from "./lsp";
+import { langOf, lspState } from "./lsp";
 import { isLibrary } from "./navigate";
 import { problems, setWrapLines, work, wrapLines } from "./state";
 import type { EditorSurface } from "./surface";
@@ -63,8 +63,12 @@ function Problems(p: ToolProps) {
     <Show
       when={counts().any}
       fallback={
-        // A Java file is clean only once its server has looked at it.
-        <Show when={isLibrary(p.root) || !p.path.endsWith(".java") || lspState() === "ready"}>
+        // A Java or Kotlin file is clean only once its server has looked at it.
+        <Show
+          when={
+            isLibrary(p.root) || !langOf(p.path) || lspState(langOf(p.path) ?? "java") === "ready"
+          }
+        >
           <span class="etool etool-ok" title="No problems in this file">
             <Icon name="check" size={13} />
           </span>

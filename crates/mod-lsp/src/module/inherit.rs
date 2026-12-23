@@ -328,6 +328,7 @@ impl Inner {
     /// (`down`, how many) or above it (`up`, the types that declare it).
     pub(super) async fn inheritance(&self, q: FileParams) -> Result<Value, PluginError> {
         let (server, uri) = self.ensure_open(&q.path).await?;
+        server.settled().await?;
         let all = self.symbols_of(&server, &uri).await?;
         // Types first: only the methods of a type with something below it can
         // be implemented or overridden, and most types have nothing below.
@@ -381,6 +382,7 @@ impl Inner {
     /// Where an arrow leads: each target with its class and package.
     pub(super) async fn relatives(&self, q: RelativesParams) -> Result<Value, PluginError> {
         let (server, uri) = self.ensure_open(&q.path).await?;
+        server.settled().await?;
         let own = self.symbols_of(&server, &uri).await?;
         let (line, character) = (u64::from(q.line), u64::from(q.character));
         // On a declaration's own name that declaration is not an answer; on a

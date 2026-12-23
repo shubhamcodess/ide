@@ -11,12 +11,40 @@ import { notify } from "../core/notify";
 import { call, subscribe } from "../core/rpc";
 import type { Issue, TextEdit } from "./doc";
 
-/** off: no Java file opened yet; stopped: stopped by the person (or idle). */
+/** The languages with a server, and what is said about each. */
+export type Lang = "java" | "kotlin";
+export const SERVERS: Record<Lang, { name: string; server: string; size: string; from: string }> = {
+  java: { name: "Java", server: "Eclipse JDT LS", size: "50 MB", from: "eclipse.org" },
+  kotlin: {
+    name: "Kotlin",
+    server: "JetBrains' Kotlin server (alpha)",
+    size: "370 MB, 1.2 GB on disk",
+    from: "jetbrains.com",
+  },
+};
+export const LANGS = Object.keys(SERVERS) as Lang[];
+/** The language whose server looks after a file. Build scripts (`.kts`) are not part of the code. */
+export const langOf = (path: string): Lang | null =>
+  /\.java$/i.test(path) ? "java" : /\.kt$/i.test(path) ? "kotlin" : null;
+
+/** One value for each language. */
+function perLang<T>(first: T) {
+  const all = Object.fromEntries(LANGS.map((l) => [l, createSignal<T>(first)])) as Record<
+    Lang,
+    ReturnType<typeof createSignal<T>>
+  >;
+  return [
+    (lang: Lang = "java") => all[lang][0](),
+    (lang: Lang, value: T) => void all[lang][1](() => value),
+  ] as const;
+}
+
+/** off: no file of the language opened yet; stopped: stopped by the person (or idle). */
 export type LspState =
   "off" | "starting" | "libraries" | "ready" | "stopped" | "missing" | "installing" | "error";
-export const [lspState, setLspState] = createSignal<LspState>("off");
+export const [lspState, setLspState] = perLang<LspState>("off");
 /** Why the server last stopped when the daemon stopped it (idle, cap, exited). */
-export const [stopReason, setStopReason] = createSignal<string | null>(null);
+export const [stopReason, setStopReason] = perLang<string | null>(null);
 
 const REASON: Record<string, string> = {
   idle: "stopped (idle)",
@@ -24,29 +52,35 @@ const REASON: Record<string, string> = {
   exited: "stopped (exited)",
 };
 /** The server runs but has not yet looked at the text as it is now. */
-export const [checking, setChecking] = createSignal(false);
+export const [checking, setChecking] = perLang(false);
 /** The status line's word for the server's state. */
-export const lspLabel = () =>
-  lspState() === "ready" && checking()
+export const lspLabel = (lang: Lang = "java") =>
+  lspState(lang) === "ready" && checking(lang)
     ? "checking"
-    : lspState() === "stopped"
-      ? (REASON[stopReason() ?? ""] ?? "stopped")
-      : LSP_LABEL[lspState()];
+    : lspState(lang) === "stopped"
+      ? (REASON[stopReason(lang) ?? ""] ?? "stopped")
+      : LSP_LABEL[lspState(lang)];
 
+interface Stopped {
+  reason?: string;
+  language?: Lang;
+}
 let watching = false;
 /** The daemon stops idle servers on its own; the status line follows. */
 function watchStops() {
   if (watching) return;
   watching = true;
   void subscribe(["lsp.stopped", "lsp.preparing"], (e) => {
-    if (e.topic === "lsp.preparing" && lspState() === "starting") setLspState("libraries");
+    if (e.topic === "lsp.preparing")
+      for (const l of LANGS) if (lspState(l) === "starting") setLspState(l, "libraries");
     if (e.topic !== "lsp.stopped") return;
-    const p = e.payload as { data?: { reason?: string }; reason?: string } | undefined;
+    const p = e.payload as ({ data?: Stopped } & Stopped) | undefined;
     const reason = p?.data?.reason ?? p?.reason;
+    const lang = p?.data?.language ?? p?.language ?? "java";
     if (!reason || reason === "request") return;
-    for (const f of live) f.detach();
-    setStopReason(reason);
-    setLspState("stopped");
+    for (const f of live) if (f.lang === lang) f.detach();
+    setStopReason(lang, reason);
+    setLspState(lang, "stopped");
   }).catch(() => {
     watching = false;
   });
@@ -54,10 +88,10 @@ function watchStops() {
 
 const told = new Set<string>();
 /** The last opened repository's libraries are unknown: names from them are unresolved, not wrong. */
-export const [noLibraries, setNoLibraries] = createSignal(false);
+export const [noLibraries, setNoLibraries] = perLang(false);
 /** Once per server: its libraries could not be resolved, so imports will show as errors. */
-function tellLibraries(service?: string, error?: string, untrusted?: boolean) {
-  setNoLibraries(Boolean(error));
+function tellLibraries(lang: Lang, service?: string, error?: string, untrusted?: boolean) {
+  setNoLibraries(lang, Boolean(error));
   // The trust question is already on screen.
   if (!service || !error || untrusted || told.has(service)) return;
   told.add(service);
@@ -94,6 +128,11 @@ export interface CompletionItem {
   detail?: string;
   insert?: string;
   sort?: string;
+  /** Beside the label: what it takes, and what it gives. */
+  signature?: string | null;
+  result?: string | null;
+  /** The server writes the text itself (`resolveCompletion`), brackets and import included. */
+  by_server?: boolean;
 }
 
 export type LocateKind = "definition" | "implementation" | "type_definition" | "references";
@@ -103,7 +142,7 @@ export interface Location {
   range: { start: { line: number; character: number }; end: { line: number; character: number } };
 }
 
-let asked = false;
+const asked = new Set<Lang>();
 const live = new Set<LspFile>();
 const busy = new Set<LspFile>();
 
@@ -141,53 +180,59 @@ async function follow() {
     following = false;
   }
 }
-let installing: Promise<void> | null = null;
+const installing = new Map<Lang, Promise<void>>();
 
-function askInstall(retry: () => void) {
-  if (asked) return;
-  asked = true;
-  setLspState("missing");
+function askInstall(lang: Lang, retry: () => void) {
+  if (asked.has(lang)) return;
+  asked.add(lang);
+  setLspState(lang, "missing");
+  const s = SERVERS[lang];
   notify({
     kind: "error",
-    text: "Java code intelligence needs Eclipse JDT LS (about 50 MB, downloaded from eclipse.org and checked by hash).",
-    actions: [{ label: "Install", run: () => void install().then(retry) }],
+    text: `${s.name} code intelligence needs ${s.server} (about ${s.size}, downloaded from ${s.from} and checked by hash).`,
+    actions: [{ label: "Install", run: () => void install(lang).then(retry) }],
   });
 }
 
-export function install(): Promise<void> {
-  if (installing) return installing;
-  setLspState("installing");
-  // Downloads and unpacks about 50 MB: allow up to ten minutes.
-  installing = call("lsp.install", { language: "java" }, 600_000)
+export function install(lang: Lang = "java"): Promise<void> {
+  const now = installing.get(lang);
+  if (now) return now;
+  setLspState(lang, "installing");
+  const { server } = SERVERS[lang];
+  // Hundreds of megabytes over a slow line take long.
+  const made = call("lsp.install", { language: lang }, 3_600_000)
     .then(() => {
-      notify({ kind: "success", text: "Eclipse JDT LS installed." });
-      setLspState("starting");
+      notify({ kind: "success", text: `${server} installed.` });
+      setLspState(lang, "starting");
     })
     .catch((e: Error) => {
-      setLspState("error");
-      notify({ kind: "error", text: `Could not install JDT LS: ${e.message}` });
+      setLspState(lang, "error");
+      notify({ kind: "error", text: `Could not install ${server}: ${e.message}` });
     })
     .finally(() => {
-      installing = null;
-      asked = false;
+      installing.delete(lang);
+      asked.delete(lang);
     });
-  return installing;
+  installing.set(lang, made);
+  return made;
 }
 
-const toIssue = (d: LspDiagnostic): Issue => ({
+const toIssue = (lang: Lang, d: LspDiagnostic): Issue => ({
   range: {
     start: { line: d.range.start.line, col: d.range.start.character },
     end: { line: d.range.end.line, col: d.range.end.character },
   },
   message: d.message,
-  source: "Java",
+  source: SERVERS[lang].name,
   severity:
     d.severity === 2
       ? "warning"
       : d.severity && d.severity > 2
         ? "info"
-        : noLibraries() &&
-            /cannot be resolved|is undefined for the type|is not a member of/.test(d.message)
+        : noLibraries(lang) &&
+            /cannot be resolved|is undefined for the type|is not a member of|^Unresolved reference/.test(
+              d.message,
+            )
           ? "unresolved"
           : "error",
 });
@@ -199,12 +244,14 @@ export class LspFile {
   private disposed = false;
   private pulls = 0;
   private starting = false;
+  readonly lang: Lang;
 
   constructor(
     readonly path: string,
     private readonly onDiagnostics: (issues: Issue[], current: boolean) => void,
     readonly text: () => string,
   ) {
+    this.lang = langOf(path) ?? "java";
     live.add(this);
     watchStops();
   }
@@ -221,7 +268,7 @@ export class LspFile {
   async start(text: string) {
     this.starting = true;
     try {
-      if (lspState() !== "ready") setLspState("starting");
+      if (lspState(this.lang) !== "ready") setLspState(this.lang, "starting");
       // The first start in a repository may resolve its libraries with Maven or Gradle.
       const r = await call<{
         server?: { service?: string; detail?: { classpath_error?: string; untrusted?: boolean } };
@@ -234,9 +281,9 @@ export class LspFile {
       }
       this.open = true;
       const detail = r.server?.detail;
-      tellLibraries(r.server?.service, detail?.classpath_error, detail?.untrusted);
-      setStopReason(null);
-      setLspState("ready");
+      tellLibraries(this.lang, r.server?.service, detail?.classpath_error, detail?.untrusted);
+      setStopReason(this.lang, null);
+      setLspState(this.lang, "ready");
       // What was typed while it started.
       if (this.text() !== text) await this.send();
       else void this.pull();
@@ -244,8 +291,8 @@ export class LspFile {
     } catch (e) {
       this.starting = false;
       const m = e instanceof Error ? e.message : String(e);
-      if (NOT_INSTALLED.test(m)) askInstall(() => void this.start(this.text()));
-      else setLspState("error");
+      if (NOT_INSTALLED.test(m)) askInstall(this.lang, () => void this.start(this.text()));
+      else setLspState(this.lang, "error");
     }
   }
 
@@ -253,7 +300,8 @@ export class LspFile {
   changed() {
     if (!this.open) {
       // Stopped by the daemon (idle): typing starts it again, quietly.
-      if (!this.starting && lspState() === "stopped" && stopReason()) void this.start(this.text());
+      if (!this.starting && lspState(this.lang) === "stopped" && stopReason(this.lang))
+        void this.start(this.text());
       return;
     }
     clearTimeout(this.timer);
@@ -281,7 +329,10 @@ export class LspFile {
   told(list: LspDiagnostic[], current: boolean) {
     // Not about the text here when some of it is still to be sent.
     if (!this.open || this.disposed || this.timer || !current) return;
-    this.onDiagnostics(list.map(toIssue), true);
+    this.onDiagnostics(
+      list.map((d) => toIssue(this.lang, d)),
+      true,
+    );
   }
 
   /** Asks until the server has looked at this text: in a large repository that may take minutes. */
@@ -298,7 +349,10 @@ export class LspFile {
         if (this.disposed || !this.open || mine !== this.pulls) return;
         const current = r.current !== false;
         if (current || r.diagnostics?.length)
-          this.onDiagnostics((r.diagnostics ?? []).map(toIssue), current);
+          this.onDiagnostics(
+            (r.diagnostics ?? []).map((d) => toIssue(this.lang, d)),
+            current,
+          );
         if (current) return;
         // A server that is going away answers at once.
         await new Promise((done) => setTimeout(done, 200));
@@ -314,7 +368,10 @@ export class LspFile {
   private setBusy(on: boolean) {
     if (on) busy.add(this);
     else busy.delete(this);
-    setChecking(busy.size > 0);
+    setChecking(
+      this.lang,
+      [...busy].some((f) => f.lang === this.lang),
+    );
   }
 
   /** Whether an absolute path (the server resolves links, so `/private/var` for `/var`) is this file. */
@@ -355,17 +412,22 @@ export class LspFile {
     }
   }
 
-  /** Edits a picked completion also needs, such as its import (`doc.edit` shape). */
-  async resolveCompletion(index: number): Promise<TextEdit[]> {
-    if (!this.open) return [];
+  /**
+   * Edits a picked completion also needs, such as its import (`doc.edit`
+   * shape); all of it when the server writes the text, with where the cursor goes.
+   */
+  async resolveCompletion(
+    index: number,
+  ): Promise<{ edits: TextEdit[]; cursor?: { line: number; col: number } | null }> {
+    if (!this.open) return { edits: [] };
     try {
-      const r = await call<{ edits?: TextEdit[] }>("lsp.completion_resolve", {
-        path: this.path,
-        index,
-      });
-      return r.edits ?? [];
+      const r = await call<{
+        edits?: TextEdit[];
+        cursor?: { line: number; col: number } | null;
+      }>("lsp.completion_resolve", { path: this.path, index });
+      return { edits: r.edits ?? [], cursor: r.cursor };
     } catch {
-      return [];
+      return { edits: [] };
     }
   }
 
@@ -434,26 +496,32 @@ export class LspFile {
   }
 }
 
-/** Start (or restart after a stop) the server for every open Java file. */
-export async function startAll() {
-  for (const f of live) await f.start(f.text());
-  if (!live.size) notify({ kind: "info", text: "Open a Java file to start its language server." });
+/** Start (or restart after a stop) the server for every open file of a language, or of all. */
+export async function startAll(lang?: Lang) {
+  const files = [...live].filter((f) => !lang || f.lang === lang);
+  for (const f of files) await f.start(f.text());
+  if (!files.length)
+    notify({
+      kind: "info",
+      text: `Open a ${lang ? SERVERS[lang].name : "Java or Kotlin"} file to start its language server.`,
+    });
 }
 
-/** Stop every running server; its memory is released at once. */
-export async function stopAll() {
+/** Stop the running servers of a language, or all; their memory is released at once. */
+export async function stopAll(lang?: Lang) {
+  const used = LANGS.filter((l) => (lang ? l === lang : lspState(l) !== "off"));
   try {
-    await call("lsp.stop", {});
+    await call("lsp.stop", lang ? { language: lang } : {});
   } catch {
     // Already stopped.
   }
-  for (const f of live) f.detach();
-  setLspState("stopped");
+  for (const f of live) if (!lang || f.lang === lang) f.detach();
+  for (const l of used) setLspState(l, "stopped");
 }
 
-export async function restartAll() {
-  await stopAll();
-  await startAll();
+export async function restartAll(lang?: Lang) {
+  await stopAll(lang);
+  await startAll(lang);
 }
 
 export const LSP_LABEL: Record<LspState, string> = {

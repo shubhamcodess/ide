@@ -2,11 +2,11 @@
 import { Show } from "solid-js";
 import { reviewOf } from "../core/review";
 import { askLater, trust, undecided } from "../core/trust";
-import { lspState, restartAll } from "../editor/lsp";
+import { LANGS, lspState, restartAll } from "../editor/lsp";
 
 export function TrustBar() {
   const yes = async (root: string) => {
-    if ((await trust(root)) && lspState() !== "off") await restartAll();
+    if ((await trust(root)) && LANGS.some((l) => lspState(l) !== "off")) await restartAll();
   };
   return (
     <Show when={undecided()}>
