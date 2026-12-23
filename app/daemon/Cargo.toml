@@ -15,6 +15,7 @@ core-kernel = { path = "../../crates/core-kernel", features = ["os-keychain"] }
 core-product.workspace = true
 core-secrets.workspace = true
 core-settings.workspace = true
+host-github.workspace = true
 mod-editor = { path = "../../crates/mod-editor" }
 mod-terminal = { path = "../../crates/mod-terminal" }
 mod-toolchains = { path = "../../crates/mod-toolchains" }

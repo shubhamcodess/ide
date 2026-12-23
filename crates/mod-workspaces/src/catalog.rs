@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 
 use catalog_github::{CatalogRepo, Filter, GITHUB_COM_API, GitHubSource, cache_file};
-use plugin_sdk::{ModuleContext, Secret};
+use plugin_sdk::{ModuleContext, Peek, Secret};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -109,12 +109,28 @@ pub(crate) async fn source_remove(m: &WorkspacesModule, ctx: &ModuleContext, p: 
     Ok(json!({ "removed": p.id }))
 }
 
+/// Where the token of a source lies; `None` when its keychain is locked. The
+/// access module knows, and renews an App's key, which lasts an hour, first.
+async fn token_of(ctx: &ModuleContext, id: &str) -> R<Option<String>> {
+    match ctx.invoke("access.for", json!({ "key": id })).await {
+        Ok(a) if a["tried"][0]["why"] == "locked" => Ok(None),
+        Ok(a) => Ok(Some(
+            str_field(&a, "secret").map_or_else(|| format!("catalog/{id}"), str::to_owned),
+        )),
+        Err(plugin_sdk::PluginError::UnknownCommand(_)) => Ok(Some(format!("catalog/{id}"))),
+        Err(e) => Err(e),
+    }
+}
+
 /// The configured sources, and whether the GitHub CLI could provide a sign-in.
 pub(crate) async fn source_list(m: &WorkspacesModule, ctx: &ModuleContext) -> R<Value> {
     let mut out = Vec::new();
     for (id, base) in sources(ctx).await? {
         let repos = m.catalog_of(ctx, &id, &base).map_or(0, |c| c.len());
-        let signed_in = ctx.secret(&format!("catalog/{id}"))?.is_some();
+        let signed_in = match token_of(ctx, &id).await? {
+            Some(at) => ctx.peek_secret(&at)? != Peek::Absent,
+            None => true,
+        };
         out.push(json!({ "id": id, "api_base": base, "signed_in": signed_in, "repos": repos }));
     }
     Ok(json!({ "sources": out, "cli": crate::local::gh().is_some() }))
@@ -180,14 +196,19 @@ pub(crate) async fn sync(m: &WorkspacesModule, ctx: &ModuleContext, p: Value) ->
     let mut reports = Vec::new();
     for (id, base) in targets {
         ctx.check_network(host_of(&base))?;
-        // An App's key lasts an hour: the access module renews it first.
-        match ctx.invoke("access.for", json!({ "key": id })).await {
-            Ok(_) | Err(plugin_sdk::PluginError::UnknownCommand(_)) => {}
-            Err(e) => return Err(e),
-        }
-        let token = ctx
-            .secret(&format!("catalog/{id}"))?
-            .ok_or_else(|| fail(format!("no token stored for source `{id}`")))?;
+        let found = match token_of(ctx, &id).await? {
+            Some(at) => ctx.peek_secret(&at)?,
+            None => Peek::Locked,
+        };
+        let token = match found {
+            Peek::Here(t) => t,
+            Peek::Absent => return Err(fail(format!("no token stored for source `{id}`"))),
+            Peek::Locked => {
+                return Err(fail(format!(
+                    "the keychain keeps `{id}` locked; unlock it in Settings, Accounts"
+                )));
+            }
+        };
         let source = GitHubSource::new(&base, cache_file(&data_dir(ctx, "cache")?, &id));
         let (repos, report) = tokio::task::spawn_blocking(move || source.sync(&token))
             .await

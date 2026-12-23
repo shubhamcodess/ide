@@ -11,13 +11,16 @@ publish.workspace = true
 default = ["os-keychain"]
 # OS keychain backends: Credential Manager (Windows), Keychain (macOS),
 # kernel keyutils (Linux; see ADR-0006 for the Secret Service follow-up).
-os-keychain = ["dep:keyring"]
+os-keychain = ["dep:keyring", "dep:security-framework"]
 
 [dependencies]
 core-product.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 keyring = { workspace = true, optional = true, features = ["apple-native", "windows-native", "linux-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { workspace = true, optional = true }
 
 [lints]
 workspace = true

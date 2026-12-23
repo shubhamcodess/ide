@@ -37,13 +37,15 @@ export interface Key extends KeyBrief {
   there: boolean;
   /** Whether its server takes it; `null` when nobody asked since the start. */
   takes: boolean | null;
+  /** The keychain gives it only after asking the person. */
+  locked: boolean;
   limit: Limit | null;
   used_by: Use[];
 }
 /** A key that was asked for a repository and turned down. */
 export interface Tried {
   key: KeyBrief;
-  why: "expired" | "sso" | "unseen" | "right" | "offline" | "wait";
+  why: "locked" | "expired" | "sso" | "unseen" | "right" | "offline" | "wait";
   url: string | null;
   said: string;
 }
@@ -52,6 +54,10 @@ export interface Owner {
   server: string;
   owner: string;
   key: KeyBrief | null;
+  /** Why this one: `owner` is a choice of the person for all of the owner's. */
+  by: string;
+  /** The organisation it was put in. */
+  org: string | null;
   tried: Tried[];
   /** Git itself goes over SSH there. */
   ssh: boolean;
@@ -62,8 +68,16 @@ export interface Binding extends Use {
   key: string;
   by: "you" | "found";
 }
+/** A company or a group: its repositories are opened with its accounts. */
+export interface Org {
+  /** `default` holds the accounts of no organisation. */
+  id: string;
+  name: string;
+  /** Whose repositories are its own: `server/owner`. */
+  owners: string[];
+}
 export interface Keys {
-  orgs: { id: string; name: string }[];
+  orgs: Org[];
   keys: Key[];
   bindings: Binding[];
 }
@@ -220,6 +234,8 @@ export const nameOf = (k: Pick<KeyBrief, "name" | "server">) =>
 /** Why a key does not open something, after its name. */
 export function whyText(t: Tried): string {
   switch (t.why) {
+    case "locked":
+      return "is locked in the keychain";
     case "expired":
       return "is no longer accepted";
     case "sso":
@@ -242,6 +258,18 @@ export function reachPage(k: KeyBrief): string {
   return k.kind === "app" ? `${at}/installations` : `${at}/tokens`;
 }
 
+/** Asks the server with a key; the keychain may ask the person first. */
+export async function unlockKey(k: KeyBrief) {
+  try {
+    const r = await call<Refusal | { key: Key }>("access.key.check", { id: k.id }, 300_000);
+    if (isRefusal(r)) refused({ ...r, key: k.id });
+    else notify({ kind: "success", text: `${r.key.name} works.` });
+  } catch (e) {
+    failed(e);
+  }
+  keysChanged();
+}
+
 /** What can be done when no key opens the repositories of an owner. */
 export function openFix(o: Pick<Owner, "server" | "owner" | "tried">, again: () => void) {
   openPicker({
@@ -256,76 +284,59 @@ export function openFix(o: Pick<Owner, "server" | "owner" | "tried">, again: () 
         run: () => openKeys({ server: o.server, after: again }),
       },
       ...o.tried.flatMap((t): PickItem[] =>
-        t.why === "expired"
+        t.why === "locked"
           ? [
               {
                 id: t.key.id,
-                label: `Renew ${nameOf(t.key)}`,
-                description: KINDS[t.key.kind],
+                label: `Unlock ${nameOf(t.key)}`,
+                description: "the system asks for your keychain password",
                 icon: "lock" as const,
-                run: () => openKeys({ server: o.server, renew: t.key.id, after: again }),
+                run: () => void unlockKey(t.key).then(again),
               },
             ]
-          : t.why === "offline" || t.why === "wait"
-            ? []
-            : [
+          : t.why === "expired"
+            ? [
                 {
                   id: t.key.id,
-                  label: `Allow ${nameOf(t.key)} for ${o.owner} on GitHub`,
-                  description: "opens the page for it",
-                  icon: "server" as const,
-                  run: () => web(t.url ?? reachPage(t.key)),
+                  label: `Renew ${nameOf(t.key)}`,
+                  description: KINDS[t.key.kind],
+                  icon: "lock" as const,
+                  run: () => openKeys({ server: o.server, renew: t.key.id, after: again }),
                 },
-              ],
+              ]
+            : t.why === "offline" || t.why === "wait"
+              ? []
+              : [
+                  {
+                    id: t.key.id,
+                    label: `Allow ${nameOf(t.key)} for ${o.owner} on GitHub`,
+                    description: "opens the page for it",
+                    icon: "server" as const,
+                    run: () => web(t.url ?? reachPage(t.key)),
+                  },
+                ],
       ),
       { id: "again", label: "Look again", icon: "reload" as const, run: again },
     ],
   });
 }
 
-/** Another key for all repositories of an owner. */
-export function pickOwnerKey(o: Owner, keys: KeyBrief[], bindings: Binding[]) {
-  const use = async (k: KeyBrief) => {
-    try {
-      // What was found for single ones would win over the rule for all.
-      for (const b of bindings)
-        if (
-          b.scope === "repo" &&
-          b.way === "https" &&
-          b.server === o.server &&
-          b.value.startsWith(`${o.owner.toLowerCase()}/`)
-        )
-          await call("access.unbind", { ...b });
-      await call("access.bind", { scope: "owner", server: o.server, value: o.owner, key: k.id });
-      keysChanged();
-    } catch (e) {
-      failed(e);
-    }
-  };
-  openPicker({
-    title: `Account for ${o.owner}`,
-    placeholder: "Used for all its repositories",
-    items: () => [
-      ...keys
-        .filter((k) => k.server === o.server && k.kind !== "ssh")
-        .map((k) => {
-          const t = o.tried.find((x) => x.key.id === k.id);
-          return {
-            id: k.id,
-            label: nameOf(k),
-            description: t ? whyText(t) : k.id === o.key?.id ? "used now" : KINDS[k.kind],
-            icon: "lock" as const,
-            run: () => void use(k),
-          };
-        }),
-      {
-        id: "add",
-        label: "Sign in with another account…",
-        icon: "plus" as const,
-        run: () => openKeys({ server: o.server }),
-      },
-    ],
-  });
+/** Another account for all repositories of an owner; `null` finds it by itself. */
+export async function useFor(o: Owner, key: string | null, bindings: Binding[]) {
+  const mine = (b: Binding) =>
+    b.way === "https" &&
+    b.server === o.server &&
+    (b.scope === "repo"
+      ? b.value.startsWith(`${o.owner.toLowerCase()}/`)
+      : b.scope === "owner" && b.value === o.owner.toLowerCase());
+  try {
+    // What was found for single ones would win over the choice for all.
+    for (const b of bindings.filter(mine)) await call("access.unbind", { ...b });
+    if (key) await call("access.bind", { scope: "owner", server: o.server, value: o.owner, key });
+  } catch (e) {
+    failed(e);
+  }
+  keysChanged();
 }
 
 export const KINDS: Record<KeyKind, string> = {

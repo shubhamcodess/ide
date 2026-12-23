@@ -10,6 +10,7 @@
 //! address the client was made for, over HTTPS (or to this computer).
 
 pub mod app;
+pub mod borrow;
 pub mod cli;
 
 use std::collections::HashMap;
@@ -55,6 +56,13 @@ pub enum HostError {
     Wait {
         /// Unix time when asking works again.
         until: u64,
+    },
+    /// The keychain would ask the person before giving the key: never done
+    /// for work that nobody clicked for.
+    #[error("the keychain keeps {name} locked")]
+    Locked {
+        /// Name of the key.
+        name: String,
     },
     /// Not what GitHub documents.
     #[error("unexpected answer from {host}: {message}")]

@@ -3,13 +3,13 @@
 
 use core_git::{RemoteParts, remote_parts, token_origin};
 use host_github::{HostError, may_refresh, now};
-use plugin_sdk::ModuleContext;
+use plugin_sdk::{ModuleContext, Peek};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::explain::{self, Scene, Why};
 use crate::{
-    AccessModule, Key, R, Rights, all_keys, blocking, fail, held, keys, one_key, params, ssh,
+    AccessModule, Key, R, Rights, all_keys, blocking, fail, held, keys, look, one_key, params, ssh,
 };
 
 /// Rights are asked again after this many seconds.
@@ -144,6 +144,10 @@ struct Choice {
     fresh: bool,
     /// Keys that were asked and turned down, with the reason.
     tried: Vec<Value>,
+    /// The organisation that the repository's owner belongs to.
+    org: Option<String>,
+    /// The keys to look with, the likeliest first.
+    order: Vec<Key>,
 }
 
 /// Why a server turned a key down, for the screen.
@@ -151,6 +155,7 @@ fn miss(k: &Key, e: &HostError) -> Value {
     let (why, url) = match e {
         HostError::Offline { .. } | HostError::Decode { .. } => ("offline", None),
         HostError::Wait { .. } => ("wait", None),
+        HostError::Locked { .. } => ("locked", None),
         HostError::Refused { status: 401, .. } => ("expired", None),
         HostError::Refused { sso: Some(u), .. } => ("sso", Some(u.clone())),
         HostError::Refused { message, .. } if message.to_ascii_lowercase().contains("saml") => {
@@ -207,6 +212,8 @@ async fn choose(
         fitting,
         fresh: false,
         tried: Vec::new(),
+        org: None,
+        order: Vec::new(),
     };
     // Plain HTTP to another computer gets no key at all.
     if out.fitting.is_empty() || w.url.starts_with("http://") && ssh {
@@ -222,15 +229,33 @@ async fn choose(
     let groups = groups_of(ctx, w.repo.as_deref().unwrap_or(&repo)).await;
     let binds = ctx
         .query(
-            "SELECT scope, value, key FROM access_bindings WHERE server = ?1 AND way = ?2",
+            "SELECT scope, value, key, by FROM access_bindings WHERE server = ?1 AND way = ?2",
             vec![json!(server), json!(way(ssh))],
         )
         .await?;
+    // An organisation's repositories are opened with its own accounts, when it
+    // has one for that server.
+    let place = format!("{server}/{owner}");
+    out.org = keys::orgs(ctx).await?.iter().find_map(|o| {
+        let has = o["owners"].as_array()?.iter().any(|x| *x == *place);
+        has.then(|| o["id"].as_str().map(str::to_owned))?
+    });
+    out.order.clone_from(&out.fitting);
+    if out.fitting.iter().any(|k| out.org.as_ref() == Some(&k.org)) {
+        out.order.retain(|k| out.org.as_ref() == Some(&k.org));
+    }
+    let own = out.order.len() < out.fitting.len();
     let ruled = |scope: &str, value: &str| {
         let b = binds
             .iter()
             .find(|b| b["scope"] == scope && b["value"] == value)?;
-        out.fitting.iter().find(|k| b["key"] == k.id).cloned()
+        // What was found by looking gives way to what the person says.
+        let among = if b["by"] == "found" {
+            &out.order
+        } else {
+            &out.fitting
+        };
+        among.iter().find(|k| b["key"] == k.id).cloned()
     };
     let rule = ruled("repo", &repo)
         .map(|k| (k, "repo"))
@@ -241,7 +266,11 @@ async fn choose(
                 .map(|k| (k, "group"))
         })
         .or_else(|| ruled("owner", &owner).map(|k| (k, "owner")))
-        .or_else(|| ruled("server", "").map(|k| (k, "server")));
+        .or_else(|| match &out.order[..] {
+            [k] if out.org.as_ref() == Some(&k.org) => Some((k.clone(), "org")),
+            _ => None,
+        })
+        .or_else(|| ruled("server", "").filter(|_| !own).map(|k| (k, "server")));
     if let Some((k, by)) = rule {
         out.key = Some(k);
         out.by = by;
@@ -257,24 +286,23 @@ async fn choose(
         .unwrap_or_default();
     if let Some(k) = source
         .first()
-        .and_then(|r| out.fitting.iter().find(|k| r["source"] == k.id))
+        .and_then(|r| out.order.iter().find(|k| r["source"] == k.id))
     {
         out.key = Some(k.clone());
         out.by = "clone";
         return Ok(out);
     }
-    // ssh finds its key by itself, and asking a server with each is slow.
-    if ssh || !look || repo.is_empty() {
-        return Ok(out);
-    }
     // The likeliest first: the account that owns it.
-    let mut order = out.fitting.clone();
-    order.sort_by_key(|k| {
+    out.order.sort_by_key(|k| {
         !k.login
             .as_deref()
             .is_some_and(|l| l.eq_ignore_ascii_case(&owner))
     });
-    for k in order {
+    // ssh finds its key by itself, and asking a server with each is slow.
+    if ssh || !look || repo.is_empty() {
+        return Ok(out);
+    }
+    for k in out.order.clone() {
         match rights(m, ctx, &k, &repo, false).await? {
             Ok(_) => {
                 record(ctx, "repo", &repo, &k, "found").await?;
@@ -374,6 +402,8 @@ pub(crate) async fn which(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<
             fitting: Vec::new(),
             fresh: false,
             tried: Vec::new(),
+            org: None,
+            order: Vec::new(),
         },
         None => choose(m, ctx, &w, &at, true).await?,
     };
@@ -384,10 +414,16 @@ pub(crate) async fn which(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<
         None
     } else {
         // An App's hourly token is renewed here; a refusal is told by the operation.
-        if k.kind == "app"
-            && let Err(e) = m.token(ctx, k).await?
-        {
-            return Err(fail(format!("{}: {e}", k.name)));
+        match m.token(ctx, k).await? {
+            Err(e @ HostError::Locked { .. }) => {
+                m.heard::<()>(k, &Err(e));
+                let e = HostError::Locked {
+                    name: k.name.clone(),
+                };
+                return Ok(json!({ "key": null, "by": c.by, "tried": [miss(k, &e)] }));
+            }
+            Err(e) if k.kind == "app" => return Err(fail(format!("{}: {e}", k.name))),
+            _ => {}
         }
         Some(k.secret())
     };
@@ -472,7 +508,8 @@ pub(crate) async fn here(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<V
         if ssh {
             w.url = format!("https://{server}/{repo}");
         }
-        let (key, tried) = opened(m, ctx, &w, &repo.to_ascii_lowercase()).await?;
+        let (c, tried) = opened(m, ctx, &w, &repo.to_ascii_lowercase()).await?;
+        let key = c.key.as_ref().map_or(Value::Null, brief);
         let owner = repo.split('/').next().unwrap_or_default();
         let whys: Vec<&str> = tried.iter().filter_map(|t| t["why"].as_str()).collect();
         let id = format!(
@@ -482,7 +519,7 @@ pub(crate) async fn here(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<V
             whys.join(",")
         );
         let line = lines.entry(id).or_insert_with(|| {
-            json!({ "server": server, "owner": owner, "key": key, "tried": tried, "ssh": false, "repos": [] })
+            json!({ "server": server, "owner": owner, "key": key, "by": c.by, "org": c.org, "tried": tried, "ssh": false, "repos": [] })
         });
         if ssh {
             line["ssh"] = json!(true);
@@ -500,7 +537,7 @@ async fn opened(
     ctx: &ModuleContext,
     w: &Where,
     repo: &str,
-) -> R<(Value, Vec<Value>)> {
+) -> R<(Choice, Vec<Value>)> {
     let _one = m.deciding.lock().await;
     let at = remote_parts(&w.url);
     let c = choose(m, ctx, w, &at, false).await?;
@@ -510,23 +547,26 @@ async fn opened(
             .filter(|(at, _)| at + MISS_FOR > now())
             .map(|(_, v)| v.clone())
     };
-    let Some(k) = c.key else {
-        let told: Option<Vec<Value>> = c.fitting.iter().map(known).collect();
+    let Some(k) = c.key.clone() else {
+        let told: Option<Vec<Value>> = c.order.iter().map(known).collect();
         if let Some(tried) = told {
-            return Ok((Value::Null, tried));
+            return Ok((c, tried));
         }
-        let c = choose(m, ctx, w, &at, true).await?;
-        return Ok((c.key.as_ref().map_or(Value::Null, brief), c.tried));
+        let mut c = choose(m, ctx, w, &at, true).await?;
+        let tried = std::mem::take(&mut c.tried);
+        // One that was turned down is no matter once another opens it.
+        let tried = if c.key.is_some() { Vec::new() } else { tried };
+        return Ok((c, tried));
     };
     // A key somebody set, or that worked once, may be turned down by now.
     if let Some(told) = known(&k) {
-        return Ok((brief(&k), vec![told]));
+        return Ok((c, vec![told]));
     }
     let tried = match rights(m, ctx, &k, repo, false).await? {
         Ok(_) => Vec::new(),
         Err(e) => vec![miss(&k, &e)],
     };
-    Ok((brief(&k), tried))
+    Ok((c, tried))
 }
 
 /// Reads what git said and answers with the repair, or `{blocked: null}` when
@@ -610,18 +650,11 @@ async fn renewed(m: &AccessModule, ctx: &ModuleContext, k: &Key) -> R<bool> {
         }
         "gh" => {
             ctx.check_process()?;
-            let (server, login) = (k.server.clone(), k.login.clone());
-            let Ok(new) =
-                blocking(move || host_github::cli::token(&server, login.as_deref())).await?
-            else {
-                return Ok(false);
-            };
-            let old = crate::secret(ctx, k.secret()).await?;
-            if old.is_some_and(|o| o.expose() == new.expose()) {
-                return Ok(false);
-            }
-            ctx.set_secret(&k.secret(), new)?;
-            Ok(true)
+            let old = look(ctx, k.secret()).await?;
+            // Given back, so that `gh` is asked again.
+            ctx.delete_secret(&k.secret())?;
+            let new = look(ctx, k.secret()).await?;
+            Ok(matches!(new, Peek::Here(_)) && new != old)
         }
         _ => Ok(false),
     }
@@ -640,6 +673,18 @@ pub(crate) async fn lend(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<V
     let (Some(k), Some(origin)) = (c.key, token_origin(&w.url)) else {
         return Ok(nothing);
     };
+    // A borrowed sign-in is named by where it is, the others by their id.
+    let named = if k.kind == "gh" {
+        k.secret()
+    } else {
+        k.id.clone()
+    };
+    if !named
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c))
+    {
+        return Ok(nothing);
+    }
     // An App's hour is renewed now; git's own refusal tells when it is over.
     if k.kind == "app" && !matches!(m.token(ctx, &k).await, Ok(Ok(_))) {
         return Ok(nothing);
@@ -661,7 +706,7 @@ pub(crate) async fn lend(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<V
         "GIT_CONFIG_COUNT": "2",
         // The empty one puts the computer's own helpers aside, for this server only.
         "GIT_CONFIG_KEY_0": at, "GIT_CONFIG_VALUE_0": "",
-        "GIT_CONFIG_KEY_1": at, "GIT_CONFIG_VALUE_1": format!("!{me} credential {} {settings}", k.id),
+        "GIT_CONFIG_KEY_1": at, "GIT_CONFIG_VALUE_1": format!("!{me} credential {named} {settings}"),
     } }))
 }
 

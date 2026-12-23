@@ -406,7 +406,7 @@ async fn lists_what_waits_for_me_and_keeps_it() {
         .map(|p| (p["number"].as_u64().unwrap(), p["asked"].as_bool().unwrap()))
         .collect();
     assert_eq!(rows, [(1, true), (77, true)]);
-    assert_eq!(l["repos"][1]["problem"]["kind"], "refused");
+    assert_eq!(l["repos"][1]["problem"]["kind"], "unseen");
     assert!(!l.to_string().contains("tok-ann"));
 
     // What was read stays without asking anybody, and when the key ends.

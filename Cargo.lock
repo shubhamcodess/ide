@@ -906,6 +906,7 @@ version = "0.1.0"
 dependencies = [
  "core-product",
  "keyring",
+ "security-framework 3.7.0",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -1133,6 +1134,7 @@ dependencies = [
  "core-product",
  "core-secrets",
  "core-settings",
+ "host-github",
  "mod-access",
  "mod-ai",
  "mod-build",

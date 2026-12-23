@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use catalog_github::CatalogRepo;
 use core_git::{Git, GitError};
-use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
+use plugin_sdk::{Manifest, Module, ModuleContext, Peek, PluginError, async_trait};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -205,7 +205,10 @@ pub(crate) async fn git_for(
         Err(e) => return Err(e),
     };
     let token = match key {
-        Some(k) => ctx.secret(&k)?,
+        Some(k) => match ctx.peek_secret(&k)? {
+            Peek::Here(s) => Some(s),
+            _ => None,
+        },
         None => None,
     };
     Ok(Git::new().with_token(token, &url).with_ssh_key(ssh))
@@ -227,7 +230,7 @@ impl Module for WorkspacesModule {
                 comparators: vec![semver::Comparator {
                     op: semver::Op::Caret,
                     major: 1,
-                    minor: Some(1),
+                    minor: Some(7),
                     patch: None,
                     pre: semver::Prerelease::EMPTY,
                 }],
@@ -238,7 +241,7 @@ impl Module for WorkspacesModule {
             },
             permissions: plugin_sdk::Permissions {
                 network: strings(&["*"]),
-                secrets: strings(&["catalog/*"]),
+                secrets: strings(&["catalog/*", "gh/*"]),
                 fs: strings(&["repos:write", "worktrees:write"]),
                 process: true,
                 commands: strings(&["access.for", "access.explain"]),

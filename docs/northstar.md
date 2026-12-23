@@ -1611,6 +1611,8 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-196 | The rules of a repository are never gone past, also with an administrator's key; what blocks a merge is said, and waiting for the rules is offered (ADR-0060) | 1, 6 |
 | D-197 | A suggestion is taken as a commit made on the server, so no folder here changes (ADR-0060) | 1, 6 |
 | D-198 | When no key opens a repository, what each key was told is said, by owner, with what repairs it; *Sign in* is said only when there is no key. *Settings, Accounts* starts with the owners of the workspace's repositories and the account that opens each; the keymap is a part of Settings, not a page of its own | 1, 3 |
+| D-199 | The keychain is looked into without a dialog, and asks only after a click on *Unlock* or *Check*; a sign-in of the GitHub CLI is borrowed from it at use and never copied (ADR-0061) | 1, 3, C6 |
+| D-200 | An organisation holds accounts and owners of repositories (`server/owner`); its repositories are opened with its accounts. Order: repository, service group, owner, organisation, server, the key it was cloned with, trying. What was found by trying gives way to an organisation | 1, 3 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

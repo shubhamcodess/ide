@@ -6,10 +6,11 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use core_kernel::{Kernel, KernelConfig};
-use core_secrets::{MemoryStore, SecretStore};
+use core_secrets::{MemoryStore, Peek, Secret, SecretError, SecretStore};
 use core_settings::Paths;
 use serde_json::{Value, json};
 
@@ -136,10 +137,39 @@ fn serve() -> Fake {
 /// same ids: one at a time.
 static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// A keychain that, once shut, gives nothing unless the person is asked.
+#[derive(Debug, Default)]
+struct Keychain {
+    inner: MemoryStore,
+    shut: AtomicBool,
+    dialogs: AtomicU32,
+}
+
+impl SecretStore for Keychain {
+    fn get(&self, key: &str) -> Result<Option<Secret>, SecretError> {
+        if self.shut.swap(false, Ordering::SeqCst) {
+            self.dialogs.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.get(key)
+    }
+    fn peek(&self, key: &str) -> Result<Peek, SecretError> {
+        if self.shut.load(Ordering::SeqCst) {
+            return Ok(Peek::Locked);
+        }
+        self.inner.peek(key)
+    }
+    fn set(&self, key: &str, value: &Secret) -> Result<(), SecretError> {
+        self.inner.set(key, value)
+    }
+    fn delete(&self, key: &str) -> Result<(), SecretError> {
+        self.inner.delete(key)
+    }
+}
+
 struct Bench {
     _alone: tokio::sync::MutexGuard<'static, ()>,
     k: Kernel,
-    secrets: Arc<MemoryStore>,
+    secrets: Arc<Keychain>,
     fake: Fake,
     tmp: tempfile::TempDir,
 }
@@ -148,7 +178,7 @@ impl Bench {
     async fn new() -> Self {
         let alone = ALONE.lock().await;
         let tmp = tempfile::tempdir().unwrap();
-        let secrets = Arc::new(MemoryStore::default());
+        let secrets = Arc::new(Keychain::default());
         let mut c = KernelConfig::new(Paths::under(tmp.path().join("home")));
         c.secrets = secrets.clone();
         c.api_enabled = false;
@@ -373,10 +403,10 @@ async fn keys_are_checked_renewed_and_removed_with_care() {
     )
     .await;
     assert!(
-        b.ask("access.org.remove", json!({ "id": org["id"] }))
+        b.ask("access.org.remove", json!({ "id": "default" }))
             .await
             .unwrap_err()
-            .contains("its keys first")
+            .contains("the first one stays")
     );
     let gist = b
         .call(
@@ -409,7 +439,7 @@ async fn earlier_sign_ins_become_keys() {
         ),
         (Some("work"), Some("127.0.0.1"))
     );
-    assert_eq!(list["orgs"][0]["name"], "My keys");
+    assert_eq!(list["orgs"][0]["name"], "My accounts");
     let k = b.call("access.key.check", json!({ "id": "work" })).await;
     assert_eq!(k["key"]["login"], "ann");
     b.k.shutdown().await.unwrap();
@@ -645,5 +675,117 @@ async fn a_workspace_says_who_opens_what_and_why_not() {
     b.call("access.here", json!({ "roots": roots, "again": true }))
         .await;
     assert_eq!(asked(), 2);
+    b.k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_organisation_opens_its_repositories_with_its_own_accounts() {
+    let b = Bench::new().await;
+    let ann = b.sign_in("tok-ann").await["key"]["id"].clone();
+    let bo = b.sign_in("tok-bo").await["key"]["id"].clone();
+    let url = b.url("acme/pay");
+    let used = async || b.call("access.for", json!({ "url": url })).await;
+    // Found by itself first.
+    assert_eq!(used().await["key"]["id"], bo);
+    let work = b
+        .call(
+            "access.org.save",
+            json!({ "name": "Work", "owners": ["127.0.0.1/Acme"], "keys": [ann] }),
+        )
+        .await;
+    assert_eq!(work["owners"], json!(["127.0.0.1/acme"]));
+    // What the person says goes before what was found.
+    let a = used().await;
+    assert_eq!((&a["key"]["id"], a["by"].as_str()), (&ann, Some("org")));
+    // A rule for the owner goes before both.
+    b.call(
+        "access.bind",
+        json!({ "scope": "owner", "server": "127.0.0.1", "value": "acme", "key": bo }),
+    )
+    .await;
+    b.call(
+        "access.unbind",
+        json!({ "scope": "repo", "server": "127.0.0.1", "value": "acme/pay" }),
+    )
+    .await;
+    assert_eq!(used().await["key"]["id"], bo);
+    b.call(
+        "access.unbind",
+        json!({ "scope": "owner", "server": "127.0.0.1", "value": "acme" }),
+    )
+    .await;
+    // Of several accounts, the one that opens it.
+    b.call(
+        "access.org.save",
+        json!({ "id": work["id"], "name": "Work", "keys": [ann, bo] }),
+    )
+    .await;
+    let a = used().await;
+    assert_eq!((&a["key"]["id"], a["by"].as_str()), (&bo, Some("found")));
+    // An owner belongs to one organisation.
+    let other = b
+        .call(
+            "access.org.save",
+            json!({ "name": "Other", "owners": ["127.0.0.1/acme"] }),
+        )
+        .await;
+    let orgs = b.call("access.list", json!({})).await["orgs"].clone();
+    let of = |id: &Value| {
+        orgs.as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == *id)
+            .unwrap()["owners"]
+            .clone()
+    };
+    assert_eq!(of(&work["id"]), json!([]));
+    assert_eq!(of(&other["id"]), json!(["127.0.0.1/acme"]));
+    // Removed, its accounts stay signed in.
+    b.call("access.org.remove", json!({ "id": work["id"] }))
+        .await;
+    let list = b.call("access.list", json!({})).await;
+    assert_eq!(list["keys"].as_array().unwrap().len(), 2);
+    assert!(
+        list["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|k| k["org"] == "default")
+    );
+    b.k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_keychain_asks_only_after_a_click() {
+    let b = Bench::new().await;
+    let ann = b.sign_in("tok-ann").await["key"]["id"].clone();
+    let dir = b.tmp.path().join("own");
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["remote", "add", "origin", &b.url("ann/own")]);
+    b.secrets.shut.store(true, Ordering::SeqCst);
+    let dialogs = || b.secrets.dialogs.load(Ordering::SeqCst);
+
+    let a = b
+        .call("access.for", json!({ "url": b.url("ann/own") }))
+        .await;
+    assert_eq!(a["key"], Value::Null);
+    assert_eq!(a["tried"][0]["why"], "locked");
+    let here = b.call("access.here", json!({ "roots": [dir] })).await;
+    assert_eq!(here["owners"][0]["tried"][0]["why"], "locked", "{here}");
+    b.call("catalog.source.list", json!({})).await;
+    assert!(b.ask("catalog.sync", json!({})).await.is_err());
+    let list = b.call("access.list", json!({})).await;
+    assert_eq!(list["keys"][0]["locked"], true);
+    assert_eq!(dialogs(), 0);
+
+    b.call("access.key.check", json!({ "id": ann })).await;
+    assert_eq!(dialogs(), 1);
+    let list = b.call("access.list", json!({})).await;
+    assert_eq!(list["keys"][0]["locked"], false);
+    let a = b
+        .call("access.for", json!({ "url": b.url("ann/own") }))
+        .await;
+    assert_eq!(a["key"]["id"], ann);
     b.k.shutdown().await.unwrap();
 }

@@ -10,13 +10,13 @@
 use std::sync::Arc;
 
 pub use async_trait::async_trait;
-pub use core_secrets::Secret;
+pub use core_secrets::{Peek, Secret};
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 6, 0);
+pub const API_VERSION: Version = Version::new(1, 7, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +207,13 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
     /// # Errors
     /// Backend failure as a message.
     fn secret(&self, key: &str) -> Result<Option<Secret>, String>;
+    /// Reads a secret without ever stopping to ask the person. Since API 1.7.
+    ///
+    /// # Errors
+    /// Backend failure as a message.
+    fn peek_secret(&self, key: &str) -> Result<Peek, String> {
+        Ok(self.secret(key)?.map_or(Peek::Absent, Peek::Here))
+    }
     /// Records an event on behalf of a module (fire and forget).
     fn emit(&self, module_id: &str, event_type: &str, data: Value);
     /// Reads an effective setting.
@@ -580,6 +587,24 @@ impl ModuleContext {
             return Err(self.deny(format!("secret `{key}`")));
         }
         self.services.secret(key).map_err(PluginError::Failed)
+    }
+
+    /// Reads a secret without ever stopping to ask the person, if
+    /// `permissions.secrets` allows the key. For work that nobody clicked for.
+    ///
+    /// # Errors
+    /// Permission denied or backend failure.
+    pub fn peek_secret(&self, key: &str) -> Result<Peek, PluginError> {
+        if !self
+            .manifest
+            .permissions
+            .secrets
+            .iter()
+            .any(|p| glob_match(p, key))
+        {
+            return Err(self.deny(format!("secret `{key}`")));
+        }
+        self.services.peek_secret(key).map_err(PluginError::Failed)
     }
 
     /// Emits a ledger event declared in `contributes.ledger_events`.

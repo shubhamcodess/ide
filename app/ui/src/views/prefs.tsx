@@ -125,7 +125,7 @@ const SECTIONS = [
   "Accounts",
   "Git",
   "Advanced",
-  "Organisation",
+  "Company policy",
 ] as const;
 
 export function Settings() {
@@ -381,7 +381,7 @@ export function Settings() {
       .filter(([k]) => !k.startsWith("ui.") && !known.some((r) => r.key === k))
       .map(([key, value]) => ({
         key,
-        section: isLocked(key) ? "Organisation" : "Advanced",
+        section: isLocked(key) ? "Company policy" : "Advanced",
         title: key,
         description: "",
         control: () => (
@@ -456,7 +456,7 @@ export function Settings() {
             each={section() === "Accounts" && !query() ? [] : rows()}
             fallback={
               <div class="prefs-empty" hidden={section() === "Accounts" && !query()}>
-                {section() === "Organisation" && !query()
+                {section() === "Company policy" && !query()
                   ? "Your organisation has not locked any settings."
                   : "No settings match."}
               </div>

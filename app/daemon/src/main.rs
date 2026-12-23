@@ -16,6 +16,7 @@ use std::sync::Arc;
 use core_kernel::{Kernel, KernelConfig};
 use core_secrets::{KeychainStore, MemoryStore, SecretStore};
 use core_settings::{Paths, Settings};
+use host_github::borrow::Borrowing;
 
 #[derive(Debug, Default)]
 struct Args {
@@ -104,8 +105,14 @@ fn credential() -> Option<Result<(), String>> {
         if settings.get("terminal.lend_keys") != Some(serde_json::json!(true)) {
             return Err("lending keys to git is switched off".to_owned());
         }
-        let token = KeychainStore::default()
-            .get(&format!("catalog/{key}"))
+        // A sign-in of the GitHub CLI says where it is, the others are ids.
+        let at = if key.starts_with("gh/") {
+            key.clone()
+        } else {
+            format!("catalog/{key}")
+        };
+        let token = Borrowing::new(Arc::new(KeychainStore::default()))
+            .get(&at)
             .map_err(|e| e.to_string())?
             .ok_or("no such key")?;
         writeln!(
@@ -129,6 +136,7 @@ async fn run(args: Args) -> Result<(), String> {
     if args.memory_secrets {
         config.secrets = Arc::new(MemoryStore::default());
     }
+    config.secrets = Arc::new(Borrowing::new(config.secrets));
     let (module, projectors) = mod_workspaces::WorkspacesModule::bundle();
     config.modules.push(module);
     config.projectors.extend(projectors);

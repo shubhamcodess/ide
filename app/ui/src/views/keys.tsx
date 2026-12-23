@@ -13,14 +13,16 @@ import {
   keysChanged,
   keysTick,
   nameOf,
+  type Org,
   type Owner,
   openFix,
-  pickOwnerKey,
   type Refusal,
   refused,
   rightsText,
   setKeysAsk,
   type Use,
+  unlockKey,
+  useFor,
   useText,
   whyText,
 } from "../core/access";
@@ -32,6 +34,8 @@ import { repoRoots } from "../core/pulls";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { Icon } from "../kit/icons";
+import { Choice } from "./Choice";
+import { OrgForm, type Source } from "./orgForm";
 import { SignIn } from "./signin";
 
 const say = (t: string) => notify({ kind: "success", text: t });
@@ -120,14 +124,9 @@ export function KeysPage() {
     after?.();
   };
 
-  const bind = (k: Key, scope: "owner" | "server", value: string) =>
-    run(async () => {
-      await call("access.bind", { scope, server: k.server, value, key: k.id });
-      say(`${k.name} is used for ${useText({ scope, value, way: "https" })}.`);
-    });
   const check = (k: Key) =>
     run(async () => {
-      const r = await call<Refusal | { key: Key }>("access.key.check", { id: k.id }, 40_000);
+      const r = await call<Refusal | { key: Key }>("access.key.check", { id: k.id }, 300_000);
       if (isRefusal(r)) refused({ ...r, key: k.id });
       else say(`${k.name} works${r.key.login ? `: signed in as ${r.key.login}` : ""}.`);
     });
@@ -189,21 +188,6 @@ export function KeysPage() {
         : [{ label: "Renew…", run: () => setAdding({ renew: k }) }]),
       "-",
       {
-        label: "Use for all repositories of…",
-        run: () =>
-          askText(
-            `Whose repositories use ${k.name}?`,
-            k.login ?? "",
-            "Use for all of",
-            (v) => void bind(k, "owner", v),
-          ),
-      },
-      {
-        label: `Use for everything else on ${k.server}`,
-        run: () => void bind(k, "server", ""),
-      },
-      "-",
-      {
         label: "Rename…",
         run: () =>
           askText(
@@ -213,78 +197,75 @@ export function KeysPage() {
             (name) => void run(() => call("access.key.edit", { id: k.id, name })),
           ),
       },
-      {
-        label: "Move to…",
-        run: () =>
-          openPicker({
-            title: `Move ${k.name} to`,
-            placeholder: "Organisation, or a name for a new one",
-            items: (q) => {
-              const name = q.trim();
-              const all = list.latest?.orgs ?? [];
-              const to = (org: string) => run(() => call("access.key.edit", { id: k.id, org }));
-              return [
-                ...all
-                  .filter(
-                    (o) => o.id !== k.org && o.name.toLowerCase().includes(name.toLowerCase()),
-                  )
-                  .map((o) => ({ id: o.id, label: o.name, run: () => void to(o.id) })),
-                ...(name && !all.some((o) => o.name.toLowerCase() === name.toLowerCase())
-                  ? [
-                      {
-                        id: "new",
-                        label: `New organisation “${name}”`,
-                        icon: "plus" as const,
-                        run: () =>
-                          void run(async () => {
-                            const o = await call<{ id: string }>("access.org.save", { name });
-                            await call("access.key.edit", { id: k.id, org: o.id });
-                          }),
-                      },
-                    ]
-                  : []),
-              ];
-            },
-          }),
-      },
       "-",
       { label: "Remove…", danger: true, run: () => void remove(k) },
     ]);
-  const keyName = (id: string) => list.latest?.keys.find((k) => k.id === id)?.name ?? id;
-  const ruled = () => (list.latest?.bindings ?? []).filter((b) => b.by === "you");
-  const Rename = (o: { id: string; name: string }) => (
-    <button
-      type="button"
-      class="btn ghost sm"
-      onClick={() =>
-        askText(
-          "Rename the organisation",
-          o.name,
-          "Rename to",
-          (name) => void run(() => call("access.org.save", { id: o.id, name })),
-        )
-      }
-    >
-      Rename
-    </button>
-  );
+  const [form, setForm] = createSignal<{ org?: Org } | null>(null);
+  const keys = () => list.latest?.keys ?? [];
+  const orgs = () => list.latest?.orgs ?? [];
+  const bindings = () => list.latest?.bindings ?? [];
+  const keyName = (id: string) => keys().find((k) => k.id === id)?.name ?? id;
+  const sourceId = (o: Owner) => `${o.server}/${o.owner}`.toLowerCase();
+  const sources = createMemo(() => {
+    const all = new Map<string, Source>();
+    for (const o of owners()) {
+      const id = sourceId(o);
+      const at = all.get(id) ?? { id, server: o.server, owner: o.owner, repos: 0 };
+      all.set(id, { ...at, repos: at.repos + o.repos.length });
+    }
+    return [...all.values()].sort((a, b) => a.id.localeCompare(b.id));
+  });
+  /** The person's own rules that no row above shows. */
+  const ruled = () =>
+    bindings().filter(
+      (b) =>
+        b.by === "you" &&
+        !(b.scope === "owner" && sources().some((s) => s.id === `${b.server}/${b.value}`)),
+    );
+  const named = () => orgs().filter((o) => o.id !== "default");
   const count = (n: number) => `${n} ${n === 1 ? "repository" : "repositories"}`;
-  const usedFor = (k: Key) => {
-    const one = k.used_by.filter((u) => u.scope === "repo").length;
-    const more = k.used_by.filter((u) => u.scope !== "repo").map(useText);
-    return [...more, ...(one ? [count(one)] : [])].join(", ");
-  };
-  /** Whether it works, as one word and its tone. */
+  /** Whether it works, in a word or two, and its tone. */
   const health = (k: Key): [string, string] => {
     if (!k.there) return ["Its file is gone", "key-warn"];
+    if (k.locked) return ["Locked in the keychain", "key-warn"];
     if (k.takes === false) return ["No longer accepted", "key-warn"];
     if (k.takes) return ["Works", "key-ok"];
     return ["", ""];
   };
+  const removeOrg = (o: Org) =>
+    openPicker({
+      title: `Remove ${o.name}?`,
+      placeholder: "Its accounts stay signed in",
+      items: () => [
+        {
+          id: "go",
+          label: `Remove ${o.name}`,
+          description: "accounts and repositories stay",
+          icon: "trash" as const,
+          run: () => {
+            setForm(null);
+            void run(() => call("access.org.remove", { id: o.id }));
+          },
+        },
+      ],
+    });
 
   const OwnerRow = (p: { o: Owner }) => {
     const o = () => p.o;
     const shut = () => !o().key || o().tried.length > 0;
+    const fits = () => keys().filter((k) => k.server === o().server && k.kind !== "ssh");
+    const chosen = () =>
+      bindings().find(
+        (b) =>
+          b.scope === "owner" &&
+          b.way === "https" &&
+          b.server === o().server &&
+          b.value === o().owner.toLowerCase(),
+      )?.key ?? "";
+    const auto = () => {
+      const k = o().key;
+      return k && !chosen() ? `Automatic: ${nameOf(k)}` : "Automatic";
+    };
     return (
       <div class="key-row">
         <Icon
@@ -301,53 +282,38 @@ export function KeysPage() {
                 .repos.map((r) => r.repo)
                 .join("\n")}
             >
-              {count(o().repos.length)}
-              {o().server === "github.com" ? "" : ` on ${o().server}`}
+              {count(o().repos.length)} · {o().server}
+              {o().ssh ? " · git itself uses SSH" : ""}
             </span>
           </div>
-          <Show
-            when={shut()}
-            fallback={
-              <div class="fg2">
-                Opened as <span class="strong">{o().key?.name}</span>
-                {o().ssh ? ". Git itself goes over SSH." : ""}
-              </div>
-            }
-          >
+          <Show when={shut()}>
             <div class="fg2">
-              <Show when={o().tried.length} fallback="Not signed in.">
+              <Show when={o().tried.length} fallback={`No account for ${o().server} yet.`}>
                 <For each={o().tried}>
                   {(t) => (
                     <div>
-                      <span class="strong">{nameOf(t.key)}</span>{" "}
-                      <span class="meta">{KINDS[t.key.kind]}</span> {whyText(t)}.
+                      <span class="strong">{nameOf(t.key)}</span> {whyText(t)}.
                     </div>
                   )}
                 </For>
               </Show>
-              <Show when={o().tried.some((t) => t.why === "unseen")}>
-                <div class="fg3">
-                  Either the account does not belong to {o().owner}, or {o().owner} has not allowed
-                  the key yet. GitHub does not say which.
-                </div>
-              </Show>
             </div>
           </Show>
         </div>
-        <Show
-          when={shut()}
-          fallback={
-            <button
-              type="button"
-              class="btn ghost sm"
-              onClick={() =>
-                pickOwnerKey(o(), list.latest?.keys ?? [], list.latest?.bindings ?? [])
-              }
-            >
-              Change…
-            </button>
-          }
-        >
+        <Show when={fits().length}>
+          <div class="key-pick" title="The account that opens them">
+            <Choice
+              label={`Account for ${o().owner}`}
+              value={chosen()}
+              options={[
+                { value: "", label: auto() },
+                ...fits().map((k) => ({ value: k.id, label: nameOf(k), meta: KINDS[k.kind] })),
+              ]}
+              choose={(id) => void useFor(o(), id || null, bindings())}
+            />
+          </div>
+        </Show>
+        <Show when={shut()}>
           <button
             type="button"
             class="btn primary sm"
@@ -362,8 +328,148 @@ export function KeysPage() {
     );
   };
 
+  const KeyRow = (p: { k: Key }) => {
+    const k = () => p.k;
+    return (
+      <div class="key-row">
+        <Icon name={k().kind === "ssh" ? "terminal" : "lock"} size={14} class="fg3" />
+        <div class="key-main">
+          <div class="key-line" title={`Rights: ${rightsText(k())}`}>
+            <span class="strong truncate">{nameOf(k())}</span>
+            <span class="meta">
+              {KINDS[k().kind]} · {k().server}
+            </span>
+            <span class={health(k())[1]}>{health(k())[0]}</span>
+            <Show when={endText(k().expires)}>
+              {(e) => <span class={e().soon ? "key-warn" : "meta"}>{e().text}</span>}
+            </Show>
+            <Show
+              when={(() => {
+                const l = k().limit;
+                return l && l.remaining * 5 < l.limit ? l : null;
+              })()}
+            >
+              {(l) => (
+                <span class="key-warn">
+                  {l().remaining} requests left until{" "}
+                  {new Date(l().reset * 1000).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
+              )}
+            </Show>
+          </div>
+          <Show when={k().locked}>
+            <div class="fg2">
+              The system wants your keychain password before it gives this key. If it takes none you
+              know, choose Renew, or remove the account and add it again.
+            </div>
+          </Show>
+        </div>
+        <Show when={k().locked}>
+          <button type="button" class="btn sm" onClick={() => void unlockKey(k())}>
+            Unlock…
+          </button>
+        </Show>
+        <Show when={(k().locked || k().takes === false) && k().kind !== "ssh"}>
+          <button type="button" class="btn sm" onClick={() => setAdding({ renew: k() })}>
+            Renew…
+          </button>
+        </Show>
+        <button
+          type="button"
+          class="fbox-btn"
+          aria-label={`Actions for ${nameOf(k())}`}
+          title="Actions"
+          onClick={(e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            openContextMenu(box.left, box.bottom + 2, menu(k()));
+          }}
+        >
+          <Icon name="more" size={14} />
+        </button>
+      </div>
+    );
+  };
+
+  const Group = (p: { org: Org }) => {
+    const base = () => p.org.id === "default";
+    const mine = () => keys().filter((k) => k.org === p.org.id);
+    const own = () => owners().filter((o) => (o.org ?? "default") === p.org.id);
+    return (
+      <Show when={!base() || !named().length || mine().length || own().length}>
+        <section>
+          <div class="keys-org">
+            <h3 class="grow truncate">
+              {!base() ? p.org.name : named().length ? "In no organisation" : "Accounts"}
+            </h3>
+            <Show when={!base()}>
+              <button type="button" class="btn ghost sm" onClick={() => setForm({ org: p.org })}>
+                Edit…
+              </button>
+            </Show>
+            <button type="button" class="btn sm" onClick={() => setAdding({ org: p.org.id })}>
+              Add an account…
+            </button>
+          </div>
+          <For
+            each={mine()}
+            fallback={
+              <div class="prefs-empty">
+                {!list.latest
+                  ? "Reading…"
+                  : base()
+                    ? "No account yet."
+                    : "No account of its own yet: its repositories are tried with all the others."}
+              </div>
+            }
+          >
+            {(k) => <KeyRow k={k} />}
+          </For>
+          <Show when={ws()?.root && (own().length || !named().length || !base())}>
+            <h4>Repositories</h4>
+            <For
+              each={own()}
+              fallback={
+                <div class="prefs-empty">
+                  {here.error
+                    ? `They could not be read: ${String(here.error?.message)}`
+                    : here.loading
+                      ? "Asking which account opens them…"
+                      : "None in this workspace."}
+                </div>
+              }
+            >
+              {(o) => <OwnerRow o={o} />}
+            </For>
+          </Show>
+        </section>
+      </Show>
+    );
+  };
+
   return (
     <div class="keylist">
+      <div class="keys-bar">
+        <p class="fg2 grow">
+          Put a company's repositories and accounts into one organisation, and they are always
+          opened with those accounts. Without one, the right account is found by trying.
+        </p>
+        <Show when={ws()?.root}>
+          <button type="button" class="btn ghost sm" disabled={here.loading} onClick={lookAgain}>
+            {here.loading ? "Looking…" : "Look again"}
+          </button>
+        </Show>
+        <button
+          type="button"
+          class="btn sm"
+          disabled={!list.latest || (!!ws()?.root && !here.latest && here.loading)}
+          onClick={() => setForm({})}
+        >
+          New organisation…
+        </button>
+      </div>
       <Show when={list.error}>
         <div class="prefs-empty">
           The accounts could not be read: {String(list.error?.message)}.{" "}
@@ -372,10 +478,30 @@ export function KeysPage() {
           </button>
         </div>
       </Show>
+      <Show when={form()} keyed>
+        {(f) => (
+          <section class="keys-add" aria-label="Organisation">
+            <h3>{f.org ? f.org.name : "New organisation"}</h3>
+            <OrgForm
+              org={f.org}
+              orgs={orgs()}
+              keys={keys()}
+              sources={sources()}
+              onDone={(name) => {
+                setForm(null);
+                keysChanged();
+                say(`${name} is saved.`);
+              }}
+              onCancel={() => setForm(null)}
+              onRemove={f.org ? () => removeOrg(f.org as Org) : undefined}
+            />
+          </section>
+        )}
+      </Show>
       <Show when={asked()} keyed>
         {(a) => (
           <section class="keys-add" aria-label={a.renew ? "Renew a key" : "Sign in"}>
-            <h3>{a.renew ? `Renew ${a.renew.name}` : "Sign in"}</h3>
+            <h3>{a.renew ? `Renew ${nameOf(a.renew)}` : "Add an account"}</h3>
             <SignIn
               server={"server" in a ? (a.server as string | undefined) : undefined}
               org={"org" in a ? (a.org as string | undefined) : undefined}
@@ -386,137 +512,13 @@ export function KeysPage() {
           </section>
         )}
       </Show>
-
-      <Show when={ws()?.root}>
-        <section>
-          <div class="keys-org">
-            <h3 class="grow">Repositories of this workspace</h3>
-            <button type="button" class="btn ghost sm" disabled={here.loading} onClick={lookAgain}>
-              {here.loading ? "Looking…" : "Look again"}
-            </button>
-          </div>
-          <For
-            each={owners()}
-            fallback={
-              <div class="prefs-empty">
-                {here.error
-                  ? `This could not be read: ${String(here.error?.message)}`
-                  : here.loading
-                    ? "Asking which account opens them…"
-                    : "No repository here has a server."}
-              </div>
-            }
-          >
-            {(o) => <OwnerRow o={o} />}
-          </For>
-        </section>
-      </Show>
-
-      <For each={list.latest?.orgs.length ? list.latest.orgs : [{ id: "", name: "" }]}>
-        {(o, n) => {
-          const several = () => (list.latest?.orgs.length ?? 0) > 1;
-          const mine = () => (list.latest?.keys ?? []).filter((k) => k.org === o.id);
-          return (
-            <section>
-              <div class="keys-org">
-                <h3 class="grow">{several() ? o.name : "Accounts and keys"}</h3>
-                <Show when={several()}>
-                  <Rename id={o.id} name={o.name} />
-                  <Show when={!mine().length}>
-                    <button
-                      type="button"
-                      class="btn ghost sm"
-                      onClick={() => void run(() => call("access.org.remove", { id: o.id }))}
-                    >
-                      Remove
-                    </button>
-                  </Show>
-                </Show>
-                <Show when={n() === 0 && !asked()}>
-                  <button type="button" class="btn sm" onClick={() => setAdding({})}>
-                    Add an account…
-                  </button>
-                </Show>
-              </div>
-              <For
-                each={mine()}
-                fallback={
-                  <div class="prefs-empty">
-                    {list.latest ? "None yet." : list.error ? "" : "Reading…"}
-                  </div>
-                }
-              >
-                {(k) => {
-                  const end = endText(k.expires);
-                  return (
-                    <div class="key-row">
-                      <Icon name={k.kind === "ssh" ? "terminal" : "lock"} size={14} class="fg3" />
-                      <div class="key-main">
-                        <div class="key-line">
-                          <span class="strong truncate">{nameOf(k)}</span>
-                          <span class="meta">
-                            {KINDS[k.kind]} on {k.server}
-                          </span>
-                          <span class={health(k)[1]}>{health(k)[0]}</span>
-                          <Show when={end}>
-                            {(e) => <span class={e().soon ? "key-warn" : "meta"}>{e().text}</span>}
-                          </Show>
-                          <Show when={k.limit && k.limit.remaining * 5 < k.limit.limit && k.limit}>
-                            {(l) => (
-                              <span class="key-warn">
-                                {l().remaining} requests left until{" "}
-                                {new Date(l().reset * 1000).toLocaleTimeString([], {
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                })}
-                              </span>
-                            )}
-                          </Show>
-                        </div>
-                        <div class="fg2 truncate" title={k.used_by.map(useText).join("\n")}>
-                          {k.used_by.length
-                            ? `Used for ${usedFor(k)}`
-                            : "Not used for anything yet"}
-                          <span class="fg3" title={rightsText(k)}>
-                            {" "}
-                            · Rights: {rightsText(k)}
-                          </span>
-                        </div>
-                      </div>
-                      <Show when={k.takes === false && k.kind !== "ssh"}>
-                        <button
-                          type="button"
-                          class="btn sm"
-                          onClick={() => setAdding({ renew: k })}
-                        >
-                          Renew…
-                        </button>
-                      </Show>
-                      <button
-                        type="button"
-                        class="fbox-btn"
-                        aria-label={`Actions for ${k.name}`}
-                        title="Actions"
-                        onClick={(e) => {
-                          const box = e.currentTarget.getBoundingClientRect();
-                          openContextMenu(box.left, box.bottom + 2, menu(k));
-                        }}
-                      >
-                        <Icon name="more" size={14} />
-                      </button>
-                    </div>
-                  );
-                }}
-              </For>
-            </section>
-          );
-        }}
+      <For each={[...named(), orgs().find((o) => o.id === "default") ?? BASE]}>
+        {(o) => <Group org={o} />}
       </For>
-
       <Show when={ruled().length}>
         <section>
           <div class="keys-org">
-            <h3>Rules you set</h3>
+            <h3>Other rules you set</h3>
           </div>
           <For each={ruled()}>
             {(b: Binding) => (
@@ -539,10 +541,9 @@ export function KeysPage() {
           </For>
         </section>
       </Show>
-      <p class="fg3">
-        A repository finds its account by itself. Keys stay in the system keychain and only go to
-        their own server.
-      </p>
     </div>
   );
 }
+
+/** Before anything was added there is no organisation at all. */
+const BASE: Org = { id: "default", name: "", owners: [] };

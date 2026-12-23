@@ -40,7 +40,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use core_git::Git;
-use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
+use plugin_sdk::{Manifest, Module, ModuleContext, Peek, PluginError, Secret, async_trait};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -464,6 +464,28 @@ async fn fits(ctx: &ModuleContext, credential: &str, url: &str) -> bool {
     api.is_none() || api == core_git::remote_parts(url).host
 }
 
+/// A token, when the keychain gives it without asking: git's own ways are
+/// used otherwise.
+fn token_at(ctx: &ModuleContext, at: &str) -> R<Option<Secret>> {
+    Ok(match ctx.peek_secret(at)? {
+        Peek::Here(s) => Some(s),
+        _ => None,
+    })
+}
+
+/// Where the credential of an identity lies: the access module knows that of
+/// a key it keeps.
+async fn placed(ctx: &ModuleContext, credential: &str) -> String {
+    let Some(id) = credential.strip_prefix("catalog/") else {
+        return credential.to_owned();
+    };
+    ctx.invoke("access.for", json!({ "key": id }))
+        .await
+        .ok()
+        .and_then(|a| a["secret"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| credential.to_owned())
+}
+
 /// Git with the right access for `url`: the identity's credential, else the
 /// key that the access module chooses, else the token of the catalog source
 /// the repository came from. The second value is what the access module said.
@@ -475,7 +497,7 @@ async fn git_with_access(
 ) -> R<(Git, Value)> {
     if let Some(c) = id.and_then(|i| i.credential.as_deref())
         && fits(ctx, c, url).await
-        && let Some(token) = ctx.secret(c)?
+        && let Some(token) = token_at(ctx, &placed(ctx, c).await)?
     {
         return Ok((Git::new().with_token(Some(token), url), Value::Null));
     }
@@ -488,7 +510,7 @@ async fn git_with_access(
     {
         Ok(a) => {
             let token = match a.get("secret").and_then(Value::as_str) {
-                Some(k) => ctx.secret(k)?,
+                Some(k) => token_at(ctx, k)?,
                 None => None,
             };
             let ssh = a.get("ssh_path").and_then(Value::as_str).map(PathBuf::from);
@@ -496,7 +518,7 @@ async fn git_with_access(
         }
         Err(PluginError::UnknownCommand(_)) => {
             let token = match &place.source {
-                Some(s) => ctx.secret(&format!("catalog/{s}"))?,
+                Some(s) => token_at(ctx, &format!("catalog/{s}"))?,
                 None => None,
             };
             Ok((Git::new().with_token(token, url), Value::Null))
@@ -641,7 +663,7 @@ impl Module for GitModule {
                 comparators: vec![semver::Comparator {
                     op: semver::Op::Caret,
                     major: 1,
-                    minor: Some(1),
+                    minor: Some(7),
                     patch: None,
                     pre: semver::Prerelease::EMPTY,
                 }],
@@ -652,7 +674,7 @@ impl Module for GitModule {
             },
             permissions: plugin_sdk::Permissions {
                 network: strings(&["*"]),
-                secrets: strings(&["catalog/*", "git/*"]),
+                secrets: strings(&["catalog/*", "git/*", "gh/*"]),
                 fs: strings(&["repos:write", "worktrees:write"]),
                 process: true,
                 commands: strings(&["access.for", "access.explain"]),

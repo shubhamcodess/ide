@@ -23,7 +23,7 @@ use core_api::{ApiConfig, ApiServer};
 pub use core_events::{BusEvent, EventBus};
 use core_ledger::{Actor, EventDraft, Ledger, LedgerConfig, LedgerEvent};
 use core_plugin_host::PluginHost;
-use core_secrets::{Secret, SecretStore};
+use core_secrets::{Peek, Secret, SecretStore};
 use core_settings::{Paths, Settings};
 use core_state::{CoreProjector, Projector, StateStore, SyncReport};
 use core_supervisor::{OrphanReport, Supervisor, SupervisorConfig};
@@ -206,6 +206,10 @@ struct Services {
 impl HostServices for Services {
     fn secret(&self, key: &str) -> Result<Option<Secret>, String> {
         self.secrets.get(key).map_err(|e| e.to_string())
+    }
+
+    fn peek_secret(&self, key: &str) -> Result<Peek, String> {
+        self.secrets.peek(key).map_err(|e| e.to_string())
     }
 
     fn emit(&self, module_id: &str, event_type: &str, data: Value) {

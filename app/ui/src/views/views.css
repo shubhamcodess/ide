@@ -2573,6 +2573,43 @@ button.log-ref:hover {
   padding: var(--sp-4) 0;
   border-bottom: var(--line-w) solid var(--c-line);
 }
+.keylist h4 {
+  margin: var(--sp-4) 0 0;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  color: var(--c-fg-2);
+}
+.key-pick {
+  display: flex;
+  flex: 0 1 240px;
+  min-width: 120px;
+}
+.org-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  margin-top: var(--sp-5);
+}
+.org-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.org-form legend {
+  padding: 0 0 var(--sp-2);
+  font-weight: 600;
+}
+.org-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 28px;
+  min-width: 0;
+}
+.org-pick .meta {
+  flex: none;
+}
 .key-row.slim {
   padding: var(--sp-2) 0;
 }

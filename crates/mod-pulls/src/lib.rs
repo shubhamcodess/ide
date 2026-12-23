@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use host_github::{Answer, Client, HostError};
-use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
+use plugin_sdk::{Manifest, Module, ModuleContext, Peek, PluginError, async_trait};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -131,7 +131,7 @@ fn problem(e: &HostError, key: &Value) -> Value {
         HostError::Wait { .. } => ("wait", None),
         HostError::Refused { status: 401, .. } => ("renew", None),
         HostError::Refused { sso: Some(u), .. } => ("sso", Some(u.clone())),
-        HostError::Refused { .. } => ("refused", None),
+        HostError::Refused { .. } | HostError::Locked { .. } => ("refused", None),
     };
     let message = match e {
         HostError::Offline { host, .. } => format!("{host} could not be reached."),
@@ -167,6 +167,7 @@ fn not_opened(at: &Place, tried: &[Value]) -> Value {
                 .filter(|n| *n != at.server)
                 .unwrap_or("A key of an unknown account");
             match t["why"].as_str().unwrap_or_default() {
+                "locked" => format!("{name} is locked in the keychain."),
                 "expired" => format!("{name} is no longer accepted."),
                 "sso" => format!("{name} has to be approved there (single sign-on)."),
                 "unseen" => format!("{name} has no access."),
@@ -212,11 +213,10 @@ async fn ready(ctx: &ModuleContext, at: &Place, refused: Option<&str>) -> R<Resu
         return Ok(Err(Value::Null));
     }
     ctx.check_network(&at.server)?;
-    // The keychain may ask the person first.
     let c = ctx.clone();
-    let token = blocking(move || c.secret(&secret)).await??;
+    let token = blocking(move || c.peek_secret(&secret)).await??;
     let key = a["key"].clone();
-    let Some(token) = token else {
+    let Peek::Here(token) = token else {
         return Ok(Err(json!({ "kind": "renew", "key": key,
             "message": format!("The key {} is no longer in the keychain.", key["name"].as_str().unwrap_or(&id)) })));
     };
@@ -500,17 +500,25 @@ fn sort_out(
     for (i, at) in some.iter().enumerate() {
         let list = &data[format!("r{i}")]["pullRequests"];
         let Some(nodes) = list["nodes"].as_array() else {
-            let said = body["errors"]
+            let none = Value::Null;
+            let e = body["errors"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .find(|e| e["path"][0] == format!("r{i}"))
-                .and_then(|e| e["message"].as_str())
-                .unwrap_or("the server left it out");
-            problems.insert(
-                at.id(),
-                json!({ "kind": "refused", "key": key, "message": format!("{}: {said}", at.repo) }),
-            );
+                .unwrap_or(&none);
+            let said = e["message"].as_str().unwrap_or("the server left it out");
+            // Said by owner, as when no key was found at all: a key that somebody
+            // chose is not tried on each repository first.
+            let why = if said.to_ascii_lowercase().contains("saml") {
+                "sso"
+            } else if e.is_null() || e["type"] == "NOT_FOUND" {
+                "unseen"
+            } else {
+                "right"
+            };
+            let tried = [json!({ "key": key, "why": why, "url": null, "said": said })];
+            problems.insert(at.id(), not_opened(at, &tried));
             continue;
         };
         let pulls: Vec<Value> = nodes
@@ -568,7 +576,7 @@ impl Module for PullsModule {
                 comparators: vec![semver::Comparator {
                     op: semver::Op::Caret,
                     major: 1,
-                    minor: Some(6),
+                    minor: Some(7),
                     patch: None,
                     pre: semver::Prerelease::EMPTY,
                 }],
@@ -579,7 +587,7 @@ impl Module for PullsModule {
             },
             permissions: plugin_sdk::Permissions {
                 network: strings(&["*"]),
-                secrets: strings(&["catalog/*", "access/*"]),
+                secrets: strings(&["catalog/*", "access/*", "gh/*"]),
                 fs: Vec::new(),
                 process: false,
                 commands: strings(&["git.web", "git.diff", "git.file", "access.api"]),

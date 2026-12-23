@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::explain::{self, Scene};
-use crate::{AccessModule, Key, R, all_keys, blocking, fail, held, one_key, params, ssh};
+use crate::{AccessModule, Key, R, all_keys, blocking, fail, held, one_key, params, ssh, unlock};
 
 /// The organisation keys go to when none is named.
 const FIRST: &str = "default";
@@ -36,9 +36,20 @@ fn free(wanted: &str, taken: impl Fn(&str) -> bool) -> String {
     id
 }
 
-async fn orgs(ctx: &ModuleContext) -> R<Vec<Value>> {
-    ctx.query("SELECT id, name FROM access_orgs ORDER BY name", Vec::new())
-        .await
+pub(crate) async fn orgs(ctx: &ModuleContext) -> R<Vec<Value>> {
+    let mut all = ctx
+        .query(
+            "SELECT id, name, owners FROM access_orgs ORDER BY id <> 'default', name",
+            Vec::new(),
+        )
+        .await?;
+    for o in &mut all {
+        o["owners"] = o["owners"]
+            .as_str()
+            .and_then(|t| serde_json::from_str(t).ok())
+            .unwrap_or_else(|| json!([]));
+    }
+    Ok(all)
 }
 
 /// The organisation to use; the first one is made when it is needed.
@@ -52,7 +63,7 @@ async fn org_for(ctx: &ModuleContext, id: Option<String>) -> R<String> {
                 ctx.record(
                     "access.org.saved",
                     None,
-                    json!({ "id": FIRST, "name": "My keys" }),
+                    json!({ "id": FIRST, "name": "My accounts" }),
                 )
                 .await?;
             }
@@ -121,6 +132,7 @@ pub(crate) async fn list(m: &AccessModule, ctx: &ModuleContext) -> R<Value> {
         v["there"] = json!(there);
         // `null`: nobody asked the server with it since the start.
         v["takes"] = json!(held(&m.takes).get(&k.id));
+        v["locked"] = json!(held(&m.locked).contains(&k.id));
         v["limit"] = json!(host_github::limit_of(&k.id).filter(|l| l.limit > 0));
         v["used_by"] = json!(used);
         out.push(v);
@@ -205,8 +217,16 @@ struct Org {
     id: Option<String>,
     #[serde(default)]
     name: String,
+    /// Whose repositories belong to it, as `server/owner`. Absent: as before.
+    #[serde(default)]
+    owners: Option<Vec<String>>,
+    /// The ids of its keys. Absent: as before.
+    #[serde(default)]
+    keys: Option<Vec<String>>,
 }
 
+/// Saves an organisation with what belongs to it. A key and an owner belong
+/// to one organisation: they leave the one they were in.
 pub(crate) async fn org_save(ctx: &ModuleContext, p: Value) -> R<Value> {
     let p: Org = params(p)?;
     let name = p.name.trim();
@@ -229,16 +249,71 @@ pub(crate) async fn org_save(ctx: &ModuleContext, p: Value) -> R<Value> {
             i == FIRST || all.iter().any(|o| o["id"] == i)
         }),
     };
-    let data = json!({ "id": id, "name": name });
+    let listed = |o: &Value| -> Vec<String> {
+        serde_json::from_value(o["owners"].clone()).unwrap_or_default()
+    };
+    let owners = match p.owners {
+        Some(list) => {
+            let mut list: Vec<String> =
+                list.iter().map(|o| o.trim().to_ascii_lowercase()).collect();
+            if let Some(bad) = list
+                .iter()
+                .find(|o| o.split('/').count() != 2 || o.split('/').any(str::is_empty))
+            {
+                return Err(fail(format!("`{bad}` is not `server/owner`")));
+            }
+            list.sort();
+            list.dedup();
+            for o in all.iter().filter(|o| o["id"] != id.as_str()) {
+                let had = listed(o);
+                let left: Vec<_> = had.iter().filter(|x| !list.contains(x)).collect();
+                if left.len() < had.len() {
+                    ctx.record(
+                        "access.org.saved",
+                        None,
+                        json!({ "id": o["id"], "name": o["name"], "owners": left }),
+                    )
+                    .await?;
+                }
+            }
+            list
+        }
+        None => all
+            .iter()
+            .find(|o| o["id"] == id.as_str())
+            .map(listed)
+            .unwrap_or_default(),
+    };
+    let data = json!({ "id": id, "name": name, "owners": owners });
     ctx.record("access.org.saved", None, data.clone()).await?;
+    if let Some(want) = p.keys {
+        for mut k in all_keys(ctx).await? {
+            let org = match (want.contains(&k.id), k.org == id) {
+                (true, false) => id.clone(),
+                (false, true) if id != FIRST => org_for(ctx, None).await?,
+                _ => continue,
+            };
+            k.org = org;
+            save(ctx, &k).await?;
+        }
+    }
     Ok(data)
 }
 
 pub(crate) async fn org_remove(ctx: &ModuleContext, p: Value) -> R<Value> {
     let p: Org = params(p)?;
     let id = p.id.unwrap_or_default();
-    if all_keys(ctx).await?.iter().any(|k| k.org == id) {
-        return Err(fail("move or remove its keys first"));
+    if id == FIRST {
+        return Err(fail(
+            "the first one stays: accounts of no organisation are in it",
+        ));
+    }
+    // Its accounts stay signed in.
+    for mut k in all_keys(ctx).await? {
+        if k.org == id {
+            k.org = org_for(ctx, None).await?;
+            save(ctx, &k).await?;
+        }
     }
     ctx.record("access.org.removed", None, json!({ "id": id }))
         .await?;
@@ -306,7 +381,11 @@ async fn call_it(ctx: &ModuleContext, k: &mut Key) -> R<()> {
 /// server says is kept, so this happens once.
 pub(crate) async fn name_them(m: &AccessModule, ctx: &ModuleContext) -> R<()> {
     for mut k in all_keys(ctx).await? {
-        if k.kind != "token" || k.login.is_some() || held(&m.takes).contains_key(&k.id) {
+        if k.kind != "token"
+            || k.login.is_some()
+            || held(&m.takes).contains_key(&k.id)
+            || held(&m.locked).contains(&k.id)
+        {
             continue;
         }
         let got = match m.client(ctx, &k).await? {
@@ -527,7 +606,13 @@ pub(crate) async fn add(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<Va
         held(&m.hours).insert(k.id.clone(), host_github::now() + 3000);
     }
     if let Some(t) = token {
-        ctx.set_secret(&k.secret(), t)?;
+        if k.kind == "gh" {
+            // Stays with the GitHub CLI; one given before has no more use.
+            ctx.delete_secret(&k.copy())?;
+            ctx.delete_secret(&k.secret())?;
+        } else {
+            ctx.set_secret(&k.copy(), t)?;
+        }
         host_github::remember(&k.id, limit);
     }
     m.forget(&k.id);
@@ -619,6 +704,8 @@ pub(crate) async fn check(m: &AccessModule, ctx: &ModuleContext, p: Value) -> R<
         };
     }
     let app = k.kind == "app";
+    // Somebody clicked: now the keychain may ask.
+    unlock(ctx, if app { k.pem() } else { k.secret() }).await?;
     let got = match m.client(ctx, &k).await? {
         Ok(c) => {
             blocking(move || {
@@ -686,6 +773,7 @@ pub(crate) async fn remove(ctx: &ModuleContext, p: Value) -> R<Value> {
     }
     if !k.ssh() {
         ctx.delete_secret(&k.secret())?;
+        ctx.delete_secret(&k.copy())?;
         ctx.delete_secret(&k.pem())?;
         catalog(ctx, "catalog.source.remove", json!({ "id": k.id })).await?;
     }

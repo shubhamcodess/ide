@@ -14,11 +14,11 @@ mod projection;
 pub mod ssh;
 mod using;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use host_github::HostError;
-use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, Secret, async_trait};
+use plugin_sdk::{Manifest, Module, ModuleContext, Peek, PluginError, Secret, async_trait};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -69,8 +69,15 @@ where
         .map_err(|e| fail(e.to_string()))
 }
 
-/// Reads a secret beside the other work: the keychain may ask the person first.
-pub(crate) async fn secret(ctx: &ModuleContext, key: String) -> R<Option<Secret>> {
+/// Looks for a secret beside the other work, and never stops to ask the person.
+pub(crate) async fn look(ctx: &ModuleContext, key: String) -> R<Peek> {
+    let ctx = ctx.clone();
+    blocking(move || ctx.peek_secret(&key)).await?
+}
+
+/// Reads a secret after a click: the keychain may ask the person first. It is
+/// open for the rest of the run then.
+pub(crate) async fn unlock(ctx: &ModuleContext, key: String) -> R<Option<Secret>> {
     let ctx = ctx.clone();
     blocking(move || ctx.secret(&key)).await?
 }
@@ -102,8 +109,17 @@ impl Key {
         self.kind == "ssh"
     }
 
-    /// Where its token lies in the secret store. The catalog reads the same.
+    /// Where its token lies in the secret store. That of the GitHub CLI stays
+    /// with it and is asked for when it is needed.
     pub fn secret(&self) -> String {
+        match &self.login {
+            Some(l) if self.kind == "gh" => host_github::borrow::name(&self.server, l),
+            _ => self.copy(),
+        }
+    }
+
+    /// Where a token given to this program lies.
+    pub fn copy(&self) -> String {
         format!("catalog/{}", self.id)
     }
 
@@ -131,6 +147,8 @@ pub struct AccessModule {
     misses: Mutex<HashMap<(String, String), (u64, Value)>>,
     /// What a server last said to a key: whether it takes it.
     takes: Mutex<HashMap<String, bool>>,
+    /// Keys that the keychain would not give without asking the person.
+    locked: Mutex<HashSet<String>>,
     /// One question at a time decides on a repository's key.
     deciding: tokio::sync::Mutex<()>,
 }
@@ -173,6 +191,11 @@ impl AccessModule {
     /// Keeps what an answer says about the key itself. Only 401 is about it:
     /// "not found" and "forbidden" are said to a key the server knows.
     pub(crate) fn heard<T>(&self, k: &Key, got: &Result<T, HostError>) {
+        if matches!(got, Err(HostError::Locked { .. })) {
+            held(&self.locked).insert(k.id.clone());
+            return;
+        }
+        held(&self.locked).remove(&k.id);
         let takes = match got {
             Ok(_) => true,
             Err(HostError::Refused { status, .. }) => *status != 401,
@@ -186,6 +209,7 @@ impl AccessModule {
         held(&self.rights).retain(|(k, _), _| k != id);
         held(&self.misses).retain(|(k, _), _| k != id);
         held(&self.takes).remove(id);
+        held(&self.locked).remove(id);
     }
 
     /// The token of a key, ready to use: an App's is fetched again when its
@@ -194,12 +218,20 @@ impl AccessModule {
         if k.kind == "app" {
             let ends = held(&self.hours).get(&k.id).copied().unwrap_or(0);
             if ends < host_github::now() + 300 {
-                let pem = secret(ctx, k.pem()).await?.ok_or_else(|| {
-                    fail(format!(
-                        "the private key of {} is gone; add it again",
-                        k.name
-                    ))
-                })?;
+                let pem = match look(ctx, k.pem()).await? {
+                    Peek::Here(s) => s,
+                    Peek::Locked => {
+                        return Ok(Err(HostError::Locked {
+                            name: k.name.clone(),
+                        }));
+                    }
+                    Peek::Absent => {
+                        return Err(fail(format!(
+                            "the private key of {} is gone; add it again",
+                            k.name
+                        )));
+                    }
+                };
                 ctx.check_network(&k.server)?;
                 let (api, app, inst) = (
                     k.api.clone(),
@@ -218,14 +250,22 @@ impl AccessModule {
             }
         }
         // Gone from the keychain is the same to the person as ended: renew it.
-        Ok(secret(ctx, k.secret())
-            .await?
-            .ok_or_else(|| HostError::Refused {
+        Ok(match look(ctx, k.secret()).await? {
+            Peek::Here(s) => Ok(s),
+            Peek::Locked => Err(HostError::Locked {
+                name: k.name.clone(),
+            }),
+            Peek::Absent => Err(HostError::Refused {
                 status: 401,
-                message: format!("the key {} is no longer in the keychain", k.name),
+                message: if k.kind == "gh" {
+                    format!("the GitHub CLI is no longer signed in as {}", k.name)
+                } else {
+                    format!("the key {} is no longer in the keychain", k.name)
+                },
                 sso: None,
                 accepted: None,
-            }))
+            }),
+        })
     }
 
     /// A client of the key's server.
@@ -254,7 +294,7 @@ impl Module for AccessModule {
                 comparators: vec![semver::Comparator {
                     op: semver::Op::Caret,
                     major: 1,
-                    minor: Some(6),
+                    minor: Some(7),
                     patch: None,
                     pre: semver::Prerelease::EMPTY,
                 }],
@@ -265,7 +305,7 @@ impl Module for AccessModule {
             },
             permissions: plugin_sdk::Permissions {
                 network: strings(&["*"]),
-                secrets: strings(&["catalog/*", "access/*"]),
+                secrets: strings(&["catalog/*", "access/*", "gh/*"]),
                 fs: Vec::new(),
                 process: true,
                 commands: strings(&["catalog.source.add", "catalog.source.remove"]),
