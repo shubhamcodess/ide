@@ -639,6 +639,24 @@ export function commands(): Command[] {
       run: () => void addLibrary(),
     },
     {
+      id: "spring.starter",
+      title: "Add a Spring starter",
+      category: "Build",
+      run: () => void addLibrary(null, "spring-boot-starter"),
+    },
+    {
+      id: "spring.endpoint",
+      title: "Go to endpoint",
+      category: "Go",
+      run: () => void import("../editor/springPlaces").then((m) => m.goToEndpoint()),
+    },
+    {
+      id: "spring.new",
+      title: "New Spring Boot application",
+      category: "File",
+      run: () => openView("springnew", { singleton: true }),
+    },
+    {
       id: "build.load",
       title: "Load Maven or Gradle changes",
       category: "Build",

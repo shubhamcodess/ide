@@ -171,7 +171,9 @@ async function fromIndex(ctx: CompletionContext, root: string, path: string) {
   };
 }
 
-export function completion(lsp: LspFile, root: string, path: string) {
+type Source = (ctx: CompletionContext) => Promise<CompletionResult | null>;
+
+export function completion(lsp: LspFile, root: string, path: string, more: Source[] = []) {
   const source = async (ctx: CompletionContext) => {
     if (!lsp.ready) return fromIndex(ctx, root, path);
     const word = ctx.matchBefore(/[\w$]*/);
@@ -188,13 +190,13 @@ export function completion(lsp: LspFile, root: string, path: string) {
       validFor: /^[\w$]*$/,
     };
   };
-  return [shown(source), signatures(lsp)];
+  return [shown(...more, source), signatures(lsp)];
 }
 
 /** The list as it looks in every language: the kind as a word. */
-const shown = (source: (ctx: CompletionContext) => Promise<CompletionResult | null>) => [
+export const shown = (...sources: Source[]) => [
   autocompletion({
-    override: [source],
+    override: sources,
     icons: false,
     activateOnTypingDelay: 120,
     addToOptions: [
@@ -220,13 +222,13 @@ interface Choice {
   insert: string;
 }
 
-/** Elements, libraries, versions and properties of a pom.xml, from the daemon. */
-export function pomCompletion(f: { root: string; path: string }) {
+/** Elements, libraries, versions and names of a Maven or Gradle file, from the daemon. */
+export function buildCompletion(f: { root: string; path: string }) {
   return shown(async (ctx) => {
     const word = ctx.matchBefore(/[\w.-]*/);
     const lead = ctx.state.sliceDoc(Math.max(0, (word?.from ?? ctx.pos) - 1), word?.from);
     // Unasked, between elements, it would only be in the way.
-    if (!ctx.explicit && !word?.text && !/[<>{]/.test(lead)) return null;
+    if (!ctx.explicit && !word?.text && !/[<>{"':]/.test(lead)) return null;
     if (
       !ctx.explicit &&
       !word?.text &&

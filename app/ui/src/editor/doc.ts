@@ -27,6 +27,8 @@ export interface Issue {
   severity?: "error" | "warning" | "info" | "unresolved";
   /** Where it came from: the syntax check or the language server ("Java"). */
   source?: string;
+  /** What puts it right: the text for its range. */
+  fix?: { title: string; insert: string };
 }
 /** One symbol of the file's structure (core-syntax OutlineItem). */
 export interface OutlineItem {

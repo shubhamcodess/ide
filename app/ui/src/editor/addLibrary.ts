@@ -46,14 +46,14 @@ export async function buildFileOf(f: FileAt): Promise<FileAt | null> {
   }
 }
 
-export async function addLibrary(from?: FileAt | null) {
+export async function addLibrary(from?: FileAt | null, words = "") {
   const at = from ?? activeFile();
   const f = at && (await buildFileOf(at));
   if (!f) {
     notify({ kind: "info", text: "No pom.xml or build.gradle belongs to this file." });
     return;
   }
-  pickName(f);
+  pickName(f, words);
 }
 
 const row = (l: Library, group: string, run: () => void): PickItem => ({

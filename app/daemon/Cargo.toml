@@ -22,6 +22,7 @@ mod-toolchains = { path = "../../crates/mod-toolchains" }
 mod-build = { path = "../../crates/mod-build" }
 mod-lsp = { path = "../../crates/mod-lsp" }
 mod-moves = { path = "../../crates/mod-moves" }
+mod-spring = { path = "../../crates/mod-spring" }
 mod-access = { path = "../../crates/mod-access" }
 mod-pulls = { path = "../../crates/mod-pulls" }
 mod-shapes = { path = "../../crates/mod-shapes" }

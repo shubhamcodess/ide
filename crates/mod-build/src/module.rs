@@ -219,7 +219,7 @@ async fn off<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Resul
         .map_err(|e| fail(e.to_string()))
 }
 
-fn in_pom(
+fn in_build_file(
     command: &str,
     q: &TextParams,
     local: &Local,
@@ -228,9 +228,15 @@ fn in_pom(
     let file = q.root.join(&q.path);
     let text = q.text.as_str();
     let at = byte_at(text, q.at);
+    let gradle = crate::script::is_gradle(&file);
     match command {
         "build.check" => {
-            let found: Vec<Value> = crate::pom::check(&file, text, local)
+            let found = if gradle {
+                crate::script::check(&file, text)
+            } else {
+                crate::pom::check(&file, text, local)
+            };
+            let found: Vec<Value> = found
                 .into_iter()
                 .map(|p| {
                     json!({ "from": units(text, p.from), "to": units(text, p.to), "message": p.message,
@@ -240,11 +246,20 @@ fn in_pom(
             Ok(json!({ "problems": found }))
         }
         "build.complete" => {
-            let (from, to, choices) = crate::pom::complete(&file, text, at, local);
+            let (from, to, choices) = if gradle {
+                crate::script::complete(&file, text, at, local)
+            } else {
+                crate::pom::complete(&file, text, at, local)
+            };
             Ok(json!({ "from": units(text, from), "to": units(text, to), "choices": choices }))
         }
         _ => {
-            let Some(t) = crate::pom::target(&q.root, &file, text, at, local) else {
+            let found = if gradle {
+                crate::script::target(&file, text, at, local)
+            } else {
+                crate::pom::target(&q.root, &file, text, at, local)
+            };
+            let Some(t) = found else {
                 return Ok(json!({ "target": null }));
             };
             let there = if t.file == file {
@@ -383,7 +398,7 @@ impl Module for BuildModule {
                 let local = Arc::clone(&self.local);
                 let cache = ctx.data_dir("cache");
                 let what = command.to_owned();
-                off(move || in_pom(&what, &q, &local, cache.as_deref())).await?
+                off(move || in_build_file(&what, &q, &local, cache.as_deref())).await?
             }
             "build.libraries" => self.libraries(ctx, params(p)?).await,
             "build.versions" => self.versions(ctx, params(p)?).await,

@@ -681,6 +681,9 @@
 .prob-row {
   padding-left: calc(var(--sp-6) + var(--sp-5));
 }
+.prob-kind .icon {
+  color: inherit;
+}
 .prob-kind {
   display: grid;
   flex: none;
@@ -1711,6 +1714,77 @@
 .cm-inherit:hover {
   background: var(--c-accent-soft);
   color: var(--c-fg);
+}
+
+/* Spring: what is beside the lines, the view and the form of a new application */
+.cm-host .cm-spring {
+  color: var(--c-fg-2);
+}
+.cm-host .cm-spring.endpoint,
+.cm-host .cm-spring.bean {
+  color: var(--c-accent);
+}
+.spring {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.spring-head .input {
+  max-width: 320px;
+  margin-left: auto;
+}
+.spring-note {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-6);
+}
+.spring-group,
+.spring-row {
+  gap: var(--sp-3);
+  width: 100%;
+  height: 28px;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.spring-group {
+  font-weight: 600;
+}
+.spring-row {
+  padding-left: calc(var(--sp-6) + var(--sp-5));
+}
+.spring-tag {
+  flex: none;
+  width: 92px;
+}
+.spring-row > .truncate:not(.grow) {
+  flex: 0 1 auto;
+  max-width: 55%;
+}
+.spring-file {
+  flex: none;
+}
+.spring-new {
+  flex: 1;
+  padding: var(--sp-6) var(--sp-7);
+}
+.spring-new .org-form {
+  max-width: 560px;
+}
+.spring-new h2 {
+  margin: 0;
+  font-size: var(--fs-4);
+}
+.spring-new .signin-label {
+  width: 92px;
+}
+.spring-new fieldset.segmented {
+  display: flex;
+}
+.spring-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
 }
 
 /* Home, repositories and set up (U3) */

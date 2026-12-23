@@ -25,14 +25,15 @@ import {
 } from "@codemirror/view";
 import type { Issue, Pos } from "./doc";
 
-/** `model`: what a build file asks for (buildFile.ts). */
-export type Origin = "syntax" | "server" | "build" | "model";
-const ORIGINS: Origin[] = ["syntax", "server", "model", "build"];
+/** `model`: what a build file asks for (buildFile.ts); `spring`: spring.ts. */
+export type Origin = "syntax" | "server" | "build" | "model" | "spring";
+const ORIGINS: Origin[] = ["syntax", "server", "model", "spring", "build"];
 export type Severity = NonNullable<Issue["severity"]>;
 export interface ShownIssue {
   message: string;
   severity: Severity;
   source: string;
+  fix?: Issue["fix"];
 }
 /** `current`: checked as it is now; `stale`: being checked again; `unchecked`: no server has looked. */
 export type Freshness = "current" | "stale" | "unchecked";
@@ -42,6 +43,7 @@ interface Sets {
   server: DecorationSet;
   build: DecorationSet;
   model: DecorationSet;
+  spring: DecorationSet;
   fresh: Freshness;
 }
 
@@ -56,6 +58,7 @@ const field = StateField.define<Sets>({
     server: Decoration.none,
     build: Decoration.none,
     model: Decoration.none,
+    spring: Decoration.none,
     fresh: "unchecked",
   }),
   update(sets, tr) {
@@ -67,6 +70,7 @@ const field = StateField.define<Sets>({
         // A build speaks of the text it saw: gone with the first edit.
         build: Decoration.none,
         model: sets.model.map(tr.changes),
+        spring: sets.spring.map(tr.changes),
         fresh: sets.fresh === "current" ? "stale" : sets.fresh,
       };
     }
@@ -81,6 +85,7 @@ const field = StateField.define<Sets>({
     EditorView.decorations.from(f, (s) => s.server),
     EditorView.decorations.from(f, (s) => s.build),
     EditorView.decorations.from(f, (s) => s.model),
+    EditorView.decorations.from(f, (s) => s.spring),
     EditorView.editorAttributes.from(f, (s) => ({ "data-issues": s.fresh })),
   ],
 });
@@ -103,7 +108,12 @@ function marksOf(state: EditorState, issues: Issue[]): DecorationSet {
     }
     if (to <= from) continue;
     const severity = i.severity ?? "error";
-    const issue: ShownIssue = { message: i.message, severity, source: i.source ?? "syntax" };
+    const issue: ShownIssue = {
+      message: i.message,
+      severity,
+      source: i.source ?? "syntax",
+      fix: i.fix,
+    };
     const tiny = to - from < 3 ? " tiny" : "";
     out.push(Decoration.mark({ class: `cm-issue ${severity}${tiny}`, issue }).range(from, to));
   }

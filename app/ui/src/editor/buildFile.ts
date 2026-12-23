@@ -9,7 +9,13 @@ import { call } from "../core/rpc";
 import type { Issue, Pos } from "./doc";
 import { goTo } from "./goto";
 
-export const isPom = (path: string) => /(^|\/)(pom\.xml|[^/]+\.pom)$/.test(path);
+const isPom = (path: string) => /(^|\/)(pom\.xml|[^/]+\.pom)$/.test(path);
+/** A Maven or Gradle file the daemon reads as one (mod-build). */
+export const isBuildFile = (path: string) =>
+  isPom(path) || /(\.gradle(\.kts)?|\.versions\.toml)$/.test(path);
+/** The settings of a Spring application. */
+export const isSpringConfig = (path: string) =>
+  /(^|\/)(application|bootstrap)(-[\w.-]+)?\.(ya?ml|properties)$/.test(path);
 
 interface Problem {
   from: number;
@@ -40,7 +46,7 @@ export function modelProblems(
           range: { start: place(view.state, p.from), end: place(view.state, p.to) },
           message: p.message,
           severity: p.severity,
-          source: "Maven",
+          source: isPom(f.path) ? "Maven" : "Gradle",
         })),
       );
     } catch {
@@ -57,7 +63,7 @@ export function modelProblems(
 }
 
 /** To the parent, module, library or property under a position. */
-export async function goFromPom(view: EditorView, f: { root: string; path: string }, at: number) {
+export async function goFromBuild(view: EditorView, f: { root: string; path: string }, at: number) {
   try {
     const { target } = await call<{
       target: { root: string; path: string; line: number; col: number } | null;
@@ -66,7 +72,7 @@ export async function goFromPom(view: EditorView, f: { root: string; path: strin
     else
       notify({
         kind: "info",
-        text: "Nothing to go to here, or this library is not on this computer yet. Load the Maven changes to get it.",
+        text: "Nothing to go to here, or this library is not on this computer yet. Load the build's changes to get it.",
       });
   } catch (e) {
     notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });

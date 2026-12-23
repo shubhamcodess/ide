@@ -147,6 +147,25 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(() => import("./review"), "ReviewPanel"),
   },
+  spring: {
+    title: "Spring",
+    icon: "bean",
+    home: "bottom",
+    singleton: true,
+    more: [
+      { label: "Go to endpoint…", command: "spring.endpoint" },
+      { label: "Add a Spring starter…", command: "spring.starter" },
+      { label: "New Spring Boot application…", command: "spring.new" },
+    ],
+    component: pick(() => import("./spring"), "SpringView"),
+  },
+  springnew: {
+    title: "New Spring Boot application",
+    icon: "bean",
+    home: "main",
+    singleton: false,
+    component: pick(() => import("./springNew"), "SpringNew"),
+  },
   find: {
     title: "Find in files",
     icon: "search",

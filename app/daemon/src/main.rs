@@ -153,6 +153,7 @@ async fn run(args: Args) -> Result<(), String> {
     config.modules.push(mod_tests::TestsModule::bundle());
     config.modules.push(mod_shapes::ShapesModule::bundle());
     config.modules.push(mod_moves::MovesModule::bundle());
+    config.modules.push(mod_spring::SpringModule::bundle());
     let (access, access_projectors) = mod_access::AccessModule::bundle();
     config.modules.push(access);
     config.projectors.extend(access_projectors);

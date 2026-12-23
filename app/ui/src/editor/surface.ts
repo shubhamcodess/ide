@@ -8,6 +8,7 @@
  *   typing never waits for the daemon.
  */
 
+import type { CompletionContext } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import {
   codeFolding,
@@ -47,7 +48,7 @@ import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import { Annotations, isAnnotated } from "./annotate";
 import { buildIssues } from "./buildErrors";
-import { goFromPom, isPom, modelProblems } from "./buildFile";
+import { goFromBuild, isBuildFile, isSpringConfig, modelProblems } from "./buildFile";
 import { ChangeMarks } from "./changeMarks";
 import {
   DocSession,
@@ -504,7 +505,11 @@ export async function openSurface(
   const changes = isLibrary(root) ? null : new ChangeMarks(root, path);
   const who = isLibrary(root) ? null : new Annotations(file, () => saved);
   /** Its model is checked and its names lead somewhere (buildFile.ts). */
-  const pom = isPom(path) && !isLibrary(root);
+  const build = isBuildFile(path) && !isLibrary(root);
+  /** Beans, endpoints and settings of a Spring application (spring.ts). */
+  const maySpring = (lsp !== null && !build) || (isSpringConfig(path) && !isLibrary(root));
+  let spring: import("./spring").Spring | null = null;
+  const about = maySpring ? async (at: number) => (await spring?.about(at)) ?? null : undefined;
   const activate = () => {
     setActiveSurface(surface);
     setActiveFile({ root, path });
@@ -513,19 +518,25 @@ export async function openSurface(
   const openIssue = (v: EditorView, at: number) => {
     v.dispatch({ selection: { anchor: at } });
     v.focus();
-    void hoverAtCursor(v, lsp, activate);
+    void hoverAtCursor(v, lsp, activate, about);
   };
   const searchSlot = new Compartment();
   const wrapSlot = new Compartment();
   const usesSlot = new Compartment();
+  const springSlot = new Compartment();
   const stickySlot = new Compartment();
   const talkSlot = new Compartment();
   const completionSlot = new Compartment();
   /** Completion loads as its own chunk after the file shows; the index answers until the server is ready. */
   const enableCompletion = async () => {
-    if (!lsp && !pom) return;
+    if (!lsp && !build && !maySpring) return;
     const m = await import("./complete");
-    const made = lsp ? m.completion(lsp, root, file) : m.pomCompletion({ root, path });
+    const settings = async (ctx: CompletionContext) => (await spring?.complete(ctx)) ?? null;
+    const made = build
+      ? m.buildCompletion({ root, path })
+      : lsp
+        ? m.completion(lsp, root, file, [settings])
+        : m.shown(settings);
     view.dispatch({ effects: completionSlot.reconfigure(made) });
   };
   let searchLoaded = false;
@@ -650,6 +661,7 @@ export async function openSurface(
         }),
         lsp ? inheritGutter(lsp, activate) : [],
         usesSlot.of([]),
+        springSlot.of([]),
         doc.snap.language === "java" || doc.snap.language === "kotlin" ? runGutter : [],
         who?.extension ?? [],
         changes?.extension ?? [],
@@ -694,23 +706,19 @@ export async function openSurface(
             return true;
           },
           mousedown(e, v) {
-            if (!(lsp || isPom(path)) || !(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
+            if (!(lsp || build || maySpring) || !(e.metaKey || e.ctrlKey) || e.button !== 0)
+              return false;
             const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
             if (pos == null) return false;
             e.preventDefault();
             v.dispatch({ selection: { anchor: pos } });
             setActiveSurface(surface);
             setActiveFile({ root, path });
-            if (!lsp) {
-              void goFromPom(v, { root, path }, pos);
-              return true;
-            }
-            const line = v.state.doc.lineAt(pos);
-            void goToDeclaration(lsp, { line: line.number - 1, col: pos - line.from }, e);
+            void follow(pos, { x: e.clientX, y: e.clientY });
             return true;
           },
         }),
-        hover(lsp, activate),
+        hover(lsp, activate, about),
         keymap.of([
           { key: "Mod-s", run: save },
           indentWithTab,
@@ -728,6 +736,7 @@ export async function openSurface(
             const edits = toEdits(u);
             lsp?.changed();
             model?.soon();
+            spring?.soon();
             void doc
               .edit(edits, () => view.state.doc.toString())
               .then((found) => {
@@ -750,8 +759,28 @@ export async function openSurface(
     }),
   });
 
-  const model = pom ? modelProblems(view, { root, path }, (l) => issues("model", l)) : null;
+  const model = build ? modelProblems(view, { root, path }, (l) => issues("model", l)) : null;
   model?.soon(0);
+  if (maySpring)
+    void import("./spring").then((m) => {
+      if (closed) return;
+      spring = new m.Spring(
+        view,
+        { root, path },
+        (l) => issues("spring", l),
+        (e) => view.dispatch({ effects: springSlot.reconfigure(e) }),
+        activate,
+      );
+    });
+  /** Where the name at a position leads. */
+  const follow = async (at: number, point: { x: number; y: number } | null) => {
+    if (build) return goFromBuild(view, { root, path }, at);
+    if (spring?.asks(at) && (await spring.go(at, point))) return;
+    if (!lsp) return notify({ kind: "info", text: "Nothing to go to here." });
+    const line = view.state.doc.lineAt(at);
+    await goToDeclaration(lsp, { line: line.number - 1, col: at - line.from }, point);
+  };
+  let closed = false;
   const arrows = lsp ? new Inheritance(view, lsp) : null;
   const uses = lsp ? new UsageCounts(view, lsp) : null;
   let saved = view.state.doc;
@@ -905,7 +934,7 @@ export async function openSurface(
     return dispose;
   });
   if (lsp) void lsp.start(doc.text);
-  if (lsp || pom) {
+  if (lsp || build || maySpring) {
     setTimeout(() => void enableCompletion(), 0);
   }
   view.dispatch({ effects: setOutline.of(doc.snap.outline ?? []) });
@@ -997,7 +1026,7 @@ export async function openSurface(
       const c = view.coordsAtPos(view.state.selection.main.head);
       return c ? { x: c.left, y: c.bottom + 4 } : null;
     },
-    hoverCard: () => hoverAtCursor(view, lsp, activate),
+    hoverCard: () => hoverAtCursor(view, lsp, activate, about),
     async parameterHints() {
       if (!lsp?.ready) return;
       const m = await import("./complete");
@@ -1052,10 +1081,17 @@ export async function openSurface(
       if (isDirty()) await saveNow();
       return r;
     },
-    followName: isPom(path)
-      ? () => void goFromPom(view, { root, path }, view.state.selection.main.head)
-      : undefined,
+    followName:
+      build || maySpring
+        ? () => {
+            const at = view.state.selection.main.head;
+            const box = view.coordsAtPos(at);
+            void follow(at, box && { x: box.left, y: box.bottom + 4 });
+          }
+        : undefined,
     destroy() {
+      closed = true;
+      spring?.destroy();
       model?.stop();
       dropDisk();
       window.removeEventListener("focus", onFocus);

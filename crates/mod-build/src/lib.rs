@@ -23,6 +23,7 @@ mod maven;
 pub mod model;
 mod module;
 pub mod pom;
+pub mod script;
 mod xml;
 
 use std::path::{Path, PathBuf};

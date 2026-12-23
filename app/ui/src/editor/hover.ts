@@ -43,16 +43,25 @@ function ask(view: EditorView, lsp: LspFile, from: number): Promise<Answer> {
   return asked;
 }
 
+/** What another part knows of a position, such as a Spring setting. */
+export type About = (at: number) => Promise<string | null>;
+
 async function card(
   view: EditorView,
   lsp: LspFile | null,
   pos: number,
   activate: () => void,
   pinned: boolean,
+  about?: About,
 ): Promise<Tooltip | null> {
   const issues = issuesAt(view.state, pos);
   const word = view.state.wordAt(pos);
-  const answer = lsp?.ready && word ? await ask(view, lsp, word.from) : null;
+  const other = word ? await about?.(pos) : null;
+  const answer = other
+    ? { text: other }
+    : lsp?.ready && word
+      ? await ask(view, lsp, word.from)
+      : null;
   if (!issues.length && !answer?.text) return null;
   const from = word?.from ?? issues[0]?.from ?? pos;
   const end = word?.to ?? issues[0]?.to ?? pos;
@@ -77,35 +86,43 @@ async function card(
           HoverCard({
             issues,
             text: answer?.text ?? null,
-            fixes:
-              lsp?.ready && worst
-                ? async () => {
-                    const l = view.state.doc.lineAt(Math.min(worst.from, view.state.doc.length));
-                    const start = { line: l.number - 1, col: worst.from - l.from };
-                    const list = await quickFixes(lsp, start, {
-                      line: start.line,
-                      col: Math.min(worst.to, l.to) - l.from,
-                    });
-                    return list.map((f) => ({ title: f.title, run: act(f.run) }));
-                  }
-                : undefined,
-            origin: lsp
-              ? () => lsp.locate("definition", at.line, at.col).then((l) => l[0] ?? null)
+            fixes: worst
+              ? async () => {
+                  // Those that came with the problem need no server.
+                  const own = issues.flatMap((i) =>
+                    i.fix
+                      ? [{ title: i.fix.title, run: act(() => putRight(view, i, i.fix?.insert)) }]
+                      : [],
+                  );
+                  if (!lsp?.ready) return own;
+                  const l = view.state.doc.lineAt(Math.min(worst.from, view.state.doc.length));
+                  const start = { line: l.number - 1, col: worst.from - l.from };
+                  const list = await quickFixes(lsp, start, {
+                    line: start.line,
+                    col: Math.min(worst.to, l.to) - l.from,
+                  });
+                  return [...own, ...list.map((f) => ({ title: f.title, run: act(f.run) }))];
+                }
               : undefined,
+            origin:
+              lsp && !other
+                ? () => lsp.locate("definition", at.line, at.col).then((l) => l[0] ?? null)
+                : undefined,
             onGo:
-              lsp && answer?.text
+              lsp && answer?.text && !other
                 ? act(() => {
                     void lsp
                       .locate("definition", at.line, at.col)
                       .then((l) => openLocations(l, "definition"));
                   })
                 : undefined,
-            onUsages: lsp
-              ? act(() => {
-                  view.dispatch({ selection: { anchor: from } });
-                  void findUsages();
-                })
-              : undefined,
+            onUsages:
+              lsp && !other
+                ? act(() => {
+                    view.dispatch({ selection: { anchor: from } });
+                    void findUsages();
+                  })
+                : undefined,
             onPin: pinned
               ? undefined
               : () => view.dispatch({ effects: [closeHover, setCard.of(tip)] }),
@@ -138,11 +155,16 @@ async function card(
   return tip;
 }
 
+function putRight(view: EditorView, at: { from: number; to: number }, insert = "") {
+  view.dispatch({ changes: { from: at.from, to: at.to, insert }, userEvent: "input.fix" });
+  view.focus();
+}
+
 const closeHover = StateEffect.define<null>().of(null);
 
-export function hover(lsp: LspFile | null, activate: () => void): Extension {
+export function hover(lsp: LspFile | null, activate: () => void, about?: About): Extension {
   return [
-    hoverTooltip((v, pos) => card(v, lsp, pos, activate, false), {
+    hoverTooltip((v, pos) => card(v, lsp, pos, activate, false, about), {
       hoverTime: 350,
       hideOn: (tr) => tr.docChanged || tr.effects.some((e) => e.is(setCard)),
     }),
@@ -163,9 +185,14 @@ export function hover(lsp: LspFile | null, activate: () => void): Extension {
 }
 
 /** Opens the card for the word at the cursor (IntelliJ F1, VS Code ⌘K ⌘I). */
-export async function hoverAtCursor(view: EditorView, lsp: LspFile | null, activate: () => void) {
+export async function hoverAtCursor(
+  view: EditorView,
+  lsp: LspFile | null,
+  activate: () => void,
+  about?: About,
+) {
   const doc = view.state.doc;
-  const c = await card(view, lsp, view.state.selection.main.head, activate, true);
+  const c = await card(view, lsp, view.state.selection.main.head, activate, true, about);
   if (view.state.doc === doc) view.dispatch({ effects: setCard.of(c) });
   return c !== null;
 }

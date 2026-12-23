@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/core-product", "crates/core-ledger", "crates/core-state", "crates/core-events", "crates/core-supervisor", "crates/core-settings", "crates/core-secrets", "crates/plugin-sdk", "crates/core-plugin-host", "crates/core-api", "crates/core-kernel", "crates/core-git", "crates/catalog-github", "crates/host-github", "crates/mod-access", "crates/mod-pulls", "crates/mod-workspaces", "crates/core-syntax", "crates/core-index",
-    "crates/mod-index", "crates/mod-editor", "crates/mod-terminal", "crates/mod-toolchains", "crates/mod-build", "crates/core-fetch", "crates/core-lsp", "crates/mod-lsp", "crates/mod-lang-config", "crates/mod-lang-java", "crates/mod-lang-kotlin", "crates/mod-lang-xml", "crates/mod-shapes", "crates/mod-moves", "crates/mod-tests", "crates/mod-git", "crates/mod-history", "crates/mod-run", "crates/mod-ai", "crates/mod-kafka", "crates/mod-containers", "app/daemon", "app/shell-tauri"]
+    "crates/mod-index", "crates/mod-editor", "crates/mod-terminal", "crates/mod-toolchains", "crates/mod-build", "crates/core-fetch", "crates/core-lsp", "crates/mod-lsp", "crates/mod-lang-config", "crates/mod-lang-java", "crates/mod-lang-kotlin", "crates/mod-lang-xml", "crates/mod-shapes", "crates/mod-moves", "crates/mod-spring", "crates/mod-tests", "crates/mod-git", "crates/mod-history", "crates/mod-run", "crates/mod-ai", "crates/mod-kafka", "crates/mod-containers", "app/daemon", "app/shell-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -38,6 +38,7 @@ core-kernel = { path = "crates/core-kernel" }
 core-lsp = { path = "crates/core-lsp" }
 mod-build = { path = "crates/mod-build" }
 mod-moves = { path = "crates/mod-moves" }
+mod-spring = { path = "crates/mod-spring" }
 mod-tests = { path = "crates/mod-tests" }
 mod-git = { path = "crates/mod-git" }
 mod-history = { path = "crates/mod-history" }

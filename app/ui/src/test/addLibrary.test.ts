@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { versionRows } from "../editor/addLibrary";
-import { isPom } from "../editor/buildFile";
+import { isBuildFile } from "../editor/buildFile";
 
 const v = {
   versions: [
@@ -33,11 +33,11 @@ describe("the versions of a library", () => {
     expect(versionRows(v, false, "", () => {}).at(-1)?.label).toBe("No version");
   });
   it("knows a pom", () => {
-    expect([isPom("pom.xml"), isPom("a/pom.xml"), isPom("web-6.0.pom"), isPom("a.xml")]).toEqual([
-      true,
-      true,
-      true,
-      false,
-    ]);
+    expect([
+      isBuildFile("pom.xml"),
+      isBuildFile("a/pom.xml"),
+      isBuildFile("web-6.0.pom"),
+      isBuildFile("a.xml"),
+    ]).toEqual([true, true, true, false]);
   });
 });

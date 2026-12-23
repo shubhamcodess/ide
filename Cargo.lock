@@ -1149,6 +1149,7 @@ dependencies = [
  "mod-pulls",
  "mod-run",
  "mod-shapes",
+ "mod-spring",
  "mod-terminal",
  "mod-tests",
  "mod-toolchains",
@@ -3480,6 +3481,26 @@ dependencies = [
  "tokio",
  "tree-sitter",
  "yaml-rust2",
+]
+
+[[package]]
+name = "mod-spring"
+version = "0.1.0"
+dependencies = [
+ "core-kernel",
+ "core-secrets",
+ "core-settings",
+ "mod-build",
+ "mod-lang-java",
+ "mod-lang-kotlin",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tree-sitter",
+ "zip",
 ]
 
 [[package]]
