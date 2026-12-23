@@ -82,6 +82,14 @@ pub const COMMANDS: &[&str] = &[
     "debug.disconnect",
 ];
 
+/// Where the pinned tools come from, with the hosts those send us on to.
+const DOWNLOAD_HOSTS: &[&str] = &[
+    "download.eclipse.org:443",
+    "repo1.maven.org:443",
+    "download.jetbrains.com:443",
+    "download-cdn.jetbrains.com:443",
+];
+
 /// The language level when the only Java is the one inside the Kotlin server.
 const BUNDLED_JAVA: u32 = 21;
 
@@ -1621,7 +1629,7 @@ impl Module for LspModule {
                 on: strings(&["command:lsp.*", "command:debug.*"]),
             },
             permissions: plugin_sdk::Permissions {
-                network: strings(&["download.eclipse.org:443", "repo1.maven.org:443"]),
+                network: strings(DOWNLOAD_HOSTS),
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read", "toolchains:write", "cache:write"]),
                 process: true,
@@ -2091,6 +2099,18 @@ impl Inner {
 mod trust_tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn the_hosts_of_the_pinned_downloads_are_declared() {
+        for lang in [Language::Java, Language::Kotlin] {
+            let url = crate::install::pinned(lang).unwrap().url;
+            let host = url.split('/').nth(2).unwrap();
+            assert!(
+                DOWNLOAD_HOSTS.contains(&format!("{host}:443").as_str()),
+                "{host}"
+            );
+        }
+    }
 
     #[test]
     fn links_that_run_a_command_keep_their_words_only() {
