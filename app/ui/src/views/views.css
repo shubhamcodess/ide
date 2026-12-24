@@ -1977,7 +1977,7 @@
 }
 .run-filter {
   display: flex;
-  flex: 0 1 200px;
+  flex: 0 20 200px;
   align-items: center;
   gap: var(--sp-2);
   min-width: 110px;
@@ -2020,13 +2020,21 @@
   font-weight: 600;
 }
 .run-state {
-  flex: 0 1 auto;
+  flex: none;
+  max-width: 45%;
   margin: 0 var(--sp-2);
   color: var(--c-fg-2);
   font-variant-numeric: tabular-nums;
 }
 .run-state.bad {
   color: var(--c-danger);
+}
+.run-main .run-address {
+  flex: none;
+  height: 22px;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  font-variant-numeric: tabular-nums;
 }
 .run-port {
   flex: none;
@@ -2092,6 +2100,13 @@
 }
 .log-told {
   color: var(--c-accent);
+}
+.run-line.picked {
+  background: var(--c-accent-soft);
+}
+.run-out.ranged {
+  user-select: none;
+  -webkit-user-select: none;
 }
 .run-out.all .run-line > * {
   background: var(--c-accent-soft);

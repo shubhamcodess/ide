@@ -23,7 +23,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | security-framework | macOS keychain without its dialogs (ADR-0061); keyring brings it already | MIT/Apache-2.0 |
 | ring 0.17 | signs the short-lived token of a GitHub App (RS256) in `host-github`; a picture beside a document as data in `mod-editor`; already in the build through rustls | Apache-2.0 AND ISC |
 | base64 0.23 | encodes that token and reads the App's key file; hands a file to GitHub for a commit in `mod-pulls`; already in the build | MIT/Apache-2.0 |
-| nix (Unix) | signals to process groups, setpgid | MIT |
+| nix (Unix) | signals to process groups, setpgid; the addresses of this computer (`net`, for sharing the address of an application) | MIT |
 | rlimit (Unix) | per-process memory cap | MIT |
 | win32job (Windows) | Job Objects for tree kill and memory caps | MIT |
 | ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog, tool downloads, the Schema Registry and requests to an application that runs here; OS TLS for corporate CAs | MIT/Apache-2.0 |

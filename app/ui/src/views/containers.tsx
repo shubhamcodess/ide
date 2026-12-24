@@ -19,7 +19,6 @@ import {
 } from "solid-js";
 import {
   type Container,
-  type Door,
   debugPort,
   doors,
   type Group,
@@ -33,7 +32,6 @@ import { askConfirm } from "../core/confirm";
 import { openView, uid } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
-import { openWeb } from "../core/os";
 import { openPicker } from "../core/palette";
 import { createRead, settle } from "../core/read";
 import { call } from "../core/rpc";
@@ -261,10 +259,6 @@ export function Containers(props: ViewProps) {
       await act([r.id], () => call(command, params, 120_000), `${name} is removed.`);
   };
 
-  const open = (d: Door) => {
-    const where = `localhost:${d.port}`;
-    void (d.page ? openWeb(`http://${where}`) : copyText(where, `${where} copied`));
-  };
   const shell = (c: Container) =>
     inShell(
       nameOf(c),
@@ -433,7 +427,7 @@ export function Containers(props: ViewProps) {
     ...(c.file ? [fileEntry(c.file)] : []),
     "-",
     ...doors(c).map((d) => ({
-      label: `Copy localhost:${d.port}`,
+      label: `Copy address localhost:${d.port}`,
       run: () => void copyText(`localhost:${d.port}`, `localhost:${d.port} copied`),
     })),
     { label: "Copy name", run: () => void copyText(c.container, "Name copied") },
@@ -584,7 +578,7 @@ export function Containers(props: ViewProps) {
           {p.c.image}
         </span>
         <span class="grow box-thin" />
-        <Doors of={p.c} open={open} />
+        <Doors of={p.c} />
         <span class="meta num box-wide box-use">{now() ? bytes(now()?.memory_bytes) : ""}</span>
         <span class="meta num box-wide box-cpu">{now() ? `${now()?.cpu_percent} %` : ""}</span>
         <span class="meta truncate box-wide box-when" classList={{ bad: said().bad }}>

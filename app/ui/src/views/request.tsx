@@ -65,6 +65,15 @@ export async function askEndpoint(e: { method: string; path: string }, file: str
   openView("request", { singleton: true, where: "bottom" });
 }
 
+/** Opens the window for an application, with what was asked before. */
+export async function askAt(run: string | undefined, port: number) {
+  await refreshRuns().catch(() => undefined);
+  setAsk("to", run ?? `:${port}`);
+  setAnswer(null);
+  setFailed("");
+  openView("request", { singleton: true, where: "bottom" });
+}
+
 /** `Name: value` lines. */
 export function headersIn(text: string): Record<string, string> {
   const out: Record<string, string> = {};

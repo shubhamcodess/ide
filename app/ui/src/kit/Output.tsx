@@ -7,7 +7,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
-import { openWeb } from "../core/os";
+import { fileManager, inShell, openWeb, saveText, showFile } from "../core/os";
 import { call } from "../core/rpc";
 import { copyText } from "../editor/gitActions";
 import { goTo } from "../editor/goto";
@@ -24,12 +24,15 @@ import {
 } from "../editor/logPaint";
 import { relative } from "../editor/navigate";
 import { Icon } from "./icons";
+import { fileNameOf, partsOf, textOf } from "./logParts";
 import { VirtualList } from "./VirtualList";
 
 export interface OutLine {
   n: number;
   text: string;
   level?: string;
+  /** When it was written. */
+  at_ms?: number;
   /** Which of several programs wrote it. */
   from?: { text: string; cls?: string };
 }
@@ -126,6 +129,8 @@ export function createOutput(
   root: () => string,
   opts: {
     clear?: () => void;
+    /** What wrote it: the name of a file it is saved in. */
+    name?: () => string;
     /** A letter typed on the output: the start of what the program is told. */
     onType?: (letter: string) => void;
   } = {},
@@ -139,6 +144,8 @@ export function createOutput(
   const [at, setAt] = createSignal(-1);
   /** Everything is chosen: the rows out of view are not in the page to select. */
   const [all, setAll] = createSignal(false);
+  /** Lines chosen by dragging over them or with Shift, by their first and last number. */
+  const [range, setRange] = createSignal<{ from: number; to: number } | null>(null);
   const [wrap, setWrap] = createSignal(false);
   const [follow, setFollow] = createSignal(true);
   const [opened, setOpened] = createSignal<ReadonlySet<number>>(new Set());
@@ -185,11 +192,16 @@ export function createOutput(
       () => {
         setAt(-1);
         setAll(false);
+        setRange(null);
       },
       { defer: true },
     ),
   );
-  createEffect(() => lines().length || setAll(false));
+  createEffect(() => {
+    if (lines().length) return;
+    setAll(false);
+    setRange(null);
+  });
   const go = (by: number) => {
     const n = hits().length;
     if (!n) return;
@@ -213,6 +225,92 @@ export function createOutput(
       requestAnimationFrame(() => follow() && toEnd());
     }),
   );
+  /** The first and last line a row stands for. */
+  const spanOf = (row: Row): [number, number] => {
+    if ("of" in row) return [row.of, row.of];
+    if ("n" in row) return [row.n, row.n];
+    const l = lines();
+    const at = l.findIndex((x) => x.n === row.fold);
+    return [row.fold, l[at + row.count - 1]?.n ?? row.fold];
+  };
+  const rowOf = new WeakMap<Element, Row>();
+  const inRange = (row: Row) => {
+    const r = range();
+    if (!r) return false;
+    const [a, b] = spanOf(row);
+    return b >= r.from && a <= r.to;
+  };
+  /**
+   * Whole lines by dragging or with Shift. Rows out of view are not in the
+   * page, so the browser's own selection holds only inside one line.
+   */
+  const pickRows = (el: HTMLElement) => {
+    let anchor: [number, number] | null = null;
+    let end = () => {};
+    const under = (x: number, y: number) => {
+      const b = el.getBoundingClientRect();
+      const row = document
+        .elementFromPoint(
+          Math.min(Math.max(x, b.left + 2), b.left + el.clientWidth - 2),
+          Math.min(Math.max(y, b.top + 2), b.top + el.clientHeight - 2),
+        )
+        ?.closest(".run-line");
+      const found = row && rowOf.get(row);
+      return found ? spanOf(found) : null;
+    };
+    const reach = (to: [number, number]) => {
+      if (!anchor) return;
+      setFollow(false);
+      setRange({ from: Math.min(anchor[0], to[0]), to: Math.max(anchor[1], to[1]) });
+      getSelection()?.removeAllRanges();
+    };
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      setAll(false);
+      const here = under(e.clientX, e.clientY);
+      // The bar at the side is only for scrolling.
+      if (e.clientX > el.getBoundingClientRect().left + el.clientWidth) return;
+      if (e.shiftKey && anchor && here) {
+        e.preventDefault();
+        el.focus();
+        reach(here);
+        return;
+      }
+      setRange(null);
+      anchor = here;
+      if (!here) return;
+      const start = here;
+      let last = { x: e.clientX, y: e.clientY };
+      const see = () => {
+        const to = under(last.x, last.y);
+        if (to && (to[0] !== start[0] || range())) reach(to);
+      };
+      const move = (m: PointerEvent) => {
+        last = { x: m.clientX, y: m.clientY };
+        see();
+      };
+      // Held beyond the edge it goes on, faster the farther away.
+      const roll = setInterval(() => {
+        if (!range()) return;
+        const b = el.getBoundingClientRect();
+        const over = last.y < b.top ? last.y - b.top : last.y > b.bottom ? last.y - b.bottom : 0;
+        if (!over) return;
+        el.scrollTop += Math.sign(over) * Math.min(ROW * 20, ROW + Math.abs(over));
+        see();
+      }, 50);
+      end();
+      end = () => {
+        clearInterval(roll);
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", end);
+        removeEventListener("pointercancel", end);
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", end);
+      addEventListener("pointercancel", end);
+    });
+    onCleanup(() => end());
+  };
   const watch = (el: HTMLElement) => {
     box = el;
     was = 0;
@@ -236,7 +334,7 @@ export function createOutput(
       },
       { passive: true },
     );
-    el.addEventListener("pointerdown", () => setAll(false));
+    pickRows(el);
     // Opened, made larger or shown again: the end stays the end.
     const size = new ResizeObserver(() => requestAnimationFrame(() => follow() && toEnd()));
     size.observe(el);
@@ -254,13 +352,59 @@ export function createOutput(
     });
   };
   const shown = () => (query() && only() ? (rows() as OutLine[]) : chosen());
-  const copy = () =>
-    void copyText(
-      shown()
-        .map((l) => plain(l.text))
-        .join("\n"),
-      "the output",
+  const picked = () => {
+    const r = range();
+    return r ? shown().filter((l) => l.n >= r.from && l.n <= r.to) : [];
+  };
+  const counted = (l: OutLine[]) =>
+    `${l.length.toLocaleString("en")} ${l.length === 1 ? "line" : "lines"}`;
+  const copyLines = (l: OutLine[]) => void copyText(textOf(l), counted(l));
+  const save = async (l: OutLine[]) => {
+    try {
+      const file = await saveText(fileNameOf(opts.name?.() ?? "output"), `${textOf(l)}\n`);
+      if (file === null) return;
+      notify({
+        kind: "success",
+        text: file ? `Saved ${counted(l)} in ${file}` : `Saved ${counted(l)}.`,
+        ...(file && inShell()
+          ? {
+              actions: [
+                {
+                  label: `Show in ${fileManager()}`,
+                  run: () => void showFile(file).catch(() => {}),
+                },
+              ],
+            }
+          : {}),
+      });
+    } catch (e) {
+      notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  /** The same parts to copy and to save. */
+  const ways = (act: (l: OutLine[]) => void): MenuEntry[] =>
+    partsOf({ all: lines(), shown: shown(), picked: picked() }).map((p) => ({
+      label: p.label,
+      meta: counted(p.lines),
+      disabled: !p.lines.length,
+      run: () => act(p.lines),
+    }));
+  const openOut = (e: MouseEvent) => {
+    const el = e.currentTarget as HTMLElement;
+    const r = el.getBoundingClientRect();
+    openContextMenu(
+      r.left,
+      r.bottom + 3,
+      [
+        { label: "Copy", heading: true },
+        ...ways(copyLines),
+        "-",
+        { label: "Save to a file", heading: true },
+        ...ways((l) => void save(l)),
+      ],
+      { back: el },
     );
+  };
   const toggle = (n: number) =>
     setOpened((s) => {
       const next = new Set(s);
@@ -284,10 +428,18 @@ export function createOutput(
     e.preventDefault();
     const n = "n" in row ? row.n : "of" in row ? row.of : row.fold;
     const line = lines().find((l) => l.n === n);
-    const picked = getSelection()?.toString() ?? "";
+    const words = getSelection()?.toString() ?? "";
+    const many = inRange(row) ? picked() : [];
     const entry = entryOf(n);
     const items: MenuEntry[] = [
-      ...(picked ? [{ label: "Copy", run: () => void copyText(picked, "the selection") }] : []),
+      ...(many.length
+        ? [
+            { label: `Copy ${counted(many)}`, run: () => copyLines(many) },
+            { label: `Save ${counted(many)} to a file…`, run: () => void save(many) },
+            "-" as const,
+          ]
+        : []),
+      ...(words ? [{ label: "Copy", run: () => void copyText(words, "the selection") }] : []),
       {
         label: "Copy line",
         disabled: !line,
@@ -305,10 +457,12 @@ export function createOutput(
             },
           ]
         : []),
-      { label: "Copy everything", run: copy },
       "-",
-      ...(picked && !picked.includes("\n")
-        ? [{ label: "Find in the output", run: () => setWords(picked) }]
+      { label: "Copy", items: ways(copyLines) },
+      { label: "Save to a file", items: ways((l) => void save(l)) },
+      "-",
+      ...(words && !words.includes("\n")
+        ? [{ label: "Find in the output", run: () => setWords(words) }]
         : []),
       ...((query() && only()) || least()
         ? [{ label: "Show among the other lines", run: () => reveal(n) }]
@@ -326,9 +480,12 @@ export function createOutput(
     if (mod && e.key === "a") {
       e.preventDefault();
       setAll(true);
-    } else if (mod && e.key === "c" && all()) {
+    } else if (mod && e.key === "c" && (all() || range())) {
       e.preventDefault();
-      copy();
+      copyLines(all() ? shown() : picked());
+    } else if (e.key === "Escape" && range()) {
+      e.stopPropagation();
+      setRange(null);
     } else if (mod && e.key === "f") {
       e.preventDefault();
       e.stopPropagation();
@@ -347,7 +504,11 @@ export function createOutput(
   };
   const One = (p: { row: Row }) =>
     "fold" in p.row ? (
-      <div class="run-line mono">
+      <div
+        class="run-line mono"
+        classList={{ picked: inRange(p.row) }}
+        ref={(el) => rowOf.set(el, p.row)}
+      >
         <button
           type="button"
           class="log-fold"
@@ -360,7 +521,11 @@ export function createOutput(
       // biome-ignore lint/a11y/noStaticElementInteractions: the menu's items are all on the tools too
       <div
         class="run-line mono"
-        classList={{ here: at() >= 0 && rows()[hits()[at()] ?? -1] === p.row }}
+        classList={{
+          here: at() >= 0 && rows()[hits()[at()] ?? -1] === p.row,
+          picked: inRange(p.row),
+        }}
+        ref={(el) => rowOf.set(el, p.row)}
         onContextMenu={(e) => menu(e, p.row)}
       >
         <Show when={"from" in p.row && p.row.from}>
@@ -468,9 +633,11 @@ export function createOutput(
       <button
         type="button"
         class="icon-btn"
-        title="Copy the output"
-        aria-label="Copy the output"
-        onClick={copy}
+        title="Copy or save the output"
+        aria-label="Copy or save the output"
+        aria-haspopup="menu"
+        disabled={!lines().length}
+        onClick={openOut}
       >
         <Icon name="copy" size={14} />
       </button>
@@ -495,7 +662,7 @@ export function createOutput(
           <VirtualList
             items={rows()}
             rowHeight={ROW}
-            class={`run-out grow selectable ${all() ? "all" : ""}`}
+            class={`run-out grow selectable ${all() ? "all" : ""} ${range() ? "ranged" : ""}`}
             label="Output"
             onKeyDown={keys}
             ref={watch}
@@ -508,7 +675,7 @@ export function createOutput(
         {/* biome-ignore lint/a11y/noStaticElementInteractions: the keys are those of selecting text */}
         <div
           class="run-out grow selectable wrap"
-          classList={{ all: all() }}
+          classList={{ all: all(), ranged: !!range() }}
           ref={watch}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls and is copied with the keyboard
           tabIndex={0}

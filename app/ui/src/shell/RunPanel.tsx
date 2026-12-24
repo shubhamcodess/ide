@@ -14,11 +14,11 @@ import {
   onMount,
   Show,
 } from "solid-js";
+import { addressEntries, nearOf } from "../core/address";
 import { keyCaps, keyFor } from "../core/keymap";
 import { inFolder } from "../core/layout";
 import { contextMenu, type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
-import { openWeb } from "../core/os";
 import { holds } from "../core/places";
 import { call } from "../core/rpc";
 import {
@@ -308,9 +308,10 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
       return start(c, debug);
     });
 
-  const more = (r: Row, x: number, y: number) => {
+  const more = async (r: Row, x: number, y: number) => {
     const c = r.config;
     const p = c && alive(runningOf(c)) ? Object.values(runningOf(c)?.ports ?? {})[0] : undefined;
+    const near = p ? await nearOf(p) : [];
     const items: MenuEntry[] = [
       { label: "Choose for the top bar", run: () => choose(r) },
       ...(c?.kind === "tests"
@@ -321,13 +322,7 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
         ? [{ label: "Show its output", run: () => act(r, (x) => showRun(x.run)) }]
         : []),
       ...(p
-        ? [
-            {
-              label: "Open in the browser",
-              meta: `localhost:${p}`,
-              run: () => void openWeb(`http://localhost:${p}`),
-            },
-          ]
+        ? [{ label: "Its address", items: addressEntries({ port: p, run: c?.run }, near) }]
         : []),
       "-",
       ...(c?.tests
@@ -407,7 +402,7 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
                         onClick={() => choose(r)}
                         onContextMenu={(e) => {
                           e.preventDefault();
-                          more(r, e.clientX, e.clientY);
+                          void more(r, e.clientX, e.clientY);
                         }}
                       >
                         <span class="menu-check">
@@ -484,7 +479,7 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
                             onClick={(e) => {
                               e.stopPropagation();
                               const b = e.currentTarget.getBoundingClientRect();
-                              more(r, b.left, b.bottom + 3);
+                              void more(r, b.left, b.bottom + 3);
                             }}
                           >
                             <Icon name="more" size={13} />

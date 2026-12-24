@@ -1,4 +1,5 @@
 /** Beside the list of containers: the log of one or of a whole project, and what a thing is. */
+
 import {
   createEffect,
   createMemo,
@@ -10,15 +11,8 @@ import {
   Show,
   untrack,
 } from "solid-js";
-import {
-  type Container,
-  type Door,
-  doors,
-  lives,
-  running,
-  sayState,
-  type Use,
-} from "../core/boxes";
+import { openAddress } from "../core/address";
+import { type Container, doors, lives, running, sayState, type Use } from "../core/boxes";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { message } from "../core/running";
@@ -97,7 +91,10 @@ function follow(
 function createLog(boxes: () => Container[], root: () => string, seen: () => boolean) {
   const [lines, setLines] = createSignal<OutLine[]>([]);
   const [why, setWhy] = createSignal("");
-  const out = createOutput(lines, root, { clear: () => setLines([]) });
+  const out = createOutput(lines, root, {
+    clear: () => setLines([]),
+    name: () => boxes().map(name).slice(0, 3).join(" ") || "container",
+  });
   let n = 0;
   // A container made anew under its name is another one.
   const which = createMemo(() =>
@@ -125,6 +122,7 @@ function createLog(boxes: () => Container[], root: () => string, seen: () => boo
               n: ++n,
               text: l.line,
               level: own,
+              at_ms: Date.parse(l.stamp) || undefined,
               ...(all.length > 1
                 ? { from: { text: name(l.of).padEnd(wide), cls: tone.get(l.of.id) } }
                 : {}),
@@ -142,21 +140,18 @@ function createLog(boxes: () => Container[], root: () => string, seen: () => boo
 }
 const name = (c: Container) => c.service || c.container;
 
-export function Doors(props: { of: Container; open: (d: Door) => void }) {
+export function Doors(props: { of: Container }) {
   return (
     <For each={running(props.of) ? doors(props.of) : []}>
       {(d) => (
         <button
           type="button"
-          class="link run-port"
-          title={
-            d.page
-              ? `Open http://localhost:${d.port}\nPort ${d.inside} in the container`
-              : `Copy localhost:${d.port}\nPort ${d.inside} in the container`
-          }
+          class="run-port"
+          aria-haspopup="menu"
+          title={`Open, copy or share this address\nPort ${d.inside} in the container`}
           onClick={(e) => {
             e.stopPropagation();
-            props.open(d);
+            void openAddress(e.currentTarget, d);
           }}
         >
           {d.port}

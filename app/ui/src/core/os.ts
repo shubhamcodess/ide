@@ -31,6 +31,22 @@ export async function showFile(path: string) {
   await tauri()?.core?.invoke("show_file", { path });
 }
 
+/**
+ * Saves a text where the person says. Gives the file, `null` when they changed
+ * their mind, and `undefined` in a browser, which puts it among the downloads.
+ */
+export async function saveText(name: string, text: string): Promise<string | null | undefined> {
+  const core = tauri()?.core;
+  if (core) return (await core.invoke("save_text", { name, text })) as string | null;
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return undefined;
+}
+
 /** Kinds that an app shows and none runs; the shell checks the same list. */
 export const opensOutside = (path: string) =>
   /\.(html?|pdf|png|jpe?g|gif|webp|svg|csv|tsv|xlsx?|docx?|pptx?|md|txt|log|json|xml|ya?ml)$/i.test(

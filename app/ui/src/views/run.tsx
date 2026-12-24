@@ -1,5 +1,6 @@
 /** The Run window: what runs, its output with places that open, start and stop. */
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { addressEntries, nearOf, openAddress } from "../core/address";
 import { setShowJobs } from "../core/background";
 import { openView } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
@@ -51,6 +52,8 @@ const long = (ms: number) => {
 };
 /** Java ends with 1 when nothing caught the exception; another code is the program's own word. */
 const byItself = (r?: Running) => r?.exit?.code == null || r.exit.code === 1;
+/** The port of its pages. */
+const portOf = (r?: Running) => r?.ports.http ?? Object.values(r?.ports ?? {})[0];
 /** How a run ended, in words. */
 export function endOf(r: Running): string {
   const ran =
@@ -199,6 +202,7 @@ export function RunView() {
 
   const out = createOutput(lines, () => now()?.root ?? "", {
     clear: () => setLines([]),
+    name: () => now()?.name ?? "output",
     onType: openTell,
   });
 
@@ -382,13 +386,20 @@ export function RunView() {
                       onClick={() => setShownRun(c.run)}
                       onContextMenu={(e) => {
                         e.preventDefault();
-                        openContextMenu(e.clientX, e.clientY, [
-                          { label: "Run again", run: () => void start(c) },
-                          { label: "Debug", run: () => void start(c, true) },
-                          { label: "Stop", disabled: !lives(), run: () => void stop(c) },
-                          "-",
-                          { label: "Edit run setting…", run: () => editConfigs(c.root, c.run) },
-                        ]);
+                        const at = { x: e.clientX, y: e.clientY };
+                        const port = alive(r()) ? portOf(r()) : undefined;
+                        void (port ? nearOf(port) : Promise.resolve([])).then((near) =>
+                          openContextMenu(at.x, at.y, [
+                            ...(port
+                              ? [...addressEntries({ port, run: c.run }, near), "-" as const]
+                              : []),
+                            { label: "Run again", run: () => void start(c) },
+                            { label: "Debug", run: () => void start(c, true) },
+                            { label: "Stop", disabled: !lives(), run: () => void stop(c) },
+                            "-",
+                            { label: "Edit run setting…", run: () => editConfigs(c.root, c.run) },
+                          ]),
+                        );
                       }}
                     >
                       <span
@@ -469,14 +480,29 @@ export function RunView() {
               {([name, port]) => (
                 <button
                   type="button"
-                  class="link run-port"
-                  title={`Open http://localhost:${port}`}
-                  onClick={() => void openWeb(`http://localhost:${port}`)}
+                  class="select run-address"
+                  aria-haspopup="menu"
+                  title="Open, copy or share this address"
+                  onClick={(e) => void openAddress(e.currentTarget, { port, run: shownRun() })}
                 >
                   {name === "http" ? `localhost:${port}` : `${name} ${port}`}
+                  <Icon name="chevron" size={12} />
                 </button>
               )}
             </For>
+            <Show when={ports()[0]}>
+              {(p) => (
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title="Open in the browser"
+                  aria-label="Open in the browser"
+                  onClick={() => void openWeb(`http://localhost:${portOf(run()) ?? p()[1]}`)}
+                >
+                  <Icon name="outside" size={14} />
+                </button>
+              )}
+            </Show>
             <span class="meta truncate grow">{more()}</span>
             <out.Tools />
           </div>

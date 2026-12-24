@@ -121,12 +121,20 @@ pub fn parse_frame(text: &str) -> Option<Frame> {
     })
 }
 
-/// The port a server says it listens on ("Tomcat started on port 8080").
+/// The port a server says it listens on: "Tomcat started on port 8080", or the
+/// address that Quarkus, Micronaut and Ktor print.
 #[must_use]
 pub fn started_on(text: &str) -> Option<u16> {
-    let at = text
-        .find("started on port")
-        .or_else(|| text.find("Netty started on"))?;
+    let words = |w: &str| text.find(w);
+    if let Some(at) = words("Listening on: http://")
+        .or_else(|| words("Server Running: http://"))
+        .or_else(|| words("Responding at http://"))
+    {
+        let host = text[at..].split_once("://")?.1;
+        let host = host.split([' ', '/', ',', '\u{1b}']).next()?;
+        return host.rsplit_once(':')?.1.parse().ok().filter(|p| *p > 0);
+    }
+    let at = words("started on port").or_else(|| words("Netty started on"))?;
     let digits: String = text[at..]
         .chars()
         .skip_while(|c| !c.is_ascii_digit())
@@ -435,5 +443,31 @@ mod tests {
         let mut g = parse_frame("at java.lang.Thread.run(Thread.java:1)").unwrap();
         s.link(&mut g);
         assert!(g.source.is_none());
+    }
+
+    #[test]
+    fn servers_say_their_port_each_in_their_way() {
+        for (text, port) in [
+            (
+                "Tomcat started on port 8080 (http) with context path '/'",
+                Some(8080),
+            ),
+            ("Tomcat started on port(s): 8081 (http)", Some(8081)),
+            ("Netty started on port 9000", Some(9000)),
+            (
+                "shop 1.0 started in 1.2s. Listening on: http://0.0.0.0:8082",
+                Some(8082),
+            ),
+            (
+                "Startup completed in 500ms. Server Running: http://localhost:8083",
+                Some(8083),
+            ),
+            ("Responding at http://127.0.0.1:8084", Some(8084)),
+            ("Responding at http://[::1]:8085/", Some(8085)),
+            ("Listening on: http://localhost", None),
+            ("nothing started on port zero", None),
+        ] {
+            assert_eq!(started_on(text), port, "{text}");
+        }
     }
 }

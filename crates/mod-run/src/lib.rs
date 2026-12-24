@@ -17,6 +17,7 @@ mod governor;
 mod ides;
 mod jvm;
 mod logs;
+mod network;
 mod perf;
 mod profile;
 mod projection;
@@ -73,6 +74,7 @@ pub const COMMANDS: &[&str] = &[
     "run.recordings.remove",
     "run.usage",
     "run.request",
+    "run.address",
     "run.group.start",
     "run.group.stop",
     "run.governor",

@@ -171,6 +171,52 @@ fn copy_text(clip: State<'_, Clip>, text: String) -> Result<(), String> {
     clip.with(|c| c.set_text(text))
 }
 
+/// A name for a file, never a path.
+fn file_name(name: &str) -> String {
+    let own: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"/\:*?"<>|"#.contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .take(120)
+        .collect();
+    match own.trim_matches(['.', ' ']) {
+        "" => "output.log".to_owned(),
+        n => n.to_owned(),
+    }
+}
+
+/// Asks where to save a text and writes it there. The place comes from the
+/// person alone, never from the page; nothing when they changed their mind.
+#[tauri::command]
+async fn save_text(
+    app: tauri::AppHandle,
+    name: String,
+    text: String,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let work = move || {
+        let Some(place) = app
+            .dialog()
+            .file()
+            .set_file_name(file_name(&name))
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let path = place.into_path().map_err(|e| e.to_string())?;
+        std::fs::write(&path, text).map_err(|e| format!("It could not be saved: {e}"))?;
+        Ok(Some(path.display().to_string()))
+    };
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// The text on the clipboard; empty when it holds something else.
 #[tauri::command]
 fn paste_text(clip: State<'_, Clip>) -> Result<String, String> {
@@ -299,6 +345,7 @@ fn run() -> Result<(), String> {
             paste_text,
             copy_files,
             paste_files,
+            save_text,
             show_file
         ])
         .on_page_load(move |_, load| {
@@ -347,7 +394,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use super::{Clip, is_web};
+    use super::{Clip, file_name, is_web};
 
     /// With the real clipboard, so only when asked for; text on it is put back.
     #[test]
@@ -377,6 +424,13 @@ mod tests {
         assert_eq!(names, [file.file_name().unwrap()]);
         assert_eq!(set, Ok(()));
         assert_eq!(got.as_deref(), Ok(text));
+    }
+
+    #[test]
+    fn a_file_name_is_no_path() {
+        assert_eq!(file_name("../../etc/passwd"), "-..-etc-passwd");
+        assert_eq!(file_name("shop api: 1.log"), "shop api- 1.log");
+        assert_eq!(file_name(" .. "), "output.log");
     }
 
     #[test]

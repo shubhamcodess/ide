@@ -311,6 +311,14 @@ pub(crate) async fn invoke(
         }
         "run.usage" => spent(r, ctx, p).await,
         "run.request" => request(r, ctx, p).await,
+        "run.address" => {
+            #[derive(Deserialize)]
+            struct P {
+                port: u16,
+            }
+            let p: P = params(p)?;
+            Ok(json!({ "addresses": crate::network::addresses(p.port).await }))
+        }
         "run.group.start" => group_start(r, ctx, p).await,
         "run.group.stop" => group_stop(r, ctx, p).await,
         "run.governor" => Ok(governor_view(r, ctx)),
@@ -1493,16 +1501,20 @@ async fn spawn(
                     buf.truncate(MAX_LINE_BYTES);
                     let text = String::from_utf8_lossy(&buf).into_owned();
                     if let Some(port) = crate::logs::started_on(&text) {
-                        let own = {
+                        let told = {
                             let mut st = lock(&reader.st);
-                            let own = st.profile.ports.iter().find(|p| p.own);
-                            let name = own.map(|p| p.name.clone());
-                            name.filter(|n| !st.ports.contains_key(n)).inspect(|n| {
-                                st.ports.insert(n.clone(), port);
-                            })
+                            // Without a port in its settings, what it says is its address.
+                            let name = match st.profile.ports.iter().find(|p| p.own) {
+                                Some(p) => Some(p.name.clone()),
+                                None => st.ports.is_empty().then(|| "http".to_owned()),
+                            };
+                            if let Some(n) = &name {
+                                st.ports.entry(n.clone()).or_insert(port);
+                            }
+                            name.is_some()
                         };
                         // Who shows the run learns of it without asking.
-                        if own.is_some()
+                        if told
                             && let Err(e) = ctx2
                                 .emit("run.listening", json!({ "run": reader.key, "port": port }))
                         {
