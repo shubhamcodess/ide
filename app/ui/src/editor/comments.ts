@@ -28,6 +28,7 @@ import { iconElement } from "../kit/icons";
 import { lineTokens } from "./hoverText";
 import { gutterIcons } from "./iconGutter";
 import { setReadComments } from "./state";
+import { markPattern, marks } from "./todos";
 
 /** Beyond this the file is shown as it is. */
 const MOST = 3_000_000;
@@ -261,7 +262,7 @@ const lines = (field: StateField<Found>) =>
             const on = at.has(state.doc.lineAt(c.from).from);
             if (!on) out.push(HIDE.range(c.from, c.from + lead));
             out.push(NOTE.range(c.from + lead, c.to));
-            const word = /\b(?:TODO|FIXME|XXX|HACK)\b/.exec(text);
+            const word = new RegExp(markPattern(marks())).exec(text);
             if (word)
               out.push(TODO.range(c.from + word.index, c.from + word.index + word[0].length));
             for (const m of text.matchAll(/`[^`]+`/g)) {

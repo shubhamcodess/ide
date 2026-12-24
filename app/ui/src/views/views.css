@@ -2875,6 +2875,30 @@
 .run-dot.stuck {
   background: var(--c-danger);
 }
+.todo .spring-group.on,
+.todo .spring-row.on {
+  background: var(--c-accent-soft);
+}
+.todo .find-toggle {
+  white-space: nowrap;
+}
+.todo .spring-group .fi {
+  flex: none;
+}
+.todo .spring-row {
+  padding-left: calc(var(--sp-6) + 18px + var(--sp-2));
+}
+.todo .spring-row .spring-tag {
+  width: 72px;
+}
+.todo .row > .meta:not(.spring-tag) {
+  color: var(--c-fg-3);
+  font-weight: 400;
+}
+.todo-gap {
+  flex: none;
+  width: var(--sp-4);
+}
 .todo-fix {
   color: var(--c-danger);
 }

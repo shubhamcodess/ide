@@ -27,6 +27,7 @@ import {
   readSettings,
   saveAppearancePref,
   saveAutoSave,
+  saveMarks,
   saveOverrides,
   savePref,
   savePreset,
@@ -54,6 +55,7 @@ import {
   whoAtLine,
   wrapLines,
 } from "../editor/state";
+import { marks, marksFrom } from "../editor/todos";
 import { ticketPage } from "../editor/whoText";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
@@ -265,6 +267,34 @@ export function Settings() {
           value={autoSave()}
           disabled={isLocked("editor.autosave")}
           onPick={(on) => void saveAutoSave(on)}
+        />
+      ),
+    },
+    {
+      key: "editor.todo_marks",
+      section: "Editor",
+      title: "Words that mean to do",
+      description:
+        "Comments with one of these words stand in the To do list. Letters count as written; apart by commas. Empty brings the usual ones back.",
+      control: () => (
+        <input
+          class="input mono value"
+          value={marks().join(", ")}
+          aria-label="Words that mean to do"
+          spellcheck={false}
+          disabled={isLocked("editor.todo_marks")}
+          onChange={async (e) => {
+            const box = e.currentTarget;
+            const said = box.value.split(/[\s,]+/).filter(Boolean);
+            const good = marksFrom(said);
+            if (good.length < new Set(said).size)
+              notify({
+                kind: "error",
+                text: "Up to 12 words of 2 to 30 letters, digits, - or _; an @ may stand before.",
+              });
+            else await saveMarks(good);
+            box.value = marks().join(", ");
+          }}
         />
       ),
     },

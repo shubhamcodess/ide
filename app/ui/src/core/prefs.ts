@@ -5,6 +5,7 @@
  */
 import { createSignal } from "solid-js";
 import { setAutoSave } from "../editor/state";
+import { marksFrom, setMarks, USUAL_MARKS } from "../editor/todos";
 import { type Appearance, applyTheme, loadAppearance, saveAppearance } from "../kit/theme";
 import { type Binding, overrides, type PresetId, preset, setKeymap } from "./keymap";
 import { notify } from "./notify";
@@ -33,6 +34,8 @@ export async function loadPrefs() {
     );
     const auto = read(s.effective, "editor.autosave");
     if (typeof auto === "boolean") setAutoSave(auto);
+    const said = marksFrom(read(s.effective, "editor.todo_marks"));
+    if (said.length) setMarks(said);
     const look = read(s.effective, "ui.appearance") as Partial<Appearance> | undefined;
     if (look && typeof look === "object") {
       const a = { ...loadAppearance(), ...look };
@@ -65,6 +68,12 @@ export async function savePref(key: string, value: unknown): Promise<boolean> {
 /** Turns autosave on or off, everywhere the person works. */
 export async function saveAutoSave(on: boolean) {
   if (await savePref("editor.autosave", on)) setAutoSave(on);
+}
+
+/** The words that say something is still to do; none given, the usual ones. */
+export async function saveMarks(list: string[]) {
+  const next = list.length ? list : USUAL_MARKS;
+  if (await savePref("editor.todo_marks", next)) setMarks(next);
 }
 
 export async function savePreset(id: PresetId) {

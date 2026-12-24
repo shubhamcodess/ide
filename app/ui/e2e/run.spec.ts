@@ -100,7 +100,8 @@ test("lines are chosen beyond what is on screen, copied and saved", async ({ pag
   await page.mouse.move(box.x + 40, box.y + 12);
   await page.mouse.down();
   await page.mouse.move(box.x + 60, box.y + box.height + 80, { steps: 5 });
-  await expect(out).toContainText("order 90 is paid");
+  // It goes on by itself, however fast this computer is.
+  await expect(out).toContainText(/order (9\d|[1-4]\d\d) is paid/);
   await page.mouse.up();
   await page.keyboard.press("ControlOrMeta+c");
   const lines = (await copied(page)).split("\n");

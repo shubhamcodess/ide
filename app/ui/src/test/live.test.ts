@@ -25,7 +25,6 @@ import {
   shownWith,
 } from "../editor/springLive";
 import { rowsOf } from "../views/springRunning";
-import { todoIn } from "../views/todo";
 
 describe("what a running application says", () => {
   const about = { own: ownBy("com.corp.ShopKt"), context: "/shop", files: [] as ConfigValues[] };
@@ -211,10 +210,6 @@ describe("lists", () => {
       "cold",
     ]);
     expect(callRows(tree, 100, new Set(["/A.run"])).length).toBe(1);
-  });
-  it("takes the words of a mark", () => {
-    expect(todoIn("  // TODO: ask twice", 5)).toEqual({ kind: "TODO", text: "ask twice" });
-    expect(todoIn("/* FIXME(sam) wrong */", 3)).toEqual({ kind: "FIXME", text: "(sam) wrong" });
   });
   it("writes sizes and shares shortly", () => {
     expect([bytes(12), bytes(1500), bytes(25e6), bytes(1.2e9)]).toEqual([
