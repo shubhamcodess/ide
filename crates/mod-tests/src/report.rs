@@ -56,6 +56,9 @@ pub struct TestResult {
     /// The deepest frame in the test class.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<Location>,
+    /// What the test itself wrote, when the report keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 }
 
 /// Totals.
@@ -94,6 +97,7 @@ impl Counts {
 }
 
 const MAX_TRACE_LINES: usize = 40;
+const MAX_OUTPUT_CHARS: usize = 40_000;
 const MAX_MESSAGE_CHARS: usize = 4000;
 const MAX_REPORT_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -209,7 +213,13 @@ pub fn parse(xml: &str) -> Result<Vec<TestResult>, String> {
         let mut message = None;
         let mut exception = None;
         let mut trace = None;
+        let mut output = String::new();
         for child in case.children().filter(roxmltree::Node::is_element) {
+            if matches!(child.tag_name().name(), "system-out" | "system-err") {
+                output.push_str(child.text().unwrap_or_default().trim_end());
+                output.push('\n');
+                continue;
+            }
             let o = match child.tag_name().name() {
                 "failure" => Outcome::Failed,
                 "error" => Outcome::Error,
@@ -241,6 +251,8 @@ pub fn parse(xml: &str) -> Result<Vec<TestResult>, String> {
             exception,
             trace,
             location,
+            output: Some(clip(output.trim_matches('\n'), MAX_OUTPUT_CHARS))
+                .filter(|o| !o.is_empty()),
         });
     }
     Ok(out)
@@ -324,4 +336,25 @@ fn locate(trace: &str, class: &str) -> Option<Location> {
             line: line.parse().ok()?,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::parse;
+
+    #[test]
+    fn keeps_what_a_test_wrote() {
+        let all = parse(
+            r#"<testsuite name="a.B"><testcase classname="a.B" name="x" time="0.01"><system-out><![CDATA[one
+two]]></system-out><system-err>three</system-err></testcase><testcase classname="a.B" name="y" time="0"/></testsuite>"#,
+        )
+        .unwrap();
+        let said = all[0].output.as_deref().unwrap();
+        assert!(
+            said.contains("one\ntwo") && said.contains("three"),
+            "{said}"
+        );
+        assert!(all[1].output.is_none());
+    }
 }

@@ -109,6 +109,57 @@ pub fn detect(root: &Path) -> Vec<Candidate> {
     out
 }
 
+/// What a run setting can be filled from beside its class.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Around {
+    /// Spring profiles that have a configuration file (`application-dev.yml`).
+    pub profiles: Vec<String>,
+    /// Files with environment variables, relative to the worktree.
+    pub env_files: Vec<String>,
+}
+
+/// Looks for profiles and `.env` files, a few folders deep.
+#[must_use]
+pub fn around(root: &Path) -> Around {
+    const DEEP: usize = 8;
+    const SKIP: [&str; 6] = ["target", "build", "node_modules", "out", "bin", "dist"];
+    let mut found = Around::default();
+    let mut stack = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let Ok(kind) = e.file_type() else { continue };
+            let name = e.file_name().to_string_lossy().into_owned();
+            if kind.is_dir() {
+                if depth < DEEP && !name.starts_with('.') && !SKIP.contains(&name.as_str()) {
+                    stack.push((e.path(), depth + 1));
+                }
+                continue;
+            }
+            let profile = name.strip_prefix("application-").and_then(|n| {
+                [".yml", ".yaml", ".properties"]
+                    .iter()
+                    .find_map(|end| n.strip_suffix(end))
+            });
+            if let Some(p) = profile.filter(|p| !p.is_empty()) {
+                found.profiles.push(p.to_owned());
+            } else if name == ".env" || name.starts_with(".env.") || name.ends_with(".env") {
+                let path = e.path();
+                let rel = path.strip_prefix(root).unwrap_or(&path);
+                found
+                    .env_files
+                    .push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    found.profiles.sort();
+    found.profiles.dedup();
+    found.env_files.sort();
+    found
+}
+
 fn kind_of(text: &str) -> Kind {
     if text.contains("@SpringBootApplication")
         || text.contains("SpringApplication.run")
@@ -166,6 +217,30 @@ fn suggest(main: &str, module: Option<&str>) -> String {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn finds_profiles_and_env_files_but_not_built_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |path: &str| {
+            let file = dir.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        };
+        for path in [
+            "app/src/main/resources/application-local.yml",
+            "app/src/main/resources/application-dev.properties",
+            "app/src/test/resources/application-dev.yaml",
+            "app/src/main/resources/application.yml",
+            "app/target/classes/application-built.yml",
+            ".env",
+            "deploy/local.env",
+        ] {
+            put(path);
+        }
+        let found = around(dir.path());
+        assert_eq!(found.profiles, ["dev", "local"]);
+        assert_eq!(found.env_files, [".env", "deploy/local.env"]);
+    }
 
     #[test]
     fn finds_mains_and_their_frameworks() {

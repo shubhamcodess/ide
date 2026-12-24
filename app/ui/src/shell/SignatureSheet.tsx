@@ -10,6 +10,7 @@ import {
   submitSignature,
 } from "../editor/changeSignature";
 import { Keys } from "../kit/Keys";
+import { Select } from "../kit/Select";
 
 const VISIBILITY = [
   { value: "public", label: "public" },
@@ -85,14 +86,13 @@ export function SignatureSheet() {
                 onInput={(e) => setSig("s", "name", e.currentTarget.value)}
               />
               <label for="sig-vis">Visibility</label>
-              <select
+              <Select
                 id="sig-vis"
-                class="field"
+                label="Visibility"
                 value={s().modifier}
-                onChange={(e) => setSig("s", "modifier", e.currentTarget.value)}
-              >
-                <For each={VISIBILITY}>{(v) => <option value={v.value}>{v.label}</option>}</For>
-              </select>
+                options={VISIBILITY}
+                onChange={(v) => setSig("s", "modifier", v as never)}
+              />
               <label for="sig-ret">Return type</label>
               <input
                 id="sig-ret"

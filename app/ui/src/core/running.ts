@@ -90,6 +90,8 @@ export interface TestResult {
   message?: string;
   exception?: string;
   trace?: string;
+  /** What the test itself wrote, when its report keeps it. */
+  output?: string;
   location?: { file_name: string; line: number };
 }
 export interface TestRun {
@@ -101,6 +103,7 @@ export interface TestRun {
   counts: Counts;
   results?: TestResult[];
   output?: string[];
+  output_from?: number;
   problems?: string[];
   notes?: string[];
   debug_port?: number | null;

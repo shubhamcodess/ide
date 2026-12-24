@@ -297,6 +297,47 @@ kbd {
   outline: none;
 }
 
+/* One of a list, in the look of a text box; its list is the app's own menu. */
+.select {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: var(--control-h);
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  font-size: var(--fs-3);
+  text-align: left;
+}
+.select:hover:not(:disabled) {
+  border-color: var(--c-line-strong);
+}
+.select:disabled {
+  color: var(--c-fg-3);
+}
+.select > .icon,
+.combo .icon {
+  flex: none;
+  color: var(--c-fg-3);
+}
+/* A text box that also knows good answers. */
+.combo {
+  position: relative;
+}
+.combo > .input {
+  width: 100%;
+  padding-right: calc(var(--control-h) + 2px);
+}
+.combo > .icon-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
 /* Overlays */
 .pop {
   background: var(--c-raised);

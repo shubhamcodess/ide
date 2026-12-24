@@ -10,8 +10,10 @@ import { setViewProps } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import {
+  type Candidate,
   type Config,
   candidates,
   configs,
@@ -29,7 +31,11 @@ import {
   saveProfile,
   start,
 } from "../core/running";
+import type { Var } from "../editor/envText";
+import { copyText } from "../editor/gitActions";
 import { Icon } from "../kit/icons";
+import { Combo, type Option, Select } from "../kit/Select";
+import { EnvEditor } from "./envEditor";
 import type { ViewProps } from "./registry";
 
 /** Splits a command line as a shell does, with both kinds of quotes. */
@@ -67,15 +73,21 @@ export const line = (list: string[]) =>
     )
     .join(" ");
 
-interface Var {
-  name: string;
-  value: string;
-  secret: boolean;
-  /** Its value is in the keychain already. */
-  kept: string;
-}
-const SECRET = /pass(?:word|wd)?|secret|token|credential|private|api_?key/i;
 const ACTIVE = "spring.profiles.active";
+
+/** Options people look up again and again. */
+const OPTIONS: [string, string][] = [
+  ["-Xmx1g", "At most 1 GB of heap"],
+  ["-Duser.timezone=UTC", "Time zone"],
+  ["-Dfile.encoding=UTF-8", "Text encoding (before Java 18)"],
+  ["-ea", "Assertions on"],
+  ["-XX:+UseZGC", "Collector with very short pauses"],
+  ["-Xlog:gc", "Tell of every garbage collection"],
+  ["-XX:+HeapDumpOnOutOfMemoryError", "Heap dump when memory runs out"],
+  ["-Djavax.net.debug=ssl:handshake", "Show TLS handshakes"],
+  ["-Djava.net.preferIPv4Stack=true", "IPv4 only"],
+  ["-Ddebug=true", "Why Spring Boot configured what it did"],
+];
 
 interface Form {
   before: string;
@@ -93,12 +105,15 @@ const formOf = (p: Profile, run: string): Form => ({
   run,
   profile: p,
   args: line(p.args),
-  vm: line([
+  // One on each line: that is how they are read and compared.
+  vm: [
     ...p.vm_args,
     ...Object.entries(p.props)
       .filter(([k]) => k !== ACTIVE)
       .map(([k, v]) => `-D${k}=${v}`),
-  ]),
+  ]
+    .map((o) => line([o]))
+    .join("\n"),
   vars: [
     ...Object.entries(p.env).map(([name, value]) => ({ name, value, secret: false, kept: "" })),
     ...Object.entries(p.secret_env).map(([name, kept]) => ({
@@ -117,13 +132,6 @@ const formOf = (p: Profile, run: string): Form => ({
 const secretKey = (run: string, name: string) =>
   `run/${run}/${name}`.toLowerCase().replace(/[^a-z0-9._/-]/g, "_");
 
-/** `NAME=value` lines, as people paste them. */
-export const pastedVars = (text: string): [string, string][] =>
-  text
-    .split(/[\n;]/)
-    .map((l) => /^\s*(?:export\s+)?([A-Za-z_][\w.]*)=(.*?)\s*$/.exec(l))
-    .flatMap((m) => (m?.[1] ? [[m[1], (m[2] ?? "").replace(/^(["'])(.*)\1$/, "$2")]] : []));
-
 export function RunConfigs(props: ViewProps) {
   const root = () => props.view.props?.root || repoHere()?.root || configs()[0]?.root || "";
   const chosen = () => props.view.props?.run ?? "";
@@ -133,6 +141,45 @@ export function RunConfigs(props: ViewProps) {
   const [error, setError] = createSignal("");
   const [offers, setOffers] = createSignal<{ title: string; from: string }[]>([]);
   void refreshRuns().catch((e) => setError(message(e)));
+  const [jdks, setJdks] = createSignal<{ version: string; major: number; vendor?: string }[]>([]);
+  call<{ jdks: { version: string; major: number; vendor?: string }[] }>("run.jdks", {}, 30_000)
+    .then((r) => setJdks(r.jdks))
+    .catch(() => undefined);
+  /** What the repository has to choose from, read once for each. */
+  interface Around {
+    candidates: Candidate[];
+    profiles: string[];
+    env_files: string[];
+  }
+  const [around, { refetch: lookAgain }] = createRead(
+    () => root() || null,
+    (r) => call<Around>("run.detect", { root: r }, 60_000),
+  );
+  const javas = (): Option[] => {
+    const newest = new Map<number, { version: string; vendor?: string }>();
+    for (const j of jdks()) {
+      const was = newest.get(j.major);
+      if (!was || j.version.localeCompare(was.version, undefined, { numeric: true }) > 0)
+        newest.set(j.major, j);
+    }
+    const now = form.at?.profile.runtime;
+    const list = [...newest]
+      .sort((a, b) => b[0] - a[0])
+      .map(([major, j]) => ({
+        value: String(major),
+        label: `Java ${major}`,
+        meta: [j.version, j.vendor].filter(Boolean).join(", "),
+      }));
+    return [
+      { value: "repo", label: "What the repository asks for" },
+      { value: "", label: "Newest here", meta: "uses the least memory" },
+      ...list,
+      // One that is set but gone is said, not lost.
+      ...(now && now !== "repo" && !list.some((j) => j.value === now)
+        ? [{ value: now, label: `Java ${now}`, meta: "not on this computer" }]
+        : []),
+    ];
+  };
 
   const go = (run: string, at = root()) => setViewProps(props.view.id, { root: at, run });
   const leave = async () =>
@@ -336,6 +383,42 @@ export function RunConfigs(props: ViewProps) {
       setError(message(e));
     }
   };
+  const command = async () => {
+    const f = form.at;
+    if (!f?.run) return;
+    try {
+      const r = await call<{ command: string[]; cwd: string }>("run.plan", { run: f.run }, 120_000);
+      void copyText(
+        `cd ${line([r.cwd])} && ${line(r.command)}`,
+        "Command copied, without the secrets",
+      );
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  const moreMenu = (e: MouseEvent) => {
+    const { left, bottom } = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const f = form.at;
+    const c = configs().find((x) => x.run === f?.run);
+    openContextMenu(left, bottom + 3, [
+      { label: "Use in the top bar", disabled: !c, run: () => c && pick(c) },
+      { label: "Copy this setting", run: copy },
+      {
+        label: "Copy the command it starts",
+        disabled: !c || dirty() || f?.profile.kind === "tests",
+        reason: "Save it first",
+        run: () => void command(),
+      },
+      {
+        label: "Share as a file of the repository",
+        disabled: !c || dirty(),
+        reason: "Save it first",
+        run: () => void share(),
+      },
+      "-",
+      { label: f?.run ? "Delete…" : "Discard", danger: true, run: () => void remove() },
+    ]);
+  };
   const takeOver = async (titles: string[]) => {
     setBusy(true);
     try {
@@ -406,6 +489,16 @@ export function RunConfigs(props: ViewProps) {
         onInput={(e) => p.set(e.currentTarget.value)}
       />
     </Row>
+  );
+
+  const Check = (p: { on: boolean; set: (v: boolean) => void; label: string; hint?: string }) => (
+    <label class="run-check">
+      <input type="checkbox" checked={p.on} onChange={(e) => p.set(e.currentTarget.checked)} />
+      <span>{p.label}</span>
+      <Show when={p.hint}>
+        <span class="meta">{p.hint}</span>
+      </Show>
+    </label>
   );
 
   return (
@@ -512,6 +605,7 @@ export function RunConfigs(props: ViewProps) {
               }}
             >
               <div class="scroll org-form">
+                <h3>{tests() ? "Tests" : "Application"}</h3>
                 <Text
                   label="Name"
                   value={p().name}
@@ -522,12 +616,40 @@ export function RunConfigs(props: ViewProps) {
                       : "Letters, digits, dots, dashes; no spaces."
                   }
                 />
-                <Text
-                  label={tests() ? "Test class" : "Main class"}
-                  value={p().main ?? ""}
-                  place={tests() ? "Empty: every test" : "com.example.Application"}
-                  set={(v) => field("main", v)}
-                />
+                <Row label={tests() ? "Test class" : "Main class"}>
+                  <Combo
+                    label={tests() ? "Test class" : "Main class"}
+                    value={p().main ?? ""}
+                    place={tests() ? "Empty: every test" : "com.example.Application"}
+                    onInput={(v) => {
+                      field("main", v);
+                      const c = around()?.candidates.find((x) => x.main === v);
+                      if (c?.module && !tests()) field("module", c.module);
+                    }}
+                    options={async () => {
+                      if (!tests()) {
+                        await lookAgain();
+                        return (around()?.candidates ?? []).map((c) => ({
+                          value: c.main,
+                          label: c.main.split(".").pop() ?? c.main,
+                          meta: c.main.split(".").slice(0, -1).join("."),
+                        }));
+                      }
+                      const d = await call<{ modules: { classes: { id: string }[] }[] }>(
+                        "test.discover",
+                        { path: root() },
+                        120_000,
+                      ).catch(() => null);
+                      return (d?.modules ?? [])
+                        .flatMap((m) => m.classes)
+                        .map((c) => ({
+                          value: c.id,
+                          label: c.id.split(".").pop() ?? c.id,
+                          meta: c.id.split(".").slice(0, -1).join("."),
+                        }));
+                    }}
+                  />
+                </Row>
                 <Show when={tests()}>
                   <Text
                     label="Method"
@@ -536,19 +658,34 @@ export function RunConfigs(props: ViewProps) {
                     set={(v) => field("method", v)}
                   />
                 </Show>
-                <Text
-                  label="Module"
-                  value={p().module ?? ""}
-                  place="The module of the class"
-                  set={(v) => field("module", v)}
-                />
-                <Show when={p().kind === "spring_boot"}>
-                  <Text
-                    label="Profiles"
-                    value={f().active}
-                    place="local,dev"
-                    set={(v) => edit("active", v)}
+                <Row label="Module">
+                  <Combo
+                    label="Module"
+                    value={p().module ?? ""}
+                    place="The module of the class"
+                    onInput={(v) => field("module", v)}
+                    options={() =>
+                      [
+                        ...new Set(
+                          (around()?.candidates ?? []).flatMap((c) => (c.module ? [c.module] : [])),
+                        ),
+                      ].map((m) => ({ value: m, label: m }))
+                    }
                   />
+                </Row>
+                <Show when={p().kind === "spring_boot"}>
+                  <Row label="Profiles">
+                    <Combo
+                      label="Profiles"
+                      many
+                      value={f().active}
+                      place="local,dev"
+                      onInput={(v) => edit("active", v)}
+                      options={() =>
+                        (around()?.profiles ?? []).map((x) => ({ value: x, label: x }))
+                      }
+                    />
+                  </Row>
                 </Show>
                 <Show when={!tests()}>
                   <Text
@@ -561,166 +698,113 @@ export function RunConfigs(props: ViewProps) {
                     label="Arguments"
                     value={f().args}
                     set={(v) => edit("args", v)}
-                    place="Program arguments"
+                    place="--name=value other"
                   />
                 </Show>
-                <Text
-                  label="JVM options"
-                  value={f().vm}
-                  place="-Xmx1g -Dname=value"
-                  set={(v) => edit("vm", v)}
-                />
-                <Row
-                  label="Environment"
-                  hint={
-                    tests()
-                      ? "Tests take no secrets: what is here is kept with the setting."
-                      : "With the key on, the value goes to this computer's keychain and is not shown again."
-                  }
-                >
-                  <div class="run-vars">
-                    <For each={f().vars}>
-                      {(v, i) => {
-                        const at = (change: Partial<Var>) => {
-                          setForm("at", "vars", i(), change);
-                          setDirty(true);
-                        };
-                        return (
-                          <div class="run-var">
-                            <input
-                              class="input mono"
-                              value={v.name}
-                              placeholder="NAME"
-                              aria-label="Variable name"
-                              spellcheck={false}
-                              onInput={(e) => at({ name: e.currentTarget.value })}
-                              onChange={(e) => {
-                                if (!tests() && SECRET.test(e.currentTarget.value))
-                                  at({ secret: true });
-                              }}
-                              onPaste={(e) => {
-                                const list = pastedVars(e.clipboardData?.getData("text") ?? "");
-                                if (!list.length) return;
-                                e.preventDefault();
-                                edit("vars", [
-                                  ...f().vars.filter((x) => x.name),
-                                  ...list.map(([name, value]) => ({
-                                    name,
-                                    value,
-                                    secret: !tests() && SECRET.test(name),
-                                    kept: "",
-                                  })),
-                                ]);
-                              }}
-                            />
-                            <input
-                              class="input mono grow"
-                              type={v.secret ? "password" : "text"}
-                              autocomplete="off"
-                              value={v.value}
-                              placeholder={v.kept ? "Kept in the keychain" : "Value"}
-                              aria-label={`Value of ${v.name}`}
-                              onInput={(e) => at({ value: e.currentTarget.value })}
-                            />
-                            <Show when={!tests()}>
-                              <button
-                                type="button"
-                                class="icon-btn"
-                                classList={{ on: v.secret }}
-                                aria-pressed={v.secret}
-                                title={v.secret ? "Kept in the keychain" : "Keep in the keychain"}
-                                aria-label="Keep in the keychain"
-                                onClick={() => at({ secret: !v.secret, kept: "" })}
-                              >
-                                <Icon name="key" size={13} />
-                              </button>
-                            </Show>
-                            <button
-                              type="button"
-                              class="icon-btn"
-                              title="Remove"
-                              aria-label={`Remove ${v.name}`}
-                              onClick={() =>
-                                edit(
-                                  "vars",
-                                  f().vars.filter((_, n) => n !== i()),
-                                )
-                              }
-                            >
-                              <Icon name="close" size={12} />
-                            </button>
-                          </div>
-                        );
-                      }}
-                    </For>
-                    <button
-                      type="button"
-                      class="btn ghost sm"
-                      onClick={() =>
-                        edit("vars", [
-                          ...f().vars,
-                          { name: "", value: "", secret: false, kept: "" },
-                        ])
-                      }
-                    >
-                      Add a variable
-                    </button>
-                  </div>
-                </Row>
+                <h3>Java</h3>
                 <Show when={!tests()}>
+                  <Row label="Version">
+                    <Select
+                      label="Java"
+                      value={p().runtime ?? ""}
+                      options={javas()}
+                      onChange={(v) => field("runtime", v || null)}
+                    />
+                  </Row>
+                </Show>
+                <Row label="JVM options">
+                  <textarea
+                    class="input mono run-vm"
+                    aria-label="JVM options"
+                    spellcheck={false}
+                    rows={Math.min(10, Math.max(2, f().vm.split("\n").length))}
+                    placeholder={"-Xmx1g\n-Dname=value"}
+                    value={f().vm}
+                    onInput={(e) => edit("vm", e.currentTarget.value)}
+                  />
+                  <button
+                    type="button"
+                    class="btn ghost sm"
+                    onClick={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect();
+                      const have = words(f().vm);
+                      openContextMenu(
+                        r.left,
+                        r.bottom + 3,
+                        OPTIONS.map(([o, what]) => ({
+                          label: what,
+                          meta: o,
+                          checked: have.includes(o),
+                          run: () =>
+                            edit(
+                              "vm",
+                              (have.includes(o) ? have.filter((x) => x !== o) : [...have, o])
+                                .map((x) => line([x]))
+                                .join("\n"),
+                            ),
+                        })),
+                      );
+                    }}
+                  >
+                    Common options…
+                  </button>
+                </Row>
+                <h3>Environment</h3>
+                <EnvEditor
+                  vars={f().vars}
+                  root={root()}
+                  files={around()?.env_files ?? []}
+                  secrets={!tests()}
+                  set={(v) => edit("vars", v)}
+                  change={(i, change) => {
+                    setForm("at", "vars", i, change);
+                    setDirty(true);
+                  }}
+                />
+                <p class="meta">
+                  {tests()
+                    ? "Tests take no secrets: what is here is kept with the setting."
+                    : "With the key on, a value goes to this computer's keychain and is not shown again."}
+                </p>
+                <Show when={!tests()}>
+                  <h3>Start</h3>
                   <Text
                     label="Folder"
                     value={p().cwd ?? ""}
                     place="The module's folder"
                     set={(v) => field("cwd", v)}
                   />
-                  <Row label="Java">
-                    <select
-                      class="input"
-                      aria-label="Java"
-                      value={p().runtime ?? ""}
-                      onChange={(e) => field("runtime", e.currentTarget.value || null)}
-                    >
-                      <option value="repo">What the repository asks for</option>
-                      <option value="">Newest on this computer (leanest)</option>
-                      <For each={["25", "21", "17", "11", "8"]}>
-                        {(v) => <option value={v}>{v}</option>}
-                      </For>
-                    </select>
+                  <Row label="Start before">
+                    <Combo
+                      label="Start before"
+                      many
+                      value={f().after}
+                      place="Other run settings that must run first"
+                      onInput={(v) => edit("after", v)}
+                      options={() =>
+                        configs()
+                          .filter((c) => c.name !== p().name && c.kind !== "tests")
+                          .map((c) => ({ value: c.name, label: c.name, meta: repoName(c.root) }))
+                      }
+                    />
                   </Row>
-                  <Text
-                    label="Start before"
-                    value={f().after}
-                    place="Other run settings, with commas"
-                    set={(v) => edit("after", v)}
-                  />
-                  <Row label="Start">
-                    <label class="run-check">
-                      <input
-                        type="checkbox"
-                        checked={p().compile}
-                        onChange={() => field("compile", !p().compile)}
-                      />{" "}
-                      Build before it starts
-                    </label>
-                    <label class="run-check">
-                      <input
-                        type="checkbox"
-                        checked={p().dev_profile}
-                        onChange={() => field("dev_profile", !p().dev_profile)}
-                      />{" "}
-                      Use less memory and start faster (off: exactly as in production)
-                    </label>
-                    <label class="run-check">
-                      <input
-                        type="checkbox"
-                        checked={p().launch === "build_tool"}
-                        onChange={() =>
-                          field("launch", p().launch === "build_tool" ? "direct" : "build_tool")
-                        }
-                      />{" "}
-                      Start through Maven or Gradle
-                    </label>
+                  <Row label="">
+                    <Check
+                      on={p().compile}
+                      set={(v) => field("compile", v)}
+                      label="Build before it starts"
+                    />
+                    <Check
+                      on={p().dev_profile}
+                      set={(v) => field("dev_profile", v)}
+                      label="Use less memory and start faster"
+                      hint="Off: exactly as in production"
+                    />
+                    <Check
+                      on={p().launch === "build_tool"}
+                      set={(v) => field("launch", v ? "build_tool" : "direct")}
+                      label="Start through Maven or Gradle"
+                    />
                   </Row>
                 </Show>
               </div>
@@ -732,32 +816,20 @@ export function RunConfigs(props: ViewProps) {
                   Save
                 </button>
                 <button type="button" class="btn" disabled={busy()} onClick={() => void run(false)}>
-                  <Icon name="play" size={13} /> Run
+                  <Icon name="play" size={13} class="go" /> Run
                 </button>
                 <button type="button" class="btn" disabled={busy()} onClick={() => void run(true)}>
-                  <Icon name="bug" size={13} /> Debug
+                  <Icon name="bug" size={13} class="go" /> Debug
                 </button>
-                <span class="grow" />
-                <Show when={f().run}>
-                  <button
-                    type="button"
-                    class="btn ghost"
-                    onClick={() => {
-                      const c = configs().find((x) => x.run === f().run);
-                      if (c) pick(c);
-                    }}
-                  >
-                    Use in the top bar
-                  </button>
-                  <button type="button" class="btn ghost" onClick={() => void share()}>
-                    Write to a file
-                  </button>
-                  <button type="button" class="btn ghost" onClick={copy}>
-                    Copy
-                  </button>
-                </Show>
-                <button type="button" class="btn ghost" onClick={() => void remove()}>
-                  {f().run ? "Delete" : "Discard"}
+                <span class="meta grow">{dirty() ? "Not saved yet" : ""}</span>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title="More"
+                  aria-label="More"
+                  onClick={moreMenu}
+                >
+                  <Icon name="more" size={14} />
                 </button>
               </footer>
             </form>

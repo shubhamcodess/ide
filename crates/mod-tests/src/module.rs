@@ -27,8 +27,12 @@ pub const COMMANDS: &[&str] = &[
 const DEFAULT_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 const MAX_WAIT_MS: u64 = 60_000;
 const KEEP_FINISHED: usize = 20;
-const LIVE_LINES: usize = 40;
-const FINAL_LINES: usize = 200;
+/// Lines of a run's output that are kept, and read at once while it runs.
+const KEPT_LINES: usize = 5_000;
+const LIVE_LINES: usize = 2_000;
+/// Lines given to one who asks without saying what was read already.
+const SHORT_LIVE_LINES: usize = 40;
+const SHORT_LINES: usize = 200;
 
 fn fail(msg: impl Into<String>) -> PluginError {
     PluginError::Failed(msg.into())
@@ -107,6 +111,10 @@ struct StatusParams {
     id: Option<u64>,
     #[serde(default)]
     wait_ms: Option<u64>,
+    /// Lines of output that were read before: only what came after is given,
+    /// with `output_from` saying where it belongs.
+    #[serde(default)]
+    after: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -149,6 +157,8 @@ struct Run {
     results: Vec<TestResult>,
     /// Last output lines (live while running).
     output: Vec<String>,
+    /// Lines that came before the first of `output`.
+    output_from: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     problems: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -160,6 +170,22 @@ struct Run {
     job: String,
     #[serde(skip)]
     stop_requested: bool,
+}
+
+impl Run {
+    /// Adds what is new in `last`, the last lines the job wrote so far.
+    fn take_output(&mut self, last: &[String]) {
+        let had = &self.output;
+        // Where `last` begins in what is kept: the longest overlap wins.
+        let same = (0..=had.len().min(last.len()))
+            .rev()
+            .find(|n| had.get(had.len() - n..) == last.get(..*n))
+            .unwrap_or(0);
+        self.output.extend(last.iter().skip(same).cloned());
+        let over = self.output.len().saturating_sub(KEPT_LINES);
+        self.output.drain(..over);
+        self.output_from += over;
+    }
 }
 
 #[derive(Debug, Default)]
@@ -311,6 +337,7 @@ impl TestsModule {
             counts: Counts::default(),
             results: Vec::new(),
             output: Vec::new(),
+            output_from: 0,
             problems: Vec::new(),
             debug_port,
             live: None,
@@ -390,8 +417,7 @@ impl TestsModule {
                     if let Ok(r) = &result {
                         run.exit_code = r.exit_code;
                         run.elapsed_ms = Some(r.elapsed_ms);
-                        let skip = r.output.len().saturating_sub(FINAL_LINES);
-                        run.output = r.output.iter().skip(skip).cloned().collect();
+                        run.take_output(&r.output);
                     }
                     run.live = None;
                     run.counts = counts;
@@ -445,7 +471,13 @@ impl TestsModule {
             };
             if let Some(mut run) = current {
                 if run.state == State::Running {
-                    run.output = ctx.job_output(&run.job, LIVE_LINES);
+                    let last = ctx.job_output(&run.job, LIVE_LINES);
+                    run.take_output(&last);
+                    if let Some(kept) = self.lock().map.get_mut(&id)
+                        && kept.state == State::Running
+                    {
+                        kept.take_output(&last);
+                    }
                     run.elapsed_ms = Some(now_ms().saturating_sub(run.started_ms));
                     if let Some(live) = run.live.clone() {
                         run.results = tokio::task::spawn_blocking(move || so_far(&live))
@@ -454,6 +486,17 @@ impl TestsModule {
                         run.counts = Counts::of(&run.results);
                     }
                 }
+                let end = run.output_from + run.output.len();
+                let from = match p.after {
+                    // A reader that is ahead of what is kept begins again.
+                    Some(after) if after <= end => after.max(run.output_from),
+                    Some(_) => run.output_from,
+                    None if run.state == State::Running => end.saturating_sub(SHORT_LIVE_LINES),
+                    None => end.saturating_sub(SHORT_LINES),
+                }
+                .max(run.output_from);
+                run.output.drain(..from - run.output_from);
+                run.output_from = from;
                 return Ok(json!(run));
             }
             let _ = tokio::time::timeout_at(deadline, notified).await;
@@ -652,5 +695,52 @@ mod tests {
         let m = TestsModule::with_probe(Probe::default()).manifest();
         assert!(m.validate().is_ok());
         assert_eq!(m.contributes.commands.len(), COMMANDS.len());
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    fn lines(r: std::ops::Range<usize>) -> Vec<String> {
+        r.map(|n| format!("line {n}")).collect()
+    }
+    fn run() -> Run {
+        Run {
+            id: 1,
+            root: PathBuf::new(),
+            tests: Vec::new(),
+            state: State::Running,
+            started_ms: 0,
+            elapsed_ms: None,
+            command: Vec::new(),
+            notes: Vec::new(),
+            exit_code: None,
+            counts: Counts::default(),
+            results: Vec::new(),
+            output: Vec::new(),
+            output_from: 0,
+            problems: Vec::new(),
+            debug_port: None,
+            live: None,
+            job: String::new(),
+            stop_requested: false,
+        }
+    }
+
+    #[test]
+    fn output_grows_without_gaps_or_doubles() {
+        let mut r = run();
+        r.take_output(&lines(0..10));
+        r.take_output(&lines(4..15));
+        r.take_output(&lines(4..15));
+        assert_eq!(r.output, lines(0..15));
+        r.take_output(&lines(0..KEPT_LINES + 20));
+        assert_eq!(r.output.len(), KEPT_LINES);
+        assert_eq!(
+            r.output.last().unwrap(),
+            &format!("line {}", KEPT_LINES + 19)
+        );
     }
 }

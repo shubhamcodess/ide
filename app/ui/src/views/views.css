@@ -1687,16 +1687,28 @@
   width: 18px;
   height: 18px;
   border-radius: var(--radius-item);
-  color: var(--c-ok);
 }
-.cm-run-mark .icon {
-  color: inherit;
+.cm-run-mark path {
+  fill: none;
+  stroke-linejoin: round;
 }
-.cm-run-mark:not(.good, .bad) .icon path {
-  fill: currentColor;
+.cm-run-mark .go {
+  fill: var(--c-ok);
 }
-.cm-run-mark.bad {
-  color: var(--c-danger);
+.cm-run-mark .stop {
+  fill: var(--c-danger);
+}
+/* The sign in the corner keeps a rim of the page's colour around it. */
+.cm-run-mark .edge {
+  stroke: var(--c-canvas);
+  stroke-width: 8;
+}
+.cm-run-mark .sign {
+  stroke: var(--c-ok);
+  stroke-width: 3;
+}
+.cm-run-mark .sign.failed {
+  stroke: var(--c-danger);
 }
 .cm-run-mark:hover {
   background: var(--c-control-hover);
@@ -1704,35 +1716,120 @@
 .cm-run-line {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-  height: 22px;
+  gap: var(--sp-4);
+  height: 26px;
   font-family: var(--font-ui);
   font-size: var(--fs-2);
   color: var(--c-fg-3);
+  white-space: nowrap;
 }
-.cm-run-line button {
+/* One control in parts: run it, debug it, everything else. */
+.cm-run-group {
+  display: inline-flex;
+  flex: none;
+  height: 20px;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--c-ok) 13%, transparent);
+  overflow: hidden;
+}
+.cm-run-group button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border: 0;
+  background: transparent;
+  color: color-mix(in oklab, var(--c-ok) 45%, var(--c-fg));
+  font: var(--w-label) var(--fs-2) / 1 var(--font-ui);
+}
+.cm-run-group button + button {
+  box-shadow: inset 1px 0 color-mix(in oklab, var(--c-ok) 22%, transparent);
+}
+.cm-run-group button:hover {
+  background: color-mix(in oklab, var(--c-ok) 20%, transparent);
+  color: var(--c-fg);
+}
+.cm-run-group .icon {
+  color: var(--c-ok);
+}
+.cm-run-group .run .icon path {
+  fill: currentColor;
+}
+.cm-run-group .more {
+  padding: 0 5px;
+}
+.cm-run-group:has(.stop) {
+  background: color-mix(in oklab, var(--c-danger) 12%, transparent);
+}
+.cm-run-group .stop {
+  color: color-mix(in oklab, var(--c-danger) 55%, var(--c-fg));
+}
+.cm-run-group .stop .icon {
+  color: var(--c-danger);
+}
+.cm-run-group .stop .icon path {
+  fill: currentColor;
+}
+.cm-run-group:has(.stop) button:hover {
+  background: color-mix(in oklab, var(--c-danger) 20%, transparent);
+}
+.cm-run-group:has(.stop) button + button {
+  box-shadow: inset 1px 0 color-mix(in oklab, var(--c-danger) 22%, transparent);
+}
+.cm-run-group:has(.stop) .more .icon {
+  color: var(--c-danger);
+}
+.cm-run-said {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 18px;
-  padding: 0 var(--sp-3) 0 var(--sp-2);
-  border: var(--line-w) solid var(--c-line);
-  border-radius: var(--radius-item);
-  background: var(--c-panel);
+  min-width: 0;
+  max-width: 60ch;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--c-fg-2);
+  font: var(--fs-2) / 18px var(--font-ui);
 }
-.cm-run-line button:hover {
-  background: var(--c-control-hover);
+.cm-run-said > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cm-run-said:hover > span {
   color: var(--c-fg);
 }
-.cm-run-line .icon {
+.cm-run-said .icon {
+  flex: none;
+}
+.cm-run-said.passed {
   color: var(--c-ok);
 }
-.cm-run-line .good {
-  color: var(--c-ok);
-}
-.cm-run-line .bad {
+.cm-run-said.failed {
   color: var(--c-danger);
+}
+.cm-run-line .cm-authors {
+  flex: none;
+}
+/* What a failed test said, on its line. Never part of the text. */
+.cm-fail-note {
+  margin-left: 2ch;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-danger);
+  font: var(--fs-2) / 1 var(--font-ui);
+}
+.cm-fail-note::after {
+  content: attr(data-text);
+}
+.cm-fail-note:hover {
+  text-decoration: underline;
+}
+.cm-host .cm-line.cm-fail-line {
+  background: color-mix(in oklab, var(--c-danger) 9%, transparent);
+}
+.cm-host .cm-line:has(.cm-fail-note) .cm-line-who {
+  display: none;
 }
 
 /* Breakpoints and the line a program stands at */
@@ -1852,14 +1949,81 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.run-line.bad {
-  color: var(--c-danger);
+.run-line .link {
+  display: inline;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--c-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--c-accent-line);
+  text-underline-offset: 2px;
 }
-.run-line.warn {
+.run-line .link:hover {
+  text-decoration-color: currentColor;
+}
+.log-time,
+.log-dim,
+.log-fold {
+  color: var(--c-fg-3);
+}
+.log-info {
+  color: var(--c-info);
+}
+.log-warn {
   color: var(--c-warn);
 }
-.run-line .link {
-  font: inherit;
+.log-error {
+  color: var(--c-danger);
+}
+.log-ok {
+  color: var(--c-ok);
+}
+.log-name {
+  color: var(--c-accent);
+}
+.log-own {
+  color: var(--c-fg);
+}
+.log-bold {
+  font-weight: 650;
+}
+.log-fold {
+  margin-left: 4ch;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: var(--c-control);
+  font: var(--fs-2) / 16px var(--font-ui);
+}
+.log-fold:hover {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+.ansi-black {
+  color: var(--c-fg-3);
+}
+.ansi-red {
+  color: var(--c-ansi-red);
+}
+.ansi-green {
+  color: var(--c-ansi-green);
+}
+.ansi-yellow {
+  color: var(--c-ansi-yellow);
+}
+.ansi-blue {
+  color: var(--c-accent);
+}
+.ansi-magenta {
+  color: var(--c-ansi-magenta);
+}
+.ansi-cyan {
+  color: var(--c-ansi-cyan);
 }
 .run-failure {
   flex: none;
@@ -1888,13 +2052,95 @@
   color: var(--c-danger);
 }
 .tests-head {
-  padding-left: var(--sp-3);
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-4);
+}
+.tests-head strong {
+  font-weight: var(--w-title);
+}
+.good {
+  color: var(--c-ok);
+}
+/* How much of the run went well: a line, nothing more. */
+.tests-bar {
+  display: flex;
+  flex: none;
+  height: 2px;
+  background: var(--c-line);
+}
+.tests-bar .good {
+  background: var(--c-ok);
+}
+.tests-bar .bad {
+  background: var(--c-danger);
+}
+.tests-all {
+  flex: none;
+  width: 100%;
+  gap: var(--sp-3);
+  border: 0;
+  border-bottom: var(--line-w) solid var(--c-line);
+  background: transparent;
+  text-align: left;
+}
+.tests-all.on {
+  background: var(--c-accent-soft);
+}
+.tests-out {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.tests-out > .run-out {
+  flex: 1;
+}
+.tests-note {
+  flex: none;
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+}
+.tests-pair {
+  display: grid;
+  flex: none;
+  grid-template-columns: max-content 1fr;
+  gap: 1px var(--sp-4);
+  align-items: baseline;
+  max-height: 45%;
+  padding: var(--sp-2) var(--sp-4) var(--sp-4);
+  overflow: auto;
+}
+.tests-pair pre {
+  margin: 0;
+  padding: 3px var(--sp-3);
+  font: var(--fs-code) / 1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tests-pair .add {
+  background: color-mix(in oklab, var(--c-ok) 10%, transparent);
+}
+.tests-pair .del {
+  background: color-mix(in oklab, var(--c-danger) 10%, transparent);
+}
+.tests-pair mark {
+  background: color-mix(in oklab, var(--c-ok) 28%, transparent);
+  color: inherit;
+}
+.tests-pair .del mark {
+  background: color-mix(in oklab, var(--c-danger) 28%, transparent);
 }
 .tests-body,
 .debug-body {
   display: flex;
   flex: 1;
   min-height: 0;
+}
+.tests-list {
+  display: flex;
+  flex-direction: column;
 }
 .tests-list,
 .debug-frames {
@@ -2035,26 +2281,19 @@
 .req-bad {
   color: var(--c-danger);
 }
-.tests-says {
-  flex: 1;
-  min-width: 0;
-  overflow: auto;
-  padding: var(--sp-3) var(--sp-4);
-}
-.tests-says pre {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--fs-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .tests-title {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
 }
 .tests-message {
-  margin: var(--sp-2) 0;
+  flex: none;
+  max-height: 40%;
+  margin: 0;
+  padding: 0 var(--sp-4) var(--sp-3);
+  overflow: auto;
   color: var(--c-danger);
   white-space: pre-wrap;
 }
@@ -2172,9 +2411,21 @@
 }
 .run-form .org-form {
   flex: 1;
-  max-width: 760px;
   overflow: auto;
-  padding: var(--sp-5);
+  padding: var(--sp-4) var(--sp-6) var(--sp-6);
+}
+.run-form .org-form > * {
+  max-width: 720px;
+}
+.run-form h3 {
+  margin: var(--sp-5) 0 var(--sp-1);
+  padding-bottom: var(--sp-2);
+  border-bottom: var(--line-w) solid var(--c-line);
+  font-size: var(--fs-3);
+  font-weight: var(--w-title);
+}
+.run-form h3:first-child {
+  margin-top: 0;
 }
 .run-form .signin-row {
   align-items: flex-start;
@@ -2183,33 +2434,88 @@
   width: 96px;
   padding-top: 5px;
 }
-.run-form .signin-row .input {
+.run-form .signin-row .input,
+.run-form .select {
   width: 100%;
 }
-.run-form .signin-row p {
+.run-form p.meta {
   margin: var(--sp-1) 0 0;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
 }
-.run-vars {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  align-items: flex-start;
+.run-form textarea.input {
+  display: block;
+  height: auto;
+  padding: var(--sp-2) var(--sp-4);
+  line-height: 1.6;
+  resize: vertical;
 }
-.run-var {
-  display: flex;
-  gap: var(--sp-2);
+.run-vm + .btn {
+  margin-top: var(--sp-1);
+  margin-left: -7px;
+}
+.env,
+.env-text {
   width: 100%;
 }
-.run-form .run-var .input:first-child {
-  flex: none;
-  width: 38%;
+.env-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+.env-table {
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+.env-row {
+  display: flex;
+  align-items: center;
+}
+.env-row + .env-row {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.env-row input {
+  flex: 1;
+  min-width: 0;
+  height: var(--control-h);
+  padding: 0 var(--sp-4);
+  border: 0;
+  background: var(--c-canvas);
+}
+.env-row input:first-child {
+  flex: 0 0 38%;
+  border-right: var(--line-w) solid var(--c-line);
+}
+.env-row input:focus {
+  outline: none;
+  background: var(--c-accent-soft);
+}
+.env-none {
+  padding: var(--sp-5);
+  border: var(--line-w) dashed var(--c-line-strong);
+  border-radius: var(--radius-control);
+  color: var(--c-fg-3);
+  font-size: var(--fs-3);
+}
+.env-none:focus {
+  border-color: var(--c-accent-line);
+  outline: none;
 }
 .run-check {
-  display: block;
-  padding: 4px 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 24px;
+}
+.run-form .go,
+.tests-title .go {
+  color: var(--c-ok);
 }
 .run-form-end {
   display: flex;
+  align-items: center;
   flex: none;
   gap: var(--sp-3);
   padding: var(--sp-3) var(--sp-5);

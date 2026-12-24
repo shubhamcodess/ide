@@ -10,6 +10,7 @@ import {
   Compartment,
   type EditorState,
   type Extension,
+  Facet,
   MapMode,
   type Range,
   RangeSet,
@@ -383,7 +384,20 @@ const currentLine = (file: string, root: () => string | undefined, card: Card) =
 
 // ------------------------------------------------ above classes and methods
 
-class Authors extends WidgetType {
+/** The authors' rows, for the run buttons that stand on the same line of code. */
+export const authorRows = Facet.define<DecorationSet>();
+/** Where run buttons stand: they take the authors into their own row. */
+export const runRows = Facet.define<RangeSet<GutterMarker>>();
+const standsIn = (sets: readonly RangeSet<GutterMarker>[], at: number) => {
+  let hit = false;
+  for (const s of sets)
+    s.between(at, at, () => {
+      hit = true;
+    });
+  return hit;
+};
+
+export class Authors extends WidgetType {
   constructor(
     readonly text: string,
     readonly indent: number,
@@ -502,7 +516,16 @@ const above = (file: string) =>
         return authorsAbove(tr.state, file);
       return tr.docChanged ? set.map(tr.changes) : set;
     },
-    provide: (f) => EditorView.decorations.from(f),
+    provide: (f) => [
+      authorRows.from(f),
+      EditorView.decorations.compute([f, runRows], (state) => {
+        const taken = state.facet(runRows);
+        const set = state.field(f);
+        return taken.some((t) => t.size)
+          ? set.update({ filter: (from) => !standsIn(taken, from) })
+          : set;
+      }),
+    ],
   });
 
 // -------------------------------------------------------------- per editor

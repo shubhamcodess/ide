@@ -179,6 +179,26 @@ async fn logs_restart_and_a_failed_start() {
     .await;
     assert_eq!(d["candidates"][0]["main"], "demo.Svc");
     assert_eq!(d["candidates"][0]["suggested_name"], "svc");
+    assert!(d["profiles"].is_array() && d["env_files"].is_array());
+
+    // What a setting can choose from, and where a class of a trace is.
+    let j = call(&k, "run.jdks", json!({})).await;
+    assert!(j["jdks"][0]["major"].as_u64().unwrap() >= 8, "{j}");
+    let root = project().to_string_lossy().into_owned();
+    let s = call(
+        &k,
+        "run.source",
+        json!({ "root": root, "class": "demo.Svc$Inner" }),
+    )
+    .await;
+    assert!(s["source"].as_str().unwrap().ends_with("Svc.java"), "{s}");
+    let none = call(
+        &k,
+        "run.source",
+        json!({ "root": root, "class": "demo.Nobody" }),
+    )
+    .await;
+    assert!(none["source"].is_null());
 
     let s = call(&k, "run.start", json!({ "run": "api" })).await;
     let port = s["ports"]["http"].as_u64().unwrap();

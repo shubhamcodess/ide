@@ -19,6 +19,8 @@ export interface MenuItem {
   /** Why it is disabled, shown on hover. */
   reason?: string;
   danger?: boolean;
+  /** In a list to choose from: this is the one chosen now, or not. */
+  checked?: boolean;
   /** A submenu (opens to the side on hover, →, or Enter). */
   items?: MenuEntry[];
 }
@@ -29,14 +31,27 @@ export const [contextMenu, setContextMenu] = createSignal<{
   x: number;
   y: number;
   items: MenuEntry[];
+  /** At least this wide: a list under the box it belongs to. */
+  width?: number;
+  /** Gets the keyboard back when the menu goes. */
+  back?: HTMLElement;
 } | null>(null);
 
 /** No separators at the ends or twice in a row. */
 export const cleanMenu = (items: MenuEntry[]) =>
   items.filter((e, i, a) => e !== "-" || (i > 0 && i < a.length - 1 && a[i - 1] !== "-"));
 
-export function openContextMenu(x: number, y: number, items: MenuEntry[]) {
-  setContextMenu({ x, y, items: cleanMenu(items) });
+export function openContextMenu(
+  x: number,
+  y: number,
+  items: MenuEntry[],
+  more?: { width?: number; back?: HTMLElement },
+) {
+  setContextMenu({ x, y, items: cleanMenu(items), ...more });
 }
 
-export const closeContextMenu = () => setContextMenu(null);
+export const closeContextMenu = () => {
+  const back = contextMenu()?.back;
+  setContextMenu(null);
+  if (back?.isConnected) (back.querySelector("input") ?? back).focus();
+};

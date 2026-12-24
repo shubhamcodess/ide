@@ -1,5 +1,5 @@
 /** Running and debugging tests: one run at a time in a repository, results as they come. */
-import { createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { openView } from "../core/layout";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
@@ -14,7 +14,9 @@ import {
   type TestRun,
   testRun,
 } from "../core/running";
+import type { OutLine } from "../kit/Output";
 import { showBuild } from "./buildErrors";
+import { savedAt } from "./state";
 
 /** How each test ended last, by `class#method`, for the marks beside the code. */
 export const [verdicts, setVerdicts] = createSignal<ReadonlyMap<string, TestResult["outcome"]>>(
@@ -33,6 +35,55 @@ export function verdictsOf(
       if (!was || rank[r.outcome] > rank[was]) now.set(key, r.outcome);
     }
   return new Map([...before, ...now]);
+}
+
+/** What the code shows beside a test: how long it took, or what it said. */
+export interface Said {
+  ms: number;
+  message?: string;
+  /** Where in its own class it failed. */
+  file?: string;
+  line?: number;
+  passed: number;
+  failed: number;
+}
+export const [lastSaid, setLastSaid] = createSignal<ReadonlyMap<string, Said>>(new Map());
+export function saidOf(
+  results: TestResult[],
+  before: ReadonlyMap<string, Said> = new Map(),
+): Map<string, Said> {
+  const now = new Map<string, Said>();
+  for (const r of results)
+    for (const key of [r.class, `${r.class}#${r.method}`]) {
+      const s = now.get(key) ?? { ms: 0, passed: 0, failed: 0 };
+      s.ms += r.time_ms;
+      if (r.outcome === "passed") s.passed++;
+      if (failed(r)) {
+        s.failed++;
+        s.message ??= (r.message ?? r.exception ?? "Failed").trim();
+        s.file ??= r.location?.file_name;
+        s.line ??= r.location?.line;
+      }
+      now.set(key, s);
+    }
+  return new Map([...before, ...now]);
+}
+
+/** Every line the shown run printed so far. */
+export const [testOutput, setTestOutput] = createSignal<OutLine[]>([]);
+/** The result to show, by its key in the Tests window. */
+export const [shownTest, setShownTest] = createSignal("");
+
+/** Whether a test, or a class of them, is in the run that goes on now. */
+export function isRunning(root: string, cls: string, method?: string): boolean {
+  const t = testRun();
+  if (t?.state !== "running" || t.root !== root) return false;
+  return (
+    !t.tests.length ||
+    t.tests.some(
+      (p) => !p.class || (p.class === cls && (!p.method || !method || p.method === method)),
+    )
+  );
 }
 
 export const failed = (r: TestResult) => r.outcome === "failed" || r.outcome === "error";
@@ -73,6 +124,8 @@ export async function runTests(
       { path: root, tests: picks, debug, vm_args: o?.vm_args ?? [], env: o?.env ?? {} },
       60_000,
     );
+    setTestOutput([]);
+    setShownTest("");
     setTestRun(started);
     if (debug && started.debug_port) {
       const { attachWhenReady } = await import("./debug");
@@ -92,13 +145,23 @@ export async function runTests(
 }
 
 async function follow(id: number) {
+  let after = 0;
   for (;;) {
-    const r = await call<TestRun>("test.status", { id, wait_ms: 900 }, 20_000);
+    const r = await call<TestRun>("test.status", { id, wait_ms: 350, after }, 20_000);
     if (testRun()?.id !== id) return;
+    const from = r.output_from ?? 0;
+    if (r.output?.length || from < after) {
+      const more = (r.output ?? []).map((text, i) => ({ n: from + i, text }));
+      setTestOutput((l) => [...l.filter((x) => x.n < from), ...more]);
+      after = from + more.length;
+    }
     setTestRun(r);
-    if (r.results?.length) setVerdicts((v) => verdictsOf(r.results ?? [], v));
+    if (r.results?.length) {
+      setLastSaid((s) => saidOf(r.results ?? [], s));
+      setVerdicts((v) => verdictsOf(r.results ?? [], v));
+    }
     if (r.state === "running") continue;
-    if (r.state === "build_failed") showBuild(r.output ?? []);
+    if (r.state === "build_failed") showBuild(testOutput().map((l) => l.text));
     else if (r.state === "passed" || r.state === "failed") showBuild([]);
     return;
   }
@@ -128,3 +191,21 @@ export async function stopTests() {
   const t = testRun();
   if (t?.state === "running") await call("test.stop", { id: t.id }).catch(() => undefined);
 }
+
+/** The last tests again after each save, until it is switched off. */
+export const [onSave, setOnSave] = createSignal(false);
+createRoot(() => {
+  let wait = 0;
+  createEffect(
+    on(
+      savedAt,
+      () => {
+        if (!onSave() || !last) return;
+        clearTimeout(wait);
+        // Several files saved at once start them once.
+        wait = window.setTimeout(() => onSave() && rerun(), 400);
+      },
+      { defer: true },
+    ),
+  );
+});

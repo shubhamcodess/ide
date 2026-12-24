@@ -229,10 +229,48 @@ pub(crate) async fn invoke(
             }
             let p: P = params(p)?;
             let root = dir(&p.root)?;
-            let found = tokio::task::spawn_blocking(move || crate::detect::detect(&root))
-                .await
-                .map_err(|e| fail(e.to_string()))?;
-            Ok(json!({ "candidates": found }))
+            let (found, around) = tokio::task::spawn_blocking(move || {
+                (crate::detect::detect(&root), crate::detect::around(&root))
+            })
+            .await
+            .map_err(|e| fail(e.to_string()))?;
+            Ok(json!({
+                "candidates": found,
+                "profiles": around.profiles,
+                "env_files": around.env_files,
+            }))
+        }
+        "run.source" => {
+            #[derive(Deserialize)]
+            struct P {
+                root: String,
+                class: String,
+            }
+            let p: P = params(p)?;
+            let root = dir(&p.root)?;
+            let file = tokio::task::spawn_blocking(move || {
+                crate::logs::Sources::of(&root).of_class(&p.class)
+            })
+            .await
+            .map_err(|e| fail(e.to_string()))?;
+            Ok(json!({ "source": file }))
+        }
+        "run.jdks" => {
+            let (r, ctx) = (Arc::clone(r), ctx.clone());
+            let list = tokio::task::spawn_blocking(move || {
+                r.jdks(&ctx)
+                    .iter()
+                    .map(|j| {
+                        json!({
+                            "home": j.home, "version": j.version, "major": j.major,
+                            "vendor": j.vendor, "implementor": j.implementor,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .map_err(|e| fail(e.to_string()))?;
+            Ok(json!({ "jdks": list }))
         }
         "run.ides" => ides_cmd(p).await,
         "run.adopt" => adopt(ctx, p).await,

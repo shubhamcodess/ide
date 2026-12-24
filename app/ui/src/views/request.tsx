@@ -11,6 +11,7 @@ import { alive, configs, message, refreshRuns, runs } from "../core/running";
 import { bytes } from "../core/units";
 import { copyText } from "../editor/gitActions";
 import { Icon } from "../kit/icons";
+import { Select } from "../kit/Select";
 
 interface Answer {
   status: number;
@@ -140,22 +141,20 @@ export function RequestView() {
   return (
     <div class="tests-view">
       <div class="hier-head">
-        <select
-          class="input"
-          aria-label="Method"
+        <Select
+          label="Method"
+          class="req-method"
           value={ask.method}
-          onChange={(e) => setAsk("method", e.currentTarget.value)}
-        >
-          <For each={METHODS}>{(m) => <option value={m}>{m}</option>}</For>
-        </select>
-        <select
-          class="input"
-          aria-label="Application"
-          value={targets().some((t) => t.id === ask.to) ? ask.to : targets()[0]?.id}
-          onChange={(e) => setAsk("to", e.currentTarget.value)}
-        >
-          <For each={targets()}>{(t) => <option value={t.id}>{t.label}</option>}</For>
-        </select>
+          options={METHODS.map((m) => ({ value: m, label: m }))}
+          onChange={(v) => setAsk("method", v)}
+        />
+        <Select
+          label="Application"
+          value={targets().some((t) => t.id === ask.to) ? ask.to : (targets()[0]?.id ?? "")}
+          options={targets().map((t) => ({ value: t.id, label: t.label }))}
+          empty="Nothing runs"
+          onChange={(v) => setAsk("to", v)}
+        />
         <input
           class="input mono grow"
           aria-label="Path"

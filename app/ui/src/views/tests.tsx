@@ -1,80 +1,156 @@
-/** The Tests window: results by class as they come, and what a failed one says. */
-import { createMemo, createSignal, For, Show } from "solid-js";
+/** The Tests window: results as they come, the output as it is written, and what a failed one says. */
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import { openContextMenu } from "../core/menu";
 import { call } from "../core/rpc";
 import { repoName, type TestResult, testRun } from "../core/running";
 import { copyText } from "../editor/gitActions";
 import { goTo } from "../editor/goto";
 import { relative } from "../editor/navigate";
-import { failed, rerun, rerunFailed, runTests, stopTests } from "../editor/testing";
+import {
+  failed,
+  onSave,
+  rerun,
+  rerunFailed,
+  runTests,
+  setOnSave,
+  setShownTest,
+  shownTest,
+  stopTests,
+  testOutput,
+} from "../editor/testing";
 import { Icon } from "../kit/icons";
+import { createOutput, type OutLine } from "../kit/Output";
 import { VirtualList } from "../kit/VirtualList";
 
 interface Row {
   key: string;
   cls?: string;
   count?: string;
+  ms: number;
   open?: boolean;
   bad?: boolean;
   result?: TestResult;
 }
 const short = (c: string) => c.split(".").pop() ?? c;
-const took = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`);
+export const took = (ms: number) =>
+  ms >= 60_000
+    ? `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`
+    : ms >= 1000
+      ? `${(ms / 1000).toFixed(1)} s`
+      : `${Math.round(ms)} ms`;
+
+/** What was expected and what came, from the words of the usual assertion libraries. */
+export function compared(message: string): { expected: string; actual: string } | null {
+  for (const r of [
+    // JUnit 5: `expected: <200> but was: <500>`, also after words of one's own
+    /expected: <([\s\S]*?)> but was: <([\s\S]*)>/,
+    // JUnit 4, Spring's MockMvc: `Status expected:<200> but was:<500>`
+    /expected:\s?<([\s\S]*?)> but was:\s?<([\s\S]*)>/,
+    // Hamcrest
+    /Expected: ([\s\S]*?)\r?\n\s+but: (?:was )?([\s\S]*)/,
+    // AssertJ
+    /expected: ([\s\S]*?)\r?\n\s*but was: ([\s\S]*)/i,
+    // Kotlin: `expected:<[a]> but was:<[b]>` is taken above; Truth
+    /expected\s*: ([\s\S]*?)\r?\nbut was\s*: ([\s\S]*)/,
+  ]) {
+    const m = r.exec(message);
+    if (m) return { expected: (m[1] ?? "").trim(), actual: (m[2] ?? "").trim() };
+  }
+  return null;
+}
+/** The part in the middle in which two texts differ. */
+export function differs(a: string, b: string): { start: number; endA: number; endB: number } {
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  return { start, endA, endB };
+}
 
 export function TestsView() {
   const [only, setOnly] = createSignal(false);
+  const [slow, setSlow] = createSignal(false);
   const [closed, setClosed] = createSignal<ReadonlySet<string>>(new Set());
-  const [at, setAt] = createSignal("");
   const results = () => testRun()?.results ?? [];
   const running = () => testRun()?.state === "running";
+  const root = () => testRun()?.root ?? "";
+  const out = createOutput(testOutput, root);
+  createEffect(
+    on(
+      () => testRun()?.id,
+      () => out.setFollow(true),
+    ),
+  );
 
   const rows = createMemo<Row[]>(() => {
     const by = new Map<string, TestResult[]>();
     for (const r of results()) by.set(r.class, [...(by.get(r.class) ?? []), r]);
-    const out: Row[] = [];
-    // Classes with a failure come first.
-    const order = [...by].sort((a, b) => Number(b[1].some(failed)) - Number(a[1].some(failed)));
-    for (const [cls, list] of order) {
-      const bad = list.filter(failed).length;
+    const sum = (l: TestResult[]) => l.reduce((n, r) => n + r.time_ms, 0);
+    const list: Row[] = [];
+    // Classes with a failure come first, unless one looks for slow ones.
+    const order = [...by].sort((a, b) =>
+      slow() ? sum(b[1]) - sum(a[1]) : Number(b[1].some(failed)) - Number(a[1].some(failed)),
+    );
+    for (const [cls, all] of order) {
+      const bad = all.filter(failed).length;
       if (only() && !bad) continue;
       const open = !closed().has(cls);
-      out.push({
+      list.push({
         key: cls,
         cls,
         open,
         bad: !!bad,
-        count: bad ? `${bad} of ${list.length} failed` : `${list.length}`,
+        ms: sum(all),
+        count: bad ? `${bad} of ${all.length} failed` : `${all.length}`,
       });
-      if (open)
-        list.forEach((r, i) => {
-          if (!only() || failed(r)) out.push({ key: `${cls}#${r.name}#${i}`, result: r });
-        });
+      if (!open) continue;
+      const shown = all
+        .map((r, i) => ({ key: `${cls}#${r.name}#${i}`, result: r, ms: r.time_ms }))
+        .filter((r) => !only() || failed(r.result));
+      if (slow()) shown.sort((a, b) => b.ms - a.ms);
+      list.push(...shown);
     }
-    return out;
+    return list;
   });
-  const chosen = () =>
-    rows().find((r) => r.key === at())?.result ?? results().find(failed) ?? undefined;
-  const head = () => {
-    const t = testRun();
-    if (!t) return "";
-    const c = t.counts;
-    const bad = c.failed + c.errors;
+  // What failed first is shown once the run has ended; until then its output.
+  createEffect(
+    on(
+      () => testRun()?.state,
+      (state) => {
+        if (!state || state === "running" || shownTest()) return;
+        const first = rows().find((r) => r.result && failed(r.result));
+        if (first) setShownTest(first.key);
+      },
+    ),
+  );
+  const chosen = () => {
+    const at = shownTest();
+    if (!at) return undefined;
+    // The code asks for `class#method`; a row also has its name and place.
+    return (
+      rows().find((r) => r.key === at) ??
+      rows().find((r) => r.result && `${r.result.class}#${r.result.method}` === at) ??
+      rows().find((r) => r.result && r.result.class === at && failed(r.result))
+    )?.result;
+  };
+  const counts = () => testRun()?.counts;
+  const bad = () => (counts()?.failed ?? 0) + (counts()?.errors ?? 0);
+  const state = () => {
+    const s = testRun()?.state ?? "";
     const said: Record<string, string> = {
       running: "Running",
+      passed: "Passed",
+      failed: "Failed",
       build_failed: "The code does not compile",
       timed_out: "Took too long",
       stopped: "Stopped",
       error: "The tests could not run",
     };
-    return [
-      said[t.state],
-      c.total ? `${c.passed} passed` : "",
-      bad ? `${bad} failed` : "",
-      c.skipped ? `${c.skipped} skipped` : "",
-      t.elapsed_ms ? took(t.elapsed_ms) : "",
-    ]
-      .filter(Boolean)
-      .join(", ");
+    return said[s] ?? s;
   };
   const open = async (r: TestResult) => {
     const t = testRun();
@@ -92,68 +168,120 @@ export function TestsView() {
     const place = relative(`${t.root}/${at.file}`) ?? { root: t.root, path: at.file };
     goTo(place.root, place.path, r.location?.line ?? at.line + 1);
   };
-  const again = (r: TestResult, debug: boolean) => {
+  const again = (r: { class: string; method?: string }, debug: boolean) => {
     const t = testRun();
     if (t) void runTests(t.root, [{ class: r.class, method: r.method }], debug);
   };
 
+  const Tool = (p: {
+    icon: Parameters<typeof Icon>[0]["name"];
+    title: string;
+    class?: string;
+    off?: boolean;
+    on?: boolean;
+    run: () => void;
+  }) => (
+    <button
+      type="button"
+      class={`icon-btn ${p.class ?? ""}`}
+      classList={{ on: !!p.on }}
+      aria-pressed={p.on}
+      title={p.title}
+      aria-label={p.title}
+      disabled={p.off}
+      onClick={p.run}
+    >
+      <Icon name={p.icon} size={14} />
+    </button>
+  );
+
   return (
     <div class="tests-view">
       <div class="hier-head">
-        <button
-          type="button"
-          class="icon-btn run-go"
-          title="Run the same tests again"
-          aria-label="Run the same tests again"
-          disabled={!testRun()}
-          onClick={() => rerun()}
+        <Show
+          when={running()}
+          fallback={
+            <Tool
+              icon="reload"
+              class="run-go"
+              title="Run the same tests again"
+              off={!testRun()}
+              run={() => rerun()}
+            />
+          }
         >
-          <Icon name="play" size={14} />
-        </button>
-        <button
-          type="button"
-          class="icon-btn run-go"
+          <Tool icon="stop" class="run-stop" title="Stop" run={() => void stopTests()} />
+        </Show>
+        <Tool
+          icon="bug"
+          class="run-go"
           title="Debug the same tests"
-          aria-label="Debug the same tests"
-          disabled={!testRun()}
-          onClick={() => rerun(true)}
-        >
-          <Icon name="bug" size={14} />
-        </button>
+          off={!testRun()}
+          run={() => rerun(true)}
+        />
         <button
           type="button"
-          class="icon-btn"
-          title="Run only the failed ones"
-          aria-label="Run only the failed ones"
-          disabled={running() || !results().some(failed)}
+          class="btn ghost sm"
+          disabled={running() || !bad()}
           onClick={() => rerunFailed()}
         >
-          <Icon name="reload" size={14} />
+          Run failed again
         </button>
-        <button
-          type="button"
-          class="icon-btn run-stop"
-          title="Stop"
-          aria-label="Stop"
-          disabled={!running()}
-          onClick={() => void stopTests()}
-        >
-          <Icon name="stop" size={14} />
-        </button>
-        <button
-          type="button"
-          class="find-toggle"
-          classList={{ on: only() }}
-          aria-pressed={only()}
-          onClick={() => setOnly(!only())}
-        >
-          Failed only
-        </button>
+        <span class="tool-gap" />
+        <Tool
+          icon="error"
+          title="Show only the failed ones"
+          on={only()}
+          run={() => setOnly(!only())}
+        />
+        <Tool icon="clock" title="Slowest first" on={slow()} run={() => setSlow(!slow())} />
+        <Tool
+          icon="follow"
+          title="Run them again after each save"
+          on={onSave()}
+          run={() => setOnSave(!onSave())}
+        />
+        <span class="tool-gap" />
         <span class="truncate grow tests-head" aria-live="polite">
-          {head()}
+          <Show when={testRun()}>
+            <strong
+              classList={{
+                bad: ["failed", "build_failed", "error", "timed_out"].includes(
+                  testRun()?.state ?? "",
+                ),
+                good: testRun()?.state === "passed",
+              }}
+            >
+              {state()}
+            </strong>
+            <Show when={counts()?.total}>
+              <Show when={bad()}>
+                <span class="bad">{bad()} failed</span>
+              </Show>
+              <Show when={counts()?.passed}>
+                <span>{counts()?.passed} passed</span>
+              </Show>
+              <Show when={counts()?.skipped}>
+                <span class="meta">{counts()?.skipped} skipped</span>
+              </Show>
+            </Show>
+            <Show when={testRun()?.elapsed_ms}>
+              {(ms) => <span class="meta num">{took(ms())}</span>}
+            </Show>
+          </Show>
         </span>
-        <span class="meta truncate">{testRun() ? repoName(testRun()?.root ?? "") : ""}</span>
+        <span class="meta truncate">{testRun() ? repoName(root()) : ""}</span>
+        <out.Tools />
       </div>
+      <Show when={counts()?.total}>
+        {(all) => (
+          <div class="tests-bar" aria-hidden="true">
+            <span class="good" style={{ flex: (counts()?.passed ?? 0) / all() }} />
+            <span class="bad" style={{ flex: bad() / all() }} />
+            <span style={{ flex: (counts()?.skipped ?? 0) / all() }} />
+          </div>
+        )}
+      </Show>
       <Show
         when={testRun()}
         fallback={
@@ -163,95 +291,180 @@ export function TestsView() {
         }
       >
         <div class="tests-body">
-          <VirtualList items={rows()} rowHeight={24} class="tests-list" role="tree" label="Tests">
-            {(r) =>
-              r.result ? (
-                <button
-                  type="button"
-                  role="treeitem"
-                  aria-level={2}
-                  aria-selected={chosen() === r.result}
-                  class="row tests-row"
-                  classList={{ on: chosen() === r.result }}
-                  onClick={() => setAt(r.key)}
-                  onDblClick={() => r.result && void open(r.result)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    const t = r.result;
-                    if (!t) return;
-                    setAt(r.key);
-                    openContextMenu(e.clientX, e.clientY, [
-                      { label: "Run", run: () => again(t, false) },
-                      { label: "Debug", run: () => again(t, true) },
-                      { label: "Go to the test", run: () => void open(t) },
-                      "-",
-                      {
-                        label: "Copy what it says",
-                        disabled: !t.trace && !t.message,
-                        run: () => void copyText(t.trace ?? t.message ?? "", "Copied"),
-                      },
-                    ]);
-                  }}
-                >
-                  <Mark outcome={r.result.outcome} />
-                  <span class="truncate grow">{r.result.name}</span>
-                  <span class="meta num">{took(r.result.time_ms)}</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  role="treeitem"
-                  aria-level={1}
-                  aria-expanded={r.open}
-                  class="row spring-group"
-                  title={r.cls}
-                  onClick={() =>
-                    setClosed((s) => {
-                      const n = new Set(s);
-                      if (!n.delete(r.cls ?? "")) n.add(r.cls ?? "");
-                      return n;
-                    })
-                  }
-                >
-                  <Icon name="chevron" size={12} class={r.open ? "" : "rot"} />
-                  <span class="truncate" classList={{ bad: r.bad }}>
-                    {short(r.cls ?? "")}
-                  </span>
-                  <span class="meta">{r.count}</span>
-                </button>
-              )
-            }
-          </VirtualList>
-          <div class="tests-says selectable">
-            <Show
-              when={chosen()}
-              fallback={
-                <Show when={testRun()?.problems?.length || testRun()?.output?.length}>
-                  <pre>{(testRun()?.output ?? testRun()?.problems ?? []).join("\n")}</pre>
-                </Show>
-              }
+          <div class="tests-list">
+            <button
+              type="button"
+              class="row tests-all"
+              classList={{ on: !chosen() }}
+              onClick={() => setShownTest("")}
             >
-              {(r) => (
-                <>
-                  <div class="tests-title">
-                    <Mark outcome={r().outcome} />
-                    <span class="grow">{r().name}</span>
-                    <button type="button" class="btn ghost sm" onClick={() => void open(r())}>
-                      Go to the test
-                    </button>
-                  </div>
-                  <Show when={r().exception || r().message}>
-                    <p class="tests-message">{r().message ?? r().exception}</p>
-                  </Show>
-                  <Show when={r().trace} fallback={<p class="meta">It said nothing.</p>}>
-                    <pre>{r().trace}</pre>
-                  </Show>
-                </>
-              )}
-            </Show>
-            <For each={testRun()?.notes}>{(n) => <p class="meta">{n}</p>}</For>
+              <Icon name="terminal" size={13} />
+              <span class="truncate grow">Output of the whole run</span>
+            </button>
+            <VirtualList items={rows()} rowHeight={24} class="grow" role="tree" label="Tests">
+              {(r) =>
+                r.result ? (
+                  <button
+                    type="button"
+                    role="treeitem"
+                    aria-level={2}
+                    aria-selected={chosen() === r.result}
+                    class="row tests-row"
+                    classList={{ on: chosen() === r.result }}
+                    onClick={() => setShownTest(r.key)}
+                    onDblClick={() => r.result && void open(r.result)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      const t = r.result;
+                      if (!t) return;
+                      setShownTest(r.key);
+                      openContextMenu(e.clientX, e.clientY, [
+                        { label: "Run", run: () => again(t, false) },
+                        { label: "Debug", run: () => again(t, true) },
+                        { label: "Go to the test", run: () => void open(t) },
+                        "-",
+                        {
+                          label: "Copy its name",
+                          run: () => void copyText(`${t.class}#${t.method}`, "Name copied"),
+                        },
+                        {
+                          label: "Copy what it says",
+                          disabled: !t.trace && !t.message,
+                          run: () => void copyText(t.trace ?? t.message ?? "", "Copied"),
+                        },
+                      ]);
+                    }}
+                  >
+                    <Mark outcome={r.result.outcome} />
+                    <span class="truncate grow">{r.result.name}</span>
+                    <span class="meta num">{took(r.ms)}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    role="treeitem"
+                    aria-level={1}
+                    aria-expanded={r.open}
+                    class="row spring-group"
+                    title={r.cls}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      const cls = r.cls ?? "";
+                      openContextMenu(e.clientX, e.clientY, [
+                        { label: "Run the class", run: () => again({ class: cls }, false) },
+                        { label: "Debug the class", run: () => again({ class: cls }, true) },
+                      ]);
+                    }}
+                    onClick={() =>
+                      setClosed((s) => {
+                        const n = new Set(s);
+                        if (!n.delete(r.cls ?? "")) n.add(r.cls ?? "");
+                        return n;
+                      })
+                    }
+                  >
+                    <Icon name="chevron" size={12} class={r.open ? "" : "rot"} />
+                    <span class="truncate" classList={{ bad: r.bad }}>
+                      {short(r.cls ?? "")}
+                    </span>
+                    <span class="meta grow">{r.count}</span>
+                    <span class="meta num">{took(r.ms)}</span>
+                  </button>
+                )
+              }
+            </VirtualList>
           </div>
+          <Show
+            when={chosen()}
+            fallback={
+              <div class="tests-out">
+                <For each={testRun()?.problems}>
+                  {(p) => <p class="tests-message selectable">{p}</p>}
+                </For>
+                <out.Lines />
+                <For each={testRun()?.notes}>{(n) => <p class="meta tests-note">{n}</p>}</For>
+              </div>
+            }
+          >
+            {(r) => <Result result={r()} root={root()} open={() => void open(r())} again={again} />}
+          </Show>
         </div>
+      </Show>
+    </div>
+  );
+}
+
+/** One test: what was expected and what came, where, and what it wrote. */
+function Result(props: {
+  result: TestResult;
+  root: string;
+  open: () => void;
+  again: (r: TestResult, debug: boolean) => void;
+}) {
+  const r = () => props.result;
+  const pair = () => compared(r().message ?? r().trace?.split(/\n\s+at /)[0] ?? "");
+  const lines = createMemo<OutLine[]>(() =>
+    [r().trace, r().output]
+      .filter(Boolean)
+      .join("\n\n")
+      .split("\n")
+      .map((text, n) => ({ n, text })),
+  );
+  const out = createOutput(lines, () => props.root);
+  // A failure is read from its top.
+  out.setFollow(false);
+  return (
+    <div class="tests-out">
+      <div class="tests-title">
+        <Mark outcome={r().outcome} />
+        <strong class="truncate grow selectable">{r().name}</strong>
+        <button type="button" class="btn sm" onClick={() => props.again(r(), false)}>
+          <Icon name="play" size={12} class="go" /> Run
+        </button>
+        <button type="button" class="btn sm" onClick={() => props.again(r(), true)}>
+          <Icon name="bug" size={12} class="go" /> Debug
+        </button>
+        <button type="button" class="btn ghost sm" onClick={props.open}>
+          Go to the test
+        </button>
+      </div>
+      <Show
+        when={pair()}
+        fallback={
+          <Show when={r().message ?? r().exception}>
+            {(m) => <p class="tests-message selectable">{m()}</p>}
+          </Show>
+        }
+      >
+        {(p) => {
+          const d = () => differs(p().expected, p().actual);
+          const part = (t: string, end: number) => (
+            <pre class="selectable">
+              {t.slice(0, d().start)}
+              <mark>{t.slice(d().start, end)}</mark>
+              {t.slice(end)}
+            </pre>
+          );
+          return (
+            <div class="tests-pair">
+              <span class="meta">Expected</span>
+              <div class="add">{part(p().expected, d().endA)}</div>
+              <span class="meta">Actual</span>
+              <div class="del">{part(p().actual, d().endB)}</div>
+            </div>
+          );
+        }}
+      </Show>
+      <Show
+        when={r().trace || r().output}
+        fallback={
+          <p class="meta tests-note">
+            {r().outcome === "passed" ? `Passed in ${took(r().time_ms)}.` : "It said nothing more."}{" "}
+            What it wrote is in the output of the whole run.
+          </p>
+        }
+      >
+        <out.Lines />
       </Show>
     </div>
   );

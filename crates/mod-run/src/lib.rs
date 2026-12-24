@@ -47,6 +47,8 @@ pub const COMMANDS: &[&str] = &[
     "run.layer.list",
     "run.secret.set",
     "run.detect",
+    "run.source",
+    "run.jdks",
     "run.ides",
     "run.adopt",
     "run.env",

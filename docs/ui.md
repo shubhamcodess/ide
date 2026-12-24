@@ -244,6 +244,26 @@ agent edits and pull requests. No screen draws its own.
 | Empty state | One sentence of what is missing and one action. No illustration. The centre with no file open lists the next steps with their keys; with no folder open the window shows a welcome list. |
 | Padding | Text never touches a border: rows, headers and cells keep at least `--sp-5` (12 px) from a vertical line. |
 
+### Choosing, running and output (product owner, 2026-12-24)
+
+- **No `<select>` of the browser or the system.** `kit/Select.tsx`: `Select` for one of a
+  list, `Combo` for a box one types in that also knows good answers. Both open the app's own
+  menu, as wide as the box, with a tick at what is chosen now.
+- **Run buttons in the code** are one joined control on a soft wash of the ok colour, no
+  border: run, debug, more. While it runs the same place says Stop on a wash of the danger
+  colour. Behind it, in this order: how it ended (opens the result), then the author and the
+  usages, all in one row. Never two rows above one method.
+- **Beside the line number** the triangle carries a tick or a cross in its corner; while it
+  runs it is a square that stops it.
+- **A failed test** washes the line that failed and says why at its end; the row above says
+  only "Failed". Both go when it runs again.
+- **Output** (`kit/Output.tsx`, the same for runs and tests) follows its end until one
+  scrolls up. A program's own colours win; else time and thread are quiet, the level and
+  what warnings and errors say are coloured, the logger has the accent, frames of libraries
+  are folded and one's own frames are links.
+- **Many values at once:** wherever a table of names and values is filled in, pasting a list
+  fills it, and the same list can be edited as text.
+
 ## 11. Responsive
 
 - First-class from day one (D-101). Under 760 px: one stack at a time, and a slim dock pinned

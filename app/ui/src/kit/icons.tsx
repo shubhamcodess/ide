@@ -15,6 +15,8 @@ const PATHS = {
   list: "M4 6h16M4 12h16M4 18h10",
   outline: "M4 6h16M8 12h12M8 18h12",
   alert: "M12 4l9 16H3zM12 10v4M12 17v1",
+  copy: "M9 8h11v13H9zM5 16H4V3h11v2",
+  toEnd: "M12 3v12M7 10l5 5 5-5M5 20h14",
   play: "M7 4l12 8-12 8z",
   stop: "M6 6h12v12H6z",
   server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h2M8 17h2",

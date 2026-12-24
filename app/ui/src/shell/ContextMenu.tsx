@@ -13,6 +13,7 @@ import {
   type MenuItem,
 } from "../core/menu";
 import { tokens } from "../editor/hoverText";
+import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 
 /** Keeps a menu inside the window; `side` is the item it opened from. */
@@ -33,6 +34,7 @@ function Panel(props: {
   y: number;
   side?: DOMRect;
   depth: number;
+  width?: number;
   onBack?: () => void;
 }) {
   let el: HTMLDivElement | undefined;
@@ -43,7 +45,10 @@ function Panel(props: {
   createEffect(() => {
     if (!el) return;
     place(el, props.x, props.y, props.side);
-    el.querySelector<HTMLElement>(".menu-item:not(:disabled)")?.focus();
+    (
+      el.querySelector<HTMLElement>(".menu-item[aria-checked=true]") ??
+      el.querySelector<HTMLElement>(".menu-item:not(:disabled)")
+    )?.focus();
   });
 
   const open = (i: number, item: MenuItem, target: HTMLElement, focus: boolean) => {
@@ -107,7 +112,12 @@ function Panel(props: {
         role="menu"
         ref={el}
         onKeyDown={onKey}
-        style={{ left: `${props.x}px`, top: `${props.y}px`, "z-index": 22 + props.depth }}
+        style={{
+          left: `${props.x}px`,
+          top: `${props.y}px`,
+          "z-index": 22 + props.depth,
+          "min-width": props.width ? `${props.width}px` : undefined,
+        }}
       >
         <For each={props.items}>
           {(item, i) =>
@@ -116,9 +126,11 @@ function Panel(props: {
             ) : item.heading ? (
               <div class="menu-heading">{item.label}</div>
             ) : (
+              // biome-ignore lint/a11y/useAriaPropsSupportedByRole: aria-checked comes only with the radio role
               <button
                 type="button"
-                role="menuitem"
+                role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+                aria-checked={item.checked}
                 class="menu-item"
                 classList={{ danger: item.danger, on: sub()?.i === i() }}
                 aria-haspopup={item.items ? "menu" : undefined}
@@ -135,7 +147,14 @@ function Panel(props: {
                   }, 120);
                 }}
               >
-                <Show when={item.code} fallback={<span class="truncate">{item.label}</span>}>
+                <Show when={item.checked !== undefined}>
+                  <span class="menu-check">
+                    <Show when={item.checked}>
+                      <Icon name="check" size={13} />
+                    </Show>
+                  </span>
+                </Show>
+                <Show when={item.code} fallback={<span class="truncate grow">{item.label}</span>}>
                   {(code) => (
                     <span class="menu-code" role="img" aria-label={item.label}>
                       <For each={tokens(code())}>
@@ -203,7 +222,7 @@ export function ContextMenu() {
               closeContextMenu();
             }}
           />
-          <Panel items={m.items} x={m.x} y={m.y} depth={0} />
+          <Panel items={m.items} x={m.x} y={m.y} depth={0} width={m.width} />
         </>
       )}
     </Show>

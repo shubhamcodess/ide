@@ -13,6 +13,7 @@ import { copyText } from "../editor/gitActions";
 import { goTo } from "../editor/goto";
 import { relative } from "../editor/navigate";
 import { Icon } from "../kit/icons";
+import { Select } from "../kit/Select";
 import { VirtualList } from "../kit/VirtualList";
 
 interface Spot {
@@ -203,20 +204,17 @@ export function Performance() {
   return (
     <div class="tests-view">
       <div class="hier-head">
-        <select
-          class="input"
-          aria-label="Application"
+        <Select
+          label="Application"
           value={key()}
-          onChange={(e) => {
-            setPicked(e.currentTarget.value);
+          options={live().map((r) => ({ value: r.run, label: r.name }))}
+          empty="Nothing runs"
+          onChange={(v) => {
+            setPicked(v);
             setThreads(null);
             setHeap(null);
           }}
-        >
-          <For each={live()} fallback={<option value="">Nothing runs</option>}>
-            {(r) => <option value={r.run}>{r.name}</option>}
-          </For>
-        </select>
+        />
         <For
           each={
             [

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { TestResult } from "../core/running";
+import { asText, fromText, joined, KEPT, pastedVars } from "../editor/envText";
 import { valuesBeside } from "../editor/runGutter";
 import { verdictsOf } from "../editor/testing";
-import { line, pastedVars, words } from "../views/runConfigs";
+import { line, words } from "../views/runConfigs";
 
 const result = (method: string, outcome: TestResult["outcome"]): TestResult => ({
   class: "a.BillTest",
@@ -58,5 +59,41 @@ describe("a line of options", () => {
       ["C", "q=1"],
     ]);
     expect(pastedVars("WHO")).toEqual([]);
+    expect(pastedVars("Note: this is a sentence")).toEqual([]);
+  });
+  it("reads variables the many ways they are pasted", () => {
+    const two = [
+      ["A", "1"],
+      ["B", "x,y"],
+    ];
+    for (const t of [
+      "A=1,B=x,y",
+      "A=1; B=x,y;",
+      "docker run -e A=1 -e B=x,y",
+      '{"A": 1, "B": "x,y"}',
+      "A: 1\nB: 'x,y'",
+      '- name: A\n  value: "1"\n- name: B\n  value: x,y',
+      "set A=1\r\nset B=x,y",
+    ])
+      expect(pastedVars(t)).toEqual(two);
+  });
+  it("text and table are the same list, and a secret is never written out", () => {
+    const have = joined(
+      [],
+      [
+        ["A", "1"],
+        ["DB_PASSWORD", "test"],
+      ],
+      true,
+    );
+    expect(have[1]?.secret).toBe(true);
+    const text = asText(have);
+    expect(text).toBe(`A=1\nDB_PASSWORD=${KEPT}`);
+    expect(fromText(`${text}\nC=3`, have, true).map((v) => [v.name, v.value])).toEqual([
+      ["A", "1"],
+      ["DB_PASSWORD", "test"],
+      ["C", "3"],
+    ]);
+    expect(fromText("C=3", have, true)).toHaveLength(1);
   });
 });

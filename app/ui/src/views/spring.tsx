@@ -22,6 +22,7 @@ import {
   showElsewhere,
 } from "../editor/springPlaces";
 import { Icon, type IconName } from "../kit/icons";
+import { Select } from "../kit/Select";
 import { VirtualList } from "../kit/VirtualList";
 import type { ViewProps } from "./registry";
 import { askEndpoint } from "./request";
@@ -330,14 +331,12 @@ export function SpringView(props: ViewProps) {
       <Show when={tab() === "live" && asked()}>
         <div class="hier-head">
           <Show when={booted().length > 1}>
-            <select
-              class="input"
-              aria-label="Application"
-              value={asked()?.run}
-              onChange={(e) => setApp(e.currentTarget.value)}
-            >
-              <For each={booted()}>{(c) => <option value={c.run}>{c.name}</option>}</For>
-            </select>
+            <Select
+              label="Application"
+              value={asked()?.run ?? ""}
+              options={booted().map((c) => ({ value: c.run, label: c.name }))}
+              onChange={setApp}
+            />
           </Show>
           <For each={PARTS}>
             {([id, label]) => (
