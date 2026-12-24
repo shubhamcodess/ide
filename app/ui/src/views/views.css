@@ -2556,6 +2556,165 @@
   flex: none;
   width: 12px;
 }
+.perf-row .meta,
+.perf-said .meta,
+.perf-now .meta,
+.perf-thread .meta,
+.perf-frame.meta,
+.perf-facts {
+  color: var(--c-fg-3);
+}
+.perf-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-accent);
+  font: inherit;
+}
+.perf-link:hover {
+  text-decoration: underline;
+}
+.perf-find {
+  flex: 0 1 220px;
+  min-width: 90px;
+}
+.perf-view .select {
+  flex: none;
+  max-width: 220px;
+}
+.perf-view .hier-head > .grow {
+  flex: 1 1 0;
+}
+.tests-says .perf-frame {
+  padding-left: var(--sp-4);
+}
+.perf-num.wide {
+  min-width: 150px;
+}
+.perf-row.on {
+  background: var(--c-accent-soft);
+}
+.perf-row > .truncate.mono {
+  flex: 0 1 auto;
+}
+.perf-now {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-2);
+}
+.perf-now .num {
+  min-width: 4ch;
+}
+.perf-now polyline {
+  fill: none;
+  stroke: var(--c-accent);
+  stroke-width: 1.25;
+}
+.perf-facts {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--fs-2);
+}
+.perf-kept {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-fg);
+}
+.perf-kept:hover {
+  text-decoration: underline;
+}
+.perf-kept.now {
+  color: var(--c-accent);
+}
+.perf-side {
+  flex: none;
+  width: clamp(240px, 38%, 520px);
+  overflow: auto;
+  border-left: var(--line-w) solid var(--c-line);
+}
+.perf-spot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: 30px;
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.perf-head {
+  padding: var(--sp-3) var(--sp-4) var(--sp-1);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+.perf-none {
+  padding: var(--sp-1) var(--sp-4);
+}
+.perf-flame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  outline: none;
+}
+.perf-flame > div {
+  position: relative;
+}
+.perf-block {
+  position: absolute;
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 var(--sp-2);
+  overflow: hidden;
+  border: solid var(--c-panel);
+  border-width: 0 1px 1px 0;
+  background: var(--c-control);
+  color: var(--c-fg-2);
+  font: var(--fs-1) / 19px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+.perf-block.ours {
+  background: color-mix(in oklab, var(--c-accent) 30%, var(--c-panel));
+  color: var(--c-fg);
+}
+.perf-block:hover {
+  background: var(--c-control-hover);
+}
+.perf-block.ours:hover {
+  background: color-mix(in oklab, var(--c-accent) 44%, var(--c-panel));
+}
+.perf-block.above {
+  opacity: 0.6;
+}
+.perf-block.dim {
+  opacity: 0.25;
+}
+.perf-flame:focus-visible .perf-block.here {
+  outline: 1px solid var(--c-accent);
+  outline-offset: -1px;
+}
+.perf-said {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  height: 26px;
+  padding: 0 var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+  font-size: var(--fs-2);
+}
+.perf-dead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  color: var(--c-danger);
+}
 .perf-thread {
   padding-left: var(--sp-4);
 }

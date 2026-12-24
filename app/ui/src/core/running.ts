@@ -73,6 +73,8 @@ export interface Running {
   ended_ms?: number | null;
   /** How it ended by itself. */
   exit?: { code: number | null; signal: number | null } | null;
+  /** For how long it is recorded; also once it ended, until the recording is taken. */
+  recording_ms?: number | null;
   /** The last line of the output before this start. */
   began?: number;
 }
@@ -436,6 +438,8 @@ export async function start(
   force = false,
   /** Properties for this start only. */
   props?: Record<string, string>,
+  /** Records what it does from its very start. */
+  record = false,
 ): Promise<void> {
   if (c.kind === "tests") {
     pick(c);
@@ -450,7 +454,7 @@ export async function start(
   givenUp.delete(c.run);
   delete lastFailure[c.run];
   // Started from a window that waits for it: that one stays in front.
-  if (!props) openView("run", { singleton: true, where: "bottom" });
+  if (!props && !record) openView("run", { singleton: true, where: "bottom" });
   try {
     if (alive(runningOf(c))) {
       say(c.run, "Stopping");
@@ -460,7 +464,15 @@ export async function start(
     const ask = () =>
       call<Started>(
         "run.start",
-        { run: c.run, debug, suspend: debug, wait: false, force, ...(props ? { props } : {}) },
+        {
+          run: c.run,
+          debug,
+          suspend: debug,
+          wait: false,
+          force,
+          record,
+          ...(props ? { props } : {}),
+        },
         900_000,
       );
     let r: Started;
@@ -482,7 +494,7 @@ export async function start(
       notify({
         kind: "info",
         text: `${c.name} was not started: with it, running applications would need more than the ${r.budget_mb ?? "set"} MB kept for them.`,
-        actions: [{ label: "Start anyway", run: () => void start(c, debug, true, props) }],
+        actions: [{ label: "Start anyway", run: () => void start(c, debug, true, props, record) }],
       });
       return;
     }

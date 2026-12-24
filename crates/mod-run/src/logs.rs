@@ -316,6 +316,13 @@ impl Sources {
 
     /// The file a class is written in, when only its name is known.
     pub fn of_class(&mut self, class: &str) -> Option<String> {
+        // Made at run time around a class: nobody wrote those.
+        if ["$$Spring", "$$Fast", "$$Enhancer", "$$Lambda", "$Hibernate"]
+            .iter()
+            .any(|m| class.contains(m))
+        {
+            return None;
+        }
         let outer = class.split('$').next().unwrap_or(class);
         let name = outer.rsplit_once('.').map_or(outer, |(_, n)| n);
         // Kotlin puts functions of a file into `<File>Kt`.

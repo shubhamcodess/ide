@@ -1,229 +1,247 @@
 /**
  * The Performance window: where a running application spends its time and
- * memory. The JDK's own tools are asked, only when a button here is pressed.
+ * memory. The JDK's own tools are asked, only when a button here is pressed;
+ * what the process uses now is read while the window is on screen.
  */
-import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+} from "solid-js";
 import { askConfirm } from "../core/confirm";
+import { openView } from "../core/layout";
 import { notify } from "../core/notify";
 import { fileManager, inShell, showFile } from "../core/os";
+import {
+  ask,
+  busy,
+  type Kept,
+  load,
+  openKept,
+  type Profile,
+  type Spent,
+  setShown,
+  shown,
+} from "../core/perf";
+import { createRead } from "../core/read";
 import { call } from "../core/rpc";
-import { alive, message, refreshRuns, runs, shownRun } from "../core/running";
-import { bytes, share } from "../core/units";
+import {
+  alive,
+  type Config,
+  configs,
+  message,
+  type Running,
+  refreshRuns,
+  runs,
+  shownRun,
+  start,
+} from "../core/running";
+import { bytes } from "../core/units";
 import { copyText } from "../editor/gitActions";
-import { goTo } from "../editor/goto";
-import { relative } from "../editor/navigate";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { VirtualList } from "../kit/VirtualList";
+import { MemoryPart } from "./perfMemory";
+import { ProfilePart } from "./perfProfile";
+import { ThreadsPart } from "./perfThreads";
 
-interface Spot {
-  class: string;
-  method: string;
-  line: number;
-  source?: string;
-}
-interface Hot extends Spot {
-  own: number;
-  total: number;
-}
-export interface Call extends Hot {
-  calls: Call[];
-}
-interface Profile {
-  samples: number;
-  hot: Hot[];
-  calls: Call[];
-  allocated: { class: string; bytes: number; by?: Hot | null }[];
-  threads: Record<string, number>;
-}
-interface Thread {
-  name: string;
-  state: string;
-  daemon: boolean;
-  cpu_ms: number;
-  frames: (Spot & { file: string })[];
-  blocked_by?: string | null;
-}
-interface Heap {
-  classes: { class: string; count: number; bytes: number }[];
-  count: number;
-  bytes: number;
-}
-type Tab = "time" | "threads" | "memory";
+type Tab = "time" | "threads" | "memory" | "kept";
+const TABS: [Tab, string][] = [
+  ["time", "Profile"],
+  ["threads", "Threads"],
+  ["memory", "Memory"],
+  ["kept", "Kept"],
+];
+/** So often the use is read, and so many points of it are drawn. */
+const EVERY = 2000;
+const POINTS = 60;
 
-const short = (c: string) => c.split(".").pop() ?? c;
-const open = (s: Spot) => {
-  const at = s.source ? relative(s.source) : null;
-  if (at) goTo(at.root, at.path, s.line || 1);
-};
-
-export interface CallRow {
-  key: string;
-  depth: number;
-  call: Call;
-  open: boolean;
-}
-/** The tree as rows; `flipped` are the ones the person opened or closed. */
-export function callRows(calls: Call[], all: number, flipped: ReadonlySet<string>): CallRow[] {
-  const out: CallRow[] = [];
-  const walk = (list: Call[], depth: number, at: string) => {
-    for (const c of list) {
-      const key = `${at}/${c.class}.${c.method}`;
-      // The way to where the time goes is open at the start.
-      const wide = c.total >= all * 0.2 && c.calls.length > 0;
-      const isOpen = flipped.has(key) ? !wide : wide;
-      out.push({ key, depth, call: c, open: isOpen });
-      if (isOpen) walk(c.calls, depth + 1, key);
-    }
-  };
-  walk(calls, 0, "");
-  return out;
-}
-
-// They outlive the window: a recording goes on while something else is looked at.
-const [recording, setRecording] = createSignal<Record<string, number>>({});
-const [profiles, setProfiles] = createSignal<Record<string, Profile>>({});
+// They outlive the window.
 const [picked, setPicked] = createSignal("");
+const [tab, setTab] = createSignal<Tab>("time");
+/** When recordings began, by this computer's clock. */
+const began = new Map<string, number>();
+
+const usable = () => runs().filter((r) => alive(r) || r.recording_ms != null);
+const chosen = (): Running | undefined => {
+  const l = usable();
+  return l.find((r) => r.run === picked()) ?? l.find((r) => r.run === shownRun()) ?? l[0];
+};
+const rootOf = (run: string) => configs().find((c) => c.run === run)?.root ?? "";
+
+async function record(r: Running) {
+  began.delete(r.run);
+  await ask("Starting", () => call("run.record.start", { run: r.run }, 60_000));
+  await refreshRuns();
+}
+async function finish(r: Running) {
+  const done = await ask("Reading the recording", () =>
+    call<{ file: string; root: string; profile: Profile }>(
+      "run.record.stop",
+      { run: r.run },
+      300_000,
+    ),
+  );
+  began.delete(r.run);
+  await refreshRuns();
+  if (done) setShown({ name: r.name, thread: "", ...done });
+}
+async function discard(r: Running) {
+  await ask("Stopping", () => call("run.record.discard", { run: r.run }, 60_000));
+  began.delete(r.run);
+  await refreshRuns();
+}
+const show = () => openView("performance", { singleton: true, where: "bottom" });
+
+export async function toggleRecording() {
+  show();
+  setTab("time");
+  await refreshRuns().catch(() => undefined);
+  const r = chosen();
+  if (!r) return;
+  if (r.recording_ms != null) await finish(r);
+  else await record(r);
+}
+export async function startRecorded(c: Config) {
+  setPicked(c.run);
+  setTab("time");
+  show();
+  await start(c, false, false, undefined, true);
+}
+
+/** Two small curves: the last two minutes of processor and memory. */
+function Now(props: { run: Running | undefined; seen: () => boolean }) {
+  const [points, setPoints] = createSignal<{ cpu: number; mb: number }[]>([]);
+  let last: Spent | null = null;
+  // The list of runs is read anew at each event; the process stays the same.
+  const process = createMemo(() => `${props.run?.run}#${props.run?.pid}`);
+  createEffect(
+    on(process, () => {
+      last = null;
+      setPoints([]);
+    }),
+  );
+  onMount(() => {
+    let gone = false;
+    let wait = 0;
+    const turn = async () => {
+      const r = props.run;
+      if (r && alive(r) && props.seen()) {
+        const now = await call<Spent | null>("run.usage", { run: r.run }).catch(() => null);
+        if (gone) return;
+        if (now && props.run?.run === r.run) {
+          const was = last;
+          last = now;
+          // After a pause the mean of it would look like one moment.
+          if (was && now.at_ms - was.at_ms < EVERY * 3)
+            setPoints((p) => [...p.slice(1 - POINTS), { cpu: load(was, now), mb: now.rss_mb }]);
+        }
+      }
+      if (!gone) wait = window.setTimeout(turn, EVERY);
+    };
+    void turn();
+    onCleanup(() => {
+      gone = true;
+      clearTimeout(wait);
+    });
+  });
+  const line = (v: number[], most: number) =>
+    v
+      .map(
+        (y, i) => `${((POINTS - v.length + i) / (POINTS - 1)) * 64},${15 - (y / (most || 1)) * 13}`,
+      )
+      .join(" ");
+  const Curve = (p: {
+    label: string;
+    value: string;
+    of: number[];
+    most: number;
+    about: string;
+  }) => (
+    <span class="perf-now" title={p.about}>
+      <span class="meta">{p.label}</span>
+      <svg width="64" height="16" viewBox="0 0 64 16" aria-hidden="true">
+        <polyline points={line(p.of, p.most)} />
+      </svg>
+      <span class="num">{p.value}</span>
+    </span>
+  );
+  const at = () => points().at(-1);
+  const cpus = () => points().map((p) => p.cpu);
+  const mbs = () => points().map((p) => p.mb);
+  return (
+    <Show when={at()}>
+      {(p) => (
+        <>
+          <Curve
+            label="CPU"
+            value={`${p().cpu < 10 ? p().cpu.toFixed(1) : Math.round(p().cpu)}%`}
+            of={cpus()}
+            most={Math.max(5, ...cpus())}
+            about={`Of the whole computer. At most ${Math.round(Math.max(...cpus()))}% while you looked`}
+          />
+          <Curve
+            label="Memory"
+            value={bytes(p().mb * 1024 * 1024)}
+            of={mbs()}
+            most={Math.max(...mbs()) * 1.1}
+            about={`Of the whole process, not only its heap. At most ${bytes(Math.max(...mbs()) * 1024 * 1024)} while you looked`}
+          />
+        </>
+      )}
+    </Show>
+  );
+}
+
+function Clock(props: { run: Running }) {
+  const [now, setNow] = createSignal(Date.now());
+  const id = window.setInterval(() => setNow(Date.now()), 1000);
+  onCleanup(() => clearInterval(id));
+  const since = () => {
+    const { run, recording_ms } = props.run;
+    if (!began.has(run)) began.set(run, Date.now() - (recording_ms ?? 0));
+    return began.get(run) ?? now();
+  };
+  const s = () => Math.max(0, Math.round((now() - since()) / 1000));
+  return (
+    <span class="num">
+      {Math.floor(s() / 60)}:{String(s() % 60).padStart(2, "0")}
+    </span>
+  );
+}
 
 export function Performance() {
   void refreshRuns().catch(() => undefined);
-  const [tab, setTab] = createSignal<Tab>("time");
-  const [part, setPart] = createSignal<"hot" | "tree" | "memory">("hot");
-  const [own, setOwn] = createSignal(false);
-  const [busy, setBusy] = createSignal("");
-  const [threads, setThreads] = createSignal<{ threads: Thread[]; deadlock: boolean } | null>(null);
-  const [heap, setHeap] = createSignal<Heap | null>(null);
+  let view: HTMLDivElement | undefined;
   const [words, setWords] = createSignal("");
-  const [flipped, setFlipped] = createSignal<ReadonlySet<string>>(new Set());
-  const [thread, setThread] = createSignal("");
-
-  const live = () => runs().filter(alive);
-  const run = () => {
-    const l = live();
-    return l.find((r) => r.run === picked()) ?? l.find((r) => r.run === shownRun()) ?? l[0];
-  };
-  const key = () => run()?.run ?? picked();
-  const profile = () => profiles()[key()];
-  const fits = (...s: (string | undefined)[]) =>
+  const run = chosen;
+  const seen = () => !!view?.offsetParent && document.visibilityState === "visible";
+  const recorded = () => run()?.recording_ms != null;
+  const fits = (...s: (string | null | undefined)[]) =>
     !words().trim() || s.join(" ").toLowerCase().includes(words().trim().toLowerCase());
 
-  const ask = async <T,>(what: string, command: string, timeout = 60_000): Promise<T | null> => {
-    const r = run();
-    if (!r) return null;
-    setBusy(what);
-    try {
-      return await call<T>(command, { run: r.run }, timeout);
-    } catch (e) {
-      notify({ kind: "error", text: message(e) });
-      return null;
-    } finally {
-      setBusy("");
-    }
-  };
-  const record = async () => {
-    const r = run();
-    if (!r) return;
-    if (!recording()[r.run]) {
-      if (await ask("Starting", "run.record.start"))
-        setRecording({ ...recording(), [r.run]: Date.now() });
-      return;
-    }
-    const done = await ask<{ profile: Profile }>(
-      "Reading the recording",
-      "run.record.stop",
-      300_000,
-    );
-    const { [r.run]: _, ...rest } = recording();
-    setRecording(rest);
-    if (done) {
-      setFlipped(new Set<string>());
-      setProfiles({ ...profiles(), [r.run]: done.profile });
-    }
-  };
-  const readThreads = async () => setThreads((await ask("Reading", "run.threads")) ?? threads());
-  const readHeap = async () => setHeap((await ask("Counting", "run.heap", 120_000)) ?? heap());
-  const dump = async () => {
-    const r = run();
-    if (
-      !r ||
-      !(await askConfirm({
-        title: `Write the memory of ${r.name} to a file?`,
-        body: `It stands still for a moment. The file holds everything in its memory, passwords too, and can be as large as ${bytes((r.rss_mb ?? 0) * 1e6) || "its heap"}.`,
-        action: "Write the file",
-      }))
-    )
-      return;
-    const d = await ask<{ file: string; bytes: number }>("Writing", "run.heap.dump", 600_000);
-    if (!d) return;
-    notify({
-      kind: "success",
-      text: `${bytes(d.bytes)} were written: ${d.file}`,
-      actions: [
-        inShell()
-          ? { label: `Show in ${fileManager()}`, run: () => void showFile(d.file) }
-          : { label: "Copy path", run: () => void copyText(d.file, "Path copied") },
-      ],
-    });
-  };
-
-  const hot = createMemo(() =>
-    (profile()?.hot ?? []).filter((h) => (!own() || h.source) && fits(h.class, h.method)),
-  );
-  const tree = createMemo(() => {
-    const p = profile();
-    return p ? callRows(p.calls, p.samples, flipped()) : [];
-  });
-  const allocated = createMemo(() =>
-    (profile()?.allocated ?? []).filter((a) => fits(a.class, a.by?.class, a.by?.method)),
-  );
-  const allBytes = createMemo(() => (profile()?.allocated ?? []).reduce((n, a) => n + a.bytes, 0));
-  const listed = createMemo(() =>
-    (threads()?.threads ?? [])
-      .filter((t) => t.frames.length && fits(t.name, t.state))
-      .sort(
-        (a, b) =>
-          Number(!!b.blocked_by) - Number(!!a.blocked_by) ||
-          Number(b.frames.some((f) => f.source)) - Number(a.frames.some((f) => f.source)) ||
-          b.cpu_ms - a.cpu_ms,
-      ),
-  );
-  const shown = () => listed().find((t) => t.name === thread()) ?? listed()[0];
-
-  const Where = (p: { spot: Spot }) => (
-    <span class="truncate mono" title={`${p.spot.class}.${p.spot.method}`}>
-      <span class="meta">{short(p.spot.class)}.</span>
-      {p.spot.method}
-    </span>
-  );
-  const Bar = (p: { part: number; all: number }) => (
-    <span class="perf-bar" aria-hidden="true">
-      <span style={{ width: `${p.all ? (p.part / p.all) * 100 : 0}%` }} />
-    </span>
-  );
-
   return (
-    <div class="tests-view">
+    <div class="tests-view perf-view" ref={view}>
       <div class="hier-head">
         <Select
           label="Application"
-          value={key()}
-          options={live().map((r) => ({ value: r.run, label: r.name }))}
+          value={run()?.run ?? ""}
+          options={usable().map((r) => ({
+            value: r.run,
+            label: r.name,
+            meta: alive(r) ? undefined : "ended",
+          }))}
           empty="Nothing runs"
-          onChange={(v) => {
-            setPicked(v);
-            setThreads(null);
-            setHeap(null);
-          }}
+          onChange={setPicked}
         />
-        <For
-          each={
-            [
-              ["time", "Profile"],
-              ["threads", "Threads"],
-              ["memory", "Memory"],
-            ] as [Tab, string][]
-          }
-        >
+        <For each={TABS}>
           {([id, label]) => (
             <button
               type="button"
@@ -236,83 +254,58 @@ export function Performance() {
             </button>
           )}
         </For>
-        <span class="tool-gap" />
-        <Switch>
-          <Match when={tab() === "time"}>
-            <button
-              type="button"
-              class="btn"
-              disabled={!run() || !!busy()}
-              onClick={() => void record()}
-            >
-              {busy() || (recording()[key()] ? "Stop and show" : "Record")}
-            </button>
-            <Show when={profile()}>
-              <For
-                each={
-                  [
-                    ["hot", "Busiest methods"],
-                    ["tree", "Calls"],
-                    ["memory", "Memory asked for"],
-                  ] as const
-                }
-              >
-                {([id, label]) => (
-                  <button
-                    type="button"
-                    class="find-toggle"
-                    classList={{ on: part() === id }}
-                    aria-pressed={part() === id}
-                    onClick={() => setPart(id)}
-                  >
-                    {label}
-                  </button>
-                )}
-              </For>
-              <Show when={part() === "hot"}>
+        <Show when={run()} keyed={false}>
+          {(r) => (
+            <Show
+              when={recorded()}
+              fallback={
                 <button
                   type="button"
-                  class="find-toggle"
-                  classList={{ on: own() }}
-                  aria-pressed={own()}
-                  onClick={() => setOwn(!own())}
+                  class="btn"
+                  disabled={!!busy()}
+                  title="Costs the application about 1% of its speed"
+                  onClick={() => {
+                    setTab("time");
+                    void record(r());
+                  }}
                 >
-                  Only my code
+                  <Icon name="record" size={13} /> {busy() || "Record"}
                 </button>
-              </Show>
+              }
+            >
+              <button
+                type="button"
+                class="btn"
+                disabled={!!busy()}
+                onClick={() => {
+                  setTab("time");
+                  void finish(r());
+                }}
+              >
+                <Icon name="stop" size={13} class="stop" />{" "}
+                {busy() || (alive(r()) ? "Stop and show" : "Show the recording")}
+                <Show when={!busy() && alive(r())}>
+                  {" "}
+                  <Clock run={r()} />
+                </Show>
+              </button>
+              <button
+                type="button"
+                class="icon-btn"
+                aria-label="Throw the recording away"
+                title="Throw the recording away"
+                disabled={!!busy()}
+                onClick={() => void discard(r())}
+              >
+                <Icon name="close" size={13} />
+              </button>
             </Show>
-          </Match>
-          <Match when={tab() === "threads"}>
-            <button
-              type="button"
-              class="btn"
-              disabled={!run() || !!busy()}
-              onClick={() => void readThreads()}
-            >
-              {busy() || (threads() ? "Read again" : "Read the threads")}
-            </button>
-          </Match>
-          <Match when={tab() === "memory"}>
-            <button
-              type="button"
-              class="btn"
-              disabled={!run() || !!busy()}
-              onClick={() => void readHeap()}
-            >
-              {busy() || (heap() ? "Count again" : "Count the objects")}
-            </button>
-            <button
-              type="button"
-              class="find-toggle"
-              disabled={!run() || !!busy()}
-              onClick={() => void dump()}
-            >
-              Write a heap dump…
-            </button>
-          </Match>
-        </Switch>
+          )}
+        </Show>
+        <Now run={run()} seen={seen} />
+        <span class="grow" />
         <input
-          class="input grow"
+          class="input perf-find"
           value={words()}
           placeholder="Filter"
           aria-label="Filter"
@@ -320,212 +313,126 @@ export function Performance() {
         />
       </div>
       <Switch>
-        <Match when={!run() && !profile()}>
-          <div class="view-empty">Run an application first. What it does is then shown here.</div>
-        </Match>
-        <Match when={tab() === "time" && recording()[key()]}>
-          <div class="view-empty">
-            Recording. Use the application now, then press “Stop and show”.
-          </div>
-        </Match>
-        <Match when={tab() === "time" && !profile()}>
-          <div class="view-empty">
-            Record while the application does the slow thing: the methods that took the time are
-            shown, with their code. It costs the application about 1% of its speed.
-          </div>
-        </Match>
-        <Match when={tab() === "time" && profile()?.samples === 0 && part() !== "memory"}>
-          <div class="view-empty">It did nothing while it was recorded: it only waited.</div>
-        </Match>
-        <Match when={tab() === "time" && part() === "hot"}>
-          <VirtualList items={hot()} rowHeight={26} class="grow" label="Busiest methods">
-            {(h) => (
-              <button
-                type="button"
-                class="row perf-row"
-                classList={{ ours: !!h.source }}
-                onClick={() => open(h)}
-              >
-                <Bar part={h.own} all={profile()?.samples ?? 0} />
-                <span class="num perf-num">{share(h.own, profile()?.samples ?? 0)}</span>
-                <span class="num perf-num meta" title="With what it calls">
-                  {share(h.total, profile()?.samples ?? 0)}
-                </span>
-                <Where spot={h} />
-              </button>
-            )}
-          </VirtualList>
-        </Match>
-        <Match when={tab() === "time" && part() === "tree"}>
-          <VirtualList items={tree()} rowHeight={26} class="grow" role="tree" label="Calls">
-            {(r) => (
-              <div
-                role="treeitem"
-                tabIndex={0}
-                aria-level={r.depth + 1}
-                aria-expanded={r.call.calls.length ? r.open : undefined}
-                class="row perf-row"
-                classList={{ ours: !!r.call.source }}
-                onClick={() => {
-                  const next = new Set(flipped());
-                  if (!next.delete(r.key)) next.add(r.key);
-                  setFlipped(next);
-                }}
-                onDblClick={() => open(r.call)}
-                onKeyDown={(e) => e.key === "Enter" && open(r.call)}
-              >
-                <Bar part={r.call.total} all={profile()?.samples ?? 0} />
-                <span class="num perf-num">{share(r.call.total, profile()?.samples ?? 0)}</span>
-                <span style={{ width: `${Math.min(r.depth, 40) * 10}px`, flex: "none" }} />
-                <span class="perf-fold">
-                  <Show when={r.call.calls.length}>
-                    <Icon name="chevron" size={11} class={r.open ? "" : "rot"} />
-                  </Show>
-                </span>
-                <Where spot={r.call} />
-                <Show when={r.call.source}>
-                  <button
-                    type="button"
-                    class="link"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      open(r.call);
-                    }}
-                  >
-                    code
-                  </button>
-                </Show>
+        <Match when={tab() === "time"}>
+          <Show
+            when={shown()}
+            fallback={
+              <div class="view-empty">
+                {!run()
+                  ? "Run an application first, or open a recording under Kept."
+                  : recorded()
+                    ? alive(run())
+                      ? "Recording. Use the application now, then stop to see where the time went."
+                      : "It ended while it was recorded. What was recorded until then can be shown."
+                    : "Record while the application does the slow thing: what took the time, and what it waited for, is shown with the code."}
               </div>
-            )}
-          </VirtualList>
-        </Match>
-        <Match when={tab() === "time" && part() === "memory"}>
-          <VirtualList items={allocated()} rowHeight={26} class="grow" label="Memory asked for">
-            {(a) => (
-              <button
-                type="button"
-                class="row perf-row"
-                classList={{ ours: !!a.by?.source }}
-                onClick={() => a.by && open(a.by)}
-              >
-                <Bar part={a.bytes} all={allBytes()} />
-                <span class="num perf-num">{bytes(a.bytes)}</span>
-                <span class="truncate mono" title={a.class}>
-                  {short(a.class)}
-                </span>
-                <Show when={a.by}>
-                  {(b) => (
-                    <>
-                      <span class="meta">mostly in</span>
-                      <Where spot={b()} />
-                    </>
-                  )}
-                </Show>
-              </button>
-            )}
-          </VirtualList>
+            }
+          >
+            <ProfilePart fits={fits} />
+          </Show>
         </Match>
         <Match when={tab() === "threads"}>
-          <Show
-            when={threads()}
-            fallback={
-              <div class="view-empty">
-                What every thread does at this moment, and which one waits for which.
-              </div>
-            }
-          >
-            <Show when={threads()?.deadlock}>
-              <pre class="run-failure">
-                Some threads wait for each other and will never go on (deadlock).
-              </pre>
-            </Show>
-            <div class="tests-body">
-              <VirtualList items={listed()} rowHeight={26} class="tests-list" label="Threads">
-                {(t) => (
-                  <button
-                    type="button"
-                    class="row tests-row perf-thread"
-                    classList={{ on: shown() === t }}
-                    onClick={() => setThread(t.name)}
-                  >
-                    <span
-                      class="run-dot"
-                      classList={{ live: t.state === "RUNNABLE", stuck: !!t.blocked_by }}
-                    />
-                    <span class="truncate grow">{t.name}</span>
-                    <span class="meta">{STATE[t.state] ?? t.state.toLowerCase()}</span>
-                    <span class="meta num">{t.cpu_ms} ms</span>
-                  </button>
-                )}
-              </VirtualList>
-              <div class="tests-says selectable">
-                <Show when={shown()?.blocked_by}>
-                  <div class="tests-message">
-                    It waits for a lock that “{shown()?.blocked_by}” holds.
-                  </div>
-                </Show>
-                <For each={shown()?.frames}>
-                  {(f) => (
-                    <div class="mono perf-frame">
-                      <Show
-                        when={f.source}
-                        fallback={
-                          <span class="meta">
-                            {f.class}.{f.method} ({f.file}
-                            {f.line ? `:${f.line}` : ""})
-                          </span>
-                        }
-                      >
-                        {f.class}.{f.method} (
-                        <button type="button" class="link" onClick={() => open(f)}>
-                          {f.file}:{f.line}
-                        </button>
-                        )
-                      </Show>
-                    </div>
-                  )}
-                </For>
-              </div>
-            </div>
-          </Show>
+          <ThreadsPart run={run()} fits={fits} />
         </Match>
         <Match when={tab() === "memory"}>
-          <Show
-            when={heap()}
-            fallback={
-              <div class="view-empty">
-                How many objects of each class live, and how much they take. The application stands
-                still for a moment, as its garbage is collected first.
-              </div>
-            }
-          >
-            {(h) => (
-              <VirtualList
-                items={h().classes.filter((c) => fits(c.class))}
-                rowHeight={26}
-                class="grow"
-                label="Objects by class"
-              >
-                {(c) => (
-                  <div class="row perf-row">
-                    <Bar part={c.bytes} all={h().bytes} />
-                    <span class="num perf-num">{bytes(c.bytes)}</span>
-                    <span class="num perf-num meta">{c.count.toLocaleString()}</span>
-                    <span class="truncate mono">{c.class}</span>
-                  </div>
-                )}
-              </VirtualList>
-            )}
-          </Show>
+          <MemoryPart run={run()} fits={fits} />
+        </Match>
+        <Match when={tab() === "kept"}>
+          <KeptPart
+            fits={fits}
+            root={(k) => {
+              // A file name holds less than a name can.
+              const clean = (n: string) => n.replace(/[^A-Za-z0-9]/g, "-");
+              const c = configs().find((x) => clean(x.name) === k.name);
+              return c?.root ?? rootOf(run()?.run ?? "");
+            }}
+            opened={() => setTab("time")}
+          />
         </Match>
       </Switch>
     </div>
   );
 }
 
-const STATE: Record<string, string> = {
-  RUNNABLE: "runs",
-  WAITING: "waits",
-  TIMED_WAITING: "sleeps",
-  BLOCKED: "blocked",
-};
+function KeptPart(props: {
+  fits: (...s: string[]) => boolean;
+  root: (k: Kept) => string;
+  opened: () => void;
+}) {
+  const [kept, { refetch }] = createRead(() =>
+    call<{ kept: Kept[] }>("run.recordings", {}).then((r) => r.kept),
+  );
+  const open = async (k: Kept) => {
+    if (k.heap) return void reveal(k.file);
+    if (await ask("Reading the recording", () => openKept(k, props.root(k)))) props.opened();
+  };
+  const remove = async (k: Kept) => {
+    const sure = await askConfirm({
+      title: `Remove this ${k.heap ? "heap" : "recording"} of ${k.name}?`,
+      body: `${bytes(k.bytes)}, from ${new Date(k.at_ms).toLocaleString()}. It cannot be brought back.`,
+      action: "Remove",
+    });
+    if (!sure) return;
+    await call("run.recordings.remove", { file: k.file }).catch((e) =>
+      notify({ kind: "error", text: message(e) }),
+    );
+    await refetch();
+  };
+  const listed = () =>
+    (kept() ?? []).filter((k) => props.fits(k.name, k.heap ? "heap" : "recording"));
+  return (
+    <Show
+      when={listed().length}
+      fallback={
+        <div class="view-empty">
+          {kept.loading
+            ? "Reading…"
+            : kept()?.length
+              ? "Nothing of that name."
+              : "The last ten recordings are kept here, and each heap until you remove it."}
+        </div>
+      }
+    >
+      <VirtualList items={listed()} rowHeight={26} class="grow" label="Kept recordings and heaps">
+        {(k) => (
+          <div class="row perf-row ours">
+            <Icon name={k.heap ? "memory" : "record"} size={13} />
+            <button
+              type="button"
+              class="perf-kept truncate"
+              classList={{ now: shown()?.file === k.file }}
+              title={k.heap ? `Show in ${fileManager()}` : "Show this recording"}
+              onClick={() => void open(k)}
+            >
+              {k.name}
+            </button>
+            <span class="meta">{k.heap ? "Heap" : "Recording"}</span>
+            <span class="meta num">{new Date(k.at_ms).toLocaleString()}</span>
+            <span class="meta num">{bytes(k.bytes)}</span>
+            <span class="grow" />
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label={inShell() ? `Show in ${fileManager()}` : "Copy path"}
+              title={inShell() ? `Show in ${fileManager()}` : "Copy path"}
+              onClick={() => reveal(k.file)}
+            >
+              <Icon name={inShell() ? "folder" : "copy"} size={13} />
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label="Remove"
+              title="Remove"
+              onClick={() => void remove(k)}
+            >
+              <Icon name="trash" size={13} />
+            </button>
+          </div>
+        )}
+      </VirtualList>
+    </Show>
+  );
+}
+export const reveal = (file: string) =>
+  inShell() ? void showFile(file) : void copyText(file, "the path");

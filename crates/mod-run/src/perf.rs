@@ -17,6 +17,12 @@ const RECORDING: &str = "ide";
 /// Parts of the call tree below this share of all samples are left out.
 const LEAST: f64 = 0.004;
 const HOT_KEPT: usize = 200;
+/// A request through the usual frameworks is deeper than the 64 frames the
+/// JDK keeps, and one's own code is at the far end of it.
+const DEPTH: &str = "256";
+const EVENTS: &str = "jdk.ExecutionSample,jdk.ObjectAllocationSample,jdk.SocketRead,\
+jdk.SocketWrite,jdk.FileRead,jdk.FileWrite,jdk.JavaMonitorEnter,jdk.ThreadPark,\
+jdk.ThreadSleep,jdk.GarbageCollection,jdk.GCHeapSummary,jdk.CPULoad,jdk.ExceptionStatistics";
 
 fn tool(bin: &Path, name: &str) -> Command {
     Command::new(bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
@@ -199,9 +205,14 @@ pub fn histogram(bin: &Path, pid: u32) -> Result<Vec<Objects>, String> {
     Ok(parse_histogram(&ask(bin, pid, &["GC.class_histogram"])?))
 }
 
+/// A path as `jcmd` reads it: it splits what it gets at blanks.
+fn quoted(path: &Path) -> String {
+    format!("\"{}\"", path.to_string_lossy())
+}
+
 /// Writes the whole heap to a file; how big it is.
 pub fn heap_dump(bin: &Path, pid: u32, to: &Path) -> Result<u64, String> {
-    let said = ask(bin, pid, &["GC.heap_dump", &to.to_string_lossy()])?;
+    let said = ask(bin, pid, &["GC.heap_dump", &quoted(to)])?;
     std::fs::metadata(to)
         .map(|m| m.len())
         .map_err(|_| format!("the heap was not written: {}", said.trim()))
@@ -210,10 +221,21 @@ pub fn heap_dump(bin: &Path, pid: u32, to: &Path) -> Result<u64, String> {
 // ---------------------------------------------------------------------------
 // Profile
 
-/// Starts a recording.
-pub fn record(bin: &Path, pid: u32) -> Result<(), String> {
+/// Starts a recording. If the application ends before it is stopped, it is
+/// written to `to` all the same.
+pub fn record(bin: &Path, pid: u32, to: &Path) -> Result<(), String> {
+    // Only heard before the first recording; without it stacks are shorter.
+    let _ = ask(bin, pid, &["JFR.configure", &format!("stackdepth={DEPTH}")]);
     let name = format!("name={RECORDING}");
-    let said = ask(bin, pid, &["JFR.start", &name, "settings=profile"])?;
+    let file = format!("filename={}", quoted(to));
+    let start = [
+        "JFR.start",
+        &name,
+        "settings=profile",
+        "dumponexit=true",
+        &file,
+    ];
+    let said = ask(bin, pid, &start)?;
     if said.contains("Started recording") {
         Ok(())
     } else {
@@ -221,16 +243,34 @@ pub fn record(bin: &Path, pid: u32) -> Result<(), String> {
     }
 }
 
+/// The JVM options that record from its very start.
+#[must_use]
+pub fn from_start(to: &Path) -> Vec<String> {
+    vec![
+        format!("-XX:FlightRecorderOptions=stackdepth={DEPTH}"),
+        format!(
+            "-XX:StartFlightRecording=name={RECORDING},settings=profile,dumponexit=true,filename={}",
+            to.to_string_lossy()
+        ),
+    ]
+}
+
 /// Ends the recording and writes it to a file.
 pub fn finish(bin: &Path, pid: u32, to: &Path) -> Result<(), String> {
     let name = format!("name={RECORDING}");
-    let file = format!("filename={}", to.to_string_lossy());
+    let file = format!("filename={}", quoted(to));
     let said = ask(bin, pid, &["JFR.stop", &name, &file])?;
     if to.is_file() {
         Ok(())
     } else {
         Err(format!("the recording was not written: {}", said.trim()))
     }
+}
+
+/// Ends the recording; nothing of it is kept.
+pub fn discard(bin: &Path, pid: u32, file: &Path) -> Result<(), String> {
+    finish(bin, pid, file)?;
+    std::fs::remove_file(file).map_err(|e| e.to_string())
 }
 
 /// A method in the call tree, with what it called.
@@ -268,14 +308,58 @@ pub struct Allocated {
     pub by: Option<Hot>,
 }
 
+/// Something threads stood still for.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Wait {
+    /// `network`, `file`, `lock`, `queue` or `sleep`.
+    pub kind: &'static str,
+    /// The address, the file or the class of the lock.
+    pub what: String,
+    pub count: u64,
+    pub ms: f64,
+    pub longest_ms: f64,
+    /// The person's own method that waited, or else the library's.
+    pub by: Option<Hot>,
+    /// The library in between, as a driver.
+    pub through: Option<String>,
+}
+
+/// One line of the person's own code.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct HotLine {
+    pub line: u32,
+    /// Samples in it and in what it calls.
+    pub samples: u64,
+    pub wait_ms: f64,
+}
+
+/// How the application did over the whole recording.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Facts {
+    pub seconds: f64,
+    /// Percent of the whole computer.
+    pub cpu: Option<f64>,
+    pub cpu_most: Option<f64>,
+    pub collections: u64,
+    pub pauses_ms: f64,
+    pub longest_pause_ms: f64,
+    pub heap_most: u64,
+    pub exceptions: u64,
+}
+
 /// What a recording says.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Profile {
     pub samples: u64,
+    pub facts: Facts,
+    pub waits: Vec<Wait>,
+    /// By source file.
+    pub lines: BTreeMap<String, Vec<HotLine>>,
     pub hot: Vec<Hot>,
     pub calls: Vec<Call>,
     pub allocated: Vec<Allocated>,
-    /// Samples of each thread.
+    /// Samples of each thread, those of a pool together; all of them, also
+    /// when only one was asked for.
     pub threads: BTreeMap<String, u64>,
 }
 
@@ -286,8 +370,21 @@ type Askers = HashMap<Method, (u32, u64)>;
 /// Reads `jfr print` as it comes: a recording of a minute is tens of
 /// megabytes of text, so only the sums are kept.
 #[derive(Default)]
-struct Reader {
+struct Reader<'a> {
     out: Profile,
+    /// Where the person's own code is; told by the package without it.
+    sources: Option<&'a mut Sources>,
+    own: HashMap<String, bool>,
+    /// Only this thread, or pool.
+    only: Option<String>,
+    waits: HashMap<(&'static str, String, Option<Method>), Wait>,
+    lines: HashMap<String, HashMap<u32, HotLine>>,
+    /// Which line of a method was seen how often.
+    seen: HashMap<Method, HashMap<u32, u64>>,
+    /// First and last second of the day, and the first throwable count.
+    clock: Option<(f64, f64)>,
+    thrown: Option<u64>,
+    cpu: (f64, u64),
     hot: HashMap<Method, Hot>,
     allocated: HashMap<String, (u64, Askers)>,
     event: Event,
@@ -300,6 +397,10 @@ struct Event {
     thread: String,
     class: String,
     weight: u64,
+    ms: f64,
+    /// Of what it waited for: a host, a port, a path.
+    place: String,
+    port: String,
     /// Innermost first.
     stack: Vec<(Method, u32)>,
 }
@@ -310,6 +411,61 @@ enum Kind {
     Other,
     Time,
     Memory,
+    Wait(&'static str),
+    Collection,
+    Heap,
+    Load,
+    Thrown,
+}
+
+/// `55.5 ms`, `1.65 s`, `1 m 3 s`: in milliseconds.
+fn time(text: &str) -> f64 {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words
+        .chunks(2)
+        .map(|c| {
+            let n: f64 = number(c[0]);
+            n * match c.get(1).copied().unwrap_or("ms") {
+                "ns" => 0.000_001,
+                "us" => 0.001,
+                "s" => 1000.0,
+                "m" | "min" => 60_000.0,
+                "h" => 3_600_000.0,
+                _ => 1.0,
+            }
+        })
+        .sum()
+}
+
+fn number(text: &str) -> f64 {
+    text.trim_end_matches('%')
+        .replace(',', ".")
+        .parse()
+        .unwrap_or(0.0)
+}
+
+/// `17:56:53.552 (2026-12-24)`: the second of the day.
+fn second(text: &str) -> Option<f64> {
+    let mut at = 0.0;
+    for part in text.split_whitespace().next()?.split(':') {
+        at = at * 60.0 + part.replace(',', ".").parse::<f64>().ok()?;
+    }
+    Some(at)
+}
+
+/// `http-nio-8080-exec-7` is one of `http-nio-8080-exec`.
+fn pool(thread: &str) -> &str {
+    let bare = thread.trim_end_matches(|c: char| c.is_ascii_digit());
+    let bare = bare.trim_end_matches(['-', '#', ' ', '_']);
+    if bare.is_empty() {
+        if thread.is_empty() {
+            "virtual threads"
+        } else {
+            thread
+        }
+    } else {
+        bare
+    }
 }
 
 /// `1.2 MB`, `96 bytes`.
@@ -340,13 +496,36 @@ fn sampled(line: &str) -> Option<(Method, u32)> {
     Some(((class.to_owned(), method.to_owned()), at.unwrap_or(0)))
 }
 
-impl Reader {
+impl Reader<'_> {
+    /// Whether the class is written in the project itself.
+    fn is_own(&mut self, class: &str) -> bool {
+        if let Some(own) = self.own.get(class) {
+            return *own;
+        }
+        let own = !library(class)
+            && self
+                .sources
+                .as_mut()
+                .is_none_or(|s| s.of_class(class).is_some());
+        self.own.insert(class.to_owned(), own);
+        own
+    }
+
     fn line(&mut self, line: &str) {
         if let Some(name) = line.strip_suffix(" {").filter(|l| !l.starts_with(' ')) {
             self.event = Event {
                 kind: match name {
                     "jdk.ExecutionSample" => Kind::Time,
                     "jdk.ObjectAllocationSample" => Kind::Memory,
+                    "jdk.SocketRead" | "jdk.SocketWrite" => Kind::Wait("network"),
+                    "jdk.FileRead" | "jdk.FileWrite" => Kind::Wait("file"),
+                    "jdk.JavaMonitorEnter" => Kind::Wait("lock"),
+                    "jdk.ThreadPark" => Kind::Wait("queue"),
+                    "jdk.ThreadSleep" => Kind::Wait("sleep"),
+                    "jdk.GarbageCollection" => Kind::Collection,
+                    "jdk.GCHeapSummary" => Kind::Heap,
+                    "jdk.CPULoad" => Kind::Load,
+                    "jdk.ExceptionStatistics" => Kind::Thrown,
                     _ => Kind::Other,
                 },
                 ..Event::default()
@@ -362,28 +541,164 @@ impl Reader {
             if l == "]" {
                 self.in_stack = false;
             } else {
-                self.event.stack.extend(sampled(l));
+                let frame = sampled(l);
+                // Kotlin's `main()` is called by a hidden `main(args)`.
+                let hidden = matches!((&frame, self.event.stack.last()),
+                    (Some((m, _)), Some((last, _))) if m == last && m.1 == "main");
+                if !hidden {
+                    self.event.stack.extend(frame);
+                }
             }
         } else if l == "stackTrace = [" {
             self.in_stack = true;
-        } else if let Some(t) = l.strip_prefix("sampledThread = \"") {
-            t.rsplit_once('"')
-                .map_or(t, |(n, _)| n)
-                .clone_into(&mut self.event.thread);
-        } else if let Some(c) = l.strip_prefix("objectClass = ") {
-            self.event.class = plain_class(c.split(" (").next().unwrap_or(c));
-        } else if let Some(w) = l.strip_prefix("weight = ") {
-            self.event.weight = size(w);
+        } else if let Some((field, value)) = l.split_once(" = ") {
+            self.field(field, value);
         }
+    }
+
+    fn field(&mut self, field: &str, value: &str) {
+        let e = &mut self.event;
+        match field {
+            "sampledThread" | "eventThread" => value
+                .trim_start_matches('"')
+                .rsplit_once('"')
+                .map_or("", |(n, _)| n)
+                .clone_into(&mut e.thread),
+            "objectClass" | "monitorClass" | "parkedClass" => {
+                e.class = plain_class(value.split(" (").next().unwrap_or(value));
+            }
+            "weight" | "heapUsed" => e.weight = size(value),
+            "duration" => e.ms = time(value),
+            "sumOfPauses" => e.ms = time(value),
+            "longestPause" => {
+                let f = &mut self.out.facts;
+                f.longest_pause_ms = f.longest_pause_ms.max(time(value));
+            }
+            "host" | "path" => value.trim_matches('"').clone_into(&mut e.place),
+            "address" if e.place.is_empty() => {
+                value.trim_matches('"').clone_into(&mut e.place);
+            }
+            "port" => value.clone_into(&mut e.port),
+            "jvmUser" | "jvmSystem" => e.ms += number(value),
+            "throwables" => e.weight = value.parse().unwrap_or(0),
+            "startTime" => {
+                if let Some(mut at) = second(value) {
+                    let (from, to) = self.clock.unwrap_or((at, at));
+                    // Past midnight.
+                    if at + 43_200.0 < from {
+                        at += 86_400.0;
+                    }
+                    self.clock = Some((from.min(at), to.max(at)));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The lines of one's own code that a stack goes through.
+    fn mark(&mut self, stack: &[(Method, u32)], samples: u64, wait_ms: f64) {
+        for (i, ((class, _), line)) in stack.iter().enumerate() {
+            if *line == 0
+                || !self.is_own(class)
+                || stack[..i].iter().any(|((c, _), l)| (c, l) == (class, line))
+            {
+                continue;
+            }
+            let l = self
+                .lines
+                .entry(class.clone())
+                .or_default()
+                .entry(*line)
+                .or_default();
+            l.line = *line;
+            l.samples += samples;
+            l.wait_ms += wait_ms;
+        }
+    }
+
+    fn waited(&mut self, kind: &'static str, e: Event) {
+        let own = e.stack.iter().position(|((c, _), _)| self.is_own(c));
+        // Threads of a pool with nothing to do wait as well: only what one's
+        // own code waits for counts. A lock or an address says enough itself.
+        if own.is_none() && matches!(kind, "queue" | "sleep" | "file") {
+            return;
+        }
+        // Compared with what the JDK itself does, a driver says more.
+        let outside = |c: &str| {
+            !["java.", "javax.", "jdk.", "sun."]
+                .iter()
+                .any(|p| c.starts_with(p))
+        };
+        let through = e
+            .stack
+            .iter()
+            .take(own.unwrap_or(usize::MAX))
+            .find(|((c, _), _)| outside(c))
+            .map(|((c, _), _)| c.clone());
+        let by = own
+            .and_then(|i| e.stack.get(i))
+            .or_else(|| e.stack.iter().find(|((c, _), _)| outside(c)));
+        let what = match kind {
+            "network" if e.port.is_empty() => e.place.clone(),
+            "network" => format!("{}:{}", e.place, e.port),
+            "file" => e.place.clone(),
+            "sleep" => String::new(),
+            _ => e.class.clone(),
+        };
+        let w = self
+            .waits
+            .entry((kind, what.clone(), by.map(|(m, _)| m.clone())))
+            .or_insert_with(|| Wait {
+                kind,
+                what,
+                through,
+                by: by.map(|((class, method), line)| Hot {
+                    class: class.clone(),
+                    method: method.clone(),
+                    line: *line,
+                    ..Hot::default()
+                }),
+                ..Wait::default()
+            });
+        w.count += 1;
+        w.ms += e.ms;
+        w.longest_ms = w.longest_ms.max(e.ms);
+        self.mark(&e.stack, 0, e.ms);
     }
 
     fn end(&mut self) {
         let e = std::mem::take(&mut self.event);
         self.in_stack = false;
+        if e.kind == Kind::Time && !e.stack.is_empty() {
+            let of = self.out.threads.entry(pool(&e.thread).to_owned());
+            *of.or_default() += 1;
+        }
+        if matches!(e.kind, Kind::Time | Kind::Memory | Kind::Wait(_))
+            && self.only.as_ref().is_some_and(|o| pool(&e.thread) != o)
+        {
+            return;
+        }
         match e.kind {
+            Kind::Wait(kind) => self.waited(kind, e),
+            Kind::Collection => {
+                self.out.facts.collections += 1;
+                self.out.facts.pauses_ms += e.ms;
+            }
+            Kind::Heap => {
+                self.out.facts.heap_most = self.out.facts.heap_most.max(e.weight);
+            }
+            Kind::Load => {
+                let most = self.out.facts.cpu_most.unwrap_or(0.0);
+                self.out.facts.cpu_most = Some(most.max(e.ms));
+                self.cpu = (self.cpu.0 + e.ms, self.cpu.1 + 1);
+            }
+            Kind::Thrown => {
+                let first = *self.thrown.get_or_insert(e.weight);
+                self.out.facts.exceptions = e.weight.saturating_sub(first);
+            }
             Kind::Time if !e.stack.is_empty() => {
                 self.out.samples += 1;
-                *self.out.threads.entry(e.thread).or_default() += 1;
+                self.mark(&e.stack, 1, 0.0);
                 for (i, (m, line)) in e.stack.iter().enumerate() {
                     let h = self.hot.entry(m.clone()).or_insert_with(|| Hot {
                         class: m.0.clone(),
@@ -392,6 +707,8 @@ impl Reader {
                         ..Hot::default()
                     });
                     h.own += u64::from(i == 0);
+                    let lines = self.seen.entry(m.clone()).or_default();
+                    *lines.entry(*line).or_default() += 1;
                     // A method that calls itself counts once.
                     if !e.stack[..i].iter().any(|(x, _)| x == m) {
                         h.total += 1;
@@ -420,16 +737,16 @@ impl Reader {
             // What the recording itself needs is not the application's.
             Kind::Memory if e.stack.iter().any(|((c, _), _)| c.starts_with("jdk.jfr.")) => {}
             Kind::Memory if !e.class.is_empty() => {
-                let a = self.allocated.entry(e.class).or_default();
-                a.0 += e.weight;
                 // The first of the person's own methods says more than the
                 // library that made the object.
-                if let Some((m, line)) = e
-                    .stack
-                    .iter()
-                    .find(|(m, _)| !library(&m.0))
-                    .or_else(|| e.stack.first())
-                {
+                let own = e.stack.iter().position(|(m, _)| self.is_own(&m.0));
+                let by = own
+                    .and_then(|i| e.stack.get(i))
+                    .or_else(|| e.stack.iter().find(|(m, _)| !library(&m.0)))
+                    .or_else(|| e.stack.first());
+                let a = self.allocated.entry(e.class).or_default();
+                a.0 += e.weight;
+                if let Some((m, line)) = by {
                     let by = a.1.entry(m.clone()).or_insert((*line, 0));
                     by.1 += e.weight;
                 }
@@ -439,14 +756,42 @@ impl Reader {
     }
 
     fn done(mut self) -> Profile {
+        if let Some((from, to)) = self.clock {
+            self.out.facts.seconds = to - from;
+        }
+        if self.cpu.1 > 0 {
+            #[allow(clippy::cast_precision_loss)]
+            let mean = self.cpu.0 / self.cpu.1 as f64;
+            self.out.facts.cpu = Some(mean);
+        }
+        let mut waits: Vec<Wait> = self.waits.into_values().collect();
+        waits.sort_by(|a, b| b.ms.total_cmp(&a.ms).then_with(|| a.what.cmp(&b.what)));
+        waits.truncate(HOT_KEPT);
+        self.out.waits = waits;
+        // By class for now: the files are looked up after.
+        self.out.lines = self
+            .lines
+            .into_iter()
+            .map(|(class, lines)| (class, lines.into_values().collect()))
+            .collect();
         let mut hot: Vec<Hot> = self.hot.into_values().collect();
+        for h in &mut hot {
+            // A click leads to the line where most of its time goes.
+            let lines = self.seen.get(&(h.class.clone(), h.method.clone()));
+            let most =
+                lines.and_then(|l| l.iter().max_by_key(|(l, n)| (**n, std::cmp::Reverse(**l))));
+            if let Some((line, _)) = most {
+                h.line = *line;
+            }
+        }
         hot.sort_by(|a, b| {
             (b.own, b.total, &a.class, &a.method).cmp(&(a.own, a.total, &b.class, &b.method))
         });
         // The busiest themselves, and the person's own that call them.
         let mut kept: Vec<Hot> = Vec::new();
         for h in hot {
-            if kept.len() < HOT_KEPT || (!library(&h.class) && kept.len() < HOT_KEPT * 2) {
+            let own = self.own.get(&h.class) == Some(&true);
+            if kept.len() < HOT_KEPT || (own && kept.len() < HOT_KEPT * 2) {
                 kept.push(h);
             }
         }
@@ -501,6 +846,16 @@ fn library(class: &str) -> bool {
         "ch.qos.",
         "org.slf4j.",
         "com.zaxxer.",
+        "org.postgresql.",
+        "com.mysql.",
+        "org.mariadb.",
+        "oracle.",
+        "com.mongodb.",
+        "io.lettuce.",
+        "redis.clients.",
+        "io.grpc.",
+        "reactor.",
+        "io.micrometer.",
     ];
     KNOWN.iter().any(|p| class.starts_with(p))
 }
@@ -514,21 +869,24 @@ fn prune(calls: &mut Vec<Call>, least: u64) {
 }
 
 /// Reads a recording file.
-pub fn read(bin: &Path, file: &Path, sources: &mut Sources) -> Result<Profile, String> {
+pub fn read(
+    bin: &Path,
+    file: &Path,
+    only: Option<String>,
+    sources: &mut Sources,
+) -> Result<Profile, String> {
     let mut child = tool(bin, "jfr")
-        .args([
-            "print",
-            "--stack-depth",
-            "64",
-            "--events",
-            "jdk.ExecutionSample,jdk.ObjectAllocationSample",
-        ])
+        .args(["print", "--stack-depth", DEPTH, "--events", EVENTS])
         .arg(file)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("the recording could not be read: {e}"))?;
-    let mut reader = Reader::default();
+    let mut reader = Reader {
+        only,
+        sources: Some(&mut *sources),
+        ..Reader::default()
+    };
     if let Some(out) = child.stdout.take() {
         for line in BufReader::new(out).lines() {
             match line {
@@ -548,6 +906,27 @@ pub fn read(bin: &Path, file: &Path, sources: &mut Sources) -> Result<Profile, S
     for h in p.allocated.iter_mut().filter_map(|a| a.by.as_mut()) {
         h.source = sources.of_class(&h.class);
     }
+    for h in p.waits.iter_mut().filter_map(|w| w.by.as_mut()) {
+        h.source = sources.of_class(&h.class);
+    }
+    let mut files: BTreeMap<String, BTreeMap<u32, HotLine>> = BTreeMap::new();
+    for (class, lines) in std::mem::take(&mut p.lines) {
+        let Some(file) = sources.of_class(&class) else {
+            continue;
+        };
+        // Lambdas and inner classes are in the file of the outer one.
+        let all = files.entry(file).or_default();
+        for l in lines {
+            let to = all.entry(l.line).or_default();
+            to.line = l.line;
+            to.samples += l.samples;
+            to.wait_ms += l.wait_ms;
+        }
+    }
+    p.lines = files
+        .into_iter()
+        .map(|(f, l)| (f, l.into_values().collect()))
+        .collect();
     link(&mut p.calls, sources);
     Ok(p)
 }
@@ -567,6 +946,45 @@ pub fn file_for(dir: &Path, run: &str, what: &str) -> PathBuf {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     dir.join(format!("{clean}-{}.{what}", crate::now_ms()))
+}
+
+/// A recording or a heap that was kept.
+#[derive(Debug, Clone, Serialize)]
+pub struct Kept {
+    pub file: PathBuf,
+    /// The name of what ran, as far as a file name can hold it.
+    pub name: String,
+    pub at_ms: u64,
+    pub bytes: u64,
+    pub heap: bool,
+}
+
+/// What was kept, the newest first.
+#[must_use]
+pub fn kept(dir: &Path) -> Vec<Kept> {
+    let mut out: Vec<Kept> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let file = e.path();
+            let heap = match file.extension()?.to_str()? {
+                "jfr" => false,
+                "hprof" => true,
+                _ => return None,
+            };
+            let (name, at) = file.file_stem()?.to_str()?.rsplit_once('-')?;
+            Some(Kept {
+                name: name.to_owned(),
+                at_ms: at.parse().ok()?,
+                bytes: e.metadata().ok()?.len(),
+                heap,
+                file,
+            })
+        })
+        .collect();
+    out.sort_by_key(|k| std::cmp::Reverse(k.at_ms));
+    out
 }
 
 /// Removes all but the newest files of a kind.
@@ -637,6 +1055,69 @@ Found one Java-level deadlock:
     }
 
     #[test]
+    fn times_and_pools_are_read_as_written() {
+        for (text, ms) in [
+            ("55.5 ms", 55.5),
+            ("1,65 s", 1650.0),
+            ("250 us", 0.25),
+            ("1 m 3 s", 63_000.0),
+        ] {
+            assert!((time(text) - ms).abs() < 0.001, "{text}");
+        }
+        assert_eq!(pool("http-nio-8080-exec-7"), "http-nio-8080-exec");
+        assert_eq!(
+            pool("DefaultDispatcher-worker-1"),
+            "DefaultDispatcher-worker"
+        );
+        assert_eq!(
+            (pool("main"), pool("7"), pool("")),
+            ("main", "7", "virtual threads")
+        );
+    }
+
+    #[test]
+    fn waits_name_what_and_who() {
+        let wait = |kind: &str, fields: &str, stack: &str| {
+            format!(
+                "jdk.{kind} {{\n  startTime = 23:59:59.500 (2026-12-24)\n  duration = 40.0 ms\n{fields}  eventThread = \"exec-1\" (javaThreadId = 1)\n  stackTrace = [\n{stack}  ]\n}}\n"
+            )
+        };
+        let own = "    java.net.Socket.read() line: 1\n    org.postgresql.Driver.q() line: 2\n    com.corp.Dao.find(int) line: 9\n";
+        let idle = "    java.util.concurrent.LinkedBlockingQueue.take() line: 4\n    java.lang.Thread.run() line: 1\n";
+        let net = "  host = \"db\"\n  address = \"10.0.0.1\"\n  port = 5432\n";
+        let text = wait("SocketRead", net, own).repeat(2)
+            + &wait(
+                "ThreadPark",
+                "  parkedClass = java.util.X (classLoader = bootstrap)\n",
+                idle,
+            )
+            + "jdk.GarbageCollection {\n  startTime = 00:00:01.500 (2026-12-25)\n  sumOfPauses = 4.0 ms\n  longestPause = 3.0 ms\n}\n"
+            + "jdk.CPULoad {\n  startTime = 00:00:01.500 (2026-12-25)\n  jvmUser = 20.00%\n  jvmSystem = 5.00%\n  machineTotal = 60.00%\n}\n";
+        let mut r = Reader::default();
+        text.lines().for_each(|l| r.line(l));
+        let p = r.done();
+        assert_eq!(p.waits.len(), 1, "an idle pool is no wait");
+        let w = &p.waits[0];
+        assert_eq!(
+            (w.kind, w.what.as_str(), w.count),
+            ("network", "db:5432", 2)
+        );
+        assert_eq!(w.by.as_ref().unwrap().method, "find");
+        assert_eq!(w.through.as_deref(), Some("org.postgresql.Driver"));
+        assert!((p.lines["com.corp.Dao"][0].wait_ms - 80.0).abs() < 0.01);
+        let f = &p.facts;
+        assert!((f.seconds - 2.0).abs() < 0.01, "over midnight");
+        assert_eq!((f.collections, f.cpu), (1, Some(25.0)));
+        // Of another thread there is nothing.
+        let mut r = Reader {
+            only: Some("main".into()),
+            ..Reader::default()
+        };
+        text.lines().for_each(|l| r.line(l));
+        assert!(r.done().waits.is_empty());
+    }
+
+    #[test]
     fn samples_become_hot_methods_and_a_tree() {
         let mut r = Reader::default();
         let one = |leaf: &str| {
@@ -656,6 +1137,7 @@ Found one Java-level deadlock:
         assert_eq!((p.hot[0].method.as_str(), p.hot[0].own), ("price", 3));
         let run = p.hot.iter().find(|h| h.method == "run").unwrap();
         assert_eq!((run.own, run.total), (0, 4));
+        assert_eq!(p.lines["com.corp.A"].len(), 3);
         let deep = &p.calls[0].calls[0].calls;
         assert_eq!((deep.len(), deep[0].total), (2, 3));
         assert_eq!(p.allocated[0].bytes, 1536);

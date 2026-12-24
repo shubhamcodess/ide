@@ -141,6 +141,29 @@ export const runCommands: Command[] = [
     category: RUN,
     run: () => void import("../editor/testing").then((t) => t.rerunCovered()),
   },
+  {
+    id: "run.record",
+    title: "Run and record from the start",
+    category: RUN,
+    run: picked((c) =>
+      c.kind === "tests"
+        ? notify({ kind: "info", text: "Tests are not recorded. Choose an application." })
+        : void import("../views/performance").then((v) => v.startRecorded(c)),
+    ),
+  },
+  {
+    id: "performance.record",
+    title: "Start or stop a performance recording",
+    category: RUN,
+    run: () => void import("../views/performance").then((v) => v.toggleRecording()),
+  },
+  { id: "performance.show", title: "Show Performance", category: RUN, run: panel("performance") },
+  {
+    id: "performance.marks",
+    title: "Show or hide the numbers of a recording in the code",
+    category: RUN,
+    run: () => void import("./perf").then((p) => p.setInCode(!p.inCode())),
+  },
   { id: "coverage.show", title: "Show the coverage", category: RUN, run: panel("coverage") },
   {
     id: "coverage.marks",

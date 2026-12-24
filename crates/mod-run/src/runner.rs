@@ -67,6 +67,9 @@ struct Instance {
     debug: bool,
     #[serde(default)]
     suspend: bool,
+    /// Record what it does from its very start.
+    #[serde(default)]
+    record: bool,
     /// Skip the compile step this once.
     #[serde(default)]
     compile: Option<bool>,
@@ -99,6 +102,8 @@ struct State {
     /// The real environment, kept for a CRaC restore.
     process_env: BTreeMap<String, String>,
     cwd: PathBuf,
+    /// Since when it is recorded, and the file that will hold it.
+    recording: Option<(u64, PathBuf)>,
 }
 
 /// One run: a profile in a workspace, and its process when there is one.
@@ -299,9 +304,12 @@ pub(crate) async fn invoke(
         "run.logs" => logs(r, ctx, p).await,
         "run.input" => input(r, ctx, p).await,
         "run.hints" => hints(r, ctx, p).await,
-        "run.threads" | "run.heap" | "run.heap.dump" | "run.record.start" | "run.record.stop" => {
-            look_inside(r, ctx, command, p).await
+        "run.threads" | "run.heap" | "run.heap.dump" | "run.record.start" | "run.record.stop"
+        | "run.record.discard" => look_inside(r, ctx, command, p).await,
+        "run.record.open" | "run.recordings" | "run.recordings.remove" => {
+            kept(r, ctx, command, p).await
         }
+        "run.usage" => spent(r, ctx, p).await,
         "run.request" => request(r, ctx, p).await,
         "run.group.start" => group_start(r, ctx, p).await,
         "run.group.stop" => group_stop(r, ctx, p).await,
@@ -934,6 +942,8 @@ async fn env_cmd(ctx: &ModuleContext, p: Value) -> R<Value> {
 
 /// Everything a start needs, worked out before the process exists.
 struct Prepared {
+    /// Since when it is recorded, and into which file.
+    recording: Option<(u64, PathBuf)>,
     program: PathBuf,
     args: Vec<String>,
     shown: Vec<String>,
@@ -1303,6 +1313,18 @@ async fn prepare(
     if let Some(port) = debug_port {
         flags.push(jvm::debug_agent(port, instance.suspend));
     }
+    let recording = if !instance.record || dry_run {
+        None
+    } else if prof.launch == Launch::Direct {
+        let dir = performance_dir(ctx)?;
+        std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
+        let file = perf::file_for(&dir, &prof.name, "jfr");
+        flags.extend(perf::from_start(&file));
+        Some((now_ms(), file))
+    } else {
+        notes.push("it is not recorded from its start: the build tool starts it".to_owned());
+        None
+    };
     let args = instance.args.clone().unwrap_or_else(|| prof.args.clone());
     let mut process_env = env;
     process_env
@@ -1321,7 +1343,10 @@ async fn prepare(
                 .clone()
                 .ok_or_else(|| fail("a direct launch needs `main`"))?;
             let cp = cached_classpath(ctx, prof, &root, &mut notes)?;
-            if ctx.setting("run.cds").and_then(|v| v.as_bool()) != Some(false) {
+            // While it writes its class archive a JVM does not record.
+            if recording.is_none()
+                && ctx.setting("run.cds").and_then(|v| v.as_bool()) != Some(false)
+            {
                 let cds = cache_dir(ctx)?.join("run-cds");
                 if !dry_run {
                     std::fs::create_dir_all(&cds)
@@ -1361,6 +1386,7 @@ async fn prepare(
         shown: shown_command,
         env: process_env,
         cwd,
+        recording,
         jdk,
         jdk_reason,
         projected_mb: projected,
@@ -1653,6 +1679,7 @@ fn run_entry(r: &Runner, ws: &str, prof: &Profile) -> Arc<Run> {
                 shown_command: Vec::new(),
                 process_env: BTreeMap::new(),
                 cwd: PathBuf::new(),
+                recording: None,
             }),
         })
     }))
@@ -1707,7 +1734,12 @@ async fn start_one(
         let mut st = lock(&run.st);
         st.status = Status::Starting;
         st.profile = prof.clone();
-        st.instance = instance.clone();
+        // Started again, it is not recorded again.
+        st.instance = Instance {
+            record: false,
+            ..instance.clone()
+        };
+        st.recording.clone_from(&prep.recording);
         st.started_ms = now_ms();
         st.ready_ms = None;
         st.ended_ms = None;
@@ -2144,6 +2176,7 @@ fn list(r: &Runner, ctx: &ModuleContext) -> Value {
                 "dev_profile": st.profile.dev_profile,
                 "frozen_with": st.frozen_with,
                 "command": st.shown_command,
+                "recording_ms": st.recording.as_ref().map(|(at, _)| now.saturating_sub(*at)),
             })
         })
         .collect();
@@ -2298,65 +2331,192 @@ async fn hints(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
     )
 }
 
-/// Threads, memory and a profile of a running process, through the tools of
-/// the Java it runs on.
+/// Where recordings and heaps are kept.
+fn performance_dir(ctx: &ModuleContext) -> R<PathBuf> {
+    Ok(ctx
+        .data_dir("cache")
+        .ok_or_else(|| fail("there is no cache folder"))?
+        .join("performance"))
+}
+/// So many recordings stay; heaps are removed only by hand.
+const RECORDINGS_KEPT: usize = 10;
+
+/// Threads, memory and a recording of a process, through the tools of the
+/// Java it runs on. A recording outlives the application: one that ended
+/// while it was recorded has written it down.
 async fn look_inside(r: &Runner, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
     let t: Target = params(p)?;
     let run = find_run(r, ctx, &t).await?;
-    let (pid, bin, root) = {
+    let dir = performance_dir(ctx)?;
+    let (pid, bin, root, tool, recording) = {
         let st = lock(&run.st);
-        let Some(pid) = st.pid.filter(|_| st.status.alive()) else {
-            return Err(fail(format!("`{}` is not running", run.name)));
-        };
         (
-            pid,
+            st.pid.filter(|_| st.status.alive()),
             st.jdk_home.join("bin"),
             PathBuf::from(st.profile.root.clone()),
+            st.profile.launch == Launch::BuildTool,
+            st.recording.clone(),
         )
     };
-    let dir = ctx
-        .data_dir("cache")
-        .ok_or_else(|| fail("there is no cache folder"))?
-        .join("performance");
-    let (key, what) = (run.key.clone(), command.to_owned());
-    let out = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+    let ends = matches!(command, "run.record.stop" | "run.record.discard");
+    if command == "run.record.start" && recording.is_some() && pid.is_some() {
+        return Err(fail(format!("`{}` is already recorded", run.name)));
+    }
+    if ends && recording.is_none() {
+        return Err(fail(format!("`{}` is not recorded", run.name)));
+    }
+    if pid.is_none() && !ends {
+        return Err(fail(format!("`{}` is not running", run.name)));
+    }
+    let (name, what) = (run.name.clone(), command.to_owned());
+    let had = recording.clone();
+    let out = tokio::task::spawn_blocking(move || -> Result<(Value, Option<PathBuf>), String> {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        match what.as_str() {
-            "run.threads" => {
+        let pid = pid.map(|p| if tool { sys::jvm_below(p) } else { p });
+        let v = match (what.as_str(), pid, had) {
+            ("run.threads", Some(pid), _) => {
                 let (mut threads, deadlock) = perf::threads(&bin, pid)?;
                 let mut sources = Sources::of(&root);
                 for f in threads.iter_mut().flat_map(|t| t.frames.iter_mut()) {
                     sources.link(f);
                 }
-                Ok(json!({ "threads": threads, "deadlock": deadlock }))
+                json!({ "threads": threads, "deadlock": deadlock })
             }
-            "run.heap" => {
+            ("run.heap", Some(pid), _) => {
                 let mut classes = perf::histogram(&bin, pid)?;
                 let (count, bytes) = classes
                     .iter()
                     .fold((0, 0), |(n, b), c| (n + c.count, b + c.bytes));
-                classes.truncate(1000);
-                Ok(json!({ "classes": classes, "count": count, "bytes": bytes }))
+                classes.truncate(3000);
+                json!({ "classes": classes, "count": count, "bytes": bytes })
             }
-            "run.heap.dump" => {
-                let file = perf::file_for(&dir, &key, "hprof");
+            ("run.heap.dump", Some(pid), _) => {
+                let file = perf::file_for(&dir, &name, "hprof");
                 let bytes = perf::heap_dump(&bin, pid, &file)?;
-                Ok(json!({ "file": file, "bytes": bytes }))
+                json!({ "file": file, "bytes": bytes })
             }
-            "run.record.start" => perf::record(&bin, pid).map(|()| json!({ "recording": true })),
-            _ => {
-                let file = perf::file_for(&dir, &key, "jfr");
-                perf::finish(&bin, pid, &file)?;
-                let profile = perf::read(&bin, &file, &mut Sources::of(&root))?;
-                perf::keep_newest(&dir, "jfr", 5);
-                Ok(json!({ "file": file, "profile": profile }))
+            ("run.record.start", Some(pid), _) => {
+                let file = perf::file_for(&dir, &name, "jfr");
+                perf::record(&bin, pid, &file)?;
+                return Ok((json!({ "recording": true }), Some(file)));
             }
+            ("run.record.discard", Some(pid), Some((_, file))) => {
+                perf::discard(&bin, pid, &file)?;
+                json!({ "recording": false })
+            }
+            ("run.record.discard", None, Some((_, file))) => {
+                // It may have ended without writing one.
+                let _ = std::fs::remove_file(file);
+                json!({ "recording": false })
+            }
+            (_, pid, Some((_, file))) => {
+                if let Some(pid) = pid {
+                    perf::finish(&bin, pid, &file)?;
+                } else if !file.is_file() {
+                    return Err("it was stopped too hard to write its recording down".to_owned());
+                }
+                let profile = perf::read(&bin, &file, None, &mut Sources::of(&root))?;
+                perf::keep_newest(&dir, "jfr", RECORDINGS_KEPT);
+                json!({ "file": file, "root": root, "profile": profile })
+            }
+            _ => return Err("it is not recorded".to_owned()),
+        };
+        Ok((v, None))
+    })
+    .await
+    .map_err(|e| fail(e.to_string()))?;
+    let mut st = lock(&run.st);
+    match &out {
+        Ok((_, Some(file))) => st.recording = Some((now_ms(), file.clone())),
+        // Also when it could not be read: it cannot be stopped twice. One
+        // begun by a new start in the meantime is another one.
+        _ if ends && st.recording == recording => st.recording = None,
+        _ => {}
+    }
+    drop(st);
+    out.map(|(v, _)| v).map_err(fail)
+}
+
+/// Recordings and heaps that were kept, and any other recording by its path.
+async fn kept(r: &Runner, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct P {
+        file: PathBuf,
+        /// The project whose sources it is linked to.
+        #[serde(default)]
+        root: PathBuf,
+        /// Only this thread, or pool of threads.
+        #[serde(default)]
+        thread: Option<String>,
+    }
+    let dir = performance_dir(ctx)?;
+    if command == "run.recordings" {
+        let all = tokio::task::spawn_blocking(move || perf::kept(&dir))
+            .await
+            .map_err(|e| fail(e.to_string()))?;
+        return Ok(json!({ "kept": all }));
+    }
+    let p: P = params(p)?;
+    if command == "run.recordings.remove" {
+        // Only what was kept here, never a file someone names.
+        if p.file.parent() != Some(dir.as_path())
+            || !p
+                .file
+                .extension()
+                .is_some_and(|x| x == "jfr" || x == "hprof")
+        {
+            return Err(fail("that is not a kept recording"));
         }
+        std::fs::remove_file(&p.file).map_err(|e| fail(e.to_string()))?;
+        return Ok(json!({ "removed": true }));
+    }
+    // A newer `jfr` reads what an older Java wrote, not the other way round.
+    let jdk = r
+        .jdks(ctx)
+        .iter()
+        .max_by_key(|j| j.major)
+        .cloned()
+        .ok_or_else(|| fail("no Java was found to read it with"))?;
+    let profile = tokio::task::spawn_blocking(move || {
+        perf::read(
+            &jdk.home.join("bin"),
+            &p.file,
+            p.thread,
+            &mut Sources::of(&p.root),
+        )
     })
     .await
     .map_err(|e| fail(e.to_string()))?
     .map_err(fail)?;
-    Ok(out)
+    Ok(json!({ "profile": profile }))
+}
+
+/// Processor time and memory of one application, asked again and again while
+/// someone looks: the difference of two answers is what it uses now.
+async fn spent(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let t: Target = params(p)?;
+    let run = find_run(r, ctx, &t).await?;
+    let (pid, tool) = {
+        let st = lock(&run.st);
+        (
+            st.pid.filter(|_| st.status.alive()),
+            st.profile.launch == Launch::BuildTool,
+        )
+    };
+    let Some(pid) = pid else {
+        return Ok(Value::Null);
+    };
+    let got = tokio::task::spawn_blocking(move || {
+        sys::spent(if tool { sys::jvm_below(pid) } else { pid })
+    })
+    .await
+    .map_err(|e| fail(e.to_string()))?;
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    Ok(got.map_or(
+        Value::Null,
+        |(cpu_ms, rss_mb)| json!({ "at_ms": now_ms(), "cpu_ms": cpu_ms, "rss_mb": rss_mb, "cores": cores }),
+    ))
 }
 
 /// A request to a running application, as a person sends one while working on

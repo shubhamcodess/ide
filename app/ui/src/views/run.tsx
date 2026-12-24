@@ -235,9 +235,15 @@ export function RunView() {
         run: () => setBefore(!before()),
       },
       {
+        label: alive(r) ? "Start again and record from the start" : "Start and record",
+        disabled: c.kind === "tests",
+        reason: "Tests are not recorded",
+        run: () => void import("./performance").then((v) => v.startRecorded(c)),
+      },
+      {
         label: "Threads, memory and time",
         disabled: !alive(r),
-        run: () => openView("performance", { singleton: true }),
+        run: () => openView("performance", { singleton: true, where: "bottom" }),
       },
       "-",
       {

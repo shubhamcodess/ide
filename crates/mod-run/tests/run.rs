@@ -247,6 +247,57 @@ async fn logs_restart_and_a_failed_start() {
     call(&k, "run.record.start", json!({ "run": "api" })).await;
     let r = call(&k, "run.record.stop", json!({ "run": "api" })).await;
     assert!(r["profile"]["samples"].is_u64(), "{r}");
+    assert!(
+        r["profile"]["facts"]["seconds"].as_f64().unwrap() >= 0.0,
+        "{r}"
+    );
+    let msg = err(&k, "run.record.stop", json!({ "run": "api" })).await;
+    assert!(msg.contains("not recorded"), "{msg}");
+    // What was kept is listed, opened again and removed; nothing else is.
+    let kept = call(&k, "run.recordings", json!({})).await;
+    let all = kept["kept"].as_array().unwrap();
+    assert_eq!(all.len(), 2, "a heap and a recording: {kept}");
+    let jfr = all.iter().find(|x| x["heap"] == false).unwrap();
+    assert_eq!(jfr["name"], "api");
+    let again = call(
+        &k,
+        "run.record.open",
+        json!({ "file": jfr["file"], "root": r["root"] }),
+    )
+    .await;
+    assert_eq!(again["profile"]["samples"], r["profile"]["samples"]);
+    let outside = tempfile::tempdir().unwrap();
+    let other = outside.path().join("x-1.jfr");
+    std::fs::write(&other, "mine").unwrap();
+    err(&k, "run.recordings.remove", json!({ "file": other })).await;
+    assert!(other.is_file());
+    call(&k, "run.recordings.remove", json!({ "file": jfr["file"] })).await;
+    // One that ends while it is recorded has written it down.
+    call(&k, "run.record.start", json!({ "run": "api" })).await;
+    let l = call(&k, "run.list", json!({})).await;
+    let api = l["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"] == "api")
+        .unwrap();
+    assert!(api["recording_ms"].is_u64(), "{api}");
+    let use_ = call(&k, "run.usage", json!({ "run": "api" })).await;
+    assert!(
+        cfg!(windows) || use_["cpu_ms"].as_u64().unwrap() > 0,
+        "{use_}"
+    );
+    if cfg!(unix) {
+        call(&k, "run.stop", json!({ "run": "api" })).await;
+        let r = call(&k, "run.record.stop", json!({ "run": "api" })).await;
+        assert!(r["profile"]["samples"].is_u64(), "{r}");
+        // And from the very start.
+        call(&k, "run.start", json!({ "run": "api", "record": true })).await;
+        let r = call(&k, "run.record.stop", json!({ "run": "api" })).await;
+        assert!(r["file"].as_str().unwrap().ends_with(".jfr"), "{r}");
+    } else {
+        call(&k, "run.record.discard", json!({ "run": "api" })).await;
+    }
 
     // Restart keeps the port and the log.
     let r = call(&k, "run.restart", json!({ "run": "api" })).await;
@@ -263,7 +314,10 @@ async fn logs_restart_and_a_failed_start() {
         json!({ "run": "api", "query": "Started svc" }),
     )
     .await;
-    assert_eq!(all["lines"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        all["lines"].as_array().unwrap().len(),
+        if cfg!(unix) { 3 } else { 2 }
+    );
 
     // A failing start: the error carries the output; the frame links to source.
     let msg = err(&k, "run.start", json!({ "run": "broken" })).await;

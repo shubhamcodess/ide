@@ -65,6 +65,7 @@ import {
 import { editorTalk } from "./editorTalk";
 import { type FileInfo, fileInfo } from "./fileActions";
 import { indentGuides } from "./guides";
+import { hotLines } from "./hotLines";
 import { hover, hoverAtCursor } from "./hover";
 import { iconGutter } from "./iconGutter";
 import { Inheritance, inheritGutter } from "./inherit";
@@ -697,7 +698,7 @@ export async function openSurface(
         lsp ? inheritGutter(lsp, activate) : [],
         usesSlot.of([]),
         springSlot.of([]),
-        runs ? [debugMarks(file), runGutter, coverMarks(file)] : [],
+        runs ? [debugMarks(file), runGutter, coverMarks(file), hotLines(file)] : [],
         who?.extension ?? [],
         talkSlot.of([]),
         highlightActiveLineGutter(),

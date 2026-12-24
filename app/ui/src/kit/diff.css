@@ -364,6 +364,21 @@ input[type="checkbox"]:indeterminate::before {
   cursor: default;
   user-select: none;
 }
+.cm-hot {
+  padding-left: 3ch;
+  color: var(--c-fg-3);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2);
+  white-space: pre;
+  cursor: pointer;
+  user-select: none;
+}
+.cm-hot.much {
+  color: var(--c-warn);
+}
+.cm-hot::after {
+  content: attr(data-text);
+}
 .cm-line-who::after {
   content: attr(data-text);
 }
@@ -371,6 +386,7 @@ input[type="checkbox"]:indeterminate::before {
   color: var(--c-fg-2);
 }
 .cm-sticky .cm-uses,
+.cm-sticky .cm-hot,
 .cm-sticky .cm-line-who {
   display: none;
 }

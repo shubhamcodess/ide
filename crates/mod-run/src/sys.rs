@@ -64,6 +64,84 @@ pub fn usage(pids: &[u32]) -> HashMap<u32, Usage> {
     out
 }
 
+/// Processor time used so far, in ms, and resident memory, in MB, of one
+/// process. Nothing where the system does not tell it cheaply (Windows).
+#[must_use]
+pub fn spent(pid: u32) -> Option<(u64, u64)> {
+    if !cfg!(unix) {
+        return None;
+    }
+    let o = Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "time=,rss="])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    let (time, rss) = text.trim().rsplit_once(char::is_whitespace)?;
+    let ms = spent_since_start(pid).or_else(|| parse_time(time.trim()))?;
+    Some((ms, rss.parse::<u64>().ok()? / 1024))
+}
+
+/// Linux tells it in hundredths of a second, `ps` there in whole ones.
+fn spent_since_start(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let mut f = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+    let (user, system): (u64, u64) = (f.next()?.parse().ok()?, f.next()?.parse().ok()?);
+    Some((user + system) * 10)
+}
+
+/// `1:02.34`, `01:02:03` or `2-01:02:03`, in ms.
+fn parse_time(text: &str) -> Option<u64> {
+    let (days, rest) = text.split_once('-').unwrap_or(("0", text));
+    let mut s = 0.0;
+    for part in rest.split(':') {
+        s = s * 60.0 + part.replace(',', ".").parse::<f64>().ok()?;
+    }
+    s += days.parse::<f64>().ok()? * 86_400.0;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let ms = (s * 1000.0).round().max(0.0) as u64;
+    Some(ms)
+}
+
+/// The application's own JVM when a build tool started it: the last Java
+/// below `pid`, or `pid` itself.
+#[must_use]
+pub fn jvm_below(pid: u32) -> u32 {
+    if !cfg!(unix) {
+        return pid;
+    }
+    let Ok(o) = Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid=,comm="])
+        .output()
+    else {
+        return pid;
+    };
+    last_java(&String::from_utf8_lossy(&o.stdout), pid)
+}
+
+fn last_java(text: &str, pid: u32) -> u32 {
+    let rows: Vec<(u32, u32, bool)> = text
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            let (p, pp) = (w.next()?.parse().ok()?, w.next()?.parse().ok()?);
+            Some((p, pp, w.last()?.rsplit('/').next()? == "java"))
+        })
+        .collect();
+    let (mut at, mut found) = (vec![pid], pid);
+    // As deep as such trees get; a loop in what `ps` says ends as well.
+    for _ in 0..8 {
+        at = rows
+            .iter()
+            .filter(|(_, pp, _)| at.contains(pp))
+            .map(|(p, _, _)| *p)
+            .collect();
+        if let Some((p, _, _)) = rows.iter().find(|(p, _, java)| *java && at.contains(p)) {
+            found = *p;
+        }
+    }
+    found
+}
+
 /// Resident memory, in MB, of `root`'s process tree without the trees of
 /// `exclude`: what the IDE's other processes use (the daemon itself,
 /// language servers, build jobs). Zero where it cannot be read (Windows,
@@ -253,6 +331,20 @@ fn parse_jstat(text: &str) -> Option<u64> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn processor_time_is_read_in_every_form() {
+        assert_eq!(parse_time("1:02.34"), Some(62_340));
+        assert_eq!(parse_time("2-01:02:03"), Some(176_523_000));
+        assert_eq!(parse_time("x"), None);
+    }
+
+    #[test]
+    fn a_build_tool_is_not_the_application() {
+        let ps = "1 0 /sbin/launchd\n10 1 /bin/sh\n11 10 /jdk/bin/java\n12 11 /jdk/bin/java\n20 1 /jdk/bin/java\n";
+        assert_eq!((last_java(ps, 10), last_java(ps, 20)), (12, 20));
+        assert_eq!(last_java(ps, 1), 12, "the deepest");
+    }
 
     #[test]
     fn parses_probes() {
