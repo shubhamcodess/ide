@@ -18,7 +18,7 @@ import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
 import { arrived, look, remember, setHere } from "./core/places";
 import { loadReview } from "./core/review";
-import { breakEdit, session } from "./editor/debug";
+import { breakEdit, peek, session } from "./editor/debug";
 import { filesChanged, filesTick, gitTick, setActiveFile, work } from "./editor/state";
 import { StatusLine, TopStrip } from "./shell/Chrome";
 import { ContextMenu } from "./shell/ContextMenu";
@@ -77,6 +77,9 @@ function Page() {
   );
 }
 
+const ValuePanel = lazy(() =>
+  import("./views/valuePanel").then((m) => ({ default: m.ValuePanel })),
+);
 const BreakPanel = lazy(() =>
   import("./views/breakpoints").then((m) => ({ default: m.BreakPanel })),
 );
@@ -204,6 +207,9 @@ export default function App() {
       <Palette />
       <PlaceSheet />
       <Toasts />
+      <Show when={peek()}>
+        <ValuePanel />
+      </Show>
       <Show when={breakEdit()}>
         <BreakPanel />
       </Show>

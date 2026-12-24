@@ -4,22 +4,28 @@
  */
 import { createEffect, createSignal, For, type JSX, on, onCleanup, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { openContextMenu } from "../core/menu";
+import { Dynamic } from "solid-js/web";
+import { laidOut } from "../core/httpText";
+import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { message } from "../core/running";
 import {
+  asJson,
   PAGE,
   readChildren,
   type Suggestion,
   sayValue,
   session,
+  setPeek,
   setValue,
   setWatches,
   shown,
   suggest,
+  type Value,
   type Variable,
   watches,
   watchField,
+  written,
 } from "../editor/debug";
 import { copyText } from "../editor/gitActions";
 import { Icon } from "../kit/icons";
@@ -77,48 +83,135 @@ export function Values(props: { of: number; depth: number; place: string; indexe
   );
 }
 
+export const asValue = (name: string, got?: Value | string): Variable =>
+  typeof got === "object"
+    ? { name, value: got.result, type: got.type, reference: got.reference, expression: name }
+    : { name, value: got ?? "", reference: 0 };
+
+/** The words of a value to copy: a text without its quotes, an object as it says itself. */
+export const plainText = (v: Variable) => {
+  const { kind, text } = sayValue(v);
+  return kind === "string" ? v.value.replace(/^"([\s\S]*)"$/, "$1") : text || v.value;
+};
+export async function copyJson(v: Variable) {
+  try {
+    const { text, left } = await asJson(v);
+    await copyText(
+      text,
+      left
+        ? `the value as JSON, ${left} left out (inside itself, or too deep)`
+        : "the value as JSON",
+    );
+  } catch (e) {
+    notify({ kind: "error", text: `${v.name} was not copied: ${message(e)}` });
+  }
+}
+const watchIt = (v: Variable) => setWatches([...new Set([...watches(), v.expression || v.name])]);
+/** What can be done with a value, wherever it is shown. */
+export function valueMenu(v: Variable, parent: number, edit?: () => void): MenuEntry[] {
+  const evaluated = !parent;
+  return [
+    { label: "Set value…", disabled: !edit, run: () => edit?.() },
+    { label: "Copy value", run: () => void copyText(plainText(v), "the value") },
+    { label: "Copy as JSON", run: () => void copyJson(v) },
+    { label: "Copy name", run: () => void copyText(v.name, "the name") },
+    "-",
+    {
+      label: "Evaluate with it…",
+      run: () =>
+        setPeek({
+          text: v.expression || v.name,
+          x: window.innerWidth / 3,
+          y: window.innerHeight / 3,
+          ask: true,
+        }),
+    },
+    { label: "Add to watches", run: () => watchIt(v) },
+    {
+      label: "Stop when it is written",
+      disabled: evaluated,
+      run: () => void watchField(parent, v.name),
+    },
+    {
+      label: "Stop when it is read or written",
+      disabled: evaluated,
+      run: () => void watchField(parent, v.name, true),
+    },
+  ];
+}
+
+const LONG = 80;
 export function Node(props: {
   v: Variable;
   parent: number;
   depth: number;
   place: string;
-  /** Not a name in the program: an expression, whose value cannot be set. */
+  /** Not a name in the program: an expression. */
   loose?: boolean;
   bad?: boolean;
+  /** Open from the start, or ready for a new value. */
+  opened?: boolean;
+  edit?: boolean;
   tail?: JSX.Element;
 }) {
-  const [open, setOpen] = createSignal(false);
-  const [editing, setEditing] = createSignal(false);
+  const [open, setOpen] = createSignal(!!props.opened);
+  const [editing, setEditing] = createSignal(!!props.edit);
+  let row!: HTMLDivElement;
   const v = () => props.v;
   const said = () => sayValue(v());
-  const fixed = () => props.loose || !!v().hint?.attributes?.includes("readOnly");
+  /** A text is read as a text, not as the characters it is made of. */
+  const isText = () => said().kind === "string";
+  const opens = () =>
+    isText() ? v().value.length > LONG || v().value.includes("\n") : !!v().reference;
+  /** The class of an object that does not name it. */
+  const type = () => {
+    const x = said();
+    if (x.type) return x.type;
+    return v().reference && !isText() && !props.bad ? (v().type ?? "").replace(/^.*[.$]/, "") : "";
+  };
+  const fixed = () =>
+    !!props.bad ||
+    (props.loose && !/^[\w$.[\]]+$/.test(v().name)) ||
+    !!v().hint?.attributes?.includes("readOnly");
+  const edit = () => {
+    if (row.isConnected) return setEditing(true);
+    // The card it was asked in is gone meanwhile: it goes on in a panel.
+    setPeek({
+      text: v().expression || v().name,
+      x: window.innerWidth / 3,
+      y: window.innerHeight / 3,
+      edit: true,
+    });
+  };
   const set = async (text: string) => {
     setEditing(false);
-    if (text === v().value) return;
+    if (text === written(v())) return;
     try {
-      await setValue(props.parent, v().name, text);
+      await setValue(v(), props.parent, text);
     } catch (e) {
       notify({ kind: "error", text: `${v().name} was not changed: ${message(e)}` });
     }
   };
-  const watch = () => setWatches([...new Set([...watches(), v().expression || v().name])]);
   return (
     <>
       <div
+        ref={row}
         class="row debug-value"
         classList={{ changed: v().changed }}
         style={{ "padding-left": `${props.depth * 14 + 8}px` }}
         role="treeitem"
-        aria-expanded={v().reference ? open() : undefined}
+        aria-expanded={opens() ? open() : undefined}
         tabIndex={-1}
         onClick={(e) => {
           if (!(e.target as HTMLElement).closest("button, input")) e.currentTarget.focus();
         }}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
-          if (e.key === "ArrowRight" && v().reference) setOpen(true);
+          if (e.key === "ArrowRight" && opens()) setOpen(true);
           else if (e.key === "ArrowLeft") setOpen(false);
           else if (e.key === "F2" && !fixed()) setEditing(true);
+          else if (e.key === "c" && (e.metaKey || e.ctrlKey) && !window.getSelection()?.toString())
+            void copyText(plainText(v()), "the value");
           else return;
           e.preventDefault();
           e.stopPropagation();
@@ -126,26 +219,11 @@ export function Node(props: {
         onContextMenu={(e) => {
           e.preventDefault();
           e.currentTarget.focus();
-          openContextMenu(e.clientX, e.clientY, [
-            { label: "Set value…", disabled: fixed(), run: () => setEditing(true) },
-            {
-              label: "Copy value",
-              run: () => void copyText(said().text || v().value, "the value"),
-            },
-            { label: "Copy name", run: () => void copyText(v().name, "the name") },
-            "-",
-            { label: "Add to watches", disabled: props.loose, run: watch },
-            {
-              label: "Stop when it is written",
-              disabled: props.loose,
-              run: () => void watchField(props.parent, v().name),
-            },
-            {
-              label: "Stop when it is read or written",
-              disabled: props.loose,
-              run: () => void watchField(props.parent, v().name, true),
-            },
-          ]);
+          openContextMenu(
+            e.clientX,
+            e.clientY,
+            valueMenu(v(), props.parent, fixed() ? undefined : edit),
+          );
         }}
       >
         <button
@@ -153,10 +231,10 @@ export function Node(props: {
           class="hier-twisty bare"
           tabIndex={-1}
           aria-label={open() ? "Close" : "Open"}
-          disabled={!v().reference}
+          disabled={!opens()}
           onClick={() => setOpen(!open())}
         >
-          <Show when={v().reference}>
+          <Show when={opens()}>
             <Icon name="chevron" size={12} class={open() ? "" : "rot"} />
           </Show>
         </button>
@@ -166,7 +244,7 @@ export function Node(props: {
           fallback={
             <input
               class="input mono grow"
-              value={v().value}
+              value={written(v())}
               aria-label={`New value of ${v().name}`}
               ref={(el) => queueMicrotask(() => el.select())}
               onKeyDown={(e) => {
@@ -185,21 +263,36 @@ export function Node(props: {
             title={[v().type, v().value].filter(Boolean).join("\n")}
             onDblClick={() => !fixed() && setEditing(true)}
           >
-            <Show when={said().type}>
-              <span class="debug-type">{said().type}</span>{" "}
+            <Show when={type()}>
+              <span class="debug-type">{type()}</span>{" "}
             </Show>
             {said().text}
           </span>
+          <button
+            type="button"
+            class="icon-btn"
+            tabIndex={-1}
+            title="Copy the value"
+            aria-label={`Copy the value of ${v().name}`}
+            onClick={() => void copyText(plainText(v()), "the value")}
+          >
+            <Icon name="copy" size={12} />
+          </button>
         </Show>
         {props.tail}
       </div>
-      <Show when={open() && v().reference}>
-        <Values
-          of={v().reference}
-          depth={props.depth + 1}
-          place={props.place}
-          indexed={v().indexed ?? 0}
-        />
+      <Show when={open() && opens()}>
+        <Show
+          when={!isText()}
+          fallback={<pre class="debug-text mono selectable">{laidOut("", plainText(v()))}</pre>}
+        >
+          <Values
+            of={v().reference}
+            depth={props.depth + 1}
+            place={props.place}
+            indexed={v().indexed ?? 0}
+          />
+        </Show>
       </Show>
     </>
   );
@@ -227,9 +320,11 @@ export function Expression(props: {
   onChange?: (text: string) => void;
   /** Earlier ones, for ↑ and ↓. */
   past?: string[];
-  ref?: (el: HTMLInputElement) => void;
+  /** Takes several lines, with Shift and Enter. */
+  lines?: boolean;
+  ref?: (el: HTMLInputElement | HTMLTextAreaElement) => void;
 }) {
-  let box!: HTMLInputElement;
+  let box!: HTMLInputElement | HTMLTextAreaElement;
   const [list, setList] = createSignal<Suggestion[]>([]);
   const [at, setAt] = createSignal(-1);
   let asked = 0;
@@ -242,8 +337,15 @@ export function Expression(props: {
     setList([]);
     setAt(-1);
   };
+  /** As high as its text. */
+  const grow = () => {
+    if (!props.lines) return;
+    box.style.height = "0";
+    box.style.height = `${Math.min(160, box.scrollHeight + 2)}px`;
+  };
   const typed = () => {
     back = 0;
+    grow();
     clearTimeout(timer);
     const mine = ++asked;
     timer = setTimeout(async () => {
@@ -273,10 +375,10 @@ export function Expression(props: {
     else if (n && e.key === "Tab") take(list()[Math.max(0, at())]);
     else if (n && e.key === "Escape") close();
     else if (n && e.key === "Enter" && at() >= 0) take(list()[at()]);
-    else if (move && props.past?.length) {
+    else if (move && props.past?.length && !box.value.includes("\n")) {
       back = Math.min(props.past.length, Math.max(0, back - move));
       box.value = back ? (props.past[props.past.length - back] ?? "") : "";
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && !(props.lines && e.shiftKey)) {
       const text = box.value.trim();
       close();
       if (text && props.onEnter?.(text, e.shiftKey)) box.value = "";
@@ -296,11 +398,14 @@ export function Expression(props: {
   };
   return (
     <>
-      <input
-        ref={(el) => {
+      <Dynamic
+        component={props.lines ? "textarea" : "input"}
+        ref={(el: HTMLInputElement | HTMLTextAreaElement) => {
           box = el;
           props.ref?.(el);
+          queueMicrotask(grow);
         }}
+        {...(props.lines ? { rows: 1 } : {})}
         class="input mono grow"
         value={props.value ?? ""}
         placeholder={props.place}

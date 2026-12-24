@@ -9,6 +9,7 @@ import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
 import { copyToClipboard, readClipboard } from "../core/os";
 import { buildItems, dataItems, keptItems } from "../views/fileMenu";
+import { standsAt } from "./debug";
 import { type FileAt, type FileInfo, isJvm, isTest } from "./fileActions";
 import { isLibrary } from "./library";
 import type { LspFile } from "./lsp";
@@ -98,6 +99,9 @@ export function editorMenu(
       ]
     : [];
   return [
+    ...(standsAt(`${f.root.replace(/[\\/]+$/, "")}/${f.path}`)
+      ? [{ label: "Evaluate…", command: "debug.evaluate" } as const, "-" as const]
+      : []),
     ...review,
     ...(coded ? forCode : kind),
     "-",

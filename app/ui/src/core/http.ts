@@ -344,8 +344,8 @@ export function copyCurl(r: Req) {
   void copyText(
     text,
     JSON.stringify(r).includes(KEPT)
-      ? "Copied as curl, without the password or token that is kept"
-      : "Copied as curl",
+      ? "the request as curl, without the password or token that is kept"
+      : "the request as curl",
   );
 }
 

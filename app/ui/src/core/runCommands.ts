@@ -250,15 +250,21 @@ export const runCommands: Command[] = [
   },
   {
     id: "debug.evaluate",
-    title: "Work out an expression",
+    title: "Evaluate an expression",
     category: RUN,
     run: async () => {
       const d = await debug();
       if (d.session()?.state !== "stopped")
         return notify({ kind: "info", text: "Nothing is stopped in the debugger." });
-      const text = window.getSelection()?.toString().split("\n")[0] ?? "";
-      panel("debugger")();
-      void import("../views/debugger").then((v) => v.askFor(text.trim()));
+      const { activeSurface } = await import("../editor/state");
+      const at = activeSurface();
+      const here = at && d.standsAt(at.file) ? at.cursorPoint() : null;
+      d.setPeek({
+        text: (here && at?.expression()) || "",
+        x: here?.x ?? window.innerWidth / 3,
+        y: here ? here.y + 4 : window.innerHeight / 4,
+        ask: true,
+      });
     },
   },
 ];

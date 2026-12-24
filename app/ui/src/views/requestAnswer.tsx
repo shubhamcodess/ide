@@ -57,12 +57,12 @@ export function RequestAnswer(props: { d: Draft }) {
       y,
       [
         { label: "Copy", heading: true },
-        { label: "The answer", run: () => void copyText(text(), "Answer copied") },
-        { label: "Its headers", run: () => void copyText(heads(), "Headers copied") },
+        { label: "The answer", run: () => void copyText(text(), "the answer") },
+        { label: "Its headers", run: () => void copyText(heads(), "the headers") },
         {
           label: "The body that was sent",
           disabled: !props.d.req.body.text,
-          run: () => void copyText(props.d.req.body.text, "Body copied"),
+          run: () => void copyText(props.d.req.body.text, "the body"),
         },
         { label: "The request as curl", run: () => copyCurl(props.d.req) },
         "-",
@@ -141,8 +141,8 @@ export function RequestAnswer(props: { d: Draft }) {
                 aria-label="Copy what is shown"
                 onClick={() =>
                   side() === "body"
-                    ? void copyText(text(), "Answer copied")
-                    : void copyText(heads(), "Headers copied")
+                    ? void copyText(text(), "the answer")
+                    : void copyText(heads(), "the headers")
                 }
               >
                 <Icon name="copy" size={14} />
@@ -173,10 +173,10 @@ export function RequestAnswer(props: { d: Draft }) {
                           onContextMenu={(e) => {
                             e.preventDefault();
                             openContextMenu(e.clientX, e.clientY, [
-                              { label: "Copy the value", run: () => void copyText(v, "Copied") },
+                              { label: "Copy the value", run: () => void copyText(v, "the value") },
                               {
                                 label: "Copy name and value",
-                                run: () => void copyText(`${k}: ${v}`, "Copied"),
+                                run: () => void copyText(`${k}: ${v}`, "the header"),
                               },
                             ]);
                           }}

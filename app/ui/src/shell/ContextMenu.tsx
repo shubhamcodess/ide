@@ -115,7 +115,8 @@ function Panel(props: {
         style={{
           left: `${props.x}px`,
           top: `${props.y}px`,
-          "z-index": 22 + props.depth,
+          // Over every panel and card it can be opened in.
+          "z-index": 600 + props.depth,
           "min-width": props.width ? `${props.width}px` : undefined,
         }}
       >

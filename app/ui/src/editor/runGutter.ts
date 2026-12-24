@@ -47,14 +47,16 @@ import {
   type Breakpoint,
   breakpoints,
   evaluate,
+  harmless,
   muted,
-  readChildren,
+  nameHere,
   runToLine,
   sayValue,
   session,
   sessions,
   setBreakEdit,
   setFileBreakpoints,
+  setPeek,
   standsAt,
   stopTick,
   toggleBreakpoint,
@@ -687,6 +689,7 @@ function breakMenu(e: MouseEvent, file: string, line: number) {
 const setPlace = StateEffect.define<{ line: number; top: boolean } | null>();
 
 interface Beside {
+  name: string;
   text: string;
   changed: boolean;
 }
@@ -707,9 +710,35 @@ class Values extends WidgetType {
       const one = document.createElement("span");
       one.textContent = x.text;
       if (x.changed) one.className = "changed";
+      one.setAttribute("role", "button");
+      one.title = "Open, copy, change";
+      const at = () => {
+        const r = one.getBoundingClientRect();
+        return { text: x.name, x: r.left, y: r.bottom + 4 };
+      };
+      one.onmousedown = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.button === 0 && !e.ctrlKey) setPeek(at());
+      };
+      one.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const here = nameHere(x.name);
+        if (!here) return;
+        void import("../views/debugValues").then(({ valueMenu }) =>
+          openContextMenu(e.clientX, e.clientY, [
+            { label: "Open", run: () => setPeek(at()) },
+            ...valueMenu(here.v, here.parent, () => setPeek({ ...at(), edit: true })),
+          ]),
+        );
+      };
       el.append(one);
     }
     return el;
+  }
+  override ignoreEvent() {
+    return true;
   }
 }
 
@@ -738,11 +767,11 @@ export function valuesBeside(
       if (told.has(name) && !given && i < lines.length - 1) continue;
       told.add(name);
       const said = sayValue(v);
-      // An object that says nothing of itself is only noise here.
-      if (!said.text) continue;
-      const words = said.text.replace(/\s+/g, " ");
+      // An object that says nothing of itself: what it is, to be opened.
+      const words = (said.text || said.type.replace(/@.*$/, "")).replace(/\s+/g, " ");
+      if (!words) continue;
       const short = words.length > ONE_VALUE ? `${words.slice(0, ONE_VALUE)}…` : words;
-      here.set(name, { text: `${name} = ${short}`, changed: !!v.changed });
+      here.set(name, { name, text: `${name} = ${short}`, changed: !!v.changed });
     }
     if (here.size) out.set(i, [...here.values()].slice(0, 4));
   }
@@ -795,39 +824,57 @@ const placeField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
-const HOVER_ROWS = 12;
-const sayRow = (v: { name: string; value: string; type?: string | null }) => {
-  const x = sayValue(v);
-  return `  ${v.name} = ${(x.text || x.type).slice(0, 120)}`;
-};
 /**
- * The value of the name under the pointer while this file is stopped in. Calls
- * are left out: working one out could change something.
+ * The expression at a place: what is selected, else a name with what stands
+ * before it, `order.lines` in `order.lines.size()`. With `calls` also the call.
+ */
+export function expressionAt(state: EditorState, at: number, calls = false): string {
+  const { from, to } = state.selection.main;
+  if (from < to && at >= from && at <= to) return state.sliceDoc(from, to).trim();
+  const line = state.doc.lineAt(at);
+  const here = at - line.from;
+  for (const m of line.text.matchAll(/[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*/g)) {
+    if (here < m.index || here > m.index + m[0].length) continue;
+    const rest = m[0].slice(here - m.index).search(/\??\./);
+    let end = rest < 0 ? m.index + m[0].length : here + rest;
+    if (/^\s*\(/.test(line.text.slice(end))) {
+      if (!calls) return "";
+      let deep = 0;
+      let i = end;
+      for (; i < line.text.length; i++) {
+        if (line.text[i] === "(") deep++;
+        else if (line.text[i] === ")" && --deep === 0) break;
+      }
+      if (deep) return "";
+      end = i + 1;
+    }
+    return line.text.slice(m.index, end);
+  }
+  return "";
+}
+const WORD =
+  /^(?:if|else|for|while|do|switch|when|case|return|new|val|var|fun|class|void|int|long|boolean|public|private|protected|static|final|import|package|try|catch|finally|throw|in|is|as)$/;
+/**
+ * The value under the pointer while this file is stopped in, as a tree in the
+ * card. Calls are left out: evaluating one could change something.
  */
 export async function valueAt(state: EditorState, file: string, at: number) {
   if (!standsAt(file)) return null;
-  const line = state.doc.lineAt(at);
-  for (const m of line.text.matchAll(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g)) {
-    const from = line.from + m.index;
-    if (at < from || at > from + m[0].length) continue;
-    // Up to the name that is pointed at: `order.lines` in `order.lines.size()`.
-    const rest = m[0].slice(at - from).search(/\./);
-    const text = rest < 0 ? m[0] : m[0].slice(0, at - from + rest);
-    if (/^\s*\(/.test(line.text.slice(m.index + text.length))) return null;
-    const v = await evaluate(text, "hover").catch(() => null);
-    const s = session();
-    if (!v || !s) return null;
-    const inside: string[] = [];
-    if (v.reference)
-      await readChildren(s.id, v.reference, `hover/${text}`, (list) => {
-        inside.splice(0, inside.length, ...list.slice(0, HOVER_ROWS).map(sayRow));
-        if (list.length > HOVER_ROWS) inside.push(`  … ${list.length - HOVER_ROWS} more`);
-      }).catch(() => undefined);
-    const said = sayValue({ value: v.result, type: v.type });
-    const head = [text, "=", said.text || said.type].join(" ");
-    return `\`\`\`${s.language}\n${[head, ...inside].join("\n")}\n\`\`\`${v.type ? `\n${v.type.replace(/@\d+$/, "")}` : ""}`;
-  }
-  return null;
+  const text = expressionAt(state, at);
+  if (!text || !harmless(text) || WORD.test(text)) return null;
+  const v = nameHere(text) ? null : await evaluate(text, "hover").catch(() => null);
+  if (!v && !nameHere(text)) return null;
+  const { showHeld } = await import("../views/valuePanel");
+  return { show: (dom: HTMLElement) => showHeld(dom, text, v) };
+}
+/** ⌥ and a click: the value of what is there, calls too. */
+export function peekAt(view: EditorView, file: string, e: MouseEvent): boolean {
+  if (!standsAt(file)) return false;
+  const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+  const text = pos === null ? "" : expressionAt(view.state, pos, true);
+  if (!text) return false;
+  setPeek({ text, x: e.clientX, y: e.clientY + 12, run: true });
+  return true;
 }
 
 /** The number under the dot a click would put, while the pointer is beside it. */

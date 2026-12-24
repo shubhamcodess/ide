@@ -82,6 +82,7 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
       b("f10", "debug.over"),
       b("f11", "debug.into"),
       b("shift+f11", "debug.out"),
+      b("alt+f8", "debug.evaluate"),
       b("f9", "debug.breakpoint"),
       b("mod+shift+d", "debug.show"),
       b("mod+; c", "code.runTest"),

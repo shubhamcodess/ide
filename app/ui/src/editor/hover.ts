@@ -44,7 +44,9 @@ function ask(view: EditorView, lsp: LspFile, from: number): Promise<Answer> {
 }
 
 /** What another part knows of a position, such as a Spring setting. */
-export type About = (at: number) => Promise<string | null>;
+export type About = (
+  at: number,
+) => Promise<string | { show: (dom: HTMLElement) => () => void } | null>;
 
 async function card(
   view: EditorView,
@@ -56,13 +58,15 @@ async function card(
 ): Promise<Tooltip | null> {
   const issues = issuesAt(view.state, pos);
   const word = view.state.wordAt(pos);
-  const other = word ? await about?.(pos) : null;
+  const found = word ? await about?.(pos) : null;
+  const held = typeof found === "object" ? found : null;
+  const other = typeof found === "string" ? found : null;
   const answer = other
     ? { text: other }
-    : lsp?.ready && word
+    : !held && lsp?.ready && word
       ? await ask(view, lsp, word.from)
       : null;
-  if (!issues.length && !answer?.text) return null;
+  if (!issues.length && !answer?.text && !held) return null;
   const from = word?.from ?? issues[0]?.from ?? pos;
   const end = word?.to ?? issues[0]?.to ?? pos;
   const line = view.state.doc.lineAt(from);
@@ -149,7 +153,14 @@ async function card(
           }),
         dom,
       );
-      return { dom, destroy: dispose };
+      const gone = held?.show(dom.appendChild(document.createElement("div")));
+      return {
+        dom,
+        destroy() {
+          dispose();
+          gone?.();
+        },
+      };
     },
   };
   return tip;

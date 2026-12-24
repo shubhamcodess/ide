@@ -118,6 +118,20 @@ export const [shown, setShown] = createSignal("");
 /** Goes up when the stopped place or a value changed: values are read again. */
 export const [stopTick, setStopTick] = createSignal(0);
 
+/** A value or an expression that is open over the code, and where. */
+export interface Peek {
+  text: string;
+  x: number;
+  y: number;
+  /** Evaluate it at once, also when it calls something. */
+  run?: boolean;
+  /** Ready to type an expression. */
+  ask?: boolean;
+  /** Ready to type a new value. */
+  edit?: boolean;
+}
+export const [peek, setPeek] = createSignal<Peek | null>(null);
+
 /** The breakpoint whose form is open over the code, and where. */
 export const [breakEdit, setBreakEdit] = createSignal<{
   file: string;
@@ -139,6 +153,8 @@ const NAMED = /^([\w$.<>[\]]+)@([0-9a-f]+)(?:\s+([\s\S]+))?$/;
 /** `size=2` of a list or a map in words. */
 const many = (t: string) =>
   t.replace(/^\s*size\s*=\s*(\d+)\s*$/, (_, n) => `${n} ${n === "1" ? "element" : "elements"}`);
+/** Classes without their packages, in what an object says of itself. */
+const brief = (t: string) => t.replace(/(?<![\w."/:-])(?:[a-z_]\w*\.)+(?=[A-Z])/g, "");
 /** A value as it is shown: what it is, quietly, then what it says. */
 export function sayValue(v: { value: string; type?: string | null }): {
   type: string;
@@ -151,12 +167,23 @@ export function sayValue(v: { value: string; type?: string | null }): {
     const words = m[3] ?? "";
     // An entry of a map comes as "key":"value".
     const text = many(words.includes('":"') ? words : words.replace(/^"([\s\S]*)"$/, "$1"));
-    return { type: `${plain(m[1] ?? "")}@${m[2]}`, text, kind: "" };
+    // Without words of its own it says only its class and a number once more.
+    const own = NAMED.exec(text);
+    return {
+      type: `${plain(m[1] ?? "")}@${m[2]}`,
+      text: own && !own[3] ? "" : brief(text),
+      kind: "",
+    };
   }
   // The Kotlin debugger puts what an object says in quotes, as if it were text.
   const quoted = /^"([\s\S]*)"$/.exec(v.value);
   if (quoted && v.type && !/^(?:java\.lang\.)?String\b/.test(v.type))
-    return { type: "", text: quoted[1] ?? "", kind: "" };
+    return /^[\w$.]+@[0-9a-f]+$/.test(quoted[1] ?? "")
+      ? { type: plain(quoted[1] ?? ""), text: "", kind: "" }
+      : { type: "", text: brief(quoted[1] ?? ""), kind: "" };
+  // An entry of a map in Kotlin: `"tea" -> {Integer@883} 5`.
+  if (!v.type && /^\S.* -> /.test(v.value) && !/^"(?:[^"\\]|\\.)* -> /.test(v.value))
+    return { type: "", text: brief(v.value.replace(/\{[\w$.]+@\d+\} /g, "")), kind: "" };
   const kind = /^["']/.test(v.value)
     ? "string"
     : /^-?[\d.]+(?:E-?\d+)?[LlFfDd]?$/.test(v.value)
@@ -166,7 +193,11 @@ export function sayValue(v: { value: string; type?: string | null }): {
         : /^(?:java\.lang\.)?String\b/.test(v.type ?? "")
           ? "string"
           : "";
-  return { type: "", text: many(v.value), kind };
+  return {
+    type: "",
+    text: kind ? v.value : brief(many(v.value)),
+    kind,
+  };
 }
 
 const FRAME = /^(?:at )?(?:(.*)\.)?([^.()]+)\((.*)\)$/;
@@ -797,11 +828,43 @@ export interface Value {
   type?: string | null;
   reference: number;
 }
-export function evaluate(expression: string, context = "repl"): Promise<Value> {
+/** The Kotlin debugger gives what is wrong as if it were the value. */
+const PLAIN =
+  /^(?:-?\d[\d_.]*(?:[eE][+-]?\d+)?[LlFfDdUu]*|-?Infinity|NaN|true|false|null|'[\s\S]*'|"[\s\S]*"|)$/;
+export async function evaluate(expression: string, context = "repl"): Promise<Value> {
   const s = session();
   const f = frameHere();
   if (!s || !f) return Promise.reject(new Error("nothing is stopped"));
-  return call<Value>("debug.evaluate", { session: s.id, expression, frame: f.id, context }, 60_000);
+  const v = await call<Value>(
+    "debug.evaluate",
+    { session: s.id, expression, frame: f.id, context },
+    60_000,
+  );
+  if (s.language === "java" || v.reference || v.type) return v;
+  if (v.result === "undefined") return { ...v, result: "Unit" };
+  if (!PLAIN.test(v.result)) throw new Error(v.result);
+  return v;
+}
+/** Asked for by the person: it may have changed something, so values are read again. */
+export async function evaluated(expression: string): Promise<Value> {
+  const { id } = session() ?? {};
+  const v = await evaluate(expression);
+  if (id && !harmless(expression)) await readValues(id);
+  return v;
+}
+/** Reads only: names, fields, places in a list. Nothing is called or changed. */
+export const harmless = (text: string) => /^[\w$.?![\]\s]+$/.test(text) && !/\bnew\b/.test(text);
+
+/** A name of the frame that is shown, with what it is in: that can be set. */
+export function nameHere(name: string): { v: Variable; parent: number } | null {
+  const s = session();
+  if (s?.state !== "stopped") return null;
+  const short = name.replace(/^this\./, "");
+  const own = short === name ? s.variables.find((v) => v.name === name) : undefined;
+  if (own) return { v: own, parent: s.scopes[0]?.reference ?? 0 };
+  const field = s.fields.find((v) => v.name === short);
+  const parent = s.variables.find((v) => v.name === "this")?.reference;
+  return field && parent ? { v: field, parent } : null;
 }
 
 /** Why an expression has no value, without what is said each time. */
@@ -820,9 +883,7 @@ export async function ask(expression: string) {
     });
   say(expression, "asked");
   try {
-    say((await evaluate(expression)).result, "answer");
-    // It may have changed something.
-    await readValues(id);
+    say((await evaluated(expression)).result, "answer");
   } catch (e) {
     say(whyNot(e), "stderr");
   }
@@ -879,15 +940,68 @@ export async function suggest(typed: string): Promise<Suggestion[]> {
     .slice(0, SUGGESTED);
 }
 
-export async function setValue(reference: number, name: string, value: string) {
+/** A text as the language writes it, to be changed. */
+export const written = (v: { value: string; type?: string | null }) =>
+  sayValue(v).kind === "string" && v.value.startsWith('"')
+    ? JSON.stringify(v.value.slice(1, -1)).replace(
+        /\$/g,
+        session()?.language === "java" ? "$" : "\\$",
+      )
+    : v.value;
+
+/**
+ * Gives a value. A plain one goes to its place; a text or an expression is
+ * evaluated as the program would, so `new Order()` works too.
+ */
+export async function setValue(v: Variable, parent: number, value: string) {
   const s = session();
   if (!s) return;
-  await call("debug.request", {
-    session: s.id,
-    request: "setVariable",
-    arguments: { variablesReference: reference, name, value },
-  });
+  const place = v.expression || (parent ? "" : v.name);
+  const put = () =>
+    call("debug.request", {
+      session: s.id,
+      request: "setVariable",
+      arguments: { variablesReference: parent, name: v.name, value },
+    });
+  const give = () => evaluate(`${place} = ${value}`);
+  if (!place) await put();
+  else if (!parent) await give();
+  else {
+    const [first, second] = /^(?:-?[\d.]+[LlFfDd]?|true|false|null)$/.test(value)
+      ? [put, give]
+      : [give, put];
+    try {
+      await first();
+    } catch (e) {
+      await second().catch(() => {
+        throw new Error(whyNot(e));
+      });
+    }
+  }
   await readValues(s.id);
+}
+
+/** What is inside a value, all of it, each with its words. */
+const insideOf = async (id: string, reference: number): Promise<Variable[]> =>
+  Promise.all(
+    (await children(id, reference))
+      .filter((v) => !BOXES.test(v.name))
+      .map(async (v) => {
+        if (!v.hint?.lazy || !v.reference) return v;
+        const [own] = await children(id, v.reference).catch(() => []);
+        return own ? { ...v, ...own, name: v.name, type: own.type || v.type } : v;
+      }),
+  );
+/** A value as JSON, and how much of it had to be left out. */
+export async function asJson(v: Variable): Promise<{ text: string; left: number }> {
+  const { id } = session() ?? {};
+  if (!id) throw new Error("nothing is stopped");
+  const [{ toJson }, { pretty }] = await Promise.all([
+    import("./debugJson"),
+    import("../core/httpText"),
+  ]);
+  const r = await toJson(v, (x) => insideOf(id, x.reference));
+  return { ...r, text: pretty(r.text) };
 }
 
 /** Stops when a field is written, or read too. It lives as long as the session. */

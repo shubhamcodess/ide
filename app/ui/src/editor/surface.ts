@@ -85,7 +85,15 @@ import { commentTokens, markup } from "./markup";
 import { editorMenu } from "./menu";
 import { goToDeclaration, isLibrary } from "./navigate";
 import { isPage, waysOf } from "./pageFile";
-import { breakClicks, debugMarks, refreshRunLenses, runGutter, valueAt } from "./runGutter";
+import {
+  breakClicks,
+  debugMarks,
+  expressionAt,
+  peekAt,
+  refreshRunLenses,
+  runGutter,
+  valueAt,
+} from "./runGutter";
 import {
   autoSave,
   gitTick,
@@ -149,6 +157,8 @@ export interface EditorSurface {
   selection(): { start: Pos; end: Pos };
   /** The word at the cursor ("" when none). */
   wordAt(): string;
+  /** What is selected, or the expression at the cursor ("" when none). */
+  expression(): string;
   /** Mark the word at the cursor while a lookup runs for it. */
   seeking(on: boolean): void;
   /** Screen position just under the cursor, for a popup. */
@@ -177,6 +187,31 @@ export interface SurfaceOptions {
   onIssues?: (issues: Issue[]) => void;
   /** The file's structure, refreshed shortly after typing stops. */
   onOutline?: (outline: OutlineItem[]) => void;
+}
+
+/** Brings a place on screen with some lines around it; what is well in view stays put. */
+const intoView = (view: EditorView, pos: number) =>
+  EditorView.scrollIntoView(pos, {
+    y: "nearest",
+    yMargin: Math.min(view.defaultLineHeight * 5, view.scrollDOM.clientHeight / 3),
+  });
+
+/** A window opened below takes room: the line one is at stays in view if it was. */
+function keepsLine() {
+  let high = 0;
+  return EditorView.updateListener.of(({ view, geometryChanged }) => {
+    if (!geometryChanged) return;
+    const was = high;
+    high = view.scrollDOM.clientHeight;
+    if (!high || high >= was) return;
+    const { head } = view.state.selection.main;
+    const line = view.lineBlockAt(head);
+    const top = line.top + view.documentPadding.top - view.scrollDOM.scrollTop;
+    if (top < 0 || top > was || top + line.height * 2 < high) return;
+    requestAnimationFrame(() => {
+      if (view.dom.isConnected) view.dispatch({ effects: intoView(view, head) });
+    });
+  });
 }
 
 /** A daemon position (0-based line, UTF-16 column) as a document offset, clamped. */
@@ -742,6 +777,17 @@ export async function openSurface(
             return true;
           },
           mousedown(e, v) {
+            if (
+              runs &&
+              e.altKey &&
+              !e.shiftKey &&
+              !e.metaKey &&
+              e.button === 0 &&
+              peekAt(v, file, e)
+            ) {
+              e.preventDefault();
+              return true;
+            }
             if (!(lsp || build || maySpring) || !(e.metaKey || e.ctrlKey) || e.button !== 0)
               return false;
             const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
@@ -762,6 +808,7 @@ export async function openSurface(
           ...defaultKeymap.filter((k) => k.key !== "Mod-[" && k.key !== "Mod-]"),
           ...historyKeymap,
         ]),
+        keepsLine(),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && reloading) {
             // Reloaded from disk: the document reopens instead of taking edits.
@@ -1047,7 +1094,7 @@ export async function openSurface(
     gotoLine(line, col = 1) {
       const l = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
       const pos = Math.min(l.from + col - 1, l.to);
-      view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+      view.dispatch({ selection: { anchor: pos }, effects: intoView(view, pos) });
       view.focus();
     },
     applyEdits(edits) {
@@ -1075,6 +1122,7 @@ export async function openSurface(
       const { from, to } = view.state.selection.main;
       return { start: pos(from), end: pos(to) };
     },
+    expression: () => expressionAt(view.state, view.state.selection.main.head, true),
     wordAt() {
       const w = view.state.wordAt(view.state.selection.main.head);
       return w ? view.state.sliceDoc(w.from, w.to) : "";

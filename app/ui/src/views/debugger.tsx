@@ -12,6 +12,7 @@ import {
   ask,
   dropFrame,
   evaluate,
+  evaluated,
   forget,
   frameName,
   muted,
@@ -26,7 +27,6 @@ import {
   showThread,
   stopTick,
   type Value,
-  type Variable,
   watches,
   whyNot,
 } from "../editor/debug";
@@ -34,7 +34,7 @@ import { copyText } from "../editor/gitActions";
 import { relative } from "../editor/navigate";
 import { Icon, type IconName } from "../kit/icons";
 import { Breakpoints } from "./breakpoints";
-import { Expression, Node, treeKeys, Values } from "./debugValues";
+import { asValue, Expression, Node, treeKeys, Values } from "./debugValues";
 
 const hint = (command: string) => {
   const key = keyFor(command);
@@ -52,13 +52,6 @@ const TABS = [
 type Tab = (typeof TABS)[number][0];
 const [tab, setTab] = createSignal<Tab>("values");
 export const showBreakpoints = () => setTab("breakpoints");
-const [asking, setAsking] = createSignal<string | null>(null);
-/** Puts an expression in the box, ready to be worked out. */
-export function askFor(text: string) {
-  setTab("values");
-  setAsking(text);
-}
-
 function Act(props: {
   icon: IconName;
   label: string;
@@ -151,6 +144,12 @@ export function DebuggerView() {
           icon="drop"
           label="Leave this method and call it again"
           command="debug.drop"
+          off={!stopped()}
+        />
+        <Act
+          icon="evaluate"
+          label="Evaluate an expression"
+          command="debug.evaluate"
           off={!stopped()}
         />
         <span class="tool-gap" />
@@ -363,7 +362,7 @@ export function DebuggerView() {
   );
 }
 
-/** Works something out, and keeps what is watched. */
+/** Evaluates something, and keeps what is watched. */
 function Watches() {
   const [values, setValues] = createSignal<Record<string, Value | string>>({});
   const [once, setOnce] = createSignal<{ q: string; got: Value | string; stop: number } | null>(
@@ -381,18 +380,14 @@ function Watches() {
     }),
   );
   const ask = async (q: string) => {
-    const got = await evaluate(q).catch(whyNot);
+    const got = await evaluated(q).catch(whyNot);
     setOnce({ q, got, stop: s()?.stops ?? 0 });
   };
   const keep = (q: string) => {
     setWatches([...new Set([...watches(), q])]);
     setOnce(null);
   };
-  const asValue = (name: string, got?: Value | string): Variable =>
-    typeof got === "object"
-      ? { name, value: got.result, type: got.type, reference: got.reference }
-      : { name, value: got ?? "", reference: 0 };
-  // What was worked out at an earlier stop is no longer true.
+  // What was evaluated at an earlier stop is no longer true.
   const now = () => {
     const o = once();
     return stopped() && o?.stop === s()?.stops ? o : null;
@@ -413,24 +408,12 @@ function Watches() {
       <div class="debug-ask">
         <Expression
           label="Expression"
-          place={stopped() ? "Work out an expression, Shift Enter keeps it" : "Watch an expression"}
+          place={stopped() ? "Evaluate an expression, ⇧Enter watches it" : "Watch an expression"}
           onEnter={(text, shift) => {
             if (shift || !stopped()) keep(text);
             else void ask(text);
             return true;
           }}
-          ref={(el) =>
-            createEffect(() => {
-              const text = asking();
-              if (text === null) return;
-              setAsking(null);
-              queueMicrotask(() => {
-                el.value = text;
-                el.focus();
-                el.select();
-              });
-            })
-          }
         />
       </div>
       <Show when={now()}>
@@ -492,7 +475,7 @@ function Console() {
         </For>
         <Show when={!session()?.output.length}>
           <div class="view-empty">
-            What breakpoints say comes here, and what you work out below.
+            What breakpoints say comes here, and what you evaluate below.
           </div>
         </Show>
       </div>
@@ -501,8 +484,8 @@ function Console() {
           label="Expression"
           place={
             stopped()
-              ? "Expression, worked out where it stands"
-              : "Expressions can be worked out while it is stopped"
+              ? "Evaluate an expression where it stands"
+              : "Expressions can be evaluated while it is stopped"
           }
           disabled={!stopped()}
           past={past()}

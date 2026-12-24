@@ -1838,7 +1838,7 @@
   text-decoration: underline;
 }
 .cm-host .cm-line.cm-fail-line {
-  background: color-mix(in oklab, var(--c-danger) 9%, transparent);
+  background-color: color-mix(in oklab, var(--c-danger) 9%, transparent);
 }
 .cm-host .cm-line:has(.cm-fail-note) .cm-line-who {
   display: none;
@@ -1886,16 +1886,30 @@
   background: var(--c-warn);
 }
 .cm-host .cm-line.cm-stopped {
-  background: color-mix(in oklab, var(--c-accent) 26%, transparent);
+  /* Only the colour: the line also carries its indentation guides. */
+  background-color: color-mix(in oklab, var(--c-accent) 24%, transparent);
 }
 .cm-host .cm-line.cm-stopped-below {
-  background: color-mix(in oklab, var(--c-ok) 14%, transparent);
+  background-color: color-mix(in oklab, var(--c-ok) 14%, transparent);
 }
 .cm-values {
   margin-left: 2ch;
   color: var(--c-fg-3);
   font-size: 0.92em;
-  pointer-events: none;
+}
+.cm-values > span {
+  padding: 1px 3px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.cm-values > span:hover {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+/* On the line it stands at they must be read over its colour. */
+.cm-stopped .cm-values,
+.cm-stopped .cm-values .changed {
+  color: var(--c-fg);
 }
 
 /* Where values are, they are what is looked for. */
@@ -3131,10 +3145,62 @@
   background: var(--c-accent-soft);
 }
 .debug-value .icon-btn {
+  flex: none;
+  width: 20px;
+  height: 20px;
   opacity: 0;
 }
 .debug-value:is(:hover, :focus-within) .icon-btn {
   opacity: 1;
+}
+.debug-text {
+  max-height: 260px;
+  margin: 0 var(--sp-4) var(--sp-2) 26px;
+  overflow: auto;
+  color: var(--c-syn-string);
+  font-size: var(--fs-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.value-panel {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: 480px;
+  min-width: 300px;
+  max-width: 90vw;
+  min-height: 74px;
+  overflow: hidden;
+  resize: both;
+}
+.value-panel .debug-ask {
+  align-items: flex-start;
+  gap: var(--sp-1);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.value-panel textarea {
+  min-height: var(--control-h);
+  padding-block: 4px;
+  overflow: auto;
+  line-height: 1.4;
+  resize: none;
+}
+.value-tree {
+  flex: 1;
+  min-height: 0;
+  padding: var(--sp-2) 0;
+  overflow: auto;
+  outline: none;
+}
+.hover-card .value-tree {
+  width: max-content;
+  min-width: 260px;
+  max-width: 560px;
+  max-height: 300px;
+}
+.value-note {
+  padding: var(--sp-2) var(--sp-4);
 }
 .debug-type {
   color: var(--c-fg-3);
