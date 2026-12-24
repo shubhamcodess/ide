@@ -42,7 +42,7 @@ const folder = (p: string) => {
 function destination(kind: string, from: string, to: string): string {
   if (kind === "copy") return `copied to ${name(to)}`;
   if (folder(from) === folder(to)) return `becomes ${name(to)}`;
-  const dir = `to ${folder(to).split("/").slice(-2).join("/") || "the workspace folder"}`;
+  const dir = `to ${folder(to).split("/").slice(-2).join("/") || "the open folder"}`;
   return name(from) === name(to) ? dir : `${dir}, as ${name(to)}`;
 }
 

@@ -255,8 +255,7 @@
 }
 
 /* Empty centre and welcome */
-.empty-centre,
-.welcome {
+.empty-centre {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -264,12 +263,6 @@
   align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-6);
-}
-.welcome-title {
-  margin-bottom: var(--sp-5);
-  font-size: var(--fs-title);
-  font-weight: var(--w-title);
-  color: var(--c-fg-2);
 }
 .empty-row {
   display: flex;
@@ -3303,6 +3296,229 @@
   justify-content: flex-end;
   gap: var(--sp-3);
   margin-top: var(--sp-6);
+}
+
+/* Ways to go on (ADR-0067): opening code, a new organisation, adding projects */
+.welcome-page {
+  flex: 1;
+  overflow: auto;
+}
+.welcome-col {
+  width: min(600px, 100%);
+  margin: 0 auto;
+  padding: clamp(var(--sp-6), 11vh, 120px) var(--sp-6) var(--sp-7);
+}
+.ways {
+  display: flex;
+  flex-direction: column;
+}
+.way {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-5);
+  width: 100%;
+  padding: var(--sp-4) var(--sp-4);
+  border: 0;
+  border-top: var(--line-w) solid var(--c-line);
+  background: transparent;
+  text-align: left;
+}
+.way:last-child {
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.way:hover {
+  background: var(--c-control);
+}
+.way > .icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--c-fg-3);
+}
+.way:hover > .icon {
+  color: var(--c-accent);
+}
+.way-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.way-label {
+  font-weight: var(--w-label);
+}
+.way-about {
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  line-height: 1.45;
+}
+.earlier {
+  margin-top: var(--sp-6);
+}
+.home .earlier {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.earlier-title {
+  margin: 0 0 var(--sp-2);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  font-weight: var(--w-label);
+}
+.earlier-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-control);
+}
+.earlier-row:hover {
+  background: var(--c-control);
+}
+.earlier-row > .icon-btn {
+  visibility: hidden;
+}
+.earlier-row:is(:hover, :focus-within) > .icon-btn {
+  visibility: visible;
+}
+.earlier-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  height: 30px;
+  padding: 0 var(--sp-4);
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.earlier-open > .strong {
+  flex: none;
+  max-width: 45%;
+}
+.earlier-open > .icon,
+.earlier-row.gone .strong {
+  color: var(--c-fg-3);
+}
+.earlier-when {
+  flex: 0 0 76px;
+  text-align: right;
+}
+.welcome-foot {
+  display: flex;
+  gap: var(--sp-6);
+  margin-top: var(--sp-6);
+}
+.sheet-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+.place-sheet {
+  position: absolute;
+  top: 14vh;
+  right: 0;
+  left: 0;
+  z-index: 61;
+  width: min(560px, calc(100vw - 32px));
+  max-height: 76vh;
+  padding: var(--sp-6);
+  margin: 0 auto;
+  overflow: auto;
+}
+.sheet-about {
+  margin: 0 0 var(--sp-5);
+  line-height: 1.5;
+}
+.sheet-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+.sheet-note {
+  min-height: 20px;
+  margin: var(--sp-4) 0 0 calc(72px + var(--sp-3));
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  overflow-wrap: anywhere;
+}
+.sheet-note.s-danger {
+  color: var(--c-danger);
+}
+.sheet-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+  margin-top: var(--sp-5);
+}
+.sheet-list {
+  max-height: 40vh;
+  overflow: auto;
+  border-block: var(--line-w) solid var(--c-line);
+}
+.sheet-tick {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 30px;
+  padding: 0 var(--sp-2);
+}
+.clone-form {
+  padding: 0 0 var(--sp-5);
+}
+.clone-line {
+  display: flex;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+.clone-line .input {
+  min-width: 0;
+}
+.clone-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 32px;
+  padding: var(--sp-2) var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.clone-row > .icon,
+.clone-row > .busy-ring {
+  flex: none;
+}
+.clone-why {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.home-start {
+  max-width: 600px;
+  padding: var(--sp-5);
+}
+.home-start > p {
+  margin: 0 0 var(--sp-5);
+}
+.tree-start {
+  padding: var(--sp-5);
+}
+.tree-start p {
+  margin: 0 0 var(--sp-4);
+}
+.repo-open {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.repo-open:hover {
+  color: var(--c-accent);
+}
+.repo-build {
+  flex: 0 0 56px;
+}
+.space-now {
+  padding: 0 var(--sp-3);
 }
 
 /* Changes (U4) */

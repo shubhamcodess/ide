@@ -272,6 +272,9 @@ agent edits and pull requests. No screen draws its own.
   control keeps its colour. Run and debug icons have the accent everywhere. Green and red
   only say how something ended or that it lives. Behind it, in this order: how it ended (opens the result), then the author and the
   usages, all in one row. Never two rows above one method.
+- **Ways to go on** (`Way`): where nothing is open or an organisation is empty, each choice is a
+  flush row with an icon, what it does as its label, and one sentence on what happens. No cards.
+  Say "organisation" and "project"; "workspace" is only for the ones the daemon keeps.
 - **The top bar is flat and short**: where one is at the left (workspace, repository and
   branch), the search in the middle, running at the right. After a line, at the very
   end, the app's own buttons: settings now, one or two more later. No boxes around groups. What has

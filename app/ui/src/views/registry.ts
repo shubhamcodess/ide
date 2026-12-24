@@ -58,6 +58,7 @@ export const VIEW_TYPES: Record<string, ViewType> = {
       { icon: "fold", label: "Collapse all folders", command: "files.collapseAll" },
     ],
     more: [
+      { label: "Add projects…", command: "project.add" },
       { label: "Expand all folders", command: "files.expandAll" },
       { label: "Packages in one row", command: "files.compactPackages" },
       { label: "Indent lines", command: "files.toggleGuides" },

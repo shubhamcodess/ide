@@ -64,7 +64,7 @@ export function show(l: Location) {
   if (!rel) {
     notify({
       kind: "info",
-      text: "That file is outside this workspace.",
+      text: "That file is outside the open folder.",
     });
     return;
   }

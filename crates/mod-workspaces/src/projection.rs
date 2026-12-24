@@ -59,6 +59,12 @@ impl Projector for WorkspaceProjector {
                     params![req(e, "id")?, req(e, "name")?, seq(e)],
                 )?;
             }
+            "workspace.removed" => {
+                let id = req(e, "id")?;
+                tx.execute("DELETE FROM workspace_spaces WHERE id = ?1", params![id])?;
+                tx.execute("DELETE FROM workspace_active WHERE ws = ?1", params![id])?;
+                tx.execute("DELETE FROM workspace_settings WHERE ws = ?1", params![id])?;
+            }
             "workspace.switched" => {
                 tx.execute(
                     "INSERT OR REPLACE INTO workspace_active (one, ws) VALUES (1, ?1)",

@@ -9,6 +9,7 @@ import { runCommand } from "../core/commands";
 import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
+import { holds } from "../core/places";
 import { call } from "../core/rpc";
 import {
   allRunning,
@@ -73,6 +74,8 @@ export function RunBar() {
   /** The first setting of a repository; true when there is one to start then. */
   const make = async (): Promise<Config | undefined> => {
     const root = repoHere()?.root ?? "";
+    // Several projects and no file open: the person says which.
+    if (!root) return void setRunPanel(true);
     try {
       const found = await candidates(root);
       if (found.length === 1 && found[0]) {
@@ -133,7 +136,7 @@ export function RunBar() {
   const name = () => now()?.name ?? repoName(repoHere()?.root ?? "");
 
   return (
-    <Show when={repoHere() || now()}>
+    <Show when={repoHere() || now() || holds()?.projects.length || allRunning().length}>
       <div class="run-bar">
         <button
           type="button"

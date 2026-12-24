@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest";
+import { openFolder } from "../core/layout";
 import {
   type Config,
   chosen,
@@ -30,6 +31,7 @@ const none = { find: "", running: [], here: [], file: [], recent: [], others: []
 
 describe("the top bar's run area", () => {
   beforeEach(() => {
+    openFolder("/w");
     setConfigs([app("/w/shop", "shop"), app("/w/pay", "pay")]);
     setRepoHere({ root: "/w/shop", build: true });
     stayWith("");
@@ -41,6 +43,10 @@ describe("the top bar's run area", () => {
     stayWith("w/pay");
     expect(stayed()?.name).toBe("pay");
     expect(chosen()?.name).toBe("pay");
+    // Another folder is in front: a setting of the one before does not stay.
+    openFolder("/other");
+    expect(stayed()).toBeUndefined();
+    openFolder("/w");
     setRepoHere({ root: "/w/pay", build: true });
     expect(stayed()).toBeUndefined();
     expect(chosen()?.name).toBe("pay");

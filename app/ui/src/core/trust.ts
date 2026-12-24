@@ -4,6 +4,7 @@
  */
 import { createSignal } from "solid-js";
 import { ws } from "./layout";
+import { holds } from "./places";
 import { savePref } from "./prefs";
 import { reviewOf } from "./review";
 import { call } from "./rpc";
@@ -34,7 +35,9 @@ export async function loadTrust() {
 export const undecided = (): string | null => {
   const root = ws()?.root;
   if (!root || trusted() === null || isTrusted(root) || later().includes(root)) return null;
-  return root;
+  // An organisation without projects has nothing that could run.
+  const h = holds();
+  return h && h.kind !== "empty" ? root : null;
 };
 
 export const askLater = (root: string) => setLater([...later(), root]);

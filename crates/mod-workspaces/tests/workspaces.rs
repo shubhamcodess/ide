@@ -639,3 +639,91 @@ async fn a_plain_folder_and_the_workspace_folder() {
     assert!(e.contains("not a host name"), "{e}");
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_organisation_is_a_folder_that_takes_projects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fx = Fixture::new(&tmp.path().join("fx"));
+    fx.create_remote("pay", &[]).unwrap();
+    let k = start(tmp.path()).await;
+    let made = call(
+        &k,
+        "folder.make",
+        json!({ "parent": tmp.path(), "name": "Acme" }),
+    )
+    .await;
+    assert_eq!(made["existed"], false);
+    let org = made["path"].as_str().unwrap().to_owned();
+    assert_eq!(
+        call(&k, "folder.look", json!({ "path": org })).await["kind"],
+        "empty"
+    );
+
+    let url = fx.url("pay");
+    let got = call(
+        &k,
+        "project.clone",
+        json!({ "into": org, "url": url, "name": "pay" }),
+    )
+    .await;
+    assert!(
+        Path::new(got["path"].as_str().unwrap())
+            .join(".git")
+            .is_dir()
+    );
+    let twice = call_err(
+        &k,
+        "project.clone",
+        json!({ "into": org, "url": url, "name": "pay" }),
+    )
+    .await;
+    assert!(twice.contains("already in Acme"), "{twice}");
+    // A clone that fails leaves nothing behind.
+    let nowhere = format!("file://{}/none", tmp.path().display());
+    call_err(
+        &k,
+        "project.clone",
+        json!({ "into": org, "url": nowhere, "name": "none" }),
+    )
+    .await;
+    assert!(!Path::new(&org).join("none").exists());
+
+    let own = tmp.path().join("tool");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("pom.xml"), "<project/>").unwrap();
+    call(&k, "project.move", json!({ "into": org, "path": own })).await;
+    assert!(!own.exists());
+    let look = call(&k, "folder.look", json!({ "path": org })).await;
+    assert_eq!(look["kind"], "organisation");
+    assert_eq!(look["projects"].as_array().unwrap().len(), 2);
+    // Making it again only opens it.
+    let again = call(
+        &k,
+        "folder.make",
+        json!({ "parent": tmp.path(), "name": "Acme" }),
+    )
+    .await;
+    assert_eq!(again["existed"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_workspace_can_be_taken_away_and_a_full_one_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fx = Fixture::new(&tmp.path().join("fx"));
+    fx.create_remote("pay", &[]).unwrap();
+    let k = start(tmp.path()).await;
+    let a = call(&k, "workspace.create", json!({ "name": "Empty" })).await;
+    call(&k, "workspace.create", json!({ "name": "Full" })).await;
+    call(
+        &k,
+        "repo.open",
+        json!({ "ws": "full", "repo": "acme/pay", "url": fx.url("pay") }),
+    )
+    .await;
+    call(&k, "workspace.remove", json!({ "id": "empty" })).await;
+    assert!(!Path::new(a["root"].as_str().unwrap()).exists());
+    let no = call_err(&k, "workspace.remove", json!({ "id": "full" })).await;
+    assert!(no.contains("still holds 1"), "{no}");
+    let left = call(&k, "workspace.list", json!({})).await;
+    assert_eq!(left.as_array().unwrap().len(), 1);
+}

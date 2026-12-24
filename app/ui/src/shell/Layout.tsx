@@ -24,6 +24,7 @@ import {
   type Workspace,
 } from "../core/layout";
 import { openContextMenu } from "../core/menu";
+import { holds, orgHere } from "../core/places";
 import { areaOfFile } from "../editor/areas";
 import { isLibrary } from "../editor/library";
 import { dirtyFiles, goneFiles } from "../editor/state";
@@ -32,6 +33,7 @@ import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { fileKind } from "../views/fileKinds";
 import { VIEW_TYPES, viewTitle } from "../views/registry";
+import { AddWays } from "./PlaceSheet";
 import { folderOf, splitName, tabLabel } from "./tabLabel";
 import { stackMenu, tabMenu } from "./tabMenu";
 
@@ -423,6 +425,22 @@ const areaOfTab = (v: { type: string; props?: Record<string, string> }) =>
 
 /** What the centre shows with nothing open: the next steps and their keys. */
 function EmptyCentre() {
+  // An organisation without projects: the next step is the first of them.
+  return (
+    <Show when={holds()?.kind === "empty" && orgHere()} fallback={<NextSteps />}>
+      {(o) => (
+        <div class="welcome-page">
+          <div class="welcome-col">
+            <h2 class="home-title">Add the first project to {o().name}</h2>
+            <AddWays org={o()} />
+          </div>
+        </div>
+      )}
+    </Show>
+  );
+}
+
+function NextSteps() {
   return (
     <div class="empty-centre">
       <For each={START}>

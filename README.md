@@ -30,7 +30,7 @@ U0–U8.
 | `core-api` | local JSON-RPC 2.0 over WebSocket with session token |
 | `core-git` | typed wrapper over the git CLI: partial bare clones, worktrees, status |
 | `catalog-github` | GitHub / GitHub Enterprise repository catalog with ETag refresh |
-| `mod-workspaces` | built-in module: workspaces, catalog, worktrees, service groups, ghost refs |
+| `mod-workspaces` | built-in module: folders as organisations, workspaces, catalog, worktrees, service groups, ghost refs |
 | `core-syntax` | tree-sitter documents: tokens, outline, folding, symbols, imports, references |
 | `mod-lang-java`, `mod-lang-kotlin` | grammars and queries for Java and Kotlin |
 | `core-index` | cross-repo trigram text index, symbol index, file finder, Tier 0 resolution |
@@ -88,7 +88,8 @@ Methods: `kernel.info`, `ledger.record|query|verify`, `settings.get|set`,
 
 Workspace and repository commands go through `plugin.invoke`, for example
 `{"command":"repo.open","params":{"ws":"payments","repo":"acme/router"}}`:
-`workspace.create|list|switch|settings.get|settings.set`,
+`folder.look|home|make`, `project.clone|move`,
+`workspace.create|list|switch|remove|settings.get|settings.set`,
 `catalog.source.add|sync|list|pin|unpin|tag|untag`,
 `repo.open|dashboard|estate`, `group.save|list|delete|open`,
 `worktree.remove`, `ghost.list|check|restore`.

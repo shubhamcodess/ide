@@ -628,6 +628,20 @@ impl Git {
         result
     }
 
+    /// An ordinary clone with its whole history, as every other tool expects
+    /// one. Git takes a clone that failed away itself.
+    ///
+    /// # Errors
+    /// Git's refusal.
+    pub fn clone_to(&self, url: &str, dest: &Path, branch: Option<&str>) -> Result<(), GitError> {
+        let mut args = vec![OsStr::new("clone")];
+        if let Some(b) = branch {
+            args.extend([OsStr::new("--branch"), OsStr::new(b)]);
+        }
+        args.extend([OsStr::new("--"), OsStr::new(url), dest.as_os_str()]);
+        self.run(None, args).map(|_| ())
+    }
+
     /// Fetches all branches, pruning deleted ones, and refreshes `origin/HEAD`.
     ///
     /// # Errors

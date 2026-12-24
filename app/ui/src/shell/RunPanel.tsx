@@ -15,9 +15,11 @@ import {
   Show,
 } from "solid-js";
 import { keyCaps, keyFor } from "../core/keymap";
+import { inFolder } from "../core/layout";
 import { contextMenu, type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { openWeb } from "../core/os";
+import { holds } from "../core/places";
 import { call } from "../core/rpc";
 import {
   alive,
@@ -177,12 +179,15 @@ export function groupsOf(o: {
 }
 
 const mainRow = (root: string, main: string, spring = false): Row => ({
-  id: `main:${main}`,
+  id: `main:${root}:${main}`,
   name: main.split(/[.$]/).pop() ?? main,
   main,
   icon: spring ? "bean" : "play",
   root,
 });
+
+/** Projects asked for what they can start while no file is open. */
+const LOOKED_AT = 40;
 
 export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
   let box!: HTMLInputElement;
@@ -228,6 +233,19 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
       void candidates(here)
         .then((l) => setFound(l.map((c) => mainRow(here, c.main, c.kind === "spring_boot"))))
         .catch(() => undefined);
+    // No file open yet: whatever the projects of this folder can start.
+    else
+      for (const p of (holds()?.projects ?? []).slice(0, LOOKED_AT))
+        void candidates(p.path)
+          .then((l) =>
+            setFound((f) => [
+              ...f,
+              ...l
+                .filter((c) => !configs().some((x) => x.root === p.path && x.main === c.main))
+                .map((c) => mainRow(p.path, c.main, c.kind === "spring_boot")),
+            ]),
+          )
+          .catch(() => undefined);
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || contextMenu()) return;
       e.preventDefault();
@@ -252,7 +270,7 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
       here: configsOf(root()),
       file: file(),
       recent: recentTests().filter((c) => c.root === root()),
-      others: configs().filter((c) => c.root !== root()),
+      others: configs().filter((c) => c.root !== root() && inFolder(c.root)),
       found: found(),
     }),
   );

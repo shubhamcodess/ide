@@ -574,7 +574,7 @@ export function worktreeMenu(root: string, w: Worktree): MenuEntry[] {
       run: () => openView("git", { singleton: true, props: { root: w.path } }),
     },
     {
-      label: "Open it as a workspace",
+      label: "Open its folder here",
       disabled: w.missing,
       run: () => openFolder(w.path),
     },
@@ -616,7 +616,7 @@ async function openWorktree(root: string, branch: string, from?: string) {
         60_000,
       );
       const mine = d.repos.find((r) => r.worktrees.some((x) => x.path === root));
-      if (!mine) throw new Error("This repository is not in the workspace.");
+      if (!mine) throw new Error("This repository is not in the open folder.");
       const r = await call<{ path: string }>(
         "repo.open",
         { ws: w.space, repo: mine.repo, branch, from },

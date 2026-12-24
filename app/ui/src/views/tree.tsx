@@ -23,6 +23,7 @@ import { openView, ws } from "../core/layout";
 import { marks } from "../core/marks";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
+import { addProject, holds, orgHere } from "../core/places";
 import { settle } from "../core/read";
 import {
   onlyChanged,
@@ -46,6 +47,8 @@ import {
   problems,
   revealTick,
   setFilesTick,
+  setShowAt,
+  showAt,
   treeLines,
 } from "../editor/state";
 import { FileIcon, type FileKind } from "../kit/fileIcons";
@@ -482,6 +485,13 @@ export function FileTree(props: { root: string }) {
     }),
   );
 
+  createEffect(() => {
+    const at = showAt();
+    if (at?.root !== props.root) return;
+    setShowAt(null);
+    void reveal(at.path);
+  });
+
   const here = {
     root: props.root,
     here: () => {
@@ -660,6 +670,16 @@ export function FileTree(props: { root: string }) {
           </div>
         )}
       </Show>
+      <Show when={holds()?.kind === "empty" && holds()?.path === props.root && orgHere()}>
+        {(o) => (
+          <div class="tree-start">
+            <p class="fg2">No projects in {o().name} yet.</p>
+            <button type="button" class="btn" onClick={() => addProject(o())}>
+              Add projects
+            </button>
+          </div>
+        )}
+      </Show>
       <VirtualList
         items={rows()}
         rowHeight={ROW_H}
@@ -750,10 +770,7 @@ export function FileTree(props: { root: string }) {
 /** The files view type: the workspace folder's tree. */
 export function Files(props: ViewProps) {
   return (
-    <Show
-      when={props.ws.root}
-      fallback={<div class="editor-error">This workspace has no folder.</div>}
-    >
+    <Show when={props.ws.root} fallback={<div class="editor-error">It has no folder.</div>}>
       {(root) => <FileTree root={root()} />}
     </Show>
   );

@@ -453,7 +453,7 @@ export function SpringView(props: ViewProps) {
           <div class="view-empty">Nothing fits “{words().trim()}”.</div>
         </Match>
         <Match when={model() && !model()?.length}>
-          <div class="view-empty">No Spring application is in this workspace.</div>
+          <div class="view-empty">No Spring application is in the open folder.</div>
         </Match>
         <Match when={true}>
           <div class="view-empty">None here.</div>

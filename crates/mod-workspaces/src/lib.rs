@@ -6,14 +6,16 @@
 //! threads through [`core_git`].
 //!
 //! Commands (all take and return JSON):
-//! - `workspace.create|list|switch`, `workspace.settings.get|set`
+//! - `workspace.create|list|switch|remove`, `workspace.settings.get|set`
 //! - `catalog.source.add`, `catalog.sync`, `catalog.list`,
 //!   `catalog.pin|unpin|tag|untag`
 //! - `repo.open` (the §8.3 decision flow), `repo.dashboard`, `repo.estate`
 //! - `group.save|list|delete|open`
+//! - `folder.look|home|make`, `project.clone|move`: an organisation is a folder
 //! - `worktree.remove`, `ghost.list|check|restore`
 
 mod catalog;
+mod folder;
 mod local;
 mod projection;
 mod removal;
@@ -37,6 +39,7 @@ pub const COMMANDS: &[&str] = &[
     "workspace.create",
     "workspace.list",
     "workspace.switch",
+    "workspace.remove",
     "workspace.settings.get",
     "workspace.settings.set",
     "catalog.source.add",
@@ -57,6 +60,11 @@ pub const COMMANDS: &[&str] = &[
     "group.list",
     "group.delete",
     "group.open",
+    "folder.look",
+    "folder.home",
+    "folder.make",
+    "project.clone",
+    "project.move",
     "worktree.remove",
     "ghost.list",
     "ghost.check",
@@ -259,6 +267,12 @@ impl Module for WorkspacesModule {
             "workspace.create" => spaces::create(ctx, p).await,
             "workspace.list" => spaces::list(ctx).await,
             "workspace.switch" => spaces::switch(ctx, p).await,
+            "workspace.remove" => spaces::remove(ctx, p).await,
+            "folder.look" => folder::look_at(p).await,
+            "folder.home" => Ok(folder::home()),
+            "folder.make" => folder::make(p),
+            "project.clone" => folder::clone(self, ctx, p).await,
+            "project.move" => folder::bring(p).await,
             "workspace.settings.get" => spaces::settings_get(ctx, p).await,
             "workspace.settings.set" => spaces::settings_set(ctx, p).await,
             "catalog.source.add" => catalog::source_add(ctx, p).await,

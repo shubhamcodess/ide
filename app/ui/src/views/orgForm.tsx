@@ -83,7 +83,10 @@ export function OrgForm(props: {
       </label>
       <fieldset>
         <legend>Its repositories</legend>
-        <For each={sources()} fallback={<p class="meta">This workspace has none with a server.</p>}>
+        <For
+          each={sources()}
+          fallback={<p class="meta">The open folder has none with a server.</p>}
+        >
           {(s) => (
             <label class="org-pick">
               <input
@@ -94,7 +97,7 @@ export function OrgForm(props: {
               <span class="truncate">{s.owner}</span>
               <span class="meta">
                 {s.server}
-                {s.repos ? ` · ${s.repos} here` : " · none in this workspace"}
+                {s.repos ? ` · ${s.repos} here` : " · none in the open folder"}
               </span>
               <span class="meta">{elsewhere((o) => o.owners.includes(s.id))}</span>
             </label>

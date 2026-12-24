@@ -187,7 +187,7 @@ export function Find() {
   };
   const empty = () => {
     if (error() || rows().length) return "";
-    if (!find.query) return "Type to search every file in this workspace.";
+    if (!find.query) return "Type to search every file in the open folder.";
     if (searching() || !results()) return "";
     return find.include || find.exclude
       ? `Nothing matches “${find.query}” in the files you filtered to.`

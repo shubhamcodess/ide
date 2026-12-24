@@ -91,14 +91,12 @@ import { openNew } from "../views/newFile";
 import { VIEW_TYPES } from "../views/registry";
 import { askRename, deleteAll, onTree, paste, toClipboard } from "../views/treeActions";
 import { door, openKeys, pickKey } from "./access";
-import { createSpace, openSpace } from "./estate";
 import { cycleFocus, focusEditor } from "./focus";
 import { isMac, PRESET_NAMES, type PresetId, preset } from "./keymap";
 import {
   closeWorkspace,
   focusedView,
   moveView,
-  openFolder,
   openView,
   resetLayout,
   setLens,
@@ -112,9 +110,9 @@ import { openNewPull } from "./newPull";
 import { history, markRead, notify } from "./notify";
 import { pickFolder } from "./os";
 import { lineIn, openPicker, openSearch, type PickItem } from "./palette";
+import { addProject, openPlace, setSheet } from "./places";
 import { saveAppearancePref, saveAutoSave, savePreset } from "./prefs";
 import { askPull } from "./pulls";
-import { call } from "./rpc";
 import { runCommands } from "./runCommands";
 
 export interface Command {
@@ -223,34 +221,9 @@ function accentPicker() {
   });
 }
 
-/** Names and opens an empty workspace; repositories come from the catalog. */
-function newWorkspace() {
-  openPicker({
-    title: "New workspace",
-    placeholder: "Name, for example Payments Q1",
-    items: (q) => {
-      const name = q.trim();
-      return [
-        {
-          id: "new",
-          label: name ? `Create “${name}”` : "Type a name",
-          disabled: !name,
-          run: () =>
-            void createSpace(name)
-              .then((s) => {
-                openSpace(s);
-                openPage("catalog");
-              })
-              .catch((e: Error) => notify({ kind: "error", text: e.message })),
-        },
-      ];
-    },
-  });
-}
-
 async function openFolderCommand() {
   const picked = await pickFolder();
-  if (picked) return openFolder(picked);
+  if (picked) return openPlace(picked);
   if (picked === null) return; // cancelled in the native dialog
   openPicker({
     title: "Open folder",
@@ -264,14 +237,7 @@ async function openFolderCommand() {
         {
           id: path,
           label: `Open ${path}`,
-          description: "as a new workspace",
-          run: () => {
-            call("file.list", { root: path, path: "" })
-              .then(() => openFolder(path))
-              .catch(() =>
-                notify({ kind: "error", text: `Cannot open ${path}: the folder cannot be read.` }),
-              );
-          },
+          run: () => void openPlace(path),
         },
       ];
     },
@@ -855,7 +821,7 @@ export function commands(): Command[] {
     },
     {
       id: "ui.palette.workspaceSymbols",
-      title: "Go to class or symbol in workspace",
+      title: "Go to class or symbol in the open folder",
       category: "Go",
       run: () => openSearch("classes"),
     },
@@ -981,7 +947,7 @@ export function commands(): Command[] {
     },
     {
       id: "ui.open.estate",
-      title: "Home: workspaces and repositories",
+      title: "Home: organisations and projects",
       category: "View",
       run: () => openPage("estate"),
     },
@@ -992,7 +958,18 @@ export function commands(): Command[] {
       run: () => openPage("catalog"),
     },
     { id: "ui.open.start", title: "Set up", category: "Preferences", run: () => openPage("start") },
-    { id: "workspace.new", title: "New workspace…", category: "File", run: newWorkspace },
+    {
+      id: "workspace.new",
+      title: "New organisation…",
+      category: "File",
+      run: () => setSheet({ kind: "new" }),
+    },
+    {
+      id: "project.add",
+      title: "Add projects…",
+      category: "File",
+      run: () => addProject(),
+    },
     {
       id: "workspace.openFolder",
       title: "Open folder…",
@@ -1058,14 +1035,14 @@ export function commands(): Command[] {
     },
     {
       id: "ui.layout.reset",
-      title: "Reset this workspace's arrangement",
+      title: "Reset this window's arrangement",
       category: "View",
       run: resetLayout,
     },
     {
       id: "workspace.close",
-      title: "Close this workspace",
-      category: "Workspace",
+      title: "Close this folder",
+      category: "File",
       run: () => {
         const w = ws();
         if (w) closeWorkspace(w.id);
@@ -1253,7 +1230,7 @@ export function commands(): Command[] {
     list.push({
       id: `workspace.switch.${i}`,
       title: `Switch to ${w.name}`,
-      category: "Workspace",
+      category: "File",
       run: () => switchWorkspace(w.id),
     });
   }

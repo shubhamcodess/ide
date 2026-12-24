@@ -5,7 +5,7 @@
  * runs.
  */
 import { createSignal } from "solid-js";
-import { openView } from "./layout";
+import { inFolder, openView } from "./layout";
 import { notify } from "./notify";
 import { call, subscribe } from "./rpc";
 
@@ -180,7 +180,7 @@ export function stayWith(run: string) {
 /** The one kept although the open file is of another repository. */
 export const stayed = () => {
   const c = configs().find((x) => x.run === stays());
-  return c && c.root !== repoHere()?.root ? c : undefined;
+  return c && inFolder(c.root) && c.root !== repoHere()?.root ? c : undefined;
 };
 /** What the top bar and its keys start and stop. */
 export const chosen = (): Config | undefined => {

@@ -132,7 +132,7 @@ export async function showElsewhere(m: Meeting, own: Place[], at: { x: number; y
     if (!list.length)
       return notify({
         kind: "info",
-        text: `No ${own.length ? "other " : ""}repository of the open workspaces has the other side of ${m.method} ${m.path}.`,
+        text: `No ${own.length ? "other " : ""}repository of the open folders has the other side of ${m.method} ${m.path}.`,
       });
     openContextMenu(at.x, at.y, [{ heading: true, label: "In your repositories" }, ...rows(list)]);
   } catch (e) {
@@ -166,7 +166,7 @@ export async function goToEndpoint() {
     return notify({ kind: "error", text: say(e) });
   }
   if (!list.length)
-    return notify({ kind: "info", text: "No Spring endpoint is in this workspace." });
+    return notify({ kind: "info", text: "No Spring endpoint is in the open folder." });
   // What answers comes before what calls.
   list.sort((a, b) => Number(a.e.kind !== "server") - Number(b.e.kind !== "server"));
   openPicker({

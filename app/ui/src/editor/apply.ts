@@ -192,7 +192,7 @@ export async function readTexts(changes: Change[]) {
       continue;
     }
     const at = locate(p);
-    if (!at) throw new Error(`${p} is outside this workspace`);
+    if (!at) throw new Error(`${p} is outside the open folder`);
     if (kept) throw new Error(`save ${at.path} first`);
     try {
       const f = await call<{ text: string | null; version: string }>("file.read", at);
@@ -264,7 +264,7 @@ export async function applyEditSet(
     for (const c of whole) {
       const [from, to] = [c.from ?? "", c.to ?? ""];
       const [a, b] = [locate(from), locate(to)];
-      if (!b || (!a && c.kind === "move")) throw new Error(`${from} is outside this workspace`);
+      if (!b || (!a && c.kind === "move")) throw new Error(`${from} is outside the open folder`);
       if (c.kind === "move" && a) {
         await call("file.rename", { root: b.root, from: a.path, to: b.path });
         steps.push({ kind: "rename", root: b.root, from: a.path, to: b.path });
@@ -278,7 +278,7 @@ export async function applyEditSet(
     for (const r of preview.renamed) {
       const a = locate(r.from);
       const b = locate(r.to);
-      if (!a || !b) throw new Error(`${r.from} is outside this workspace`);
+      if (!a || !b) throw new Error(`${r.from} is outside the open folder`);
       await call("file.rename", { root: a.root, from: a.path, to: b.path });
       steps.push({ kind: "rename", root: a.root, from: a.path, to: b.path });
       announced.push({ path: r.from, kind: "deleted" }, { path: r.to, kind: "created" });
@@ -304,7 +304,7 @@ export async function applyEditSet(
       if (inEditor(f.path) || f.text === texts[f.path]) continue;
       const now = movedTo(f.path, whole);
       const at = locate(now);
-      if (!at) throw new Error(`${now} is outside this workspace`);
+      if (!at) throw new Error(`${now} is outside the open folder`);
       const known = versions.get(f.path);
       const w = await call<{ version: string }>("file.write", {
         ...at,
@@ -326,7 +326,7 @@ export async function applyEditSet(
     for (const p of preview.deleted) {
       if (moved(p)) continue;
       const at = locate(p);
-      if (!at) throw new Error(`${p} is outside this workspace`);
+      if (!at) throw new Error(`${p} is outside the open folder`);
       const d = await call<{ trash_id: string }>("file.delete", at);
       steps.push({ kind: "delete", trash: d.trash_id });
       announced.push({ path: p, kind: "deleted" });

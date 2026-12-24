@@ -126,6 +126,35 @@ pub(crate) async fn switch(ctx: &ModuleContext, p: Value) -> R<Value> {
     Ok(json!({ "active": p.id }))
 }
 
+/// Takes a workspace that holds nothing off the list, and its empty folder.
+pub(crate) async fn remove(ctx: &ModuleContext, p: Value) -> R<Value> {
+    let p: Id = params(p)?;
+    let name = require(ctx, &p.id).await?;
+    let held = query(
+        ctx,
+        "SELECT path FROM workspace_worktrees WHERE ws = ?1",
+        vec![json!(p.id)],
+    )
+    .await?
+    .len();
+    if held > 0 {
+        return Err(fail(format!(
+            "`{name}` still holds {held} repositories; remove them first"
+        )));
+    }
+    // Only an empty folder goes: what somebody put there stays on disk.
+    let root = crate::repos::worktree_root(ctx, &p.id).await?;
+    let _ = std::fs::remove_dir(&root);
+    record(
+        ctx,
+        "workspace.removed",
+        Some(&p.id),
+        json!({ "id": p.id, "name": name }),
+    )
+    .await?;
+    Ok(json!({ "removed": p.id, "left": root.exists().then_some(root) }))
+}
+
 pub(crate) async fn settings_set(ctx: &ModuleContext, p: Value) -> R<Value> {
     let p: SetParams = params(p)?;
     require(ctx, &p.ws).await?;

@@ -1,9 +1,10 @@
 import {
   type Component,
+  createComputed,
   createEffect,
   createSignal,
-  For,
   lazy,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -15,10 +16,10 @@ import { focusEditor } from "./core/focus";
 import { defineContext, resolveKeyDown, resolveKeyUp } from "./core/keymap";
 import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
+import { arrived, look, remember, setHere } from "./core/places";
 import { loadReview } from "./core/review";
 import { breakEdit, session } from "./editor/debug";
-import { filesTick, gitTick, work } from "./editor/state";
-import { Keys } from "./kit/Keys";
+import { filesChanged, filesTick, gitTick, setActiveFile, work } from "./editor/state";
 import { StatusLine, TopStrip } from "./shell/Chrome";
 import { ContextMenu } from "./shell/ContextMenu";
 import { Dock } from "./shell/Dock";
@@ -26,10 +27,12 @@ import { DragLabel } from "./shell/DragLabel";
 import { Hints } from "./shell/Hints";
 import { LensView, NodeView, PhoneShell } from "./shell/Layout";
 import { Palette } from "./shell/Palette";
+import { PlaceSheet } from "./shell/PlaceSheet";
 import { Search } from "./shell/Search";
 import { SignatureSheet } from "./shell/SignatureSheet";
 import { Toasts } from "./shell/Toasts";
 import { TrustBar } from "./shell/TrustBar";
+import { Welcome } from "./views/welcome";
 
 const PHONE = "(max-width: 760px)";
 
@@ -71,33 +74,6 @@ function Page() {
         </div>
       )}
     </Show>
-  );
-}
-
-const WELCOME = [
-  { label: "Open folder", id: "workspace.openFolder" },
-  { label: "Repositories on GitHub", id: "ui.open.catalog" },
-  { label: "Home", id: "ui.open.estate" },
-  { label: "Show all commands", id: "ui.palette.commands" },
-  { label: "Settings", id: "ui.settings.open" },
-  { label: "Keymap", id: "ui.keymap.open" },
-  { label: "Colour theme", id: "ui.theme.pick" },
-];
-
-/** No workspace yet: the first steps and their keys. */
-function Welcome() {
-  return (
-    <div class="welcome">
-      <div class="welcome-title">No folder open</div>
-      <For each={WELCOME}>
-        {(w) => (
-          <button type="button" class="empty-row" onClick={() => runCommand(w.id)}>
-            <span>{w.label}</span>
-            <Keys command={w.id} />
-          </button>
-        )}
-      </For>
-    </div>
   );
 }
 
@@ -148,6 +124,35 @@ export default function App() {
   const onDrop = (e: DragEvent) => {
     if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
   };
+  // Another folder: nothing of the one before stays in the top bar or the status line.
+  createComputed(
+    on(
+      () => ws()?.id,
+      (id, was) => {
+        if (was && id !== was) setActiveFile(null);
+      },
+    ),
+  );
+  // What the open folder holds; asked again when files or projects came or went.
+  createEffect(on(arrived, filesChanged, { defer: true }));
+  createEffect(
+    on([() => ws()?.root, filesTick], ([root]) => {
+      if (!root) return setHere(null);
+      void look(root).then(
+        (l) => ws()?.root === root && setHere(l),
+        () => {},
+      );
+    }),
+  );
+  createEffect(
+    on(
+      () => ws()?.id,
+      () => {
+        const w = ws();
+        if (w?.root && !w.space) remember(w.root, w.name);
+      },
+    ),
+  );
   // Whether the open folder is a review copy, and how far it got.
   createEffect(() => {
     gitTick();
@@ -197,6 +202,7 @@ export default function App() {
       <StatusLine />
       <Search />
       <Palette />
+      <PlaceSheet />
       <Toasts />
       <Show when={breakEdit()}>
         <BreakPanel />

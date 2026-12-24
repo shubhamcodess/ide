@@ -91,6 +91,12 @@ export { state };
 export const ws = (): Workspace | undefined =>
   state.workspaces.find((w) => w.id === state.active) ?? state.workspaces[0];
 
+/** Whether a path is in the open folder. */
+export const inFolder = (path: string) => {
+  const root = ws()?.root;
+  return !!root && (path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`));
+};
+
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 function update(fn: (w: Workspace) => void) {
   const id = state.active;

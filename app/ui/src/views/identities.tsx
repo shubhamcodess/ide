@@ -28,7 +28,7 @@ export function CommitsAs(props: {
   org?: Org;
   identities: Identity[];
   rules: IdRule[];
-  /** Folders of its repositories in this workspace. */
+  /** Folders of its repositories in the open folder. */
   roots: string[];
   onNew: (after: (id: string) => void) => void;
 }) {

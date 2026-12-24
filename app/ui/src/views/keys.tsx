@@ -457,7 +457,7 @@ export function KeysPage() {
                     ? `They could not be read: ${String(here.error?.message)}`
                     : here.loading
                       ? "Asking which account opens them…"
-                      : "None in this workspace."}
+                      : "None in the open folder."}
                 </div>
               }
             >

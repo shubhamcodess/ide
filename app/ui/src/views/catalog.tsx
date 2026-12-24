@@ -1,6 +1,6 @@
 /**
  * Repositories: everything the person's GitHub sign-in can see, filtered as
- * they type, and opened (cloned when needed) into a workspace, several at once.
+ * they type, and cloned into an organisation, several at once.
  */
 
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
@@ -9,7 +9,6 @@ import { failed, isRefusal, refused } from "../core/access";
 import {
   ago,
   type CatalogRepo,
-  createSpace,
   filterCatalog,
   loadSpaces,
   openSpace,
@@ -17,9 +16,19 @@ import {
   type Space,
   spaces,
 } from "../core/estate";
-import { ws } from "../core/layout";
+import { openFolder, state, ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
+import {
+  clone,
+  clones,
+  closedBefore,
+  type Org,
+  orgHere,
+  setSheet,
+  takesProjects,
+  tidy,
+} from "../core/places";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { Icon } from "../kit/icons";
@@ -37,43 +46,50 @@ interface Opened {
   existing?: { ws: string };
 }
 
+/** Opens an organisation, whichever way it is kept. */
+const show = (o: Org) =>
+  o.space ? openSpace({ id: o.space, name: o.name, root: o.root }) : openFolder(o.root);
+
 const ROW = 30;
 /** Clones at a time: the network, not the machine, is the limit. */
 const AT_ONCE = 3;
 
-/** Picks or names the workspace that repositories open into. */
-export function pickSpace(done: (s: Space) => void) {
+/** Picks where repositories go: an open organisation, one from before, or a new one. */
+export function pickPlace(done: (o: Org) => void) {
   openPicker({
-    title: "Open into",
-    placeholder: "Workspace, or a name for a new one",
-    items: (q) => {
-      const name = q.trim();
-      const list = spaces()
-        .filter((s) => s.name.toLowerCase().includes(name.toLowerCase()))
-        .map((s) => ({
-          id: s.id,
-          label: s.name,
-          description: s.repos ? `${s.repos} repositories` : "empty",
-          run: () => done(s),
-        }));
-      const known = spaces().some((s) => s.name.toLowerCase() === name.toLowerCase());
-      if (!name || known) return list;
+    title: "Put them into",
+    placeholder: "Organisation",
+    items: () => {
+      const open: Org[] = state.workspaces.flatMap((w) =>
+        w.root && !(w.id === ws()?.id && !takesProjects())
+          ? [{ name: w.name, root: w.root, space: w.space }]
+          : [],
+      );
+      const kept: Org[] = spaces()
+        .filter((s) => !open.some((o) => o.space === s.id))
+        .map((s) => ({ name: s.name, root: s.root, space: s.id }));
+      const all = [...open, ...kept];
+      const before = closedBefore()
+        .filter((b) => !all.some((o) => o.root === b.root))
+        .map((b): Org => ({ name: b.name, root: b.root }));
       return [
-        ...list,
+        ...[...all, ...before].map((o) => ({
+          id: o.root,
+          label: o.name,
+          description: tidy(o.root),
+          run: () => done(o),
+        })),
         {
           id: "new",
-          label: `New workspace “${name}”`,
-          run: () =>
-            void createSpace(name)
-              .then(done)
-              .catch((e: Error) => notify({ kind: "error", text: e.message })),
+          label: "New organisation…",
+          run: () => queueMicrotask(() => setSheet({ kind: "new", after: done })),
         },
       ];
     },
   });
 }
 
-export function Catalog(props: { onOpened?: (s: Space) => void }) {
+export function Catalog() {
   const [sources, { refetch: again }] = createRead(() =>
     call<{ sources: Source[]; cli: boolean }>("catalog.source.list", {}),
   );
@@ -96,14 +112,12 @@ export function Catalog(props: { onOpened?: (s: Space) => void }) {
   );
   const [ticked, setTicked] = createSignal<ReadonlySet<string>>(new Set<string>());
   const [jobs, setJobs] = createStore<Record<string, Job>>({});
-  const [target, setTarget] = createSignal<Space | null>(null);
+  const [target, setTarget] = createSignal<Org | null>(orgHere());
   const [branch, setBranch] = createSignal("");
   const [syncing, setSyncing] = createSignal(false);
 
   onMount(() => {
-    void loadSpaces()
-      .then((list) => setTarget(list.find((s) => s.id === ws()?.space) ?? list[0] ?? null))
-      .catch(() => {});
+    void loadSpaces().catch(() => {});
   });
 
   const tick = (r: CatalogRepo) => {
@@ -143,13 +157,22 @@ export function Catalog(props: { onOpened?: (s: Space) => void }) {
       a.localeCompare(b),
     );
 
-  /** One repository into the workspace, with the choice of §8.3 when its branch is elsewhere. */
-  const open = async (repo: string, into: Space, mode?: "new") => {
+  /** One repository into the organisation; a workspace of the daemon has the choice of §8.3. */
+  const open = async (repo: string, into: Org, mode?: "new") => {
     setJobs(repo, { state: "working", text: "Getting it…" });
+    if (!into.space) {
+      const here = await clone(into, repo, branch().trim() || undefined);
+      const why = clones().find((c) => c.into === into.root && c.url === repo)?.failed;
+      setJobs(
+        repo,
+        here ? { state: "ready", text: "ready" } : { state: "failed", text: why ?? "not cloned" },
+      );
+      return;
+    }
     try {
       const r = await call<Opened>(
         "repo.open",
-        { ws: into.id, repo, ...(branch().trim() ? { branch: branch().trim() } : {}), mode },
+        { ws: into.space, repo, ...(branch().trim() ? { branch: branch().trim() } : {}), mode },
         1_800_000,
       );
       if (isRefusal(r)) {
@@ -165,7 +188,7 @@ export function Catalog(props: { onOpened?: (s: Space) => void }) {
       setJobs(repo, { state: "failed", text: e instanceof Error ? e.message : String(e) });
     }
   };
-  const openAll = async (into: Space) => {
+  const openAll = async (into: Org) => {
     const queue = [...ticked()];
     for (const r of queue) setJobs(r, { state: "waiting" });
     setTicked(new Set<string>());
@@ -173,17 +196,18 @@ export function Catalog(props: { onOpened?: (s: Space) => void }) {
       for (let r = queue.shift(); r; r = queue.shift()) await open(r, into);
     };
     await Promise.all(Array.from({ length: AT_ONCE }, worker));
-    await loadSpaces();
+    if (into.space) await loadSpaces();
     const bad = Object.values(jobs).filter((j) => j.state === "failed").length;
-    if (props.onOpened && !bad) props.onOpened(into);
-    else
-      notify({
-        kind: bad ? "error" : "success",
-        text: bad
-          ? `${bad} could not be opened; the rest are in ${into.name}.`
-          : `Ready in ${into.name}.`,
-        actions: [{ label: "Open workspace", run: () => openSpace(into) }],
-      });
+    notify({
+      kind: bad ? "error" : "success",
+      text: bad
+        ? `${bad} could not be cloned; the rest are in ${into.name}.`
+        : `Ready in ${into.name}.`,
+      actions:
+        ws()?.root === into.root
+          ? undefined
+          : [{ label: `Open ${into.name}`, run: () => show(into) }],
+    });
   };
   /** Service groups: repositories that go together, ticked in one go. */
   const groups = async () => {
@@ -231,9 +255,9 @@ export function Catalog(props: { onOpened?: (s: Space) => void }) {
     const into = target();
     if (into) void openAll(into);
     else
-      pickSpace((s) => {
-        setTarget(s);
-        void openAll(s);
+      pickPlace((o) => {
+        setTarget(o);
+        void openAll(o);
       });
   };
   const pin = async (r: CatalogRepo) => {
@@ -372,7 +396,7 @@ export function Catalog(props: { onOpened?: (s: Space) => void }) {
           </Show>
           <div class="home-foot">
             <span class="grow meta">
-              {ticked().size ? `${ticked().size} chosen` : "Tick repositories to open them"}
+              {ticked().size ? `${ticked().size} chosen` : "Tick the repositories you work on"}
             </span>
             <input
               class="input cat-branch"
@@ -382,12 +406,12 @@ export function Catalog(props: { onOpened?: (s: Space) => void }) {
               spellcheck={false}
               onInput={(e) => setBranch(e.currentTarget.value)}
             />
-            <button type="button" class="btn" onClick={() => pickSpace(setTarget)}>
-              {target()?.name ?? "Choose workspace"}
+            <button type="button" class="btn" onClick={() => pickPlace(setTarget)}>
+              {target() ? `Into ${target()?.name}` : "Choose where"}
               <Icon name="chevron" size={12} />
             </button>
             <button type="button" class="btn primary" disabled={!ticked().size} onClick={start}>
-              Open
+              Clone
             </button>
           </div>
         </Show>
@@ -416,7 +440,7 @@ function JobState(props: { job?: Job; repo: CatalogRepo; onCopy: () => void }) {
               </span>
             }
           >
-            <span>In {other()?.name ?? "another workspace"}: </span>
+            <span>In {other()?.name ?? "another place"}: </span>
             <button type="button" class="hc-link" onClick={props.onCopy}>
               second copy here
             </button>

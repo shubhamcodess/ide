@@ -68,6 +68,9 @@ export function tookQuietly(file: string): boolean {
 /** Bumped by "Select opened file" to reveal even when the file did not change. */
 export const [revealTick, setRevealTick] = createSignal(0);
 
+/** A file or folder the file tree shows and picks once, such as a project clicked on Home. */
+export const [showAt, setShowAt] = createSignal<{ root: string; path: string } | null>(null);
+
 /** Structure of the active editor's file (for the Structure view and `@` in the palette). */
 export const [activeOutline, setActiveOutline] = createSignal<OutlineItem[]>([]);
 

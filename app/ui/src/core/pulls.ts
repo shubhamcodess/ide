@@ -220,7 +220,7 @@ export async function openPull(ref: { number: number; repo?: string; server?: st
       notify({
         kind: "info",
         text: ref.repo
-          ? `${ref.repo} is not in this workspace.`
+          ? `${ref.repo} is not in the open folder.`
           : "No repository here has a server with pull requests.",
       });
     else if (fit.length === 1) showPull({ ...one, number: ref.number });

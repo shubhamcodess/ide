@@ -6,6 +6,7 @@ import { PRESET_NAMES, pendingChord, preset } from "../core/keymap";
 import { state, switchWorkspace, ws } from "../core/layout";
 import { unread } from "../core/notify";
 import { openSearch } from "../core/palette";
+import { closedBefore, openPlace, orgHere, tidy } from "../core/places";
 import { status } from "../core/rpc";
 import { encodingLabel } from "../editor/encoding";
 import { goTo } from "../editor/goto";
@@ -30,13 +31,15 @@ export function TopStrip(props: { phone: boolean }) {
       </div>
       <div class="ws-switch">
         <button type="button" class="btn ghost ws-btn" onClick={() => setWsMenu(!wsMenu())}>
-          {ws()?.name ?? "No workspace"}
+          {ws()?.name ?? "Open your code"}
           <Icon name="chevron" size={14} />
         </button>
         <Show when={wsMenu()}>
           <div class="scrim" onPointerDown={() => setWsMenu(false)} />
           <div class="menu pop ws-menu" role="menu">
-            <div class="section-label menu-label">Workspaces</div>
+            <Show when={state.workspaces.length}>
+              <div class="section-label menu-label">Open</div>
+            </Show>
             <For each={state.workspaces}>
               {(w, i) => (
                 <button
@@ -51,16 +54,51 @@ export function TopStrip(props: { phone: boolean }) {
                   <span class="grow">
                     <span>{w.name}</span>
                     <br />
-                    <span class="fg3 truncate">{w.space ? "workspace" : (w.root ?? "")}</span>
+                    <span class="fg3 truncate">{tidy(w.root ?? "")}</span>
                   </span>
                   <Keys command={`workspace.switch.${i() + 1}`} />
                 </button>
               )}
             </For>
-            <hr />
-            <For
-              each={["ui.open.estate", "ui.open.catalog", "workspace.new", "workspace.openFolder"]}
-            >
+            <Show when={closedBefore().length}>
+              <hr />
+              <div class="section-label menu-label">Open again</div>
+              <For each={closedBefore().slice(0, 4)}>
+                {(b) => (
+                  <button
+                    type="button"
+                    class="menu-item"
+                    title={b.root}
+                    onClick={() => {
+                      setWsMenu(false);
+                      void openPlace(b.root);
+                    }}
+                  >
+                    <span class="grow truncate">{b.name}</span>
+                    <span class="menu-meta truncate">{tidy(b.root)}</span>
+                  </button>
+                )}
+              </For>
+            </Show>
+            <Show when={orgHere() || state.workspaces.length || closedBefore().length}>
+              <hr />
+            </Show>
+            <Show when={orgHere()}>
+              {(o) => (
+                <button
+                  type="button"
+                  class="menu-item"
+                  onClick={() => {
+                    setWsMenu(false);
+                    runCommand("project.add");
+                  }}
+                >
+                  <span class="grow truncate">Add projects to {o().name}…</span>
+                  <Keys command="project.add" />
+                </button>
+              )}
+            </Show>
+            <For each={["workspace.openFolder", "workspace.new", "ui.open.estate"]}>
               {(id) => (
                 <button
                   type="button"

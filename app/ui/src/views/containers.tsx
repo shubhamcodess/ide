@@ -390,14 +390,14 @@ export function Containers(props: ViewProps) {
         run: () =>
           void pickFile(
             ["dockerfile", "containerfile"],
-            "No Dockerfile is in this workspace.",
+            "No Dockerfile is in the open folder.",
             dockerBuild,
           ),
       },
       {
         label: "Start a compose file…",
         run: () =>
-          void pickFile(["compose"], "No compose file is in this workspace.", (f) => {
+          void pickFile(["compose"], "No compose file is in the open folder.", (f) => {
             void startFile(f);
           }),
       },
@@ -444,7 +444,7 @@ export function Containers(props: ViewProps) {
     return {
       label: "Open its compose file",
       disabled: !f,
-      reason: "It is not in this workspace",
+      reason: "It is not in the open folder",
       run: () => f && goTo(f.root, f.path, 1),
     };
   };
