@@ -15,51 +15,181 @@ import {
   type Thread,
 } from "../core/perf";
 import { bytes, share } from "../core/units";
-import { READ } from "../editor/springLive";
+import {
+  type ConfigValues,
+  fileOf,
+  type LiveGroup,
+  originOf,
+  ownBy,
+  READ,
+  shownWith,
+} from "../editor/springLive";
+import { rowsOf } from "../views/springRunning";
 import { todoIn } from "../views/todo";
 
 describe("what a running application says", () => {
+  const about = { own: ownBy("com.corp.ShopKt"), context: "/shop", files: [] as ConfigValues[] };
   it("shows the setting that counts, and which are overridden", () => {
-    const [profiles, first, second] = READ.env({
-      activeProfiles: ["dev"],
-      propertySources: [
-        { name: "systemProperties", properties: { "server.port": { value: "9000" } } },
-        {
-          name: "Config resource 'class path resource [application.yml]' via location 'x'",
-          properties: {
-            "server.port": {
-              value: 8080,
-              origin: "class path resource [application.yml] - 3:9",
-            },
-            "a.b": { value: "******", origin: "class path resource [application.yml] - 5:9" },
-          },
-        },
-      ],
+    const files: ConfigValues[] = [
+      {
+        path: "api/src/main/resources/application.yml",
+        module: "api",
+        entries: [
+          { key: "server.port", value: "8080", line: 2, hidden: false },
+          { key: "db.password", value: "", line: 4, hidden: true },
+          { key: "shop.name", value: "tea", line: 6, hidden: false },
+        ],
+      },
+    ];
+    const at = (line: number) => ({
+      value: "******",
+      origin: `class path resource [application.yml] - ${line}:9`,
     });
+    const [profiles, file, jvm] = READ.env(
+      {
+        activeProfiles: ["dev"],
+        propertySources: [
+          { name: "systemProperties", properties: { "server.port": { value: "9000" } } },
+          {
+            name: "Config resource 'class path resource [application.yml]' via location 'x'",
+            properties: { "server.port": at(3), "db.password": at(5), "shop.name": at(7) },
+          },
+        ],
+      },
+      { ...about, files },
+    );
     expect(profiles?.lines[0]?.text).toBe("dev");
-    expect(first?.lines[0]).toMatchObject({ meta: "9000", note: "" });
-    expect(second?.lines.map((l) => l.note)).toEqual(["overridden", "application.yml:5"]);
+    // The files one writes stand first, although the JVM's word counts more.
+    expect([file?.name, jvm?.name, jvm?.quiet]).toEqual([
+      "application.yml",
+      "JVM properties",
+      true,
+    ]);
+    expect(file?.lines.map((l) => [l.meta, l.note, !!l.dim])).toEqual([
+      ["8080", "overridden by JVM properties", true],
+      ["hidden", "line 5", false],
+      ["tea", "line 7", false],
+    ]);
+    expect(jvm?.lines[0]).toMatchObject({ meta: "9000", note: "" });
   });
-  it("puts the person's beans before the framework's", () => {
-    const [app] = READ.beans({
-      contexts: {
-        shop: {
-          beans: {
-            a: { scope: "singleton", type: "org.springframework.X", dependencies: [] },
-            z: { scope: "singleton", type: "com.corp.Price$$SpringCGLIB$$0", dependencies: ["a"] },
+  it("finds the file Spring names", () => {
+    const f = (path: string) => ({ path, module: null, entries: [] });
+    const all = [f("a/src/main/resources/application.yml"), f("config/application.yml")];
+    expect(fileOf({ file: "application.yml" }, all)).toBe(all[0]);
+    expect(fileOf({ file: "/work/shop/config/application.yml" }, all)).toBe(all[1]);
+    expect(fileOf({ file: "other.yml" }, all)).toBeUndefined();
+    expect(originOf("class path resource [a.yml] from x.jar - 3:9")).toEqual({
+      file: "a.yml",
+      line: 3,
+    });
+    expect(originOf('System Environment Property "PATH"')).toBeUndefined();
+  });
+  it("keeps the person's beans apart, with who needs whom", () => {
+    const [own, rest] = READ.beans(
+      {
+        contexts: {
+          shop: {
+            beans: {
+              a: { scope: "singleton", type: "org.springframework.X", dependencies: [] },
+              z: {
+                scope: "singleton",
+                type: "com.corp.Price$$SpringCGLIB$$0",
+                resource: "file [/w/target/classes/com/corp/Price.class]",
+                dependencies: ["a", "clock"],
+              },
+              clock: {
+                scope: "singleton",
+                type: "java.time.Clock$SystemClock",
+                resource: "class path resource [com/corp/Config.class]",
+                dependencies: [],
+              },
+            },
           },
         },
       },
-    });
-    expect(app?.lines.map((l) => l.text)).toEqual(["z", "a"]);
-    expect(app?.lines[0]).toMatchObject({ type: "com.corp.Price", note: "needs 1" });
+      about,
+    );
+    expect(own?.lines.map((l) => l.text)).toEqual(["clock", "z"]);
+    expect(own?.lines[0]).toMatchObject({ maker: "com.corp.Config", usedBy: ["z"] });
+    expect(own?.lines[1]).toMatchObject({ type: "com.corp.Price", note: "needs 2" });
+    expect(own?.lines[1]?.maker).toBeUndefined();
+    expect(rest).toMatchObject({ quiet: true, lines: [{ text: "a", usedBy: ["z"] }] });
+    // An opened bean has them under it; a closed group only its title.
+    const rows = rowsOf(
+      [own, rest] as LiveGroup[],
+      "",
+      new Set(),
+      new Set([own?.lines[1]?.id ?? ""]),
+    );
+    expect(rows.map((r) => r.head ?? r.tie?.name ?? r.line?.text)).toEqual([
+      "Your beans",
+      "clock",
+      "z",
+      "a",
+      "clock",
+      "From Spring and libraries",
+    ]);
   });
-  it("names what is down", () => {
-    const [h] = READ.health({
-      status: "DOWN",
-      components: { db: { status: "DOWN", details: { error: "refused" } } },
+  it("lists addresses with the path they begin with", () => {
+    const on = (methods: string[], patterns: string[]) => ({
+      requestMappingConditions: { methods, patterns, consumes: [], produces: [], params: [] },
     });
-    expect(h?.lines[1]).toMatchObject({ text: "db", bad: true, meta: "error: refused" });
+    const [own, rest] = READ.mappings(
+      {
+        contexts: {
+          shop: {
+            mappings: {
+              servlets: [{ name: "x" }],
+              dispatcherServlets: {
+                dispatcherServlet: [
+                  {
+                    handler: "e",
+                    details: {
+                      ...on([], ["/error"]),
+                      handlerMethod: { className: "org.springframework.E", name: "e" },
+                    },
+                  },
+                  {
+                    handler: "h",
+                    details: {
+                      ...on(["GET"], ["/orders/{id}"]),
+                      handlerMethod: { className: "com.corp.Orders", name: "one" },
+                    },
+                  },
+                  { handler: "ResourceHttpRequestHandler [x]", predicate: "/**" },
+                ],
+              },
+            },
+          },
+        },
+      },
+      about,
+    );
+    expect(own?.lines).toMatchObject([
+      { tag: "GET", text: "/shop/orders/{id}", meta: "Orders.one", method: "one" },
+    ]);
+    expect(own?.lines[0]?.ask).toEqual({ method: "GET", path: "/shop/orders/{id}" });
+    expect(rest?.lines.map((l) => l.text)).toEqual(["/**", "/shop/error"]);
+  });
+  it("names what is down, also inside a part", () => {
+    const [h] = READ.health(
+      {
+        status: "DOWN",
+        components: {
+          db: {
+            status: "DOWN",
+            components: { main: { status: "DOWN", details: { error: "refused" } } },
+          },
+        },
+      },
+      about,
+    );
+    expect(h?.lines[2]).toMatchObject({ text: "db › main", bad: true, meta: "error: refused" });
+  });
+  it("opens what is missing and keeps what was shown", () => {
+    expect(shownWith(["prometheus", "health"])["management.endpoints.web.exposure.include"]).toBe(
+      "health,info,beans,env,mappings,prometheus",
+    );
   });
 });
 

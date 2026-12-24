@@ -214,6 +214,28 @@ async fn logs_restart_and_a_failed_start() {
         (Some(200), Some("ok")),
         "{a}"
     );
+    // Its actuator is asked where it said that it is.
+    let a = call(&k, "run.actuator", json!({ "run": "api", "part": "beans" })).await;
+    assert_eq!(
+        (
+            a["status"].as_u64(),
+            a["body"].as_str(),
+            a["context"].as_str()
+        ),
+        (Some(200), Some("{\"contexts\":{}}"), Some("/shop")),
+        "{a}"
+    );
+    let a = call(&k, "run.actuator", json!({ "run": "api", "part": "env" })).await;
+    assert_eq!(a["status"], 404, "{a}");
+    assert_eq!(
+        (&a["has"], &a["shows"]),
+        (&json!(true), &json!(["beans", "health"]))
+    );
+    assert!(
+        err(&k, "run.actuator", json!({ "run": "api", "part": "../x" }))
+            .await
+            .contains("one word")
+    );
     assert!(
         err(
             &k,

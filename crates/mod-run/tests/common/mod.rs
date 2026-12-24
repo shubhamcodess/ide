@@ -45,6 +45,20 @@ public class Svc {
             ex.getResponseBody().write(b);
             ex.close();
         });
+        // What Spring answers about itself, on a port of its own.
+        HttpServer m = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        m.createContext("/", ex -> {
+            String path = ex.getRequestURI().getPath();
+            boolean index = path.equals("/manage"), beans = path.equals("/manage/beans");
+            byte[] b = (index ? "{\"_links\":{\"self\":{},\"beans\":{},\"health\":{},\"health-path\":{}}}" : "{\"contexts\":{}}").getBytes();
+            ex.sendResponseHeaders(index || beans ? 200 : 404, b.length);
+            ex.getResponseBody().write(b);
+            ex.close();
+        });
+        m.start();
+        System.out.println("Tomcat started on port " + port + " (http) with context path '/shop'");
+        System.out.println("Exposing 2 endpoints beneath base path '/manage'");
+        System.out.println("Tomcat started on port " + m.getAddress().getPort() + " (http) with context path '/'");
         s.start();
         System.out.println("2026-12-16 10:00:01.000  INFO 1 --- [main] demo.Svc : Started svc on port " + s.getAddress().getPort());
         long n = 0;

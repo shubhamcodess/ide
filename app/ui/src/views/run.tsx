@@ -28,8 +28,10 @@ import { explain } from "../core/startFailure";
 import { copyText } from "../editor/gitActions";
 import { goTo } from "../editor/goto";
 import { whyEnded } from "../editor/logPaint";
+import type { LivePart } from "../editor/springLive";
 import { Icon } from "../kit/icons";
 import { createRunLog } from "./runLog";
+import { SpringRunning } from "./springRunning";
 
 /** Ended ones taken out of the list, by the start they are of. */
 const [gone, setGone] = createSignal<Record<string, number>>({});
@@ -131,6 +133,9 @@ const WAITS: Record<string, string> = {
     "Asking Maven or Gradle for the libraries. This takes a minute or two the first time, then never again until the build files change.",
   "Attaching the debugger": "It runs. The debugger is joining it.",
 };
+
+/** What is shown of a Spring application: its log, or what is inside. */
+const [inside, setInside] = createSignal<LivePart | "log">("log");
 
 export function RunView() {
   const now = () => configs().find((c) => c.run === shownRun());
@@ -236,6 +241,12 @@ export function RunView() {
     ];
     openContextMenu(at.left, at.bottom, items);
   };
+  /** A Spring application that runs can be looked into; once it ends its log is left. */
+  const spring = createMemo(() => {
+    const c = now();
+    return c?.kind === "spring_boot" && alive(run()) && !preparing()[c.run] ? c : undefined;
+  });
+  const part = () => (spring() ? inside() : "log");
   const act = (f: (c: Config) => void) => () => {
     const c = now();
     if (c) f(c);
@@ -400,7 +411,9 @@ export function RunView() {
               )}
             </Show>
             <span class="meta truncate grow">{more()}</span>
-            <out.Tools />
+            <Show when={part() === "log"}>
+              <out.Tools />
+            </Show>
           </div>
           <Show when={failure()}>
             <Failure config={now()} text={failure() ?? ""} />
@@ -427,8 +440,14 @@ export function RunView() {
               </button>
             )}
           </Show>
-          <out.Lines />
-          <log.Tell />
+          <Show when={spring()}>
+            {(c) => <SpringRunning config={c()} part={part()} setPart={setInside} log />}
+          </Show>
+          {/* It stays in the page, so that one finds it as one left it. */}
+          <div class="run-log" hidden={part() !== "log"}>
+            <out.Lines />
+            <log.Tell />
+          </div>
         </div>
       </Show>
     </div>

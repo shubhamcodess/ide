@@ -235,6 +235,20 @@ async fn an_application_is_read_checked_and_completed() {
     let found = messages(&call(&k, "spring.check", f(&format!("{SRC}/ShopProperties.java"))).await);
     assert!(found[0].starts_with("Not registered"));
 
+    let v = call(&k, "spring.values", json!({ "root": root })).await;
+    let yml_values = v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "src/main/resources/application.yml")
+        .unwrap();
+    let mut limit = yml_values["entries"].as_array().unwrap().iter();
+    let limit = limit.find(|e| e["key"] == "shop.limit").unwrap();
+    assert_eq!((&limit["value"], &limit["line"]), (&json!("5"), &json!(8)));
+    // A password is said to be there, and nothing more.
+    assert!(!v.to_string().contains("abc"), "{v}");
+    assert!(v.to_string().contains("shop.db-password"), "{v}");
+
     let v = call(&k, "spring.check", f("src/main/resources/application.yml")).await;
     let found = messages(&v);
     println!("{found:#?}");

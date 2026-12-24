@@ -396,6 +396,19 @@ export async function askEndpoint(e: { method: string; path: string }, file: str
   show(`e:${method} ${req.url}`, () => ({ req, from: "" }));
   front();
 }
+/** Opens the window with an address of an application that runs. */
+export function askRun(run: string, method: string, url: string) {
+  const writes = ["POST", "PUT", "PATCH"].includes(method);
+  const req = blank({
+    place: placeNow(),
+    run,
+    method,
+    url,
+    body: { kind: writes ? "json" : "none", text: writes ? "{\n  \n}" : "", fields: [] },
+  });
+  show(`e:${run} ${method} ${url}`, () => ({ req, from: "" }));
+  front();
+}
 /** Opens the window for an application. */
 export async function askAt(run: string | undefined, port: number) {
   await refreshRuns().catch(() => undefined);

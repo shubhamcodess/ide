@@ -90,6 +90,10 @@ struct State {
     began: u64,
     ready_ms: Option<u64>,
     ports: BTreeMap<String, u16>,
+    /// Every server it said it started, with the path its addresses begin with.
+    servers: Vec<(u16, String)>,
+    /// Where Spring said it answers about itself.
+    actuator: Option<String>,
     debug_port: Option<u16>,
     projected_mb: u64,
     java: String,
@@ -311,6 +315,7 @@ pub(crate) async fn invoke(
         }
         "run.usage" => spent(r, ctx, p).await,
         "run.request" => request(r, ctx, p).await,
+        "run.actuator" => actuator(r, ctx, p).await,
         "run.address" => {
             #[derive(Deserialize)]
             struct P {
@@ -1500,9 +1505,16 @@ async fn spawn(
                     }
                     buf.truncate(MAX_LINE_BYTES);
                     let text = String::from_utf8_lossy(&buf).into_owned();
+                    if let Some(base) = crate::logs::actuator_base(&text) {
+                        lock(&reader.st).actuator = Some(base.to_owned());
+                    }
                     if let Some(port) = crate::logs::started_on(&text) {
                         let told = {
                             let mut st = lock(&reader.st);
+                            let path = crate::logs::context_path(&text).to_owned();
+                            if st.servers.len() < 8 && st.servers.iter().all(|s| s.0 != port) {
+                                st.servers.push((port, path));
+                            }
                             // Without a port in its settings, what it says is its address.
                             let name = match st.profile.ports.iter().find(|p| p.own) {
                                 Some(p) => Some(p.name.clone()),
@@ -1682,6 +1694,8 @@ fn run_entry(r: &Runner, ws: &str, prof: &Profile) -> Arc<Run> {
                 began: 0,
                 ready_ms: None,
                 ports: BTreeMap::new(),
+                servers: Vec::new(),
+                actuator: None,
                 debug_port: None,
                 projected_mb: 0,
                 java: String::new(),
@@ -1758,6 +1772,8 @@ async fn start_one(
         st.exit = None;
         st.began = first_line;
         st.ports = prep.ports.clone();
+        st.servers.clear();
+        st.actuator = None;
         st.debug_port = prep.debug_port;
         st.projected_mb = prep.projected_mb;
         st.java = prep.jdk.version.clone();
@@ -2578,6 +2594,11 @@ async fn request(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
     if !p.path.starts_with('/') {
         return Err(fail("the path begins with `/`"));
     }
+    ask(ctx, port, p).await
+}
+
+/// One request to a port of this computer.
+async fn ask(ctx: &ModuleContext, port: u16, p: RequestParams) -> R<Value> {
     ctx.check_network(&format!("127.0.0.1:{port}"))?;
     let method = p.method.unwrap_or_else(|| "GET".to_owned()).to_uppercase();
     let limit = Duration::from_millis(p.timeout_ms.unwrap_or(60_000).clamp(100, 600_000));
@@ -2634,6 +2655,103 @@ async fn request(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
     .await
     .map_err(|e| fail(e.to_string()))?
     .map_err(fail)
+}
+
+/// What a running Spring application says of itself: `beans`, `env`, …
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActuatorParams {
+    run: String,
+    part: String,
+}
+
+/// Asks the servers the application said it started, as the actuator can have
+/// a port and a path of its own. Without the part, `has` says whether there is
+/// an actuator at all, and `shows` what it tells.
+async fn actuator(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let p: ActuatorParams = params(p)?;
+    if p.part.is_empty() || !p.part.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(fail("the part is one word, such as `beans`"));
+    }
+    let t = Target {
+        run: Some(p.run),
+        ..Target::default()
+    };
+    let run = find_run(r, ctx, &t).await?;
+    let (servers, said) = {
+        let st = lock(&run.st);
+        if !st.status.alive() {
+            return Err(fail(format!("`{}` does not run", run.name)));
+        }
+        let mut servers = st.servers.clone();
+        // It may write its log to a file: then its port is all that is known.
+        if servers.is_empty()
+            && let Some(port) = st.ports.get("http").copied().filter(|p| *p > 0)
+        {
+            servers.push((port, String::new()));
+        }
+        (servers, st.actuator.clone())
+    };
+    let context = servers.first().map(|s| s.1.clone()).unwrap_or_default();
+    if servers.is_empty() {
+        return Err(fail(format!("`{}` has no port yet", run.name)));
+    }
+    let base = said.clone().unwrap_or_else(|| "/actuator".to_owned());
+    let get = |path: String| RequestParams {
+        run: None,
+        port: None,
+        method: None,
+        path,
+        headers: BTreeMap::from([("accept".to_owned(), "application/json".to_owned())]),
+        body: None,
+        timeout_ms: Some(30_000),
+    };
+    let mut wrong = None;
+    let mut other = None;
+    // The server started last is the actuator's own, when it has one.
+    for (port, path) in servers.iter().rev() {
+        match ask(ctx, *port, get(format!("{path}{base}/{}", p.part))).await {
+            Ok(a) if a["status"] != 404 => {
+                let mut a = a;
+                a["context"] = json!(context);
+                a["has"] = json!(true);
+                // A page of the application itself can answer to every address.
+                if a["status"] == 200
+                    && serde_json::from_str::<Value>(a["body"].as_str().unwrap_or("")).is_err()
+                    && a["cut"] == false
+                {
+                    other = Some(a);
+                    continue;
+                }
+                return Ok(a);
+            }
+            Ok(_) => {}
+            Err(e) => wrong = Some(e),
+        }
+    }
+    let mut has = said.is_some();
+    let mut shows: Vec<String> = Vec::new();
+    for (port, path) in servers.iter().rev() {
+        let index = if base.is_empty() { "/" } else { &base };
+        if let Ok(a) = ask(ctx, *port, get(format!("{path}{index}"))).await
+            && let Ok(v) = serde_json::from_str::<Value>(a["body"].as_str().unwrap_or(""))
+            && let Some(links) = v["_links"].as_object()
+        {
+            has = true;
+            shows = links
+                .keys()
+                .filter(|k| *k != "self" && !k.contains('-'))
+                .cloned()
+                .collect();
+            break;
+        }
+    }
+    match wrong {
+        Some(e) if !has && other.is_none() => Err(e),
+        _ => {
+            Ok(json!({ "status": 404, "body": "", "has": has, "shows": shows, "context": context }))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -9,6 +9,8 @@
 //!
 //! - `spring.model {root}`: `{projects: [{dir, boot, modules, beans, endpoints,
 //!   configs, profiles}]}`.
+//! - `spring.values {root}`: what the configuration files say, by line; a
+//!   password or a token is never in it: `{files: [{path, module, entries}]}`.
 //! - `spring.marks {root, path, text?}`: `{spring, marks, port}` to show beside lines.
 //! - `spring.check {root, path, text?}`: `{problems}`.
 //! - `spring.problems {root}`: the same for every file of a folder.
@@ -46,6 +48,7 @@ use model::{Cache, Endpoint, Model};
 /// Commands this module contributes.
 pub const COMMANDS: &[&str] = &[
     "spring.model",
+    "spring.values",
     "spring.marks",
     "spring.check",
     "spring.problems",
@@ -556,6 +559,61 @@ fn overview(m: &Model, root: &Path, build: &Path) -> Value {
     })
 }
 
+/// Whether a setting is not to be shown: by its name, or an address with a password.
+fn is_secret(key: &str, value: &str) -> bool {
+    let k: String = key
+        .to_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    let named = [
+        "password",
+        "passwd",
+        "passphrase",
+        "secret",
+        "token",
+        "credential",
+        "apikey",
+        "accesskey",
+        "privatekey",
+        "jaasconfig",
+        "authorization",
+    ]
+    .iter()
+    .any(|w| k.contains(w));
+    let inside = value.split_once("://").is_some_and(|(_, rest)| {
+        rest.split(['/', '?'])
+            .next()
+            .is_some_and(|host| host.contains('@'))
+    });
+    // `${DB_PASSWORD}` only names where it is.
+    let refers = value.starts_with("${") && value.ends_with('}') && !value.contains(':');
+    (named || inside) && !refers && !value.is_empty()
+}
+
+fn values(m: &Model, root: &Path, build: &Path) -> Vec<Value> {
+    let lead = lead_of(root, build);
+    m.configs
+        .iter()
+        .filter(|c| !c.test)
+        .map(|c| {
+            let entries: Vec<Value> = c
+                .config
+                .entries
+                .iter()
+                .filter(|e| !e.holds)
+                .map(|e| {
+                    let hidden = is_secret(&e.key, &e.value);
+                    json!({ "key": e.key, "line": e.value_at.line, "hidden": hidden,
+                        "value": if hidden { "" } else { e.value.as_str() } })
+                })
+                .collect();
+            json!({ "path": format!("{lead}{}", c.path), "entries": entries,
+                "module": m.parts.get(c.part).map(|p| &p.name) })
+        })
+        .collect()
+}
+
 /// The Spring module.
 #[derive(Default)]
 pub struct SpringModule {
@@ -652,6 +710,18 @@ impl Module for SpringModule {
                         }
                     }
                     Ok(json!({ "projects": projects }))
+                })
+                .await
+            }
+            "spring.values" => {
+                let q: RootParam = params(p)?;
+                blocking(move || {
+                    let mut files = Vec::new();
+                    for b in builds(&q.root) {
+                        let m = state.model(&b, dir.as_deref())?;
+                        files.extend(values(&m, &q.root, &b));
+                    }
+                    Ok(json!({ "files": files }))
                 })
                 .await
             }
@@ -797,6 +867,22 @@ fn across(state: &State, q: &AcrossParams) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secrets_are_known_by_name_and_address() {
+        for (key, value, hidden) in [
+            ("spring.datasource.password", "x", true),
+            ("shop.api-key", "x", true),
+            ("shop.apiToken", "x", true),
+            ("spring.datasource.url", "jdbc:pg://u:p@db/shop", true),
+            ("spring.datasource.url", "jdbc:pg://db/shop?mail=a@b", false),
+            ("spring.datasource.password", "${DB_PASSWORD}", false),
+            ("spring.datasource.password", "${DB_PASSWORD:x}", true),
+            ("server.port", "8080", false),
+        ] {
+            assert_eq!(is_secret(key, value), hidden, "{key}={value}");
+        }
+    }
 
     #[test]
     fn manifest_is_valid() {

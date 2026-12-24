@@ -3524,6 +3524,18 @@
   flex-direction: column;
   min-height: 0;
 }
+.spring.spring-bar {
+  flex: none;
+}
+.run-log {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.run-log[hidden] {
+  display: none;
+}
 .spring-head .input {
   max-width: 320px;
   margin-left: auto;
@@ -3558,6 +3570,39 @@
 }
 .spring-file {
   flex: none;
+}
+/* Names in one column, what is said of them in the next. */
+.spring-live .spring-row {
+  padding-left: calc(var(--sp-6) + 18px + var(--sp-2));
+}
+.spring-live .spring-row > .truncate:not(.grow) {
+  flex: 0 0 clamp(150px, 36%, 440px);
+  max-width: none;
+}
+.spring-live .spring-row > .meta {
+  color: var(--c-fg-2);
+}
+.spring-live .spring-health > .truncate:not(.grow) {
+  flex-basis: 160px;
+}
+.spring-live .spring-tag {
+  width: 72px;
+}
+.spring .spring-row.on {
+  background: var(--c-accent-soft);
+}
+.spring-dim > .truncate {
+  color: var(--c-fg-3);
+  text-decoration: line-through;
+}
+.spring-row .spring-open {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-left: calc(-1 * (18px + var(--sp-2)));
+}
+.spring-live .spring-tie {
+  padding-left: calc(var(--sp-6) * 2 + 18px + var(--sp-2));
 }
 .spring-new {
   flex: 1;

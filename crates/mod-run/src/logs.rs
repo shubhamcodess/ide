@@ -143,6 +143,23 @@ pub fn started_on(text: &str) -> Option<u16> {
     digits.parse().ok().filter(|p| *p > 0)
 }
 
+/// The path all addresses of a server begin with: "… with context path '/shop'".
+#[must_use]
+pub fn context_path(text: &str) -> &str {
+    text.split_once("with context path '")
+        .and_then(|(_, rest)| rest.split_once('\''))
+        .map_or("", |(path, _)| path.trim_end_matches('/'))
+}
+
+/// Where a Spring application answers about itself:
+/// "Exposing 3 endpoints beneath base path '/actuator'".
+#[must_use]
+pub fn actuator_base(text: &str) -> Option<&str> {
+    let (before, rest) = text.split_once(" beneath base path '")?;
+    before.contains("Exposing ").then_some(())?;
+    Some(rest.split_once('\'')?.0.trim_end_matches('/'))
+}
+
 /// The text without the colours a program writes: they hide its level.
 fn colourless(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -443,6 +460,28 @@ mod tests {
         let mut g = parse_frame("at java.lang.Thread.run(Thread.java:1)").unwrap();
         s.link(&mut g);
         assert!(g.source.is_none());
+    }
+
+    #[test]
+    fn spring_says_where_it_answers() {
+        assert_eq!(
+            context_path("Tomcat started on port 8080 (http) with context path '/shop'"),
+            "/shop"
+        );
+        assert_eq!(
+            context_path("Tomcat started on port 8080 (http) with context path '/'"),
+            ""
+        );
+        assert_eq!(context_path("Netty started on port 8080 (http)"), "");
+        assert_eq!(
+            actuator_base("Exposing 13 endpoints beneath base path '/actuator'"),
+            Some("/actuator")
+        );
+        assert_eq!(
+            actuator_base("Exposing 1 endpoint(s) beneath base path '/manage'"),
+            Some("/manage")
+        );
+        assert_eq!(actuator_base("a file beneath base path 'x'"), None);
     }
 
     #[test]

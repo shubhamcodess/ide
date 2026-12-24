@@ -74,6 +74,7 @@ pub const COMMANDS: &[&str] = &[
     "run.recordings.remove",
     "run.usage",
     "run.request",
+    "run.actuator",
     "run.address",
     "run.group.start",
     "run.group.stop",
