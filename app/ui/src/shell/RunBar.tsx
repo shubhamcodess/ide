@@ -105,7 +105,7 @@ export function RunBar() {
 
   return (
     <Show when={repoHere() || now()}>
-      <div class="run-bar">
+      <div class="run-bar well">
         <button
           type="button"
           class="btn ghost run-pick"
@@ -277,24 +277,26 @@ export function BranchButton() {
   return (
     <Show when={branch()}>
       {(b) => (
-        <button
-          type="button"
-          class="btn ghost run-pick branch-pick"
-          title={`${repoName(b().root)} is on ${b().branch ?? "no branch"}: Git actions`}
-          onClick={(e) => menu(e, b())}
-        >
-          <span class="truncate fg2">{repoName(b().root)}</span>
-          <Icon name="branch" size={13} />
-          <span class="truncate mono">{b().branch ?? "no branch"}</span>
-          <Show when={b().behind || b().ahead}>
-            <span class="meta num">
-              {[b().behind ? `↓${b().behind}` : "", b().ahead ? `↑${b().ahead}` : ""]
-                .filter(Boolean)
-                .join(" ")}
-            </span>
-          </Show>
-          <Icon name="chevron" size={12} />
-        </button>
+        <div class="well">
+          <button
+            type="button"
+            class="btn ghost run-pick branch-pick"
+            title={`${repoName(b().root)} is on ${b().branch ?? "no branch"}: Git actions`}
+            onClick={(e) => menu(e, b())}
+          >
+            <span class="truncate fg2">{repoName(b().root)}</span>
+            <Icon name="branch" size={13} />
+            <span class="truncate mono">{b().branch ?? "no branch"}</span>
+            <Show when={b().behind || b().ahead}>
+              <span class="meta num">
+                {[b().behind ? `↓${b().behind}` : "", b().ahead ? `↑${b().ahead}` : ""]
+                  .filter(Boolean)
+                  .join(" ")}
+              </span>
+            </Show>
+            <Icon name="chevron" size={12} />
+          </button>
+        </div>
       )}
     </Show>
   );

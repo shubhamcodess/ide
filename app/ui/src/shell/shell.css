@@ -128,12 +128,44 @@
 .topbar .tool-group {
   margin-left: auto;
 }
-.topbar .run-bar {
+/* What belongs together lies in a field let into the bar: Git, and running. */
+.well {
   display: flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 1px;
-  margin-left: auto;
   min-width: 0;
+  padding: 1px;
+  border-radius: calc(var(--radius-control) + 1px);
+  background: var(--c-well);
+  box-shadow:
+    inset 0 1px 2px var(--c-well-shade),
+    inset 0 0 0 0.5px var(--c-well-shade),
+    0 1px 0 var(--c-well-lip);
+}
+.well .btn.ghost:hover,
+.well .btn.ghost[aria-expanded="true"],
+.well .icon-btn:not(:disabled):hover {
+  background: var(--c-raised);
+}
+.topbar .run-bar {
+  margin-left: auto;
+  margin-right: var(--sp-3);
+}
+/* The name says what, the buttons after it act on it. */
+.run-bar > .run-pick + .icon-btn {
+  margin-left: 5px;
+}
+.run-bar > .run-pick + .icon-btn::before {
+  position: absolute;
+  left: -3px;
+  width: 1px;
+  height: 14px;
+  background: var(--c-line);
+  content: "";
+}
+.run-bar > .icon-btn {
+  position: relative;
 }
 .topbar .run-bar ~ .tool-group {
   margin-left: 0;
@@ -147,10 +179,10 @@
 }
 /* What the search box in the middle and the buttons leave. */
 .topbar .run-bar .run-pick {
-  max-width: max(96px, min(320px, calc(50vw - clamp(100px, 17vw, 300px) - 238px)));
+  max-width: max(96px, min(320px, calc(50vw - clamp(100px, 17vw, 300px) - 256px)));
 }
 .topbar .branch-pick {
-  max-width: calc(33vw - 200px);
+  max-width: calc(33vw - 206px);
 }
 .run-pick .icon {
   flex: none;
@@ -187,9 +219,6 @@
 }
 .run-short.bad {
   color: var(--c-danger);
-}
-.topbar .run-stop {
-  position: relative;
 }
 /* How many more run than the one that is chosen. */
 .run-count {

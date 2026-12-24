@@ -123,7 +123,10 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
   `tokens.css`; nothing else sets a radius.
 - Lines are 1 px `line`; `line-strong` marks the edge of the focused stack and overlays.
 - Elevation is lightness (`canvas` < `panel` < `raised`), never shadow. The one exception:
-  overlays get `--shadow-overlay` (§9a).
+  overlays get `--shadow-overlay` (§9a). A second one, asked for by the product owner
+  (2026-12-24): in the top bar, what belongs together lies in a field let into the bar
+  (`.well`: Git, running), a slightly darker floor with a thin inner shade above and a thin
+  light below. Only there, never around single buttons, never raised.
 
 ## 6. Layout
 

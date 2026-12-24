@@ -190,6 +190,11 @@ export function palette(seed: string, mode: "dark" | "light" | "contrast"): Reco
     "agent-line": ok(s.accent, 0.1, agentH, 0.45),
     scrim: ok(s.shadow, tint, h, dark ? 0.55 : 0.3),
     shadow: ok(s.shadow, tint, h, s.shadowA),
+    // A field let into the panel: its floor, the shade of its upper edge and
+    // the light its lower edge catches.
+    well: n(s.panel - (dark ? 0.032 : 0.026)),
+    "well-shade": mode === "contrast" ? n(s.line) : ok(0.12, tint, h, dark ? 0.5 : 0.12),
+    "well-lip": mode === "contrast" ? n(s.lineStrong) : ok(1, 0, h, dark ? 0.07 : 0.75),
     "syn-keyword": ok(s.accent - 0.04, 0.1, h + 260),
     "syn-type": ok(s.accent, 0.08, h + 140),
     "syn-string": ok(s.accent, 0.09, h + 70),
