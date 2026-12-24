@@ -15,8 +15,8 @@ import {
   isLibraryFrame,
   type JsonLog,
   jsonLog,
-  LEVEL,
   type Link,
+  levelOf,
   mark,
   type Piece,
   paint,
@@ -30,6 +30,8 @@ export interface OutLine {
   n: number;
   text: string;
   level?: string;
+  /** Which of several programs wrote it. */
+  from?: { text: string; cls?: string };
 }
 /** A line, frames folded into one row, or a row out of the JSON of line `of`. */
 type Row = OutLine | { fold: number; count: number } | { of: number; text: string; level?: string };
@@ -55,16 +57,10 @@ function factsOf(line: OutLine): Facts {
     const text = plain(line.text);
     const json = line.text.startsWith("{") ? jsonLog(text) : null;
     const own = json ? json.pieces.map((p) => p.text).join("") : text.slice(0, 160);
-    const says = /^\s/.test(own) ? "" : (LEVEL.exec(own)?.[1] ?? "");
+    const says = /^\s/.test(own) ? "" : levelOf(own);
     f = {
       lib: isLibraryFrame(text),
-      head: !line.level
-        ? ""
-        : /^(ERROR|FATAL|SEVERE)$/.test(says)
-          ? "error"
-          : /^WARN/.test(says)
-            ? "warn"
-            : "",
+      head: !line.level ? "" : says === "ERROR" ? "error" : says === "WARN" ? "warn" : "",
       json,
     };
     known.set(line, f);
@@ -367,6 +363,9 @@ export function createOutput(
         classList={{ here: at() >= 0 && rows()[hits()[at()] ?? -1] === p.row }}
         onContextMenu={(e) => menu(e, p.row)}
       >
+        <Show when={"from" in p.row && p.row.from}>
+          {(from) => <span class={`log-from ${from().cls ?? ""}`}>{from().text}</span>}
+        </Show>
         <For each={mark(painted(p.row), query())}>
           {(piece) =>
             piece.link ? (

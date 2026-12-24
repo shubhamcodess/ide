@@ -75,10 +75,11 @@ pub struct Container {
     pub name: String,
     pub body: Value,
     pub running: bool,
+    pub paused: bool,
     pub exit_code: i64,
     pub inspects: u32,
     pub ports: BTreeMap<String, u16>,
-    listeners: Vec<tokio::task::JoinHandle<()>>,
+    pub listeners: Vec<tokio::task::JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -441,7 +442,7 @@ async fn serve(mut s: UnixStream, st: Arc<Mutex<State>>) -> Option<()> {
                             .collect();
                         json!({
                             "Id": c.id, "Names": [format!("/{}", c.name)], "Image": c.body["Image"],
-                            "Labels": c.body["Labels"], "State": if c.running { "running" } else { "exited" },
+                            "Labels": c.body["Labels"], "State": if c.paused { "paused" } else if c.running { "running" } else { "exited" },
                             "Status": if c.running { "Up 1 second" } else { "Exited (0)" }, "Ports": ports,
                         })
                     })
@@ -538,6 +539,27 @@ async fn serve(mut s: UnixStream, st: Arc<Mutex<State>>) -> Option<()> {
                 msg(&mut s, 404, "no such container").await;
             }
         }
+        ("POST", ["containers", name, what @ ("pause" | "unpause" | "kill")]) => {
+            let known = {
+                let mut g = st.lock().unwrap();
+                find(&mut g, name).map(|c| {
+                    c.paused = *what == "pause";
+                    if *what == "kill" {
+                        stop_container(c);
+                    }
+                })
+            };
+            respond(
+                &mut s,
+                if known.is_some() { 204 } else { 404 },
+                "text/plain",
+                b"",
+            )
+            .await;
+        }
+        ("GET", ["images", .., "history"]) => {
+            json_resp(&mut s, 200, &json!([{"Id": "a", "Created": 1, "CreatedBy": "RUN make", "Size": 12, "Tags": [], "Comment": ""}])).await;
+        }
         ("DELETE", ["containers", name]) => {
             let force = r
                 .query
@@ -577,8 +599,14 @@ async fn serve(mut s: UnixStream, st: Arc<Mutex<State>>) -> Option<()> {
                 msg(&mut s, 404, "no such container").await;
                 return Some(());
             };
+            let stamps = r.query.get("timestamps").is_some_and(|v| v == "true");
             let mut body = Vec::new();
-            for (stream, text) in lines {
+            for (i, (stream, text)) in lines.into_iter().enumerate() {
+                let text = if stamps {
+                    format!("2026-12-16T10:00:0{i}.000000000Z {text}")
+                } else {
+                    text
+                };
                 body.extend(frame(stream, &text));
             }
             respond(
@@ -737,7 +765,10 @@ async fn serve(mut s: UnixStream, st: Arc<Mutex<State>>) -> Option<()> {
                 g.images.contains(&name) || g.images.contains(&format!("{name}:latest"))
             };
             if have {
-                json_resp(&mut s, 200, &json!({"Id": "sha256:1", "RepoTags": [name]})).await;
+                json_resp(&mut s, 200, &json!({
+                    "Id": "sha256:1", "RepoTags": [name], "Os": "linux", "Architecture": "arm64",
+                    "Config": {"ExposedPorts": {"5432/tcp": {}}, "Env": ["PG_PASSWORD=x"], "Entrypoint": ["run"], "Cmd": ["it"]},
+                })).await;
             } else {
                 msg(&mut s, 404, &format!("No such image: {name}")).await;
             }

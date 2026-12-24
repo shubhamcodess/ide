@@ -348,9 +348,12 @@ pub(crate) async fn invoke(
         "containers.remove" => stop_cmd(inner, ctx, p, true).await,
         "containers.list" => list_cmd(inner, ctx, p).await,
         "containers.inspect" => inspect_cmd(inner, ctx, p).await,
-        "containers.logs" => logs_cmd(inner, ctx, p).await,
+        "containers.logs" => crate::look::logs(inner, ctx, p).await,
         "containers.exec" => exec_cmd(inner, ctx, p).await,
-        "containers.stats" => stats_cmd(inner, ctx, p).await,
+        "containers.stats" => crate::look::stats(inner, ctx, p).await,
+        "containers.pause" => crate::look::pause(inner, ctx, p).await,
+        "containers.kill" => crate::look::kill(inner, ctx, p).await,
+        "containers.image.inspect" => crate::look::image(inner, ctx, p).await,
         "containers.images" => images_cmd(inner, ctx).await,
         "containers.pull" => pull_cmd(inner, ctx, p).await,
         "containers.stock"
@@ -491,14 +494,14 @@ async fn engine_stop(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Which {
+pub(crate) struct Which {
     #[serde(default)]
-    ws: String,
+    pub(crate) ws: String,
     #[serde(default)]
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     /// An engine container name or id instead of a profile.
     #[serde(default)]
-    container: Option<String>,
+    pub(crate) container: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1105,7 +1108,7 @@ async fn start_cmd(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
 }
 
 /// The engine container name for a request.
-async fn resolve(ctx: &ModuleContext, w: &Which) -> R<String> {
+pub(crate) async fn resolve(ctx: &ModuleContext, w: &Which) -> R<String> {
     if let Some(c) = &w.container {
         return Ok(c.clone());
     }
@@ -1243,8 +1246,31 @@ struct ListContainersP {
     all: bool,
 }
 
+/// The label Docker Compose itself puts on what it creates.
+const COMPOSE: &str = "com.docker.compose";
+
+/// The first of two labels that says something.
+fn either<'a>(l: &'a Value, ours: &str, theirs: &str) -> &'a Value {
+    let own = &l[format!("{LABEL}.{ours}")];
+    if own.as_str().is_some_and(|s| !s.is_empty()) {
+        own
+    } else {
+        &l[format!("{COMPOSE}.{theirs}")]
+    }
+}
+
 fn summary(c: &Value) -> Value {
     let l = &c["Labels"];
+    let status = c["Status"].as_str().unwrap_or_default();
+    // The list says it only in words: `Up 2 minutes (healthy)`.
+    let health = [
+        ("unhealthy", "unhealthy"),
+        ("healthy", "healthy"),
+        ("health: starting", "starting"),
+    ]
+    .iter()
+    .find(|(w, _)| status.contains(&format!("({w})")))
+    .map(|(_, h)| *h);
     let ports: Vec<Value> = c["Ports"]
         .as_array()
         .into_iter()
@@ -1264,7 +1290,13 @@ fn summary(c: &Value) -> Value {
         "name": l[format!("{LABEL}.name")],
         "ws": l[format!("{LABEL}.ws")],
         "group": l[format!("{LABEL}.group")],
-        "project": l[format!("{LABEL}.project")],
+        "project": either(l, "project", "project"),
+        "service": either(l, "name", "service"),
+        "file": l[format!("{COMPOSE}.project.config_files")]
+            .as_str()
+            .and_then(|f| f.split(',').next()),
+        "health": health,
+        "created": c["Created"],
         "managed": l[format!("{LABEL}.managed")] == "true",
         "image": c["Image"],
         "state": c["State"],
@@ -1321,21 +1353,6 @@ async fn inspect_cmd(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let name = resolve(ctx, &w).await?;
     let (d, found) = connect(inner, ctx, false).await?;
     let i = inspect(&d, &name).await?;
-    let env: Vec<Value> = i["Config"]["Env"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|e| {
-            // Values that look secret are not shown.
-            let (k, v) = e.split_once('=').unwrap_or((e, ""));
-            let up = k.to_uppercase();
-            let hide = ["PASSWORD", "SECRET", "TOKEN", "KEY", "CREDENTIAL"]
-                .iter()
-                .any(|s| up.contains(s));
-            json!({"name": k, "value": if hide { "••••" } else { v }})
-        })
-        .collect();
     Ok(json!({
         "id": short(i["Id"].as_str().unwrap_or("")),
         "container": i["Name"].as_str().unwrap_or("").trim_start_matches('/'),
@@ -1347,76 +1364,17 @@ async fn inspect_cmd(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
         "restart_count": i["RestartCount"],
         "ports": ports_of(&i, &found.host),
         "mounts": i["Mounts"],
-        "env": env,
+        "env": crate::look::env_of(&i["Config"]["Env"]),
+        "command": crate::look::command_of(&i["Path"], &i["Args"]),
+        "finished_at": i["State"]["FinishedAt"],
+        "error": i["State"]["Error"],
+        "out_of_memory": i["State"]["OOMKilled"],
+        "restart_policy": i["HostConfig"]["RestartPolicy"]["Name"],
         "labels": i["Config"]["Labels"],
         "memory_bytes": i["HostConfig"]["Memory"],
         "nano_cpus": i["HostConfig"]["NanoCpus"],
         "networks": i["NetworkSettings"]["Networks"].as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()),
     }))
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LogsP {
-    #[serde(default)]
-    ws: String,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    container: Option<String>,
-    #[serde(default)]
-    tail: Option<usize>,
-    /// Seconds since the epoch.
-    #[serde(default)]
-    since: Option<i32>,
-    #[serde(default)]
-    grep: Option<String>,
-}
-
-async fn logs_cmd(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
-    let p: LogsP = params(p)?;
-    let w = Which {
-        ws: p.ws.clone(),
-        name: p.name.clone(),
-        container: p.container.clone(),
-    };
-    let name = resolve(ctx, &w).await?;
-    let (d, _) = connect(inner, ctx, false).await?;
-    let tail = p.tail.unwrap_or(200).min(10_000);
-    let mut s = d.logs(
-        &name,
-        Some(q::LogsOptions {
-            stdout: true,
-            stderr: true,
-            tail: tail.to_string(),
-            since: p.since.unwrap_or(0),
-            ..Default::default()
-        }),
-    );
-    let mut lines = Vec::new();
-    let mut partial: HashMap<&'static str, String> = HashMap::new();
-    while let Some(item) = s.next().await {
-        let chunk = item.map_err(err)?;
-        let stream = match chunk {
-            bollard::container::LogOutput::StdErr { .. } => "stderr",
-            _ => "stdout",
-        };
-        let buf = partial.entry(stream).or_default();
-        buf.push_str(&chunk.to_string());
-        while let Some(nl) = buf.find('\n') {
-            let line: String = buf.drain(..=nl).collect();
-            lines.push(json!({"stream": stream, "line": line.trim_end_matches(['\n', '\r'])}));
-        }
-    }
-    for (stream, rest) in partial {
-        if !rest.is_empty() {
-            lines.push(json!({"stream": stream, "line": rest}));
-        }
-    }
-    if let Some(g) = &p.grep {
-        lines.retain(|l| l["line"].as_str().is_some_and(|s| s.contains(g.as_str())));
-    }
-    Ok(json!({"container": name, "lines": lines}))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1512,52 +1470,6 @@ async fn exec_cmd(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
         "timed_out": timed_out,
         "ms": u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
     }))
-}
-
-async fn stats_cmd(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
-    let w: Which = params(p)?;
-    let name = resolve(ctx, &w).await?;
-    let (d, _) = connect(inner, ctx, false).await?;
-    let mut s = d.stats(
-        &name,
-        Some(q::StatsOptions {
-            stream: false,
-            one_shot: false,
-        }),
-    );
-    let st = s
-        .next()
-        .await
-        .ok_or_else(|| fail("the engine returned no stats"))?
-        .map_err(err)?;
-    let v = serde_json::to_value(st).unwrap_or_default();
-    let f = |x: &Value| x.as_f64().unwrap_or(0.0);
-    let cpu_delta = f(&v["cpu_stats"]["cpu_usage"]["total_usage"])
-        - f(&v["precpu_stats"]["cpu_usage"]["total_usage"]);
-    let sys_delta =
-        f(&v["cpu_stats"]["system_cpu_usage"]) - f(&v["precpu_stats"]["system_cpu_usage"]);
-    let cpus = v["cpu_stats"]["online_cpus"]
-        .as_f64()
-        .unwrap_or(1.0)
-        .max(1.0);
-    let cpu_percent = if sys_delta > 0.0 && cpu_delta >= 0.0 {
-        (cpu_delta / sys_delta) * cpus * 100.0
-    } else {
-        0.0
-    };
-    let cache = f(&v["memory_stats"]["stats"]["inactive_file"]);
-    let usage = (f(&v["memory_stats"]["usage"]) - cache).max(0.0);
-    let limit = f(&v["memory_stats"]["limit"]);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let out = json!({
-        "container": name,
-        "cpu_percent": (cpu_percent * 10.0).round() / 10.0,
-        "memory_bytes": usage as u64,
-        "memory_limit_bytes": limit as u64,
-        "memory_percent": if limit > 0.0 { ((usage / limit) * 1000.0).round() / 10.0 } else { 0.0 },
-        "pids": v["pids_stats"]["current"],
-    });
-    Ok(out)
 }
 
 async fn images_cmd(inner: &Inner, ctx: &ModuleContext) -> R<Value> {
@@ -1745,6 +1657,41 @@ async fn compose_up(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
     }))
 }
 
+/// The containers of a project, ours and those `docker compose` made from the
+/// same file: another file may have given its project the same name.
+async fn project_containers(
+    d: &Docker,
+    name: &str,
+    file: Option<&std::path::Path>,
+) -> R<Vec<Value>> {
+    let mut list = list_where(
+        d,
+        true,
+        &[("managed", "true".to_owned()), ("project", name.to_owned())],
+    )
+    .await?;
+    let theirs = d
+        .list_containers(Some(q::ListContainersOptions {
+            all: true,
+            filters: Some(filters(&[("label", format!("{COMPOSE}.project={name}"))])),
+            ..Default::default()
+        }))
+        .await
+        .map_err(err)?;
+    for c in theirs {
+        let c = summary(&serde_json::to_value(c).unwrap_or_default());
+        let same = match (file, c["file"].as_str()) {
+            (Some(f), Some(of)) => std::path::Path::new(of).starts_with(f),
+            (Some(_), None) => false,
+            (None, _) => true,
+        };
+        if same && !list.iter().any(|x| x["id"] == c["id"]) {
+            list.push(c);
+        }
+    }
+    Ok(list)
+}
+
 fn project_name(p: &ComposeP) -> R<String> {
     match (&p.project, &p.file) {
         (Some(n), _) => Ok(spec::sanitize(n)),
@@ -1757,12 +1704,7 @@ async fn compose_down(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> 
     let p: ComposeP = params(p)?;
     let name = project_name(&p)?;
     let (d, _) = connect(inner, ctx, false).await?;
-    let list = list_where(
-        &d,
-        true,
-        &[("managed", "true".to_owned()), ("project", name.clone())],
-    )
-    .await?;
+    let list = project_containers(&d, &name, p.file.as_deref()).await?;
     let mut removed = Vec::new();
     // Reverse start order is not known here; stop everything first, then
     // remove, so nothing restarts a peer in between.
@@ -1807,12 +1749,7 @@ async fn compose_ps(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let p: ComposeP = params(p)?;
     let name = project_name(&p)?;
     let (d, _) = connect(inner, ctx, false).await?;
-    let list = list_where(
-        &d,
-        true,
-        &[("managed", "true".to_owned()), ("project", name.clone())],
-    )
-    .await?;
+    let list = project_containers(&d, &name, p.file.as_deref()).await?;
     Ok(json!({"project": name, "containers": list}))
 }
 

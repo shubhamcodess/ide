@@ -635,3 +635,105 @@ public class Svc {
     );
     dir
 }
+
+/// Containers `docker compose` made itself, of two files whose projects have
+/// one name.
+fn by_compose(st: &mut common::State, name: &str, file: &str) {
+    st.containers.insert(
+        name.to_owned(),
+        common::Container {
+            id: format!("{name}000000000000"),
+            name: name.to_owned(),
+            running: true,
+            body: json!({"Image": "shop:1", "Labels": {
+                "com.docker.compose.project": "shop", "com.docker.compose.service": "api",
+                "com.docker.compose.project.config_files": file,
+            }}),
+            ..Default::default()
+        },
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn looks_at_what_others_started() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = FakeEngine::start(&tmp.path().join("engine.sock")).await;
+    let k = start(tmp.path()).await;
+    set(&k, "containers.engine", json!(engine.host()));
+    {
+        let mut st = engine.state.lock().unwrap();
+        st.images.insert("shop:1".to_owned());
+        by_compose(&mut st, "one", "/a/compose.yaml");
+        by_compose(&mut st, "two", "/b/compose.yaml");
+    }
+    let l = call(&k, "containers.list", json!({"everything": true})).await;
+    let c = &l["containers"][0];
+    assert_eq!(
+        (&c["project"], &c["service"]),
+        (&json!("shop"), &json!("api"))
+    );
+    assert_eq!(c["file"], "/a/compose.yaml");
+    assert_eq!(c["managed"], false);
+
+    // The time of the last line gets only what came after it.
+    let all = call(
+        &k,
+        "containers.logs",
+        json!({"container": "one", "stamps": true}),
+    )
+    .await;
+    let lines = all["lines"].as_array().unwrap();
+    assert_eq!(lines[0]["line"], "starting shop:1", "{all}");
+    let next = call(
+        &k,
+        "containers.logs",
+        json!({"container": "one", "stamps": true, "after": lines[1]["stamp"]}),
+    )
+    .await;
+    assert_eq!(next["lines"].as_array().unwrap().len(), lines.len() - 2);
+
+    // Several at once; one that is gone is left out.
+    let s = call(
+        &k,
+        "containers.stats",
+        json!({"containers": ["one", "gone", "two"]}),
+    )
+    .await;
+    assert_eq!(s["stats"].as_array().unwrap().len(), 2, "{s}");
+
+    call(
+        &k,
+        "containers.pause",
+        json!({"container": "one", "on": true}),
+    )
+    .await;
+    assert!(engine.state.lock().unwrap().containers["one"].paused);
+    call(
+        &k,
+        "containers.pause",
+        json!({"container": "one", "on": false}),
+    )
+    .await;
+    assert!(!engine.state.lock().unwrap().containers["one"].paused);
+
+    let i = call(&k, "containers.image.inspect", json!({"image": "shop:1"})).await;
+    assert_eq!(i["command"], "run it");
+    assert_eq!(i["ports"], json!(["5432/tcp"]));
+    assert_eq!(i["env"][0]["value"], "••••");
+    assert_eq!(i["steps"][0]["step"], "RUN make");
+
+    // Down takes only the containers of this file.
+    let dir = tmp.path().join("svc");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("compose.yaml");
+    std::fs::write(&file, "name: shop\nservices:\n  api:\n    image: shop:1\n").unwrap();
+    by_compose(
+        &mut engine.state.lock().unwrap(),
+        "three",
+        &file.to_string_lossy(),
+    );
+    let d = call(&k, "containers.compose.down", json!({"file": file})).await;
+    assert_eq!(d["removed"], json!(["three"]), "{d}");
+    call(&k, "containers.kill", json!({"container": "two"})).await;
+    assert!(!engine.state.lock().unwrap().containers["two"].running);
+}

@@ -241,6 +241,23 @@ export function jsonLog(text: string): JsonLog | null {
   };
 }
 
+const HEAD = /^(?:[\w$]+\.)+[\w$]*(?:Exception|Error|Throwable)\b/;
+/** The level a line names itself, also as `level=error`, `[warn]` or in JSON; "" when none. */
+export function levelOf(text: string): string {
+  const m =
+    LEVEL.exec(text.slice(0, 160)) ??
+    /(?:\blevel=|"(?:level|severity|log\.level)"\s*:\s*)"?(\w+)/.exec(text.slice(0, 400)) ??
+    /\[(trace|debug|info|warn(?:ing)?|error|crit|emerg|fatal)\]/i.exec(text.slice(0, 80));
+  const l = (m?.[1] ?? "").toUpperCase();
+  return /^WARN/.test(l) ? "WARN" : /^(CRIT|EMERG|SEVERE|FATAL|ERROR|ERR)/.test(l) ? "ERROR" : l;
+}
+/** Its own level, or for a stack trace the one of the entry `before` it. */
+export function levelIn(text: string, before?: string): string | undefined {
+  return /^\s|^(?:Caused by|Suppressed): /.test(text) || HEAD.test(text)
+    ? before
+    : levelOf(text) || undefined;
+}
+
 /** The same pieces with every place where `q` (lower case) stands marked. */
 export function mark(pieces: Piece[], q: string): (Piece & { hit?: boolean })[] {
   if (!q) return pieces;

@@ -13,6 +13,7 @@
 
 pub mod compose;
 pub mod engine;
+mod look;
 mod module;
 mod projection;
 pub mod spec;
@@ -47,7 +48,10 @@ pub const COMMANDS: &[&str] = &[
     "containers.logs",
     "containers.exec",
     "containers.stats",
+    "containers.pause",
+    "containers.kill",
     "containers.images",
+    "containers.image.inspect",
     "containers.pull",
     "containers.stock",
     "containers.image.tag",

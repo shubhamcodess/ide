@@ -1,9 +1,9 @@
 /**
- * The Containers window: what the engine of this computer runs and keeps. It
- * looks when it is opened, asked, and after what is done here; a log is read
- * while it is on screen. What a shell does better (a build with its progress, a
- * push with the person's own sign-in, a prompt inside a container) is typed
- * into a terminal where it can be seen.
+ * The Containers window: what the engine of this computer runs and keeps, by
+ * the compose file it belongs to. While it is on screen it looks again by
+ * itself; hidden, it asks nothing. What a shell does better (a build with its
+ * progress, a push with the person's own sign-in, a prompt inside a container)
+ * is typed into a terminal where it can be seen.
  */
 import {
   createEffect,
@@ -13,22 +13,40 @@ import {
   Match,
   on,
   onCleanup,
+  onMount,
   Show,
   Switch,
 } from "solid-js";
+import {
+  type Container,
+  type Door,
+  debugPort,
+  doors,
+  type Group,
+  grouped,
+  lives,
+  running,
+  sayState,
+  type Use,
+} from "../core/boxes";
 import { askConfirm } from "../core/confirm";
 import { openView, uid } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
+import { openWeb } from "../core/os";
 import { openPicker } from "../core/palette";
-import { createRead } from "../core/read";
+import { createRead, settle } from "../core/read";
 import { call } from "../core/rpc";
-import { message } from "../core/running";
+import { message, repoHere } from "../core/running";
 import { bytes } from "../core/units";
-import { copyText, dockerBuild } from "../editor/fileActions";
+import { compose as composeInShell, copyText, dockerBuild } from "../editor/fileActions";
+import { goTo } from "../editor/goto";
+import { relative } from "../editor/navigate";
 import { withWork } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { VirtualList } from "../kit/VirtualList";
+import { CleanUp, type Stock } from "./containerClean";
+import { type About, AboutImage, Doors, Facts, Inside } from "./containerSide";
 import type { ViewProps } from "./registry";
 
 type Tab = "containers" | "images" | "volumes" | "networks";
@@ -38,80 +56,48 @@ const TABS: [Tab, string][] = [
   ["volumes", "Volumes"],
   ["networks", "Networks"],
 ];
-interface Container {
-  id: string;
-  container: string;
-  project?: string | null;
-  image: string;
-  state: string;
-  status: string;
-  ports: { container: string; host_port?: number | null }[];
-}
-interface Image {
-  id: string;
-  short: string;
-  tags: string[];
-  size_bytes: number;
-  used_by?: string[] | null;
-}
-interface Kept {
-  name: string;
-  driver: string;
-  project?: string | null;
-  built_in?: boolean;
-  used_by?: string[] | null;
-}
-interface Stock {
-  images: Image[];
-  volumes: Kept[];
-  networks: Kept[];
-  build_cache_bytes?: number | null;
-}
 interface Engine {
-  engine: { host: string; kind: string; source?: string };
+  engine: { host: string; kind: string; version?: string; source?: string; local?: boolean };
   memory_bytes?: number;
+  cpus?: number;
 }
-interface Row {
-  id: string;
-  name: string;
-  meta: string;
-  note: string;
-  live?: boolean;
-  container?: Container;
-  image?: Image;
-  kept?: Kept;
-}
+type Row =
+  | { id: string; group: Group }
+  | { id: string; box: Container; under: boolean }
+  | { id: string; image: Stock["images"][number] }
+  | { id: string; kept: Stock["volumes"][number] };
+
+/** How often it looks while it is on screen. */
+const LOOK_MS = 3000;
+const USE_MS = 5000;
+const OTHERS = "Others";
 
 const usedBy = (u?: string[] | null) => (u?.length ? `used by ${u.join(", ")}` : "not used");
-const ports = (c: Container) =>
-  [...new Set(c.ports.filter((p) => p.host_port).map((p) => p.host_port))].join(", ");
-// biome-ignore lint/suspicious/noControlCharactersInRegex: colours a program writes start with one
-const COLOURS = /\u001b\[[0-9;?]*[A-Za-z]/g;
 const word = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `"${s.replace(/["\\$`]/g, "\\$&")}"`);
+const nameOf = (c: Container) => c.service || c.container;
+const imageOf = (i: Stock["images"][number]) => i.tags[0] ?? i.id;
 
 export function Containers(props: ViewProps) {
   const [tab, setTab] = createSignal<Tab>("containers");
   const [words, setWords] = createSignal("");
   const [at, setAt] = createSignal("");
   const [busy, setBusy] = createSignal<ReadonlySet<string>>(new Set());
+  const [closed, setClosed] = createSignal<ReadonlySet<string>>(new Set());
+  const [cleaning, setCleaning] = createSignal(false);
+  const [use, setUse] = createSignal<Record<string, Use>>({});
+  let view: HTMLDivElement | undefined;
 
   const [engine, { refetch: look }] = createRead(
     () => "engine",
     () => call<Engine>("containers.engine.info", {}, 20_000),
   );
   const up = () => (engine() && !engine.error ? "up" : null);
-  const [list, { refetch: readList }] = createRead(up, async () =>
-    (
-      await call<{ containers: Container[] }>("containers.list", { everything: true })
-    ).containers.sort(
-      (a, b) =>
-        Number(b.state === "running") - Number(a.state === "running") ||
-        (a.project ?? "").localeCompare(b.project ?? "") ||
-        a.container.localeCompare(b.container),
-    ),
-  );
+  const [list, { refetch: readList }] = createRead(up, async () => {
+    const r = await call<{ containers: Container[] }>("containers.list", { everything: true });
+    return r.containers;
+  });
   const [stock, { refetch: readStock }] = createRead(
-    () => (up() && tab() !== "containers" ? "stock" : null),
+    () => (up() && (tab() !== "containers" || cleaning()) ? "stock" : null),
     () => call<Stock>("containers.stock", {}, 60_000),
   );
   const again = async () => {
@@ -119,36 +105,68 @@ export function Containers(props: ViewProps) {
     await Promise.all([readList(), stock() ? readStock() : null]);
   };
 
-  const rows = createMemo<Row[]>(() => {
-    const want = words().trim().toLowerCase();
-    const all: Row[] =
-      tab() === "containers"
-        ? (list() ?? []).map((c) => ({
-            id: c.container,
-            name: c.container,
-            meta: [c.project, c.image].filter(Boolean).join("  ·  "),
-            note: [ports(c) ? `port ${ports(c)}` : "", c.status].filter(Boolean).join(", "),
-            live: c.state === "running",
-            container: c,
-          }))
-        : tab() === "images"
-          ? (stock()?.images ?? []).map((i) => ({
-              id: i.id,
-              name: i.tags.join(", ") || `no name (${i.short})`,
-              meta: usedBy(i.used_by),
-              note: bytes(i.size_bytes),
-              image: i,
-            }))
-          : (stock()?.[tab() as "volumes" | "networks"] ?? []).map((k) => ({
-              id: k.name,
-              name: k.name,
-              meta: k.built_in ? "of the engine" : usedBy(k.used_by),
-              note: k.project ?? k.driver,
-              kept: k,
-            }));
-    return want ? all.filter((r) => `${r.name} ${r.meta}`.toLowerCase().includes(want)) : all;
+  onMount(() => {
+    let gone = false;
+    let waits = 0;
+    let used = 0;
+    const seen = () => !!view?.offsetParent && document.visibilityState === "visible";
+    const turn = async () => {
+      // Started meanwhile, it is found without being asked for.
+      if (seen() && engine.error) await look();
+      if (seen() && up()) {
+        await readList().catch(() => undefined);
+        // The engine went away: say so instead of showing what was.
+        if (list.error) await look().catch(() => undefined);
+        const live = (list() ?? []).filter(running).map((c) => c.container);
+        if (tab() === "containers" && live.length && Date.now() - used > USE_MS) {
+          used = Date.now();
+          // It takes the engine a second or two: nothing waits for it.
+          void call<{ stats: Use[] }>("containers.stats", { containers: live }, 30_000)
+            .then((r) => setUse(Object.fromEntries(r.stats.map((s) => [s.container, s]))))
+            .catch(() => undefined);
+        }
+      }
+      if (!gone) waits = window.setTimeout(turn, up() || engine.error ? LOOK_MS : 300);
+    };
+    waits = window.setTimeout(turn, 0);
+    onCleanup(() => {
+      gone = true;
+      clearTimeout(waits);
+    });
   });
-  const chosen = createMemo(() => rows().find((r) => r.id === at())?.container);
+
+  const groups = createMemo<Group[]>((was) => settle(was, grouped(list() ?? [])));
+  const gid = (g: Group) => `project ${g.name}\n${g.file ?? ""}`;
+  const rows = createMemo<Row[]>((was) => {
+    const want = words().trim().toLowerCase();
+    const fits = (...of: (string | null | undefined)[]) =>
+      !want || of.some((t) => t?.toLowerCase().includes(want));
+    const all: Row[] = [];
+    if (tab() === "containers") {
+      for (const group of groups()) {
+        const of = group.of.filter((c) => fits(c.container, c.service, c.image, group.name));
+        if (!of.length) continue;
+        const id = gid(group);
+        const named = groups().length > 1 || !!group.name;
+        if (named) all.push({ id, group });
+        if (want || !named || !closed().has(id))
+          for (const box of of) all.push({ id: box.id, box, under: named });
+      }
+    } else if (tab() === "images") {
+      for (const image of stock()?.images ?? [])
+        if (fits(...image.tags, image.short)) all.push({ id: image.id, image });
+    } else
+      for (const kept of stock()?.[tab() as "volumes" | "networks"] ?? [])
+        if (fits(kept.name, kept.project)) all.push({ id: kept.name, kept });
+    return settle(was, all);
+  });
+  const chosen = createMemo(() => rows().find((r) => r.id === at()));
+  /** The containers whose log and buttons are beside the list. */
+  const shown = createMemo<Container[]>((was) => {
+    const r = chosen();
+    return settle(was, r && "box" in r ? [r.box] : r && "group" in r ? r.group.of : []);
+  });
+  createEffect(on(tab, () => setAt("")));
 
   /** The command line tool, told which engine is meant. */
   const cli = () => {
@@ -159,34 +177,66 @@ export function Containers(props: ViewProps) {
   const inShell = (title: string, run: string) =>
     openView("terminal", { where: "bottom", props: { title, key: uid(), run } });
 
-  const act = async (id: string, command: string, params: object, said = "") => {
-    setBusy(new Set([...busy(), id]));
+  const act = async (ids: string[], work: () => Promise<unknown>, said = "") => {
+    setBusy(new Set([...busy(), ...ids]));
     try {
-      await call(command, params, 120_000);
+      await work();
       if (said) notify({ kind: "success", text: said });
     } catch (e) {
       notify({ kind: "error", text: message(e) });
     } finally {
-      const next = new Set(busy());
-      next.delete(id);
-      setBusy(next);
-      await again();
+      await again().catch(() => undefined);
+      setBusy(new Set([...busy()].filter((b) => !ids.includes(b))));
     }
   };
-  const start = (c: Container) =>
-    act(c.container, "containers.restart", { container: c.container });
-  const stop = (c: Container) => act(c.container, "containers.stop", { container: c.container });
+  const each = (of: Container[], command: string, more: object = {}) =>
+    act(
+      of.map((c) => c.id),
+      async () => {
+        const failed = (
+          await Promise.allSettled(
+            of.map((c) => call(command, { container: c.container, ...more }, 120_000)),
+          )
+        ).filter((r) => r.status === "rejected");
+        if (failed[0]) throw failed[0].reason;
+      },
+    );
+  /** Starts what does not run; when all of it runs, starts it again. */
+  const start = (of: Container[]) => {
+    const paused = of.filter((c) => c.state === "paused");
+    if (paused.length) return each(paused, "containers.pause", { on: false });
+    const off = of.filter((c) => !lives(c));
+    return each(off.length ? off : of, "containers.restart");
+  };
+  const stop = (of: Container[]) => each(of.filter(lives), "containers.stop");
+  const isBusy = (of: Container[]) => of.some((c) => busy().has(c.id));
+
+  const removeBoxes = async (of: Container[], group?: Group) => {
+    const title = group ? `all of ${group.name || OTHERS}` : (of[0]?.container ?? "");
+    const body = `${of.some(lives) ? "What runs is stopped first. " : ""}What ${
+      of.length > 1 ? "they" : "it"
+    } wrote outside volumes is lost. The volumes stay.`;
+    if (!(await askConfirm({ title: `Remove ${title}?`, body, action: "Remove" }))) return;
+    if (!group?.name) return each(of, "containers.remove");
+    // Also its network, which only the project can take away.
+    await act(
+      of.map((c) => c.id),
+      () =>
+        call(
+          "containers.compose.down",
+          { project: group.name, ...(group.file ? { file: group.file } : {}) },
+          180_000,
+        ),
+    );
+  };
   const remove = async (r: Row) => {
-    const [command, params, body] = r.container
-      ? [
-          "containers.remove",
-          { container: r.container.container },
-          r.live
-            ? "It runs, and is stopped first. What it wrote outside its volumes is lost."
-            : "What it wrote outside its volumes is lost.",
-        ]
-      : r.image
+    if ("box" in r) return removeBoxes([r.box]);
+    if ("group" in r) return removeBoxes(r.group.of, r.group);
+    if ("kept" in r && r.kept.built_in) return;
+    const [name, command, params, body] =
+      "image" in r
         ? [
+            r.image.tags.join(", ") || `the image ${r.image.short}`,
             "containers.image.remove",
             {
               image: r.image.tags.length === 1 ? r.image.tags[0] : r.image.id,
@@ -195,82 +245,64 @@ export function Containers(props: ViewProps) {
             `${bytes(r.image.size_bytes)}, less what other images share. It can be pulled or built again.`,
           ]
         : tab() === "volumes"
-          ? ["containers.volume.remove", { name: r.name }, "Its data is deleted for good."]
-          : ["containers.network.remove", { name: r.name }, "Containers can no longer use it."];
-    if (await askConfirm({ title: `Remove ${r.name}?`, body: body as string, action: "Remove" }))
-      await act(r.id, command as string, params as object, `${r.name} is removed.`);
+          ? [
+              r.kept.name,
+              "containers.volume.remove",
+              { name: r.kept.name },
+              "Its data is deleted for good.",
+            ]
+          : [
+              r.kept.name,
+              "containers.network.remove",
+              { name: r.kept.name },
+              "Containers can no longer use it.",
+            ];
+    if (await askConfirm({ title: `Remove ${name}?`, body, action: "Remove" }))
+      await act([r.id], () => call(command, params, 120_000), `${name} is removed.`);
   };
 
-  /** Everything nothing uses, one tick each: what goes is seen before it goes. */
-  const cleanUp = async () => {
-    const s = await call<Stock>("containers.stock", {}, 60_000).catch((e) => {
-      notify({ kind: "error", text: message(e) });
-      return null;
-    });
-    if (!s) return;
-    const stopped = (list() ?? []).filter((c) => ["exited", "created", "dead"].includes(c.state));
-    const unused = s.images.filter((i) => !i.used_by?.length);
-    const unnamed = unused.filter((i) => !i.tags.length);
-    const size = (l: Image[]) => bytes(l.reduce((n, i) => n + i.size_bytes, 0));
-    const go = (what: string, names: string[], each: (n: string) => [string, object]) => ({
-      label: what,
-      description: names.slice(0, 6).join(", ") + (names.length > 6 ? ", …" : ""),
-      run: async () => {
-        if (
-          !(await askConfirm({
-            title: `${what}?`,
-            body: names.join(", ").slice(0, 400),
-            action: "Remove",
-          }))
-        )
-          return;
-        const failed: string[] = [];
-        for (const n of names) {
-          const [command, params] = each(n);
-          await call(command, params, 120_000).catch((e) => failed.push(message(e)));
-        }
-        notify(
-          failed.length
-            ? {
-                kind: "error",
-                text: `${failed.length} of ${names.length} were kept: ${failed[0]}`,
-              }
-            : { kind: "success", text: `${names.length} removed.` },
-        );
-        await again();
-      },
-    });
-    const items = [
-      stopped.length &&
-        go(
-          `${stopped.length} stopped containers`,
-          stopped.map((c) => c.container),
-          (n) => ["containers.remove", { container: n }],
-        ),
-      unnamed.length &&
-        go(
-          `${unnamed.length} images without a name, up to ${size(unnamed)}`,
-          unnamed.map((i) => i.id),
-          (n) => ["containers.image.remove", { image: n }],
-        ),
-      unused.length &&
-        go(
-          `${unused.length} images no container uses, up to ${size(unused)}`,
-          unused.map((i) => i.tags[0] ?? i.id),
-          (n) => ["containers.image.remove", { image: n }],
-        ),
-      s.build_cache_bytes &&
-        go(`The build cache, ${bytes(s.build_cache_bytes)}`, ["the build cache"], () => [
-          "containers.cache.clear",
-          {},
-        ]),
-    ].filter((x) => !!x);
-    if (!items.length) return notify({ kind: "info", text: "There is nothing to clean up." });
-    openPicker({
-      title: "Clean up (volumes are never touched here)",
-      placeholder: "What to remove",
-      items: () => items.map((i, n) => ({ id: String(n), ...i, run: () => void i.run() })),
-    });
+  const open = (d: Door) => {
+    const where = `localhost:${d.port}`;
+    void (d.page ? openWeb(`http://${where}`) : copyText(where, `${where} copied`));
+  };
+  const shell = (c: Container) =>
+    inShell(
+      nameOf(c),
+      `${cli()} exec -it ${word(c.container)} sh -c "command -v bash >/dev/null && exec bash || exec sh"`,
+    );
+  const rootOf = (c?: Container) =>
+    (c?.file && relative(c.file)?.root) || repoHere()?.root || props.ws.root || "";
+  const attach = async (c: Container) => {
+    try {
+      const a = await call<About>("containers.inspect", { container: c.container });
+      const inside = debugPort([a.command, ...a.env.map((e) => e.value)]);
+      const port = a.ports.find((p) => p.container === `${inside}/tcp`)?.host_port;
+      if (!inside)
+        return notify({
+          kind: "info",
+          text: `${nameOf(c)} waits for no debugger. Give it this variable and open port 5005.`,
+          actions: [
+            {
+              label: "Copy the variable",
+              run: () =>
+                void copyText(
+                  "JAVA_TOOL_OPTIONS=-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005",
+                  "Variable copied",
+                ),
+            },
+          ],
+        });
+      if (!port)
+        return notify({
+          kind: "info",
+          text: `The debugger waits on port ${inside} inside, which is not open on this computer. Add "${inside}:${inside}" to its ports.`,
+        });
+      const root = rootOf(c);
+      if (!root) return notify({ kind: "info", text: "Open a file of the application first." });
+      await (await import("../editor/debug")).attach({ name: nameOf(c), root, port });
+    } catch (e) {
+      notify({ kind: "error", text: `The debugger could not attach: ${message(e)}` });
+    }
   };
 
   const pull = () =>
@@ -326,125 +358,257 @@ export function Containers(props: ViewProps) {
         files.map((f) => ({ id: `${f.root}/${f.path}`, label: f.path, run: () => use(f) })),
     });
   };
-  const build = () =>
-    pickFile(["dockerfile", "containerfile"], "No Dockerfile is in this workspace.", dockerBuild);
-  const compose = () =>
-    pickFile(["compose"], "No compose file is in this workspace.", (f) => {
-      const file = `${f.root}/${f.path}`;
-      openPicker({
-        title: f.path,
-        placeholder: "What to do",
-        items: () => [
-          {
-            id: "up",
-            label: "Start its services",
-            run: async () => {
-              try {
-                const r = await withWork(
-                  `Starting ${f.path}`,
-                  call<{ project: string; ignored: string[] }>(
-                    "containers.compose.up",
-                    { file },
-                    1_800_000,
-                  ),
-                );
-                if (r)
-                  notify({
-                    kind: "success",
-                    text: `${r.project} runs.${r.ignored?.length ? ` Not used: ${r.ignored.join(", ")}.` : ""}`,
-                  });
-              } catch (e) {
-                notify({ kind: "error", text: message(e) });
-              }
-              await again();
-            },
-          },
-          {
-            id: "down",
-            label: "Stop and remove its containers",
-            description: "its volumes stay",
-            run: () => void act(file, "containers.compose.down", { file }),
-          },
-        ],
-      });
-    });
 
-  const menu = (e: MouseEvent, r: Row) => {
-    e.preventDefault();
-    const c = r.container;
-    const i = r.image;
-    const items: MenuEntry[] = c
-      ? [
-          { label: r.live ? "Restart" : "Start", run: () => void start(c) },
-          { label: "Stop", disabled: !r.live, run: () => void stop(c) },
-          {
-            label: "Open a shell inside",
-            disabled: !r.live,
-            run: () => inShell(c.container, `${cli()} exec -it ${word(c.container)} sh`),
-          },
-          "-",
-          { label: "Copy name", run: () => void copyText(c.container, "Name copied") },
-        ]
-      : i
-        ? [
-            {
-              label: "Give it another name…",
-              run: () =>
-                openPicker({
-                  title: "Another name",
-                  placeholder: "Like registry.example.com/shop:1.2",
-                  asTyped: true,
-                  items: (q) =>
-                    q.trim()
-                      ? [
-                          {
-                            id: "tag",
-                            label: q.trim(),
-                            run: () =>
-                              void act(i.id, "containers.image.tag", {
-                                image: i.id,
-                                tag: q.trim(),
-                              }),
-                          },
-                        ]
-                      : [],
-                }),
-            },
-            ...i.tags.map((t) => ({
-              label: `Push ${t}…`,
-              run: async () => {
-                if (
-                  await askConfirm({
-                    title: `Push ${t}?`,
-                    body: "It is sent to its registry with the sign-in of your command line.",
-                    action: "Push",
-                  })
-                )
-                  inShell("Push", `${cli()} push ${word(t)}`);
-              },
-            })),
-            "-" as const,
-            { label: "Copy name", run: () => void copyText(i.tags[0] ?? i.id, "Name copied") },
-          ]
-        : [{ label: "Copy name", run: () => void copyText(r.name, "Name copied") }];
-    openContextMenu(e.clientX, e.clientY, [
-      ...items,
-      "-",
-      { label: "Remove…", disabled: !!r.kept?.built_in, run: () => void remove(r) },
+  /** The IDE starts it itself; one that has to be built is left to the engine's own tool. */
+  const startFile = async (f: { root: string; path: string }) => {
+    try {
+      const r = await withWork(
+        `Starting ${f.path}`,
+        call<{ project: string; ignored: string[] }>(
+          "containers.compose.up",
+          { file: `${f.root}/${f.path}` },
+          1_800_000,
+        ),
+      );
+      if (r)
+        notify({
+          kind: "success",
+          text: `${r.project} runs.${r.ignored?.length ? ` Not used: ${r.ignored.join(", ")}.` : ""}`,
+        });
+    } catch (e) {
+      if (message(e).includes("services that build an image")) composeInShell(f, "up -d --build");
+      else notify({ kind: "error", text: message(e) });
+    }
+    await again();
+  };
+  const add = (e: MouseEvent) => {
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openContextMenu(box.left, box.bottom, [
+      { label: "Pull an image…", run: pull },
+      {
+        label: "Build an image from a Dockerfile…",
+        run: () =>
+          void pickFile(
+            ["dockerfile", "containerfile"],
+            "No Dockerfile is in this workspace.",
+            dockerBuild,
+          ),
+      },
+      {
+        label: "Start a compose file…",
+        run: () =>
+          void pickFile(["compose"], "No compose file is in this workspace.", (f) => {
+            void startFile(f);
+          }),
+      },
     ]);
   };
 
+  const boxMenu = (c: Container): MenuEntry[] => [
+    { label: lives(c) && c.state !== "paused" ? "Restart" : "Start", run: () => void start([c]) },
+    { label: "Stop", disabled: !lives(c), run: () => void stop([c]) },
+    {
+      label: "Stop at once",
+      disabled: !lives(c),
+      run: () => void each([c], "containers.kill"),
+    },
+    {
+      label: "Pause",
+      disabled: !running(c),
+      run: () => void each([c], "containers.pause", { on: true }),
+    },
+    "-",
+    {
+      label: "Open a shell inside",
+      disabled: !running(c),
+      reason: "It does not run",
+      run: () => shell(c),
+    },
+    {
+      label: "Attach the debugger",
+      disabled: !running(c),
+      reason: "It does not run",
+      run: () => void attach(c),
+    },
+    ...(c.file ? [fileEntry(c.file)] : []),
+    "-",
+    ...doors(c).map((d) => ({
+      label: `Copy localhost:${d.port}`,
+      run: () => void copyText(`localhost:${d.port}`, `localhost:${d.port} copied`),
+    })),
+    { label: "Copy name", run: () => void copyText(c.container, "Name copied") },
+    { label: "Copy id", run: () => void copyText(c.id, "Id copied") },
+  ];
+  const fileEntry = (file: string): MenuEntry => {
+    const f = relative(file);
+    return {
+      label: "Open its compose file",
+      disabled: !f,
+      reason: "It is not in this workspace",
+      run: () => f && goTo(f.root, f.path, 1),
+    };
+  };
+  const items = (r: Row): MenuEntry[] => {
+    if ("box" in r) return boxMenu(r.box);
+    if ("group" in r) {
+      const { of, file } = r.group;
+      const up = of.filter(lives).length;
+      return [
+        { label: "Start all", disabled: up === of.length, run: () => void start(of) },
+        { label: "Restart all", disabled: !up, run: () => void each(of, "containers.restart") },
+        { label: "Stop all", disabled: !up, run: () => void stop(of) },
+        ...(file ? ["-" as const, fileEntry(file)] : []),
+      ];
+    }
+    if ("kept" in r)
+      return [{ label: "Copy name", run: () => void copyText(r.kept.name, "Name copied") }];
+    const i = r.image;
+    return [
+      {
+        label: "Give it another name…",
+        run: () =>
+          openPicker({
+            title: "Another name",
+            placeholder: "Like registry.example.com/shop:1.2",
+            asTyped: true,
+            items: (q) =>
+              q.trim()
+                ? [
+                    {
+                      id: "tag",
+                      label: q.trim(),
+                      run: () =>
+                        void act([i.id], () =>
+                          call("containers.image.tag", { image: i.id, tag: q.trim() }),
+                        ),
+                    },
+                  ]
+                : [],
+          }),
+      },
+      ...i.tags.map((t) => ({
+        label: `Push ${t}…`,
+        run: async () => {
+          if (
+            await askConfirm({
+              title: `Push ${t}?`,
+              body: "It is sent to its registry with the sign-in of your command line.",
+              action: "Push",
+            })
+          )
+            inShell("Push", `${cli()} push ${word(t)}`);
+        },
+      })),
+      "-",
+      { label: "Copy name", run: () => void copyText(imageOf(i), "Name copied") },
+    ];
+  };
+  const menu = (x: number, y: number, r: Row) =>
+    openContextMenu(x, y, [
+      ...items(r),
+      "-",
+      {
+        label: "group" in r ? "Remove all…" : "Remove…",
+        disabled: "kept" in r && !!r.kept.built_in,
+        reason: "It belongs to the engine",
+        run: () => void remove(r),
+      },
+    ]);
+
+  const fold = (id: string) =>
+    setClosed((s) => {
+      const next = new Set(s);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const Go = (p: { of: Container[] }) => {
+    const on = () => p.of.some(lives);
+    const what = () => (p.of.length > 1 ? " all" : "");
+    return (
+      <button
+        type="button"
+        class={`icon-btn ${on() ? "run-stop" : "run-go"}`}
+        title={on() ? `Stop${what()}` : `Start${what()}`}
+        aria-label={on() ? `Stop${what()}` : `Start${what()}`}
+        disabled={isBusy(p.of)}
+        onClick={(e) => {
+          e.stopPropagation();
+          void (on() ? stop(p.of) : start(p.of));
+        }}
+      >
+        <Icon name={on() ? "stop" : "play"} size={13} />
+      </button>
+    );
+  };
+  const GroupRow = (p: { id: string; g: Group }) => (
+    <>
+      <button
+        type="button"
+        class="icon-btn box-fold"
+        aria-label={closed().has(p.id) ? "Open" : "Close"}
+        aria-expanded={!closed().has(p.id)}
+        onClick={(e) => {
+          e.stopPropagation();
+          fold(p.id);
+        }}
+      >
+        <span class="cover-twist" classList={{ shut: closed().has(p.id) }}>
+          <Icon name="chevron" size={12} />
+        </span>
+      </button>
+      <span class="truncate box-name box-project" title={p.g.file ?? ""}>
+        {p.g.name || OTHERS}
+      </span>
+      <span class="meta grow">{`${p.g.of.filter(lives).length} of ${p.g.of.length} run`}</span>
+      <Go of={p.g.of} />
+    </>
+  );
+  const BoxRow = (p: { c: Container; under: boolean }) => {
+    const said = () => sayState(p.c);
+    const now = () => (running(p.c) ? use()[p.c.container] : undefined);
+    return (
+      <>
+        <span
+          class="run-dot"
+          classList={{
+            live: running(p.c) && !said().bad,
+            bad: said().bad,
+            wait: busy().has(p.c.id) || p.c.health === "starting",
+          }}
+          style={p.under ? { "margin-left": "20px" } : {}}
+        />
+        <span class="truncate box-name" title={p.c.container}>
+          {nameOf(p.c)}
+        </span>
+        <span class="meta truncate grow box-wide" title={p.c.image}>
+          {p.c.image}
+        </span>
+        <span class="grow box-thin" />
+        <Doors of={p.c} open={open} />
+        <span class="meta num box-wide box-use">{now() ? bytes(now()?.memory_bytes) : ""}</span>
+        <span class="meta num box-wide box-cpu">{now() ? `${now()?.cpu_percent} %` : ""}</span>
+        <span class="meta truncate box-wide box-when" classList={{ bad: said().bad }}>
+          {said().text}
+        </span>
+        <Go of={[p.c]} />
+      </>
+    );
+  };
+
   return (
-    <div class="tests-view">
+    <div class="tests-view" ref={view}>
       <div class="hier-head">
         <For each={TABS}>
           {([id, label]) => (
             <button
               type="button"
               class="find-toggle"
-              classList={{ on: tab() === id }}
-              aria-pressed={tab() === id}
-              onClick={() => setTab(id)}
+              classList={{ on: tab() === id && !cleaning() }}
+              aria-pressed={tab() === id && !cleaning()}
+              onClick={() => {
+                setCleaning(false);
+                setTab(id);
+              }}
             >
               {label}
             </button>
@@ -455,26 +619,39 @@ export function Containers(props: ViewProps) {
           value={words()}
           placeholder="Filter"
           aria-label="Filter"
+          disabled={cleaning()}
           onInput={(e) => setWords(e.currentTarget.value)}
         />
         <Show when={up()}>
-          <button type="button" class="find-toggle" onClick={pull}>
-            Pull…
+          <button
+            type="button"
+            class="icon-btn"
+            title="Pull, build or start"
+            aria-label="Pull, build or start"
+            onClick={add}
+          >
+            <Icon name="plus" size={14} />
           </button>
-          <button type="button" class="find-toggle" onClick={() => void build()}>
-            Build…
-          </button>
-          <button type="button" class="find-toggle" onClick={() => void compose()}>
-            Compose…
-          </button>
-          <button type="button" class="find-toggle" onClick={() => void cleanUp()}>
-            Clean up…
+          <button
+            type="button"
+            class="icon-btn"
+            classList={{ on: cleaning() }}
+            title="Clean up"
+            aria-label="Clean up"
+            aria-pressed={cleaning()}
+            onClick={() => setCleaning(!cleaning())}
+          >
+            <Icon name="trash" size={14} />
           </button>
         </Show>
         <button
           type="button"
           class="icon-btn"
-          title="Look again"
+          title={
+            engine()
+              ? `Look again\n${engine()?.engine.kind} ${engine()?.engine.version ?? ""}, ${engine()?.cpus ?? "?"} cores, ${bytes(engine()?.memory_bytes)}\n${engine()?.engine.host}`
+              : "Look again"
+          }
           aria-label="Look again"
           onClick={() => void again()}
         >
@@ -485,21 +662,41 @@ export function Containers(props: ViewProps) {
         <Match when={engine.error}>
           <NoEngine why={message(engine.error)} ready={() => void again()} />
         </Match>
-        <Match when={!up() || (tab() === "containers" ? !list() : !stock())}>
+        <Match
+          when={!up() || (tab() === "containers" && !cleaning() ? !list() : !stock() || !list())}
+        >
           <div class="view-empty">{message(list.error ?? stock.error ?? "") || "Looking…"}</div>
+        </Match>
+        <Match when={cleaning()}>
+          <CleanUp
+            stock={stock() as Stock}
+            boxes={list() ?? []}
+            done={async (removed) => {
+              await again().catch(() => undefined);
+              if (removed) setCleaning(false);
+            }}
+          />
         </Match>
         <Match when={true}>
           <div class="tests-body">
             <Show
               when={rows().length}
-              fallback={<div class="view-empty">{words() ? "Nothing fits." : "None here."}</div>}
+              fallback={
+                <div class="view-empty">
+                  {words()
+                    ? "Nothing fits."
+                    : tab() === "containers"
+                      ? "No containers. Start a compose file with the plus above, or beside its services in the code."
+                      : "None here."}
+                </div>
+              }
             >
               <VirtualList
                 items={rows()}
-                rowHeight={28}
-                class={chosen() ? "tests-list" : "grow"}
+                rowHeight={26}
+                class={chosen() ? "tests-list box-list" : "grow box-list"}
                 role="listbox"
-                label="Containers"
+                label={TABS.find(([id]) => id === tab())?.[1]}
               >
                 {(r) => (
                   <div
@@ -509,184 +706,116 @@ export function Containers(props: ViewProps) {
                     class="row box-row"
                     classList={{ on: r.id === at() }}
                     onClick={() => setAt(at() === r.id ? "" : r.id)}
+                    onDblClick={() => "group" in r && fold(r.id)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") setAt(r.id);
-                      if (e.key === "Delete" || e.key === "Backspace") void remove(r);
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === "Enter") setAt(at() === r.id ? "" : r.id);
+                      else if (e.key === "Delete" || e.key === "Backspace") void remove(r);
+                      else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                        const to =
+                          e.key === "ArrowDown"
+                            ? e.currentTarget.nextElementSibling
+                            : e.currentTarget.previousElementSibling;
+                        (to as HTMLElement | null)?.focus();
+                      } else if (
+                        "group" in r &&
+                        (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+                        closed().has(r.id) === (e.key === "ArrowRight")
+                      )
+                        fold(r.id);
+                      else return;
+                      e.preventDefault();
                     }}
-                    onContextMenu={(e) => menu(e, r)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      menu(e.clientX, e.clientY, r);
+                    }}
                   >
-                    <Show when={r.container}>
-                      <span class="run-dot" classList={{ live: r.live, wait: busy().has(r.id) }} />
-                    </Show>
-                    <span class="truncate box-name" title={r.name}>
-                      {r.name}
-                    </span>
-                    <span class="meta truncate grow">{r.meta}</span>
-                    <span class="meta num">{r.note}</span>
-                    <Show when={r.container}>
-                      {(c) => (
-                        <button
-                          type="button"
-                          class={`icon-btn ${r.live ? "run-stop" : "run-go"}`}
-                          title={r.live ? "Stop" : "Start"}
-                          aria-label={r.live ? "Stop" : "Start"}
-                          disabled={busy().has(r.id)}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void (r.live ? stop(c()) : start(c()));
-                          }}
-                        >
-                          <Icon name={r.live ? "stop" : "play"} size={13} />
-                        </button>
-                      )}
-                    </Show>
+                    {"group" in r ? (
+                      <GroupRow id={r.id} g={r.group} />
+                    ) : "box" in r ? (
+                      <BoxRow c={r.box} under={r.under} />
+                    ) : "image" in r ? (
+                      <>
+                        <span class="truncate box-name" title={r.image.tags.join("\n")}>
+                          {r.image.tags.join(", ") || `no name (${r.image.short})`}
+                        </span>
+                        <span class="meta truncate grow">{usedBy(r.image.used_by)}</span>
+                        <span class="meta num">{bytes(r.image.size_bytes)}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span class="truncate box-name" title={r.kept.name}>
+                          {r.kept.name}
+                        </span>
+                        <span class="meta truncate grow">
+                          {r.kept.built_in ? "of the engine" : usedBy(r.kept.used_by)}
+                        </span>
+                        <span class="meta truncate">{r.kept.project ?? r.kept.driver}</span>
+                      </>
+                    )}
                   </div>
                 )}
               </VirtualList>
             </Show>
-            <Show when={chosen()} keyed>
-              {(c) => <Inside of={c} />}
+            <Show when={chosen()?.id} keyed>
+              {(id) => {
+                const r = () => chosen() as Row;
+                return (
+                  <Switch>
+                    <Match when={shown().length}>
+                      <Inside
+                        boxes={shown()}
+                        title={(() => {
+                          const x = r();
+                          return "group" in x
+                            ? x.group.name || OTHERS
+                            : nameOf(shown()[0] as Container);
+                        })()}
+                        root={rootOf(shown()[0])}
+                        busy={isBusy(shown())}
+                        use={shown().length === 1 ? use()[shown()[0]?.container ?? ""] : undefined}
+                        start={() => void start(shown())}
+                        stop={() => void stop(shown())}
+                        shell={() => shell(shown()[0] as Container)}
+                        menu={(e) => {
+                          const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          menu(b.left, b.bottom, r());
+                        }}
+                      />
+                    </Match>
+                    <Match when={stock()?.images.find((i) => i.id === id)}>
+                      {(i) => (
+                        <div class="run-main">
+                          <AboutImage image={i().id} used={i().used_by ?? []} />
+                        </div>
+                      )}
+                    </Match>
+                    <Match
+                      when={stock()?.[tab() as "volumes" | "networks"]?.find((k) => k.name === id)}
+                    >
+                      {(k) => (
+                        <div class="run-main box-about">
+                          <Facts
+                            title={tab() === "volumes" ? "Volume" : "Network"}
+                            of={[
+                              ["Name", k().name],
+                              ["Kind", k().driver],
+                              ["Project", k().project],
+                              ["Made", k().created && new Date(k().created ?? "").toLocaleString()],
+                              ["Used by", k().used_by?.join("\n") || "nothing"],
+                            ]}
+                          />
+                        </div>
+                      )}
+                    </Match>
+                  </Switch>
+                );
+              }}
             </Show>
           </div>
         </Match>
       </Switch>
-    </div>
-  );
-}
-
-interface About {
-  image: string;
-  state: string;
-  exit_code: number;
-  started_at: string;
-  restart_count: number;
-  env: { name: string; value: string }[];
-  mounts: { Type: string; Name?: string; Source: string; Destination: string }[];
-  networks?: string[];
-}
-
-/** One container: its log as it comes, and what it was started with. */
-function Inside(props: { of: Container }) {
-  const [side, setSide] = createSignal<"log" | "about">("log");
-  const [lines, setLines] = createSignal<string[]>([]);
-  const [follow, setFollow] = createSignal(true);
-  let box: HTMLDivElement | undefined;
-  const [about] = createRead(
-    () => (side() === "about" ? props.of.container : null),
-    (container) => call<About>("containers.inspect", { container }),
-  );
-  createEffect(
-    on(side, (s) => {
-      if (s !== "log") return;
-      let wait = 0;
-      let gone = false;
-      const read = async () => {
-        const r = await call<{ lines: { line: string }[] }>("containers.logs", {
-          container: props.of.container,
-          tail: 2000,
-        }).catch((e) => ({ lines: [{ line: message(e) }] }));
-        if (gone) return;
-        const next = r.lines.map((l) => l.line.replace(COLOURS, ""));
-        const now = lines();
-        // The whole tail comes each time: drawn only when it says something new.
-        if (next.length !== now.length || next.at(-1) !== now.at(-1)) setLines(next);
-        if (props.of.state === "running") wait = window.setTimeout(read, 1500);
-      };
-      void read();
-      onCleanup(() => {
-        gone = true;
-        clearTimeout(wait);
-      });
-    }),
-  );
-  createEffect(() => {
-    lines();
-    if (follow()) queueMicrotask(() => box?.scrollTo(0, box.scrollHeight));
-  });
-  const facts = (a: About): [string, string][] => [
-    ["Image", a.image],
-    ["State", a.state === "exited" ? `ended with code ${a.exit_code}` : a.state],
-    ["Started", new Date(a.started_at).toLocaleString()],
-    ...(a.restart_count ? [["Restarts", String(a.restart_count)] as [string, string]] : []),
-    ...(a.networks?.length ? [["Networks", a.networks.join(", ")] as [string, string]] : []),
-    ...a.mounts.map(
-      (m) =>
-        [
-          m.Type === "volume" ? "Volume" : "Folder",
-          `${m.Name ?? m.Source} at ${m.Destination}`,
-        ] as [string, string],
-    ),
-    ...a.env.map((e) => [e.name, e.value] as [string, string]),
-  ];
-  return (
-    <div class="run-main">
-      <div class="hier-head">
-        <button
-          type="button"
-          class="find-toggle"
-          classList={{ on: side() === "log" }}
-          onClick={() => setSide("log")}
-        >
-          Log
-        </button>
-        <button
-          type="button"
-          class="find-toggle"
-          classList={{ on: side() === "about" }}
-          onClick={() => setSide("about")}
-        >
-          Details
-        </button>
-        <span class="meta truncate grow">{props.of.status}</span>
-        <Show when={side() === "log"}>
-          <button
-            type="button"
-            class="find-toggle"
-            classList={{ on: follow() }}
-            aria-pressed={follow()}
-            onClick={() => setFollow(!follow())}
-          >
-            Follow
-          </button>
-          <button
-            type="button"
-            class="find-toggle"
-            onClick={() => void copyText(lines().join("\n"), "Log copied")}
-          >
-            Copy
-          </button>
-        </Show>
-      </div>
-      <Show
-        when={side() === "log"}
-        fallback={
-          <dl class="facts selectable">
-            <For each={about() ? facts(about() as About) : []}>
-              {([k, v]) => (
-                <>
-                  <dt class="meta">{k}</dt>
-                  <dd class="mono">{v}</dd>
-                </>
-              )}
-            </For>
-          </dl>
-        }
-      >
-        <VirtualList
-          items={lines()}
-          rowHeight={18}
-          class="run-out grow selectable"
-          label="Log"
-          ref={(el) => {
-            box = el;
-            el.addEventListener("wheel", (e) => e.deltaY < 0 && setFollow(false), {
-              passive: true,
-            });
-          }}
-        >
-          {(l) => <div class="run-line mono">{l || "\u00a0"}</div>}
-        </VirtualList>
-      </Show>
     </div>
   );
 }

@@ -50,6 +50,7 @@ import { Annotations, isAnnotated } from "./annotate";
 import { buildIssues } from "./buildErrors";
 import { goFromBuild, isBuildFile, isSpringConfig, modelProblems } from "./buildFile";
 import { ChangeMarks } from "./changeMarks";
+import { containerMarks, isCompose, isDockerfile } from "./containerMarks";
 import { coverHover, coverMarks, coverMenu } from "./coverage";
 import {
   DocSession,
@@ -515,6 +516,7 @@ export async function openSurface(
   const maySpring = (lsp !== null && !build) || (isSpringConfig(path) && !isLibrary(root));
   let spring: import("./spring").Spring | null = null;
   const runs = doc.snap.language === "java" || doc.snap.language === "kotlin";
+  const boxes = isCompose(path) || isDockerfile(path);
   const clicks = breakClicks(file);
   const guides = indentGuides(doc.snap.language ?? "");
   const about =
@@ -690,7 +692,8 @@ export async function openSurface(
               : {}),
           },
         }),
-        runs || lsp ? iconGutter(runs ? clicks : {}) : [],
+        runs || lsp || boxes ? iconGutter(runs ? clicks : {}) : [],
+        boxes ? containerMarks({ root, path }) : [],
         lsp ? inheritGutter(lsp, activate) : [],
         usesSlot.of([]),
         springSlot.of([]),
