@@ -193,7 +193,7 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     component: pick(() => import("./performance"), "Performance"),
   },
   request: {
-    title: "HTTP request",
+    title: "HTTP requests",
     icon: "send",
     home: "bottom",
     singleton: true,

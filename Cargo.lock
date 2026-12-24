@@ -1147,6 +1147,7 @@ dependencies = [
  "mod-lsp",
  "mod-moves",
  "mod-pulls",
+ "mod-requests",
  "mod-run",
  "mod-shapes",
  "mod-spring",
@@ -3436,6 +3437,25 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "mod-requests"
+version = "0.1.0"
+dependencies = [
+ "core-kernel",
+ "core-ledger",
+ "core-secrets",
+ "core-settings",
+ "core-state",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "ureq",
 ]
 
 [[package]]

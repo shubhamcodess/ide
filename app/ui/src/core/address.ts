@@ -58,7 +58,7 @@ export function addressEntries(to: Reach, near: Near[]): MenuEntry[] {
           },
           {
             label: "Send a request…",
-            run: () => void import("../views/request").then((v) => v.askAt(to.run, to.port)),
+            run: () => void import("./http").then((v) => v.askAt(to.run, to.port)),
           },
           "-" as const,
         ]

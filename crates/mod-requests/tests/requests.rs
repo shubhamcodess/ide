@@ -1,0 +1,251 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Requests through the kernel, against a small server that says what it got.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::sync::Arc;
+
+use core_kernel::{Kernel, KernelConfig};
+use core_secrets::MemoryStore;
+use core_settings::Paths;
+use serde_json::{Value, json};
+
+async fn start(root: &Path, secrets: &Arc<MemoryStore>) -> Kernel {
+    let mut c = KernelConfig::new(Paths::under(root.join("home")));
+    c.secrets = secrets.clone();
+    c.api_enabled = false;
+    c.snapshot_every = 0;
+    let (m, projectors) = mod_requests::RequestsModule::bundle();
+    c.modules = vec![m];
+    c.projectors = projectors;
+    Kernel::start(c).await.unwrap()
+}
+async fn ask(k: &Kernel, cmd: &str, p: Value) -> Result<Value, String> {
+    let r = k.handle().plugins().invoke(cmd, p).await;
+    r.map_err(|e| e.to_string())
+}
+async fn call(k: &Kernel, cmd: &str, p: Value) -> Value {
+    ask(k, cmd, p)
+        .await
+        .unwrap_or_else(|e| panic!("{cmd}: {e}"))
+}
+
+/// Answers with the request as it came; `/on` sends on to `/end`.
+fn echo() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0; 4096];
+            loop {
+                let n = s.read(&mut buf).unwrap_or(0);
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).into_owned();
+                let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                    if n == 0 { break } else { continue }
+                };
+                let long = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_lowercase()
+                            .strip_prefix("content-length:")?
+                            .trim()
+                            .parse()
+                            .ok()
+                    })
+                    .unwrap_or(0_usize);
+                if body.len() < long && n > 0 {
+                    continue;
+                }
+                let on = if text.starts_with("GET /on ") {
+                    "302 Found\r\nLocation: /end"
+                } else {
+                    "200 OK\r\nContent-Type: text/plain"
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {on}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                    text.len()
+                );
+                break;
+            }
+        }
+    });
+    base
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_is_sent_kept_and_never_shows_its_secrets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemoryStore::default());
+    let k = start(tmp.path(), &secrets).await;
+    let base = echo();
+    let env = call(
+        &k,
+        "requests.env.save",
+        json!({ "env": { "name": "Local", "place": "/acme", "vars": [
+            { "name": "who", "value": "ann" },
+            { "name": "pw", "value": "h1dden", "secret": true } ] } }),
+    )
+    .await;
+    assert!(!env.to_string().contains("h1dden"));
+    let env_id = env["env"]["id"].clone();
+    let request = json!({
+        "place": "/acme", "method": "post", "url": "/pay/{id}?who={{who}}",
+        "path": { "id": "7 a" },
+        "headers": [{ "name": "X-One", "value": "1" }, { "name": "X-Two", "value": "2", "on": false }],
+        "auth": { "kind": "bearer", "secret": "t0ken-value" },
+        "body": { "kind": "json", "text": "{\"p\":\"{{pw}}\"}" },
+    });
+    let a = call(
+        &k,
+        "requests.send",
+        json!({ "request": request, "base": base, "env": env_id }),
+    )
+    .await;
+    let said = a["body"].as_str().unwrap().to_owned();
+    assert_eq!(a["status"], 200);
+    for part in [
+        "POST /pay/7%20a?who=ann HTTP/1.1",
+        "Bearer t0ken-value",
+        "{\"p\":\"h1dden\"}",
+        "application/json",
+    ] {
+        assert!(said.contains(part), "{part} in {said}");
+    }
+    assert!(said.to_lowercase().contains("x-one: 1") && !said.to_lowercase().contains("x-two"));
+
+    // Sent again from the list, it still knows its token; so does the kept one.
+    let list = call(&k, "requests.list", json!({ "place": "/acme" })).await;
+    let before = list["sent"][0].clone();
+    assert_eq!(before["request"]["auth"]["secret"], "(kept)");
+    assert_eq!(before["status"], 200);
+    let mut again = before["request"].clone();
+    again["name"] = json!("Pay");
+    again["group"] = json!("Orders");
+    let kept = call(
+        &k,
+        "requests.save",
+        json!({ "request": again, "from": before["id"] }),
+    )
+    .await;
+    let id = kept["request"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(kept["request"]["auth"]["secret"], "(kept)");
+
+    k.shutdown().await.unwrap();
+    for f in walk(tmp.path()) {
+        let bytes = std::fs::read(&f).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            !text.contains("t0ken-value") && !text.contains("h1dden"),
+            "{}",
+            f.display()
+        );
+    }
+
+    // After a start the kept one works; the list of sent ones has no secrets any more.
+    let k = start(tmp.path(), &secrets).await;
+    let list = call(&k, "requests.list", json!({ "place": "/acme" })).await;
+    assert_eq!(list["kept"][0]["group"], "Orders");
+    assert_eq!(list["envs"][0]["vars"][1]["value"], "(kept)");
+    let sent = |from: &str| json!({ "request": list["kept"][0], "from": from, "base": base, "env": env_id });
+    let a = call(&k, "requests.send", sent(&id)).await;
+    assert!(a["body"].as_str().unwrap().contains("Bearer t0ken-value"));
+    let e = ask(&k, "requests.send", sent(before["id"].as_str().unwrap()))
+        .await
+        .unwrap_err();
+    assert!(e.contains("the authorization again"), "{e}");
+    assert!(
+        call(&k, "requests.list", json!({ "place": "/other" })).await["kept"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Removed and brought back, with its token.
+    call(&k, "requests.remove", json!({ "ids": [id] })).await;
+    assert_eq!(
+        call(&k, "requests.list", json!({ "place": "/acme" })).await["kept"],
+        json!([])
+    );
+    call(&k, "requests.restore", json!({ "ids": [id] })).await;
+    let a = call(&k, "requests.send", sent(&id)).await;
+    assert!(a["body"].as_str().unwrap().contains("Bearer t0ken-value"));
+    call(&k, "requests.forget", json!({ "place": "/acme" })).await;
+    assert_eq!(
+        call(&k, "requests.list", json!({ "place": "/acme" })).await["sent"],
+        json!([])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forms_files_ways_on_and_what_goes_wrong() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path(), &Arc::new(MemoryStore::default())).await;
+    let base = echo();
+    let send = |r: Value| ask(&k, "requests.send", json!({ "request": r, "base": base }));
+    let form = json!({ "kind": "form", "fields": [{ "name": "a b", "value": "1&2" }] });
+    let said = send(json!({ "method": "POST", "url": "/f", "body": form }))
+        .await
+        .unwrap();
+    assert!(
+        said["body"].as_str().unwrap().ends_with("a+b=1%262"),
+        "{said}"
+    );
+
+    let file = tmp.path().join("note.txt");
+    std::fs::write(&file, "hello file").unwrap();
+    let files = json!({ "kind": "files", "fields": [
+        { "name": "n", "value": "v" }, { "name": "f", "value": file, "file": true }] });
+    let said = send(json!({ "method": "POST", "url": "/f", "body": files }))
+        .await
+        .unwrap();
+    let said = said["body"].as_str().unwrap();
+    assert!(
+        said.contains("filename=\"note.txt\"") && said.contains("hello file"),
+        "{said}"
+    );
+
+    let basic = json!({ "kind": "basic", "user": "me", "secret": "s3c" });
+    let said = send(json!({ "url": "/b", "auth": basic })).await.unwrap();
+    assert!(said["body"].as_str().unwrap().contains("Basic bWU6czNj"));
+
+    let on = send(json!({ "url": "/on" })).await.unwrap();
+    assert_eq!(
+        (on["status"].as_u64(), on["went"].as_str()),
+        (Some(200), Some(&*format!("{base}/end")))
+    );
+    let stay = send(json!({ "url": "/on", "follow": false }))
+        .await
+        .unwrap();
+    assert_eq!(
+        (stay["status"].as_u64(), stay["went"].is_null()),
+        (Some(302), true)
+    );
+
+    let none = send(json!({ "url": "http://127.0.0.1:9/x" }))
+        .await
+        .unwrap_err();
+    assert!(none.contains("Nothing answers at 127.0.0.1:9"), "{none}");
+    let bad = send(json!({ "url": "/x", "headers": [{ "name": "a b", "value": "" }] })).await;
+    assert!(bad.unwrap_err().contains("name of a header"));
+    // One that failed is in the list too, without a status.
+    let list = call(&k, "requests.list", json!({ "place": "" })).await;
+    assert!(list["sent"][0]["status"].is_null());
+}
+
+fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p))
+        } else {
+            out.push(p)
+        }
+    }
+    out
+}

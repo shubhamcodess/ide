@@ -3,7 +3,9 @@
  * by repository and module. It reads the sources when it is opened or asked
  * again; nothing runs behind it (ADR-0064).
  */
+
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
+import { askEndpoint } from "../core/http";
 import { openContextMenu } from "../core/menu";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
@@ -25,7 +27,6 @@ import { Icon, type IconName } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { VirtualList } from "../kit/VirtualList";
 import type { ViewProps } from "./registry";
-import { askEndpoint } from "./request";
 
 type Tab = "endpoints" | "beans" | "settings" | "problems" | "live";
 const TABS: [Tab, string][] = [

@@ -18,6 +18,11 @@ export async function pickFolder(): Promise<string | null | undefined> {
   return dialog.open({ directory: true, multiple: false });
 }
 
+/** Native picker for one file; `undefined` when not running in the shell. */
+export async function pickFile(): Promise<string | null | undefined> {
+  return tauri()?.dialog?.open({ directory: false, multiple: false });
+}
+
 /** What the system calls its file manager. */
 export const fileManager = () =>
   /Mac/.test(navigator.platform)

@@ -867,6 +867,21 @@ export function commands(): Command[] {
       run: () => openView("search", { singleton: true, where: "main" }),
     },
     {
+      id: "ui.request.open",
+      title: "HTTP requests",
+      category: "Run",
+      run: () => openView("request", { singleton: true, where: "bottom" }),
+    },
+    {
+      id: "ui.request.new",
+      title: "New HTTP request",
+      category: "Run",
+      run: () => {
+        openView("request", { singleton: true, where: "bottom" });
+        void import("./http").then((h) => h.newRequest());
+      },
+    },
+    {
       id: "dev.measureTyping",
       title: "Measure typing latency",
       category: "Developer",

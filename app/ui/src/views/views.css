@@ -2834,32 +2834,221 @@
 .todo-fix {
   color: var(--c-danger);
 }
-.req-ask {
+/* HTTP requests: the list, the request, the answer; each scrolls by itself. */
+.req-view {
+  container-type: size;
+  outline: none;
+}
+.req-line .btn,
+.req-line .select {
+  flex: none;
+}
+.req-line .req-app {
+  max-width: 220px;
+}
+.req-line .req-envs {
+  max-width: 170px;
+}
+.req-url {
+  min-width: 120px;
+}
+.req-send {
+  min-width: 58px;
+}
+.req-naming .input,
+.req-naming .combo {
+  flex: 0 1 240px;
+}
+.req-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.req-side {
+  flex: none;
+  width: var(--wide);
+  max-width: 50%;
+}
+.req-list,
+.req-ask,
+.req-answer,
+.req-body {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
-  padding: var(--sp-3) var(--sp-4);
+  min-width: 0;
+  min-height: 0;
 }
-.req-ask textarea {
-  height: auto;
-  min-height: 48px;
-  padding: var(--sp-2) var(--sp-3);
-  resize: none;
+.req-list {
+  height: 100%;
 }
-.req-part {
+.req-ask {
+  flex: 0 1 var(--wide);
+  min-width: 240px;
+}
+.req-answer {
+  flex: 1 1 240px;
+  min-width: 240px;
+}
+.req-body {
+  flex: 1;
+}
+.req-main .hier-head {
   flex: none;
+  min-height: 30px;
 }
-.req-past {
-  flex: none;
-  max-height: 96px;
+.req-rows,
+.req-scroll,
+.req-form,
+.req-env {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
 }
-.req-past .row {
-  width: 100%;
+.req-scroll,
+.req-form,
+.req-env {
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-3);
+  padding: var(--sp-4);
+}
+.req-env > .env {
+  max-width: 760px;
+}
+.req-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.req-body > .req-tools {
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.req-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  max-width: 560px;
+}
+.req-row > .meta {
+  flex: 0 0 76px;
+}
+.req-pairs {
+  flex: none;
+}
+.req-pairs .env-row {
+  min-height: var(--control-h);
+}
+.req-pairs .env-row > .req-tick {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin: 0 var(--sp-2) 0 var(--sp-4);
   border: 0;
-  background: transparent;
-  text-align: left;
+}
+.req-pairs .env-row > .req-name {
+  flex: 0 0 36%;
+  min-width: 0;
+  padding: 0 var(--sp-4);
+  border-right: var(--line-w) solid var(--c-line);
+  overflow-wrap: anywhere;
+}
+.req-pairs .env-row > .req-value {
+  flex: 1;
+  min-width: 0;
+  padding: var(--sp-1) var(--sp-4);
+  overflow-wrap: anywhere;
+}
+.req-pairs .env-row.off > input {
+  color: var(--c-fg-3);
+}
+.req-gone {
+  visibility: hidden;
+}
+.req-head {
+  padding: var(--sp-3) var(--sp-4) var(--sp-1);
+}
+.req-none {
+  padding: 0 var(--sp-4) var(--sp-2);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.req-item {
+  gap: var(--sp-3);
+  padding: 0 var(--sp-4);
+}
+.req-item.inside {
+  padding-left: calc(var(--sp-4) + 18px);
+}
+.req-item:hover {
+  background: var(--c-control-hover);
+}
+.req-item.on {
+  background: var(--c-accent-soft);
+}
+.req-verb {
+  flex: 0 0 5ch;
+  overflow: hidden;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.req-turn {
+  display: inline-flex;
+}
+.req-turn.shut {
+  transform: rotate(-90deg);
+}
+.req-status {
+  flex: none;
+}
+.req-answer .view-empty {
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+/* Narrow: the address has a line of its own. */
+@container (max-width: 720px) {
+  .req-line,
+  .req-ask .hier-head,
+  .req-answer .hier-head {
+    flex-wrap: wrap;
+  }
+  .req-line .req-url {
+    flex: 1 1 100%;
+    order: 1;
+  }
+  .req-side {
+    max-width: 26%;
+  }
+  .req-ask {
+    flex: 1 1 28%;
+    min-width: 0;
+  }
+  .req-answer {
+    flex: 1 1 46%;
+    min-width: 0;
+  }
+}
+/* Narrow and tall: the parts stand under each other, each with its own scroll. */
+@container (max-width: 720px) and (min-height: 480px) {
+  .req-main {
+    flex-direction: column;
+  }
+  .req-main > .gutter {
+    display: none;
+  }
+  .req-side,
+  .req-ask {
+    flex: 0 1 28%;
+    width: 100%;
+    max-width: none;
+    border-bottom: var(--line-w) solid var(--c-line);
+  }
+  .req-answer {
+    flex: 1 1 44%;
+    min-height: 0;
+  }
 }
 .req-bad {
   color: var(--c-danger);

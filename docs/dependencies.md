@@ -26,7 +26,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | nix (Unix) | signals to process groups, setpgid; the addresses of this computer (`net`, for sharing the address of an application) | MIT |
 | rlimit (Unix) | per-process memory cap | MIT |
 | win32job (Windows) | Job Objects for tree kill and memory caps | MIT |
-| ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog, tool downloads, the Schema Registry and requests to an application that runs here; OS TLS for corporate CAs | MIT/Apache-2.0 |
+| ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog, tool downloads, the Schema Registry and HTTP requests to applications or any address; OS TLS for corporate CAs | MIT/Apache-2.0 |
 | sha2 | SHA-256 of downloaded JDKs, language servers and the Java debugger (ADR-0017, ADR-0025); class-data archive names per classpath (ADR-0024) | MIT/Apache-2.0 |
 | flate2 (zlib-rs) | gzip for `.tar.gz` tool archives; pure-Rust backend, shared with zip | MIT/Apache-2.0 |
 | tar | unpacking `.tar.gz` JDK and JDT LS archives (links checked by us) | MIT/Apache-2.0 |

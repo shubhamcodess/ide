@@ -16,7 +16,6 @@ import {
 } from "../core/perf";
 import { bytes, share } from "../core/units";
 import { READ } from "../editor/springLive";
-import { gaps, headersIn, pretty } from "../views/request";
 import { todoIn } from "../views/todo";
 
 describe("what a running application says", () => {
@@ -61,15 +60,6 @@ describe("what a running application says", () => {
       components: { db: { status: "DOWN", details: { error: "refused" } } },
     });
     expect(h?.lines[1]).toMatchObject({ text: "db", bad: true, meta: "error: refused" });
-  });
-});
-
-describe("requests", () => {
-  it("reads headers, names what is not filled in, and lays JSON out", () => {
-    expect(headersIn("A: 1\nnothing\nX-B:  c:d ")).toEqual({ A: "1", "X-B": "c:d" });
-    expect(gaps("/a/{id}/b/{n}")).toEqual(["{id}", "{n}"]);
-    expect(pretty('{"a":1}')).toBe('{\n  "a": 1\n}');
-    expect(pretty("{no")).toBe("{no");
   });
 });
 

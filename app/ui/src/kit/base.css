@@ -346,6 +346,10 @@ kbd {
   box-shadow: var(--shadow-overlay);
 }
 .segmented {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
   display: inline-flex;
 }
 .segmented .btn {

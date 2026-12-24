@@ -169,6 +169,9 @@ async fn run(args: Args) -> Result<(), String> {
     let (run, run_projectors) = mod_run::RunModule::bundle();
     config.modules.push(run);
     config.projectors.extend(run_projectors);
+    let (requests, requests_projectors) = mod_requests::RequestsModule::bundle();
+    config.modules.push(requests);
+    config.projectors.extend(requests_projectors);
     config.modules.push(mod_ai::AiModule::bundle());
     let (kafka, kafka_projectors) = mod_kafka::KafkaModule::bundle();
     config.modules.push(kafka);

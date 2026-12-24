@@ -1,295 +1,396 @@
 /**
- * HTTP requests to an application on this computer, as Spring's endpoints ask
- * for them. Only this computer is ever called; what was sent is kept until the
- * window of the program is closed, since headers often hold a password.
+ * The window for HTTP requests: what is saved and was sent at the left, the
+ * request in the middle, the answer at the right.
  */
-import { createSignal, For, Show } from "solid-js";
-import { createStore } from "solid-js/store";
-import { openView } from "../core/layout";
-import { call } from "../core/rpc";
-import { alive, configs, message, refreshRuns, runs } from "../core/running";
-import { bytes } from "../core/units";
-import { copyText } from "../editor/gitActions";
+import { createEffect, createSignal, on, onMount, Show } from "solid-js";
+import {
+  atHome,
+  changed,
+  chooseEnv,
+  chooseTarget,
+  copyCurl,
+  current,
+  type Env,
+  edit,
+  envNow,
+  envOpen,
+  giveUp,
+  lists,
+  newRequest,
+  placeNow,
+  refreshRequests,
+  removeEnv,
+  save,
+  saveEnv,
+  send,
+  setAddress,
+  setEnvOpen,
+  targets,
+} from "../core/http";
+import { fromCurl, KEPT } from "../core/httpText";
+import { openContextMenu } from "../core/menu";
+import { notify } from "../core/notify";
+import { configs, message, refreshRuns } from "../core/running";
+import type { Var } from "../editor/envText";
+import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
-import { Select } from "../kit/Select";
-
-interface Answer {
-  status: number;
-  reason?: string | null;
-  port: number;
-  headers: [string, string][];
-  body: string;
-  binary: boolean;
-  cut: boolean;
-  bytes: number;
-  ms: number;
-}
-interface Ask {
-  /** A run, or `:8080`. */
-  to: string;
-  method: string;
-  path: string;
-  headers: string;
-  body: string;
-}
-const [ask, setAsk] = createStore<Ask>({ to: "", method: "GET", path: "/", headers: "", body: "" });
-const [answer, setAnswer] = createSignal<Answer | null>(null);
-const [failed, setFailed] = createSignal("");
-const [sending, setSending] = createSignal(false);
-const [past, setPast] = createSignal<Ask[]>([]);
+import { Combo, Select } from "../kit/Select";
+import { EnvEditor } from "./envEditor";
+import { RequestAnswer } from "./requestAnswer";
+import { groupsOf, RequestList } from "./requestList";
+import { RequestParts } from "./requestParts";
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
-const writes = (m: string) => ["POST", "PUT", "PATCH"].includes(m);
+const [listOn, setListOn] = remembered("requests.list.on", true);
+const [listWide, setListWide] = remembered("requests.list", 230);
+const [askWide, setAskWide] = remembered("requests.ask", 400);
 
-/** The running application whose folder holds this file. */
-export const runOf = (file: string) => {
-  const roots = new Map(configs().map((c) => [c.run, c.root]));
-  return runs()
-    .filter((r) => alive(r) && file.startsWith(`${roots.get(r.run) ?? "\u0000"}/`))
-    .sort((a, b) => (roots.get(b.run)?.length ?? 0) - (roots.get(a.run)?.length ?? 0))[0];
-};
-
-/** Opens the window with an endpoint filled in. */
-export async function askEndpoint(e: { method: string; path: string }, file: string, port: number) {
-  await refreshRuns().catch(() => undefined);
-  const method = METHODS.includes(e.method) ? e.method : "GET";
-  setAsk({
-    to: runOf(file)?.run ?? `:${port}`,
-    method,
-    path: e.path.startsWith("/") ? e.path : `/${e.path}`,
-    headers: writes(method) && !ask.headers ? "Content-Type: application/json" : ask.headers,
-    body: writes(method) ? ask.body || "{}" : ask.body,
-  });
-  setAnswer(null);
-  setFailed("");
-  openView("request", { singleton: true, where: "bottom" });
-}
-
-/** Opens the window for an application, with what was asked before. */
-export async function askAt(run: string | undefined, port: number) {
-  await refreshRuns().catch(() => undefined);
-  setAsk("to", run ?? `:${port}`);
-  setAnswer(null);
-  setFailed("");
-  openView("request", { singleton: true, where: "bottom" });
-}
-
-/** `Name: value` lines. */
-export function headersIn(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const l of text.split("\n")) {
-    const at = l.indexOf(":");
-    if (at > 0) out[l.slice(0, at).trim()] = l.slice(at + 1).trim();
-  }
-  return out;
-}
-/** What the person still has to put in: `{id}`. */
-export const gaps = (path: string) => path.match(/\{[^}]*\}/g) ?? [];
-
-/** JSON on lines of its own; anything else as it came. */
-export function pretty(body: string): string {
-  if (!/^\s*[[{]/.test(body)) return body;
-  try {
-    return JSON.stringify(JSON.parse(body), null, 2);
-  } catch {
-    return body;
-  }
-}
-
-async function send() {
-  const open = gaps(ask.path);
-  setAnswer(null);
-  if (open.length) return setFailed(`Fill in ${open.join(" and ")} first.`);
-  setFailed("");
-  setSending(true);
-  const now = { ...ask };
-  setPast((l) => [now, ...l.filter((x) => JSON.stringify(x) !== JSON.stringify(now))].slice(0, 30));
-  try {
-    setAnswer(
-      await call<Answer>(
-        "run.request",
-        {
-          ...(now.to.startsWith(":") ? { port: Number(now.to.slice(1)) } : { run: now.to }),
-          method: now.method,
-          path: now.path.replace(/ /g, "%20"),
-          headers: headersIn(now.headers),
-          body: writes(now.method) || now.method === "DELETE" ? now.body : null,
-        },
-        70_000,
-      ),
-    );
-  } catch (e) {
-    setFailed(message(e));
-  } finally {
-    setSending(false);
-  }
+/** A named set of variables: `{{host}}` in a request is filled in from it. */
+function EnvForm(props: { env: Env }) {
+  const [name, setName] = createSignal(props.env.name);
+  const [vars, setVars] = createSignal<Var[]>(
+    props.env.vars.map((v) => ({
+      name: v.name,
+      value: v.value === KEPT ? "" : v.value,
+      secret: v.secret,
+      kept: v.value === KEPT ? "yes" : "",
+    })),
+  );
+  const done = async () => {
+    const ok = await saveEnv({
+      ...props.env,
+      name: name(),
+      vars: vars().map((v) => ({
+        name: v.name,
+        secret: v.secret,
+        value: v.secret && v.kept && !v.value ? KEPT : v.value,
+      })),
+    });
+    if (ok) setEnvOpen(null);
+  };
+  return (
+    <div class="req-env">
+      <label class="req-row">
+        <span class="meta">Name</span>
+        <input
+          class="input grow"
+          value={name()}
+          placeholder="Local, Test, Production"
+          ref={(el) => !props.env.id && queueMicrotask(() => el.focus())}
+          onInput={(e) => setName(e.currentTarget.value)}
+        />
+      </label>
+      <EnvEditor
+        vars={vars()}
+        root={placeNow()}
+        files={[]}
+        secrets={true}
+        set={setVars}
+        change={(at, change) => setVars(vars().map((v, i) => (i === at ? { ...v, ...change } : v)))}
+      />
+      <p class="meta">Write {"{{NAME}}"} in an address, a header or a body to use one.</p>
+      <div class="req-tools">
+        <button type="button" class="btn primary" disabled={!name().trim()} onClick={done}>
+          Save environment
+        </button>
+        <button type="button" class="btn" onClick={() => setEnvOpen(null)}>
+          Cancel
+        </button>
+        <span class="grow" />
+        <Show when={props.env.id}>
+          <button
+            type="button"
+            class="btn ghost"
+            onClick={() => {
+              void removeEnv(props.env.id);
+              setEnvOpen(null);
+            }}
+          >
+            Remove
+          </button>
+        </Show>
+      </div>
+    </div>
+  );
 }
 
 export function RequestView() {
-  void refreshRuns().catch(() => undefined);
-  const [side, setSide] = createSignal<"body" | "headers">("body");
-  const go = (e: KeyboardEvent) => {
-    if (
-      e.key === "Enter" &&
-      (e.metaKey || e.ctrlKey || e.currentTarget instanceof HTMLInputElement)
-    ) {
-      e.preventDefault();
-      void send();
-    }
+  const [naming, setNaming] = createSignal<{ name: string; group: string } | null>(null);
+  createEffect(
+    on(placeNow, () => {
+      setNaming(null);
+      void Promise.all([refreshRuns().catch(() => undefined), refreshRequests()])
+        .then(() => !current() && newRequest())
+        .catch((e) => notify({ kind: "error", text: message(e) }));
+    }),
+  );
+  // Another request is open: its name is not asked for any more.
+  createEffect(
+    on(
+      () => current()?.key,
+      () => setNaming(null),
+      { defer: true },
+    ),
+  );
+
+  const ask = () => {
+    const d = current();
+    if (!d) return;
+    const last = d.req.url
+      .replace(/[?#].*$/, "")
+      .split("/")
+      .filter((p) => p && !p.startsWith("{"))
+      .pop();
+    setNaming({ name: d.req.name || last || "", group: d.req.group });
   };
-  const targets = () => {
-    const live = runs().filter((r) => alive(r) && Object.keys(r.ports).length);
-    const list = live.map((r) => ({
-      id: r.run,
-      label: `${r.name}, port ${r.ports.http ?? Object.values(r.ports)[0]}`,
-    }));
-    const own = ask.to.startsWith(":") ? ask.to : ":8080";
-    return [...list, { id: own, label: `Port ${own.slice(1)}` }];
+  const keep = () => {
+    const d = current();
+    if (d?.req.id) void save();
+    else ask();
   };
-  const good = () => (answer()?.status ?? 0) < 400;
+  const keepAs = async () => {
+    const n = naming();
+    if (n?.name.trim() && (await save(n))) setNaming(null);
+  };
+  let root!: HTMLDivElement;
+  onMount(() => {
+    // Before the keys of the program, which would save the file that is open.
+    root.addEventListener(
+      "keydown",
+      (e) => {
+        if (!(e.metaKey || e.ctrlKey)) return;
+        if (e.key === "Enter") void send();
+        else if (e.key.toLowerCase() === "s" && !e.shiftKey) keep();
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      true,
+    );
+  });
+
+  const apps = () => {
+    const live = targets().map((t) => ({ value: t.run, label: t.name, meta: `:${t.port}` }));
+    const mine = current()?.req.run;
+    const name = configs().find((c) => c.run === mine)?.name ?? mine ?? "";
+    return [
+      ...live,
+      ...(mine && !live.some((l) => l.value === mine)
+        ? [{ value: mine, label: name, meta: "not running" }]
+        : []),
+      { value: "", label: "Any address" },
+    ];
+  };
+  const environments = () => [
+    { value: "", label: "No environment" },
+    ...lists.envs.map((e) => ({ value: e.id, label: e.name })),
+    ...(envNow() ? [{ value: "+edit", label: `Change ${envNow()?.name}…` }] : []),
+    { value: "+new", label: "New environment…" },
+  ];
+  const paste = (e: ClipboardEvent) => {
+    const r = fromCurl(e.clipboardData?.getData("text") ?? "");
+    if (!r) return;
+    e.preventDefault();
+    newRequest(atHome(r));
+  };
+  const options = (el: HTMLElement) => {
+    const d = current();
+    if (!d) return;
+    const r = el.getBoundingClientRect();
+    openContextMenu(
+      r.left,
+      r.bottom + 3,
+      [
+        { label: "Save as another…", run: ask },
+        { label: "Copy as curl", run: () => copyCurl(d.req) },
+        "-",
+        {
+          label: "Follow to where an answer points",
+          checked: d.req.follow,
+          run: () =>
+            edit((q) => {
+              q.follow = !q.follow;
+            }),
+        },
+      ],
+      { back: el },
+    );
+  };
   return (
-    <div class="tests-view">
-      <div class="hier-head">
-        <Select
-          label="Method"
-          class="req-method"
-          value={ask.method}
-          options={METHODS.map((m) => ({ value: m, label: m }))}
-          onChange={(v) => setAsk("method", v)}
-        />
-        <Select
-          label="Application"
-          value={targets().some((t) => t.id === ask.to) ? ask.to : (targets()[0]?.id ?? "")}
-          options={targets().map((t) => ({ value: t.id, label: t.label }))}
-          empty="Nothing runs"
-          onChange={(v) => setAsk("to", v)}
-        />
-        <input
-          class="input mono grow"
-          aria-label="Path"
-          placeholder="/path?name=value"
-          value={ask.path}
-          onInput={(e) => setAsk("path", e.currentTarget.value)}
-          onKeyDown={go}
-        />
-        <button
-          type="button"
-          class="btn primary"
-          disabled={sending()}
-          onClick={() => {
-            // The first is chosen on screen before it was ever picked.
-            if (!targets().some((t) => t.id === ask.to)) setAsk("to", targets()[0]?.id ?? ":8080");
-            void send();
-          }}
-        >
-          {sending() ? "Sending…" : "Send"}
-        </button>
-      </div>
-      <div class="tests-body">
-        <div class="tests-list req-ask">
-          <div class="req-part meta">Headers, one on a line</div>
-          <textarea
-            class="input mono"
-            rows={3}
-            spellcheck={false}
-            aria-label="Headers"
-            placeholder="Authorization: Bearer …"
-            value={ask.headers}
-            onInput={(e) => setAsk("headers", e.currentTarget.value)}
-            onKeyDown={go}
-          />
-          <Show when={writes(ask.method) || ask.method === "DELETE"}>
-            <div class="req-part meta">Body</div>
-            <textarea
-              class="input mono grow"
-              spellcheck={false}
-              aria-label="Body"
-              value={ask.body}
-              onInput={(e) => setAsk("body", e.currentTarget.value)}
-              onKeyDown={go}
-            />
-          </Show>
-          <Show when={past().length > 1}>
-            <div class="req-part meta">Sent before</div>
-            <div class="req-past">
-              <For each={past()}>
-                {(p) => (
-                  <button type="button" class="row" onClick={() => setAsk({ ...p })}>
-                    <span class="meta">{p.method}</span>
-                    <span class="truncate mono">{p.path}</span>
+    // A click on a button gives no focus on a Mac: the window takes it, so its keys go on working.
+    <div class="tests-view req-view" ref={root} tabIndex={-1}>
+      <Show when={current()}>
+        {(d) => (
+          <>
+            <div class="hier-head req-line">
+              <button
+                type="button"
+                class="icon-btn"
+                classList={{ on: listOn() }}
+                aria-pressed={listOn()}
+                title={listOn() ? "Hide the list" : "Show the list"}
+                aria-label="List of requests"
+                onClick={() => setListOn(!listOn())}
+              >
+                <Icon name="panelLeft" size={14} />
+              </button>
+              <Select
+                label="Method"
+                class="req-method"
+                value={d().req.method}
+                options={[
+                  ...METHODS,
+                  ...(METHODS.includes(d().req.method) ? [] : [d().req.method]),
+                ].map((m) => ({ value: m, label: m }))}
+                onChange={(v) =>
+                  edit((r) => {
+                    r.method = v;
+                  })
+                }
+              />
+              <Select
+                label="Application"
+                class="req-app"
+                value={d().req.run}
+                options={apps()}
+                onChange={chooseTarget}
+              />
+              <input
+                class="input mono grow req-url"
+                aria-label="Address"
+                placeholder={d().req.run ? "/path?name=value" : "https://… or paste a curl command"}
+                spellcheck={false}
+                value={d().req.url}
+                onInput={(e) => setAddress(e.currentTarget.value)}
+                onPaste={paste}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) void send();
+                }}
+              />
+              <Select
+                label="Environment"
+                class="req-envs"
+                value={envNow()?.id ?? ""}
+                options={environments()}
+                onChange={(v) => {
+                  if (v === "+new") setEnvOpen({ id: "", name: "", place: "", vars: [] });
+                  else if (v === "+edit") setEnvOpen(envNow() ?? null);
+                  else chooseEnv(v);
+                }}
+              />
+              <button
+                type="button"
+                class="btn"
+                disabled={!!d().req.id && !changed(d())}
+                onClick={keep}
+              >
+                Save
+              </button>
+              <Show
+                when={!d().since}
+                fallback={
+                  <button type="button" class="btn req-send" onClick={giveUp}>
+                    Stop
                   </button>
-                )}
-              </For>
+                }
+              >
+                <button type="button" class="btn primary req-send" onClick={() => void send()}>
+                  Send
+                </button>
+              </Show>
+              <button
+                type="button"
+                class="icon-btn"
+                title="More for this request"
+                aria-label="More for this request"
+                onClick={(e) => options(e.currentTarget)}
+              >
+                <Icon name="more" size={14} />
+              </button>
             </div>
-          </Show>
-        </div>
-        <div class="run-main">
-          <Show
-            when={answer()}
-            fallback={
-              <div class="view-empty" classList={{ "req-bad": !!failed() }}>
-                {failed() || (sending() ? "Waiting for the answer…" : "The answer comes here.")}
-              </div>
-            }
-          >
-            {(a) => (
-              <>
-                <div class="hier-head">
-                  <span class={`run-mark ${good() ? "good" : "bad"}`}>
-                    <Icon name={good() ? "check" : "error"} size={14} />
-                  </span>
-                  <span>
-                    {a().status} {a().reason}
-                  </span>
-                  <span class="meta grow">
-                    {a().ms} ms, {bytes(a().bytes)}
-                    {a().cut ? ", cut at 4 MB" : ""}
-                  </span>
-                  <button
-                    type="button"
-                    class="find-toggle"
-                    classList={{ on: side() === "body" }}
-                    onClick={() => setSide("body")}
-                  >
-                    Answer
+            <Show when={naming()}>
+              {(n) => (
+                <form
+                  class="hier-head req-naming"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void keepAs();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Escape") return;
+                    e.stopPropagation();
+                    setNaming(null);
+                  }}
+                >
+                  <span class="meta">Save as</span>
+                  <input
+                    class="input"
+                    aria-label="Name"
+                    placeholder="Name"
+                    value={n().name}
+                    ref={(el) => queueMicrotask(() => el.select())}
+                    onInput={(e) => setNaming({ ...n(), name: e.currentTarget.value })}
+                  />
+                  <span class="meta">in the group</span>
+                  <Combo
+                    label="Group"
+                    place="None"
+                    value={n().group}
+                    onInput={(group) => setNaming({ ...n(), group })}
+                    options={() => groupsOf(lists.kept).map((g) => ({ value: g, label: g }))}
+                  />
+                  <button type="submit" class="btn" disabled={!n().name.trim()}>
+                    Save it
                   </button>
-                  <button
-                    type="button"
-                    class="find-toggle"
-                    classList={{ on: side() === "headers" }}
-                    onClick={() => setSide("headers")}
-                  >
-                    Headers
+                  <button type="button" class="btn ghost" onClick={() => setNaming(null)}>
+                    Cancel
                   </button>
-                  <button
-                    type="button"
-                    class="find-toggle"
-                    onClick={() => void copyText(pretty(a().body), "Answer copied")}
-                  >
-                    Copy
-                  </button>
+                </form>
+              )}
+            </Show>
+            <div class="req-main">
+              <Show when={listOn()}>
+                <div class="req-side" style={{ "--wide": `${listWide()}px` }}>
+                  <RequestList save={ask} />
                 </div>
-                <div class="tests-says selectable">
-                  <Show
-                    when={side() === "body"}
-                    fallback={
-                      <pre>
-                        {a()
-                          .headers.map(([k, v]) => `${k}: ${v}`)
-                          .join("\n")}
-                      </pre>
-                    }
-                  >
-                    <pre>
-                      {a().binary ? "The answer is not text." : pretty(a().body) || "Empty."}
-                    </pre>
-                  </Show>
-                </div>
-              </>
-            )}
-          </Show>
-        </div>
-      </div>
+                <Grip
+                  label="Width of the list"
+                  size={listWide()}
+                  min={150}
+                  max={460}
+                  grows="right"
+                  set={setListWide}
+                />
+              </Show>
+              <Show
+                when={envOpen()}
+                keyed
+                fallback={
+                  <>
+                    <div class="req-ask" style={{ "--wide": `${askWide()}px` }}>
+                      {/* Another request has a body with an undo of its own. */}
+                      <Show when={d().key} keyed>
+                        <RequestParts d={d()} />
+                      </Show>
+                    </div>
+                    <Grip
+                      label="Width of the request"
+                      size={askWide()}
+                      min={240}
+                      max={1100}
+                      grows="right"
+                      set={setAskWide}
+                    />
+                    <RequestAnswer d={d()} />
+                  </>
+                }
+              >
+                {(e) => <EnvForm env={e} />}
+              </Show>
+            </div>
+          </>
+        )}
+      </Show>
     </div>
   );
 }

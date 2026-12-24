@@ -1,0 +1,27 @@
+[package]
+name = "mod-requests"
+description = "Built-in module: HTTP requests sent by a person, kept in groups per place, with environments, and what was sent before."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+core-ledger.workspace = true
+core-state.workspace = true
+plugin-sdk.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+core-kernel = { path = "../core-kernel" }
+core-secrets.workspace = true
+core-settings.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

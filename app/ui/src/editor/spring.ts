@@ -116,9 +116,7 @@ export const servedBy = (marks: Mark[]): Meeting | undefined =>
 
 function ask(e: Meeting, port: number) {
   const f = activeFile();
-  void import("../views/request").then((r) =>
-    r.askEndpoint(e, f ? `${f.root}/${f.path}` : "", port),
-  );
+  void import("../core/http").then((r) => r.askEndpoint(e, f ? `${f.root}/${f.path}` : "", port));
 }
 
 /** What a click on an icon offers; `one` is where it goes at once. */
