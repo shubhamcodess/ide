@@ -425,7 +425,21 @@ test { useJUnitPlatform() }
     );
     write(&root, "lib/src/main/java/demo/Calc.java", CALC);
     write(&root, "lib/src/test/java/demo/CalcTest.java", CALC_TEST);
+    write(
+        &root,
+        "lib/src/test/java/demo/ToldTest.java",
+        "package demo;\nclass ToldTest {\n  @org.junit.jupiter.api.Test void told() {\n    org.junit.jupiter.api.Assertions.assertEquals(\"tea\", System.getProperty(\"told\"));\n  }\n}\n",
+    );
     let k = kernel(t.path()).await;
+    // The options reach the JVM of the tests: the debugger and the coverage come this way.
+    let told = invoke(
+        &k,
+        "test.run",
+        json!({ "path": root, "tests": [{ "class": "demo.ToldTest" }], "vm_args": ["-Dtold=tea"] }),
+    )
+    .await;
+    let run = wait(&k, told["id"].as_u64().unwrap()).await;
+    assert_eq!(run["state"], "passed", "{run:#}");
     let started = invoke(
         &k,
         "test.run",

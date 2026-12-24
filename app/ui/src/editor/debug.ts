@@ -1021,6 +1021,13 @@ export async function asJson(v: Variable): Promise<{ text: string; left: number 
 export async function watchField(reference: number, name: string, read = false) {
   const s = session();
   if (!s) return;
+  if (s.language !== "java") {
+    notify({
+      kind: "info",
+      text: `Kotlin's debugger cannot watch ${name} yet. A breakpoint where it is set does the same.`,
+    });
+    return;
+  }
   try {
     const info = await call<{ dataId?: string | null; description?: string }>("debug.request", {
       session: s.id,

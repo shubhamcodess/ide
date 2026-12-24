@@ -48,7 +48,8 @@ allprojects {
             // The project's own coverage would look at the same classes.
             t.doFirst { t.extensions.findByName('jacoco')?.enabled = false }
         }
-        def jvm = new File(System.getProperty('tests.out'), '../jvmargs.txt')
+        // Not by `..`: the folder of the reports need not be there yet.
+        def jvm = new File(new File(System.getProperty('tests.out')).parentFile, 'jvmargs.txt')
         if (jvm.exists()) { t.jvmArgs(jvm.readLines('UTF-8').findAll { it }); t.maxParallelForks = 1 }
         t.outputs.upToDateWhen { false }
         t.filter.failOnNoMatchingTests = false
