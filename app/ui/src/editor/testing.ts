@@ -22,6 +22,11 @@ import { savedAt } from "./state";
 export const [verdicts, setVerdicts] = createSignal<ReadonlyMap<string, TestResult["outcome"]>>(
   new Map(),
 );
+/** What a result counts for: its method, its class, and the classes around a nested one. */
+const keysOf = (r: TestResult) => {
+  const parts = r.class.split("$");
+  return [`${r.class}#${r.method}`, ...parts.map((_, i) => parts.slice(0, i + 1).join("$"))];
+};
 /** The worst result wins, for a method that ran several times and for its class. */
 export function verdictsOf(
   results: TestResult[],
@@ -30,7 +35,7 @@ export function verdictsOf(
   const rank = { skipped: 0, passed: 1, error: 2, failed: 3 } as const;
   const now = new Map<string, TestResult["outcome"]>();
   for (const r of results)
-    for (const key of [r.class, `${r.class}#${r.method}`]) {
+    for (const key of keysOf(r)) {
       const was = now.get(key);
       if (!was || rank[r.outcome] > rank[was]) now.set(key, r.outcome);
     }
@@ -54,7 +59,7 @@ export function saidOf(
 ): Map<string, Said> {
   const now = new Map<string, Said>();
   for (const r of results)
-    for (const key of [r.class, `${r.class}#${r.method}`]) {
+    for (const key of keysOf(r)) {
       const s = now.get(key) ?? { ms: 0, passed: 0, failed: 0 };
       s.ms += r.time_ms;
       if (r.outcome === "passed") s.passed++;

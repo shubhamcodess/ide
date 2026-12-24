@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TestResult } from "../core/running";
 import { isLibraryFrame, paint, plain, whyEnded } from "../editor/logPaint";
-import { saidOf } from "../editor/testing";
+import { saidOf, verdictsOf } from "../editor/testing";
 import { foldFrames } from "../kit/Output";
 import { compared, differs } from "../views/tests";
 
@@ -119,5 +119,9 @@ describe("what a failed test says", () => {
     const s = saidOf([r("x", "failed", "one"), r("x", "failed", "two"), r("y", "passed")]);
     expect(s.get("a.B#x")).toMatchObject({ message: "one", line: 9, failed: 2, ms: 10 });
     expect(s.get("a.B")).toMatchObject({ passed: 1, failed: 2, ms: 15 });
+    // A failure in a nested class is one of the class around it.
+    const inner = [r("x", "passed"), { ...r("y", "failed", "no"), class: "a.B$In" }];
+    expect(verdictsOf(inner).get("a.B")).toBe("failed");
+    expect(saidOf(inner).get("a.B")).toMatchObject({ passed: 1, failed: 1 });
   });
 });
