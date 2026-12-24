@@ -100,12 +100,41 @@ export function RunBar() {
       "-",
       { label: "Stop all", danger: true, run: () => void stopAll() },
     ]);
+  const moreMenu = (e: MouseEvent) => {
+    const c = now();
+    under(e, [
+      {
+        label: "Run with coverage",
+        command: "run.cover",
+        disabled: c?.kind !== "tests",
+        reason: "Coverage is for tests: run one from the code, or choose tests here.",
+        run: () => c && void startCovered(c),
+      },
+      { label: "Attach the debugger…", command: "debug.attach" },
+      { label: "Put changed code into the running application", command: "debug.swap" },
+      "-",
+      { label: "Show the output", command: "run.show" },
+      { label: "Show the tests", command: "tests.show" },
+      "-",
+      {
+        label: "Stop everything that runs",
+        command: "run.stopAll",
+        disabled: !allRunning().length,
+        reason: "Nothing runs.",
+      },
+      "-",
+      {
+        label: "Edit run settings…",
+        run: () => editConfigs(c?.root ?? "", c?.tests ? "" : c?.run),
+      },
+    ]);
+  };
   const others = () => allRunning().filter((c) => c.run !== now()?.run);
   const name = () => now()?.name ?? repoName(repoHere()?.root ?? "");
 
   return (
     <Show when={repoHere() || now()}>
-      <div class="run-bar well">
+      <div class="run-bar">
         <button
           type="button"
           class="btn ghost run-pick"
@@ -115,16 +144,16 @@ export function RunBar() {
           title={`${now() ? `${name()} in ${repoName(now()?.root ?? "")}${look().words ? `: ${look().words}` : ""}` : "Choose what to run"}${keyWords("run.choose")}`}
           onClick={() => setRunPanel(!runPanel())}
         >
-          <span class={`run-dot ${look().dot}`} aria-hidden="true" />
+          <Show when={now()}>
+            <span class={`run-dot ${look().dot}`} aria-hidden="true" />
+          </Show>
           <Icon name={iconFor(now())} size={14} />
           <Show when={stayed()}>
             {(c) => <span class="truncate run-of">{repoName(c().root)}</span>}
           </Show>
           <span class="truncate run-pick-name">{now()?.name ?? "Choose what to run"}</span>
           <Show when={look().short}>
-            <span class="meta num run-short" classList={{ bad: look().dot === "bad" }}>
-              {look().short}
-            </span>
+            <span class="meta num run-short">{look().short}</span>
           </Show>
           <Icon name="chevron" size={12} />
         </button>
@@ -148,20 +177,6 @@ export function RunBar() {
         >
           <Icon name="bug" />
         </button>
-        <Show when={now()?.kind === "tests"}>
-          <button
-            type="button"
-            class="icon-btn run-go"
-            aria-label="Run with coverage"
-            title={`Run ${name()} with coverage${keyWords("run.cover")}`}
-            onClick={() => {
-              const c = now();
-              if (c) void startCovered(c);
-            }}
-          >
-            <Icon name="cover" />
-          </button>
-        </Show>
         <button
           type="button"
           class="icon-btn run-stop"
@@ -190,6 +205,15 @@ export function RunBar() {
               {others().length}
             </span>
           </Show>
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="More for running"
+          title="More"
+          onClick={moreMenu}
+        >
+          <Icon name="more" />
         </button>
       </div>
       <Show when={runPanel()}>
@@ -277,26 +301,24 @@ export function BranchButton() {
   return (
     <Show when={branch()}>
       {(b) => (
-        <div class="well">
-          <button
-            type="button"
-            class="btn ghost run-pick branch-pick"
-            title={`${repoName(b().root)} is on ${b().branch ?? "no branch"}: Git actions`}
-            onClick={(e) => menu(e, b())}
-          >
-            <span class="truncate fg2">{repoName(b().root)}</span>
-            <Icon name="branch" size={13} />
-            <span class="truncate mono">{b().branch ?? "no branch"}</span>
-            <Show when={b().behind || b().ahead}>
-              <span class="meta num">
-                {[b().behind ? `↓${b().behind}` : "", b().ahead ? `↑${b().ahead}` : ""]
-                  .filter(Boolean)
-                  .join(" ")}
-              </span>
-            </Show>
-            <Icon name="chevron" size={12} />
-          </button>
-        </div>
+        <button
+          type="button"
+          class="btn ghost run-pick branch-pick"
+          title={`${repoName(b().root)} is on ${b().branch ?? "no branch"}: Git actions`}
+          onClick={(e) => menu(e, b())}
+        >
+          <span class="truncate fg2">{repoName(b().root)}</span>
+          <Icon name="branch" size={13} />
+          <span class="truncate mono">{b().branch ?? "no branch"}</span>
+          <Show when={b().behind || b().ahead}>
+            <span class="meta num">
+              {[b().behind ? `↓${b().behind}` : "", b().ahead ? `↑${b().ahead}` : ""]
+                .filter(Boolean)
+                .join(" ")}
+            </span>
+          </Show>
+          <Icon name="chevron" size={12} />
+        </button>
       )}
     </Show>
   );

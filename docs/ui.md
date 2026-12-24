@@ -123,10 +123,7 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
   `tokens.css`; nothing else sets a radius.
 - Lines are 1 px `line`; `line-strong` marks the edge of the focused stack and overlays.
 - Elevation is lightness (`canvas` < `panel` < `raised`), never shadow. The one exception:
-  overlays get `--shadow-overlay` (§9a). A second one, asked for by the product owner
-  (2026-12-24): in the top bar, what belongs together lies in a field let into the bar
-  (`.well`: Git, running), a slightly darker floor with a thin inner shade above and a thin
-  light below. Only there, never around single buttons, never raised.
+  overlays get `--shadow-overlay` (§9a).
 
 ## 6. Layout
 
@@ -234,7 +231,8 @@ agent edits and pull requests. No screen draws its own.
 | Context menu | The Menu look at the pointer. Items for what is under the pointer only, in groups split by a rule; each shows its key; items that cannot run now stay listed, disabled, with the reason on hover, so the menu keeps its shape. Destructive items last in their group, in `danger`, and undoable (trash with Restore) rather than confirmed. |
 | Editor tools | Floating at the editor's top right over the code (no bar above the code): icon buttons 22 px, counts with tabular numbers, a 1 px rule between groups, `raised` at 92% with a 1 px `line`, faint (75%) until hovered or focused. File-level only; each tool says what it does and its key in its tooltip. A build file has *Load Maven changes* first: an icon when all is loaded, accent with words when it is not. |
 | Choice of one | Never the system's drop-down: a button with a chevron (`views/Choice.tsx`) opening the app's menu under it; more than 14 options open the picker, which can be searched. |
-| Command palette | One surface for everything. The title-bar search field sits in the true centre of the top strip, and the palette opens exactly over it with the same width (no dimming), so the field reads as expanding. One plain input row with a line under it: no second outline or focus ring inside the panel. Default mode searches files through the daemon; prefixes switch mode: `>` commands, `:` go to line, `?` help (`@` and `#` symbols arrive with U2). Commands read `Category: Title` with their keys. Recently used first when empty. Matched characters in accent. Pickers (theme, density, …) reuse it with live preview. Footer lists the prefixes. |
+| Search | One window for everything (`shell/Search.tsx`), opened by ⇧⇧ or the small field in the middle of the top bar: tabs All, Classes, Files, Symbols, In this file, Text, Commands; the chosen result's code beside the list, except for commands. It opens as it was left (tab, text, row, size) with the text selected; ⇥ goes to the next tab, and the keys of a tab turn to it while it is open. `>` `@` `#` `:12` work from the first letter. No dimming; a click outside closes it, unless the pin keeps it in front while one works behind it. All shows a few of each and first the group with the very name typed. Commands are found by words, read `Category: Title` and show their keys. |
+| Picker | A command's one question (theme, branch, a new name): a short list with a field, near the top, centred (`shell/Palette.tsx`), with live preview where there is something to preview. |
 | Comment box | Under the lines it is about, `raised` with one line around it, at most 720 px and never wider than what is seen. The + shows only on the line under the pointer. What is not sent yet carries the chip *Not sent*. No avatars, no bubbles. |
 | Agent changes | A review list above the agent's reply box: files to review with +/− counts, per-file Accept and Reject, and Accept all / Reject all for long sessions. |
 | kbd | Mono 10 px, 1 px `line`, 2 px radius. |
@@ -260,8 +258,12 @@ agent edits and pull requests. No screen draws its own.
   control keeps its colour. Run and debug icons have the accent everywhere. Green and red
   only say how something ended or that it lives. Behind it, in this order: how it ended (opens the result), then the author and the
   usages, all in one row. Never two rows above one method.
-- **The top bar runs one thing**: a dot, its name, its port or how it ended, then run, debug,
-  coverage for tests, stop. A small number on stop says how many others run; stop then asks
+- **The top bar is flat and short**: where one is at the left (workspace, repository and
+  branch), the search in the middle, running at the right. No boxes around groups. What has
+  its own place elsewhere is not repeated here: panels open from the rails and by key, the
+  lens by key and from a tab's menu.
+- **It runs one thing**: a dot, its name, its port or how it ended, then run, debug, stop, and
+  more (coverage, attach, change code, output, stop all, settings). A small number on stop says how many others run; stop then asks
   which. The list under the name (`shell/RunPanel.tsx`): running anywhere, this repository, the
   open file, tests run last, what has no setting yet, other repositories. A click chooses; the
   buttons of a row act at once. Tests started in the code are chosen by that.

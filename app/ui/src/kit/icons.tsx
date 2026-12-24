@@ -31,6 +31,7 @@ const PATHS = {
   chevron: "M6 9l6 6 6-6",
   palette: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   lens: "M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5",
+  pin: "M9 3h6l-1 7 4 4H6l4-4zM12 14v7",
   panelLeft: "M3 4h18v16H3zM9 4v16",
   panelRight: "M3 4h18v16H3zM15 4v16",
   panelBottom: "M3 4h18v16H3zM3 15h18",

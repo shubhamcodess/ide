@@ -64,9 +64,6 @@
   font-size: var(--fs-2);
   font-weight: var(--w-label);
 }
-.pl-foot {
-  background: transparent;
-}
 .pop kbd,
 .cm-tooltip kbd {
   padding: 0;

@@ -25,6 +25,7 @@ import { Dock } from "./shell/Dock";
 import { DragLabel } from "./shell/DragLabel";
 import { LensView, NodeView, PhoneShell } from "./shell/Layout";
 import { Palette } from "./shell/Palette";
+import { Search } from "./shell/Search";
 import { SignatureSheet } from "./shell/SignatureSheet";
 import { Toasts } from "./shell/Toasts";
 import { TrustBar } from "./shell/TrustBar";
@@ -189,6 +190,7 @@ export default function App() {
         </Show>
       </main>
       <StatusLine />
+      <Search />
       <Palette />
       <Toasts />
       <ContextMenu />

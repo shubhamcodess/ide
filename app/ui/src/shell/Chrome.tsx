@@ -1,18 +1,18 @@
-/** Top strip and status line (docs/ui.md §10). The palette is in Palette.tsx. */
+/** Top strip and status line (docs/ui.md §10). The search window is in Search.tsx. */
 import { createSignal, For, Show } from "solid-js";
 import { commandTitle, runCommand } from "../core/commands";
 import { indexing } from "../core/indexing";
 import { PRESET_NAMES, pendingChord, preset } from "../core/keymap";
-import { findStack, setLens, state, switchWorkspace, toggleStack, ws } from "../core/layout";
+import { state, switchWorkspace, ws } from "../core/layout";
 import { unread } from "../core/notify";
-import { openPalette } from "../core/palette";
+import { openSearch } from "../core/palette";
 import { status } from "../core/rpc";
 import { encodingLabel } from "../editor/encoding";
 import { goTo } from "../editor/goto";
 import { checking, kotlinUnseen, LANGS, lspLabel, lspState, SERVERS } from "../editor/lsp";
 import { activeFile, activeOutline, cursor, encodings, lineWho, work } from "../editor/state";
 import { scopeChain } from "../editor/sticky";
-import { Icon, type IconName } from "../kit/icons";
+import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { problemCount } from "../views/problems";
 import { WindowButtons } from "./frame";
@@ -20,24 +20,6 @@ import { BranchButton, RunBar } from "./RunBar";
 
 export function TopStrip(props: { phone: boolean }) {
   const [wsMenu, setWsMenu] = createSignal(false);
-  const project = () => ws()?.projects.find((p) => p.id === ws()?.activeProject);
-  const shown = (id: string) => {
-    const w = ws();
-    const s = w && findStack(w.layout, id);
-    return !!s && !s.hidden && s.views.length > 0;
-  };
-  const toggle = (id: string, icon: IconName, label: string) => (
-    <button
-      type="button"
-      class="icon-btn"
-      classList={{ on: shown(id) }}
-      aria-label={label}
-      title={label}
-      onClick={() => toggleStack(id)}
-    >
-      <Icon name={icon} />
-    </button>
-  );
 
   return (
     <header class="topbar" data-tauri-drag-region>
@@ -95,24 +77,18 @@ export function TopStrip(props: { phone: boolean }) {
           </div>
         </Show>
       </div>
-      <Show when={project()}>
-        {(p) => (
-          <span class="ctx" data-tauri-drag-region>
-            <span class="sep">/</span>
-            <span>{p().name}</span>
-          </span>
-        )}
-      </Show>
-
       <Show when={!props.phone && ws()}>
         <BranchButton />
       </Show>
 
-      <button type="button" class="summon-trigger" onClick={() => openPalette("")}>
+      <button
+        type="button"
+        class="summon-trigger"
+        title="Search files, classes, symbols, text and commands"
+        onClick={() => openSearch()}
+      >
         <Icon name="search" size={14} />
-        <span class="grow truncate">
-          {props.phone ? "Search" : "Search files, views, commands, or ask the agent"}
-        </span>
+        <span class="grow truncate">Search</span>
         <Show when={!props.phone}>
           <Keys command="ui.palette.open" />
         </Show>
@@ -120,21 +96,6 @@ export function TopStrip(props: { phone: boolean }) {
 
       <Show when={!props.phone && ws()}>
         <RunBar />
-        <div class="tool-group">
-          {toggle("left", "panelLeft", "Left stack")}
-          {toggle("bottom", "panelBottom", "Tray")}
-          {toggle("right", "panelRight", "Right stack")}
-          <button
-            type="button"
-            class="icon-btn"
-            classList={{ on: !!ws()?.lens }}
-            aria-label="Lens"
-            title="Lens"
-            onClick={() => setLens()}
-          >
-            <Icon name="lens" />
-          </button>
-        </div>
       </Show>
       <WindowButtons side="right" />
     </header>

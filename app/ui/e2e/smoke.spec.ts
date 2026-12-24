@@ -15,13 +15,12 @@ test("the shell loads without errors", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("the palette lists commands and closes on Escape", async ({ page }) => {
+test("the search lists commands and closes on Escape", async ({ page }) => {
   await page.locator(".summon-trigger").click();
-  const input = page.locator(".palette input, [role=dialog] input").first();
+  const input = page.locator(".search-window input").first();
   await input.fill(">terminal");
   await expect(page.getByRole("option").first()).toContainText(/terminal/i);
-  await input.fill("?");
-  await expect(page.getByRole("option")).toHaveCount(6);
+  await expect(page.getByRole("tab", { name: "Commands" })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Escape");
   await expect(input).toBeHidden();
 });

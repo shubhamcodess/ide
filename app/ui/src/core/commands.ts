@@ -107,7 +107,7 @@ import {
 import { openNewPull } from "./newPull";
 import { history, markRead, notify } from "./notify";
 import { pickFolder } from "./os";
-import { openPalette, openPicker, type PickItem } from "./palette";
+import { lineIn, openPicker, openSearch, type PickItem } from "./palette";
 import { saveAppearancePref, saveAutoSave, savePreset } from "./prefs";
 import { askPull } from "./pulls";
 import { call } from "./rpc";
@@ -419,19 +419,46 @@ function densityPicker() {
   });
 }
 
+/** What is selected in the code is what one looks for; else the search as it was left. */
+function searchAll() {
+  const sel = activeSurface()?.selectedText?.()?.trim() ?? "";
+  if (sel && sel.length < 80 && !sel.includes("\n")) openSearch("all", sel);
+  else openSearch();
+}
+function askLine() {
+  const editor = activeSurface();
+  if (!editor) return notify({ kind: "info", text: "Open a file to go to a line." });
+  openPicker({
+    title: "Go to line",
+    placeholder: "Line, or line:column",
+    asTyped: true,
+    items: (q) => {
+      const at = lineIn(`:${q}`);
+      return [
+        {
+          id: "line",
+          label: at ? `Line ${at.line}${at.col > 1 ? `, column ${at.col}` : ""}` : "Type a number",
+          disabled: !at,
+          run: () => at && editor.gotoLine(at.line, at.col),
+        },
+      ];
+    },
+  });
+}
+
 export function commands(): Command[] {
   const list: Command[] = [
     {
       id: "ui.palette.files",
       title: "Go to file",
       category: "Go",
-      run: () => openPalette(""),
+      run: () => openSearch("files"),
     },
     {
       id: "ui.palette.commands",
       title: "Show all commands",
       category: "View",
-      run: () => openPalette(">"),
+      run: () => openSearch("commands"),
     },
     {
       id: "code.format",
@@ -814,25 +841,25 @@ export function commands(): Command[] {
       id: "ui.palette.workspaceSymbols",
       title: "Go to class or symbol in workspace",
       category: "Go",
-      run: () => openPalette("#"),
+      run: () => openSearch("classes"),
     },
     {
       id: "ui.palette.symbols",
       title: "Go to symbol in file",
       category: "Go",
-      run: () => openPalette("@"),
+      run: () => openSearch("here", ""),
     },
     {
       id: "ui.palette.line",
       title: "Go to line",
       category: "Go",
-      run: () => openPalette(":"),
+      run: askLine,
     },
     {
       id: "ui.palette.open",
       title: "Search everything",
       category: "Go",
-      run: () => openPalette(""),
+      run: searchAll,
     },
     {
       id: "dev.measureTyping",

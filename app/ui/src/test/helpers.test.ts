@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { conflicts, presetBindings } from "../core/keymap";
-import { match, modeOf } from "../core/palette";
+import { byPrefix, lineIn, match, matchWords } from "../core/palette";
 import type { OutlineItem } from "../editor/doc";
 import { applyOne, offsetOf, segments, ticked } from "../editor/preview";
 import { enclosing, scopeChain } from "../editor/sticky";
@@ -24,9 +24,14 @@ const item = (
 
 describe("palette", () => {
   it("picks the mode by prefix", () => {
-    expect(modeOf(">run").prefix).toBe(">");
-    expect(modeOf("#Caller").prefix).toBe("#");
-    expect(modeOf("Main.java").prefix).toBe("");
+    expect(byPrefix(">run")).toEqual({ tab: "commands", text: "run" });
+    expect(byPrefix("#Caller")).toEqual({ tab: "symbols", text: "Caller" });
+    expect(byPrefix("#12")).toBeNull();
+    expect(byPrefix("Main.java")).toBeNull();
+    expect(lineIn(":12:4")).toEqual({ line: 12, col: 4 });
+    expect(lineIn(":0")).toBeNull();
+    expect(matchWords("theme col", "Preferences: Colour theme")?.hits.length).toBe(8);
+    expect(matchWords("shop", "View: Show packages")).toBeNull();
   });
   it("matches letters in order and marks them", () => {
     const m = match("fxj", "Fixes.java");
