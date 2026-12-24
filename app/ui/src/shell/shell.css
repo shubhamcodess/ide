@@ -124,6 +124,19 @@
   text-align: left;
   transition: background-color var(--dur) var(--ease);
 }
+/* The app's own buttons, apart from those of what runs. */
+.bar-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+}
+.run-bar ~ .bar-end {
+  margin-left: var(--sp-4);
+  padding-left: calc(var(--sp-4) * 2);
+  border-left: var(--line-w) solid var(--c-line-strong);
+}
 .topbar .run-bar {
   display: flex;
   align-items: center;
@@ -146,7 +159,7 @@
 }
 /* What the search box in the middle and the buttons leave. */
 .topbar .run-bar .run-pick {
-  max-width: max(110px, min(340px, calc(50vw - 100px - 150px)));
+  max-width: max(110px, min(340px, calc(50vw - 100px - 215px)));
 }
 .topbar .branch-pick {
   max-width: calc(50vw - 100px - var(--frame-inset-left, 40px) - 120px);

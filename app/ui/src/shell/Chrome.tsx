@@ -17,6 +17,7 @@ import { Keys } from "../kit/Keys";
 import { problemCount } from "../views/problems";
 import { WindowButtons } from "./frame";
 import { BranchButton, RunBar } from "./RunBar";
+import { keyWords } from "./RunPanel";
 
 export function TopStrip(props: { phone: boolean }) {
   const [wsMenu, setWsMenu] = createSignal(false);
@@ -97,6 +98,17 @@ export function TopStrip(props: { phone: boolean }) {
       <Show when={!props.phone && ws()}>
         <RunBar />
       </Show>
+      <div class="bar-end">
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="Settings"
+          title={`Settings${keyWords("ui.settings.open")}`}
+          onClick={() => runCommand("ui.settings.open")}
+        >
+          <Icon name="settings" />
+        </button>
+      </div>
       <WindowButtons side="right" />
     </header>
   );

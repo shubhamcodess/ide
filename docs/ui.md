@@ -261,7 +261,8 @@ agent edits and pull requests. No screen draws its own.
   only say how something ended or that it lives. Behind it, in this order: how it ended (opens the result), then the author and the
   usages, all in one row. Never two rows above one method.
 - **The top bar is flat and short**: where one is at the left (workspace, repository and
-  branch), the search in the middle, running at the right. No boxes around groups. What has
+  branch), the search in the middle, running at the right. After a line, at the very
+  end, the app's own buttons: settings now, one or two more later. No boxes around groups. What has
   its own place elsewhere is not repeated here: panels open from the rails and by key, the
   lens by key and from a tab's menu.
 - **It runs one thing**: a dot, its name, its port or how it ended, then run, debug, stop, and
