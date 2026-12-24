@@ -17,6 +17,7 @@ import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { problemCount } from "../views/problems";
 import { WindowButtons } from "./frame";
+import { Jobs } from "./Jobs";
 import { BranchButton, RunBar } from "./RunBar";
 import { keyWords } from "./RunPanel";
 
@@ -239,6 +240,7 @@ export function StatusLine() {
           </span>
         )}
       </Show>
+      <Jobs />
       <Show when={work()}>
         {(w) => (
           <button

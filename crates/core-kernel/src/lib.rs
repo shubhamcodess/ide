@@ -424,13 +424,15 @@ fn job_id(module_id: &str, name: &str) -> Result<String, String> {
     }
 }
 
-/// Runs a module's one-off job under the supervisor and waits for it.
+/// Runs a module's one-off job under the supervisor and waits for it. One of
+/// the same name that still runs is waited for first: two never write to the
+/// same place, and nobody is told to come back later.
 async fn run_job(
     supervisor: &Supervisor,
     module_id: &str,
     spec: plugin_sdk::JobSpec,
 ) -> Result<plugin_sdk::JobResult, String> {
-    use core_supervisor::ProcessSpec;
+    use core_supervisor::{ProcessSpec, SupervisorError};
     let id = job_id(module_id, &spec.name)?;
     let mut p = ProcessSpec::new(&id, "job", spec.program);
     p.args = spec.args;
@@ -438,9 +440,21 @@ async fn run_job(
     p.env = spec.env;
     p.limits.memory_bytes = spec.memory_bytes;
     p.log_ring_lines = spec.tail_lines.clamp(1, 20_000);
-    let started = std::time::Instant::now();
-    supervisor.start(p).await.map_err(|e| e.to_string())?;
     let timeout = std::time::Duration::from_millis(spec.timeout_ms.max(1));
+    let asked = std::time::Instant::now();
+    loop {
+        match supervisor.start(p.clone()).await {
+            Ok(_) => break,
+            Err(SupervisorError::AlreadyRunning(_)) if asked.elapsed() < timeout => {
+                supervisor
+                    .wait_exit(&id, timeout.saturating_sub(asked.elapsed()))
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let started = std::time::Instant::now();
     let mut info = supervisor
         .wait_exit(&id, timeout)
         .await

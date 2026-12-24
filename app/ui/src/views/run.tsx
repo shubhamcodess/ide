@@ -1,5 +1,6 @@
 /** The Run window: what runs, its output with places that open, start and stop. */
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { setShowJobs } from "../core/background";
 import { openView } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -26,7 +27,9 @@ import {
   start,
   stop,
 } from "../core/running";
+import { explain } from "../core/startFailure";
 import { copyText } from "../editor/gitActions";
+import { goTo } from "../editor/goto";
 import { whyEnded } from "../editor/logPaint";
 import { Icon } from "../kit/icons";
 import { createOutput, type OutLine, TOLD } from "../kit/Output";
@@ -60,6 +63,80 @@ export function endOf(r: Running): string {
   if (r.exit?.signal === 9) return `Killed from outside${ran}`;
   return `Stopped by itself${ran}`;
 }
+
+/** A start that failed: what is wrong, and what one can do about it. */
+function Failure(props: { config?: Config; text: string }) {
+  const f = createMemo(() => explain(props.text));
+  const [whole, setWhole] = createSignal(false);
+  const open = () => {
+    const at = f().at;
+    const root = props.config?.root ?? "";
+    if (at?.file.startsWith(root))
+      goTo(root, at.file.slice(root.length).replace(/^[\\/]+/, ""), at.line, at.col);
+  };
+  const act = (g: (c: Config) => void) => () => props.config && g(props.config);
+  return (
+    <div class="run-failure selectable" role="alert">
+      <Icon name="error" size={16} class="s-danger" />
+      <div class="run-failure-text">
+        <div class="strong">{f().title}</div>
+        <p>{f().say}</p>
+        <div class="run-failure-ways">
+          <Show when={f().at}>
+            <button type="button" class="btn sm" onClick={open}>
+              Go to the line
+            </button>
+          </Show>
+          <button type="button" class="btn sm" onClick={act((c) => void start(c))}>
+            Try again
+          </button>
+          <Show when={f().help === "background"}>
+            <button type="button" class="btn ghost sm" onClick={() => setShowJobs(true)}>
+              Background work
+            </button>
+          </Show>
+          <Show when={f().help === "setting"}>
+            <button
+              type="button"
+              class="btn ghost sm"
+              onClick={act((c) => editConfigs(c.root, c.run))}
+            >
+              Edit run setting
+            </button>
+          </Show>
+          <Show when={f().details}>
+            <button
+              type="button"
+              class="btn ghost sm"
+              aria-expanded={whole()}
+              onClick={() => setWhole(!whole())}
+            >
+              {whole() ? "Hide the build's output" : "Show the build's output"}
+            </button>
+          </Show>
+          <button
+            type="button"
+            class="btn ghost sm"
+            onClick={() => void copyText(props.text, "what went wrong")}
+          >
+            Copy
+          </button>
+        </div>
+        <Show when={whole()}>
+          <pre class="run-failure-all">{f().details}</pre>
+        </Show>
+      </div>
+    </div>
+  );
+}
+
+/** What a start is waiting for, in a sentence. */
+const WAITS: Record<string, string> = {
+  Building: "Compiling what changed. After that it starts, and its output appears here.",
+  "Reading the libraries":
+    "Asking Maven or Gradle for the libraries. This takes a minute or two the first time, then never again until the build files change.",
+  "Attaching the debugger": "It runs. The debugger is joining it.",
+};
 
 export function RunView() {
   void refreshRuns().catch(() => undefined);
@@ -270,7 +347,21 @@ export function RunView() {
         when={listed().length}
         fallback={
           <div class="view-empty">
-            Nothing runs. Start an application with Run in the top bar, or above its main method.
+            <div class="run-how">
+              <p class="strong">Nothing runs yet</p>
+              <p>Three ways to start an application or a test:</p>
+              <ul>
+                <li>
+                  In the top bar, open <em>Choose what to run</em>, pick one, and press the
+                  triangle.
+                </li>
+                <li>
+                  In the code, press <em>Run</em> or <em>Debug</em> above a main method or a test.
+                </li>
+                <li>In the files, right-click a folder with tests and run them.</li>
+              </ul>
+              <p>Its output appears here, with its port and the button to stop it.</p>
+            </div>
           </div>
         }
       >
@@ -360,7 +451,7 @@ export function RunView() {
               class="icon-btn run-stop"
               title="Stop"
               aria-label="Stop"
-              disabled={!alive(run())}
+              disabled={!alive(run()) && !preparing()[shownRun()]}
               onClick={act((c) => void stop(c))}
             >
               <Icon name="stop" size={14} />
@@ -390,7 +481,15 @@ export function RunView() {
             <out.Tools />
           </div>
           <Show when={failure()}>
-            <pre class="run-failure selectable">{failure()}</pre>
+            <Failure config={now()} text={failure() ?? ""} />
+          </Show>
+          <Show when={WAITS[preparing()[shownRun()] ?? ""]}>
+            {(words) => (
+              <div class="run-wait" role="status">
+                <span class="busy-ring" aria-hidden="true" />
+                <span>{words()}</span>
+              </div>
+            )}
           </Show>
           <Show when={!failure() && why()}>
             {(w) => (

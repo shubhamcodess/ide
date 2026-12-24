@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { openBranches, openLog, withRepo } from "../editor/branches";
+import { setShowJobs } from "./background";
 
 /**
  * Command registry. Every action is a command with a stable id; buttons,
@@ -944,6 +945,12 @@ export function commands(): Command[] {
       title: "Log: commits, graph and branches",
       category: "Git",
       run: () => void withRepo(openLog),
+    },
+    {
+      id: "ui.background",
+      title: "Background work: see and stop it",
+      category: "View",
+      run: () => setShowJobs(true),
     },
     {
       id: "ui.open.estate",

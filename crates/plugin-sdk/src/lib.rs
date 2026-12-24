@@ -489,7 +489,8 @@ impl std::fmt::Debug for ServiceIo {
 /// apply as for any supervised process. Since API 1.2.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobSpec {
-    /// Short name, `[A-Za-z0-9._-]`; one job per name runs at a time.
+    /// Short name, `[A-Za-z0-9._-]`; one job per name runs at a time,
+    /// the next one waits for it.
     pub name: String,
     /// Executable.
     pub program: std::path::PathBuf,

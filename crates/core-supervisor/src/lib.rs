@@ -119,6 +119,7 @@ struct Runtime {
     pid: Option<u32>,
     restarts: u32,
     last_activity: Instant,
+    started: Option<Instant>,
     stop_requested: bool,
     last_exit: Option<ExitInfo>,
     kill_tx: Option<oneshot::Sender<()>>,
@@ -245,6 +246,7 @@ impl Supervisor {
                     pid: None,
                     restarts: 0,
                     last_activity: Instant::now(),
+                    started: None,
                     stop_requested: false,
                     last_exit: None,
                     kill_tx: None,
@@ -511,6 +513,11 @@ fn info_of_locked(entry: &Entry, rt: &Runtime) -> ProcessInfo {
         pid: rt.pid,
         restarts: rt.restarts,
         idle_ms: u64::try_from(rt.last_activity.elapsed().as_millis()).unwrap_or(u64::MAX),
+        running_ms: rt
+            .started
+            .filter(|_| !rt.state.is_terminal())
+            .map(|t| u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX)),
+        cwd: entry.spec.cwd.clone(),
         last_exit: rt.last_exit,
     }
 }
@@ -643,6 +650,7 @@ fn launch(inner: Arc<Inner>, entry: Arc<Entry>) -> BoxFuture<Result<(), Supervis
             rt.kill_tx = Some(kill_tx);
             rt.attached = pipes;
             rt.last_activity = Instant::now();
+            rt.started = Some(Instant::now());
             set_state(&inner, &entry, &mut rt, ProcessState::Running, json!({}));
         }
         tokio::spawn(monitor(inner, entry, child, kill_rx, pid));

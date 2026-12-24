@@ -175,3 +175,40 @@ async fn gradle_classpath() {
     assert!(r["classpath"]["modules"][":lib"].is_object());
     assert_eq!(classpath(&k, &root, true).await["status"], "fresh");
 }
+
+/// The editor reads the libraries of a project while its application is
+/// started: one Maven runs, both get its answer.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn two_who_ask_at_once_share_one_resolution() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("repo");
+    write(
+        &root,
+        "pom.xml",
+        "<project><modelVersion>4.0.0</modelVersion><groupId>a</groupId><artifactId>b</artifactId><version>1</version></project>",
+    );
+    // A build tool that takes its time and then fails, counting its starts.
+    write(
+        &root,
+        "mvnw",
+        "#!/bin/sh\necho x >> starts\nsleep 1\necho '[ERROR] no network today'\nexit 1\n",
+    );
+    std::fs::set_permissions(root.join("mvnw"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let k = kernel(t.path()).await;
+    let (a, b) = tokio::join!(classpath(&k, &root, true), classpath(&k, &root, true));
+    assert_eq!(a["status"], "failed", "{a:#}");
+    assert_eq!(a["reason"], b["reason"]);
+    assert_eq!(a["reason"], "no network today");
+    let starts = || {
+        std::fs::read_to_string(root.join("starts"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    assert_eq!(starts(), 1);
+    // Who asks later gets a new try.
+    classpath(&k, &root, true).await;
+    assert_eq!(starts(), 2);
+}

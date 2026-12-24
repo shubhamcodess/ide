@@ -240,6 +240,10 @@ pub struct ProcessInfo {
     pub restarts: u32,
     /// Milliseconds since the last activity.
     pub idle_ms: u64,
+    /// Milliseconds since it started, while it runs.
+    pub running_ms: Option<u64>,
+    /// The folder it works in.
+    pub cwd: Option<std::path::PathBuf>,
     /// How the last run ended.
     pub last_exit: Option<ExitInfo>,
 }

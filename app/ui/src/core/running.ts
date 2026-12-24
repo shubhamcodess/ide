@@ -8,6 +8,7 @@ import { createSignal } from "solid-js";
 import { inFolder, openView } from "./layout";
 import { notify } from "./notify";
 import { call, subscribe } from "./rpc";
+import { explain } from "./startFailure";
 
 export interface PortSpec {
   name: string;
@@ -511,15 +512,19 @@ export async function start(
   } catch (e) {
     if (givenUp.has(c.run)) return;
     lastFailure[c.run] = message(e);
+    setFailures((n) => n + 1);
+    // The Run window says it better, when it is in sight.
+    const seen =
+      shownRun() === c.run && document.querySelector(".run-view")?.getClientRects().length;
+    if (seen) return;
     notify({
       kind: "error",
-      text: `${c.name} did not start: ${message(e).split("\n")[0]}`,
+      text: `${c.name} did not start. ${explain(message(e)).title}.`,
       actions: [
         { label: "Show", run: () => showRun(c.run) },
         { label: "Edit", run: () => editConfigs(c.root, c.run) },
       ],
     });
-    setFailures((n) => n + 1);
   } finally {
     say(c.run, "");
     void refreshRuns().catch(() => undefined);

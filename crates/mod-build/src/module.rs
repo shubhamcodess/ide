@@ -1,8 +1,9 @@
 //! The `dev.core.build` module: commands over the model, links and cache.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use mod_toolchains::{Jdk, Probe};
 use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
@@ -70,7 +71,12 @@ pub struct BuildModule {
     jdks: OnceLock<Vec<Jdk>>,
     local: Arc<Local>,
     fetch: OnceLock<Arc<core_fetch::Fetcher>>,
+    /// One resolution at a time for each folder, with what the last one said.
+    resolving: Mutex<HashMap<String, Turn>>,
 }
+
+/// When a resolution ended and its answer.
+type Turn = Arc<tokio::sync::Mutex<Option<(Instant, Value)>>>;
 
 impl BuildModule {
     /// A module that finds JDKs where `probe` says.
@@ -87,6 +93,7 @@ impl BuildModule {
             jdks: OnceLock::new(),
             local: Arc::new(local),
             fetch: OnceLock::new(),
+            resolving: Mutex::default(),
         }
     }
 
@@ -501,7 +508,36 @@ impl BuildModule {
         Ok(json!({ "versions": list, "managed": given }))
     }
 
+    /// The classpath. The editor and a start often want it at the same moment:
+    /// who comes second waits and gets the answer of the first.
     async fn classpath(
+        &self,
+        ctx: &ModuleContext,
+        cp: ClasspathParams,
+    ) -> Result<Value, PluginError> {
+        if !cp.resolve {
+            return self.resolve(ctx, cp).await;
+        }
+        let asked = Instant::now();
+        let turn = Arc::clone(
+            self.resolving
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(key(&cp.path))
+                .or_default(),
+        );
+        let mut last = turn.lock().await;
+        if let Some((ended, said)) = last.as_ref()
+            && *ended >= asked
+        {
+            return Ok(said.clone());
+        }
+        let said = self.resolve(ctx, cp).await?;
+        *last = Some((Instant::now(), said.clone()));
+        Ok(said)
+    }
+
+    async fn resolve(
         &self,
         ctx: &ModuleContext,
         cp: ClasspathParams,
@@ -557,6 +593,8 @@ impl BuildModule {
         if !result.success() {
             let why = if result.timed_out {
                 format!("stopped after {timeout_ms} ms")
+            } else if result.exit_code.is_none() {
+                "it was stopped before it was done".to_owned()
             } else {
                 classpath::reason(&result.output)
                     .unwrap_or_else(|| "the build tool failed".to_owned())

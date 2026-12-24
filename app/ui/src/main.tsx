@@ -13,6 +13,7 @@ import "./kit/overlays.css";
 import "./kit/diff.css";
 import { createEffect, createRoot } from "solid-js";
 import App from "./App";
+import { watchJobs } from "./core/background";
 import { watchIndexing } from "./core/indexing";
 import { loadMarks } from "./core/marks";
 import { loadPrefs } from "./core/prefs";
@@ -30,6 +31,7 @@ createRoot(() =>
       void loadTrust();
       void loadMarks();
       watchIndexing();
+      watchJobs();
     }
   }),
 );
