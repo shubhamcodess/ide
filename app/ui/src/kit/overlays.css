@@ -65,6 +65,7 @@
   font-weight: var(--w-label);
 }
 .pop kbd,
+.search-window kbd,
 .cm-tooltip kbd {
   padding: 0;
   border: 0;

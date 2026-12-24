@@ -23,6 +23,7 @@ import { StatusLine, TopStrip } from "./shell/Chrome";
 import { ContextMenu } from "./shell/ContextMenu";
 import { Dock } from "./shell/Dock";
 import { DragLabel } from "./shell/DragLabel";
+import { Hints } from "./shell/Hints";
 import { LensView, NodeView, PhoneShell } from "./shell/Layout";
 import { Palette } from "./shell/Palette";
 import { Search } from "./shell/Search";
@@ -195,6 +196,7 @@ export default function App() {
       <Toasts />
       <ContextMenu />
       <DragLabel />
+      <Hints />
       <SignatureSheet />
     </div>
   );

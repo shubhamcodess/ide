@@ -4,9 +4,11 @@
  * in front); folding a stack never loses the way back. Every registered view
  * type gets an icon, so tools added later appear on their own.
  */
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, For, onCleanup, Show } from "solid-js";
+import { dragFrom, dropTarget } from "../core/drag";
 import {
   activate,
+  canHide,
   type DockPlace,
   moveView,
   openView,
@@ -71,7 +73,7 @@ function Tool(props: {
       return;
     }
     const s = stackOf(props.ws.layout, v.id);
-    if (shown() && s) toggleStack(s.id);
+    if (shown() && s && canHide(props.ws.layout, s.id)) toggleStack(s.id);
     else activate(v.id);
   };
   const menu = (e: MouseEvent) => {
@@ -109,6 +111,14 @@ function Tool(props: {
       aria-label={props.title}
       aria-pressed={shown()}
       title={props.title}
+      onPointerDown={(e) =>
+        dragFrom(e, {
+          kind: "view",
+          path: view()?.id ?? props.type,
+          dir: false,
+          name: props.title,
+        })
+      }
       onClick={click}
       onContextMenu={menu}
     >
@@ -128,6 +138,23 @@ export function Dock(props: { side: "left" | "right"; ws: Workspace }) {
       }))
       .filter((x) => x.place.side === props.side),
   );
+  /** A tool dropped here moves its icon and itself; a file only itself. */
+  const takes = (group: DockPlace["group"]) => (el: HTMLElement) => {
+    const place = { side: props.side, group };
+    const where = group === "bottom" ? "to the bottom" : `to the ${props.side}`;
+    onCleanup(
+      dropTarget(el, {
+        kind: "view",
+        hint: (d) => `${d.name}: move ${where}`,
+        drop: (d) => {
+          const v = props.ws.views[d.path];
+          const type = v?.type ?? d.path;
+          if (VIEW_TYPES[type]?.home !== "main") setDockPlace(type, place);
+          if (v) moveView(v.id, stackFor(place));
+        },
+      }),
+    );
+  };
   const group = (g: DockPlace["group"]) => tools().filter((x) => x.place.group === g);
   return (
     <Show when={tools().length}>
@@ -136,14 +163,14 @@ export function Dock(props: { side: "left" | "right"; ws: Workspace }) {
         classList={{ right: props.side === "right" }}
         aria-label={`${props.side} tools`}
       >
-        <div class="dock-group">
+        <div class="dock-group" ref={takes("top")}>
           <For each={group("top")}>
             {(x) => (
               <Tool type={x.type} title={x.t.title} icon={x.t.icon} ws={props.ws} place={x.place} />
             )}
           </For>
         </div>
-        <div class="dock-group">
+        <div class="dock-group" ref={takes("bottom")}>
           <For each={group("bottom")}>
             {(x) => (
               <Tool type={x.type} title={x.t.title} icon={x.t.icon} ws={props.ws} place={x.place} />

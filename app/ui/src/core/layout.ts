@@ -9,7 +9,6 @@
  *
  * Everything that changes the layout is a function here, called by commands.
  */
-import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 
 export type Size = number | null; // px, or null = take the rest
@@ -87,9 +86,6 @@ function load(): { workspaces: Workspace[]; active: string } {
 const [state, setState] = createStore(load());
 
 export { state };
-
-/** The tab being dragged, so empty stacks can show themselves as drop targets. */
-export const [dragging, setDragging] = createSignal<string | null>(null);
 
 /** The active workspace; undefined until a folder is opened. */
 export const ws = (): Workspace | undefined =>
@@ -194,8 +190,11 @@ export function moveView(viewId: string, toStack: string, index?: number) {
   update((w) => {
     const to = findStack(w.layout, toStack);
     if (!to) return;
+    const was = to.views.indexOf(viewId);
     detach(w, viewId);
-    to.views.splice(index ?? to.views.length, 0, viewId);
+    // Moved within its own row, the places after it have shifted by one.
+    const at = index !== undefined && was >= 0 && was < index ? index - 1 : index;
+    to.views.splice(at ?? to.views.length, 0, viewId);
     to.active = viewId;
     to.hidden = false;
     w.focus = to.id;

@@ -4,7 +4,8 @@
  * known before anything runs.
  */
 
-import { createEffect, createMemo, createSignal, For, Index, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show } from "solid-js";
+import { dragFrom, dropTarget } from "../core/drag";
 import { ago } from "../core/estate";
 import { closeView } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
@@ -64,7 +65,6 @@ export function Rebase(props: ViewProps) {
   const [rows, setRows] = createSignal<PlanRow[]>([]);
   const [at, setAt] = createSignal(0);
   const [over, setOver] = createSignal(-1);
-  let dragged = -1;
   let list: HTMLDivElement | undefined;
   const reset = () =>
     setRows(
@@ -251,36 +251,27 @@ export function Rebase(props: ViewProps) {
                     out: r().action === "drop",
                     over: over() === i,
                   }}
-                  draggable={r().action !== "reword"}
+                  ref={(el) =>
+                    onCleanup(
+                      dropTarget(el, {
+                        kind: "commit",
+                        hint: (d) => (d.path === String(i) ? null : "Put it here"),
+                        over: (at) => setOver(at && at.d.path !== String(i) ? i : -1),
+                        drop: (d) => move(Number(d.path), i),
+                      }),
+                    )
+                  }
+                  onPointerDown={(e) => {
+                    if (r().action === "reword" || (e.target as Element).closest("button, input"))
+                      return;
+                    dragFrom(e, { kind: "commit", path: String(i), dir: false, name: r().subject });
+                  }}
                   onFocusIn={() => setAt(i)}
                   onKeyDown={(e) => keys(e, i)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setAt(i);
                     openContextMenu(e.clientX, e.clientY, menu(i));
-                  }}
-                  onDragStart={(e) => {
-                    dragged = i;
-                    if (e.dataTransfer) {
-                      e.dataTransfer.effectAllowed = "move";
-                      e.dataTransfer.setData("text/plain", r().subject);
-                    }
-                  }}
-                  onDragOver={(e) => {
-                    if (dragged < 0) return;
-                    e.preventDefault();
-                    setOver(i);
-                  }}
-                  onDragEnd={() => {
-                    dragged = -1;
-                    setOver(-1);
-                  }}
-                  onDrop={(e) => {
-                    if (dragged < 0) return;
-                    e.preventDefault();
-                    move(dragged, i);
-                    dragged = -1;
-                    setOver(-1);
                   }}
                 >
                   <div class="rb-line">

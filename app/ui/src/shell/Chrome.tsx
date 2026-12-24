@@ -84,11 +84,11 @@ export function TopStrip(props: { phone: boolean }) {
       <button
         type="button"
         class="summon-trigger"
-        title="Search files, classes, symbols, text and commands"
+        title={"Search or command\nFiles, classes, symbols, text, and everything one can do"}
         onClick={() => openSearch()}
       >
         <Icon name="search" size={14} />
-        <span class="grow truncate">Search</span>
+        <span class="truncate">Search or command</span>
         <Show when={!props.phone}>
           <Keys command="ui.palette.open" />
         </Show>

@@ -1,22 +1,23 @@
 /** Renders an arrangement: splits, gutters and stacks. Knows nothing about views. */
 
-import { createEffect, createSignal, For, type JSX, Show, Suspense } from "solid-js";
+import { createEffect, createSignal, For, type JSX, onCleanup, Show, Suspense } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { runCommand } from "../core/commands";
+import { dragFrom, dropTarget, type Over } from "../core/drag";
 import {
   activate,
-  BASE_STACKS,
   canHide,
   closeView,
-  dragging,
   focusStack,
   type LayoutNode,
   moveView,
+  openView,
   resize,
   type SplitNode,
   type StackNode,
-  setDragging,
   setLens,
+  splitView,
+  stackOf,
   stacks,
   toggleStack,
   type ViewInst,
@@ -108,16 +109,41 @@ function TabName(props: { view: ViewInst; ws: Workspace; stack: StackNode }) {
 }
 
 const DOCK_NAME: Record<string, string> = {
-  left: "left",
-  main: "main",
-  right: "right",
-  bottom: "tray",
+  left: "to the left",
+  main: "to the middle",
+  right: "to the right",
+  bottom: "to the bottom",
 };
+
+/** What letting a view go would do: a place between tabs, this pane, or a new half of it. */
+interface Spot {
+  part: "tabs" | "all" | "right" | "down";
+  index?: number;
+  /** Where the mark between two tabs stands. */
+  left?: number;
+}
+const EDGE = 0.24;
+function spotAt(el: HTMLElement, at: Over, stack: StackNode): Spot {
+  const box = el.getBoundingClientRect();
+  const bar = el.querySelector(".tabbar")?.getBoundingClientRect();
+  if (bar && at.y < bar.bottom) {
+    const tabs = [...el.querySelectorAll(".tab")].map((t) => t.getBoundingClientRect());
+    const i = tabs.findIndex((t) => at.x < t.left + t.width / 2);
+    const index = i < 0 ? tabs.length : i;
+    const x = i < 0 ? (tabs.at(-1)?.right ?? box.left) : (tabs[i]?.left ?? box.left);
+    return { part: "tabs", index, left: x - box.left };
+  }
+  // Half of a pane needs something for the other half, and only the middle has the room.
+  const others = stack.views.some((v) => v !== at.d.path);
+  if (others && !["left", "right", "bottom"].includes(stack.id)) {
+    if (at.x > box.right - box.width * EDGE) return { part: "right" };
+    if (at.y > box.bottom - box.height * EDGE) return { part: "down" };
+  }
+  return { part: "all" };
+}
 
 export function visible(n: LayoutNode): boolean {
   if (n.kind === "split") return n.children.some(visible);
-  const isBase = (BASE_STACKS as readonly string[]).includes(n.id);
-  if (dragging()) return isBase || n.views.length > 0;
   // The centre is always there: empty, it shows what to do next.
   if (n.id === "main") return !n.hidden;
   return !n.hidden && n.views.length > 0;
@@ -184,44 +210,52 @@ function Gutter(props: { split: SplitNode; a: number; b: number }) {
 }
 
 export function StackView(props: { stack: StackNode; ws: Workspace }) {
-  const [over, setOver] = createSignal(false);
+  const [spot, setSpot] = createSignal<Spot | null>(null);
   const focused = () => props.ws.focus === props.stack.id;
   const active = () => (props.stack.active ? props.ws.views[props.stack.active] : undefined);
-  const drop = (e: DragEvent) => {
-    e.preventDefault();
-    const id = dragging();
-    setOver(false);
-    setDragging(null);
-    if (id) moveView(id, props.stack.id);
-  };
+  const takes = (el: HTMLElement) =>
+    onCleanup(
+      dropTarget(el, {
+        kind: "view",
+        hint: (d, _, at) => {
+          const s = spotAt(el, at, props.stack);
+          if (s.part === "right" || s.part === "down")
+            return `${d.name}: split ${s.part === "right" ? "to the right" : "below"}`;
+          const here = stackOf(props.ws.layout, d.path)?.id === props.stack.id;
+          return here && s.part === "all"
+            ? null
+            : `${d.name}: ${here ? "put here" : `move ${DOCK_NAME[props.stack.id] ?? "here"}`}`;
+        },
+        over: (at) => setSpot(at && spotAt(el, at, props.stack)),
+        drop: (d, _, at) => {
+          const s = spotAt(el, at, props.stack);
+          const id = stackOf(props.ws.layout, d.path) ? d.path : undefined;
+          if (!id) openView(d.path, { singleton: true, where: props.stack.id });
+          else moveView(id, props.stack.id, s.index);
+          const v = id ?? Object.values(props.ws.views).find((x) => x.type === d.path)?.id;
+          if (v && (s.part === "right" || s.part === "down"))
+            splitView(v, s.part === "right" ? "row" : "col");
+        },
+      }),
+    );
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: a stack is a drop target and focus region, its tabs are the controls
     <section
       class="stack"
       data-stack={props.stack.id}
-      classList={{ focused: focused(), over: over(), ghost: props.stack.views.length === 0 }}
+      ref={takes}
+      classList={{ focused: focused() }}
       onPointerDown={() => focusStack(props.stack.id)}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={drop}
     >
-      <Show
-        when={props.stack.views.length > 0}
-        fallback={
-          props.stack.id === "main" && !dragging() ? (
-            <EmptyCentre />
-          ) : (
-            <div class="dropzone">
-              <Icon name="dock" size={18} />
-              Dock {DOCK_NAME[props.stack.id] ?? "here"}
-            </div>
-          )
-        }
-      >
+      <Show when={spot()}>
+        {(s) => (
+          <div
+            class={`drop-spot ${s().part}`}
+            style={s().left === undefined ? undefined : { left: `${s().left}px` }}
+          />
+        )}
+      </Show>
+      <Show when={props.stack.views.length > 0} fallback={<EmptyCentre />}>
         <header class="tabbar">
           <div
             class="tabs"
@@ -265,12 +299,15 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                         role="tab"
                         aria-selected={props.stack.active === id}
                         tabIndex={props.stack.active === id ? 0 : -1}
-                        draggable={true}
-                        onDragStart={(e) => {
-                          e.dataTransfer?.setData("text/plain", id);
-                          setDragging(id);
+                        onPointerDown={(e) => {
+                          if ((e.target as Element).closest(".tab-x")) return;
+                          dragFrom(e, {
+                            kind: "view",
+                            path: id,
+                            dir: false,
+                            name: viewTitle(view()),
+                          });
                         }}
-                        onDragEnd={() => setDragging(null)}
                         onClick={() => activate(id)}
                         onKeyDown={(e) => {
                           const list = props.stack.views;

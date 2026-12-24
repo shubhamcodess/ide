@@ -27,6 +27,10 @@ export interface Picker {
   onCancel?: () => void;
   /** The rows answer the text themselves; they are not matched against it again. */
   asTyped?: boolean;
+  /** Shown inside the search it was asked from, in place of the code. */
+  inside?: boolean;
+  /** Asked from the search, which comes back when nothing is chosen. */
+  back?: boolean;
   /** Text the field starts with (renaming starts from the current name). */
   initial?: string;
 }
@@ -96,16 +100,30 @@ export const [searchStays, setSearchStays] = createSignal(false);
 /** Goes up when the search field should have the keyboard, its text selected. */
 export const [searchTick, setSearchTick] = createSignal(0);
 
+/** The search as a tab, when that is in view: it is used instead of the window. */
+export const [searchDocked, setSearchDocked] = createSignal(false);
+/** Whether there is a pane beside the results that can show a picker. */
+export const [searchPane, setSearchPane] = createSignal(false);
+
+/** A command from the search may ask something: that belongs to the search. */
+const ASKS_WITHIN = 5000;
+let asked = Number.NEGATIVE_INFINITY;
+export const askFromSearch = (yes: boolean) => {
+  asked = yes ? performance.now() : Number.NEGATIVE_INFINITY;
+};
+
 /** Opens the search as it was left; a tab or a text when one is asked for. */
 export function openSearch(tab?: Tab, text?: string) {
   if ((tab && tab !== searchTab()) || (text !== undefined && text !== searchText()))
     setSearchRow(0);
   if (tab) setSearchTab(tab);
   if (text !== undefined) setSearchText(text);
-  setSearchOpen(true);
+  askFromSearch(false);
+  if (!searchDocked()) setSearchOpen(true);
   setSearchTick((n) => n + 1);
 }
 export function closeSearch() {
+  if (picker()?.inside && !searchDocked()) closePalette(true);
   setSearchOpen(false);
   localStorage.setItem(LAST, JSON.stringify({ tab: searchTab(), text: searchText() }));
 }
@@ -113,19 +131,30 @@ export function closeSearch() {
 export const [paletteText, setPaletteText] = createSignal("");
 export const [picker, setPicker] = createSignal<Picker | null>(null);
 /** Something in front takes the keys. */
-export const paletteOpen = () => picker() !== null || (searchOpen() && !searchStays());
+export const paletteOpen = () => {
+  const p = picker();
+  const works = searchDocked() || searchStays();
+  return (p !== null && !(p.inside && works)) || (searchOpen() && !works);
+};
 
 export function openPicker(p: Picker) {
-  if (searchOpen() && !searchStays()) closeSearch();
+  const ours = performance.now() - asked < ASKS_WITHIN;
+  const inside = ours && searchPane() && (searchOpen() || searchDocked());
+  askFromSearch(false);
+  if (!inside && searchOpen() && !searchStays()) closeSearch();
   setPaletteText(p.initial ?? "");
-  setPicker(p);
+  setPicker({ ...p, inside, back: ours });
 }
 
 export function closePalette(cancelled: boolean) {
   const p = picker();
   setPicker(null);
   setPaletteText("");
-  if (cancelled) p?.onCancel?.();
+  // What is chosen may lead to a next question, still of the search.
+  askFromSearch(!cancelled && !!p?.back);
+  if (!cancelled) return;
+  p?.onCancel?.();
+  if (p?.back) openSearch();
 }
 
 /** Fuzzy match: in-order characters; returns score and matched positions. */

@@ -18,11 +18,14 @@ import { commands } from "../core/commands";
 import { keyFor, resolveKeyDown } from "../core/keymap";
 import { openView, ws } from "../core/layout";
 import {
+  askFromSearch,
   byPrefix,
+  closePalette,
   closeSearch,
   lineIn,
   match,
   matchWords,
+  picker,
   recent,
   recentFiles,
   remember,
@@ -33,6 +36,8 @@ import {
   searchTab,
   searchText,
   searchTick,
+  setSearchDocked,
+  setSearchPane,
   setSearchRow,
   setSearchStays,
   setSearchTab,
@@ -53,7 +58,7 @@ import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { fileKind } from "../views/fileKinds";
 import { flattenOutline } from "../views/structure";
-import { Label } from "./Palette";
+import { Label, PickerBody } from "./Palette";
 import { forgetTexts, SearchPreview } from "./SearchPreview";
 import { badge, type Group, type Hit, mixed } from "./searchRows";
 
@@ -113,7 +118,13 @@ export function Search() {
   );
 }
 
-function Window() {
+/** The same search as a tab of the middle, with the room a tab has. */
+export function SearchTab() {
+  return <Window tab />;
+}
+
+function Window(props: { tab?: boolean }) {
+  const stays = () => props.tab || searchStays();
   let box!: HTMLInputElement;
   let list!: HTMLDivElement;
   const [sel, setSel] = [searchRow, setSearchRow];
@@ -402,9 +413,13 @@ function Window() {
     equals: (a, b) =>
       a?.root === b?.root && a?.path === b?.path && a?.line === b?.line && a?.from === b?.from,
   });
-  const wide = () => tab() !== "commands" && view().w >= 760 && width() >= 620;
+  const wide = () => view().w >= 760 && (props.tab || width() >= 620);
+  createEffect(() => setSearchPane(wide()));
+  const asks = () => !!picker()?.inside;
 
   createEffect(on([searchText, tab, narrow], () => setSel(0), { defer: true }));
+  // Looking further answers no to what a command asked.
+  createEffect(on([searchText, tab, sel], () => asks() && closePalette(true), { defer: true }));
   createEffect(
     // Also when the answers arrive: the row one left is shown again.
     on([sel, () => flat().length], ([i]) =>
@@ -417,6 +432,13 @@ function Window() {
       box.select();
     }),
   );
+  // Back to the field once a command had its answer and nothing else took the keyboard.
+  createEffect(
+    on(asks, (now, was) => {
+      if (was && !now)
+        queueMicrotask(() => document.activeElement === document.body && box.focus());
+    }),
+  );
 
   const type = (text: string) => {
     const by = byPrefix(text);
@@ -426,9 +448,13 @@ function Window() {
   const go = (h: Hit | undefined) => {
     if (!h) return;
     if (h.id.startsWith("cmd:")) remember(h.id);
-    // A command asks or shows something of its own: the window makes room.
-    if (!searchStays() || !h.at) closeSearch();
+    if (asks()) closePalette(true);
+    const command = !h.at;
+    if (command) askFromSearch(true);
+    else if (!stays()) closeSearch();
     h.run();
+    // What a command asks is shown in here; one that only does something is done.
+    if (command && !asks() && !stays()) closeSearch();
   };
   const step = (by: number) => {
     const n = flat().length;
@@ -445,7 +471,7 @@ function Window() {
     else if (e.key === "PageUp") step(-12);
     else if (e.key === "Tab") turnTab(e.shiftKey ? -1 : 1);
     else if (e.key === "Enter") go(chosen());
-    else if (e.key === "Escape") closeSearch();
+    else if (e.key === "Escape" && !props.tab) closeSearch();
     else {
       // The keys that open a tab turn to it while the window is open.
       const id = e.metaKey || e.ctrlKey || e.altKey ? resolveKeyDown(e) : undefined;
@@ -460,6 +486,14 @@ function Window() {
     const resized = () => setView({ w: window.innerWidth, h: window.innerHeight });
     window.addEventListener("resize", resized);
     onCleanup(() => window.removeEventListener("resize", resized));
+    if (props.tab) {
+      closeSearch();
+      setSearchDocked(true);
+    }
+    onCleanup(() => {
+      if (props.tab) setSearchDocked(false);
+      setSearchPane(false);
+    });
     forgetTexts();
     if (tab() === "here") setSearchText("");
   });
@@ -486,7 +520,7 @@ function Window() {
     el.addEventListener("pointerup", up);
   };
   const onHead = (e: PointerEvent) => {
-    if ((e.target as HTMLElement).closest("button")) return;
+    if (props.tab || (e.target as HTMLElement).closest("button")) return;
     const { x, y } = moved();
     drag(e, (dx, dy) => setMoved({ x: x + dx, y: y + dy }));
   };
@@ -519,19 +553,25 @@ function Window() {
 
   return (
     <>
-      <Show when={!searchStays()}>
+      <Show when={!stays()}>
         <div class="catcher" onPointerDown={closeSearch} />
       </Show>
+      {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: both roles it has take a name */}
       <div
-        class="pop search-window"
-        role="dialog"
+        class="search-window"
+        classList={{ pop: !props.tab, "in-tab": props.tab }}
+        role={props.tab ? "search" : "dialog"}
         aria-label="Search"
-        style={{
-          left: `${left()}px`,
-          top: `${top()}px`,
-          width: `${w()}px`,
-          height: `${h()}px`,
-        }}
+        style={
+          props.tab
+            ? undefined
+            : {
+                left: `${left()}px`,
+                top: `${top()}px`,
+                width: `${w()}px`,
+                height: `${h()}px`,
+              }
+        }
       >
         <div
           class="se-head"
@@ -539,7 +579,7 @@ function Window() {
           aria-label="What to search"
           onPointerDown={onHead}
           onDblClick={(e) => {
-            if ((e.target as HTMLElement).closest("button")) return;
+            if (props.tab || (e.target as HTMLElement).closest("button")) return;
             setMoved({ x: 0, y: 0 });
             setWidth(1040);
             setHeight(600);
@@ -580,31 +620,46 @@ function Window() {
               This repository
             </button>
           </Show>
-          <button
-            type="button"
-            class="icon-btn"
-            classList={{ on: searchStays() }}
-            aria-pressed={searchStays()}
-            aria-label="Keep it open"
-            title="Keep it open while results are opened behind it"
-            tabIndex={-1}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              setSearchStays(!searchStays());
-            }}
-          >
-            <Icon name="pin" size={14} />
-          </button>
-          <button
-            type="button"
-            class="icon-btn"
-            aria-label="Close the search"
-            title="Close (Escape)"
-            tabIndex={-1}
-            onClick={closeSearch}
-          >
-            <Icon name="close" size={13} />
-          </button>
+          <Show when={!props.tab}>
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label="Open as a tab"
+              title="Open as a tab in the middle"
+              tabIndex={-1}
+              onClick={() => {
+                closeSearch();
+                openView("search", { singleton: true, where: "main" });
+              }}
+            >
+              <Icon name="expand" size={14} />
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              classList={{ on: searchStays() }}
+              aria-pressed={searchStays()}
+              aria-label="Keep it open"
+              title="Keep it open while results are opened behind it"
+              tabIndex={-1}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                setSearchStays(!searchStays());
+              }}
+            >
+              <Icon name="pin" size={14} />
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label="Close the search"
+              title="Close (Escape)"
+              tabIndex={-1}
+              onClick={closeSearch}
+            >
+              <Icon name="close" size={13} />
+            </button>
+          </Show>
         </div>
         <div class="se-field">
           <Icon name="search" size={16} />
@@ -694,10 +749,11 @@ function Window() {
                               onPointerDown={(e) => {
                                 e.preventDefault();
                                 if (e.button !== 0) return;
-                                // Kept open, a click looks and a second one opens.
-                                if (searchStays() && sel() !== n()) setSel(n());
-                                else go(hit);
+                                setSel(n());
+                                // In a tab a click looks and two open; a command runs at once.
+                                if (!props.tab || !hit.at) go(hit);
                               }}
+                              onDblClick={() => props.tab && hit.at && go(hit)}
                             >
                               <Row hit={hit} />
                             </div>
@@ -712,34 +768,56 @@ function Window() {
           </div>
           <Show when={wide()}>
             <div class="se-pane">
-              <Show
-                when={place()}
-                fallback={
-                  <Show when={chosen()}>
-                    {(c) => (
-                      <div class="se-about">
-                        <span>{c().label}</span>
-                        <span class="meta">{c().description}</span>
-                        <Keys keys={c().keys} />
+              <Show when={asks()}>
+                <div class="se-ask">
+                  <PickerBody />
+                </div>
+              </Show>
+              <Show when={!asks()}>
+                <Show
+                  when={place()}
+                  fallback={
+                    <Show when={chosen()}>
+                      {(c) => (
+                        <div class="se-about">
+                          <span>{c().label}</span>
+                          <span class="meta">{c().description}</span>
+                          <button
+                            type="button"
+                            class="btn primary sm"
+                            tabIndex={-1}
+                            onPointerDown={(e) => {
+                              e.preventDefault();
+                              go(c());
+                            }}
+                          >
+                            {c().id.startsWith("run:") ? "Run" : "Do it"} <kbd>↵</kbd>
+                          </button>
+                          <Show when={c().keys}>
+                            <span class="meta se-keys">
+                              Anywhere: <Keys keys={c().keys} />
+                            </span>
+                          </Show>
+                        </div>
+                      )}
+                    </Show>
+                  }
+                >
+                  {(at) => (
+                    <>
+                      <div class="se-path truncate" title={`${at().root}/${at().path}`}>
+                        <span class="meta">
+                          {[repoOf(at().root), folder(at().path)].filter(Boolean).join("/")}/
+                        </span>
+                        {last(at().path)}
+                        <Show when={at().line}>
+                          <span class="meta">:{at().line}</span>
+                        </Show>
                       </div>
-                    )}
-                  </Show>
-                }
-              >
-                {(at) => (
-                  <>
-                    <div class="se-path truncate" title={`${at().root}/${at().path}`}>
-                      <span class="meta">
-                        {[repoOf(at().root), folder(at().path)].filter(Boolean).join("/")}/
-                      </span>
-                      {last(at().path)}
-                      <Show when={at().line}>
-                        <span class="meta">:{at().line}</span>
-                      </Show>
-                    </div>
-                    <SearchPreview at={at()} />
-                  </>
-                )}
+                      <SearchPreview at={at()} />
+                    </>
+                  )}
+                </Show>
               </Show>
             </div>
           </Show>
@@ -749,7 +827,8 @@ function Window() {
             <kbd>↑</kbd> <kbd>↓</kbd> choose
           </span>
           <span>
-            <kbd>↵</kbd> open
+            <kbd>↵</kbd>
+            {props.tab ? " or two clicks open" : " or a click opens"}
           </span>
           <span>
             <kbd>⇥</kbd> next tab
@@ -778,7 +857,9 @@ function Window() {
             </button>
           </Show>
         </div>
-        <div class="se-corner" onPointerDown={onCorner} aria-hidden="true" />
+        <Show when={!props.tab}>
+          <div class="se-corner" onPointerDown={onCorner} aria-hidden="true" />
+        </Show>
       </div>
     </>
   );

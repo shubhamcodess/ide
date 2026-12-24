@@ -6,10 +6,13 @@
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import {
   closePalette,
+  closeSearch,
   match,
   type PickItem,
   paletteText,
   picker,
+  searchOpen,
+  searchStays,
   setPaletteText,
 } from "../core/palette";
 import { FileIcon } from "../kit/fileIcons";
@@ -58,6 +61,18 @@ export function Label(props: { text: string; hits: number[] }) {
 }
 
 export function Palette() {
+  return (
+    <Show when={picker() && !picker()?.inside}>
+      <div class="catcher" onPointerDown={() => closePalette(true)} />
+      <div class="palette pop" role="dialog" aria-label={picker()?.title}>
+        <PickerBody />
+      </div>
+    </Show>
+  );
+}
+
+/** Its title, field and rows; also shown beside the results of a search. */
+export function PickerBody() {
   const [sel, setSel] = createSignal(0);
   let list: HTMLDivElement | undefined;
 
@@ -80,8 +95,11 @@ export function Palette() {
   const accept = (i: number) => {
     const row = rows()[i];
     if (!row || row.disabled) return;
+    const inside = picker()?.inside;
     closePalette(false);
     row.run();
+    // Done, unless it asks more or the search was told to stay.
+    if (inside && !picker() && searchOpen() && !searchStays()) closeSearch();
   };
 
   const key = (e: KeyboardEvent) => {
@@ -94,75 +112,73 @@ export function Palette() {
     else if (e.key === "Escape") closePalette(true);
     else return;
     e.preventDefault();
+    e.stopPropagation();
   };
 
   return (
-    <Show when={picker()}>
-      <div class="catcher" onPointerDown={() => closePalette(true)} />
-      <div class="palette pop" role="dialog" aria-label={picker()?.title}>
-        <Show when={picker()}>{(p) => <div class="pl-title">{p().title}</div>}</Show>
-        <div class="pl-input">
-          <Icon name="search" size={14} />
-          <input
-            ref={(el) =>
-              queueMicrotask(() => {
-                el.focus();
-                // A starting name (renaming) is selected up to its extension.
-                const init = picker()?.initial;
-                if (init) {
-                  const dot = init.lastIndexOf(".");
-                  el.setSelectionRange(0, dot > 0 ? dot : init.length);
-                }
-              })
-            }
-            value={paletteText()}
-            placeholder={picker()?.placeholder ?? ""}
-            spellcheck={false}
-            autocomplete="off"
-            aria-controls="palette-list"
-            aria-activedescendant={`pl-opt-${sel()}`}
-            onInput={(e) => setPaletteText(e.currentTarget.value)}
-            onKeyDown={key}
-          />
-        </div>
-        <div class="pl-list scroll" id="palette-list" role="listbox" ref={list}>
-          <For each={rows()} fallback={<div class="pl-empty">Nothing matches.</div>}>
-            {(row, i) => (
-              <>
-                <Show when={row.group && (i() === 0 || rows()[i() - 1]?.group !== row.group)}>
-                  <div class="pl-group" classList={{ first: i() === 0 }}>
-                    {row.group}
-                  </div>
-                </Show>
-                <div
-                  class="pl-row"
-                  classList={{ on: sel() === i(), disabled: !!row.disabled }}
-                  role="option"
-                  id={`pl-opt-${i()}`}
-                  tabIndex={-1}
-                  aria-selected={sel() === i()}
-                  title={row.description ? `${row.label}\n${row.description}` : row.label}
-                  data-i={i()}
-                  onPointerMove={() => !row.disabled && sel() !== i() && setSel(i())}
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    accept(i());
-                  }}
-                >
-                  <Show when={row.file}>{(p) => <FileIcon kind={fileKind(p())} />}</Show>
-                  <Show when={row.icon}>{(ic) => <Icon name={ic()} size={14} />}</Show>
-                  <Label text={row.label} hits={row.hits} />
-                  <Show when={row.description}>
-                    <span class="pl-desc truncate">{row.description}</span>
-                  </Show>
-                  <span class="grow" />
-                  <Keys keys={row.keys} />
-                </div>
-              </>
-            )}
-          </For>
-        </div>
+    <>
+      <Show when={picker()}>{(p) => <div class="pl-title">{p().title}</div>}</Show>
+      <div class="pl-input">
+        <Icon name="search" size={14} />
+        <input
+          ref={(el) =>
+            queueMicrotask(() => {
+              el.focus();
+              // A starting name (renaming) is selected up to its extension.
+              const init = picker()?.initial;
+              if (init) {
+                const dot = init.lastIndexOf(".");
+                el.setSelectionRange(0, dot > 0 ? dot : init.length);
+              }
+            })
+          }
+          value={paletteText()}
+          placeholder={picker()?.placeholder ?? ""}
+          spellcheck={false}
+          autocomplete="off"
+          aria-controls="palette-list"
+          aria-activedescendant={`pl-opt-${sel()}`}
+          onInput={(e) => setPaletteText(e.currentTarget.value)}
+          onKeyDown={key}
+        />
       </div>
-    </Show>
+      <div class="pl-list scroll" id="palette-list" role="listbox" ref={list}>
+        <For each={rows()} fallback={<div class="pl-empty">Nothing matches.</div>}>
+          {(row, i) => (
+            <>
+              <Show when={row.group && (i() === 0 || rows()[i() - 1]?.group !== row.group)}>
+                <div class="pl-group" classList={{ first: i() === 0 }}>
+                  {row.group}
+                </div>
+              </Show>
+              <div
+                class="pl-row"
+                classList={{ on: sel() === i(), disabled: !!row.disabled }}
+                role="option"
+                id={`pl-opt-${i()}`}
+                tabIndex={-1}
+                aria-selected={sel() === i()}
+                title={row.description ? `${row.label}\n${row.description}` : row.label}
+                data-i={i()}
+                onPointerMove={() => !row.disabled && sel() !== i() && setSel(i())}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  accept(i());
+                }}
+              >
+                <Show when={row.file}>{(p) => <FileIcon kind={fileKind(p())} />}</Show>
+                <Show when={row.icon}>{(ic) => <Icon name={ic()} size={14} />}</Show>
+                <Label text={row.label} hits={row.hits} />
+                <Show when={row.description}>
+                  <span class="pl-desc truncate">{row.description}</span>
+                </Show>
+                <span class="grow" />
+                <Keys keys={row.keys} />
+              </div>
+            </>
+          )}
+        </For>
+      </div>
+    </>
   );
 }

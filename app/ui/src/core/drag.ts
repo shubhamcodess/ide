@@ -1,23 +1,33 @@
 /**
- * Dragging a file or folder from a list onto something that takes it. Built on
- * pointer events: the desktop shell keeps the system's drag and drop to itself.
+ * Dragging a file, a view (its tab or its icon) or a row onto something that
+ * takes it. Built on pointer events: the desktop shell keeps the system's drag
+ * and drop to itself, so `draggable` never works there.
  */
 import { createSignal } from "solid-js";
 
 export interface Dragged {
-  /** Full path on disk. */
+  /** Only a target of the same kind sees it; a file when left out. */
+  kind?: "file" | "view" | "commit";
+  /** Full path on disk; the id of a view, the place of a row. */
   path: string;
   dir: boolean;
   name: string;
   /** Every full path that goes along, when several are chosen. */
   all?: string[];
 }
+export interface Over {
+  d: Dragged;
+  under: Element;
+  x: number;
+  y: number;
+}
 interface Target {
+  kind?: Dragged["kind"];
   /** What letting go would do, or null when it does not take this. */
-  hint: (d: Dragged, under: Element) => string | null;
-  drop: (d: Dragged, under: Element) => void;
+  hint: (d: Dragged, under: Element, at: Over) => string | null;
+  drop: (d: Dragged, under: Element, at: Over) => void;
   /** Follows the pointer over it (null once it left), for one that marks its own parts. */
-  over?: (at: { d: Dragged; under: Element; y: number } | null) => void;
+  over?: (at: Over | null) => void;
 }
 
 const targets = new Map<Element, Target>();
@@ -44,7 +54,9 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
   let into: Target | null = null;
   const at = (x: number, y: number) => {
     const under = document.elementFromPoint(x, y);
-    for (const [el, t] of targets) if (under && el.contains(under)) return { el, t, under };
+    for (const [el, t] of targets)
+      if (under && el.contains(under) && (t.kind ?? "file") === (what.kind ?? "file"))
+        return { el, t, under, place: { d: what, under, x, y } };
     return null;
   };
   const mark = (el: Element | null) => {
@@ -55,13 +67,14 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
   };
   const move = (m: PointerEvent) => {
     if (!on && Math.hypot(m.clientX - clientX, m.clientY - clientY) < 6) return;
+    if (!on) document.body.classList.add("dragging");
     on = true;
     const hit = at(m.clientX, m.clientY);
-    const hint = hit?.t.hint(what, hit.under) ?? null;
+    const hint = hit?.t.hint(what, hit.under, hit.place) ?? null;
     mark(hint && hit && !hit.t.over ? hit.el : null);
     if (into !== (hit?.t ?? null)) into?.over?.(null);
     into = hit?.t ?? null;
-    if (hit) into?.over?.({ d: what, under: hit.under, y: m.clientY });
+    if (hit) into?.over?.(hit.place);
     setDragLabel({ x: m.clientX, y: m.clientY, text: hint ?? what.name, takes: !!hint });
   };
   const end = () => {
@@ -69,6 +82,7 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
     into?.over?.(null);
     into = null;
     setDragLabel(null);
+    document.body.classList.remove("dragging");
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", end);
@@ -87,7 +101,7 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
       setTimeout(() => window.removeEventListener("click", swallow, true));
     }
     end();
-    if (hit?.t.hint(what, hit.under)) hit.t.drop(what, hit.under);
+    if (hit?.t.hint(what, hit.under, hit.place)) hit.t.drop(what, hit.under, hit.place);
   };
   const key = (k: KeyboardEvent) => {
     if (k.key !== "Escape" || !on) return;

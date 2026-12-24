@@ -110,20 +110,19 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: clamp(130px, 17vw, 260px);
+  max-width: 220px;
   display: flex;
   align-items: center;
   gap: var(--sp-4);
   height: var(--control-h);
-  padding: 0 var(--sp-2) 0 var(--sp-4);
-  border: var(--line-w) solid var(--c-line);
+  padding: 0 var(--sp-3);
+  border: 0;
   border-radius: var(--radius-control);
-  background: var(--c-canvas);
-  color: var(--c-fg-3);
+  background: transparent;
+  color: var(--c-fg-2);
   font-size: var(--fs-3);
   text-align: left;
-  cursor: text;
-  transition: border-color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease);
 }
 .topbar .run-bar {
   display: flex;
@@ -147,10 +146,10 @@
 }
 /* What the search box in the middle and the buttons leave. */
 .topbar .run-bar .run-pick {
-  max-width: max(110px, min(340px, calc(50vw - clamp(65px, 8.5vw, 130px) - 150px)));
+  max-width: max(110px, min(340px, calc(50vw - 100px - 150px)));
 }
 .topbar .branch-pick {
-  max-width: calc(50vw - clamp(65px, 8.5vw, 130px) - var(--frame-inset-left, 40px) - 120px);
+  max-width: calc(50vw - 100px - var(--frame-inset-left, 40px) - 120px);
 }
 .run-pick .icon {
   flex: none;
@@ -276,7 +275,8 @@
   }
 }
 .summon-trigger:hover {
-  border-color: var(--c-line-strong);
+  background: var(--c-control-hover);
+  color: var(--c-fg);
 }
 .keys {
   display: inline-flex;
@@ -327,6 +327,7 @@
 }
 
 .stack {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
@@ -335,19 +336,33 @@
   flex-direction: column;
   background: var(--c-canvas);
 }
-.stack.over {
+/* Where a dragged view would land. */
+.drop-spot {
+  position: absolute;
+  z-index: 6;
+  inset: 0;
+  background: color-mix(in oklab, var(--c-accent) 14%, transparent);
+  pointer-events: none;
+}
+.drop-spot.right {
+  left: 50%;
+}
+.drop-spot.down {
+  top: 50%;
+}
+.drop-spot.tabs {
+  inset: 0 auto auto 0;
+  width: 2px;
+  height: var(--tabbar-h, 34px);
+  margin-left: -1px;
+  background: var(--c-accent);
+}
+.dock-group.drop-here {
   background: var(--c-accent-soft);
 }
-.dropzone {
-  flex: 1;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: var(--sp-3);
-  margin: var(--sp-4);
-  border: var(--line-w) dashed var(--c-line-strong);
-  color: var(--c-fg-3);
-  font-size: var(--fs-3);
+body.dragging {
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* The bar's bottom line is an inset shadow, drawn again by each inactive tab;
    the active tab leaves it out and joins the panel below. Nothing overhangs the
@@ -795,8 +810,7 @@
   .summon-trigger {
     position: static;
     transform: none;
-    width: auto;
-    flex: 0 1 220px;
+    flex: 0 1 auto;
     margin-left: auto;
   }
   .ctx {
@@ -1063,9 +1077,13 @@
 }
 .dock-group {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   align-items: center;
   gap: var(--sp-1);
+}
+.dock-group:last-child {
+  justify-content: flex-end;
 }
 .dock-tool {
   position: relative;
@@ -1389,4 +1407,76 @@
   width: 14px;
   height: 14px;
   cursor: nwse-resize;
+}
+
+.search-window.in-tab {
+  container-type: inline-size;
+  height: 100%;
+  position: relative;
+  z-index: auto;
+  flex: 1;
+  min-height: 0;
+  border-radius: 0;
+  background: var(--c-panel);
+}
+/* A narrow tab has the code under the list. */
+@container (max-width: 640px) {
+  .in-tab .se-head {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .in-tab .se-body.wide {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .in-tab .se-pane {
+    border-top: var(--line-w) solid var(--c-line);
+    border-left: 0;
+  }
+}
+/* What a command asks, in the place of the code. */
+.se-ask {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.se-ask .pl-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+.se-about .btn kbd {
+  color: inherit;
+}
+.se-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+/* A hint on a button: ours, in the theme, in place of the system's yellow or grey one. */
+.hint {
+  position: fixed;
+  z-index: 70;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-4);
+  max-width: 380px;
+  padding: 5px 9px;
+  font-size: var(--fs-3);
+  line-height: 1.4;
+  pointer-events: none;
+}
+.hint-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hint-more {
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  white-space: pre-line;
+}
+.hint kbd {
+  flex: none;
 }

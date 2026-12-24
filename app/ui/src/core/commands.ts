@@ -862,6 +862,12 @@ export function commands(): Command[] {
       run: searchAll,
     },
     {
+      id: "ui.search.tab",
+      title: "Search in a tab",
+      category: "Go",
+      run: () => openView("search", { singleton: true, where: "main" }),
+    },
+    {
       id: "dev.measureTyping",
       title: "Measure typing latency",
       category: "Developer",

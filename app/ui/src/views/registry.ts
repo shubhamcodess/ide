@@ -237,6 +237,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(findView, "Find"),
   },
+  search: {
+    title: "Search",
+    icon: "search",
+    home: "main",
+    singleton: true,
+    component: pick(() => import("../shell/Search"), "SearchTab"),
+  },
   refactoring: {
     title: "Refactoring",
     icon: "layers",

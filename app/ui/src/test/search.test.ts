@@ -1,5 +1,20 @@
 import { describe, expect, test } from "vitest";
-import { closeSearch, openSearch, searchTab, searchText, setSearchText } from "../core/palette";
+import {
+  askFromSearch,
+  closePalette,
+  closeSearch,
+  openPicker,
+  openSearch,
+  paletteOpen,
+  picker,
+  searchOpen,
+  searchTab,
+  searchText,
+  setSearchPane,
+  setSearchStays,
+  setSearchText,
+} from "../core/palette";
+import { hintParts } from "../shell/hintText";
 import { badge, type Group, type Hit, mixed } from "../shell/searchRows";
 
 const hit = (label: string, group: Group, path?: string): Hit => ({
@@ -55,6 +70,44 @@ describe("the search window", () => {
     openSearch("files");
     expect(searchTab()).toBe("files");
     closeSearch();
+  });
+  test("what a command asks is shown in the search, and leads back to it", () => {
+    const ask = { title: "Theme", placeholder: "", items: () => [] };
+    openSearch("commands", "theme");
+    setSearchPane(true);
+    askFromSearch(true);
+    openPicker(ask);
+    expect([picker()?.inside, searchOpen()]).toEqual([true, true]);
+    closePalette(true);
+    expect([picker(), searchOpen()]).toEqual([null, true]);
+    // Without room, or answered later: on its own, and no is a way back.
+    askFromSearch(true);
+    closeSearch();
+    openPicker(ask);
+    expect([picker()?.inside, searchOpen()]).toEqual([false, false]);
+    closePalette(true);
+    expect(searchOpen()).toBe(true);
+    closeSearch();
+    // Asked from elsewhere it has nothing to do with the search.
+    openPicker(ask);
+    closePalette(true);
+    expect(searchOpen()).toBe(false);
+  });
+  test("a search that stays leaves the keys to the app", () => {
+    openSearch();
+    expect(paletteOpen()).toBe(true);
+    setSearchStays(true);
+    expect(paletteOpen()).toBe(false);
+    setSearchStays(false);
+    closeSearch();
+  });
+  test("a hint in its parts", () => {
+    expect(hintParts("Run Shop (⌃R)")).toEqual({ name: "Run Shop", keys: "⌃R", more: "" });
+    expect(hintParts("Drop (a frame)\nMore")).toEqual({
+      name: "Drop (a frame)",
+      keys: "",
+      more: "More",
+    });
   });
   test("letters of kinds", () => {
     expect(badge("interface").letter).toBe("I");
