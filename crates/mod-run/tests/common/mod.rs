@@ -25,6 +25,13 @@ public class Svc {
             System.out.println("2026-12-16 10:00:00.000 ERROR 1 --- [main] demo.Svc : cannot start");
             new Svc().explode();
         }
+        if (mode.equals("ask")) {
+            java.util.Scanner in = new java.util.Scanner(System.in);
+            System.out.println("name?");
+            System.out.println("hello " + in.nextLine());
+            System.out.println("more=" + in.hasNextLine());
+            System.exit(3);
+        }
         System.out.println("GREETING=" + System.getenv("GREETING"));
         System.out.println("db.url=" + System.getProperty("db.url"));
         System.out.println("group.id=" + System.getProperty("group.id"));

@@ -11,7 +11,7 @@ use mod_toolchains::{Jdk, Probe};
 use plugin_sdk::{JobSpec, ModuleContext, PluginError, Secret, ServiceSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::governor::{self, Seat};
 use crate::jvm;
@@ -80,6 +80,11 @@ struct State {
     instance: Instance,
     pid: Option<u32>,
     started_ms: u64,
+    /// When and how it ended, once it has.
+    ended_ms: Option<u64>,
+    exit: Option<plugin_sdk::ServiceExit>,
+    /// The last line written before this start: what follows is its own.
+    began: u64,
     ready_ms: Option<u64>,
     ports: BTreeMap<String, u16>,
     debug_port: Option<u16>,
@@ -103,6 +108,8 @@ struct Run {
     name: String,
     service: String,
     log: Mutex<Log>,
+    /// Where what is typed for it goes, while it lives.
+    input: tokio::sync::Mutex<Option<plugin_sdk::ServiceWriter>>,
     st: Mutex<State>,
 }
 
@@ -290,6 +297,7 @@ pub(crate) async fn invoke(
         "run.thaw" => thaw(r, ctx, p).await,
         "run.list" => Ok(list(r, ctx)),
         "run.logs" => logs(r, ctx, p).await,
+        "run.input" => input(r, ctx, p).await,
         "run.hints" => hints(r, ctx, p).await,
         "run.threads" | "run.heap" | "run.heap.dump" | "run.record.start" | "run.record.stop" => {
             look_inside(r, ctx, command, p).await
@@ -1442,6 +1450,7 @@ async fn spawn(
         st.pid = io.pid;
         st.generation
     };
+    *run.input.lock().await = Some(io.stdin);
     let reader = Arc::clone(run);
     let ctx2 = ctx.clone();
     tokio::spawn(async move {
@@ -1478,7 +1487,6 @@ async fn spawn(
                 }
             }
         }
-        drop(io.stdin);
         ended(&ctx2, &reader, generation).await;
     });
     Ok((io.pid, generation))
@@ -1486,6 +1494,19 @@ async fn spawn(
 
 /// The process's output closed: it stopped, froze or exited by itself.
 async fn ended(ctx: &ModuleContext, run: &Run, generation: u64) {
+    if lock(&run.st).generation != generation {
+        return;
+    }
+    run.input.lock().await.take();
+    // The process is gone a moment after its output.
+    let mut exit = ctx.service_exit(&run.service);
+    for _ in 0..40 {
+        if exit.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        exit = ctx.service_exit(&run.service);
+    }
     let (how, ws) = {
         let mut st = lock(&run.st);
         if st.generation != generation {
@@ -1498,6 +1519,8 @@ async fn ended(ctx: &ModuleContext, run: &Run, generation: u64) {
         };
         st.status = next;
         st.pid = None;
+        st.ended_ms = Some(now_ms());
+        st.exit = exit;
         (how, run.ws.clone())
     };
     if cfg!(windows) {
@@ -1522,7 +1545,7 @@ async fn ended(ctx: &ModuleContext, run: &Run, generation: u64) {
         .record(
             event,
             ws_arg(&ws),
-            json!({ "run": run.key, "name": run.name, "how": how, "summary": summary }),
+            json!({ "run": run.key, "name": run.name, "how": how, "exit": exit, "summary": summary }),
         )
         .await
     {
@@ -1608,6 +1631,7 @@ fn run_entry(r: &Runner, ws: &str, prof: &Profile) -> Arc<Run> {
             ws: ws.to_owned(),
             name: prof.name.clone(),
             log: Mutex::new(Log::default()),
+            input: tokio::sync::Mutex::new(None),
             st: Mutex::new(State {
                 status: Status::Stopped,
                 generation: 0,
@@ -1615,6 +1639,9 @@ fn run_entry(r: &Runner, ws: &str, prof: &Profile) -> Arc<Run> {
                 instance: Instance::default(),
                 pid: None,
                 started_ms: 0,
+                ended_ms: None,
+                exit: None,
+                began: 0,
                 ready_ms: None,
                 ports: BTreeMap::new(),
                 debug_port: None,
@@ -1683,6 +1710,9 @@ async fn start_one(
         st.instance = instance.clone();
         st.started_ms = now_ms();
         st.ready_ms = None;
+        st.ended_ms = None;
+        st.exit = None;
+        st.began = first_line;
         st.ports = prep.ports.clone();
         st.debug_port = prep.debug_port;
         st.projected_mb = prep.projected_mb;
@@ -2097,6 +2127,10 @@ fn list(r: &Runner, ctx: &ModuleContext) -> Value {
                 "status": st.status,
                 "pid": st.pid,
                 "uptime_ms": st.status.alive().then(|| now.saturating_sub(st.started_ms)),
+                "started_ms": (st.started_ms > 0).then_some(st.started_ms),
+                "ended_ms": st.ended_ms,
+                "exit": st.exit,
+                "began": st.began,
                 "ready_ms": st.ready_ms,
                 "ports": st.ports,
                 "debug_port": st.debug_port,
@@ -2149,6 +2183,9 @@ async fn logs(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
         query: Option<String>,
         #[serde(default)]
         limit: Option<usize>,
+        /// The lines that follow `after`, not the newest: for reading on.
+        #[serde(default)]
+        next: bool,
     }
     let p: P = params(p)?;
     let run = find_run(r, ctx, &p.target).await?;
@@ -2156,7 +2193,11 @@ async fn logs(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let (mut lines, last) = {
         let log = lock(&run.log);
         (
-            log.select(p.after, p.level.as_deref(), p.query.as_deref(), limit),
+            if p.next {
+                log.next_after(p.after, limit)
+            } else {
+                log.select(p.after, p.level.as_deref(), p.query.as_deref(), limit)
+            },
             log.last(),
         )
     };
@@ -2172,8 +2213,48 @@ async fn logs(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
             }
         }
     }
-    let status = lock(&run.st).status;
-    Ok(json!({ "run": run.key, "status": status, "lines": lines, "last": last }))
+    let (status, began) = {
+        let st = lock(&run.st);
+        (st.status, st.began)
+    };
+    Ok(json!({ "run": run.key, "status": status, "lines": lines, "last": last, "began": began }))
+}
+
+/// One line for a program that reads its input. What was typed is not kept or
+/// logged: it may be a password.
+async fn input(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        #[serde(flatten)]
+        target: Target,
+        #[serde(default)]
+        text: Option<String>,
+        /// Closes the input after the text: the program reads its end.
+        #[serde(default)]
+        end: bool,
+    }
+    let p: P = params(p)?;
+    let run = find_run(r, ctx, &p.target).await?;
+    let mut held = run.input.lock().await;
+    let Some(to) = held.as_mut() else {
+        return Err(fail(format!("{} reads no input now", run.name)));
+    };
+    let write = async {
+        if let Some(t) = &p.text {
+            to.write_all(format!("{t}\n").as_bytes()).await?;
+        }
+        to.flush().await
+    };
+    // A program that reads nothing leaves its pipe full; that must not hold anyone.
+    match tokio::time::timeout(Duration::from_secs(3), write).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return Err(fail(format!("{} took no input: {e}", run.name))),
+        Err(_) => return Err(fail(format!("{} does not read its input", run.name))),
+    }
+    if p.end {
+        held.take();
+    }
+    Ok(json!({ "run": run.key }))
 }
 
 async fn hints(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {

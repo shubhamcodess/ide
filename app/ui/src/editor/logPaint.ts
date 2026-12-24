@@ -62,7 +62,7 @@ function ansi(text: string): Piece[] | null {
 
 const TIME =
   /^(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d(?:[.,]\d{1,9})?(?:Z|[+-]\d\d:?\d\d)?(?=\s|$|\])/;
-const LEVEL = /\b(TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL|SEVERE)\b/;
+export const LEVEL = /\b(TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL|SEVERE)\b/;
 const FRAME = /^(\s*at )((?:[\w.-]+(?:@[\w.-]+)?\/{1,2})?)([\w.$<>]+)\(([^)]*)\)(.*)$/;
 const THROWN =
   /^(\s*(?:Caused by: |Suppressed: |Exception in thread "[^"]*" )?)((?:[\w$]+\.)+[A-Z][\w$]*(?:Exception|Error|Failure|Throwable)[\w$]*)(:?)(.*)$/;
@@ -110,13 +110,14 @@ function linked(text: string, cls?: string): Piece[] {
     at = l.end;
   }
   say(text.slice(at));
-  return out.length ? out : [{ text }];
+  return out.length ? out : [{ text, ...(cls ? { cls } : {}) }];
 }
 
 /** One line in pieces. `level` is what the daemon read in it, if it did. */
 export function paint(raw: string, level?: string): Piece[] {
   const own = ansi(raw);
-  if (own) return own;
+  // Its colours stay; a file or an address in it opens all the same.
+  if (own) return own.flatMap((p) => linked(p.text, p.cls));
   const text = raw.replace(/\r/g, "");
   if (OMITTED.test(text)) return [{ text, cls: "log-dim" }];
   const frame = FRAME.exec(text);
@@ -191,6 +192,71 @@ const toneOf = (level: string) =>
     : /^warn/i.test(level)
       ? "log-warn"
       : undefined;
+
+export interface JsonLog {
+  pieces: Piece[];
+  /** The stack trace it carries, line by line. */
+  trace: string[];
+  /** Everything in it, written out. */
+  whole: string[];
+}
+const deep = (v: unknown, key: string): unknown =>
+  key in Object(v)
+    ? (v as Record<string, unknown>)[key]
+    : key
+        .split(".")
+        .reduce<unknown>((at, k) => (at as Record<string, unknown> | undefined)?.[k], v);
+const firstText = (v: unknown, keys: string[]) => {
+  for (const k of keys) {
+    const x = deep(v, k);
+    if (typeof x === "string" || typeof x === "number") return String(x);
+  }
+  return "";
+};
+/** A log line written as JSON, said the way other log lines are; null when it is none. */
+export function jsonLog(text: string): JsonLog | null {
+  if (!/^\s*\{/.test(text)) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const says = firstText(v, ["message", "msg", "@message"]);
+  const level = firstText(v, ["level", "severity", "log.level", "levelname"]).toUpperCase();
+  if (!says || !level) return null;
+  const time = firstText(v, ["@timestamp", "timestamp", "time", "ts"]);
+  const logger = firstText(v, ["logger_name", "logger", "log.logger", "loggerName"]);
+  const trace = firstText(v, ["stack_trace", "exception", "error.stack_trace"]);
+  return {
+    pieces: [
+      ...(time ? [{ text: `${time} `, cls: "log-time" }] : []),
+      { text: level, cls: levelClass(level) },
+      ...(logger ? [{ text: ` ${logger}`, cls: "log-name" }] : []),
+      { text: " : ", cls: "log-dim" },
+      ...linked(says.replace(/\s*\n\s*/g, " "), toneOf(level)),
+    ],
+    trace: trace ? trace.replace(/\r/g, "").trimEnd().split("\n") : [],
+    whole: JSON.stringify(v, null, 2).split("\n"),
+  };
+}
+
+/** The same pieces with every place where `q` (lower case) stands marked. */
+export function mark(pieces: Piece[], q: string): (Piece & { hit?: boolean })[] {
+  if (!q) return pieces;
+  return pieces.flatMap((p) => {
+    const low = p.text.toLowerCase();
+    const out: (Piece & { hit?: boolean })[] = [];
+    let at = 0;
+    for (let i = low.indexOf(q); i >= 0; i = low.indexOf(q, at)) {
+      if (i > at) out.push({ ...p, text: p.text.slice(at, i) });
+      out.push({ ...p, text: p.text.slice(i, i + q.length), hit: true });
+      at = i + q.length;
+    }
+    if (at < p.text.length) out.push({ ...p, text: p.text.slice(at) });
+    return out;
+  });
+}
 
 /** The end of a build or of its tests, in the colour of how it went. */
 function verdict(text: string): string | undefined {

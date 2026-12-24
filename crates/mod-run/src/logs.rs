@@ -135,6 +135,24 @@ pub fn started_on(text: &str) -> Option<u16> {
     digits.parse().ok().filter(|p| *p > 0)
 }
 
+/// The text without the colours a program writes: they hide its level.
+fn colourless(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 impl Log {
     /// Adds one line.
     pub fn push(&mut self, text: String, at_ms: u64) {
@@ -148,7 +166,8 @@ impl Log {
             logger: None,
             frame: None,
         };
-        let trimmed = line.text.trim_start();
+        let shown = colourless(&line.text);
+        let trimmed = shown.trim_start();
         if trimmed.starts_with('{')
             && let Ok(v) = serde_json::from_str::<Value>(trimmed)
         {
@@ -167,17 +186,17 @@ impl Log {
             if let Some(st) = json_str(&v, &["stack_trace", "exception", "error.stack_trace"]) {
                 line.frame = st.lines().find_map(parse_frame);
             }
-        } else if let Some(frame) = parse_frame(&line.text) {
+        } else if let Some(frame) = parse_frame(&shown) {
             line.frame = Some(frame);
             line.level = self.last_level;
-        } else if line.text.starts_with(char::is_whitespace)
-            || line.text.starts_with("Caused by:")
-            || line.text.trim_start().starts_with("...")
+        } else if shown.starts_with(char::is_whitespace)
+            || shown.starts_with("Caused by:")
+            || shown.trim_start().starts_with("...")
         {
             line.level = self.last_level;
         } else {
-            line.level = plain_level(&line.text).or_else(|| {
-                exception_header(&line.text)
+            line.level = plain_level(&shown).or_else(|| {
+                exception_header(&shown)
                     .then_some(self.last_level)
                     .flatten()
             });
@@ -222,6 +241,17 @@ impl Log {
             .collect();
         out.reverse();
         out
+    }
+}
+
+impl Log {
+    /// The first `limit` lines after `after`: read again from the last of
+    /// them, nothing is missed however fast the program writes.
+    #[must_use]
+    pub fn next_after(&self, after: u64, limit: usize) -> Vec<Line> {
+        let first = self.lines.front().map_or(0, |l| l.n);
+        let skip = usize::try_from((after + 1).saturating_sub(first)).unwrap_or(usize::MAX);
+        self.lines.iter().skip(skip).take(limit).cloned().collect()
     }
 }
 
@@ -312,6 +342,26 @@ impl Sources {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn reads_on_without_a_gap() {
+        let mut log = Log::default();
+        for i in 1..=(MAX_LINES as u64 + 5) {
+            log.push(format!("l{i}"), i);
+        }
+        let ns = |after, limit| {
+            log.next_after(after, limit)
+                .iter()
+                .map(|l| l.n)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ns(0, 2), [6, 7]);
+        assert_eq!(ns(7, 2), [8, 9]);
+        assert_eq!(ns(log.last() - 1, 9), [log.last()]);
+        assert!(ns(log.last(), 9).is_empty());
+        log.push("\u{1b}[31mERROR\u{1b}[0m no".into(), 1);
+        assert_eq!(log.next_after(log.last() - 1, 1)[0].level, Some("ERROR"));
+    }
 
     #[test]
     fn levels_json_and_frames() {

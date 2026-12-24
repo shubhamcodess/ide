@@ -69,6 +69,12 @@ export interface Running {
   cpu?: number | null;
   java?: string;
   command?: string[];
+  started_ms?: number | null;
+  ended_ms?: number | null;
+  /** How it ended by itself. */
+  exit?: { code: number | null; signal: number | null } | null;
+  /** The last line of the output before this start. */
+  began?: number;
 }
 export interface Counts {
   total: number;
@@ -116,6 +122,8 @@ export interface TestRun {
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const alive = (r: { status: string } | undefined) =>
   !!r && ["starting", "running", "stopping", "freezing"].includes(r.status);
+/** Ended although nobody stopped it, and not because its work was done. */
+export const broke = (r: Running | undefined) => r?.status === "exited" && r.exit?.code !== 0;
 export const repoName = (root: string) => root.split(/[\\/]/).filter(Boolean).pop() ?? root;
 
 export const [configs, setConfigs] = createSignal<Config[]>([]);
@@ -305,9 +313,16 @@ export function freeName(want: string, except = ""): string {
   return name;
 }
 
+/** The project's name for its first application; the class's for the others. */
+function nameFor(c: Candidate): string {
+  const first = freeName(c.suggested_name || "run");
+  const own = (c.main.split(/[.$]/).pop() ?? "").replace(/Kt$/, "");
+  return first === (c.suggested_name || "run") || !own ? first : freeName(own);
+}
+
 export function profileFor(root: string, c: Candidate): Profile {
   return {
-    name: freeName(c.suggested_name || c.main.split(/[.$]/).pop() || "run"),
+    name: nameFor(c),
     root,
     module: c.module ?? null,
     kind: c.kind,
@@ -381,13 +396,17 @@ export async function repair(fix: { command: string; params: Record<string, unkn
   );
 }
 
-const say = (key: string, text: string) =>
+/** Since when what `preparing` says is so. */
+export const preparingSince: Record<string, number> = {};
+const say = (key: string, text: string) => {
+  preparingSince[key] = Date.now();
   setPreparing((p) => {
     const next = { ...p };
     if (text) next[key] = text;
     else delete next[key];
     return next;
   });
+};
 
 interface Started {
   run: string;

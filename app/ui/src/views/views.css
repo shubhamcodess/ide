@@ -218,7 +218,9 @@
 .t-fn {
   color: var(--c-syn-fn);
 }
-.t-property,
+.t-property {
+  color: var(--c-syn-property);
+}
 .t-param {
   color: var(--c-fg);
 }
@@ -1905,6 +1907,27 @@
   overflow-y: auto;
   border-right: var(--line-w) solid var(--c-line);
 }
+.run-item {
+  display: flex;
+  align-items: center;
+  padding-right: var(--sp-1);
+}
+.run-item:hover {
+  background: var(--c-control);
+}
+.run-item.on {
+  background: var(--c-accent-soft);
+}
+.run-item > .icon-btn {
+  visibility: hidden;
+}
+.run-item:hover > .icon-btn,
+.run-item > .icon-btn:focus-visible {
+  visibility: visible;
+}
+.run-item > .row:hover {
+  background: transparent;
+}
 .run-list .row,
 .debug-frames .row,
 .debug-breaks .row,
@@ -1915,7 +1938,6 @@
   background: transparent;
   text-align: left;
 }
-.run-list .row.on,
 .debug-frames .row.on,
 .tests-row.on,
 .run-configs-list .row.on {
@@ -1927,7 +1949,150 @@
   min-width: 0;
 }
 .run-filter {
-  width: 160px;
+  display: flex;
+  flex: 0 1 200px;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 110px;
+  padding-right: 1px;
+}
+.run-filter input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.run-filter:focus-within {
+  border-color: var(--c-accent-line);
+}
+.run-filter.none {
+  border-color: var(--c-danger);
+}
+.run-filter .find-toggle {
+  display: grid;
+  place-items: center;
+  height: 18px;
+}
+.run-main {
+  container-type: inline-size;
+}
+.run-main > .hier-head {
+  min-height: 30px;
+}
+.run-main > .hier-head > .meta {
+  color: var(--c-fg-3);
+  font-variant-numeric: tabular-nums;
+}
+.run-main .run-name {
+  flex: 0 1 auto;
+  margin-left: var(--sp-2);
+  font-weight: 600;
+}
+.run-state {
+  flex: 0 1 auto;
+  margin: 0 var(--sp-2);
+  color: var(--c-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+.run-state.bad {
+  color: var(--c-danger);
+}
+.run-port {
+  flex: none;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-accent);
+  font-variant-numeric: tabular-nums;
+}
+.run-port:hover {
+  text-decoration: underline;
+}
+.out-level {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 22px;
+  padding: 0 var(--sp-2);
+  border: var(--line-w) solid transparent;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--c-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+.out-level .icon {
+  color: var(--c-danger);
+}
+.out-level.warn .icon {
+  color: var(--c-warn);
+}
+.out-level:hover {
+  background: var(--c-control-hover);
+}
+.out-level.on {
+  border-color: var(--c-accent-line);
+  background: var(--c-accent-soft);
+  color: var(--c-fg);
+}
+@container (max-width: 760px) {
+  .out-word {
+    display: none;
+  }
+}
+@container (max-width: 520px) {
+  .run-main .hier-head > .meta {
+    flex: 0 100 0;
+  }
+}
+.out-none {
+  flex: none;
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  color: var(--c-fg-3);
+}
+.log-hit {
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--c-warn) 32%, transparent);
+}
+.run-line.here {
+  background: var(--c-accent-soft);
+}
+.log-told {
+  color: var(--c-accent);
+}
+.run-out.all .run-line > * {
+  background: var(--c-accent-soft);
+}
+.run-out:focus-visible {
+  outline: none;
+}
+.run-tell {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  height: 28px;
+  padding: 0 var(--sp-1) 0 var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.run-tell > .icon {
+  color: var(--c-accent);
+  transform: rotate(-90deg);
+}
+.run-tell input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--fs-code, 12px);
 }
 .run-out {
   min-height: 0;
@@ -2051,11 +2216,6 @@
 }
 .run-why:hover {
   background: var(--c-control-hover);
-}
-/* The application's name matters more than its folder when there is no room. */
-.run-list .run-name {
-  flex-shrink: 0;
-  max-width: 75%;
 }
 .run-mark {
   display: grid;

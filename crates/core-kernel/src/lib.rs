@@ -343,6 +343,15 @@ impl HostServices for Services {
             .is_some_and(|i| !i.state.is_terminal())
     }
 
+    fn service_exit(&self, module_id: &str, name: &str) -> Option<plugin_sdk::ServiceExit> {
+        let id = service_id(module_id, name).ok()?;
+        let e = self.supervisor.info(&id).ok()?.last_exit?;
+        Some(plugin_sdk::ServiceExit {
+            code: e.code,
+            signal: e.signal,
+        })
+    }
+
     fn service_logs(&self, module_id: &str, name: &str, n: usize) -> Vec<String> {
         service_id(module_id, name)
             .ok()

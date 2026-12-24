@@ -60,6 +60,7 @@ pub const COMMANDS: &[&str] = &[
     "run.thaw",
     "run.list",
     "run.logs",
+    "run.input",
     "run.hints",
     "run.threads",
     "run.heap",

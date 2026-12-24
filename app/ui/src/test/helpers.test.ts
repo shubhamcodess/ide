@@ -106,6 +106,13 @@ describe("theme", () => {
     expect(l).toBeCloseTo(1, 2);
     expect(c).toBeCloseTo(0, 2);
   });
+  it("has every colour of a theme in the IntelliJ ones, and no other", () => {
+    for (const mode of ["dark", "light", "contrast"] as const)
+      expect(Object.keys(palette("intellij", mode)).sort()).toEqual(
+        Object.keys(palette("#7f9cc0", mode)).sort(),
+      );
+    expect(palette("intellij", "dark").canvas).toBe("#1e1f22");
+  });
   it("gives the terminal all sixteen colours in every mode", () => {
     for (const mode of ["dark", "light", "contrast"] as const) {
       const p = palette("#7f9cc0", mode);

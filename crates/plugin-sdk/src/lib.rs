@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 7, 0);
+pub const API_VERSION: Version = Version::new(1, 8, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -324,6 +324,11 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
         false
     }
 
+    /// How a service ended, once it has. Since API 1.8.
+    fn service_exit(&self, _module_id: &str, _name: &str) -> Option<ServiceExit> {
+        None
+    }
+
     /// The newest `n` stderr lines of a service. Since API 1.3.
     fn service_logs(&self, _module_id: &str, _name: &str, _n: usize) -> Vec<String> {
         Vec::new()
@@ -448,6 +453,15 @@ pub struct ServiceSpec {
 pub type ServiceWriter = std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>;
 /// Read half of a service's stdout.
 pub type ServiceReader = std::pin::Pin<Box<dyn tokio::io::AsyncRead + Send>>;
+
+/// How a service ended. Since API 1.8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceExit {
+    /// Exit code, when it ended by itself.
+    pub code: Option<i32>,
+    /// The signal that ended it (Unix).
+    pub signal: Option<i32>,
+}
 
 /// A started service: its supervisor id and its pipes.
 pub struct ServiceIo {
@@ -699,6 +713,13 @@ impl ModuleContext {
     #[must_use]
     pub fn service_alive(&self, name: &str) -> bool {
         self.services.service_alive(&self.manifest.id, name)
+    }
+
+    /// How one of this module's services ended; `None` while it lives. Known
+    /// a moment after its output closes. Since API 1.8.
+    #[must_use]
+    pub fn service_exit(&self, name: &str) -> Option<ServiceExit> {
+        self.services.service_exit(&self.manifest.id, name)
     }
 
     /// The newest `n` stderr lines of one of this module's services.

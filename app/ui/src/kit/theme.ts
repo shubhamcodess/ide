@@ -16,7 +16,11 @@ export interface Appearance {
   density: Density;
 }
 
+/** Not a colour but whole sets of fixed ones, for people who come from IntelliJ. */
+export const INTELLIJ = "intellij";
+
 export const SEEDS: { name: string; hex: string }[] = [
+  { name: "IntelliJ", hex: INTELLIJ },
   { name: "Harbor", hex: "#7f9cc0" },
   { name: "Amber", hex: "#f2b544" },
   { name: "Signal orange", hex: "#e8834a" },
@@ -161,7 +165,116 @@ const lean = (hue: number, to: number, by: number) =>
 
 const STATUS = { ok: 150, warn: 65, danger: 25, info: 210 };
 
+/** `#rrggbb` with an alpha. */
+const thin = (hex: string, a: number) =>
+  `${hex}${Math.round(a * 255)
+    .toString(16)
+    .padStart(2, "0")}`;
+
+/** The colours IntelliJ starts with, by our names; what is not named here is built from its blue. */
+const FAMILIAR = {
+  dark: {
+    canvas: "#1e1f22",
+    panel: "#2b2d30",
+    raised: "#2b2d30",
+    control: "#393b40",
+    "control-hover": "#43454a",
+    "control-active": "#4e5157",
+    line: "#393b40",
+    "line-strong": "#5a5d63",
+    fg: "#ced0d6",
+    "fg-2": "#b4b8bf",
+    "fg-3": "#868a91",
+    accent: "#548af7",
+    "on-accent": "#10151f",
+    ok: "#5fad65",
+    warn: "#f2c55c",
+    danger: "#f75464",
+    info: "#548af7",
+    "syn-keyword": "#cf8e6d",
+    "syn-type": "#bcbec4",
+    "syn-string": "#6aab73",
+    "syn-number": "#2aacb8",
+    "syn-fn": "#56a8f5",
+    "syn-annot": "#b3ae60",
+    "syn-comment": "#7a7e85",
+    "syn-property": "#c77dbb",
+    "ansi-black": "#2b2d30",
+    "ansi-red": "#f0524f",
+    "ansi-green": "#5c962c",
+    "ansi-yellow": "#a68a0d",
+    "ansi-blue": "#3993d4",
+    "ansi-magenta": "#a771bf",
+    "ansi-cyan": "#00a3a3",
+    "ansi-white": "#b4b8bf",
+    "ansi-bright-black": "#868a91",
+    "ansi-bright-red": "#ff6b68",
+    "ansi-bright-green": "#4fc414",
+    "ansi-bright-yellow": "#e5bf00",
+    "ansi-bright-blue": "#1fb0ff",
+    "ansi-bright-magenta": "#ed7eed",
+    "ansi-bright-cyan": "#00e5e5",
+    "ansi-bright-white": "#ffffff",
+  },
+  light: {
+    canvas: "#ffffff",
+    panel: "#f7f8fa",
+    raised: "#ffffff",
+    control: "#ebecf0",
+    "control-hover": "#dfe1e5",
+    "control-active": "#d3d5db",
+    line: "#ebecf0",
+    "line-strong": "#c9ccd6",
+    fg: "#080808",
+    "fg-2": "#494b57",
+    "fg-3": "#6c707e",
+    accent: "#3068e0",
+    "on-accent": "#ffffff",
+    ok: "#208a3c",
+    warn: "#a46704",
+    danger: "#db3b4b",
+    info: "#3068e0",
+    "syn-keyword": "#0033b3",
+    "syn-type": "#080808",
+    "syn-string": "#067d17",
+    "syn-number": "#1750eb",
+    "syn-fn": "#00627a",
+    "syn-annot": "#9e880d",
+    "syn-comment": "#8c8c8c",
+    "syn-property": "#871094",
+    "ansi-black": "#080808",
+    "ansi-red": "#cd0000",
+    "ansi-green": "#067d17",
+    "ansi-yellow": "#8f7a00",
+    "ansi-blue": "#1750eb",
+    "ansi-magenta": "#871094",
+    "ansi-cyan": "#007e8a",
+    "ansi-white": "#a8adbd",
+    "ansi-bright-black": "#6c707e",
+    "ansi-bright-red": "#e0343f",
+    "ansi-bright-green": "#208a3c",
+    "ansi-bright-yellow": "#a46704",
+    "ansi-bright-blue": "#3574f0",
+    "ansi-bright-magenta": "#a646b0",
+    "ansi-bright-cyan": "#008fa0",
+    "ansi-bright-white": "#c9ccd6",
+  },
+};
+
+function familiar(mode: "dark" | "light"): Record<string, string> {
+  const own = FAMILIAR[mode];
+  const soft = mode === "dark" ? 0.26 : 0.16;
+  const out: Record<string, string> = { ...palette(own.accent, mode), ...own };
+  out["accent-soft"] = thin(own.accent, soft);
+  out["accent-line"] = thin(own.accent, 0.5);
+  for (const k of ["ok", "warn", "danger", "info"] as const)
+    out[`${k}-soft`] = thin(own[k], soft * 0.65);
+  return out;
+}
+
 export function palette(seed: string, mode: "dark" | "light" | "contrast"): Record<string, string> {
+  if (seed === INTELLIJ)
+    return mode === "contrast" ? palette(FAMILIAR.dark.accent, mode) : familiar(mode);
   const [, sc, h] = hexToOklch(seed);
   const dark = mode !== "light";
   const s = mode === "contrast" ? CONTRAST : dark ? STEPS.dark : STEPS.light;
@@ -197,6 +310,7 @@ export function palette(seed: string, mode: "dark" | "light" | "contrast"): Reco
     "syn-fn": ok(s.accent, 0.1, h),
     "syn-annot": ok(s.accent - 0.04, 0.08, h + 200),
     "syn-comment": n(dark ? 0.52 : 0.6),
+    "syn-property": n(s.fg),
   };
   // The terminal's 16 colours: one lightness with the accent, hues of the
   // usual ANSI names, blue taken by the accent itself; bright ones lighter in

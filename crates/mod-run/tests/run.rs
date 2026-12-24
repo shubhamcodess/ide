@@ -352,6 +352,51 @@ async fn logs_restart_and_a_failed_start() {
     k.shutdown().await.unwrap();
 }
 
+/// A program that asks gets its answer, and one sees how it ended and what
+/// this start wrote apart from the one before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn input_exit_code_and_where_a_start_begins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let mut p = profile("ask");
+    p["props"] = json!({ "mode": "ask" });
+    p["ports"] = json!([]);
+    p["ready"] = json!({ "log": "name?" });
+    call(&k, "run.profile.save", json!({ "profile": p })).await;
+    for round in 0..2u64 {
+        call(&k, "run.start", json!({ "run": "ask" })).await;
+        call(&k, "run.input", json!({ "run": "ask", "text": "Zoë" })).await;
+        wait_log(&k, "ask", "hello Zoë").await;
+        call(&k, "run.input", json!({ "run": "ask", "end": true })).await;
+        let mut me = json!(null);
+        for _ in 0..100 {
+            me = call(&k, "run.list", json!({})).await["runs"][0].clone();
+            if me["status"] == "exited" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(me["exit"]["code"], 3, "{me}");
+        assert!(me["ended_ms"].as_u64() >= me["started_ms"].as_u64(), "{me}");
+        let l = call(
+            &k,
+            "run.logs",
+            json!({ "run": "ask", "next": true, "limit": 2 }),
+        )
+        .await;
+        assert_eq!(l["lines"][0]["text"], "name?");
+        assert_eq!(l["began"], round * 3, "{l}");
+    }
+    let l = call(&k, "run.logs", json!({ "run": "ask", "query": "more=" })).await;
+    assert_eq!(l["lines"][0]["text"], "more=false");
+    assert!(
+        err(&k, "run.input", json!({ "run": "ask", "text": "x" }))
+            .await
+            .contains("reads no input now")
+    );
+    k.shutdown().await.unwrap();
+}
+
 /// Stop while the code is still compiled for the start: the build ends, and
 /// nothing is started after it.
 #[cfg(unix)]

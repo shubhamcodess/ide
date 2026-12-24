@@ -53,6 +53,7 @@ import {
   type Appearance,
   applyTheme,
   DEFAULT_APPEARANCE,
+  INTELLIJ,
   loadAppearance,
   SEEDS,
   saveAppearance,
@@ -189,8 +190,8 @@ export function Settings() {
     {
       key: "ui.appearance.seed",
       section: "Appearance",
-      title: "Accent colour",
-      description: "One colour builds the whole theme.",
+      title: "Colours",
+      description: "IntelliJ's own, or one colour that builds the whole theme.",
       control: () => (
         <div class="swatches">
           <For each={SEEDS}>
@@ -199,7 +200,12 @@ export function Settings() {
                 type="button"
                 class="swatch"
                 classList={{ on: look().seed === s.hex }}
-                style={{ background: s.hex }}
+                style={{
+                  background:
+                    s.hex === INTELLIJ
+                      ? "linear-gradient(135deg, #1e1f22 50%, #548af7 50%)"
+                      : s.hex,
+                }}
                 title={s.name}
                 aria-label={s.name}
                 disabled={isLocked("ui.appearance")}
@@ -209,13 +215,14 @@ export function Settings() {
           </For>
           <input
             class="input mono hex"
-            value={look().seed}
+            value={look().seed === INTELLIJ ? "" : look().seed}
+            placeholder="IntelliJ"
             aria-label="Accent colour as hex"
             disabled={isLocked("ui.appearance")}
             onChange={(e) => {
               const v = e.currentTarget.value.trim().toLowerCase();
               if (/^#[0-9a-f]{6}$/.test(v)) setAppearance({ seed: v });
-              else e.currentTarget.value = look().seed;
+              else e.currentTarget.value = look().seed === INTELLIJ ? "" : look().seed;
             }}
           />
         </div>

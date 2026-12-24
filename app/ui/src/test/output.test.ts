@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TestResult } from "../core/running";
-import { isLibraryFrame, paint, plain, whyEnded } from "../editor/logPaint";
+import { isLibraryFrame, jsonLog, mark, paint, plain, whyEnded } from "../editor/logPaint";
 import { saidOf, verdictsOf } from "../editor/testing";
 import { foldFrames } from "../kit/Output";
 import { compared, differs } from "../views/tests";
@@ -69,6 +69,39 @@ describe("colours of what programs print", () => {
       lines[5],
     ]);
     expect(foldFrames(lines, new Set([1]))).toHaveLength(6);
+  });
+});
+
+describe("logs in JSON", () => {
+  const line = JSON.stringify({
+    "@timestamp": "2026-12-24T10:00:00Z",
+    level: "ERROR",
+    logger_name: "com.corp.Pay",
+    message: "no money",
+    stack_trace:
+      "com.corp.Broke: no\n\tat com.corp.Pay.run(Pay.java:4)\n\tat java.lang.Thread.run(Thread.java:1)",
+  });
+  it("are said in words, with their own frames under them", () => {
+    expect(
+      jsonLog(line)
+        ?.pieces.map((p) => p.text)
+        .join(""),
+    ).toBe("2026-12-24T10:00:00Z ERROR com.corp.Pay : no money");
+    const rows = foldFrames([{ n: 1, text: line, level: "ERROR" }], new Set());
+    expect(rows.slice(1).map((r) => "text" in r && r.text)).toEqual([
+      "com.corp.Broke: no",
+      "\tat com.corp.Pay.run(Pay.java:4)",
+    ]);
+    expect(jsonLog('{"a":1}')).toBeNull();
+    expect(jsonLog("{broken")).toBeNull();
+  });
+  it("marks what is looked for", () => {
+    expect(mark([{ text: "No money, no fun" }], "no").map((p) => [p.text, !!p.hit])).toEqual([
+      ["No", true],
+      [" money, ", false],
+      ["no", true],
+      [" fun", false],
+    ]);
   });
 });
 

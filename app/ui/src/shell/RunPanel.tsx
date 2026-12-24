@@ -22,6 +22,7 @@ import { call } from "../core/rpc";
 import {
   alive,
   allRunning,
+  broke,
   type Config,
   candidates,
   chosen,
@@ -115,6 +116,7 @@ export function lookOf(c: Config | undefined): RunLook {
     };
   }
   if (lastFailure[c.run]) return { dot: "bad", words: "Did not start", short: "did not start" };
+  if (r?.status === "exited" && !broke(r)) return { dot: "", words: "Finished", short: "" };
   if (r?.status === "exited") return { dot: "bad", words: "Stopped by itself", short: "stopped" };
   return { dot: "", words: "", short: "" };
 }
