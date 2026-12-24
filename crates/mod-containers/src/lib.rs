@@ -16,6 +16,7 @@ pub mod engine;
 mod module;
 mod projection;
 pub mod spec;
+mod stock;
 
 use std::sync::Arc;
 
@@ -48,6 +49,12 @@ pub const COMMANDS: &[&str] = &[
     "containers.stats",
     "containers.images",
     "containers.pull",
+    "containers.stock",
+    "containers.image.tag",
+    "containers.image.remove",
+    "containers.volume.remove",
+    "containers.network.remove",
+    "containers.cache.clear",
     "containers.registry.login",
     "containers.secret.set",
     "containers.compose.up",

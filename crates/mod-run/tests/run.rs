@@ -187,6 +187,47 @@ async fn logs_restart_and_a_failed_start() {
     let line = wait_log(&k, "api", "Started svc").await;
     assert_eq!(line["level"], "INFO");
 
+    // It is asked like a client would, and looked into while it runs.
+    let a = call(&k, "run.request", json!({ "run": "api", "path": "/x?a=1" })).await;
+    assert_eq!(
+        (a["status"].as_u64(), a["body"].as_str()),
+        (Some(200), Some("ok")),
+        "{a}"
+    );
+    assert!(
+        err(
+            &k,
+            "run.request",
+            json!({ "run": "api", "path": "http://x" })
+        )
+        .await
+        .contains("begins with")
+    );
+    let t = call(&k, "run.threads", json!({ "run": "api" })).await;
+    let main = t["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "main")
+        .unwrap();
+    let own = main["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["class"] == "demo.Svc")
+        .unwrap();
+    assert!(
+        own["source"].as_str().unwrap().ends_with("Svc.java"),
+        "{own}"
+    );
+    let h = call(&k, "run.heap", json!({ "run": "api" })).await;
+    assert!(h["bytes"].as_u64().unwrap() > 10_000, "{h}");
+    let d = call(&k, "run.heap.dump", json!({ "run": "api" })).await;
+    assert!(d["bytes"].as_u64().unwrap() > 10_000, "{d}");
+    call(&k, "run.record.start", json!({ "run": "api" })).await;
+    let r = call(&k, "run.record.stop", json!({ "run": "api" })).await;
+    assert!(r["profile"]["samples"].is_u64(), "{r}");
+
     // Restart keeps the port and the log.
     let r = call(&k, "run.restart", json!({ "run": "api" })).await;
     assert_eq!(r["restarted"], true);

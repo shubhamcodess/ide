@@ -7,7 +7,10 @@ import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from
 import { openContextMenu } from "../core/menu";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
+import { alive, configs, preparing, refreshRuns, runningOf, start } from "../core/running";
+import { addLibrary } from "../editor/addLibrary";
 import { copyText } from "../editor/fileActions";
+import { type LivePart, NotShown, readLive, SHOWN } from "../editor/springLive";
 import {
   type Bean,
   copyCurl,
@@ -21,13 +24,21 @@ import {
 import { Icon, type IconName } from "../kit/icons";
 import { VirtualList } from "../kit/VirtualList";
 import type { ViewProps } from "./registry";
+import { askEndpoint } from "./request";
 
-type Tab = "endpoints" | "beans" | "settings" | "problems";
+type Tab = "endpoints" | "beans" | "settings" | "problems" | "live";
 const TABS: [Tab, string][] = [
   ["endpoints", "Endpoints"],
   ["beans", "Beans"],
   ["settings", "Configuration"],
   ["problems", "Problems"],
+  ["live", "Running"],
+];
+const PARTS: [LivePart, string][] = [
+  ["beans", "Beans"],
+  ["env", "Settings"],
+  ["mappings", "Mappings"],
+  ["health", "Health"],
 ];
 const ROW = 28;
 
@@ -46,6 +57,7 @@ export interface Line {
   meta?: string;
   note?: string;
   icon?: { name: IconName; tone: string };
+  bad?: boolean;
   place?: Pick<Place, "root" | "path" | "line" | "col">;
   endpoint?: Endpoint;
 }
@@ -128,7 +140,40 @@ export function SpringView(props: ViewProps) {
     () => (checked() ? root() : null),
     async (root) => (await call<{ files: Found[] }>("spring.problems", { root }, 180_000)).files,
   );
-  const again = () => void Promise.all([refetch(), checked() ? check() : null]);
+  // What a running one says of itself, asked only while it is looked at.
+  const [part, setPart] = createSignal<LivePart>("beans");
+  const [app, setApp] = createSignal("");
+  createEffect(() => tab() === "live" && void refreshRuns().catch(() => undefined));
+  const booted = () =>
+    configs().filter((c) => c.kind === "spring_boot" && alive(runningOf(c)) && !preparing()[c.run]);
+  const asked = () => booted().find((c) => c.run === app()) ?? booted()[0];
+  const [live, { refetch: askAgain }] = createRead(
+    () => {
+      const c = tab() === "live" ? asked() : undefined;
+      return c && runningOf(c)?.ports.http ? `${part()} ${runningOf(c)?.pid} ${c.run}` : null;
+    },
+    (key) => {
+      const [what, , ...run] = key.split(" ");
+      return readLive(run.join(" "), what as LivePart).then((groups) => ({ what, groups }));
+    },
+  );
+  const again = () =>
+    void (tab() === "live"
+      ? Promise.all([refreshRuns(), askAgain()])
+      : Promise.all([refetch(), checked() ? check() : null]));
+  /** The code of a class that is live, when this workspace has it. */
+  const codeOf = (type: string | undefined): Line["place"] => {
+    const name = type?.split(".").pop()?.toLowerCase();
+    if (!name) return undefined;
+    const all = model() ?? [];
+    return (
+      all.flatMap((p) => p.beans).find((b) => b.type.split(".").pop()?.toLowerCase() === name)
+        ?.place ??
+      all
+        .flatMap((p) => p.endpoints)
+        .find((e) => e.handler.split(/[.#]/)[0]?.toLowerCase() === name)?.place
+    );
+  };
 
   const groups = createMemo(() => {
     const all = model() ?? [];
@@ -156,6 +201,16 @@ export function SpringView(props: ViewProps) {
             place: { root: here, path: c.path, line: 0, col: 0 },
           }),
         );
+      case "live":
+        return live()?.what === part()
+          ? (live()?.groups ?? []).map((g) => ({
+              name: g.name,
+              // What has its code here comes first.
+              lines: g.lines
+                .map((l): Line => ({ ...l, place: codeOf(l.type) }))
+                .sort((a, b) => Number(!a.place) - Number(!b.place)),
+            }))
+          : [];
       default:
         return (found() ?? []).map((f) => ({
           name: f.path,
@@ -182,8 +237,10 @@ export function SpringView(props: ViewProps) {
   };
   const unread = () =>
     (model() ?? []).filter((p) => !p.libraries).map((p) => p.dir || "this build");
-  const reading = () => model.loading || (tab() === "problems" && found.loading);
-  const failed = () => model.error ?? (tab() === "problems" ? found.error : null);
+  const reading = () =>
+    tab() === "live" ? live.loading : model.loading || (tab() === "problems" && found.loading);
+  const failed = () =>
+    tab() === "live" ? live.error : (model.error ?? (tab() === "problems" ? found.error : null));
 
   const menu = (e: MouseEvent, l: Line) => {
     e.preventDefault();
@@ -208,6 +265,19 @@ export function SpringView(props: ViewProps) {
       "-",
       ...(http && endpoint
         ? [
+            ...(endpoint.kind === "server"
+              ? [
+                  {
+                    label: "Send a request…",
+                    run: () =>
+                      void askEndpoint(
+                        endpoint,
+                        `${endpoint.place.root}/${endpoint.place.path}`,
+                        endpoint.port,
+                      ),
+                  },
+                ]
+              : []),
             { label: "Copy as curl", run: () => void copyCurl(endpoint, endpoint.port) },
             { label: "Copy path", run: () => void copyText(endpoint.path, "Path copied") },
           ]
@@ -257,6 +327,34 @@ export function SpringView(props: ViewProps) {
           <Icon name="reload" size={14} />
         </button>
       </div>
+      <Show when={tab() === "live" && asked()}>
+        <div class="hier-head">
+          <Show when={booted().length > 1}>
+            <select
+              class="input"
+              aria-label="Application"
+              value={asked()?.run}
+              onChange={(e) => setApp(e.currentTarget.value)}
+            >
+              <For each={booted()}>{(c) => <option value={c.run}>{c.name}</option>}</For>
+            </select>
+          </Show>
+          <For each={PARTS}>
+            {([id, label]) => (
+              <button
+                type="button"
+                class="find-toggle"
+                classList={{ on: part() === id }}
+                aria-pressed={part() === id}
+                onClick={() => setPart(id)}
+              >
+                {label}
+              </button>
+            )}
+          </For>
+          <span class="meta truncate">{asked()?.name}</span>
+        </div>
+      </Show>
       <Show when={unread().length && (tab() === "problems" || tab() === "settings")}>
         <p class="spring-note meta">
           The libraries of {unread().join(", ")} are not read yet, so settings are not checked
@@ -264,6 +362,38 @@ export function SpringView(props: ViewProps) {
         </p>
       </Show>
       <Switch>
+        <Match when={tab() === "live" && !asked()}>
+          <div class="view-empty">
+            No Spring Boot application runs. Start one with Run in the top bar.
+          </div>
+        </Match>
+        <Match when={tab() === "live" && live.error instanceof NotShown}>
+          <div class="view-empty box-none">
+            <p>{live.error.message}</p>
+            <p>
+              It needs the starter “actuator” in its build. When it has it, start it again with this
+              open: only for that start, nothing is written into the project, and Spring hides the
+              values of settings unless the project says otherwise.
+            </p>
+            <button
+              type="button"
+              class="btn primary"
+              onClick={() => {
+                const c = asked();
+                if (c) void start(c, false, false, SHOWN);
+              }}
+            >
+              Start again with this open
+            </button>
+            <button
+              type="button"
+              class="btn"
+              onClick={() => void addLibrary(null, "spring-boot-starter-actuator")}
+            >
+              Add the starter…
+            </button>
+          </div>
+        </Match>
         <Match when={failed()}>
           <div class="view-empty">
             {String((failed() as Error | undefined)?.message ?? failed())}
@@ -303,7 +433,9 @@ export function SpringView(props: ViewProps) {
                     )}
                   </Show>
                   <Show when={l.tag}>
-                    <span class="spring-tag meta">{l.tag}</span>
+                    <span class="spring-tag meta" classList={{ "todo-fix": l.bad }}>
+                      {l.tag}
+                    </span>
                   </Show>
                   <span class="truncate" classList={{ mono: !!l.endpoint }}>
                     {l.text}

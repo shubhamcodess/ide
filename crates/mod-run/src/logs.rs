@@ -283,6 +283,29 @@ impl Sources {
         frame.source.clone_from(&found);
         self.cache.insert(key, found);
     }
+
+    /// The file a class is written in, when only its name is known.
+    pub fn of_class(&mut self, class: &str) -> Option<String> {
+        let outer = class.split('$').next().unwrap_or(class);
+        let name = outer.rsplit_once('.').map_or(outer, |(_, n)| n);
+        // Kotlin puts functions of a file into `<File>Kt`.
+        let files = [
+            format!("{name}.java"),
+            format!("{name}.kt"),
+            format!("{}.kt", name.strip_suffix("Kt").unwrap_or(name)),
+        ];
+        files.into_iter().find_map(|file| {
+            let mut f = Frame {
+                class: outer.to_owned(),
+                method: String::new(),
+                file,
+                line: 0,
+                source: None,
+            };
+            self.link(&mut f);
+            f.source
+        })
+    }
 }
 
 #[cfg(test)]

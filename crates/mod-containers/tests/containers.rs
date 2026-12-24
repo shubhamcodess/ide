@@ -560,6 +560,48 @@ async fn engine_starts_on_demand_and_stops_when_idle() {
     assert!(e.contains("no container engine answers"), "{e}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_the_engine_keeps_is_shown_and_removed_by_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = FakeEngine::start(&tmp.path().join("engine.sock")).await;
+    let k = start(tmp.path()).await;
+    set(&k, "containers.engine", json!(engine.host()));
+    {
+        let mut st = engine.state.lock().unwrap();
+        st.images.insert("shop:1".to_owned());
+        st.volumes.insert("old".to_owned());
+        st.networks.insert("shop".to_owned(), json!({}));
+        st.networks.insert("bridge".to_owned(), json!({}));
+    }
+    let all = call(&k, "containers.stock", json!({})).await;
+    let image = all["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["tags"][0] == "shop:1")
+        .unwrap();
+    assert_eq!(image["used_by"], Value::Null, "{all}");
+    assert_eq!(all["volumes"][0]["name"], "old");
+    assert_eq!(all["build_cache_bytes"], 2048);
+
+    call(
+        &k,
+        "containers.image.tag",
+        json!({"image": "shop:1", "tag": "corp/shop:2"}),
+    )
+    .await;
+    assert!(engine.state.lock().unwrap().images.contains("corp/shop:2"));
+    call(&k, "containers.image.remove", json!({"image": "shop:1"})).await;
+    call(&k, "containers.volume.remove", json!({"name": "old"})).await;
+    call(&k, "containers.network.remove", json!({"name": "shop"})).await;
+    let e = err(&k, "containers.network.remove", json!({"name": "bridge"})).await;
+    assert!(e.contains("belongs to the engine"), "{e}");
+    let c = call(&k, "containers.cache.clear", json!({})).await;
+    assert_eq!(c["freed_bytes"], 2048);
+    let st = engine.state.lock().unwrap();
+    assert!(!st.images.contains("shop:1") && st.volumes.is_empty());
+}
+
 fn jvm_project(base: &std::path::Path) -> std::path::PathBuf {
     let dir = base.join("svc");
     let src = dir.join("src/demo");

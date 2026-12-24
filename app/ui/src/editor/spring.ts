@@ -16,6 +16,7 @@ import { isSpringConfig } from "./buildFile";
 import type { Issue } from "./doc";
 import { copyText } from "./fileActions";
 import { copyCurl, type Meeting, openPlace, type Place, rows, showElsewhere } from "./springPlaces";
+import { activeFile } from "./state";
 
 export interface Mark {
   line: number;
@@ -133,6 +134,16 @@ export function menuOf(
         e.kind === "server" ? "Find callers in other repositories" : "Find in other repositories",
       run: () => void showElsewhere(e, m.places, at),
     });
+    if (e.kind === "server")
+      menu.push({
+        label: "Send a request…",
+        run: () => {
+          const f = activeFile();
+          void import("../views/request").then((r) =>
+            r.askEndpoint(e, f ? `${f.root}/${f.path}` : "", port),
+          );
+        },
+      });
     if (e.kind === "server" || e.kind === "client" || e.kind === "call")
       menu.push(
         { label: "Copy as curl", run: () => void copyCurl(e, port) },

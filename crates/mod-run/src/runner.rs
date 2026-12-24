@@ -17,7 +17,7 @@ use crate::governor::{self, Seat};
 use crate::jvm;
 use crate::logs::{Log, Sources};
 use crate::profile::{Effective, Kind, Launch, Layer, LayerSpec, PortSpec, Profile, secret_key_ok};
-use crate::{R, fail, now_ms, params, sys};
+use crate::{R, fail, now_ms, params, perf, sys};
 
 /// How long a start waits for readiness unless the profile says otherwise.
 const READY_TIMEOUT_MS: u64 = 120_000;
@@ -253,6 +253,10 @@ pub(crate) async fn invoke(
         "run.list" => Ok(list(r, ctx)),
         "run.logs" => logs(r, ctx, p).await,
         "run.hints" => hints(r, ctx, p).await,
+        "run.threads" | "run.heap" | "run.heap.dump" | "run.record.start" | "run.record.stop" => {
+            look_inside(r, ctx, command, p).await
+        }
+        "run.request" => request(r, ctx, p).await,
         "run.group.start" => group_start(r, ctx, p).await,
         "run.group.stop" => group_stop(r, ctx, p).await,
         "run.governor" => Ok(governor_view(r, ctx)),
@@ -1412,10 +1416,20 @@ async fn spawn(
                     buf.truncate(MAX_LINE_BYTES);
                     let text = String::from_utf8_lossy(&buf).into_owned();
                     if let Some(port) = crate::logs::started_on(&text) {
-                        let mut st = lock(&reader.st);
-                        if let Some(own) = st.profile.ports.iter().find(|p| p.own) {
-                            let name = own.name.clone();
-                            st.ports.entry(name).or_insert(port);
+                        let own = {
+                            let mut st = lock(&reader.st);
+                            let own = st.profile.ports.iter().find(|p| p.own);
+                            let name = own.map(|p| p.name.clone());
+                            name.filter(|n| !st.ports.contains_key(n)).inspect(|n| {
+                                st.ports.insert(n.clone(), port);
+                            })
+                        };
+                        // Who shows the run learns of it without asking.
+                        if own.is_some()
+                            && let Err(e) = ctx2
+                                .emit("run.listening", json!({ "run": reader.key, "port": port }))
+                        {
+                            tracing::debug!(error = %e, "the port was not told");
                         }
                     }
                     lock(&reader.log).push(text, now_ms());
@@ -2155,6 +2169,172 @@ async fn hints(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
     Ok(
         json!({ "run": run.key, "heap_mb": heap, "heap_used_mb": used, "rss_mb": rss, "hints": hints }),
     )
+}
+
+/// Threads, memory and a profile of a running process, through the tools of
+/// the Java it runs on.
+async fn look_inside(r: &Runner, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
+    let t: Target = params(p)?;
+    let run = find_run(r, ctx, &t).await?;
+    let (pid, bin, root) = {
+        let st = lock(&run.st);
+        let Some(pid) = st.pid.filter(|_| st.status.alive()) else {
+            return Err(fail(format!("`{}` is not running", run.name)));
+        };
+        (
+            pid,
+            st.jdk_home.join("bin"),
+            PathBuf::from(st.profile.root.clone()),
+        )
+    };
+    let dir = ctx
+        .data_dir("cache")
+        .ok_or_else(|| fail("there is no cache folder"))?
+        .join("performance");
+    let (key, what) = (run.key.clone(), command.to_owned());
+    let out = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        match what.as_str() {
+            "run.threads" => {
+                let (mut threads, deadlock) = perf::threads(&bin, pid)?;
+                let mut sources = Sources::of(&root);
+                for f in threads.iter_mut().flat_map(|t| t.frames.iter_mut()) {
+                    sources.link(f);
+                }
+                Ok(json!({ "threads": threads, "deadlock": deadlock }))
+            }
+            "run.heap" => {
+                let mut classes = perf::histogram(&bin, pid)?;
+                let (count, bytes) = classes
+                    .iter()
+                    .fold((0, 0), |(n, b), c| (n + c.count, b + c.bytes));
+                classes.truncate(1000);
+                Ok(json!({ "classes": classes, "count": count, "bytes": bytes }))
+            }
+            "run.heap.dump" => {
+                let file = perf::file_for(&dir, &key, "hprof");
+                let bytes = perf::heap_dump(&bin, pid, &file)?;
+                Ok(json!({ "file": file, "bytes": bytes }))
+            }
+            "run.record.start" => perf::record(&bin, pid).map(|()| json!({ "recording": true })),
+            _ => {
+                let file = perf::file_for(&dir, &key, "jfr");
+                perf::finish(&bin, pid, &file)?;
+                let profile = perf::read(&bin, &file, &mut Sources::of(&root))?;
+                perf::keep_newest(&dir, "jfr", 5);
+                Ok(json!({ "file": file, "profile": profile }))
+            }
+        }
+    })
+    .await
+    .map_err(|e| fail(e.to_string()))?
+    .map_err(fail)?;
+    Ok(out)
+}
+
+/// A request to a running application, as a person sends one while working on
+/// it. Only to this computer: the port of a run, or one that is named.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestParams {
+    #[serde(default)]
+    run: Option<String>,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    method: Option<String>,
+    /// With the leading `/`, and the query.
+    path: String,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+}
+
+/// An answer larger than this is cut, and says so.
+const ANSWER_KEPT: usize = 4 * 1024 * 1024;
+
+async fn request(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let p: RequestParams = params(p)?;
+    let port = match (p.port, &p.run) {
+        (Some(port), _) => port,
+        (None, Some(name)) => {
+            let t = Target {
+                run: Some(name.clone()),
+                ..Target::default()
+            };
+            let run = find_run(r, ctx, &t).await?;
+            let st = lock(&run.st);
+            st.ports
+                .get("http")
+                .or_else(|| st.ports.values().next())
+                .copied()
+                .filter(|p| *p > 0 && st.status.alive())
+                .ok_or_else(|| fail(format!("`{}` has no port yet", run.name)))?
+        }
+        (None, None) => return Err(fail("run or port is required")),
+    };
+    if !p.path.starts_with('/') {
+        return Err(fail("the path begins with `/`"));
+    }
+    ctx.check_network(&format!("127.0.0.1:{port}"))?;
+    let method = p.method.unwrap_or_else(|| "GET".to_owned()).to_uppercase();
+    let limit = Duration::from_millis(p.timeout_ms.unwrap_or(60_000).clamp(100, 600_000));
+    let began = Instant::now();
+    tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .allow_non_standard_methods(true)
+            .timeout_global(Some(limit))
+            .build()
+            .new_agent();
+        let mut b = ureq::http::Request::builder()
+            .method(method.as_str())
+            .uri(format!("http://127.0.0.1:{port}{}", p.path));
+        for (k, v) in &p.headers {
+            b = b.header(k, v);
+        }
+        let answer = match p.body.filter(|b| !b.is_empty()) {
+            Some(body) => agent.run(b.body(body).map_err(|e| e.to_string())?),
+            None => agent.run(b.body(()).map_err(|e| e.to_string())?),
+        }
+        .map_err(|e| match e {
+            ureq::Error::Io(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                format!("nothing answers on port {port} yet")
+            }
+            e => e.to_string(),
+        })?;
+        let status = answer.status();
+        let headers: Vec<Value> = answer
+            .headers()
+            .iter()
+            .map(|(k, v)| json!([k.as_str(), String::from_utf8_lossy(v.as_bytes())]))
+            .collect();
+        let mut bytes = Vec::new();
+        let mut body = std::io::Read::take(
+            answer.into_body().into_reader(),
+            u64::try_from(ANSWER_KEPT).unwrap_or(u64::MAX) + 1,
+        );
+        std::io::Read::read_to_end(&mut body, &mut bytes).map_err(|e| e.to_string())?;
+        let cut = bytes.len() > ANSWER_KEPT;
+        bytes.truncate(ANSWER_KEPT);
+        let text = String::from_utf8(bytes);
+        Ok(json!({
+            "status": status.as_u16(), "reason": status.canonical_reason(), "port": port,
+            "headers": headers, "cut": cut,
+            "binary": text.is_err(),
+            "bytes": text.as_ref().map_or_else(|e| e.as_bytes().len(), String::len),
+            "body": text.unwrap_or_default(),
+            "ms": u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+        }))
+    })
+    .await
+    .map_err(|e| fail(e.to_string()))?
+    .map_err(fail)
 }
 
 // ---------------------------------------------------------------------------

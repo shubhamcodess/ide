@@ -37,6 +37,7 @@ describe("Spring in the editor", () => {
     expect(labels(menuOf([web], 8080, at).menu)).toEqual([
       "GET /a",
       "Find callers in other repositories",
+      "Send a request…",
       "Copy as curl",
       "Copy path",
     ]);

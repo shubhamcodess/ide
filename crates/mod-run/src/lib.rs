@@ -17,6 +17,7 @@ mod governor;
 mod ides;
 mod jvm;
 mod logs;
+mod perf;
 mod profile;
 mod projection;
 mod runner;
@@ -58,6 +59,12 @@ pub const COMMANDS: &[&str] = &[
     "run.list",
     "run.logs",
     "run.hints",
+    "run.threads",
+    "run.heap",
+    "run.heap.dump",
+    "run.record.start",
+    "run.record.stop",
+    "run.request",
     "run.group.start",
     "run.group.stop",
     "run.governor",

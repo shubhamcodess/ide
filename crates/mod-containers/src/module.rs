@@ -50,7 +50,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn err(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> PluginError {
+pub(crate) fn err(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> PluginError {
     let e: Box<dyn std::error::Error + Send + Sync> = e.into();
     fail(explain(&engine::chain(&*e)))
 }
@@ -186,7 +186,11 @@ async fn idle_tick(inner: &Arc<Inner>) -> Duration {
 }
 
 /// The engine, found or (when allowed) started.
-async fn connect(inner: &Inner, ctx: &ModuleContext, may_start: bool) -> R<(Docker, Found)> {
+pub(crate) async fn connect(
+    inner: &Inner,
+    ctx: &ModuleContext,
+    may_start: bool,
+) -> R<(Docker, Found)> {
     let mut g = inner.conn.lock().await;
     if let Some(c) = g.as_ref() {
         if c.docker.ping().await.is_ok() {
@@ -349,6 +353,12 @@ pub(crate) async fn invoke(
         "containers.stats" => stats_cmd(inner, ctx, p).await,
         "containers.images" => images_cmd(inner, ctx).await,
         "containers.pull" => pull_cmd(inner, ctx, p).await,
+        "containers.stock"
+        | "containers.image.tag"
+        | "containers.image.remove"
+        | "containers.volume.remove"
+        | "containers.network.remove"
+        | "containers.cache.clear" => crate::stock::invoke(inner, ctx, command, p).await,
         "containers.registry.login" => login_cmd(ctx, p),
         "containers.secret.set" => secret_cmd(ctx, p),
         "containers.compose.up" => compose_up(inner, ctx, p).await,
@@ -610,7 +620,7 @@ fn credentials(ctx: &ModuleContext, image: &str) -> R<Option<DockerCredentials>>
     }))
 }
 
-fn split_image(image: &str) -> (String, String) {
+pub(crate) fn split_image(image: &str) -> (String, String) {
     if let Some((repo, digest)) = image.split_once('@') {
         return (repo.to_owned(), digest.to_owned());
     }
@@ -784,7 +794,7 @@ fn ports_of(inspect: &Value, engine_host: &str) -> Vec<Value> {
     out
 }
 
-fn short(id: &str) -> &str {
+pub(crate) fn short(id: &str) -> &str {
     &id[..id.len().min(12)]
 }
 

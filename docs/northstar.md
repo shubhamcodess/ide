@@ -1391,6 +1391,16 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 
 ### Phase U5 — Run, tests, debugger and containers
 
+- **Status: built 2026-12-24** (ADR-0065).
+  - *Run and tests:* Run, Debug and Test buttons over each method, class and main, with an icon in the gutter; the run bar on top (what is chosen, run or restart, debug, stop, edit) beside the branch; run settings for each repository (`Run configurations`), secrets in the keychain, shared as files on request, taken over from IntelliJ and VS Code; Run, Tests and Debugger windows; tests again, only the failed ones, or under the debugger.
+  - *Debugger:* line breakpoints with condition, count and message, exceptions by class, muted together, a list; over, into, choose the call to step into, out, run to the cursor, drop frame, pause; frames, threads, values (large ones in pages), set a value, watches, evaluate, values beside the code; watch a field; attach to a port; hot swap on save, with a restart offered when the JVM refuses.
+  - *Containers:* list, logs, details, start, stop, remove; images (pull, build, tag, push, remove), volumes and networks with what uses them; a clean-up that shows what it frees.
+  - *Performance:* a recording with the busiest methods, the calls and who asks for memory, linked to the code; threads with who waits for whom and deadlocks; objects by class; heap dumps.
+  - *Spring, what runs:* live beans, settings with the file and line they come from and which are overridden, mappings, health; requests from an endpoint in the code or the Spring window.
+  - *To do:* `TODO` and `FIXME` over the workspace, by repository and file. Dockerfile and Compose files have colours and syntax problems (ADR-0052).
+  - *Checked:* through the kernel; unit tests; in WebKit against a real Spring Boot application with the real debugger and JDK 21 (every step above but those named next); 50,000 lines of output with the worst frame at 35 ms; containers read-only against a real engine, removal against a fake one.
+  - *Not verified:* Kotlin under the debugger, watching a field, attaching to a port and run to the cursor by hand; taking over from real IntelliJ and VS Code files; Gradle runs and tests; build and push of an image; Podman; a deadlock on screen; Windows, Linux.
+  - *Left:* test coverage; method breakpoints, breakpoints enabled by another one, filters by instance and caller; force return, mark an object, own renderers, a stream debugger, coroutines; attach by a list of processes, into a container or to a remote machine; debug several services as one; a flame graph and opening `.hprof` files; completion and checks of keys in Dockerfile and Compose files; what is inside a volume; saved requests; live values of other frameworks; environment and secrets shown layer by layer.
 - **Entry:** U4 done; mocks for Run, Tests and Debugger.
 - **Scope:** §24.3 items 12–14, containers inside Run with the engine setup assistant.
 - **Exit:** Phase 5 and Phase 8 exit criteria through the UI; a breakpoint hit shows stack, variables and evaluate; logs stay smooth at 5,000 lines per second.
@@ -1648,6 +1658,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-202 | JetBrains' Kotlin server is pinned and installed like JDT LS, and reads a project file we write from our build model, so it runs no build; its empty answers count only once it has read the project (ADR-0062) | 2, 4 |
 | D-203 | Kotlin is compiled into our cache with the build's own compiler so that Java sees it without a build; usages and rename cover both languages from either side; one debugger for both where there is Kotlin (ADR-0063) | 2, 4 |
 | D-204 | Spring is read from sources and library metadata inside the daemon, on demand, with no server, build or application started; silent when unsure; endpoints meet across every open repository; new applications from our own templates (ADR-0064) | 2, 4 |
+| D-205 | Run settings per repository with secrets in the keychain only; threads, memory and profiles from the JDK's own tools on a click; live Spring from the application's actuator, opened for one start; requests to this computer only; image build and push in our terminal; removal by name, volumes never in the clean-up (ADR-0065) | 2, 4 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

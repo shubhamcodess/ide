@@ -780,6 +780,48 @@ async fn serve(mut s: UnixStream, st: Arc<Mutex<State>>) -> Option<()> {
             st.lock().unwrap().volumes.insert(name.clone());
             json_resp(&mut s, 201, &json!({"Name": name, "Driver": "local", "Mountpoint": "/x", "Labels": body["Labels"], "Scope": "local", "Options": {}})).await;
         }
+        ("GET", ["volumes"]) => {
+            let v: Vec<Value> = st
+                .lock()
+                .unwrap()
+                .volumes
+                .iter()
+                .map(|n| json!({"Name": n, "Driver": "local", "Mountpoint": "/x", "Labels": {}, "Scope": "local", "Options": {}}))
+                .collect();
+            json_resp(&mut s, 200, &json!({"Volumes": v, "Warnings": []})).await;
+        }
+        ("GET", ["system", "df"]) => {
+            json_resp(
+                &mut s,
+                200,
+                &json!({"BuildCacheUsage": {"TotalSize": 2048}}),
+            )
+            .await;
+        }
+        ("POST", ["build", "prune"]) => {
+            json_resp(
+                &mut s,
+                200,
+                &json!({"CachesDeleted": [], "SpaceReclaimed": 2048}),
+            )
+            .await;
+        }
+        ("POST", ["images", rest @ .., "tag"]) => {
+            let _ = rest;
+            let q = |k: &str| r.query.get(k).cloned().unwrap_or_default();
+            let name = format!("{}:{}", q("repo"), q("tag"));
+            st.lock().unwrap().images.insert(name);
+            respond(&mut s, 201, "text/plain", b"").await;
+        }
+        ("DELETE", ["images", rest @ ..]) => {
+            let name = rest.join("/");
+            let had = st.lock().unwrap().images.remove(&name);
+            if had {
+                json_resp(&mut s, 200, &json!([{"Untagged": name}])).await;
+            } else {
+                msg(&mut s, 404, &format!("No such image: {name}")).await;
+            }
+        }
         ("DELETE", ["volumes", name]) => {
             let removed = st.lock().unwrap().volumes.remove(*name);
             respond(&mut s, if removed { 204 } else { 404 }, "text/plain", b"").await;

@@ -1910,6 +1910,131 @@
   background: transparent;
   text-align: left;
 }
+.box-row {
+  width: 100%;
+  gap: var(--sp-3);
+}
+.box-row.on {
+  background: var(--c-accent-soft);
+}
+.box-row .icon-btn {
+  visibility: hidden;
+}
+.box-row:hover .icon-btn,
+.box-row:focus-within .icon-btn,
+.box-row.on .icon-btn {
+  visibility: visible;
+}
+.box-name {
+  flex: 0 1 auto;
+  min-width: 80px;
+}
+.box-none {
+  overflow: auto;
+}
+.box-none > p,
+.box-none > ul {
+  max-width: 64ch;
+}
+.box-none ul {
+  margin: var(--sp-3) 0;
+  padding-left: var(--sp-5);
+}
+.box-none .btn {
+  margin-right: var(--sp-3);
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--sp-1) var(--sp-5);
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  overflow: auto;
+  font-size: var(--fs-2);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.perf-row {
+  width: 100%;
+  gap: var(--sp-3);
+  border: 0;
+  background: transparent;
+  color: var(--c-fg-2);
+  text-align: left;
+}
+.perf-row.ours {
+  color: var(--c-fg);
+}
+.perf-num {
+  flex: none;
+  min-width: 52px;
+  text-align: right;
+}
+.perf-bar {
+  flex: none;
+  width: 72px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--c-control-hover);
+  overflow: hidden;
+}
+.perf-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--c-fg-3);
+}
+.perf-row.ours .perf-bar > span {
+  background: var(--c-accent);
+}
+.perf-fold {
+  flex: none;
+  width: 12px;
+}
+.perf-thread {
+  padding-left: var(--sp-4);
+}
+.perf-frame {
+  font-size: var(--fs-2);
+  line-height: 18px;
+}
+.run-dot.stuck {
+  background: var(--c-danger);
+}
+.todo-fix {
+  color: var(--c-danger);
+}
+.req-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+}
+.req-ask textarea {
+  height: auto;
+  min-height: 48px;
+  padding: var(--sp-2) var(--sp-3);
+  resize: none;
+}
+.req-part {
+  flex: none;
+}
+.req-past {
+  flex: none;
+  max-height: 96px;
+  overflow: auto;
+}
+.req-past .row {
+  width: 100%;
+  gap: var(--sp-3);
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.req-bad {
+  color: var(--c-danger);
+}
 .tests-says {
   flex: 1;
   min-width: 0;

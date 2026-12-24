@@ -114,6 +114,10 @@ pub fn dev_flags(profile: &Profile, major: u32, physical_mb: u64) -> Vec<String>
         // Give memory back when the heap is mostly empty.
         "-XX:MinHeapFreeRatio=10".to_owned(),
         "-XX:MaxHeapFreeRatio=30".to_owned(),
+        // A profile then names the method that worked, not the next place the
+        // JVM could stop at; it costs memory for debug tables only.
+        "-XX:+UnlockDiagnosticVMOptions".to_owned(),
+        "-XX:+DebugNonSafepoints".to_owned(),
     ];
     if major >= 25 {
         f.push("-XX:+UseCompactObjectHeaders".to_owned());

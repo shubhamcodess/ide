@@ -264,7 +264,13 @@ interface Started {
 }
 
 /** Compiles and starts it; one that runs is stopped first, as "Rerun" does. */
-export async function start(c: Config, debug = false, force = false): Promise<void> {
+export async function start(
+  c: Config,
+  debug = false,
+  force = false,
+  /** Properties for this start only. */
+  props?: Record<string, string>,
+): Promise<void> {
   if (c.kind === "tests") {
     const p = await profileOf(c);
     const { runTests } = await import("../editor/testing");
@@ -273,7 +279,8 @@ export async function start(c: Config, debug = false, force = false): Promise<vo
   if (preparing()[c.run]) return;
   pick(c);
   setShownRun(c.run);
-  openView("run", { singleton: true, where: "bottom" });
+  // Started from a window that waits for it: that one stays in front.
+  if (!props) openView("run", { singleton: true, where: "bottom" });
   try {
     if (alive(runningOf(c))) {
       say(c.run, "Stopping");
@@ -283,7 +290,7 @@ export async function start(c: Config, debug = false, force = false): Promise<vo
     const ask = () =>
       call<Started>(
         "run.start",
-        { run: c.run, debug, suspend: debug, wait: false, force },
+        { run: c.run, debug, suspend: debug, wait: false, force, ...(props ? { props } : {}) },
         900_000,
       );
     let r: Started;
@@ -302,7 +309,7 @@ export async function start(c: Config, debug = false, force = false): Promise<vo
       notify({
         kind: "info",
         text: `${c.name} was not started: with it, running applications would need more than the ${r.budget_mb ?? "set"} MB kept for them.`,
-        actions: [{ label: "Start anyway", run: () => void start(c, debug, true) }],
+        actions: [{ label: "Start anyway", run: () => void start(c, debug, true, props) }],
       });
       return;
     }

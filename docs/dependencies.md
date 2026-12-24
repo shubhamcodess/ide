@@ -26,7 +26,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | nix (Unix) | signals to process groups, setpgid | MIT |
 | rlimit (Unix) | per-process memory cap | MIT |
 | win32job (Windows) | Job Objects for tree kill and memory caps | MIT |
-| ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog, tool downloads and the Schema Registry; OS TLS for corporate CAs | MIT/Apache-2.0 |
+| ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog, tool downloads, the Schema Registry and requests to an application that runs here; OS TLS for corporate CAs | MIT/Apache-2.0 |
 | sha2 | SHA-256 of downloaded JDKs, language servers and the Java debugger (ADR-0017, ADR-0025); class-data archive names per classpath (ADR-0024) | MIT/Apache-2.0 |
 | flate2 (zlib-rs) | gzip for `.tar.gz` tool archives; pure-Rust backend, shared with zip | MIT/Apache-2.0 |
 | tar | unpacking `.tar.gz` JDK and JDT LS archives (links checked by us) | MIT/Apache-2.0 |
@@ -42,7 +42,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | notify, notify-debouncer-mini | file watching that keeps indexes current and tells language servers about outside changes (FSEvents, inotify, ReadDirectoryChanges) | MIT/Apache-2.0, CC0-1.0 |
 | similar (inline) | line diffs (patience, with a deadline) and word emphasis | Apache-2.0 |
 | portable-pty | pseudo-terminals for the integrated terminal (openpty, ConPTY) | MIT |
-| roxmltree | reading `pom.xml` files for the static build model, and checking XML that was laid out again | MIT/Apache-2.0 |
+| roxmltree | reading `pom.xml` files for the static build model, and checking XML that was laid out again; reading run settings of another IDE | MIT/Apache-2.0 |
 | rdkafka (cmake-build, ssl-vendored, libz-static, zstd, curl-static) | Kafka client (ADR-0029); librdkafka 2.16 built from source with its own OpenSSL 3, zlib, zstd and curl, so no system libraries | MIT (librdkafka BSD-2-Clause, OpenSSL Apache-2.0, curl curl licence, zstd BSD) |
 | bollard (http, pipe, ssl) | container engine client over the Docker API (ADR-0030): Unix sockets, Windows named pipes, TCP with TLS through rustls and ring (no system OpenSSL) | Apache-2.0 (bollard-stubs Apache-2.0; hyper, hyper-util MIT; rustls, tokio-rustls Apache-2.0/ISC/MIT; ring Apache-2.0 AND ISC; webpki ISC) |
 | encoding_rs | reading and saving files that are not UTF-8 | (Apache-2.0 OR MIT) AND BSD-3-Clause |
