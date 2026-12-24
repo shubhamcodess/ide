@@ -7,7 +7,19 @@ import type { Command } from "./commands";
 import { openView } from "./layout";
 import { notify } from "./notify";
 import { openPicker } from "./palette";
-import { editConfigs, message, pickedFor, repoHere, repoName, runs, start, stop } from "./running";
+import {
+  chosen,
+  editConfigs,
+  message,
+  repoHere,
+  repoName,
+  runs,
+  setRunPanel,
+  start,
+  startCovered,
+  stop,
+  stopAll,
+} from "./running";
 
 const debug = () => import("../editor/debug");
 const step = (kind: Step) => () => void debug().then((d) => d.step(kind));
@@ -16,11 +28,10 @@ const here = () => {
   const at = cursor();
   return f && at ? { file: `${f.root.replace(/[\\/]+$/, "")}/${f.path}`, line: at.line } : null;
 };
-const picked = (f: (c: NonNullable<ReturnType<typeof pickedFor>>) => void) => () => {
-  const root = repoHere()?.root;
-  const c = root ? pickedFor(root) : undefined;
+const picked = (f: (c: NonNullable<ReturnType<typeof chosen>>) => void) => () => {
+  const c = chosen();
   if (c) f(c);
-  else editConfigs(root ?? "");
+  else editConfigs(repoHere()?.root ?? "");
 };
 const panel = (id: string) => () => openView(id, { singleton: true, where: "bottom" });
 
@@ -71,9 +82,31 @@ export const runCommands: Command[] = [
   { id: "run.debug", title: "Debug", category: RUN, run: picked((c) => void start(c, true)) },
   {
     id: "run.stop",
-    title: "Stop the application",
+    title: "Stop what the top bar runs",
     category: RUN,
     run: picked((c) => void stop(c)),
+  },
+  {
+    id: "run.stopAll",
+    title: "Stop everything that runs",
+    category: RUN,
+    run: () => void stopAll(),
+  },
+  {
+    id: "run.cover",
+    title: "Run with coverage",
+    category: RUN,
+    run: picked((c) =>
+      c.kind === "tests"
+        ? void startCovered(c)
+        : notify({ kind: "info", text: "Coverage is for tests. Choose tests in the top bar." }),
+    ),
+  },
+  {
+    id: "run.choose",
+    title: "Choose what to run",
+    category: RUN,
+    run: () => setRunPanel(true),
   },
   {
     id: "run.edit",

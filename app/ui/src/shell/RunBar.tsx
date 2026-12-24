@@ -11,34 +11,36 @@ import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
 import {
-  alive,
+  allRunning,
   type Config,
   candidates,
+  chosen,
   configs,
-  configsOf,
   editConfigs,
   message,
   pick,
-  pickedFor,
   preparing,
   profileFor,
   refreshRuns,
   repoHere,
   repoName,
-  runningOf,
-  runs,
+  runPanel,
   saveProfile,
   setRepoHere,
-  showRun,
+  setRunPanel,
   start,
   startCovered,
+  stayed,
   stop,
+  stopAll,
+  stoppable,
 } from "../core/running";
 import { projectOf } from "../editor/codeTools";
 import { headOf } from "../editor/compare";
 import type { Status } from "../editor/gitStatus";
 import { activeFile, gitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
+import { iconFor, keyWords, lookOf, RunPanel } from "./RunPanel";
 
 const [branch, setBranch] = createSignal<Status | null>(null);
 
@@ -49,11 +51,10 @@ const under = (e: MouseEvent, items: MenuEntry[]) => {
 };
 
 export function RunBar() {
-  const root = () => repoHere()?.root ?? "";
-  const now = () => (root() ? pickedFor(root()) : undefined);
-  const running = () => runningOf(now());
-  const busy = () => preparing()[now()?.run ?? ""];
-  const testing = () => now()?.kind === "tests";
+  let anchor!: HTMLButtonElement;
+  const now = chosen;
+  const look = () => lookOf(now());
+  const busy = () => !!preparing()[now()?.run ?? ""];
 
   // The project of the file; a folder with one repository is that one.
   createEffect(
@@ -69,139 +70,131 @@ export function RunBar() {
     }),
   );
 
-  const make = async () => {
+  /** The first setting of a repository; true when there is one to start then. */
+  const make = async (): Promise<Config | undefined> => {
+    const root = repoHere()?.root ?? "";
     try {
-      const found = await candidates(root());
-      if (!found.length) return editConfigs(root());
-      if (found.length === 1 && found[0])
-        return pick(await saveProfile(profileFor(root(), found[0])));
-      const { openPicker } = await import("../core/palette");
-      openPicker({
-        title: `What to run in ${repoName(root())}`,
-        placeholder: "Class",
-        items: () =>
-          found.map((c) => ({
-            id: c.main,
-            label: c.main.split(".").pop() ?? c.main,
-            description: c.main,
-            icon: c.kind === "spring_boot" ? "bean" : "play",
-            run: async () => pick(await saveProfile(profileFor(root(), c))),
-          })),
-      });
+      const found = await candidates(root);
+      if (found.length === 1 && found[0]) {
+        const c = await saveProfile(profileFor(root, found[0]));
+        pick(c);
+        return c;
+      }
+      if (found.length) setRunPanel(true);
+      else editConfigs(root);
     } catch (e) {
       notify({ kind: "error", text: message(e) });
     }
   };
-
-  const menu = (e: MouseEvent) => {
-    const row = (c: Config): MenuEntry => ({
-      label: c.name,
-      meta: alive(runningOf(c)) ? "running" : c.kind === "tests" ? "tests" : undefined,
-      items: [
-        { label: "Run", run: () => void start(c) },
-        { label: "Debug", run: () => void start(c, true) },
-        ...(c.kind === "tests"
-          ? [{ label: "Run with coverage", run: () => void startCovered(c) }]
-          : []),
-        ...(alive(runningOf(c))
-          ? [
-              { label: "Stop", run: () => void stop(c) },
-              { label: "Show output", run: () => showRun(c.run) },
-            ]
-          : []),
-        "-" as const,
-        { label: "Choose for the top bar", run: () => pick(c) },
-        { label: "Edit…", run: () => editConfigs(c.root, c.run) },
-      ],
-    });
-    const here = configsOf(root());
-    const others = runs().filter((r) => alive(r) && !here.some((c) => c.run === r.run));
+  const go = async (debug: boolean) => {
+    const c = now() ?? (await make());
+    if (c) await start(c, debug);
+  };
+  const stopMenu = (e: MouseEvent) =>
     under(e, [
-      { label: repoName(root()), heading: true },
-      ...here.map(row),
-      { label: "Add what this repository starts…", run: () => void make() },
-      ...(others.length
-        ? [
-            "-" as const,
-            { label: "Running in other repositories", heading: true },
-            ...others.flatMap((r) => {
-              const c = configs().find((x) => x.run === r.run);
-              return c ? [row(c)] : [];
-            }),
-          ]
-        : []),
+      ...allRunning().map((c) => ({
+        label: `Stop ${c.name}`,
+        meta: repoName(c.root),
+        run: () => void stop(c),
+      })),
       "-",
-      { label: "Edit run settings…", run: () => editConfigs(root(), now()?.run) },
+      { label: "Stop all", danger: true, run: () => void stopAll() },
     ]);
-  };
-
-  const go = (debug: boolean) => {
-    const c = now();
-    if (c) void start(c, debug);
-    else
-      void make().then(() => {
-        const made = now();
-        if (made) void start(made, debug);
-      });
-  };
+  const others = () => allRunning().filter((c) => c.run !== now()?.run);
+  const name = () => now()?.name ?? repoName(repoHere()?.root ?? "");
 
   return (
-    <Show when={repoHere()}>
+    <Show when={repoHere() || now()}>
       <div class="run-bar">
         <button
           type="button"
           class="btn ghost run-pick"
-          title={`Run settings of ${repoName(root())}`}
-          onClick={menu}
+          ref={anchor}
+          aria-haspopup="dialog"
+          aria-expanded={runPanel()}
+          title={`${now() ? `${name()} in ${repoName(now()?.root ?? "")}${look().words ? `: ${look().words}` : ""}` : "Choose what to run"}${keyWords("run.choose")}`}
+          onClick={() => setRunPanel(!runPanel())}
         >
-          <span
-            class="run-dot"
-            classList={{ live: alive(running()), wait: !!busy() }}
-            aria-hidden="true"
-          />
-          <Icon
-            name={testing() ? "flask" : now()?.kind === "spring_boot" ? "bean" : "server"}
-            size={14}
-          />
-          <span class="truncate">
-            {busy() ? `${busy()}…` : (now()?.name ?? "Add a run setting")}
-          </span>
+          <span class={`run-dot ${look().dot}`} aria-hidden="true" />
+          <Icon name={iconFor(now())} size={14} />
+          <Show when={stayed()}>
+            {(c) => <span class="truncate run-of">{repoName(c().root)}</span>}
+          </Show>
+          <span class="truncate run-pick-name">{now()?.name ?? "Choose what to run"}</span>
+          <Show when={look().short}>
+            <span class="meta num run-short" classList={{ bad: look().dot === "bad" }}>
+              {look().short}
+            </span>
+          </Show>
           <Icon name="chevron" size={12} />
         </button>
         <button
           type="button"
           class="icon-btn run-go"
-          aria-label={alive(running()) ? "Run again" : "Run"}
-          title={`${alive(running()) ? "Run again" : "Run"} ${now()?.name ?? repoName(root())}`}
-          disabled={!!busy()}
-          onClick={() => go(false)}
+          aria-label={stoppable(now()) ? "Run again" : "Run"}
+          title={`${stoppable(now()) ? "Run again" : "Run"} ${name()}${keyWords("run.start")}`}
+          disabled={busy()}
+          onClick={() => void go(false)}
         >
-          <Icon name={alive(running()) ? "reload" : "play"} />
+          <Icon name={stoppable(now()) ? "reload" : "play"} />
         </button>
         <button
           type="button"
           class="icon-btn run-go"
           aria-label="Debug"
-          title={`Debug ${now()?.name ?? repoName(root())}`}
-          disabled={!!busy()}
-          onClick={() => go(true)}
+          title={`Debug ${name()}${keyWords("run.debug")}`}
+          disabled={busy()}
+          onClick={() => void go(true)}
         >
           <Icon name="bug" />
         </button>
+        <Show when={now()?.kind === "tests"}>
+          <button
+            type="button"
+            class="icon-btn run-go"
+            aria-label="Run with coverage"
+            title={`Run ${name()} with coverage${keyWords("run.cover")}`}
+            onClick={() => {
+              const c = now();
+              if (c) void startCovered(c);
+            }}
+          >
+            <Icon name="cover" />
+          </button>
+        </Show>
         <button
           type="button"
           class="icon-btn run-stop"
           aria-label="Stop"
-          title={`Stop ${now()?.name ?? ""}`}
-          disabled={!alive(running())}
-          onClick={() => {
+          title={
+            stoppable(now())
+              ? `Stop ${name()}${keyWords("run.stop")}`
+              : others().length
+                ? `${others().length === 1 ? `${others()[0]?.name} runs` : `${others().length} others run`}: choose what to stop`
+                : "Nothing runs"
+          }
+          disabled={!stoppable(now()) && !others().length}
+          onClick={(e) => {
             const c = now();
-            if (c) void stop(c);
+            if (c && stoppable(c)) void stop(c);
+            else stopMenu(e);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            if (allRunning().length) stopMenu(e);
           }}
         >
           <Icon name="stop" />
+          <Show when={others().length}>
+            <span class="run-count num" title={`${others().length} more run`}>
+              {others().length}
+            </span>
+          </Show>
         </button>
       </div>
+      <Show when={runPanel()}>
+        <RunPanel anchor={anchor} close={() => setRunPanel(false)} />
+      </Show>
     </Show>
   );
 }

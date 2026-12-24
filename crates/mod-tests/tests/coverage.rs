@@ -363,7 +363,7 @@ async fn java_and_kotlin_lines_tests_changes_and_reports() {
     assert!(e.contains("not empty"), "{e}");
 
     // It is still there after a restart, until it is cleared.
-    k.shutdown().await;
+    k.shutdown().await.unwrap();
     let k = kernel(&home).await;
     assert_eq!(ask(&k, "test.coverage", at(json!({}))).await.unwrap(), all);
     ask(&k, "test.coverage.clear", at(json!({}))).await.unwrap();
@@ -373,7 +373,7 @@ async fn java_and_kotlin_lines_tests_changes_and_reports() {
             .unwrap()
             .is_null()
     );
-    k.shutdown().await;
+    k.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -408,5 +408,5 @@ async fn the_tool_comes_from_a_mirror_with_its_checksum() {
     );
     let tool = ask(&k, "test.coverage.tool", json!({})).await.unwrap();
     assert!(tool["ready"] == true && tool["version"] == "9");
-    k.shutdown().await;
+    k.shutdown().await.unwrap();
 }

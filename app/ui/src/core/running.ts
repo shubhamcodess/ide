@@ -54,6 +54,8 @@ export interface Config {
   method?: string | null;
   module?: string | null;
   group?: string | null;
+  /** Tests that were run from the code, not kept as a setting: what to run. */
+  tests?: Pick[];
 }
 export interface Running {
   run: string;
@@ -142,13 +144,122 @@ export const runningOf = (c: Config | undefined) => runs().find((r) => r.run ===
 /** The setting the top bar starts for a repository: the one used last, else the first. */
 export function pickedFor(root: string): Config | undefined {
   const all = configsOf(root);
-  return all.find((c) => c.run === picked()[root]) ?? all.find((c) => c.kind !== "tests") ?? all[0];
+  const last = picked()[root];
+  return (
+    all.find((c) => c.run === last) ??
+    recentTests().find((c) => c.root === root && c.run === last) ??
+    all.find((c) => c.kind !== "tests") ??
+    all[0]
+  );
 }
 export function pick(c: Config) {
   const next = { ...picked(), [c.root]: c.run };
   setPicked(next);
   localStorage.setItem(PICKED, JSON.stringify(next));
+  if (c.root === repoHere()?.root) stayWith("");
 }
+
+const STAYS = "run.stays";
+const [stays, setStays] = createSignal(localStorage.getItem(STAYS) ?? "");
+/** The top bar keeps this one, whatever file is open; "" follows the file again. */
+export function stayWith(run: string) {
+  if (run === stays()) return;
+  setStays(run);
+  localStorage.setItem(STAYS, run);
+}
+/** The one kept although the open file is of another repository. */
+export const stayed = () => {
+  const c = configs().find((x) => x.run === stays());
+  return c && c.root !== repoHere()?.root ? c : undefined;
+};
+/** What the top bar and its keys start and stop. */
+export const chosen = (): Config | undefined => {
+  const root = repoHere()?.root;
+  return stayed() ?? (root ? pickedFor(root) : undefined);
+};
+
+const RECENT = "run.recentTests";
+const RECENT_KEPT = 5;
+const readRecent = (): Config[] => {
+  try {
+    const l = JSON.parse(localStorage.getItem(RECENT) ?? "[]");
+    return Array.isArray(l) ? l.filter((c) => c?.run && c.root && Array.isArray(c.tests)) : [];
+  } catch {
+    return [];
+  }
+};
+/** Tests run from the code, newest first: they can be run again like a setting. */
+export const [recentTests, setRecentTests] = createSignal(readRecent());
+const keepRecent = (l: Config[]) => {
+  setRecentTests(l);
+  localStorage.setItem(RECENT, JSON.stringify(l));
+};
+const some = (tests: Pick[]) => tests.filter((t) => t.module || t.class || t.method);
+/** The same tests in the same repository have the same key. */
+export const testsKey = (root: string, tests: Pick[]) =>
+  `tests:${root}:${some(tests)
+    .map((t) => [t.module ?? "", t.class ?? "", t.method ?? ""].join("#"))
+    .sort()
+    .join(",")}`;
+export function testsName(tests: Pick[]): string {
+  const t = some(tests)[0];
+  if (!t) return "All tests";
+  if (tests.length > 1) return `${tests.length} tests`;
+  const cls = t.class?.split(/[.$]/).pop();
+  return cls ? (t.method ? `${cls}.${t.method}` : cls) : `Tests of ${t.module}`;
+}
+export const testsConfig = (root: string, tests: Pick[]): Config => ({
+  run: testsKey(root, tests),
+  ws: "",
+  name: testsName(tests),
+  root,
+  kind: "tests",
+  tests: some(tests),
+});
+/** Tests started in the code are what the top bar runs next. */
+export function rememberTests(root: string, tests: Pick[]) {
+  const c = testsConfig(root, tests);
+  const rest = recentTests().filter((x) => x.run !== c.run);
+  const mine = rest.filter((x) => x.root === root).slice(0, RECENT_KEPT - 1);
+  keepRecent([c, ...mine, ...rest.filter((x) => x.root !== root)].slice(0, 60));
+  pick(c);
+}
+export const forgetTests = (c: Config) => keepRecent(recentTests().filter((x) => x.run !== c.run));
+/** Keeps tests that ran from the code as a run setting. */
+export async function saveTests(c: Config): Promise<Config> {
+  const t = c.tests?.[0];
+  const saved = await saveProfile({
+    ...profileFor(c.root, {
+      main: t?.class ?? "",
+      kind: "tests",
+      module: t?.module,
+      file: "",
+      line: 1,
+      suggested_name: c.name,
+    }),
+    main: t?.class ?? null,
+    method: t?.method ?? null,
+    compile: false,
+    dev_profile: false,
+  });
+  forgetTests(c);
+  pick(saved);
+  return saved;
+}
+
+/** Whether the test run on screen is the one of this setting. */
+export function testRunOf(c: Config): TestRun | undefined {
+  const t = testRun();
+  if (!t || t.root !== c.root || c.kind !== "tests") return undefined;
+  const mine = c.tests ?? [{ module: c.module, class: c.main, method: c.method }];
+  return testsKey(t.root, t.tests) === testsKey(c.root, mine) ? t : undefined;
+}
+/** Whether there is something that Stop would stop, a build before a start too. */
+export const stoppable = (c: Config | undefined): boolean =>
+  !!c &&
+  (c.kind === "tests"
+    ? testRunOf(c)?.state === "running"
+    : alive(runningOf(c)) || !!preparing()[c.run]);
 
 let hearing = false;
 export async function refreshRuns() {
@@ -289,10 +400,15 @@ interface Started {
 
 /** Runs the tests of a setting and shows which lines they reach. */
 export async function startCovered(c: Config) {
+  pick(c);
+  if (c.tests) return (await import("../editor/coverage")).runCovered(c.root, c.tests);
   const p = await profileOf(c);
   const { runCovered } = await import("../editor/coverage");
   return runCovered(c.root, [{ module: p.module, class: p.main, method: p.method }], p);
 }
+
+/** Starts the person stopped before the application was there. */
+const givenUp = new Set<string>();
 
 /** Compiles and starts it; one that runs is stopped first, as "Rerun" does. */
 export async function start(
@@ -303,13 +419,17 @@ export async function start(
   props?: Record<string, string>,
 ): Promise<void> {
   if (c.kind === "tests") {
-    const p = await profileOf(c);
+    pick(c);
     const { runTests } = await import("../editor/testing");
+    if (c.tests) return runTests(c.root, c.tests, debug);
+    const p = await profileOf(c);
     return runTests(c.root, [{ module: p.module, class: p.main, method: p.method }], debug, p);
   }
   if (preparing()[c.run]) return;
   pick(c);
   setShownRun(c.run);
+  givenUp.delete(c.run);
+  delete lastFailure[c.run];
   // Started from a window that waits for it: that one stays in front.
   if (!props) openView("run", { singleton: true, where: "bottom" });
   try {
@@ -332,9 +452,12 @@ export async function start(
       if (!fix) throw e;
       say(c.run, "Reading the libraries");
       await repair(fix);
+      if (givenUp.has(c.run)) return;
       say(c.run, "Building");
       r = await ask();
     }
+    // Stop came between the build and the start.
+    if (givenUp.has(c.run)) await call("run.stop", { run: c.run }, 40_000);
     await refreshRuns();
     if (r.admission) {
       notify({
@@ -355,6 +478,7 @@ export async function start(
       });
     }
   } catch (e) {
+    if (givenUp.has(c.run)) return;
     lastFailure[c.run] = message(e);
     notify({
       kind: "error",
@@ -380,6 +504,21 @@ export function showRun(run: string) {
   openView("run", { singleton: true, where: "bottom" });
 }
 
+/** Everything there is to stop, in all repositories. */
+export const allRunning = (): Config[] => configs().filter(stoppable);
+export async function stopAll() {
+  const t = testRun();
+  await Promise.all([
+    ...allRunning()
+      .filter((c) => c.kind !== "tests")
+      .map(stop),
+    ...(t?.state === "running" ? [call("test.stop", { id: t.id }).catch(() => undefined)] : []),
+  ]);
+}
+
+/** The list under the top bar's run setting. */
+export const [runPanel, setRunPanel] = createSignal(false);
+
 export async function stop(c: Config) {
   try {
     if (c.kind === "tests") {
@@ -387,6 +526,7 @@ export async function stop(c: Config) {
       if (t?.state === "running") await call("test.stop", { id: t.id });
       return;
     }
+    if (preparing()[c.run]) givenUp.add(c.run);
     say(c.run, "Stopping");
     await call("run.stop", { run: c.run }, 40_000);
   } catch (e) {

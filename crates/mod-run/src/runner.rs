@@ -1012,6 +1012,10 @@ fn module_dir(project: Option<&mod_build::Project>, module: Option<&str>) -> Opt
         .map(|b| b.dir.clone())
 }
 
+fn compile_job(service: &str) -> String {
+    format!("{service}.compile")
+}
+
 /// Incremental compile of the module before a direct launch.
 async fn compile(
     ctx: &ModuleContext,
@@ -1051,7 +1055,7 @@ async fn compile(
     }
     let res = ctx
         .run_job(JobSpec {
-            name: format!("{service}.compile"),
+            name: compile_job(service),
             program,
             args,
             cwd: Some(root.to_path_buf()),
@@ -1873,8 +1877,12 @@ async fn stop(ctx: &ModuleContext, run: &Run, how: Status) -> R<Value> {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
+    // It may still be compiled for its start: that ends too.
+    let build = !alive && ctx.stop_job(&compile_job(&run.service)).await?;
     let st = lock(&run.st);
-    Ok(json!({ "run": run.key, "status": st.status, "was_running": alive }))
+    Ok(json!({
+        "run": run.key, "status": st.status, "was_running": alive, "build_stopped": build,
+    }))
 }
 
 async fn restart(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {

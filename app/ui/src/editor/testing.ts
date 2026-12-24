@@ -8,6 +8,7 @@ import {
   type Pick,
   type Profile,
   refreshRuns,
+  rememberTests,
   repoName,
   setTestRun,
   type TestResult,
@@ -119,6 +120,7 @@ export async function runTests(
 ): Promise<void> {
   const debug = way === true;
   const cover = way === "cover";
+  if (!options) rememberTests(root, tests);
   const o = options ?? (await common(root));
   last = { root, tests, options: o, cover };
   const picks = tests.filter((t) => t.module || t.class);

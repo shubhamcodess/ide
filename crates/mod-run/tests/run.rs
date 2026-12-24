@@ -351,3 +351,41 @@ async fn logs_restart_and_a_failed_start() {
     }
     k.shutdown().await.unwrap();
 }
+
+/// Stop while the code is still compiled for the start: the build ends, and
+/// nothing is started after it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_ends_the_build_before_a_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("slow");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("pom.xml"),
+        "<project><modelVersion>4.0.0</modelVersion><groupId>a</groupId>\
+         <artifactId>slow</artifactId><version>1</version></project>",
+    )
+    .unwrap();
+    let mvnw = repo.join("mvnw");
+    std::fs::write(&mvnw, "#!/bin/sh\necho begun > begun\nsleep 60\n").unwrap();
+    std::fs::set_permissions(&mvnw, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let k = start(tmp.path()).await;
+    let p = json!({ "name": "slow", "root": repo.to_string_lossy(), "main": "demo.Svc" });
+    call(&k, "run.profile.save", json!({ "profile": p, "ws": "w" })).await;
+
+    let began = std::time::Instant::now();
+    let stop = async {
+        while !repo.join("begun").exists() {
+            assert!(began.elapsed().as_secs() < 20, "the build never began");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        call(&k, "run.stop", json!({ "run": "w/slow" })).await
+    };
+    let (failed, stopped) = tokio::join!(err(&k, "run.start", json!({ "run": "w/slow" })), stop);
+    assert!(failed.contains("compile failed"), "{failed}");
+    assert_eq!(stopped["build_stopped"], true);
+    assert!(began.elapsed().as_secs() < 30);
+    let again = call(&k, "run.stop", json!({ "run": "w/slow" })).await;
+    assert_eq!(again["build_stopped"], false);
+}

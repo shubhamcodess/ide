@@ -257,6 +257,11 @@ agent edits and pull requests. No screen draws its own.
   control keeps its colour. Run and debug icons have the accent everywhere. Green and red
   only say how something ended or that it lives. Behind it, in this order: how it ended (opens the result), then the author and the
   usages, all in one row. Never two rows above one method.
+- **The top bar runs one thing**: a dot, its name, its port or how it ended, then run, debug,
+  coverage for tests, stop. A small number on stop says how many others run; stop then asks
+  which. The list under the name (`shell/RunPanel.tsx`): running anywhere, this repository, the
+  open file, tests run last, what has no setting yet, other repositories. A click chooses; the
+  buttons of a row act at once. Tests started in the code are chosen by that.
 - **Beside the line number** the triangle carries a tick or a cross in its corner; while it
   runs it is a square that stops it.
 - **A failed test** washes the line that failed and says why at its end; the row above says

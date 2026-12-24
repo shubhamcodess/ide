@@ -156,7 +156,7 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
     b(mac ? "ctrl+r" : "shift+f10", "run.start"),
     b(mac ? "ctrl+d" : "shift+f9", "run.debug"),
     b(mac ? "mod+f2" : "ctrl+f2", "run.stop"),
-    b(mac ? "ctrl+alt+r" : "alt+shift+f10", "run.edit"),
+    b(mac ? "ctrl+alt+r" : "alt+shift+f10", "run.choose"),
     b(mac ? "mod+4" : "alt+4", "run.show"),
     b(mac ? "mod+5" : "alt+5", "debug.show"),
     b(mac ? "mod+alt+r" : "f9", "debug.resume"),

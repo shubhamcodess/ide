@@ -135,7 +135,7 @@
   margin-left: auto;
   min-width: 0;
 }
-.topbar .run-bar + .tool-group {
+.topbar .run-bar ~ .tool-group {
   margin-left: 0;
 }
 /* A name, an icon and what it opens: branch, run setting, repository. */
@@ -144,6 +144,10 @@
   min-width: 0;
   max-width: 260px;
   color: var(--c-fg);
+}
+/* What the search box in the middle and the buttons leave. */
+.topbar .run-bar .run-pick {
+  max-width: max(96px, min(320px, calc(50vw - clamp(100px, 17vw, 300px) - 238px)));
 }
 .topbar .branch-pick {
   max-width: calc(33vw - 200px);
@@ -166,6 +170,102 @@
 }
 .run-dot.wait {
   background: var(--c-warn);
+}
+.run-dot.held {
+  background: var(--c-info);
+}
+.run-of {
+  flex: 0 1 auto;
+  color: var(--c-fg-3);
+}
+.run-pick-name {
+  flex: 0 1 auto;
+  min-width: 40px;
+}
+.run-short {
+  flex: none;
+}
+.run-short.bad {
+  color: var(--c-danger);
+}
+.topbar .run-stop {
+  position: relative;
+}
+/* How many more run than the one that is chosen. */
+.run-count {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  min-width: 11px;
+  padding: 0 2px;
+  background: var(--c-control);
+  color: var(--c-fg-2);
+  font-size: 9px;
+  line-height: 11px;
+  text-align: center;
+}
+.menu.run-panel {
+  right: auto;
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  max-height: min(70vh, 620px);
+}
+.run-panel > .input {
+  flex: none;
+  margin: 2px 2px 4px;
+}
+.run-panel-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.run-panel-none {
+  margin: 0;
+  padding: 6px 9px 10px;
+}
+.run-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-block: 0;
+}
+.run-row > .icon {
+  flex: none;
+  color: var(--c-fg-2);
+}
+.run-row-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.run-row-repo {
+  flex: 0 2 auto;
+}
+.run-row-look {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+}
+/* Buttons of the row one is at; what runs can always be stopped. */
+.run-row-acts {
+  display: none;
+  flex: none;
+  align-items: center;
+}
+.run-row.on .run-row-acts,
+.run-row.live .run-row-acts {
+  display: flex;
+}
+.run-row.live:not(.on) .run-row-acts > :not(.run-stop) {
+  display: none;
 }
 .run-go:not(:disabled) .icon {
   color: var(--c-accent);
