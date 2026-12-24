@@ -150,6 +150,18 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 - Sentence case everywhere: titles, buttons, menu items, section labels.
 - Truncate with an ellipsis; never let a button or tab label wrap.
 
+### 7a. Documents
+
+Markdown files, comments of the code and text from servers (`kit/doc/doc.css`).
+
+- Text 14 px on 1.65 in the UI font, one column of 750 px in the middle; headings 25, 19, 16
+  and 14, by size and weight only. In a comment 12.5 px, headings 14 at most.
+- Marks (`#`, `**`, `>`) are not seen until the cursor is at them, then faint and in mono.
+- Quotes and notes are a pale wash with the word and its icon in its tone; never a stripe at
+  the side. Tables have lines between rows, none between columns, no box around them.
+- A comment has no box and no colour of its own: the UI font tells it from code. `TODO` is
+  the only word in amber. The icon that shows its source is faint until the pointer is there.
+
 ## 8. Icons
 
 - One inline SVG set (`app/ui/src/kit/icons.tsx`), 24-unit grid, stroke 1.6, **square caps,

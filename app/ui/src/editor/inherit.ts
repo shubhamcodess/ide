@@ -70,7 +70,7 @@ class Arrow extends GutterMarker {
   override toDOM() {
     const { up, down } = this.mark;
     const el = document.createElement("span");
-    el.className = `cm-inherit ${down ? "down" : "up"}`;
+    el.className = `cm-mark cm-inherit ${down ? "down" : "up"}`;
     el.title = this.title;
     el.setAttribute("aria-label", this.title);
     el.append(

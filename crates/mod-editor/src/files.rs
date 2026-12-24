@@ -271,6 +271,37 @@ pub(crate) fn read(root: &Path, rel: &str) -> R<FileText> {
     })
 }
 
+/// A picture as a `data:` address, for pages that show it; null where the
+/// file is no picture or a very large one.
+pub(crate) fn picture(root: &Path, rel: &str) -> R<serde_json::Value> {
+    use base64::Engine;
+    const MOST: u64 = 8 * 1024 * 1024;
+    let full = inside(root, rel)?;
+    let kind = match full
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("png") => "png",
+        Some("jpg" | "jpeg") => "jpeg",
+        Some("gif") => "gif",
+        Some("webp") => "webp",
+        Some("avif") => "avif",
+        Some("bmp") => "bmp",
+        Some("ico") => "x-icon",
+        Some("svg") => "svg+xml",
+        _ => return Ok(serde_json::json!({ "data": null })),
+    };
+    let meta = std::fs::metadata(&full).map_err(|e| io(&full, &e))?;
+    if !meta.is_file() || meta.len() > MOST {
+        return Ok(serde_json::json!({ "data": null }));
+    }
+    let bytes = std::fs::read(&full).map_err(|e| io(&full, &e))?;
+    let text = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(serde_json::json!({ "data": format!("data:image/{kind};base64,{text}") }))
+}
+
 /// Writes `bytes` to `full` atomically: a temporary file in the same
 /// directory, flushed, then renamed over the target. Permissions of an
 /// existing file are kept.

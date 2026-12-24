@@ -60,7 +60,7 @@ class Start extends GutterMarker {
   }
   override toDOM() {
     const el = document.createElement("span");
-    el.className = "cm-inherit down cm-box";
+    el.className = "cm-mark down cm-box";
     el.title = this.title;
     el.setAttribute("aria-label", this.title);
     el.append(iconElement("play", 14));

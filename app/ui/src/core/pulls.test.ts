@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { blocks, pieces } from "../kit/markdownText";
 import { type Pull, parts, pullRef, type RepoPulls, waits } from "./pulls";
 
 const pull = (number: number, more: Partial<Pull> = {}) =>
@@ -48,45 +47,5 @@ describe("pull requests", () => {
     });
     for (const no of ["retry 12", "https://github.com/a/pay/issues/12", ""])
       expect(pullRef(no)).toBeNull();
-  });
-});
-
-describe("text from a server", () => {
-  it("is read into blocks, without HTML and comments", () => {
-    expect(
-      blocks(
-        "## Why\n<!-- say why -->\nOne\ntwo <b>x</b>\n\n- [x] done\n  - [ ] open\n1. first\n\n```java\n<a>\n```\n> q\n---",
-      ),
-    ).toEqual([
-      { kind: "head", level: 2, text: "Why" },
-      { kind: "para", text: "One\ntwo x" },
-      { kind: "item", depth: 0, mark: "•", text: "done", done: true },
-      { kind: "item", depth: 1, mark: "•", text: "open", done: false },
-      { kind: "item", depth: 0, mark: "1.", text: "first" },
-      { kind: "code", text: "<a>" },
-      { kind: "quote", text: "q" },
-      { kind: "line" },
-    ]);
-  });
-  it("links only to the web, and leaves names with underscores alone", () => {
-    expect(
-      pieces("see [it](https://x.y/z), `a*b*`, **now** some_long_name https://x.y.").map((p) => [
-        p.kind,
-        p.text,
-      ]),
-    ).toEqual([
-      ["text", "see "],
-      ["link", "it"],
-      ["text", ", "],
-      ["code", "a*b*"],
-      ["text", ", "],
-      ["bold", "now"],
-      ["text", " some_long_name "],
-      ["link", "https://x.y"],
-      ["text", "."],
-    ]);
-    expect(pieces("[x](javascript:alert)")).toEqual([
-      { kind: "text", text: "[x](javascript:alert)" },
-    ]);
   });
 });

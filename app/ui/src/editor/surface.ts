@@ -50,6 +50,7 @@ import { Annotations, isAnnotated } from "./annotate";
 import { buildIssues } from "./buildErrors";
 import { goFromBuild, isBuildFile, isSpringConfig, modelProblems } from "./buildFile";
 import { ChangeMarks } from "./changeMarks";
+import { commentPages, commentSources } from "./comments";
 import { containerMarks, isCompose, isDockerfile } from "./containerMarks";
 import { coverHover, coverMarks, coverMenu } from "./coverage";
 import {
@@ -82,12 +83,15 @@ import { type LocateKind, type Location, LspFile, langOf } from "./lsp";
 import { commentTokens, markup } from "./markup";
 import { editorMenu } from "./menu";
 import { goToDeclaration, isLibrary } from "./navigate";
+import { isPage, waysOf } from "./pageFile";
 import { breakClicks, debugMarks, refreshRunLenses, runGutter, valueAt } from "./runGutter";
 import {
   autoSave,
   gitTick,
   guideLines,
   openEditors,
+  readComments,
+  readPages,
   setActiveFile,
   setActiveSurface,
   setEncodings,
@@ -451,6 +455,8 @@ export async function openSurface(
 ): Promise<EditorSurface> {
   // A tab left a moment ago may still be writing this file.
   await leaving.get(`${root.replace(/[\\/]+$/, "")}/${path}`);
+  // A document is a page to write on; its part loads with the first one.
+  const pages = isPage(path) ? await import("./page") : null;
   const doc = await DocSession.open(root, path);
   let tokenTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -535,6 +541,29 @@ export async function openSurface(
     v.focus();
     void hoverAtCursor(v, lsp, activate, about);
   };
+  const ways = waysOf(root, path, () => view);
+  const paged = () => !!pages && readPages();
+  /** Comments of the code as text, or their source with the way to it. */
+  const reading = () =>
+    pages
+      ? paged()
+        ? pages.pageView(ways)
+        : []
+      : !commented
+        ? []
+        : readComments()
+          ? commentPages({
+              kotlin: /\.kts?$/i.test(path),
+              web: (url) => ways.open(url),
+              go(at, e) {
+                activate();
+                void follow(at, { x: e.clientX, y: e.clientY });
+              },
+            })
+          : commentSources;
+  const commented = /\.(java|kts?|groovy|gradle|scala)$/i.test(path);
+  const wrap = () => (paged() ? [] : wrapLines() ? wrapping : []);
+  const readSlot = new Compartment();
   const searchSlot = new Compartment();
   const wrapSlot = new Compartment();
   const usesSlot = new Compartment();
@@ -693,9 +722,10 @@ export async function openSurface(
               : {}),
           },
         }),
-        runs || lsp || boxes ? iconGutter(runs ? clicks : {}) : [],
+        runs || lsp || boxes || commented ? iconGutter(runs ? clicks : {}) : [],
         boxes ? containerMarks({ root, path }) : [],
         lsp ? inheritGutter(lsp, activate) : [],
+        readSlot.of(reading()),
         usesSlot.of([]),
         springSlot.of([]),
         runs ? [debugMarks(file), runGutter, coverMarks(file), hotLines(file)] : [],
@@ -717,12 +747,12 @@ export async function openSurface(
         foldGutter({ markerDOM: foldMarker }),
         // Last, on the edge the code starts at.
         changes?.extension ?? [],
-        guideSlot.of(guideLines() ? guides : []),
+        guideSlot.of(guideLines() && !pages ? guides : []),
         linkHover,
         searchSlot.of([]),
-        wrapSlot.of(wrapLines() ? wrapping : []),
+        wrapSlot.of(wrap()),
         outlineState,
-        stickySlot.of(stickyLinesOn() ? stickyLines : []),
+        stickySlot.of(stickyLinesOn() && !paged() ? stickyLines : []),
         completionSlot.of([]),
         // ⌘/Ctrl+click goes to the definition.
         EditorView.domEventHandlers({
@@ -943,7 +973,26 @@ export async function openSurface(
     createEffect(
       on(
         guideLines,
-        (shown) => view.dispatch({ effects: guideSlot.reconfigure(shown ? guides : []) }),
+        (shown) => view.dispatch({ effects: guideSlot.reconfigure(shown && !pages ? guides : []) }),
+        { defer: true },
+      ),
+    );
+    createEffect(
+      on(
+        [readComments, readPages],
+        () => {
+          // The line at the top stays there while what is above it changes its height.
+          const top = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
+          view.dispatch({
+            effects: [
+              readSlot.reconfigure(reading()),
+              wrapSlot.reconfigure(wrap()),
+              stickySlot.reconfigure(stickyLinesOn() && !paged() ? stickyLines : []),
+              EditorView.scrollIntoView(top, { y: "start" }),
+            ],
+          });
+          refreshTokens();
+        },
         { defer: true },
       ),
     );
@@ -1017,10 +1066,10 @@ export async function openSurface(
     },
     savedText: () => saved.toString(),
     setSticky(on) {
-      view.dispatch({ effects: stickySlot.reconfigure(on ? stickyLines : []) });
+      view.dispatch({ effects: stickySlot.reconfigure(on && !paged() ? stickyLines : []) });
     },
-    setWrap(on) {
-      view.dispatch({ effects: wrapSlot.reconfigure(on ? wrapping : []) });
+    setWrap() {
+      view.dispatch({ effects: wrapSlot.reconfigure(wrap()) });
     },
     selectedText: () => {
       const r = view.state.selection.main;

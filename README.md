@@ -43,7 +43,7 @@ U0–U8.
 | `core-lsp` | small Language Server Protocol client: framing, requests, timeouts, server requests |
 | `mod-lsp` | built-in module: JDT LS and JetBrains' Kotlin server started on open, stopped when idle, capped; the two languages of a repository know each other (ADR-0063); Java and Kotlin debugging (breakpoints, stepping, variables, evaluate) through java-debug and the Kotlin server |
 | `mod-moves` | built-in module: what follows when files and packages move, are renamed or copied, and who uses what is deleted |
-| `mod-lang-config` | built-in module: colours, folds and problems of JSON, YAML, properties, TOML, Dockerfile, SQL and shell files |
+| `mod-lang-config` | built-in module: colours, folds and problems of the files beside the code: JSON, YAML, properties, TOML, Dockerfile, SQL, shell, HTML, CSS, scripts, Groovy, Markdown, CSV and more |
 | `mod-shapes` | built-in module: a Java or Kotlin type as sample JSON, a type from JSON, YAML, JSON and properties into one another; XML and YAML laid out; Java as Kotlin |
 | `mod-spring` | built-in module: Spring read from Java, Kotlin and configuration files on demand (beans, injection, endpoints, settings), its checks and completion, endpoints across repositories, files of a new Spring Boot application (ADR-0064) |
 | `mod-tests` | built-in module: JUnit, TestNG, kotlin.test and Kotest tests found from source; runs through Maven or Gradle with a result per test |

@@ -11,6 +11,7 @@ import "./shell/shell.css";
 import "./views/views.css";
 import "./kit/overlays.css";
 import "./kit/diff.css";
+import "./kit/doc/doc.css";
 import { createEffect, createRoot } from "solid-js";
 import App from "./App";
 import { watchJobs } from "./core/background";

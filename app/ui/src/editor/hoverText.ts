@@ -243,7 +243,7 @@ export interface Tok {
   cls: string;
 }
 const WORDS =
-  /^(void|int|long|short|byte|char|float|double|boolean|extends|super|throws|final|static|abstract|default|public|private|protected|null|true|false|var|return|new|if|else|for|while|switch|case|throw|try|catch|finally|this|import|package|class|interface|enum|record|implements|instanceof|do|break|continue|synchronized)$/;
+  /^(void|int|long|short|byte|char|float|double|boolean|extends|super|throws|final|static|abstract|default|public|private|protected|null|true|false|var|return|new|if|else|for|while|switch|case|throw|try|catch|finally|this|import|package|class|interface|enum|record|implements|instanceof|do|val|fun|override|suspend|break|continue|synchronized)$/;
 
 /** Colours a piece of a Java signature with the theme's tokens. */
 export function tokens(code: string): Tok[] {

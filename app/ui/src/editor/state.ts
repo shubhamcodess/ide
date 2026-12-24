@@ -127,6 +127,10 @@ export const [whoAbove, setWhoAbove] = remembered("editor.authors", true);
 export const [usageCounts, setUsageCounts] = remembered("editor.usages", true);
 /** Lines down the blocks of the code, and down the open folders of the tree. */
 export const [guideLines, setGuideLines] = remembered("editor.guides", true);
+/** Comments of the code as text, without their stars and slashes. */
+export const [readComments, setReadComments] = remembered("editor.comments", true);
+/** Markdown files as a page to read and write; off, their source. */
+export const [readPages, setReadPages] = remembered("editor.pages", true);
 export const [treeLines, setTreeLines] = remembered("files.guides", true);
 /**
  * Saves by itself: a second after typing stops, and when the window or the tab

@@ -310,7 +310,7 @@ class LineWho extends WidgetType {
   toDOM() {
     const el = document.createElement("span");
     el.className = "cm-line-who";
-    if (this.after) el.style.marginLeft = `${this.after + 2}ch`;
+    if (this.after) el.style.setProperty("--after", `${this.after + 2}ch`);
     el.dataset.text = this.text;
     return el;
   }

@@ -73,7 +73,8 @@ class Icons extends GutterMarker {
     super();
   }
   private get title() {
-    return this.marks.map((m) => plain(m.title)).join("\n");
+    const says = this.marks.map((m) => plain(m.title)).join("\n");
+    return servedBy(this.marks) ? `${says}\nClick to send a request, right-click for more` : says;
   }
   override eq(o: Icons) {
     return o.title === this.title && JSON.stringify(o.marks) === JSON.stringify(this.marks);
@@ -81,7 +82,7 @@ class Icons extends GutterMarker {
   override toDOM() {
     const first = this.marks[0];
     const el = document.createElement("span");
-    el.className = `cm-inherit cm-spring ${first?.kind ?? ""}`;
+    el.className = `cm-mark cm-spring ${first?.kind ?? ""}`;
     el.title = this.title;
     el.setAttribute("aria-label", this.title);
     if (first) el.append(iconElement(ICON[first.kind], 14));
@@ -108,6 +109,17 @@ const field = StateField.define<RangeSet<GutterMarker>>({
     return tr.docChanged ? set.map(tr.changes) : set;
   },
 });
+
+/** The endpoint a click sends a request to: the first of the line that answers here. */
+export const servedBy = (marks: Mark[]): Meeting | undefined =>
+  marks.find((m) => m.endpoint?.kind === "server")?.endpoint ?? undefined;
+
+function ask(e: Meeting, port: number) {
+  const f = activeFile();
+  void import("../views/request").then((r) =>
+    r.askEndpoint(e, f ? `${f.root}/${f.path}` : "", port),
+  );
+}
 
 /** What a click on an icon offers; `one` is where it goes at once. */
 export function menuOf(
@@ -138,12 +150,7 @@ export function menuOf(
     if (e.kind === "server")
       menu.push({
         label: "Send a request…",
-        run: () => {
-          const f = activeFile();
-          void import("../views/request").then((r) =>
-            r.askEndpoint(e, f ? `${f.root}/${f.path}` : "", port),
-          );
-        },
+        run: () => ask(e, port),
       });
     if (e.kind === "server" || e.kind === "client" || e.kind === "call")
       menu.push(
@@ -155,30 +162,38 @@ export function menuOf(
 }
 
 function springGutter(activate: () => void): Extension {
+  /** The left button does what is wanted most; the right one lists everything. */
+  const open = (list: boolean) => (view: EditorView, line: { from: number }, event: Event) => {
+    let hit: Icons | null = null;
+    view.state.field(field).between(line.from, line.from, (_f, _t, m) => {
+      if (m instanceof Icons) hit = m;
+    });
+    const m = hit as Icons | null;
+    const mouse = event as MouseEvent;
+    if (!m || (!list && mouse.button !== 0)) return false;
+    event.preventDefault();
+    activate();
+    const served = servedBy(m.marks);
+    if (served && !list) {
+      ask(served, m.port);
+      return true;
+    }
+    const icon = event.target instanceof Element ? event.target.closest(".cm-spring") : null;
+    const box = icon?.getBoundingClientRect();
+    const at = { x: box?.left ?? mouse.clientX, y: (box?.bottom ?? mouse.clientY) + 4 };
+    const { one, menu } = menuOf(m.marks, m.port, at);
+    if (one) openPlace(one);
+    else if (m.marks.some((x) => x.places.length || x.endpoint)) openContextMenu(at.x, at.y, menu);
+    else notify({ kind: "info", text: `${plain(m.marks[0]?.title ?? "")}.` });
+    return true;
+  };
   return [
     field,
     gutterIcons.of({
       icon: ".cm-spring",
       markers: (v) => v.state.field(field),
-      mousedown(view, line, event) {
-        let hit: Icons | null = null;
-        view.state.field(field).between(line.from, line.from, (_f, _t, m) => {
-          if (m instanceof Icons) hit = m;
-        });
-        const m = hit as Icons | null;
-        const mouse = event as MouseEvent;
-        if (!m || mouse.button !== 0) return false;
-        activate();
-        const icon = event.target instanceof Element ? event.target.closest(".cm-spring") : null;
-        const box = icon?.getBoundingClientRect();
-        const at = { x: box?.left ?? mouse.clientX, y: (box?.bottom ?? mouse.clientY) + 4 };
-        const { one, menu } = menuOf(m.marks, m.port, at);
-        if (one) openPlace(one);
-        else if (m.marks.some((x) => x.places.length || x.endpoint))
-          openContextMenu(at.x, at.y, menu);
-        else notify({ kind: "info", text: `${plain(m.marks[0]?.title ?? "")}.` });
-        return true;
-      },
+      mousedown: open(false),
+      contextmenu: open(true),
     }),
   ];
 }

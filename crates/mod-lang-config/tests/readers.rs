@@ -301,3 +301,168 @@ fn files_of_a_folder() {
     }
     println!("{files} files, {wrong} with problems");
 }
+
+const HTML: &str = "<!DOCTYPE html>\n<html xmlns:th=\"http://www.thymeleaf.org\">\n<head>\n  <meta charset=\"utf-8\">\n  <style>\n    .pet { color: #fff; }\n  </style>\n  <script>\n    const a = /x\\/y/g; // why\n  </script>\n</head>\n<body>\n<!-- one -->\n<ul>\n  <li th:each=\"o : ${owners}\">a &amp; b\n  <li>[[${o.name}]]<br>\n</ul>\n<img src=\"a.png\"/>\n<p>one\n<div id=\"main\" class=\"wide x\">{{ name }}</div>\n</body>\n</html>\n";
+
+#[test]
+fn a_page_is_read_with_its_scripts_and_styles() {
+    use TokenKind::{
+        Annotation, Comment, Constant, Escape, Keyword, Number, Property, String, Type,
+    };
+    assert_eq!(said("a.html", HTML), Vec::<std::string::String>::new());
+    for (what, kind) in [
+        ("head>", Keyword),
+        ("charset", Property),
+        ("th:each", Annotation),
+        ("${owners}", Constant),
+        ("${o.name}", Constant),
+        ("{{ name", Constant),
+        ("&amp;", Escape),
+        (".pet", Type),
+        ("color", Property),
+        ("#fff", Number),
+        ("const", Keyword),
+        ("/x\\", Escape),
+        ("// why", Comment),
+        ("\"a.png", String),
+    ] {
+        assert_eq!(kind_of("a.html", HTML, what), Some(kind), "{what}");
+    }
+    assert!(outline("a.html", HTML).contains("div#main"));
+    assert_eq!(
+        said("a.html", "<div>\n<span>a</div>\n</b>\n<section>\n"),
+        [
+            "2: <span> is never closed",
+            "3: </b> closes nothing",
+            "4: <section> is never closed"
+        ]
+    );
+    // A template may close in one branch what it opened in another.
+    assert!(said("a.html", "{{#a}}<div>{{/a}}").is_empty());
+}
+
+#[test]
+fn styles_name_the_brace_that_is_missing() {
+    let less = "@brand: #fff;\n.a {\n  color: @brand; // note\n  &:hover { width: calc(1px + 2%); }\n  .mix();\n}\n";
+    assert!(said("a.less", less).is_empty());
+    assert_eq!(kind_of("a.less", less, "// note"), Some(TokenKind::Comment));
+    assert_eq!(kind_of("a.less", less, "calc"), Some(TokenKind::Function));
+    assert_eq!(
+        outline("a.css", "@media print {\n .a, b { x: 1 }\n}\n"),
+        "@media print -.a, b"
+    );
+    assert_eq!(said("a.css", "a { b: c\n"), ["1: This { is never closed"]);
+    assert_eq!(
+        said("a.css", "a { b: url(http://x) } }\n"),
+        ["1: This } closes nothing"]
+    );
+}
+
+#[test]
+fn markdown_has_sections_and_coloured_samples() {
+    let md = "# One `x`\ntext **bold** [a](b.md)\n\n## Two\n```java\nclass A { String s = \"x\"; }\n```\n### Deep\n## Three\n- item\n~~~\nopen\n";
+    assert_eq!(outline("README.md", md), "One x -Two --Deep -Three");
+    assert_eq!(kind_of("README.md", md, "class"), Some(TokenKind::Keyword));
+    assert_eq!(kind_of("README.md", md, "\"x\""), Some(TokenKind::String));
+    assert_eq!(
+        kind_of("README.md", md, "(b.md"),
+        Some(TokenKind::Namespace)
+    );
+    assert_eq!(
+        said("README.md", md),
+        ["11: This code block is never closed"]
+    );
+    assert_eq!(
+        kind_of("a.md", "---\ntitle: x\n---\n# A\n", "title"),
+        Some(TokenKind::Property)
+    );
+}
+
+#[test]
+fn other_files_of_a_service_have_colours() {
+    use TokenKind::{
+        Annotation, Comment, Constant, Function, Keyword, Label, Namespace, Property, String, Type,
+    };
+    for (name, text, what, kind) in [
+        (
+            "build.gradle",
+            "plugins { id 'java' version \"${v}\" }",
+            "'java'",
+            String,
+        ),
+        (
+            "build.gradle",
+            "plugins { id 'java' version \"${v}\" }",
+            "${v}",
+            Constant,
+        ),
+        (
+            "Jenkinsfile",
+            "@Library('x') _\npipeline { stage('a') { } }",
+            "@Library",
+            Annotation,
+        ),
+        (
+            "Jenkinsfile",
+            "pipeline { stage('a') { } }",
+            "stage",
+            Function,
+        ),
+        ("a.proto", "message Order { string id = 1; }", "Order", Type),
+        (
+            "a.graphql",
+            "type A { name: String! } # x",
+            "name",
+            Property,
+        ),
+        (
+            "a.ts",
+            "const a: Map<string> = `x ${b}`; a.b(1)",
+            "`x",
+            String,
+        ),
+        ("app.py", "def go(self): # x\n  pass", "go", Function),
+        ("a.csv", "a,b\n1,2\n", "b", String),
+        (
+            "a.http",
+            "GET http://localhost:8080/a\nAccept: x\n",
+            "GET",
+            Keyword,
+        ),
+        ("a.http", "GET {{host}}/a\n", "{{host}}", Constant),
+        ("MANIFEST.MF", "Main-Class: a.B\n", "Main", Property),
+        ("mvnw.cmd", "@REM a\n:go\nset A=%B%\n", "@REM", Comment),
+        ("mvnw.cmd", ":go\nset A=%B%\n", ":go", Label),
+        ("notes.txt", "see https://a.b/c.\n", "https", Namespace),
+        ("LICENSE", "Title\n=====\n", "Title", Keyword),
+    ] {
+        assert_eq!(kind_of(name, text, what), Some(kind), "{name}: {what}");
+    }
+    assert_eq!(
+        said("a.csv", "a,b\n1,\"2,\n3\"\n1\n"),
+        ["4: This row has 1 columns, the first one 2"]
+    );
+}
+
+#[test]
+fn half_written_pages_and_documents_never_fail() {
+    for (name, text) in [
+        ("a.html", HTML),
+        (
+            "a.md",
+            "---\na: b\n---\n# é `x\n```java\nclass é { }\n```\n| a | b |\n> - **x** <b> [a](b\n",
+        ),
+        ("a.scss", "a { &:hover { b: url('é') #{$x} } } /* é"),
+        ("a.ts", "`é ${a}` /[/]é/ 'x\\' \"\"\" @é {"),
+        ("a.gradle", "\"\"\"é\\\"\"\" '''a''' // é"),
+        ("a.csv", "a;\"é\"\";b\n"),
+        ("a.bat", "echo %é %% \"é"),
+        ("a.http", "GET é {{é\nA: b\n\n{é"),
+        ("a.txt", "é\n--\n- é http://é."),
+    ] {
+        for (i, _) in text.char_indices() {
+            let d = doc(name, &text[..i]);
+            let _ = (d.tokens(), d.outline(), d.folding(), d.issues());
+        }
+    }
+}

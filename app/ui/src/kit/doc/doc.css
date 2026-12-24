@@ -1,0 +1,566 @@
+/*
+ * Documents (docs/ui.md §7a): Markdown files, comments of the code and text
+ * from servers. One set of sizes, drawn (.doc) or written on (.cm-page).
+ */
+.doc,
+.cm-page {
+  --doc-fs: 14px;
+  --doc-lh: 1.65;
+  --doc-h1: 25px;
+  --doc-h2: 19px;
+  --doc-h3: 16px;
+  --doc-wash: color-mix(in oklab, var(--c-fg) 6%, transparent);
+  --doc-tone: var(--c-fg-3);
+}
+.doc {
+  font-family: var(--font-ui);
+  font-size: var(--doc-fs);
+  line-height: var(--doc-lh);
+  color: var(--c-fg);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.doc > :first-child,
+.doc blockquote > :first-child {
+  margin-top: 0;
+}
+.doc > :last-child,
+.doc blockquote > :last-child,
+.doc li > :last-child {
+  margin-bottom: 0;
+}
+.doc :is(p, ul, ol, pre, blockquote, .doc-table, dl) {
+  margin: 0 0 0.7em;
+}
+.doc :is(ul, ol) {
+  padding-left: 1.6em;
+}
+.doc :is(ul, ol) :is(ul, ol) {
+  margin: 0;
+}
+.doc li::marker {
+  color: var(--c-fg-3);
+}
+.doc :is(h1, h2, h3, h4, h5, h6),
+.cm-page .pg-h,
+.doc-html :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--c-fg);
+  font-size: var(--doc-fs);
+  font-weight: var(--w-title);
+  line-height: 1.35;
+  letter-spacing: -0.006em;
+}
+.doc :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.2em 0 0.5em;
+}
+.doc-html :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.4em 0;
+}
+.doc h1,
+.doc-html h1,
+.cm-page .pg-h1 {
+  font-size: var(--doc-h1);
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+.doc h2,
+.doc-html h2,
+.cm-page .pg-h2 {
+  font-size: var(--doc-h2);
+  letter-spacing: -0.01em;
+}
+.doc h3,
+.doc-html h3,
+.cm-page .pg-h3 {
+  font-size: var(--doc-h3);
+}
+.doc :is(h5, h6),
+.cm-page :is(.pg-h5, .pg-h6) {
+  color: var(--c-fg-2);
+}
+.doc hr,
+.doc-html hr {
+  height: 1px;
+  margin: 1.2em 0;
+  border: 0;
+  background: var(--c-line);
+}
+.doc .center,
+.doc-html .center,
+.doc-html.center {
+  text-align: center;
+}
+
+/* In the editor the lines of the code keep every space; a page does not. */
+.cm-doc,
+.cm-page .pg-block {
+  white-space: normal;
+}
+
+/* Words */
+.doc-a {
+  color: var(--c-accent);
+  cursor: pointer;
+  text-decoration: none;
+}
+.doc-a:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.doc code,
+.doc-html code,
+.cm-page .pg-c,
+.doc-table code {
+  padding: 0.12em 0.36em;
+  background: var(--doc-wash);
+  border-radius: var(--radius-control);
+  color: var(--c-fg);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+.doc a code,
+.cm-page .doc-a .pg-c,
+.cm-page .pg-c .doc-a {
+  color: var(--c-accent);
+}
+.doc kbd,
+.doc-html kbd,
+.cm-page .pg-k {
+  padding: 0.1em 0.45em;
+  border: var(--line-w) solid var(--c-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--c-panel);
+  font-family: var(--font-ui);
+  font-size: 0.82em;
+}
+:is(.doc, .doc-html, .doc-table) mark,
+.cm-page .pg-m {
+  background: color-mix(in oklab, var(--c-warn) 28%, transparent);
+  color: inherit;
+}
+.pg-b {
+  font-weight: 650;
+}
+.pg-i {
+  font-style: italic;
+}
+.pg-s {
+  text-decoration: line-through;
+  color: var(--c-fg-3);
+}
+.pg-u {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.pg-sub {
+  vertical-align: sub;
+  font-size: 0.78em;
+}
+.pg-sup {
+  vertical-align: super;
+  font-size: 0.78em;
+}
+.doc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  background: var(--doc-wash);
+  border-radius: var(--radius-control);
+  color: var(--c-fg-2);
+  font-size: var(--fs-3);
+  line-height: 1.5;
+  vertical-align: 1px;
+}
+.doc-chip .icon {
+  opacity: 0.7;
+}
+:is(.doc, .doc-html, .cm-page) img {
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
+
+/* Code, quotes, tables */
+.doc pre,
+.doc-html pre {
+  padding: 8px 12px;
+  background: var(--c-panel);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  color: var(--c-fg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+  line-height: var(--lh-code);
+  white-space: pre;
+  overflow-x: auto;
+}
+.doc pre code {
+  padding: 0;
+  background: none;
+}
+.doc blockquote {
+  padding: 8px 12px;
+  background: var(--doc-wash);
+  border-radius: var(--radius-control);
+  color: var(--c-fg-2);
+}
+.doc .doc-note {
+  background: color-mix(in oklab, var(--doc-tone) 11%, transparent);
+  color: var(--c-fg);
+}
+:is(.doc, .cm-page) .note {
+  --doc-tone: var(--c-accent);
+}
+:is(.doc, .cm-page) .tip {
+  --doc-tone: var(--c-ok);
+}
+:is(.doc, .cm-page) .important {
+  --doc-tone: var(--c-syn-keyword);
+}
+:is(.doc, .cm-page) .warning {
+  --doc-tone: var(--c-warn);
+}
+:is(.doc, .cm-page) .caution {
+  --doc-tone: var(--c-danger);
+}
+.doc-note-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--doc-tone);
+  font-weight: var(--w-title);
+}
+.doc-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.doc-table table,
+.doc-html table {
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.doc-table :is(td, th),
+.doc-html :is(td, th) {
+  min-width: 48px;
+  padding: 5px 12px 5px 0;
+  border-bottom: var(--line-w) solid var(--c-line);
+  text-align: left;
+  vertical-align: top;
+}
+.doc-table :is(td, th) + :is(td, th),
+.doc-html :is(td, th) + :is(td, th) {
+  padding-left: 12px;
+}
+.doc-table th,
+.doc-html th {
+  border-bottom-color: var(--c-line-strong);
+  color: var(--c-fg-2);
+  font-weight: var(--w-title);
+}
+.doc-box {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  border: var(--line-w) solid var(--c-line-strong);
+  border-radius: var(--radius-item);
+  background: var(--c-raised);
+  vertical-align: -2px;
+}
+.doc-box.on {
+  background: var(--c-accent);
+  border-color: var(--c-accent);
+  color: var(--c-on-accent);
+}
+.doc-task {
+  list-style: none;
+  margin-left: -1.6em;
+}
+.doc-copy {
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--c-fg-3);
+  font: inherit;
+}
+.doc-copy:hover {
+  color: var(--c-fg);
+}
+
+/* ---- A comment in place of its lines */
+.cm-doc {
+  padding: 3px var(--sp-6) 3px calc(var(--code-pad, 6px) + var(--indent, 0ch));
+  cursor: default;
+}
+.cm-doc > * {
+  max-width: 92ch;
+}
+.cm-doc .doc {
+  --doc-fs: 12.5px;
+  --doc-lh: 1.55;
+  --doc-h1: 14px;
+  --doc-h2: 14px;
+  --doc-h3: 13px;
+  color: color-mix(in oklab, var(--c-fg) 78%, var(--c-canvas));
+}
+.cm-doc .doc.quiet {
+  color: var(--c-fg-3);
+}
+.cm-doc .doc :is(p, ul, ol, pre, blockquote, .doc-table, dl) {
+  margin-bottom: 0.45em;
+}
+.cm-doc .doc > :last-child {
+  margin-bottom: 0;
+}
+.cm-doc .doc .doc-rows :is(p, ul, ol) {
+  margin-bottom: 0;
+}
+.cm-doc .doc a code {
+  padding: 0;
+  background: none;
+}
+.doc-raw {
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+  white-space: pre;
+}
+.doc-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 1px 14px;
+  font-size: var(--fs-3);
+}
+.doc-rows :is(p, ul, ol) {
+  margin-bottom: 0;
+}
+.doc-label {
+  color: var(--c-fg-3);
+}
+.doc-item > p:first-of-type {
+  display: inline;
+}
+.doc-name {
+  margin-right: 8px;
+}
+.doc-old {
+  margin-bottom: 0.45em;
+}
+.doc-old > strong {
+  margin-right: 8px;
+  color: var(--c-warn);
+}
+.doc-old > p {
+  display: inline;
+}
+.cm-host .cm-read {
+  opacity: 0.45;
+}
+.cm-host .cm-read:hover {
+  opacity: 1;
+}
+/* `//` that says something */
+.cm-host .cm-said,
+.cm-host .cm-said .t-comment {
+  color: color-mix(in oklab, var(--c-fg) 66%, var(--c-canvas));
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+}
+.cm-host .cm-said .cm-said-code,
+.cm-host .cm-said .cm-said-code .t-comment {
+  color: var(--c-fg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+}
+.cm-host .cm-todo,
+.cm-host .cm-todo .t-comment {
+  color: var(--c-warn);
+  font-weight: var(--w-title);
+}
+
+/* ---- A file as a page */
+.cm-host .cm-page .cm-gutters {
+  display: none;
+}
+.cm-host .cm-page .cm-scroller {
+  font-family: var(--font-ui);
+  font-size: var(--doc-fs);
+  line-height: var(--doc-lh);
+}
+.cm-host .cm-page .cm-content {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 28px 0 40vh;
+}
+.cm-host .cm-page .cm-line {
+  --code-pad: 24px;
+  --in: calc(var(--deep, 0) * 1.6em);
+  padding: 0 24px 0 calc(24px + var(--in));
+}
+.cm-host .cm-page .cm-activeLine {
+  background: none;
+}
+/* The colours of the source are for code only. */
+.cm-page .cm-line:not(.pg-code, .pg-source, .pg-front) [class^="t-"] {
+  color: inherit;
+}
+.cm-host .cm-page .pg-gap {
+  height: 11px;
+  line-height: 11px;
+  font-size: 9px;
+}
+.cm-host .cm-page .pg-gap.more {
+  height: 5px;
+  line-height: 5px;
+}
+.cm-page .pg-gap:has(+ .pg-h) {
+  height: 20px;
+}
+.cm-page .pg-gap:has(+ .pg-h1) {
+  height: 26px;
+}
+.cm-page .pg-item {
+  padding-bottom: 2px;
+}
+.cm-page .pg-item.done {
+  color: var(--c-fg-3);
+}
+.cm-page .pg-mark {
+  display: inline-block;
+  width: 1.6em;
+  margin-left: -1.6em;
+  padding-right: 0.45em;
+  box-sizing: border-box;
+  color: var(--c-fg-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cm-page .pg-mark .doc-box {
+  margin-right: -2px;
+  cursor: pointer;
+}
+.cm-page .center {
+  text-align: center;
+}
+.cm-page .pg-rule {
+  display: inline-block;
+  width: 100%;
+  height: 1px;
+  background: var(--c-line-strong);
+  vertical-align: middle;
+}
+.cm-page .pg-faint,
+.cm-page .pg-faint [class^="t-"] {
+  color: var(--c-fg-4, var(--c-fg-3));
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  font-weight: 400;
+}
+.cm-page .pg-none {
+  height: 0;
+  overflow: hidden;
+}
+.cm-page .pg-block {
+  max-width: none;
+  padding: 0 24px 0 calc(24px + var(--deep, 0) * 1.6em);
+}
+/* Washes keep to the column, not to its padding. */
+.cm-host .cm-page :is(.pg-quote, .pg-code, .pg-front) {
+  margin: 0 24px 0 calc(24px + var(--in));
+  padding: 0 12px;
+}
+.cm-host .cm-page .pg-quote {
+  background: var(--doc-wash);
+  color: var(--c-fg-2);
+  padding-left: calc(12px + var(--in));
+  margin-left: 24px;
+}
+.cm-host .cm-page .pg-quote:is(.note, .tip, .important, .warning, .caution) {
+  background: color-mix(in oklab, var(--doc-tone) 11%, transparent);
+  color: var(--c-fg);
+}
+.cm-host .cm-page .pg-quote.begin {
+  padding-top: 7px;
+  border-top-left-radius: var(--radius-control);
+  border-top-right-radius: var(--radius-control);
+}
+.cm-host .cm-page .pg-quote.end {
+  padding-bottom: 8px;
+  border-bottom-left-radius: var(--radius-control);
+  border-bottom-right-radius: var(--radius-control);
+}
+.cm-page .pg-front + .pg-h {
+  padding-top: 22px;
+}
+.cm-host .cm-page :is(.pg-code, .pg-front, .pg-source, .pg-def) {
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+  line-height: var(--lh-code);
+}
+.cm-host .cm-page .pg-code {
+  background: var(--c-panel);
+}
+.cm-host .cm-page :is(.pg-code, .pg-front).first {
+  padding-top: 4px;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+}
+.cm-host .cm-page :is(.pg-code, .pg-front).last {
+  padding-bottom: 6px;
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
+}
+.cm-host .cm-page .pg-code.shut {
+  height: 8px;
+  padding-bottom: 0;
+  font-size: 5px;
+  line-height: 8px;
+}
+.cm-page .pg-h + .cm-line:not(.pg-gap) {
+  padding-top: 6px;
+}
+.cm-page .pg-code-head {
+  display: inline-flex;
+  width: 100%;
+  justify-content: space-between;
+  color: var(--c-fg-3);
+  font-family: var(--font-ui);
+  font-size: var(--fs-2);
+  user-select: none;
+}
+.cm-host .cm-page .pg-front {
+  background: var(--doc-wash);
+  color: var(--c-fg-2);
+}
+.cm-page .pg-def {
+  color: var(--c-fg-3);
+}
+.cm-page :is(td, th)[contenteditable] {
+  outline: none;
+  cursor: text;
+}
+.cm-page :is(td, th)[contenteditable]:focus {
+  background: var(--c-accent-soft);
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+}
+.cm-page .doc-html > * {
+  margin-bottom: 0;
+}
+.pg-bar {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+}
+.pg-bar .etool {
+  min-width: 26px;
+  border-radius: var(--radius-item);
+  color: var(--c-fg-2);
+  font-family: var(--font-ui);
+}
+.pg-bar .pg-s {
+  color: var(--c-fg-2);
+}

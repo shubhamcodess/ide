@@ -5,7 +5,7 @@
  * no icon the column belongs to breakpoints.
  */
 import { type Extension, Facet, type RangeSet } from "@codemirror/state";
-import { type EditorView, type GutterMarker, gutter } from "@codemirror/view";
+import { type EditorView, type GutterMarker, gutter, type WidgetType } from "@codemirror/view";
 
 type Act = (view: EditorView, line: { from: number }, event: Event) => boolean;
 
@@ -15,6 +15,8 @@ export interface IconSource {
   markers: (view: EditorView) => RangeSet<GutterMarker>;
   mousedown: Act;
   contextmenu?: Act;
+  /** Its icon beside something drawn in place of lines. */
+  widget?: (view: EditorView, widget: WidgetType) => GutterMarker | null;
 }
 export const gutterIcons = Facet.define<IconSource>();
 
@@ -28,6 +30,13 @@ export function iconGutter(rest: Record<string, Act> = {}): Extension {
   return gutter({
     class: "cm-icon-gutter",
     markers: (v) => v.state.facet(gutterIcons).map((s) => s.markers(v)),
+    widgetMarker(v, w) {
+      for (const s of v.state.facet(gutterIcons)) {
+        const m = s.widget?.(v, w);
+        if (m) return m;
+      }
+      return null;
+    },
     // Every line has its place, so that a click beside its number is one on the line.
     renderEmptyElements: true,
     domEventHandlers: {

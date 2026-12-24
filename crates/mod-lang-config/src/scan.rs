@@ -171,6 +171,23 @@ impl<'t> Scan<'t> {
     }
 }
 
+/// Puts what was found in a piece of a text where that piece stands.
+pub(crate) fn within(out: &mut Reading, piece: Reading, from: usize) {
+    out.tokens.extend(
+        piece
+            .tokens
+            .iter()
+            .map(|&(a, b, k)| (a + from, b + from, k)),
+    );
+    out.folds
+        .extend(piece.folds.iter().map(|&(a, b, k)| (a + from, b + from, k)));
+    out.notes.extend(piece.notes.into_iter().map(|n| Note {
+        start: n.start + from,
+        end: n.end + from,
+        ..n
+    }));
+}
+
 /// One line of at most 60 characters.
 pub(crate) fn short(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default().trim();

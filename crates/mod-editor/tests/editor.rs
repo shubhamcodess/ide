@@ -74,6 +74,22 @@ fn repo(base: &Path) -> std::path::PathBuf {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn pictures_of_a_document_come_as_data() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = core_index::canonical(tmp.path());
+    let repo = repo(&base);
+    std::fs::write(repo.join("a.PNG"), b"abc").unwrap();
+    let k = start(&base).await;
+    let root = repo.to_string_lossy().into_owned();
+    let at = |path: &str| json!({ "root": root, "path": path });
+    let got = call(&k, "file.picture", at("a.PNG")).await;
+    assert_eq!(got["data"], "data:image/png;base64,YWJj");
+    // Not a way to read other files.
+    let text = call(&k, "file.picture", at("notes.txt")).await;
+    assert!(text["data"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn files_with_versions_and_trash() {
     let tmp = tempfile::tempdir().unwrap();
     let base = core_index::canonical(tmp.path());
@@ -364,7 +380,12 @@ async fn configuration_files_are_read() {
     assert!(o.to_string().contains("\"b\""), "{o}");
     let docker = json!({ "root": root, "path": "Dockerfile" });
     assert_eq!(call(&k, "doc.open", docker).await["language"], "dockerfile");
-    let plain = json!({ "root": root, "path": "notes.txt" });
+    let words = json!({ "root": root, "path": "notes.txt" });
+    let words = call(&k, "doc.open", words).await;
+    assert_eq!(words["language"], "text");
+    assert_eq!(words["issues"], json!([]));
+    std::fs::write(root.join("notes.unknown"), "a: b: c\n").unwrap();
+    let plain = json!({ "root": root, "path": "notes.unknown" });
     assert_eq!(call(&k, "doc.open", plain).await["language"], Value::Null);
 }
 

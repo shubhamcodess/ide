@@ -355,8 +355,12 @@ input[type="checkbox"]:indeterminate::before {
 
 /* Who changed it: the author after the line, its card, and the authors above methods. */
 .cm-line-who {
-  position: absolute;
-  padding-left: 3ch;
+  /* In the line, so it always follows the code, but without a width: it
+     neither wraps nor widens the line. */
+  display: inline-block;
+  width: 0;
+  line-height: 1;
+  text-indent: 0;
   color: var(--c-fg-3);
   font-family: var(--font-ui);
   font-size: var(--fs-2);
@@ -380,6 +384,7 @@ input[type="checkbox"]:indeterminate::before {
   content: attr(data-text);
 }
 .cm-line-who::after {
+  margin-left: calc(3ch + var(--after, 0ch));
   content: attr(data-text);
 }
 .cm-line-who:hover {
@@ -396,8 +401,12 @@ input[type="checkbox"]:indeterminate::before {
 }
 /* How often a declaration is used, after its line. */
 .cm-uses {
-  position: absolute;
-  padding-left: 3ch;
+  /* In the line, so it always follows the code, but without a width: it
+     neither wraps nor widens the line. */
+  display: inline-block;
+  width: 0;
+  line-height: 1;
+  text-indent: 0;
   color: var(--c-fg-3);
   font-family: var(--font-ui);
   font-size: var(--fs-2);
@@ -406,6 +415,7 @@ input[type="checkbox"]:indeterminate::before {
   user-select: none;
 }
 .cm-uses::after {
+  margin-left: 3ch;
   content: attr(data-text);
 }
 .cm-uses:hover {

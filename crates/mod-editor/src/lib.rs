@@ -1,5 +1,6 @@
 //! Built-in module for files and documents (northstar §11, §12).
 //!
+//! - `file.picture`: a picture beside a document, as a `data:` address.
 //! - `file.read|write|create|rename|duplicate|delete|restore|trash|list`:
 //!   paths are relative to a worktree root and can never leave it. Writes
 //!   are atomic and check the version the client last read (the git blob
@@ -52,6 +53,7 @@ pub const COMMANDS: &[&str] = &[
     "file.trash",
     "file.list",
     "file.changed",
+    "file.picture",
     "file.info",
     "file.set",
     "doc.open",
@@ -415,6 +417,10 @@ impl EditorModule {
                     }
                     tokio::time::sleep(LOOK_EVERY).await;
                 }
+            }
+            "file.picture" => {
+                let At { root, path } = params(p)?;
+                blocking(move || files::picture(&root, &path)).await
             }
             "file.info" => {
                 let At { root, path } = params(p)?;

@@ -61,8 +61,12 @@ import {
   autoSave,
   compactPackages,
   guideLines,
+  readComments,
+  readPages,
   setCompactPackages,
   setGuideLines,
+  setReadComments,
+  setReadPages,
   setRevealTick,
   setStickyLines,
   setTreeLines,
@@ -688,6 +692,18 @@ export function commands(): Command[] {
         const f = activeFile();
         if (f) stepProblem(f.root, f.path, activeSurface() ?? undefined, -1);
       },
+    },
+    {
+      id: "editor.toggleComments",
+      title: "Comments as text, or their source",
+      category: "View",
+      run: () => setReadComments(!readComments()),
+    },
+    {
+      id: "editor.togglePage",
+      title: "Markdown as a page, or its source",
+      category: "View",
+      run: () => setReadPages(!readPages()),
     },
     {
       id: "editor.toggleGuides",

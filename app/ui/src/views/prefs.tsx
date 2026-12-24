@@ -36,7 +36,11 @@ import { status } from "../core/rpc";
 import {
   autoSave,
   guideLines,
+  readComments,
+  readPages,
   setGuideLines,
+  setReadComments,
+  setReadPages,
   setStickyLines,
   setTreeLines,
   setUsageCounts,
@@ -302,6 +306,28 @@ export function Settings() {
       description: "Off, long lines scroll sideways.",
       control: () => (
         <OnOff value={wrapLines()} disabled={isLocked("ui.editor.wrap")} onPick={setWrapLines} />
+      ),
+    },
+    {
+      key: "ui.editor.comments",
+      section: "Editor",
+      title: "Comments as text",
+      description: "Drawn without stars and slashes; the icon beside one shows its source.",
+      control: () => (
+        <OnOff
+          value={readComments()}
+          disabled={isLocked("ui.editor.comments")}
+          onPick={setReadComments}
+        />
+      ),
+    },
+    {
+      key: "ui.editor.pages",
+      section: "Editor",
+      title: "Markdown as a page",
+      description: "Read and write on the page; off, the source.",
+      control: () => (
+        <OnOff value={readPages()} disabled={isLocked("ui.editor.pages")} onPick={setReadPages} />
       ),
     },
     {

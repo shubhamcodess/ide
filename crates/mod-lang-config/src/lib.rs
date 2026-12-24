@@ -1,16 +1,21 @@
 //! Configuration files and scripts in the editor: JSON, YAML, properties,
-//! TOML, Dockerfile, SQL and shell (ADR-0052).
+//! TOML, Dockerfile, SQL and shell (ADR-0052); and the pages, documents and
+//! other files that stand beside the code (ADR-0068).
 //!
 //! Each has a reader of its own in place of a grammar: such files are half
 //! written while one types, and a reader says in words what is wrong and
 //! still colours what comes after.
 
+mod code;
+mod css;
 mod docker;
+mod html;
 mod json;
 mod properties;
 mod scan;
 mod shell;
 mod sql;
+mod text;
 mod toml;
 mod yaml;
 
@@ -62,7 +67,11 @@ pub fn languages() -> Vec<PlainLanguage> {
             json::strict,
         ),
         lang("yaml", |n| ends(n, &["yml", "yaml"]), yaml::read),
-        lang("properties", |n| ends(n, &["properties"]), properties::read),
+        lang(
+            "properties",
+            |n| ends(n, &["properties", "factories"]),
+            properties::read,
+        ),
         lang(
             "env",
             |n| n == ".env" || n.starts_with(".env.") || ends(n, &["env"]),
@@ -113,6 +122,86 @@ pub fn languages() -> Vec<PlainLanguage> {
             "zsh",
             |n| ends(n, &["zsh"]) || matches!(n, ".zshrc" | ".zshenv" | ".zprofile"),
             shell::colours,
+        ),
+        lang("html", |n| ends(n, &["html", "htm"]), html::read),
+        // Templates and components: what a tag needs is not known here.
+        lang(
+            "template",
+            |n| {
+                ends(
+                    n,
+                    &[
+                        "ftl", "ftlh", "mustache", "hbs", "vm", "jsp", "jspx", "tag", "vue", "svg",
+                        "peb",
+                    ],
+                )
+            },
+            html::colours,
+        ),
+        lang("css", |n| ends(n, &["css"]), css::css),
+        lang("scss", |n| ends(n, &["scss", "less"]), css::nested),
+        lang(
+            "script",
+            |n| ends(n, &["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx"]),
+            code::script,
+        ),
+        lang(
+            "groovy",
+            |n| ends(n, &["groovy", "gradle", "gvy"]) || n.starts_with("jenkinsfile"),
+            code::groovy,
+        ),
+        lang("scala", |n| ends(n, &["scala", "sbt", "sc"]), code::scala),
+        lang("python", |n| ends(n, &["py", "pyi"]), code::python),
+        lang("go", |n| ends(n, &["go"]) || n == "go.mod", code::go),
+        lang("proto", |n| ends(n, &["proto"]), code::proto),
+        lang(
+            "graphql",
+            |n| ends(n, &["graphql", "graphqls", "gql"]),
+            code::graphql,
+        ),
+        lang(
+            "conf",
+            |n| ends(n, &["conf", "hocon", "tf", "tfvars", "hcl"]),
+            code::conf,
+        ),
+        lang(
+            "markdown",
+            |n| ends(n, &["md", "markdown", "mdx"]),
+            text::markdown,
+        ),
+        lang("csv", |n| ends(n, &["csv", "tsv"]), text::table),
+        lang("http", |n| ends(n, &["http", "rest"]), text::http),
+        lang("manifest", |n| ends(n, &["mf"]), text::manifest),
+        lang("batch", |n| ends(n, &["cmd", "bat"]), text::batch),
+        lang(
+            "list",
+            |n| {
+                ends(n, &["imports"])
+                    || matches!(
+                        n,
+                        "requirements.txt" | "robots.txt" | "cmakelists.txt" | "makefile"
+                    )
+            },
+            text::list,
+        ),
+        lang(
+            "text",
+            |n| {
+                ends(n, &["txt", "text", "adoc", "asciidoc", "rst"])
+                    || matches!(
+                        n,
+                        "license"
+                            | "licence"
+                            | "notice"
+                            | "readme"
+                            | "changelog"
+                            | "authors"
+                            | "contributors"
+                            | "copying"
+                            | "version"
+                    )
+            },
+            text::text,
         ),
     ]
 }

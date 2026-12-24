@@ -240,17 +240,24 @@ export function commentTokens(path: string): {
   const name = path.split("/").pop() ?? "";
   const block = { open: "/*", close: "*/" };
   if (
-    /\.(java|kts?|gradle|groovy|scala|[cm]?[jt]sx?|c|h|cc|cpp|go|rs|swift|proto|scss|less)$/i.test(
+    /\.(java|kts?|gradle|groovy|scala|[cm]?[jt]sx?|c|h|cc|cpp|go|rs|swift|proto|scss|less|sbt|sc)$/i.test(
       name,
     )
   )
     return { line: "//", block };
-  if (/\.(xml|xsd|xslt?|wsdl|pom|fxml|jrxml|x?html?|iml|svg|md|vue)$/i.test(name))
+  if (
+    /\.(xml|xsd|xslt?|wsdl|pom|fxml|jrxml|x?html?|iml|svg|md|vue|ftlh?|jsp|hbs|mustache)$/i.test(
+      name,
+    )
+  )
     return { block: { open: "<!--", close: "-->" } };
+  if (/\.(cmd|bat)$/i.test(name)) return { line: "REM" };
   if (/\.sql$/i.test(name)) return { line: "--", block };
   if (/\.css$/i.test(name)) return { block };
   if (
-    /\.(ya?ml|properties|toml|py|rb|sh|bash|zsh|conf|env|tf|ini|dockerfile)$/i.test(name) ||
+    /\.(ya?ml|properties|toml|py|rb|sh|bash|zsh|conf|env|tf|hcl|graphqls?|gql|ini|dockerfile)$/i.test(
+      name,
+    ) ||
     /^(Dockerfile|Makefile|\.env.*|\.gitignore|\.dockerignore|\.gitattributes|\.editorconfig|mvnw|gradlew)$/i.test(
       name,
     )
