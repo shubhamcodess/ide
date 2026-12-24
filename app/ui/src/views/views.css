@@ -2473,6 +2473,36 @@
   flex: 1;
   min-height: 0;
 }
+.debug-view {
+  container-type: inline-size;
+}
+.debug-part,
+.debug-log {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.debug-part {
+  min-width: 320px;
+}
+.debug-log {
+  flex: 0 1 var(--wide);
+}
+.debug-log .hier-head {
+  flex: none;
+}
+/* No room for both: the log has its own tab. */
+@container (max-width: 760px) {
+  .debug-log,
+  .debug-log-on,
+  .debug-body > .gutter {
+    display: none;
+  }
+  .debug-part {
+    min-width: 0;
+  }
+}
 .tests-list {
   display: flex;
   flex-direction: column;

@@ -32,9 +32,11 @@ import {
 } from "../editor/debug";
 import { copyText } from "../editor/gitActions";
 import { relative } from "../editor/navigate";
+import { Grip, remembered } from "../kit/Grip";
 import { Icon, type IconName } from "../kit/icons";
 import { Breakpoints } from "./breakpoints";
 import { asValue, Expression, Node, treeKeys, Values } from "./debugValues";
+import { DebugLog } from "./runLog";
 
 const hint = (command: string) => {
   const key = keyFor(command);
@@ -46,11 +48,15 @@ const hint = (command: string) => {
 };
 const TABS = [
   ["values", "Values"],
+  ["log", "Log"],
   ["console", "Console"],
   ["breakpoints", "Breakpoints"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 const [tab, setTab] = createSignal<Tab>("values");
+/** The log also stands beside the values, so that a step shows what it wrote. */
+const [logOn, setLogOn] = remembered("debug.log.on", true);
+const [logWide, setLogWide] = remembered("debug.log", 460);
 export const showBreakpoints = () => setTab("breakpoints");
 function Act(props: {
   icon: IconName;
@@ -78,6 +84,8 @@ export function DebuggerView() {
   const stopped = () => s()?.state === "stopped";
   const ended = () => !s() || s()?.state === "ended";
   const [all, setAll] = createSignal(false);
+  const beside = () =>
+    logOn() && (tab() === "values" || tab() === "console") && !!(s()?.run || s()?.test);
   // The person's own code first; the framework's frames are there when asked for.
   const frames = createMemo(() => {
     const list = (s()?.frames ?? []).map((f, i) => ({ f, i, own: !!relative(f.path ?? null) }));
@@ -186,6 +194,19 @@ export function DebuggerView() {
           )}
         </Show>
         <span class="grow" />
+        <Show when={tab() === "values" || tab() === "console"}>
+          <button
+            type="button"
+            class="icon-btn debug-log-on"
+            classList={{ on: logOn() }}
+            aria-pressed={logOn()}
+            title="Log beside it"
+            aria-label="Log beside it"
+            onClick={() => setLogOn(!logOn())}
+          >
+            <Icon name="panelRight" size={14} />
+          </button>
+        </Show>
         <For each={TABS}>
           {([id, label]) => (
             <button
@@ -211,153 +232,175 @@ export function DebuggerView() {
           </button>
         </Show>
       </div>
-      <Switch>
-        <Match when={tab() === "breakpoints"}>
-          <Breakpoints />
-        </Match>
-        <Match when={!s()}>
-          <div class="view-empty">
-            Nothing is being debugged. Use Debug above a test or a main method, or{" "}
-            <button type="button" class="link" onClick={() => runCommand("debug.attach")}>
-              attach to a running JVM
-            </button>
-            .
-          </div>
-        </Match>
-        <Match when={s()?.state === "ended" && tab() === "values"}>
-          <div class="view-empty">
-            {s()?.name} has ended.{" "}
-            <Show when={configs().find((c) => c.run === s()?.run)}>
-              {(c) => (
-                <button type="button" class="link" onClick={() => void start(c(), true)}>
-                  Debug it again
+      <div class="debug-body">
+        <div class="debug-part">
+          <Switch>
+            <Match when={tab() === "breakpoints"}>
+              <Breakpoints />
+            </Match>
+            <Match when={!s()}>
+              <div class="view-empty">
+                Nothing is being debugged. Use Debug above a test or a main method, or{" "}
+                <button type="button" class="link" onClick={() => runCommand("debug.attach")}>
+                  attach to a running JVM
                 </button>
-              )}
-            </Show>
-          </div>
-        </Match>
-        <Match when={tab() === "console"}>
-          <Console />
-        </Match>
-        <Match when={true}>
-          <div class="debug-body">
-            <div class="debug-frames">
-              <Show when={s()?.threads.length}>
-                <button
-                  type="button"
-                  class="row debug-thread"
-                  title="Choose a thread"
-                  onClick={() => {
-                    const x = s();
-                    if (x)
-                      openPicker({
-                        title: "Threads",
-                        placeholder: "Thread",
-                        items: (q) =>
-                          x.threads
-                            .filter((t) => t.name.toLowerCase().includes(q.toLowerCase()))
-                            .map((t) => ({
-                              id: String(t.id),
-                              label: t.name,
-                              icon: "layers" as IconName,
-                              run: () => void showThread(x.id, t.id),
-                            })),
-                      });
-                  }}
-                >
-                  <Icon name="layers" size={13} />
-                  <span class="truncate grow">
-                    {s()?.threads.find((t) => t.id === s()?.thread)?.name ?? "Threads"}
-                  </span>
-                  <Icon name="chevron" size={12} />
-                </button>
-              </Show>
-              <div class="scroll" role="listbox" aria-label="Frames">
-                <For each={frames()}>
-                  {(x) => (
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={x.i === s()?.frame}
-                      class="row"
-                      classList={{ on: x.i === s()?.frame, fg3: !x.own }}
-                      title={x.f.path ?? x.f.name}
-                      onClick={() => void showFrame(shown(), x.i)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        openContextMenu(e.clientX, e.clientY, [
-                          {
-                            label: "Leave this method and call it again",
-                            run: () => void dropFrame(x.f.id),
-                          },
-                          {
-                            label: "Copy the stack",
-                            run: () =>
-                              void copyText(
-                                (s()?.frames ?? []).map((f) => `${f.name}:${f.line}`).join("\n"),
-                                "the stack",
-                              ),
-                          },
-                        ]);
-                      }}
-                    >
-                      <span class="truncate mono grow">
-                        {frameName(x.f.name).method}{" "}
-                        <span class="meta">{frameName(x.f.name).owner}</span>
-                      </span>
-                      <span class="meta num">{x.f.line > 0 ? x.f.line : ""}</span>
+                .
+              </div>
+            </Match>
+            <Match when={tab() === "log"}>
+              <DebugLog />
+            </Match>
+            <Match when={s()?.state === "ended" && tab() === "values"}>
+              <div class="view-empty">
+                {s()?.name} has ended.{" "}
+                <Show when={configs().find((c) => c.run === s()?.run)}>
+                  {(c) => (
+                    <button type="button" class="link" onClick={() => void start(c(), true)}>
+                      Debug it again
                     </button>
                   )}
-                </For>
-                <Show when={hidden() > 0 || all()}>
-                  <button type="button" class="row link" onClick={() => setAll(!all())}>
-                    {all() ? "Only my code" : `${hidden()} frames of libraries`}
-                  </button>
-                </Show>
-                <Show when={s()?.state === "running"}>
-                  <div class="view-empty">Running. It stops at the next breakpoint.</div>
                 </Show>
               </div>
-            </div>
-            <div class="debug-values scroll" role="tree" tabIndex={-1} onKeyDown={treeKeys}>
-              <Watches />
-              <For each={s()?.scopes}>
-                {(scope, i) => (
-                  <>
-                    <Show when={(s()?.scopes.length ?? 0) > 1}>
-                      <div class="section-label">{scope.name}</div>
-                    </Show>
-                    <Show
-                      when={i() === 0}
-                      fallback={
-                        <Values
-                          of={scope.reference}
-                          depth={0}
-                          place={`${placeOf(shown())}/${scope.name}`}
-                        />
-                      }
+            </Match>
+            <Match when={tab() === "console"}>
+              <Console />
+            </Match>
+            <Match when={true}>
+              <div class="debug-body">
+                <div class="debug-frames">
+                  <Show when={s()?.threads.length}>
+                    <button
+                      type="button"
+                      class="row debug-thread"
+                      title="Choose a thread"
+                      onClick={() => {
+                        const x = s();
+                        if (x)
+                          openPicker({
+                            title: "Threads",
+                            placeholder: "Thread",
+                            items: (q) =>
+                              x.threads
+                                .filter((t) => t.name.toLowerCase().includes(q.toLowerCase()))
+                                .map((t) => ({
+                                  id: String(t.id),
+                                  label: t.name,
+                                  icon: "layers" as IconName,
+                                  run: () => void showThread(x.id, t.id),
+                                })),
+                          });
+                      }}
                     >
-                      <For each={s()?.variables}>
-                        {(v) => (
-                          <Node
-                            v={v}
-                            parent={scope.reference}
-                            depth={0}
-                            place={`${placeOf(shown())}/${v.name}`}
-                          />
-                        )}
-                      </For>
+                      <Icon name="layers" size={13} />
+                      <span class="truncate grow">
+                        {s()?.threads.find((t) => t.id === s()?.thread)?.name ?? "Threads"}
+                      </span>
+                      <Icon name="chevron" size={12} />
+                    </button>
+                  </Show>
+                  <div class="scroll" role="listbox" aria-label="Frames">
+                    <For each={frames()}>
+                      {(x) => (
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={x.i === s()?.frame}
+                          class="row"
+                          classList={{ on: x.i === s()?.frame, fg3: !x.own }}
+                          title={x.f.path ?? x.f.name}
+                          onClick={() => void showFrame(shown(), x.i)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            openContextMenu(e.clientX, e.clientY, [
+                              {
+                                label: "Leave this method and call it again",
+                                run: () => void dropFrame(x.f.id),
+                              },
+                              {
+                                label: "Copy the stack",
+                                run: () =>
+                                  void copyText(
+                                    (s()?.frames ?? [])
+                                      .map((f) => `${f.name}:${f.line}`)
+                                      .join("\n"),
+                                    "the stack",
+                                  ),
+                              },
+                            ]);
+                          }}
+                        >
+                          <span class="truncate mono grow">
+                            {frameName(x.f.name).method}{" "}
+                            <span class="meta">{frameName(x.f.name).owner}</span>
+                          </span>
+                          <span class="meta num">{x.f.line > 0 ? x.f.line : ""}</span>
+                        </button>
+                      )}
+                    </For>
+                    <Show when={hidden() > 0 || all()}>
+                      <button type="button" class="row link" onClick={() => setAll(!all())}>
+                        {all() ? "Only my code" : `${hidden()} frames of libraries`}
+                      </button>
                     </Show>
-                  </>
-                )}
-              </For>
-              <Show when={s()?.state === "running"}>
-                <div class="view-empty">Values are here when it stops.</div>
-              </Show>
-            </div>
+                    <Show when={s()?.state === "running"}>
+                      <div class="view-empty">Running. It stops at the next breakpoint.</div>
+                    </Show>
+                  </div>
+                </div>
+                <div class="debug-values scroll" role="tree" tabIndex={-1} onKeyDown={treeKeys}>
+                  <Watches />
+                  <For each={s()?.scopes}>
+                    {(scope, i) => (
+                      <>
+                        <Show when={(s()?.scopes.length ?? 0) > 1}>
+                          <div class="section-label">{scope.name}</div>
+                        </Show>
+                        <Show
+                          when={i() === 0}
+                          fallback={
+                            <Values
+                              of={scope.reference}
+                              depth={0}
+                              place={`${placeOf(shown())}/${scope.name}`}
+                            />
+                          }
+                        >
+                          <For each={s()?.variables}>
+                            {(v) => (
+                              <Node
+                                v={v}
+                                parent={scope.reference}
+                                depth={0}
+                                place={`${placeOf(shown())}/${v.name}`}
+                              />
+                            )}
+                          </For>
+                        </Show>
+                      </>
+                    )}
+                  </For>
+                  <Show when={s()?.state === "running"}>
+                    <div class="view-empty">Values are here when it stops.</div>
+                  </Show>
+                </div>
+              </div>
+            </Match>
+          </Switch>
+        </div>
+        <Show when={beside()}>
+          <Grip
+            label="Width of the log"
+            size={logWide()}
+            min={220}
+            max={1200}
+            grows="left"
+            set={setLogWide}
+          />
+          <div class="debug-log" style={{ "--wide": `${logWide()}px` }}>
+            <DebugLog />
           </div>
-        </Match>
-      </Switch>
+        </Show>
+      </div>
     </div>
   );
 }

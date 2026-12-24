@@ -1,12 +1,10 @@
 /** The Run window: what runs, its output with places that open, start and stop. */
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { addressEntries, nearOf, openAddress } from "../core/address";
 import { setShowJobs } from "../core/background";
 import { openView } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
-import { notify } from "../core/notify";
 import { openWeb } from "../core/os";
-import { call } from "../core/rpc";
 import {
   alive,
   broke,
@@ -15,11 +13,9 @@ import {
   editConfigs,
   failures,
   lastFailure,
-  message,
   preparing,
   preparingSince,
   type Running,
-  refreshRuns,
   repoName,
   runningOf,
   runs,
@@ -33,12 +29,7 @@ import { copyText } from "../editor/gitActions";
 import { goTo } from "../editor/goto";
 import { whyEnded } from "../editor/logPaint";
 import { Icon } from "../kit/icons";
-import { createOutput, type OutLine, TOLD } from "../kit/Output";
-
-const KEPT = 20_000;
-const PART = 2000;
-/** How often the memory of what runs is read again. */
-const LOOK_MS = 5000;
+import { createRunLog } from "./runLog";
 
 /** Ended ones taken out of the list, by the start they are of. */
 const [gone, setGone] = createSignal<Record<string, number>>({});
@@ -142,9 +133,6 @@ const WAITS: Record<string, string> = {
 };
 
 export function RunView() {
-  void refreshRuns().catch(() => undefined);
-  const [lines, setLines] = createSignal<OutLine[]>([]);
-
   const now = () => configs().find((c) => c.run === shownRun());
   const run = () => runs().find((r) => r.run === shownRun());
   const listed = createMemo(() => {
@@ -169,100 +157,8 @@ export function RunView() {
     onCleanup(() => clearInterval(t));
   });
 
-  /** The field for what the program is told: asked for, or one typed on the output. */
-  const [telling, setTelling] = createSignal(false);
-  const [text, setText] = createSignal("");
-  let tell: HTMLInputElement | undefined;
-  const openTell = (first = "") => {
-    if (!alive(run())) return;
-    setTelling(true);
-    setText((t) => t + first);
-    queueMicrotask(() => tell?.focus());
-  };
-  const send = async (end = false) => {
-    const said = text();
-    const id = shownRun();
-    try {
-      await call("run.input", { run: id, ...(end && !said ? {} : { text: said }), end });
-      setText("");
-      setLines((l) => [
-        ...l,
-        {
-          n: (l[l.length - 1]?.n ?? 0) + 0.001,
-          text: end && !said ? "End of input" : said,
-          level: TOLD,
-        },
-      ]);
-      out.setFollow(true);
-      if (end) setTelling(false);
-    } catch (e) {
-      notify({ kind: "error", text: message(e) });
-    }
-  };
-
-  const out = createOutput(lines, () => now()?.root ?? "", {
-    clear: () => setLines([]),
-    name: () => now()?.name ?? "output",
-    onType: openTell,
-  });
-
-  /** Also what the starts before this one wrote. */
-  const [before, setBefore] = createSignal(false);
-  createEffect(on(shownRun, () => setBefore(false), { defer: true }));
-  // The list is read anew with every event; only another start is another output.
-  const which = createMemo(() => `${shownRun()} ${run()?.started_ms ?? ""} ${before()}`);
-  // What the start before wrote would pass for the new one's while that is built.
-  createEffect(
-    on(
-      () => preparing()[shownRun()] === "Building",
-      (building) => building && !before() && setLines([]),
-    ),
-  );
-  // Read again while it lives; a new start begins again at its first line.
-  createEffect(
-    on(which, () => {
-      const id = shownRun();
-      setLines([]);
-      setText("");
-      setTelling(false);
-      out.setFollow(true);
-      if (!id || !run()?.started_ms) return;
-      let gone = false;
-      let after = before() ? 0 : (run()?.began ?? 0);
-      let looked = Date.now();
-      let wait = 0;
-      const read = async () => {
-        try {
-          const r = await call<{ status: string; last: number; lines: OutLine[] }>("run.logs", {
-            run: id,
-            after,
-            limit: PART,
-            next: true,
-          });
-          if (gone) return;
-          if (r.lines.length) {
-            const more = r.lines;
-            after = more[more.length - 1]?.n ?? r.last;
-            // While one reads further up, nothing is taken away under the eyes.
-            setLines((l) => [...l, ...more].slice(out.follow() ? -KEPT : -2 * KEPT));
-          }
-          if (r.lines.length >= PART) return void read();
-          if (alive(r)) wait = window.setTimeout(read, r.lines.length ? 250 : 700);
-          if (!alive(r) || Date.now() - looked > LOOK_MS) {
-            looked = Date.now();
-            void refreshRuns().catch(() => undefined);
-          }
-        } catch {
-          // It has not run yet.
-        }
-      };
-      void read();
-      onCleanup(() => {
-        gone = true;
-        clearTimeout(wait);
-      });
-    }),
-  );
+  const log = createRunLog(shownRun);
+  const { lines, out, before, setBefore, openTell } = log;
 
   const failure = () => {
     failures();
@@ -532,39 +428,7 @@ export function RunView() {
             )}
           </Show>
           <out.Lines />
-          <Show when={telling() && alive(run())}>
-            <div class="run-tell">
-              <Icon name="chevron" size={12} />
-              <input
-                ref={tell}
-                class="mono"
-                aria-label="What the program is told"
-                placeholder="Type for the program, Enter sends it"
-                value={text()}
-                onInput={(e) => setText(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void send();
-                  } else if (e.key === "Escape") {
-                    e.stopPropagation();
-                    setTelling(false);
-                  } else if (e.ctrlKey && e.key === "d") {
-                    e.preventDefault();
-                    void send(true);
-                  }
-                }}
-              />
-              <button
-                type="button"
-                class="btn quiet"
-                title={"End of input\nWhat a program that reads until the end waits for (Ctrl D)"}
-                onClick={() => void send(true)}
-              >
-                End input
-              </button>
-            </div>
-          </Show>
+          <log.Tell />
         </div>
       </Show>
     </div>

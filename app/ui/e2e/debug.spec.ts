@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 /** A stopped program that is made up: `till` has a `sum` that can be given. */
-async function stoppedIn(page: Page, language: string) {
+async function stoppedIn(page: Page, language: string, run?: string, written: string[] = []) {
   let sum = "3";
   const asked: string[] = [];
   await page.route("**/__daemon", (r) =>
@@ -57,12 +57,28 @@ async function stoppedIn(page: Page, language: string) {
         }
         return answer({ result: "42", type: language === "java" ? "int" : null, reference: 0 });
       }
+      if (command === "run.profile.list")
+        return answer({
+          profiles: [{ name: "Till", run: "r1", root: "/pretend", kind: "main", main: "shop.Till" }],
+        });
+      if (command === "run.list")
+        return answer({
+          runs: [{ run: "r1", status: "running", started_ms: 1, began: 0, ports: {}, restarts: 0 }],
+        });
+      if (command === "run.logs")
+        return answer({
+          status: "running",
+          last: written.length,
+          lines: written
+            .map((text, i) => ({ n: i + 1, text }))
+            .filter((l) => l.n > (p.after ?? 0)),
+        });
       no("not in this test");
     });
   });
   await page.goto("/");
   await expect(page.locator(".statusbar")).toBeVisible();
-  await page.evaluate(async () => {
+  await page.evaluate(async (run) => {
     const w = window as unknown as { copied: string };
     navigator.clipboard.writeText = async (t: string) => {
       w.copied = t;
@@ -70,8 +86,8 @@ async function stoppedIn(page: Page, language: string) {
     const { openFolder } = await import("/src/core/layout.ts" as string);
     const { attach } = await import("/src/editor/debug.ts" as string);
     openFolder("/pretend");
-    await attach({ name: "Till", root: "/pretend", port: 1 });
-  });
+    await attach({ name: "Till", root: "/pretend", port: 1, run });
+  }, run);
   await expect(page.getByRole("treeitem", { name: /till/ })).toBeVisible();
   return asked;
 }
@@ -119,3 +135,18 @@ for (const language of ["java", "kotlin"])
     await expect(panel).toHaveCount(0);
     await expect(page.getByRole("treeitem", { name: /sum/ })).toContainText("40");
   });
+
+test("the log of what is debugged stands beside the values and grows", async ({ page }) => {
+  const written = ["till opened"];
+  await stoppedIn(page, "java", "r1", written);
+  const log = page.locator(".debug-log");
+  await expect(log).toContainText("till opened");
+  written.push("order 7 is paid");
+  await expect(log).toContainText("order 7 is paid");
+  await expect(page.getByRole("treeitem", { name: /till/ })).toBeVisible();
+  // It can be switched off, and has a tab of its own.
+  await page.getByRole("button", { name: "Log beside it" }).click();
+  await expect(log).toHaveCount(0);
+  await page.locator(".debug-view").getByRole("button", { name: "Log", exact: true }).click();
+  await expect(page.locator(".debug-part .run-out")).toContainText("order 7 is paid");
+});
