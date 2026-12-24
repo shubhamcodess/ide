@@ -98,7 +98,7 @@ pub fn detect(root: &Path) -> Vec<Candidate> {
     let rank = |k: Kind| match k {
         Kind::SpringBoot => 0,
         Kind::KafkaStreams => 1,
-        Kind::Main => 2,
+        Kind::Main | Kind::Tests => 2,
     };
     out.sort_by(|a, b| {
         rank(a.kind)

@@ -47,6 +47,29 @@ fn dir(p: &Path) -> Result<PathBuf, PluginError> {
     }
 }
 
+/// A test held by a debugger may wait for hours.
+const DEBUG_TIMEOUT_MS: u64 = 8 * 60 * 60 * 1000;
+
+fn free_port() -> Option<u16> {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .ok()
+}
+
+/// Results of the classes that are done while a run goes on. A report still
+/// being written is left for the next look.
+fn so_far(live: &(Vec<PathBuf>, report::Snapshot)) -> Vec<TestResult> {
+    let mut out: Vec<TestResult> = report::changed_since(&live.0, &live.1)
+        .iter()
+        .filter_map(|f| report::read_file(f).ok())
+        .flatten()
+        .collect();
+    out.sort_by(|a, b| (&a.class, &a.name).cmp(&(&b.class, &b.name)));
+    out.dedup_by(|a, b| a.class == b.class && a.name == b.name);
+    out
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -68,6 +91,14 @@ struct RunParams {
     tests: Vec<Selector>,
     #[serde(default)]
     timeout_ms: Option<u64>,
+    /// Hold the tests until a debugger is attached to `debug_port`.
+    #[serde(default)]
+    debug: bool,
+    /// Options for the JVM of the tests.
+    #[serde(default)]
+    vm_args: Vec<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -120,6 +151,11 @@ struct Run {
     output: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     problems: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    debug_port: Option<u16>,
+    /// Where reports appear, and what was there before the run.
+    #[serde(skip)]
+    live: Option<Arc<(Vec<PathBuf>, report::Snapshot)>>,
     #[serde(skip)]
     job: String,
     #[serde(skip)]
@@ -236,13 +272,28 @@ impl TestsModule {
             .join(format!("run-{id}"));
         let job = format!("run-{id}");
         let timeout_ms = p.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
+        let debug_port = if p.debug {
+            Some(free_port().ok_or_else(|| fail("no free port for the debugger"))?)
+        } else {
+            None
+        };
+        let fork = runner::Fork {
+            vm_args: p.vm_args,
+            env: p.env,
+            debug_port,
+        };
         let plan = runner::plan(
             &project,
             &tests,
             java_home.as_deref(),
             &work,
             &job,
-            timeout_ms,
+            if p.debug {
+                DEBUG_TIMEOUT_MS
+            } else {
+                timeout_ms
+            },
+            &fork,
         )
         .map_err(|e| fail(e.to_string()))?;
         let mut command = vec![plan.spec.program.to_string_lossy().into_owned()];
@@ -261,6 +312,8 @@ impl TestsModule {
             results: Vec::new(),
             output: Vec::new(),
             problems: Vec::new(),
+            debug_port,
+            live: None,
             job,
             stop_requested: false,
         };
@@ -290,9 +343,18 @@ impl TestsModule {
             } else {
                 report::Snapshot::new()
             };
+            let live = Arc::new((dirs, before));
+            if let Some(run) = runs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .map
+                .get_mut(&id)
+            {
+                run.live = Some(Arc::clone(&live));
+            }
             let result = ctx.run_job(plan.spec.clone()).await;
             let read = tokio::task::spawn_blocking(move || {
-                let files = report::changed_since(&dirs, &before);
+                let files = report::changed_since(&live.0, &live.1);
                 let mut results = Vec::new();
                 let mut problems = Vec::new();
                 for f in files {
@@ -331,6 +393,7 @@ impl TestsModule {
                         let skip = r.output.len().saturating_sub(FINAL_LINES);
                         run.output = r.output.iter().skip(skip).cloned().collect();
                     }
+                    run.live = None;
                     run.counts = counts;
                     run.results = results;
                     run.problems = problems;
@@ -371,20 +434,27 @@ impl TestsModule {
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             let notified = self.finished.notified();
-            {
+            let current = {
                 let runs = self.lock();
                 let run = runs
                     .map
                     .get(&id)
                     .ok_or_else(|| fail(format!("no test run {id}")))?;
-                if run.state != State::Running || tokio::time::Instant::now() >= deadline {
-                    let mut run = run.clone();
-                    if run.state == State::Running {
-                        run.output = ctx.job_output(&run.job, LIVE_LINES);
-                        run.elapsed_ms = Some(now_ms().saturating_sub(run.started_ms));
+                (run.state != State::Running || tokio::time::Instant::now() >= deadline)
+                    .then(|| run.clone())
+            };
+            if let Some(mut run) = current {
+                if run.state == State::Running {
+                    run.output = ctx.job_output(&run.job, LIVE_LINES);
+                    run.elapsed_ms = Some(now_ms().saturating_sub(run.started_ms));
+                    if let Some(live) = run.live.clone() {
+                        run.results = tokio::task::spawn_blocking(move || so_far(&live))
+                            .await
+                            .unwrap_or_default();
+                        run.counts = Counts::of(&run.results);
                     }
-                    return Ok(json!(run));
                 }
+                return Ok(json!(run));
             }
             let _ = tokio::time::timeout_at(deadline, notified).await;
         }

@@ -12,6 +12,8 @@ export const [encodings, setEncodings] = createStore<Record<string, Encoding>>({
 
 /** Bumped after anything changes what git sees (stage, commit, discard): lists re-read. */
 export const [gitTick, setGitTick] = createSignal(0);
+/** When a file was saved here last. */
+export const [savedAt, setSavedAt] = createSignal(0);
 
 /** Something slow the person asked for (a search, a lookup), with how to give it up. */
 export const [work, setWork] = createSignal<{ text: string; cancel: () => void } | null>(null);

@@ -16,6 +16,7 @@ import { defineContext, resolveKeyDown, resolveKeyUp } from "./core/keymap";
 import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
 import { loadReview } from "./core/review";
+import { session } from "./editor/debug";
 import { filesTick, gitTick, work } from "./editor/state";
 import { Keys } from "./kit/Keys";
 import { StatusLine, TopStrip } from "./shell/Chrome";
@@ -107,6 +108,7 @@ export default function App() {
   defineContext("editorFocus", () => !!document.activeElement?.closest(".cm-editor"));
   defineContext("treeFocus", () => !!document.activeElement?.closest(".tree"));
   defineContext("phone", phone);
+  defineContext("debugging", () => session()?.state === "stopped");
 
   const onKey = (e: KeyboardEvent) => {
     if (paletteOpen()) return;

@@ -121,6 +121,20 @@ pub fn parse_frame(text: &str) -> Option<Frame> {
     })
 }
 
+/// The port a server says it listens on ("Tomcat started on port 8080").
+#[must_use]
+pub fn started_on(text: &str) -> Option<u16> {
+    let at = text
+        .find("started on port")
+        .or_else(|| text.find("Netty started on"))?;
+    let digits: String = text[at..]
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok().filter(|p| *p > 0)
+}
+
 impl Log {
     /// Adds one line.
     pub fn push(&mut self, text: String, at_ms: u64) {

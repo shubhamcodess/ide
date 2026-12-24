@@ -198,7 +198,9 @@ pub(crate) async fn invoke(
         }
         "run.profile.export" => {
             let t: Target = params(p)?;
-            let (_, prof) = resolve(ctx, &t).await?;
+            let (_, mut prof) = resolve(ctx, &t).await?;
+            // Where it is on this machine says nothing to anyone else.
+            prof.root = ".".into();
             let toml = prof.to_toml().map_err(fail)?;
             Ok(json!({ "toml": toml, "file_name": format!("{}.run.toml", prof.name) }))
         }
@@ -232,6 +234,8 @@ pub(crate) async fn invoke(
                 .map_err(|e| fail(e.to_string()))?;
             Ok(json!({ "candidates": found }))
         }
+        "run.ides" => ides_cmd(p).await,
+        "run.adopt" => adopt(ctx, p).await,
         "run.env" => env_cmd(ctx, p).await,
         "run.plan" => plan_cmd(r, ctx, p).await,
         "run.start" => {
@@ -489,11 +493,94 @@ async fn profile_list(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
             .map_or(Status::Stopped, |run| lock(&run.st).status);
         out.push(json!({
             "run": key, "ws": ws, "name": prof.name, "root": prof.root, "group": prof.group,
-            "kind": prof.kind, "main": prof.main, "module": prof.module, "launch": prof.launch,
+            "kind": prof.kind, "main": prof.main, "method": prof.method, "module": prof.module, "launch": prof.launch,
             "depends_on": prof.depends_on, "status": status,
         }));
     }
     Ok(json!({ "profiles": out }))
+}
+
+/// Every configuration other IDEs have for this repository.
+async fn ides_of(root: &str) -> R<Vec<crate::ides::Found>> {
+    let root = dir(root)?;
+    tokio::task::spawn_blocking(move || {
+        let mains: Vec<_> = crate::detect::detect(&root)
+            .into_iter()
+            .map(|c| (c.main, c.module, c.kind))
+            .collect();
+        crate::ides::find(&root, &mains)
+    })
+    .await
+    .map_err(|e| fail(e.to_string()))
+}
+
+async fn ides_cmd(p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        root: String,
+    }
+    let p: P = params(p)?;
+    let found: Vec<Value> = ides_of(&p.root)
+        .await?
+        .into_iter()
+        .map(|f| {
+            let (secrets, plain): (Vec<_>, Vec<_>) = f
+                .profile
+                .env
+                .keys()
+                .cloned()
+                .partition(|k| crate::ides::secret_name(k));
+            json!({
+                "from": f.from, "file": f.file, "title": f.title, "name": f.profile.name,
+                "main": f.profile.main, "module": f.profile.module, "env": plain, "secrets": secrets,
+            })
+        })
+        .collect();
+    Ok(json!({ "found": found }))
+}
+
+/// Takes configurations over from another IDE. A variable whose name says it
+/// is a secret goes to the keychain, never into the profile.
+async fn adopt(ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        root: String,
+        #[serde(default)]
+        ws: Option<String>,
+        /// Titles to take; all when empty.
+        #[serde(default)]
+        titles: Vec<String>,
+    }
+    let p: P = params(p)?;
+    let ws = p.ws.clone().unwrap_or_default();
+    let mut saved = Vec::new();
+    for f in ides_of(&p.root).await? {
+        if !p.titles.is_empty() && !p.titles.contains(&f.title) {
+            continue;
+        }
+        let mut prof = f.profile;
+        let base = prof.name.clone();
+        let mut n = 2;
+        while profile_exists(ctx, &ws, &prof.name).await? {
+            prof.name = format!("{base}-{n}");
+            n += 1;
+        }
+        let secrets: Vec<String> = prof
+            .env
+            .keys()
+            .filter(|k| crate::ides::secret_name(k))
+            .cloned()
+            .collect();
+        for k in secrets {
+            if let Some(v) = prof.env.remove(&k) {
+                let key = crate::ides::secret_key(&prof.name, &k);
+                ctx.set_secret(&key, Secret::new(v))?;
+                prof.secret_env.insert(k, key);
+            }
+        }
+        saved.push(save(ctx, prof, Some(ws.clone())).await?);
+    }
+    Ok(json!({ "saved": saved }))
 }
 
 async fn layer_save(ctx: &ModuleContext, p: Value) -> R<Value> {
@@ -572,10 +659,12 @@ fn port_specs(prof: &Profile) -> Vec<PortSpec> {
             property: Some("server.port".to_owned()),
             env: None,
             fixed: None,
+            own: false,
         });
     }
     for s in &mut specs {
-        if s.property.is_none()
+        if !s.own
+            && s.property.is_none()
             && s.env.is_none()
             && s.name == "http"
             && prof.kind == Kind::SpringBoot
@@ -949,7 +1038,7 @@ fn alloc_ports(
 ) -> R<BTreeMap<String, u16>> {
     let mut out = BTreeMap::new();
     let mut used = taken.clone();
-    for spec in port_specs(prof) {
+    for spec in port_specs(prof).into_iter().filter(|s| !s.own) {
         let port = if let Some(f) = spec.fixed {
             f
         } else if let Some(&p) = prev.get(&spec.name)
@@ -1322,6 +1411,13 @@ async fn spawn(
                     }
                     buf.truncate(MAX_LINE_BYTES);
                     let text = String::from_utf8_lossy(&buf).into_owned();
+                    if let Some(port) = crate::logs::started_on(&text) {
+                        let mut st = lock(&reader.st);
+                        if let Some(own) = st.profile.ports.iter().find(|p| p.own) {
+                            let name = own.name.clone();
+                            st.ports.entry(name).or_insert(port);
+                        }
+                    }
                     lock(&reader.log).push(text, now_ms());
                 }
             }
@@ -1413,6 +1509,15 @@ async fn wait_ready(
             )));
         }
         let mut ok = true;
+        if let Some(own) = prof.ports.iter().find(|p| p.own)
+            && port.is_none()
+            && prof.kind == Kind::SpringBoot
+        {
+            ok &= lock(&run.st).ports.contains_key(&own.name)
+                || !lock(&run.log)
+                    .select(from_line, None, Some("Started "), 1)
+                    .is_empty();
+        }
         if let Some(p) = port {
             ok &= tokio::task::spawn_blocking(move || sys::port_open(p))
                 .await
@@ -1482,6 +1587,9 @@ async fn start_one(
     wait: bool,
 ) -> R<Value> {
     ctx.check_process()?;
+    if prof.kind == Kind::Tests {
+        return Err(fail("this profile holds tests: test.run runs them"));
+    }
     let run = run_entry(r, ws, prof);
     {
         let st = lock(&run.st);

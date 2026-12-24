@@ -123,10 +123,10 @@ pub fn lenses(
     let mut out = Vec::new();
     for m in &found.modules {
         for c in &m.classes {
-            let run = |method: Option<&str>| {
+            let run = |method: Option<&str>, debug: bool| {
                 json!({
                     "command": "test.run",
-                    "params": { "path": root, "tests": [{ "module": m.module, "class": c.id, "method": method }] },
+                    "params": { "path": root, "tests": [{ "module": m.module, "class": c.id, "method": method }], "debug": debug },
                 })
             };
             out.push(json!({
@@ -135,8 +135,8 @@ pub fn lenses(
                 "title": format!("Run tests in {}", c.name),
                 "target": { "module": m.module, "class": c.id },
                 "disabled": c.disabled,
-                "run": run(None),
-                "debug": null,
+                "run": run(None, false),
+                "debug": run(None, true),
             }));
             // Kotest picks single tests by name only through its own filters,
             // so a spec gets one lens for the whole class.
@@ -151,8 +151,8 @@ pub fn lenses(
                     "title": format!("Run {}", t.display.as_deref().unwrap_or(&t.name)),
                     "target": { "module": m.module, "class": c.id, "method": t.name },
                     "disabled": t.disabled,
-                    "run": run(Some(&t.name)),
-                    "debug": null,
+                    "run": run(Some(&t.name), false),
+                    "debug": run(Some(&t.name), true),
                 }));
             }
         }

@@ -16,6 +16,7 @@ import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { problemCount } from "../views/problems";
 import { WindowButtons } from "./frame";
+import { BranchButton, RunBar } from "./RunBar";
 
 export function TopStrip(props: { phone: boolean }) {
   const [wsMenu, setWsMenu] = createSignal(false);
@@ -99,12 +100,12 @@ export function TopStrip(props: { phone: boolean }) {
           <span class="ctx" data-tauri-drag-region>
             <span class="sep">/</span>
             <span>{p().name}</span>
-            <Show when={p().branch}>
-              <Icon name="branch" size={13} />
-              <span class="mono">{p().branch}</span>
-            </Show>
           </span>
         )}
+      </Show>
+
+      <Show when={!props.phone && ws()}>
+        <BranchButton />
       </Show>
 
       <button type="button" class="summon-trigger" onClick={() => openPalette("")}>
@@ -118,6 +119,7 @@ export function TopStrip(props: { phone: boolean }) {
       </button>
 
       <Show when={!props.phone && ws()}>
+        <RunBar />
         <div class="tool-group">
           {toggle("left", "panelLeft", "Left stack")}
           {toggle("bottom", "panelBottom", "Tray")}

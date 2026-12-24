@@ -17,6 +17,9 @@ pub enum Kind {
     SpringBoot,
     /// A Kafka Streams application (plain or Spring).
     KafkaStreams,
+    /// Tests, run by the test module through the build: `main` is the class
+    /// (none for a whole module) and `method` the method.
+    Tests,
 }
 
 /// How the process is started.
@@ -44,6 +47,24 @@ pub struct PortSpec {
     /// A fixed number instead of a free one.
     #[serde(default)]
     pub fixed: Option<u16>,
+    /// The application chooses it by its own settings; it is read from what
+    /// the application says when it starts.
+    #[serde(default)]
+    pub own: bool,
+}
+
+impl PortSpec {
+    /// A port the application chooses itself.
+    #[must_use]
+    pub fn own(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            property: None,
+            env: None,
+            fixed: None,
+            own: true,
+        }
+    }
 }
 
 /// When a started service counts as ready (for groups and dependencies).
@@ -102,6 +123,9 @@ pub struct Profile {
     /// Main class.
     #[serde(default)]
     pub main: Option<String>,
+    /// The test method, for tests.
+    #[serde(default)]
+    pub method: Option<String>,
     #[serde(default)]
     pub launch: Launch,
     /// Program arguments.
@@ -185,7 +209,10 @@ impl Profile {
         if self.root.trim().is_empty() {
             return Err("a profile needs the worktree `root` it runs from".into());
         }
-        if self.launch == Launch::Direct && self.main.as_deref().is_none_or(str::is_empty) {
+        if self.kind != Kind::Tests
+            && self.launch == Launch::Direct
+            && self.main.as_deref().is_none_or(str::is_empty)
+        {
             return Err("a direct launch needs the `main` class".into());
         }
         if let Some(main) = &self.main

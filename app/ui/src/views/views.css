@@ -1674,20 +1674,421 @@
   padding: var(--sp-1) var(--sp-6);
 }
 
-/* Run icons in the gutter */
+/* Run from the code: an icon in the gutter and "Run  Debug" above */
 .cm-host .cm-run-gutter .cm-gutterElement {
-  width: 14px;
+  width: 18px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 .cm-run-mark {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-item);
   color: var(--c-ok);
-  font-size: 9px;
-  cursor: default;
+}
+.cm-run-mark .icon {
+  color: inherit;
+}
+.cm-run-mark:not(.good, .bad) .icon path {
+  fill: currentColor;
+}
+.cm-run-mark.bad {
+  color: var(--c-danger);
 }
 .cm-run-mark:hover {
+  background: var(--c-control-hover);
+}
+.cm-run-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 22px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-2);
+  color: var(--c-fg-3);
+}
+.cm-run-line button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 var(--sp-3) 0 var(--sp-2);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-item);
+  background: var(--c-panel);
+  color: var(--c-fg-2);
+}
+.cm-run-line button:hover {
+  background: var(--c-control-hover);
   color: var(--c-fg);
+}
+.cm-run-line .icon {
+  color: var(--c-ok);
+}
+.cm-run-line .good {
+  color: var(--c-ok);
+}
+.cm-run-line .bad {
+  color: var(--c-danger);
+}
+
+/* Breakpoints and the line a program stands at */
+.cm-host .cm-break-gutter {
+  width: 14px;
+}
+.cm-host .cm-break-gutter .cm-gutterElement {
+  display: grid;
+  place-items: center;
+}
+.cm-host .cm-break-gutter .cm-gutterElement:hover::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--c-danger) 35%, transparent);
+}
+.cm-break {
+  grid-area: 1 / 1;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--c-danger);
+  border-radius: 50%;
+  background: var(--c-danger);
+}
+.cm-break.off {
+  background: transparent;
+  opacity: 0.6;
+}
+.cm-break.loose {
+  background: transparent;
+}
+.cm-break.asks {
+  border-radius: 2px;
+}
+.cm-break.logs {
+  border-color: var(--c-warn);
+  background: var(--c-warn);
+}
+.cm-host .cm-line.cm-stopped {
+  background: color-mix(in oklab, var(--c-accent) 26%, transparent);
+}
+.cm-host .cm-line.cm-stopped-below {
+  background: color-mix(in oklab, var(--c-ok) 14%, transparent);
+}
+.cm-values {
+  margin-left: 2ch;
+  color: var(--c-fg-3);
+  font-style: italic;
+  pointer-events: none;
+}
+
+/* Run, Tests, Debugger */
+.bad {
+  color: var(--c-danger);
+}
+.run-view,
+.tests-view,
+.debug-view {
+  display: flex;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+.tests-view,
+.debug-view,
+.run-main {
+  flex-direction: column;
+}
+.run-list {
+  flex: none;
+  width: clamp(140px, 18%, 240px);
+  overflow-y: auto;
+  border-right: var(--line-w) solid var(--c-line);
+}
+.run-list .row,
+.debug-frames .row,
+.debug-breaks .row,
+.run-configs-list .row {
+  width: 100%;
+  gap: var(--sp-3);
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.run-list .row.on,
+.debug-frames .row.on,
+.tests-row.on,
+.run-configs-list .row.on {
+  background: var(--c-accent-soft);
+}
+.run-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.run-filter {
+  width: 160px;
+}
+.run-out {
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-1) 0;
+}
+.run-line {
+  height: 18px;
+  padding: 0 var(--sp-4);
+  font-size: var(--fs-code, 12px);
+  line-height: 18px;
+  white-space: pre;
+}
+.run-out.wrap .run-line {
+  height: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.run-line.bad {
+  color: var(--c-danger);
+}
+.run-line.warn {
+  color: var(--c-warn);
+}
+.run-line .link {
+  font: inherit;
+}
+.run-failure {
+  flex: none;
+  max-height: 40%;
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  overflow: auto;
+  border-bottom: var(--line-w) solid var(--c-line);
+  color: var(--c-danger);
+  font-size: var(--fs-2);
+  white-space: pre-wrap;
+}
+.run-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--c-fg-3);
+}
+.run-mark .icon {
+  color: inherit;
+}
+.run-mark.good {
+  color: var(--c-ok);
+}
+.run-mark.bad {
+  color: var(--c-danger);
+}
+.tests-head {
+  padding-left: var(--sp-3);
+}
+.tests-body,
+.debug-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.tests-list,
+.debug-frames {
+  flex: none;
+  width: clamp(200px, 36%, 460px);
+  border-right: var(--line-w) solid var(--c-line);
+}
+.tests-row {
+  width: 100%;
+  gap: var(--sp-3);
+  padding-left: var(--sp-6);
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.tests-says {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--sp-3) var(--sp-4);
+}
+.tests-says pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tests-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.tests-message {
+  margin: var(--sp-2) 0;
+  color: var(--c-danger);
+  white-space: pre-wrap;
+}
+.tool-gap {
+  flex: none;
+  width: var(--line-w);
+  height: 14px;
+  margin: 0 var(--sp-2);
+  background: var(--c-line);
+}
+.debug-why {
+  padding-left: var(--sp-3);
+  color: var(--c-fg-2);
+}
+.debug-why.bad {
+  color: var(--c-danger);
+}
+.debug-frames {
+  display: flex;
+  flex-direction: column;
+}
+.debug-thread {
+  flex: none;
+}
+.debug-values {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+.debug-watches {
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.debug-watches > .input,
+.debug-console > .input {
+  width: calc(100% - 2 * var(--sp-3));
+  margin: var(--sp-2) var(--sp-3);
+}
+.debug-value {
+  gap: var(--sp-2);
+}
+.debug-value .bare {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.debug-name {
+  flex: none;
+  color: var(--c-accent);
+}
+.debug-name::after {
+  content: " =";
+  color: var(--c-fg-3);
+}
+.debug-console {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.debug-console .scroll {
+  flex: 1;
+  overflow: auto;
+  padding: var(--sp-2) var(--sp-4);
+}
+.debug-console pre {
+  margin: 0;
+  font: inherit;
+  font-size: var(--fs-2);
+  white-space: pre-wrap;
+}
+.debug-breaks {
+  flex: 1;
+  overflow: auto;
+}
+.debug-exceptions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.debug-exceptions .input {
+  min-width: 200px;
+}
+
+/* Run settings */
+.run-configs {
+  display: flex;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
+.run-configs-list {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 250px;
+  border-right: var(--line-w) solid var(--c-line);
+}
+.run-offers {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.run-offers > .meta,
+.run-offers > .btn {
+  margin: var(--sp-2) var(--sp-4);
+}
+.run-form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.run-form .org-form {
+  flex: 1;
+  max-width: 760px;
+  overflow: auto;
+  padding: var(--sp-5);
+}
+.run-form .signin-row {
+  align-items: flex-start;
+}
+.run-form .signin-label {
+  width: 96px;
+  padding-top: 5px;
+}
+.run-form .signin-row .input {
+  width: 100%;
+}
+.run-form .signin-row p {
+  margin: var(--sp-1) 0 0;
+}
+.run-vars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  align-items: flex-start;
+}
+.run-var {
+  display: flex;
+  gap: var(--sp-2);
+  width: 100%;
+}
+.run-form .run-var .input:first-child {
+  flex: none;
+  width: 38%;
+}
+.run-check {
+  display: block;
+  padding: 4px 0;
+}
+.run-form-end {
+  display: flex;
+  flex: none;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-5);
+  border-top: var(--line-w) solid var(--c-line);
 }
 
 /* Arrows to what implements or overrides, and to what is overridden. The column keeps its width. */

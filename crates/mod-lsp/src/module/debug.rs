@@ -24,6 +24,41 @@ use super::{
 use crate::dap::{Dap, Event};
 use crate::servers::Language;
 
+/// Requests passed on as they are (`debug.request`).
+const MORE: &[&str] = &[
+    "setVariable",
+    "stepInTargets",
+    "restartFrame",
+    "dataBreakpointInfo",
+    "setDataBreakpoints",
+    "setFunctionBreakpoints",
+    "exceptionInfo",
+    "completions",
+    "redefineClasses",
+    "breakpointLocations",
+    "pauseAll",
+    "continueAll",
+    "continueOthers",
+    "source",
+];
+
+/// Classes a step goes through without stopping in.
+const STEP_OVER: &[&str] = &[
+    "java.*",
+    "javax.*",
+    "jdk.*",
+    "sun.*",
+    "com.sun.*",
+    "kotlin.*",
+    "org.springframework.*",
+    "org.apache.*",
+    "org.hibernate.*",
+    "*$$*",
+];
+
+/// Changes the settings of the Java debugger inside JDT LS.
+const DEBUG_SETTINGS: &str = "vscode.java.updateDebugSettings";
+
 /// The JDT LS command that starts a debug adapter (java-debug).
 pub(super) const START_DEBUG: &str = "vscode.java.startDebugSession";
 /// The Kotlin server's command for the same; its adapter knows Java too.
@@ -37,6 +72,7 @@ const MAX_EVENTS_PER_READ: usize = 500;
 struct Session {
     id: String,
     root: PathBuf,
+    lang: Language,
     host: String,
     port: u16,
     dap: Arc<Dap>,
@@ -53,6 +89,7 @@ impl Session {
         json!({
             "session": self.id,
             "root": self.root,
+            "language": self.lang,
             "host": self.host,
             "port": self.port,
             "state": if self.dap.is_closed() { "ended" } else { "attached" },
@@ -232,6 +269,9 @@ struct BreakpointParams {
 #[serde(deny_unknown_fields)]
 struct ExceptionParams {
     session: String,
+    /// Only these exceptions (and those below them); every one when empty.
+    #[serde(default)]
+    classes: Option<Vec<String>>,
     #[serde(default)]
     filters: Vec<String>,
 }
@@ -242,6 +282,18 @@ struct ThreadParams {
     session: String,
     #[serde(default)]
     thread: Option<i64>,
+    /// Step into this one of the calls of the line (`stepInTargets`).
+    #[serde(default)]
+    target: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoreParams {
+    session: String,
+    request: String,
+    #[serde(default)]
+    arguments: Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -362,6 +414,8 @@ fn frames(body: &Value) -> Vec<Value> {
                         "column": f.get("column"),
                         "path": f.pointer("/source/path"),
                         "source": f.pointer("/source/name"),
+                        "reference": f.pointer("/source/sourceReference"),
+                        "hint": f.get("presentationHint"),
                     })
                 })
                 .collect()
@@ -379,6 +433,10 @@ fn variables(body: &Value) -> Vec<Value> {
                         "name": v.get("name"),
                         "value": v.get("value"),
                         "type": v.get("type"),
+                        "named": v.get("namedVariables"),
+                        "indexed": v.get("indexedVariables"),
+                        "expression": v.get("evaluateName"),
+                        "hint": v.get("presentationHint"),
                         "reference": v.get("variablesReference").and_then(Value::as_i64).unwrap_or(0),
                     })
                 })
@@ -389,6 +447,37 @@ fn variables(body: &Value) -> Vec<Value> {
 
 /// Only loopback hosts: a JVM in a container is reached through a port
 /// published on this machine.
+/// Whether a program of this computer waits at `port`. It is looked up, not
+/// tried: a JVM that waits for a debugger takes one connection, and a knock
+/// would use it up.
+fn listening(port: u16) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // `local address:port` in hexadecimal, and state 0A: listening.
+        let end = format!(":{port:04X}");
+        ["/proc/net/tcp", "/proc/net/tcp6"].iter().any(|f| {
+            std::fs::read_to_string(f).is_ok_and(|t| {
+                t.lines().any(|l| {
+                    let mut w = l.split_whitespace().skip(1);
+                    w.next().is_some_and(|a| a.ends_with(&end)) && w.nth(1) == Some("0A")
+                })
+            })
+        })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/sbin/lsof")
+            .args(["-nP", "-t", "-sTCP:LISTEN"])
+            .arg(format!("-iTCP:{port}"))
+            .output()
+            .is_ok_and(|o| !o.stdout.is_empty())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
+    }
+}
+
 fn local_host(host: Option<&str>) -> Result<String, PluginError> {
     let h = host
         .map(str::trim)
@@ -430,6 +519,17 @@ impl Inner {
     ) -> Result<Value, PluginError> {
         match command {
             "debug.attach" => self.debug_attach(params(p)?).await,
+            "debug.listening" => {
+                #[derive(Deserialize)]
+                struct L {
+                    port: u16,
+                }
+                let l: L = params(p)?;
+                let yes = tokio::task::spawn_blocking(move || listening(l.port))
+                    .await
+                    .unwrap_or_default();
+                Ok(json!({ "listening": yes }))
+            }
             "debug.sessions" => {
                 let all: Vec<Value> = lock(&self.debug.map)
                     .values()
@@ -447,9 +547,18 @@ impl Inner {
             "debug.exception_breakpoints" => {
                 let e: ExceptionParams = params(p)?;
                 let filters = exception_filters(&e.filters)?;
-                self.debug
-                    .get(&e.session)?
-                    .request("setExceptionBreakpoints", json!({ "filters": filters }))
+                let s = self.debug.get(&e.session)?;
+                if let Some(classes) = &e.classes {
+                    if s.lang != Language::Java {
+                        return Err(fail("this debugger stops at every exception or at none"));
+                    }
+                    self.debug_settings(
+                        &s.root,
+                        &json!({ "exceptionFilters": { "exceptionTypes": classes } }),
+                    )
+                    .await?;
+                }
+                s.request("setExceptionBreakpoints", json!({ "filters": filters }))
                     .await?;
                 Ok(json!({ "filters": filters }))
             }
@@ -476,8 +585,27 @@ impl Inner {
                 if dap_cmd != "pause" {
                     s.resumed.store(after, Ordering::SeqCst);
                 }
-                s.request(dap_cmd, json!({ "threadId": thread })).await?;
+                let mut args = json!({ "threadId": thread });
+                if let Some(target) = t.target {
+                    args["targetId"] = json!(target);
+                }
+                s.request(dap_cmd, args).await?;
                 Ok(json!({ "thread": thread, "after": after }))
+            }
+            "debug.request" => {
+                let m: MoreParams = params(p)?;
+                if !MORE.contains(&m.request.as_str()) {
+                    return Err(fail(format!(
+                        "`{}` cannot be sent to a debugger",
+                        m.request
+                    )));
+                }
+                let s = self.debug.get(&m.session)?;
+                let after = s.dap.last_event();
+                if m.request == "continueAll" || m.request == "restartFrame" {
+                    s.resumed.store(after, Ordering::SeqCst);
+                }
+                s.request(&m.request, m.arguments).await
             }
             "debug.threads" => {
                 let t: SessionParams = params(p)?;
@@ -668,6 +796,21 @@ impl Inner {
         }))
     }
 
+    async fn debug_settings(&self, root: &Path, settings: &Value) -> Result<(), PluginError> {
+        let server = self.debug_server(root).await?;
+        let _one = server.exec.lock().await;
+        // Without a level the debugger fails after it took the rest.
+        let mut settings = settings.clone();
+        settings["logLevel"] = json!("WARNING");
+        self.request(
+            &server,
+            "workspace/executeCommand",
+            json!({ "command": DEBUG_SETTINGS, "arguments": [settings.to_string()] }),
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn debug_attach(&self, a: AttachParams) -> Result<Value, PluginError> {
         let host = local_host(a.host.as_deref())?;
         let exceptions = exception_filters(a.exceptions.as_deref().unwrap_or_default())?;
@@ -724,6 +867,14 @@ impl Inner {
                 "port": a.port,
                 "timeout": timeout,
             });
+            let mut args = args;
+            if lang == Language::Java {
+                args["stepFilters"] = json!({
+                    "classNameFilters": STEP_OVER,
+                    "skipSynthetics": true,
+                    "skipStaticInitializers": true,
+                });
+            }
             async move {
                 dap.request("attach", args, DAP_TIMEOUT + Duration::from_millis(timeout))
                     .await
@@ -761,6 +912,7 @@ impl Inner {
         let session = Arc::new(Session {
             id: id.clone(),
             root: server.key.root.clone(),
+            lang,
             host,
             port: a.port,
             dap,
@@ -797,9 +949,44 @@ impl Inner {
 
 async fn first_thread(s: &Session) -> Result<i64, PluginError> {
     let body = s.request("threads", json!({})).await?;
-    body.pointer("/threads/0/id")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| fail("the debugged JVM has no threads"))
+    let all = body
+        .get("threads")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    choose_thread(&all).ok_or_else(|| fail("the debugged JVM has no threads"))
+}
+
+/// Which thread a pause shows: the one that runs `main`, else a server's or a
+/// pool's, and the JVM's own housekeeping only when nothing else is there.
+fn choose_thread(all: &[Value]) -> Option<i64> {
+    const JVM: &[&str] = &[
+        "Reference Handler",
+        "Finalizer",
+        "Signal Dispatcher",
+        "Common-Cleaner",
+        "Notification Thread",
+        "Attach Listener",
+        "Service Thread",
+        "Monitor Deflation Thread",
+        "DestroyJavaVM",
+    ];
+    let name = |t: &Value| {
+        let n = t["name"].as_str().unwrap_or_default().to_owned();
+        n.strip_prefix("Thread [")
+            .and_then(|n| n.strip_suffix(']'))
+            .map_or(n.clone(), str::to_owned)
+    };
+    all.iter()
+        .find(|t| name(t) == "main")
+        .or_else(|| {
+            all.iter().find(|t| {
+                let n = name(t);
+                !JVM.contains(&n.as_str()) && !n.contains("Compiler")
+            })
+        })
+        .or_else(|| all.first())
+        .and_then(|t| t["id"].as_i64())
 }
 
 /// The top frame of the stopped thread, for evaluation.
@@ -879,5 +1066,30 @@ mod tests {
         assert_eq!(frames(&st)[0]["path"], "/r/Loop.java");
         let vars = json!({ "variables": [{ "name": "n", "value": "3", "type": "int", "variablesReference": 0 }] });
         assert_eq!(variables(&vars)[0]["value"], "3");
+    }
+
+    #[test]
+    fn a_waiting_port_is_seen_without_a_knock() {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(listening(port));
+        assert!(l.accept().is_err(), "nothing connected");
+        drop(l);
+        assert!(!listening(port));
+    }
+
+    #[test]
+    fn a_pause_shows_a_thread_of_the_application() {
+        let t = |id: i64, name: &str| json!({ "id": id, "name": name });
+        let pool = [
+            t(1, "Thread [Reference Handler]"),
+            t(2, "Thread [http-nio-1]"),
+        ];
+        assert_eq!(choose_thread(&pool), Some(2));
+        let main = [t(2, "Thread [http-nio-1]"), t(3, "Thread [main]")];
+        assert_eq!(choose_thread(&main), Some(3));
+        assert_eq!(choose_thread(&pool[..1]), Some(1));
+        assert_eq!(choose_thread(&[]), None);
     }
 }

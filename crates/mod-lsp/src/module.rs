@@ -66,6 +66,7 @@ pub const COMMANDS: &[&str] = &[
     "lsp.configure",
     "lsp.install",
     "debug.attach",
+    "debug.listening",
     "debug.sessions",
     "debug.breakpoints",
     "debug.exception_breakpoints",
@@ -81,6 +82,7 @@ pub const COMMANDS: &[&str] = &[
     "debug.evaluate",
     "debug.events",
     "debug.disconnect",
+    "debug.request",
 ];
 
 /// Where the pinned tools come from, with the hosts those send us on to.

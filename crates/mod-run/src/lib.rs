@@ -14,6 +14,7 @@
 
 mod detect;
 mod governor;
+mod ides;
 mod jvm;
 mod logs;
 mod profile;
@@ -45,6 +46,8 @@ pub const COMMANDS: &[&str] = &[
     "run.layer.list",
     "run.secret.set",
     "run.detect",
+    "run.ides",
+    "run.adopt",
     "run.env",
     "run.plan",
     "run.start",

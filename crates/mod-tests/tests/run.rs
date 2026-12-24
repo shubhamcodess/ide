@@ -62,6 +62,7 @@ fn maven_plan_selects_modules_classes_and_methods() {
         &work,
         "run-1",
         1000,
+        &runner::Fork::default(),
     )
     .unwrap();
     let args = p.spec.args.join(" ");
@@ -85,7 +86,16 @@ fn maven_plan_selects_modules_classes_and_methods() {
     );
 
     // Everything: no module list, no filter.
-    let all = runner::plan(&project, &[], None, &work, "run-2", 1000).unwrap();
+    let all = runner::plan(
+        &project,
+        &[],
+        None,
+        &work,
+        "run-2",
+        1000,
+        &runner::Fork::default(),
+    )
+    .unwrap();
     let args = all.spec.args.join(" ");
     assert!(!args.contains("-pl") && !args.contains("-Dtest"), "{args}");
     assert_eq!(all.report_dirs.len(), 3);
@@ -113,6 +123,7 @@ fn gradle_plan_uses_tasks_filters_and_its_own_report_folder() {
         &work,
         "run-1",
         1000,
+        &runner::Fork::default(),
     )
     .unwrap();
     let args = p.spec.args.join(" ");
@@ -496,4 +507,29 @@ async fn lenses_for_tests_and_mains() {
     assert_eq!(l[0]["target"]["module"], "app");
     assert_eq!(l[0]["target"]["launch"], "static");
     assert!(l[0]["run"].is_null());
+}
+
+#[test]
+fn debug_and_options_reach_the_forked_jvm() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::write(
+        t.path().join("pom.xml"),
+        "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>a</artifactId><version>1</version></project>",
+    )
+    .unwrap();
+    let project = mod_build::read(t.path()).unwrap().unwrap();
+    let fork = runner::Fork {
+        vm_args: vec!["-Da=x y".into()],
+        env: [("K".to_owned(), "v".to_owned())].into(),
+        debug_port: Some(5005),
+    };
+    let p = runner::plan(&project, &[], None, &t.path().join("w"), "r", 1000, &fork).unwrap();
+    let arg = p
+        .spec
+        .args
+        .iter()
+        .find(|a| a.starts_with("-Dmaven.surefire.debug="))
+        .unwrap();
+    assert!(arg.contains("\"-Da=x y\"") && arg.contains("suspend=y,address=127.0.0.1:5005"));
+    assert_eq!(p.spec.env["K"], "v");
 }

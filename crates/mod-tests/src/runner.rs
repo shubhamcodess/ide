@@ -44,6 +44,8 @@ pub struct Plan {
 const GRADLE_INIT: &str = r#"
 allprojects {
     tasks.withType(Test).configureEach { t ->
+        def jvm = new File(System.getProperty('tests.out'), '../jvmargs.txt')
+        if (jvm.exists()) { t.jvmArgs(jvm.readLines('UTF-8').findAll { it }); t.maxParallelForks = 1 }
         t.outputs.upToDateWhen { false }
         t.filter.failOnNoMatchingTests = false
         t.reports.junitXml.required = true
@@ -103,6 +105,27 @@ pub fn check(project: &Project, sel: &[Selector]) -> Result<(), TestError> {
     Ok(())
 }
 
+/// What the JVM of the tests gets besides the build's own settings.
+#[derive(Debug, Clone, Default)]
+pub struct Fork {
+    pub vm_args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    /// Waits for a debugger on this local port.
+    pub debug_port: Option<u16>,
+}
+
+impl Fork {
+    fn options(&self) -> Vec<String> {
+        let mut all = self.vm_args.clone();
+        if let Some(p) = self.debug_port {
+            all.push(format!(
+                "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:{p}"
+            ));
+        }
+        all
+    }
+}
+
 /// The job that runs `sel` in `project` (everything when `sel` is empty).
 /// `work` is a fresh folder of this run.
 ///
@@ -115,6 +138,7 @@ pub fn plan(
     work: &Path,
     job: &str,
     timeout_ms: u64,
+    fork: &Fork,
 ) -> Result<Plan, TestError> {
     check(project, sel)?;
     let (program, mut args) = mod_build::classpath::tool_launcher(project)
@@ -191,6 +215,22 @@ pub fn plan(
                 args.push("-Dsurefire.failIfNoSpecifiedTests=false".to_owned());
                 args.push("-DfailIfNoTests=false".to_owned());
             }
+            let options = fork.options();
+            if !options.is_empty() {
+                // Surefire adds this to its fork whatever the build says in
+                // `argLine`; it also means one fork and no time limit.
+                let quoted: Vec<String> = options
+                    .iter()
+                    .map(|o| {
+                        if o.contains(char::is_whitespace) {
+                            format!("\"{o}\"")
+                        } else {
+                            o.clone()
+                        }
+                    })
+                    .collect();
+                args.push(format!("-Dmaven.surefire.debug={}", quoted.join(" ")));
+            }
             let dirs = project
                 .modules
                 .iter()
@@ -208,6 +248,8 @@ pub fn plan(
         Tool::Gradle => {
             let init = work.join("tests.gradle");
             std::fs::write(&init, GRADLE_INIT).map_err(io(&init))?;
+            let jvm = work.join("jvmargs.txt");
+            std::fs::write(&jvm, fork.options().join("\n")).map_err(io(&jvm))?;
             let out = work.join("reports");
             if out.exists() {
                 std::fs::remove_dir_all(&out).map_err(io(&out))?;
@@ -245,7 +287,7 @@ pub fn plan(
             (vec![out], false)
         }
     };
-    let mut env = BTreeMap::new();
+    let mut env = fork.env.clone();
     if let Some(h) = java_home {
         env.insert("JAVA_HOME".to_owned(), h.to_string_lossy().into_owned());
     }

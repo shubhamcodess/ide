@@ -111,6 +111,7 @@ import { openPalette, openPicker, type PickItem } from "./palette";
 import { saveAppearancePref, saveAutoSave, savePreset } from "./prefs";
 import { askPull } from "./pulls";
 import { call } from "./rpc";
+import { runCommands } from "./runCommands";
 
 export interface Command {
   id: string;
@@ -722,6 +723,7 @@ export function commands(): Command[] {
       category: "Code",
       run: () => void runTestAtCursor(),
     },
+    ...runCommands,
     {
       id: "code.copyReference",
       title: "Copy reference",

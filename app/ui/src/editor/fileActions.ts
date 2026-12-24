@@ -11,7 +11,7 @@ import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
 import { askName, join, type Place, parseName, placesFor, sourceRoot } from "../views/newFile";
 import { applyEditSet, type Change, type EditSet } from "./apply";
-import { projectOf, runLens } from "./codeTools";
+import { projectOf } from "./codeTools";
 import { currentText } from "./compare";
 import { type DataFormat, dataFormat, formatJson, keyPath, layoutOf, sortProperties } from "./data";
 import type { Encoding, Pos } from "./doc";
@@ -405,12 +405,7 @@ export async function runTestsIn(f: FileAt) {
       notify({ kind: "info", text: `There are no tests in ${nameOf(f.path) || "this folder"}.` });
       return;
     }
-    await runLens({
-      line: 0,
-      kind: "folder",
-      title: `Run tests in ${nameOf(f.path) || nameOf(f.root)}`,
-      run: { command: "test.run", params: { path: root, tests } },
-    });
+    await (await import("./testing")).runTests(root, tests);
   } catch (e) {
     failed("The tests could not run")(e);
   }

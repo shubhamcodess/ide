@@ -77,7 +77,7 @@ import { type LocateKind, type Location, LspFile, langOf } from "./lsp";
 import { commentTokens, markup } from "./markup";
 import { editorMenu } from "./menu";
 import { goToDeclaration, isLibrary } from "./navigate";
-import { refreshRunLenses, runGutter } from "./runGutter";
+import { debugMarks, refreshRunLenses, runGutter, valueAt } from "./runGutter";
 import {
   autoSave,
   gitTick,
@@ -85,6 +85,7 @@ import {
   setActiveFile,
   setActiveSurface,
   setEncodings,
+  setSavedAt,
   stickyLinesOn,
   unsavedText,
   usageCounts,
@@ -509,7 +510,12 @@ export async function openSurface(
   /** Beans, endpoints and settings of a Spring application (spring.ts). */
   const maySpring = (lsp !== null && !build) || (isSpringConfig(path) && !isLibrary(root));
   let spring: import("./spring").Spring | null = null;
-  const about = maySpring ? async (at: number) => (await spring?.about(at)) ?? null : undefined;
+  const runs = doc.snap.language === "java" || doc.snap.language === "kotlin";
+  const about =
+    maySpring || runs
+      ? async (at: number) =>
+          (runs && (await valueAt(view.state, file, at))) || (await spring?.about(at)) || null
+      : undefined;
   const activate = () => {
     setActiveSurface(surface);
     setActiveFile({ root, path });
@@ -576,6 +582,7 @@ export async function openSurface(
       const at = view.state.doc;
       await doc.save();
       saved = at;
+      setSavedAt(Date.now());
       stuck = false;
       tellDirty();
     };
@@ -662,7 +669,7 @@ export async function openSurface(
         lsp ? inheritGutter(lsp, activate) : [],
         usesSlot.of([]),
         springSlot.of([]),
-        doc.snap.language === "java" || doc.snap.language === "kotlin" ? runGutter : [],
+        runs ? [debugMarks(file), runGutter] : [],
         who?.extension ?? [],
         changes?.extension ?? [],
         talkSlot.of([]),
