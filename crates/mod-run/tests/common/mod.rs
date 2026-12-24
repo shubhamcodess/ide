@@ -32,6 +32,10 @@ public class Svc {
             System.out.println("more=" + in.hasNextLine());
             System.exit(3);
         }
+        if (mode.equals("job")) {
+            System.out.println("job done");
+            return;
+        }
         System.out.println("GREETING=" + System.getenv("GREETING"));
         System.out.println("db.url=" + System.getProperty("db.url"));
         System.out.println("group.id=" + System.getProperty("group.id"));

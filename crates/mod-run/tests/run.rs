@@ -510,3 +510,176 @@ async fn stop_ends_the_build_before_a_start() {
     let again = call(&k, "run.stop", json!({ "run": "w/slow" })).await;
     assert_eq!(again["build_stopped"], false);
 }
+
+/// A saved group: a service in two of them, one that fails takes down only
+/// what needs it, and too little memory is said before anything starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn saved_groups() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let made = [
+        ("a", None),
+        ("b", Some("bad")),
+        ("bad", None),
+        ("c", Some("a")),
+    ];
+    for (name, dep) in made {
+        let mut p = profile(name);
+        p["depends_on"] = json!(dep.into_iter().collect::<Vec<_>>());
+        if name == "bad" {
+            p["props"] = json!({ "mode": "fail" });
+        }
+        call(&k, "run.profile.save", json!({ "profile": p })).await;
+    }
+    let save = |g: serde_json::Value| call(&k, "run.group.save", g);
+    save(json!({ "group": { "name": "All of it", "runs": ["b", "c", "gone"] } })).await;
+    save(json!({ "group": { "name": "Small", "runs": ["a"] } })).await;
+    let e = err(&k, "run.group.save", json!({ "group": { "name": " x" } })).await;
+    assert!(e.contains("needs a name"), "{e}");
+
+    let l = call(&k, "run.group.list", json!({})).await;
+    let all = &l["groups"][0];
+    assert_eq!(all["name"], "All of it");
+    let runs = all["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 5, "{l}");
+    assert!(runs.iter().any(|r| r["name"] == "a" && r["needed"] == true));
+    assert!(
+        runs.iter()
+            .any(|r| r["name"] == "gone" && r["missing"] == true)
+    );
+    let need = all["need_mb"].as_u64().unwrap();
+
+    // Not enough memory: nothing was started.
+    let gov = call(&k, "run.governor", json!({})).await;
+    let used = gov["governor"]["used_mb"].as_u64().unwrap();
+    common::set(&k, "resources.memory_budget_mb", json!(used + need / 2));
+    let over = call(&k, "run.group.start", json!({ "group": "All of it" })).await;
+    assert_eq!(over["admission"]["admission"], "over_budget", "{over}");
+    let now = call(&k, "run.list", json!({})).await;
+    assert!(
+        now["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] != "running")
+    );
+    common::set(&k, "resources.memory_budget_mb", json!(64_000));
+
+    call(&k, "run.group.start", json!({ "group": "Small" })).await;
+    let g = call(
+        &k,
+        "run.group.start",
+        json!({ "group": "All of it", "debug": true }),
+    )
+    .await;
+    let named = |list: &str| -> Vec<&str> {
+        g[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["run"].as_str().unwrap())
+            .collect()
+    };
+    assert_eq!(named("started"), ["a", "c"], "{g}");
+    assert_eq!(g["started"][0]["already_running"], true);
+    assert!(g["started"][1]["debug_port"].as_u64().is_some(), "{g}");
+    assert!(g["started"][1]["ready_ms"].as_u64().is_some(), "{g}");
+    assert_eq!(named("failed"), ["gone", "bad"], "{g}");
+    assert_eq!(g["skipped"], json!([{ "run": "b", "because": "bad" }]));
+
+    // `c` runs only here; the other group's `a` is not in this one.
+    save(json!({ "group": { "name": "All of it", "runs": ["a", "c"] } })).await;
+    save(json!({ "group": { "name": "Little", "runs": ["a"] }, "was": "Small" })).await;
+    let s = call(&k, "run.group.stop", json!({ "group": "Little" })).await;
+    assert_eq!(
+        s["kept"],
+        json!([{ "run": "a", "for": "All of it" }]),
+        "{s}"
+    );
+    let s = call(&k, "run.group.stop", json!({ "group": "All of it" })).await;
+    assert_eq!(s["stopped"].as_array().unwrap().len(), 2, "{s}");
+    let l = call(&k, "run.group.list", json!({})).await;
+    let names: Vec<&str> = l["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["All of it", "Little"]);
+    call(&k, "run.group.remove", json!({ "group": "Little" })).await;
+    let e = err(&k, "run.group.start", json!({ "group": "Little" })).await;
+    assert!(e.contains("no profiles"), "{e}");
+}
+
+/// Stop while the group still starts: what runs ends and nothing follows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_is_stopped_while_it_starts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = std::sync::Arc::new(start(tmp.path()).await);
+    let mut slow = profile("slow");
+    slow["ready"] = json!({ "log": "never said", "timeout_ms": 60_000 });
+    let mut after = profile("after");
+    after["depends_on"] = json!(["slow"]);
+    for p in [slow, after] {
+        call(&k, "run.profile.save", json!({ "profile": p })).await;
+    }
+    call(
+        &k,
+        "run.group.save",
+        json!({ "group": { "name": "g", "runs": ["after"] } }),
+    )
+    .await;
+    call(
+        &k,
+        "run.group.save",
+        json!({ "group": { "name": "g", "runs": ["slow", "after"] } }),
+    )
+    .await;
+    let other = std::sync::Arc::clone(&k);
+    let starting =
+        tokio::spawn(async move { call(&other, "run.group.start", json!({ "group": "g" })).await });
+    let step = async || call(&k, "run.group.list", json!({})).await["groups"][0]["step"].clone();
+    for _ in 0..200 {
+        if step().await["doing"] == "waiting" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(step().await, json!({ "doing": "waiting", "run": "slow" }));
+    let e = err(&k, "run.group.start", json!({ "group": "g" })).await;
+    assert!(e.contains("starting already"), "{e}");
+    call(&k, "run.group.stop", json!({ "group": "g" })).await;
+    let g = starting.await.unwrap();
+    assert_eq!(g["cancelled"], true, "{g}");
+    assert_eq!(step().await, json!(null));
+    let now = call(&k, "run.list", json!({})).await;
+    assert!(
+        now["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] != "running"),
+        "{now}"
+    );
+}
+
+/// One that does its work and ends did start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_in_a_group_may_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let mut job = profile("job");
+    job["props"] = json!({ "mode": "job" });
+    job["kind"] = json!("main");
+    for key in ["ready", "ports"] {
+        job.as_object_mut().unwrap().remove(key);
+    }
+    call(&k, "run.profile.save", json!({ "profile": job })).await;
+    let group = json!({ "group": { "name": "g", "runs": ["job"] } });
+    call(&k, "run.group.save", group).await;
+    for _ in 0..3 {
+        let g = call(&k, "run.group.start", json!({ "group": "g" })).await;
+        assert_eq!(g["failed"], json!([]), "{g}");
+        assert_eq!(g["started"][0]["run"], "job", "{g}");
+    }
+}

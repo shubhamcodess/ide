@@ -62,6 +62,8 @@ pub const COMMANDS: &[&str] = &[
     "containers.registry.login",
     "containers.secret.set",
     "containers.compose.up",
+    "containers.compose.services",
+    "containers.compose.stop",
     "containers.compose.down",
     "containers.compose.ps",
     "containers.compose.import",

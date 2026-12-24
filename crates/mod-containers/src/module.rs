@@ -365,6 +365,8 @@ pub(crate) async fn invoke(
         "containers.registry.login" => login_cmd(ctx, p),
         "containers.secret.set" => secret_cmd(ctx, p),
         "containers.compose.up" => compose_up(inner, ctx, p).await,
+        "containers.compose.services" => compose_services(p),
+        "containers.compose.stop" => compose_stop(inner, ctx, p).await,
         "containers.compose.down" => compose_down(inner, ctx, p).await,
         "containers.compose.ps" => compose_ps(inner, ctx, p).await,
         "containers.compose.import" => compose_import(ctx, p).await,
@@ -1598,9 +1600,58 @@ struct ComposeP {
     /// down: also the project's named volumes.
     #[serde(default)]
     volumes: bool,
+    /// up: what already runs stays as it is, and what the engine's own tool
+    /// made from this file is started, not made again.
+    #[serde(default)]
+    reuse: bool,
+    /// stop: the named services alone, not what they need.
+    #[serde(default)]
+    only: bool,
+}
+
+fn built_here(service: &str) -> PluginError {
+    fail(format!(
+        "{service}: services that build an image are not run here; run it from source as a run \
+         profile, or give it an image"
+    ))
 }
 
 fn read_compose(p: &ComposeP) -> R<compose::Project> {
+    let mut proj = parse_compose(p)?;
+    if p.services.is_empty() {
+        if let Some(b) = proj.builds.first() {
+            return Err(built_here(b));
+        }
+    } else {
+        let mut keep: Vec<String> = p.services.iter().map(|s| spec::sanitize(s)).collect();
+        let mut i = 0;
+        while i < keep.len() {
+            let deps = proj
+                .services
+                .iter()
+                .find(|s| s.name == keep[i])
+                .ok_or_else(|| {
+                    if proj.builds.contains(&keep[i]) {
+                        built_here(&keep[i])
+                    } else {
+                        fail(format!("no service `{}` in the compose file", keep[i]))
+                    }
+                })?
+                .depends_on
+                .clone();
+            for d in deps {
+                if !keep.contains(&d) {
+                    keep.push(d);
+                }
+            }
+            i += 1;
+        }
+        proj.services.retain(|s| keep.contains(&s.name));
+    }
+    Ok(proj)
+}
+
+fn parse_compose(p: &ComposeP) -> R<compose::Project> {
     let file = p.file.as_ref().ok_or_else(|| fail("file is required"))?;
     let file = if file.is_dir() {
         [
@@ -1621,34 +1672,20 @@ fn read_compose(p: &ComposeP) -> R<compose::Project> {
     let dir = file
         .parent()
         .map_or_else(|| PathBuf::from("."), std::path::Path::to_path_buf);
-    let mut proj = compose::parse(&text, &dir, p.project.as_deref(), &p.env).map_err(fail)?;
-    if !p.services.is_empty() {
-        let mut keep: Vec<String> = p.services.iter().map(|s| spec::sanitize(s)).collect();
-        let mut i = 0;
-        while i < keep.len() {
-            let deps = proj
-                .services
-                .iter()
-                .find(|s| s.name == keep[i])
-                .ok_or_else(|| fail(format!("no service `{}` in the compose file", keep[i])))?
-                .depends_on
-                .clone();
-            for d in deps {
-                if !keep.contains(&d) {
-                    keep.push(d);
-                }
-            }
-            i += 1;
-        }
-        proj.services.retain(|s| keep.contains(&s.name));
-    }
-    Ok(proj)
+    compose::parse(&text, &dir, p.project.as_deref(), &p.env).map_err(fail)
 }
 
 async fn compose_up(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let p: ComposeP = params(p)?;
-    let proj = read_compose(&p)?;
-    let started = run_many(inner, ctx, &p.ws, &proj.services, &p.pull, p.wait).await?;
+    let mut proj = read_compose(&p)?;
+    let mut started = if p.reuse {
+        reuse(inner, ctx, &p, &mut proj).await?
+    } else {
+        Vec::new()
+    };
+    if !proj.services.is_empty() {
+        started.extend(run_many(inner, ctx, &p.ws, &proj.services, &p.pull, p.wait).await?);
+    }
     Ok(json!({
         "project": proj.name,
         "network": proj.network,
@@ -1698,6 +1735,105 @@ fn project_name(p: &ComposeP) -> R<String> {
         (None, Some(_)) => Ok(read_compose(p)?.name),
         (None, None) => Err(fail("project or file is required")),
     }
+}
+
+/// The containers a project already has: left alone when they run, started
+/// when another tool made them. What is left in `proj` is to be made.
+async fn reuse(
+    inner: &Inner,
+    ctx: &ModuleContext,
+    p: &ComposeP,
+    proj: &mut compose::Project,
+) -> R<Vec<Value>> {
+    let (d, _) = connect(inner, ctx, true).await?;
+    let there = project_containers(&d, &proj.name, p.file.as_deref()).await?;
+    let mut out = Vec::new();
+    let mut had = Vec::new();
+    for s in spec::start_order(&proj.services).map_err(fail)? {
+        let Some(c) = there
+            .iter()
+            .find(|c| c["service"].as_str().map(spec::sanitize).as_deref() == Some(&s.name))
+        else {
+            continue;
+        };
+        let runs = c["state"] == "running";
+        if !runs && c["managed"] == true {
+            // Its file may have changed: the usual start compares.
+            continue;
+        }
+        let container = c["container"].as_str().unwrap_or_default();
+        if !runs {
+            d.restart_container(container, None::<q::RestartContainerOptions>)
+                .await
+                .map_err(err)?;
+        }
+        out.push(json!({
+            "name": s.name, "container": container, "id": c["id"], "ports": c["ports"],
+            "action": if runs { "already running" } else { "started" },
+        }));
+        had.push(s.name);
+    }
+    proj.services.retain(|s| !had.contains(&s.name));
+    for s in &mut proj.services {
+        s.depends_on.retain(|x| !had.contains(x));
+    }
+    Ok(out)
+}
+
+/// What a compose file holds, without asking the engine.
+fn compose_services(p: Value) -> R<Value> {
+    let p: ComposeP = params(p)?;
+    let proj = parse_compose(&p)?;
+    let services: Vec<Value> = proj
+        .services
+        .iter()
+        .map(|s| {
+            json!({
+                "name": s.name, "image": s.image, "depends_on": s.depends_on,
+                "memory_mb": s.memory_mb,
+                "ports": s.ports.iter().map(|p| p.host.unwrap_or(p.container)).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(json!({ "project": proj.name, "services": services, "builds": proj.builds }))
+}
+
+/// Stops services of a project and keeps their containers, whoever made them.
+async fn compose_stop(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let p: ComposeP = params(p)?;
+    let proj = read_compose(&p)?;
+    // Nothing to stop when no engine runs; never start one for this.
+    let Ok((d, _)) = connect(inner, ctx, false).await else {
+        return Ok(json!({ "project": proj.name, "stopped": [] }));
+    };
+    let there = project_containers(&d, &proj.name, p.file.as_deref()).await?;
+    let mut stopped = Vec::new();
+    // What needs others goes first.
+    for s in spec::start_order(&proj.services)
+        .map_err(fail)?
+        .iter()
+        .rev()
+        .filter(|s| !p.only || p.services.iter().any(|n| spec::sanitize(n) == s.name))
+    {
+        for c in there.iter().filter(|c| {
+            c["state"] == "running"
+                && c["service"].as_str().map(spec::sanitize).as_deref() == Some(&s.name)
+        }) {
+            let name = c["container"].as_str().unwrap_or_default().to_owned();
+            stop_one(
+                &d,
+                ctx,
+                c["ws"].as_str().unwrap_or_default(),
+                &name,
+                Some(10),
+                false,
+                false,
+            )
+            .await?;
+            stopped.push(name);
+        }
+    }
+    Ok(json!({ "project": proj.name, "stopped": stopped }))
 }
 
 async fn compose_down(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {

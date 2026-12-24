@@ -35,12 +35,12 @@ export function dismiss(id: number) {
   setShown((list) => list.filter((n) => n.id !== id));
 }
 
-export function notify(n: { kind?: NoteKind; text: string; actions?: NoteAction[] }) {
+export function notify(n: { kind?: NoteKind; text: string; actions?: NoteAction[] }): number {
   const last = shown().at(-1);
   // The same message twice in a row is one notification; with actions the newer one
   // takes its place, so its button acts on what just happened.
   if (last && last.text === n.text) {
-    if (!n.actions?.length) return;
+    if (!n.actions?.length) return last.id;
     dismiss(last.id);
   }
   const note: Note = {
@@ -56,6 +56,7 @@ export function notify(n: { kind?: NoteKind; text: string; actions?: NoteAction[
   // A notice with an action (Undo, Restore) stays long enough to use it.
   if (note.kind !== "error")
     setTimeout(() => dismiss(note.id), note.actions?.length ? ACTION_HIDE_MS : AUTO_HIDE_MS);
+  return note.id;
 }
 
 export function markRead() {

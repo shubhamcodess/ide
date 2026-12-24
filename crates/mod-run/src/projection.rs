@@ -14,7 +14,7 @@ fn seq(e: &LedgerEvent) -> i64 {
     i64::try_from(e.seq).unwrap_or(i64::MAX)
 }
 
-/// Tables `run_profiles`, `run_layers`.
+/// Tables `run_profiles`, `run_layers`, `run_groups`.
 #[derive(Debug, Default)]
 pub struct RunProjector;
 
@@ -33,6 +33,8 @@ impl Projector for RunProjector {
                 grp TEXT, body TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (ws, name));
            CREATE TABLE run_layers (scope TEXT NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL,
                 seq INTEGER NOT NULL, PRIMARY KEY (scope, name));",
+            "CREATE TABLE run_groups (ws TEXT NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL,
+                seq INTEGER NOT NULL, PRIMARY KEY (ws, name));",
         ]
     }
 
@@ -67,6 +69,20 @@ impl Projector for RunProjector {
                 tx.execute(
                     "DELETE FROM run_layers WHERE scope = ?1 AND name = ?2",
                     params![s(d, "scope").unwrap_or(""), s(d, "name").unwrap_or("")],
+                )?;
+            }
+            "run.group.saved" => {
+                if let Some(g) = d.get("group") {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO run_groups (ws, name, body, seq) VALUES (?1, ?2, ?3, ?4)",
+                        params![s(g, "ws").unwrap_or(""), s(g, "name").unwrap_or(""), g.to_string(), seq(e)],
+                    )?;
+                }
+            }
+            "run.group.removed" => {
+                tx.execute(
+                    "DELETE FROM run_groups WHERE ws = ?1 AND name = ?2",
+                    params![s(d, "ws").unwrap_or(""), s(d, "name").unwrap_or("")],
                 )?;
             }
             _ => {}

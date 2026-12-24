@@ -33,6 +33,7 @@ import { openView, uid } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
+import { pickFile } from "../core/pickFile";
 import { createRead, settle } from "../core/read";
 import { call } from "../core/rpc";
 import { message, repoHere } from "../core/running";
@@ -326,33 +327,6 @@ export function Containers(props: ViewProps) {
             ]
           : [],
     });
-  /** Files of the workspace by name; one is used at once. */
-  const pickFile = async (
-    names: string[],
-    none: string,
-    use: (f: { root: string; path: string }) => void,
-  ) => {
-    const found = await Promise.all(
-      names.map((n) =>
-        call<{ files: { root: string; path: string }[] }>("search.files", {
-          query: n,
-          limit: 60,
-          roots: props.ws.root ? [props.ws.root] : undefined,
-        }).then((r) => r.files.filter((f) => f.path.split("/").pop()?.toLowerCase().includes(n))),
-      ),
-    ).catch(() => []);
-    const files = [...new Map(found.flat().map((f) => [`${f.root}/${f.path}`, f])).values()];
-    const only = files[0];
-    if (!only) return notify({ kind: "info", text: none });
-    if (files.length === 1) return use(only);
-    openPicker({
-      title: "Which file",
-      placeholder: "File",
-      items: () =>
-        files.map((f) => ({ id: `${f.root}/${f.path}`, label: f.path, run: () => use(f) })),
-    });
-  };
-
   /** The IDE starts it itself; one that has to be built is left to the engine's own tool. */
   const startFile = async (f: { root: string; path: string }) => {
     try {

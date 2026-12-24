@@ -7,6 +7,7 @@
 import { createSignal } from "solid-js";
 import { inFolder, openView } from "./layout";
 import { notify } from "./notify";
+import { settle } from "./read";
 import { call, subscribe } from "./rpc";
 import { explain } from "./startFailure";
 
@@ -17,7 +18,7 @@ export interface PortSpec {
   fixed?: number | null;
   own?: boolean;
 }
-export type Kind = "main" | "spring_boot" | "kafka_streams" | "tests";
+export type Kind = "main" | "spring_boot" | "kafka_streams" | "tests" | "group";
 /** Everything a run setting holds (`run.profile.get`). */
 export interface Profile {
   name: string;
@@ -150,6 +151,65 @@ const readPicked = (): Record<string, string> => {
 };
 const [picked, setPicked] = createSignal(readPicked());
 
+/** One thing a group starts. */
+export interface GroupRun {
+  run: string;
+  name: string;
+  /** Not chosen: something in the group depends on it. */
+  needed?: boolean;
+  /** Its run setting was deleted. */
+  missing?: boolean;
+  expected_mb?: number;
+  depends_on?: string[];
+}
+export interface Group {
+  name: string;
+  ws: string;
+  /** Not saved: run settings name it themselves. */
+  saved: boolean;
+  runs: GroupRun[];
+  containers: string[];
+  compose: { file: string; services: string[] }[];
+  /** What a start may take. */
+  need_mb: number;
+  step?: { doing: "containers" | "building" | "waiting"; run?: string | null } | null;
+}
+export interface Governor {
+  budget_mb: number;
+  used_mb: number;
+  physical_mb: number;
+  /** Of what is used: the IDE itself, its language servers and builds. */
+  others_mb?: number;
+}
+export const [groups, setGroups] = createSignal<Group[]>([]);
+export const [governor, setGovernor] = createSignal<Governor | null>(null);
+/** A group as the top bar and its list start it. */
+export const groupConfig = (g: { ws: string; name: string }): Config => ({
+  run: `group:${g.ws ? `${g.ws}/` : ""}${g.name}`,
+  ws: g.ws,
+  name: g.name,
+  root: "",
+  kind: "group",
+});
+/** Groups with something of the open folder, and those that are still empty. */
+export const groupsHere = (): Config[] =>
+  groups()
+    .filter((g) => {
+      const of = configs().filter((c) => g.runs.some((r) => r.run === c.run));
+      return !of.length || of.some((c) => inFolder(c.root));
+    })
+    .map(groupConfig);
+/** Groups whose libraries are read before they can start, by their run. */
+export const [readying, setReadying] = createSignal<string[]>([]);
+const groupBehind = (c: Config) => groups().find((g) => groupConfig(g).run === c.run);
+/** How many of its services run. */
+export function groupLives(c: Config): { live: number; all: number; starting: boolean } {
+  const g = groupBehind(c);
+  const live = g?.runs.filter((r) => alive(runs().find((x) => x.run === r.run))).length ?? 0;
+  return { live, all: g?.runs.length ?? 0, starting: !!g?.step || readying().includes(c.run) };
+}
+export const openGroups = (run = "") => openView("rungroups", { singleton: true, props: { run } });
+
 export const configsOf = (root: string) => configs().filter((c) => c.root === root);
 export const runningOf = (c: Config | undefined) => runs().find((r) => r.run === c?.run);
 /** The setting the top bar starts for a repository: the one used last, else the first. */
@@ -164,6 +224,7 @@ export function pickedFor(root: string): Config | undefined {
   );
 }
 export function pick(c: Config) {
+  if (c.kind === "group") return stayWith(c.run);
   const next = { ...picked(), [c.root]: c.run };
   setPicked(next);
   localStorage.setItem(PICKED, JSON.stringify(next));
@@ -180,6 +241,8 @@ export function stayWith(run: string) {
 }
 /** The one kept although the open file is of another repository. */
 export const stayed = () => {
+  const g = groupsHere().find((x) => x.run === stays());
+  if (g) return g;
   const c = configs().find((x) => x.run === stays());
   return c && inFolder(c.root) && c.root !== repoHere()?.root ? c : undefined;
 };
@@ -266,11 +329,15 @@ export function testRunOf(c: Config): TestRun | undefined {
   return testsKey(t.root, t.tests) === testsKey(c.root, mine) ? t : undefined;
 }
 /** Whether there is something that Stop would stop, a build before a start too. */
+/** Its button starts it again; a group only starts what does not run yet. */
+export const again = (c: Config | undefined): boolean => c?.kind !== "group" && stoppable(c);
 export const stoppable = (c: Config | undefined): boolean =>
   !!c &&
   (c.kind === "tests"
     ? testRunOf(c)?.state === "running"
-    : alive(runningOf(c)) || !!preparing()[c.run]);
+    : c.kind === "group"
+      ? groupLives(c).live > 0 || groupLives(c).starting
+      : alive(runningOf(c)) || !!preparing()[c.run]);
 
 let hearing = false;
 export async function refreshRuns() {
@@ -280,13 +347,25 @@ export async function refreshRuns() {
       hearing = false;
     });
   }
-  const [p, r] = await Promise.all([
+  const [p, r, g] = await Promise.all([
     call<{ profiles: Config[] }>("run.profile.list", {}),
-    call<{ runs: Running[] }>("run.list", {}),
+    call<{ runs: Running[]; governor?: Governor }>("run.list", {}),
+    // Without it single applications still start.
+    call<{ groups: Group[] }>("run.group.list", {}).catch(() => ({ groups: [] })),
   ]);
   setConfigs(p.profiles);
   setRuns(r.runs);
+  setGovernor(r.governor ?? null);
+  setGroups((was) => settle(was, g.groups));
+  // What a group does right now, said at the service it is about.
+  const now: Record<string, string> = {};
+  for (const x of g.groups)
+    if (x.step?.run) now[x.step.run] = x.step.doing === "building" ? "Building" : "Starting";
+  for (const run of Object.keys(stepped)) if (!now[run]) tellRun(run, "");
+  for (const [run, text] of Object.entries(now)) if (stepped[run] !== text) tellRun(run, text);
+  stepped = now;
 }
+let stepped: Record<string, string> = {};
 
 export const profileOf = async (c: { run: string }) =>
   (await call<{ profile: Profile }>("run.profile.get", { run: c.run })).profile;
@@ -367,7 +446,9 @@ export async function configFor(root: string, main: string): Promise<Config> {
 }
 
 export const editConfigs = (root: string, run = "") =>
-  openView("runconfigs", { singleton: true, props: { root, run } });
+  run.startsWith("group:")
+    ? openGroups(run)
+    : openView("runconfigs", { singleton: true, props: { root, run } });
 
 /** What a failed start asks to be done first (the service names the command). */
 export function fixOf(e: unknown): { command: string; params: Record<string, unknown> } | null {
@@ -401,7 +482,7 @@ export async function repair(fix: { command: string; params: Record<string, unkn
 
 /** Since when what `preparing` says is so. */
 export const preparingSince: Record<string, number> = {};
-const say = (key: string, text: string) => {
+export const tellRun = (key: string, text: string) => {
   preparingSince[key] = Date.now();
   setPreparing((p) => {
     const next = { ...p };
@@ -449,6 +530,7 @@ export async function start(
     const p = await profileOf(c);
     return runTests(c.root, [{ module: p.module, class: p.main, method: p.method }], debug, p);
   }
+  if (c.kind === "group") return (await import("./groups")).startGroup(c.run, debug, force);
   if (preparing()[c.run]) return;
   pick(c);
   setShownRun(c.run);
@@ -458,10 +540,10 @@ export async function start(
   if (!props && !record) openView("run", { singleton: true, where: "bottom" });
   try {
     if (alive(runningOf(c))) {
-      say(c.run, "Stopping");
+      tellRun(c.run, "Stopping");
       await call("run.stop", { run: c.run }, 40_000);
     }
-    say(c.run, "Building");
+    tellRun(c.run, "Building");
     const ask = () =>
       call<Started>(
         "run.start",
@@ -482,10 +564,10 @@ export async function start(
     } catch (e) {
       const fix = fixOf(e);
       if (!fix) throw e;
-      say(c.run, "Reading the libraries");
+      tellRun(c.run, "Reading the libraries");
       await repair(fix);
       if (givenUp.has(c.run)) return;
-      say(c.run, "Building");
+      tellRun(c.run, "Building");
       r = await ask();
     }
     // Stop came between the build and the start.
@@ -500,7 +582,7 @@ export async function start(
       return;
     }
     if (debug && r.debug_port) {
-      say(c.run, "Attaching the debugger");
+      tellRun(c.run, "Attaching the debugger");
       const { attachWhenReady } = await import("../editor/debug");
       await attachWhenReady({
         name: c.name,
@@ -526,7 +608,7 @@ export async function start(
       ],
     });
   } finally {
-    say(c.run, "");
+    tellRun(c.run, "");
     void refreshRuns().catch(() => undefined);
   }
 }
@@ -556,6 +638,7 @@ export async function stopAll() {
 export const [runPanel, setRunPanel] = createSignal(false);
 
 export async function stop(c: Config) {
+  if (c.kind === "group") return (await import("./groups")).stopGroup(c.run);
   try {
     if (c.kind === "tests") {
       const t = testRun();
@@ -563,12 +646,12 @@ export async function stop(c: Config) {
       return;
     }
     if (preparing()[c.run]) givenUp.add(c.run);
-    say(c.run, "Stopping");
+    tellRun(c.run, "Stopping");
     await call("run.stop", { run: c.run }, 40_000);
   } catch (e) {
     notify({ kind: "error", text: `${c.name} could not be stopped: ${message(e)}` });
   } finally {
-    say(c.run, "");
+    tellRun(c.run, "");
     void refreshRuns().catch(() => undefined);
   }
 }

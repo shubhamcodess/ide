@@ -213,6 +213,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(() => import("./runConfigs"), "RunConfigs"),
   },
+  rungroups: {
+    title: "Service groups",
+    icon: "layers",
+    home: "main",
+    singleton: true,
+    component: pick(() => import("./runGroups"), "RunGroups"),
+  },
   spring: {
     title: "Spring",
     icon: "bean",

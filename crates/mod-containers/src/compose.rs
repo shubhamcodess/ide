@@ -22,6 +22,8 @@ pub struct Project {
     pub volumes: Vec<String>,
     /// Things left out, in words.
     pub ignored: Vec<String>,
+    /// Services that only say how their image is built: not run here.
+    pub builds: Vec<String>,
 }
 
 fn to_json(y: &Yaml) -> Value {
@@ -519,15 +521,14 @@ pub fn parse(
     let mut out = Vec::new();
     let mut named = Vec::new();
     let mut ignored = Vec::new();
+    let mut builds = Vec::new();
     for (svc, def) in services {
         let o = def
             .as_object()
             .ok_or_else(|| format!("{svc}: a service must be a mapping"))?;
         if o.contains_key("build") && !o.contains_key("image") {
-            return Err(format!(
-                "{svc}: services that build an image are not run here; run it from source as a \
-                 run profile, or give it an image"
-            ));
+            builds.push(sanitize(svc));
+            continue;
         }
         if o.contains_key("build") {
             ignored.push(format!("{svc}: build (the image is used)"));
@@ -678,13 +679,23 @@ pub fn parse(
         spec.validate().map_err(|e| format!("{svc}: {e}"))?;
         out.push(spec);
     }
-    crate::spec::start_order(&out)?;
+    // One that is built here may be needed by others: who starts them says so.
+    let known: Vec<Spec> = out
+        .iter()
+        .cloned()
+        .map(|mut s| {
+            s.depends_on.retain(|d| !builds.contains(d));
+            s
+        })
+        .collect();
+    crate::spec::start_order(&known)?;
     Ok(Project {
         name,
         network,
         services: out,
         volumes: named,
         ignored,
+        builds,
     })
 }
 
@@ -811,14 +822,15 @@ volumes:
         let dir = tempfile::tempdir().unwrap();
         let err = parse(FILE, dir.path(), None, &BTreeMap::new()).unwrap_err();
         assert!(err.contains("set PG_PASSWORD"), "{err}");
-        let err = parse(
+        let built = parse(
             "services:\n  app:\n    build: .\n",
             dir.path(),
             Some("x"),
             &BTreeMap::new(),
         )
-        .unwrap_err();
-        assert!(err.contains("build an image"));
+        .unwrap();
+        assert_eq!(built.builds, ["app"]);
+        assert!(built.services.is_empty());
         let vars = |k: &str| (k == "A").then(|| "1".to_owned());
         assert_eq!(
             interpolate("$A-${B-x}-${A:-y}-$$-${B:-}", &vars).unwrap(),

@@ -11,6 +11,7 @@ import {
   chosen,
   editConfigs,
   message,
+  openGroups,
   repoHere,
   repoName,
   runs,
@@ -86,6 +87,7 @@ export const runCommands: Command[] = [
     category: RUN,
     run: picked((c) => void stop(c)),
   },
+  { id: "run.groups", title: "Service groups", category: RUN, run: () => openGroups() },
   {
     id: "run.stopAll",
     title: "Stop everything that runs",

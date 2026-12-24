@@ -477,6 +477,72 @@ async fn run_group_with_a_container_and_a_jvm_service() {
     assert!(e.contains("no profiles"), "{e}");
 }
 
+/// A saved group with services of a compose file: what runs already stays as
+/// it is, what `docker compose` made is started and not made again, and a
+/// service that is only built does not stand in the way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_saved_group_uses_the_compose_file_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = FakeEngine::start(&tmp.path().join("engine.sock")).await;
+    engine.has_image("redis:7-alpine");
+    let k = start(tmp.path()).await;
+    set(&k, "containers.engine", json!(engine.host()));
+    let proj = jvm_project(tmp.path());
+    let file = tmp.path().join("shop/compose.yaml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        "services:\n  db:\n    image: postgres:16\n  cache:\n    image: redis:7-alpine\n    \
+         depends_on: [db]\n  app:\n    build: .\n    depends_on: [db]\n",
+    )
+    .unwrap();
+    let there = call(&k, "containers.compose.services", json!({"file": file})).await;
+    assert_eq!(there["builds"], json!(["app"]), "{there}");
+    assert_eq!(there["services"].as_array().unwrap().len(), 2, "{there}");
+    {
+        let mut st = engine.state.lock().unwrap();
+        by_compose(&mut st, "db", file.to_str().unwrap());
+        let db = st.containers.get_mut("db").unwrap();
+        db.body["Labels"]["com.docker.compose.service"] = json!("db");
+        db.running = false;
+    }
+    call(
+        &k,
+        "run.profile.save",
+        json!({"profile": {
+            "name": "orders", "root": proj.to_string_lossy(), "main": "demo.Svc",
+            "classpath": ["out"], "compile": false,
+            "ports": [{ "name": "http", "property": "server.port" }],
+            "ready": { "port": "http", "timeout_ms": 30000 },
+        }}),
+    )
+    .await;
+    call(
+        &k,
+        "run.group.save",
+        json!({"group": {"name": "Shop, all", "runs": ["orders"],
+            "compose": [{"file": file, "services": ["cache"]}]}}),
+    )
+    .await;
+    let g = call(&k, "run.group.start", json!({"group": "Shop, all"})).await;
+    assert_eq!(g["failed"], json!([]), "{g}");
+    let made: Vec<(&str, &str)> = g["containers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap(), c["action"].as_str().unwrap()))
+        .collect();
+    assert_eq!(made[0], ("db", "started"), "{g}");
+    assert_eq!(made[1], ("cache", "created"));
+    assert_eq!(g["started"][0]["run"], "orders");
+
+    let s = call(&k, "run.group.stop", json!({"group": "Shop, all"})).await;
+    assert_eq!(s["containers"].as_array().unwrap().len(), 2, "{s}");
+    let st = engine.state.lock().unwrap();
+    assert_eq!(st.containers.len(), 2, "stopped, not removed");
+    assert!(st.containers.values().all(|c| !c.running));
+}
+
 /// The engine (or its VM) starts when a container is needed and stops once
 /// none have run for the idle period.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -76,6 +76,9 @@ pub const COMMANDS: &[&str] = &[
     "run.request",
     "run.actuator",
     "run.address",
+    "run.group.save",
+    "run.group.remove",
+    "run.group.list",
     "run.group.start",
     "run.group.stop",
     "run.governor",
@@ -164,7 +167,13 @@ impl Module for RunModule {
                 fs: strings(&["repos:read", "worktrees:read", "cache:write"]),
                 process: true,
                 // Containers that start and stop with run groups.
-                commands: strings(&["containers.group.*"]),
+                commands: strings(&[
+                    "containers.profile.list",
+                    "containers.compose.*",
+                    "containers.list",
+                    "containers.start",
+                    "containers.stop",
+                ]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),

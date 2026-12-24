@@ -12,6 +12,7 @@ import { notify } from "../core/notify";
 import { holds } from "../core/places";
 import { call } from "../core/rpc";
 import {
+  again,
   allRunning,
   type Config,
   candidates,
@@ -144,7 +145,7 @@ export function RunBar() {
           ref={anchor}
           aria-haspopup="dialog"
           aria-expanded={runPanel()}
-          title={`${now() ? `${name()} in ${repoName(now()?.root ?? "")}${look().words ? `: ${look().words}` : ""}` : "Choose what to run"}${keyWords("run.choose")}`}
+          title={`${now() ? `${name()}${now()?.root ? ` in ${repoName(now()?.root ?? "")}` : ""}${look().words ? `: ${look().words}` : ""}` : "Choose what to run"}${keyWords("run.choose")}`}
           onClick={() => setRunPanel(!runPanel())}
         >
           <Show when={now()}>
@@ -152,7 +153,11 @@ export function RunBar() {
           </Show>
           <Icon name={iconFor(now())} size={14} />
           <Show when={stayed()}>
-            {(c) => <span class="truncate run-of">{repoName(c().root)}</span>}
+            {(c) => (
+              <Show when={c().root}>
+                <span class="truncate run-of">{repoName(c().root)}</span>
+              </Show>
+            )}
           </Show>
           <span class="truncate run-pick-name">{now()?.name ?? "Choose what to run"}</span>
           <Show when={look().short}>
@@ -163,12 +168,12 @@ export function RunBar() {
         <button
           type="button"
           class="icon-btn run-go"
-          aria-label={stoppable(now()) ? "Run again" : "Run"}
-          title={`${stoppable(now()) ? "Run again" : "Run"} ${name()}${keyWords("run.start")}`}
+          aria-label={again(now()) ? "Run again" : "Run"}
+          title={`${again(now()) ? "Run again" : "Run"} ${name()}${keyWords("run.start")}`}
           disabled={busy()}
           onClick={() => void go(false)}
         >
-          <Icon name={stoppable(now()) ? "reload" : "play"} />
+          <Icon name={again(now()) ? "reload" : "play"} />
         </button>
         <button
           type="button"

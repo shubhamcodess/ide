@@ -6,6 +6,7 @@
 import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from "solid-js";
 import { createStore, unwrap } from "solid-js/store";
 import { askConfirm } from "../core/confirm";
+import { renamedIn } from "../core/groups";
 import { setViewProps } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -281,6 +282,7 @@ export function RunConfigs(props: ViewProps) {
       const c = await saveProfile(p);
       // A new name is a new setting: the old one goes, and its place is kept.
       if (f.before && f.before !== p.name) {
+        await renamedIn(f.before, p.name);
         await call("run.profile.remove", { run: f.run });
         await refreshRuns();
       }

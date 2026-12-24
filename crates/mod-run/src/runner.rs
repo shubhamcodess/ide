@@ -19,8 +19,14 @@ use crate::logs::{Log, Sources};
 use crate::profile::{Effective, Kind, Launch, Layer, LayerSpec, PortSpec, Profile, secret_key_ok};
 use crate::{R, fail, now_ms, params, perf, sys};
 
+mod group;
+
 /// How long a start waits for readiness unless the profile says otherwise.
 const READY_TIMEOUT_MS: u64 = 120_000;
+/// How long a start waits for the end of the run before it.
+const ENDING: Duration = Duration::from_secs(12);
+/// One that waits for its debugger: a breakpoint may hold it while someone looks.
+const DEBUG_READY_MS: u64 = 3_600_000;
 /// Longest log line kept.
 const MAX_LINE_BYTES: usize = 16 * 1024;
 /// Extra memory a build-tool launch takes (the build tool's own JVM).
@@ -131,6 +137,8 @@ pub struct Runner {
     /// Serialises admission and spawn, so two starts cannot both fit.
     gate: tokio::sync::Mutex<()>,
     sources: Mutex<HashMap<PathBuf, Sources>>,
+    /// Groups that are starting, and what they do.
+    groups: Mutex<BTreeMap<String, group::Step>>,
 }
 
 impl fmt::Debug for Runner {
@@ -150,6 +158,7 @@ impl Runner {
             runs: Mutex::new(BTreeMap::new()),
             gate: tokio::sync::Mutex::new(()),
             sources: Mutex::new(HashMap::new()),
+            groups: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -324,8 +333,11 @@ pub(crate) async fn invoke(
             let p: P = params(p)?;
             Ok(json!({ "addresses": crate::network::addresses(p.port).await }))
         }
-        "run.group.start" => group_start(r, ctx, p).await,
-        "run.group.stop" => group_stop(r, ctx, p).await,
+        "run.group.save" => group::save(ctx, p).await,
+        "run.group.remove" => group::remove(ctx, p).await,
+        "run.group.list" => group::list(r, ctx).await,
+        "run.group.start" => group::start(r, ctx, p).await,
+        "run.group.stop" => group::stop_group(r, ctx, p).await,
         "run.governor" => Ok(governor_view(r, ctx)),
         other => Err(PluginError::UnknownCommand(other.to_owned())),
     }
@@ -1622,9 +1634,25 @@ async fn wait_ready(
                 .flatten()
         });
     let text = ready.log.clone();
-    let timeout = Duration::from_millis(ready.timeout_ms.unwrap_or(READY_TIMEOUT_MS));
+    let timeout = Duration::from_millis(if lock(&run.st).instance.suspend {
+        DEBUG_READY_MS
+    } else {
+        ready.timeout_ms.unwrap_or(READY_TIMEOUT_MS)
+    });
     loop {
-        let status = lock(&run.st).status;
+        let (status, exit) = {
+            let st = lock(&run.st);
+            (st.status, st.exit.and_then(|e| e.code))
+        };
+        // A program that did its work and ended, with nothing to be waited for.
+        if status == Status::Exited
+            && exit == Some(0)
+            && port.is_none()
+            && text.is_none()
+            && prof.kind != Kind::SpringBoot
+        {
+            return Ok(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        }
         if !status.alive() {
             let tail: Vec<String> = lock(&run.log)
                 .select(from_line, None, None, 30)
@@ -1727,6 +1755,13 @@ async fn start_one(
         return Err(fail("this profile holds tests: test.run runs them"));
     }
     let run = run_entry(r, ws, prof);
+    // One that is just ending is not one that runs.
+    let deadline = Instant::now() + ENDING;
+    while matches!(lock(&run.st).status, Status::Stopping | Status::Freezing)
+        && Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     {
         let st = lock(&run.st);
         if st.status.alive() {
@@ -2752,129 +2787,4 @@ async fn actuator(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
             Ok(json!({ "status": 404, "body": "", "has": has, "shows": shows, "context": context }))
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Groups
-
-#[derive(Debug, Deserialize)]
-struct GroupParams {
-    group: String,
-    #[serde(default)]
-    ws: Option<String>,
-    #[serde(default)]
-    force: bool,
-}
-
-/// Runs a containers command for a group, if the containers module is
-/// installed. `None` when it is not.
-async fn group_containers(ctx: &ModuleContext, command: &str, g: &GroupParams) -> R<Option<Value>> {
-    let ws = g.ws.clone().unwrap_or_default();
-    match ctx
-        .invoke(command, json!({ "ws": ws, "group": g.group }))
-        .await
-    {
-        Ok(v) => Ok(Some(v)),
-        Err(plugin_sdk::PluginError::UnknownCommand(_)) => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
-fn container_count(v: Option<&Value>) -> u64 {
-    v.and_then(|v| v.get("count"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-}
-
-async fn group_profiles(ctx: &ModuleContext, g: &GroupParams) -> R<(String, Vec<Profile>)> {
-    let ws = g.ws.clone().unwrap_or_default();
-    let rows = ctx
-        .query(
-            "SELECT body FROM run_profiles WHERE ws = ?1 AND grp = ?2 ORDER BY name",
-            vec![json!(ws), json!(g.group)],
-        )
-        .await?;
-    let profiles: Vec<Profile> = rows
-        .iter()
-        .filter_map(|r| r.get("body").and_then(Value::as_str))
-        .filter_map(|b| parse_profile(b).ok())
-        .collect();
-    if profiles.is_empty() {
-        return Err(fail(format!("no profiles in group `{}`", g.group)));
-    }
-    let mut order: Vec<Profile> = Vec::new();
-    for p in profiles {
-        for q in start_order(ctx, &ws, p).await? {
-            if !order.iter().any(|o| o.name == q.name) {
-                order.push(q);
-            }
-        }
-    }
-    Ok((ws, order))
-}
-
-async fn group_start(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
-    let g: GroupParams = params(p)?;
-    let started_at = Instant::now();
-    // Containers first (databases, caches, brokers), ready before the JVM
-    // services that use them.
-    let containers = group_containers(ctx, "containers.group.start", &g).await?;
-    let (ws, order) = match group_profiles(ctx, &g).await {
-        Ok(x) => x,
-        Err(_) if container_count(containers.as_ref()) > 0 => {
-            (g.ws.clone().unwrap_or_default(), Vec::new())
-        }
-        Err(e) => return Err(e),
-    };
-    let mut started = Vec::new();
-    for prof in &order {
-        let v = start_one(r, ctx, &ws, prof, &Instance::default(), g.force, true).await?;
-        if v.get("admission").is_some() {
-            return Ok(json!({
-                "group": g.group, "containers": containers.map(|c| c["started"].clone()),
-                "started": started, "stopped_at": prof.name, "admission": v,
-            }));
-        }
-        started.push(v);
-    }
-    let ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
-    Ok(json!({
-        "group": g.group,
-        "containers": containers.map(|c| c["started"].clone()),
-        "started": started,
-        "elapsed_ms": ms,
-    }))
-}
-
-async fn group_stop(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
-    let g: GroupParams = params(p)?;
-    let (ws, order) = match group_profiles(ctx, &g).await {
-        Ok(x) => x,
-        Err(e) => {
-            // A group of containers only.
-            let containers = group_containers(ctx, "containers.group.stop", &g).await?;
-            if container_count(containers.as_ref()) > 0 {
-                return Ok(
-                    json!({ "group": g.group, "stopped": [], "containers": containers.map(|c| c["stopped"].clone()) }),
-                );
-            }
-            return Err(e);
-        }
-    };
-    let mut stopped = Vec::new();
-    // Only the group's own runs: dependencies outside it may serve others.
-    for prof in order
-        .iter()
-        .rev()
-        .filter(|p| p.group.as_deref() == Some(g.group.as_str()))
-    {
-        if let Some(run) = r.run(&key_of(&ws, &prof.name)) {
-            stopped.push(stop(ctx, &run, Status::Stopping).await?);
-        }
-    }
-    // Containers after the services that use them.
-    let containers = group_containers(ctx, "containers.group.stop", &g).await?;
-    Ok(
-        json!({ "group": g.group, "stopped": stopped, "containers": containers.map(|c| c["stopped"].clone()) }),
-    )
 }

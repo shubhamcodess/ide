@@ -22,6 +22,7 @@ import { notify } from "../core/notify";
 import { holds } from "../core/places";
 import { call } from "../core/rpc";
 import {
+  again,
   alive,
   allRunning,
   broke,
@@ -33,8 +34,11 @@ import {
   configsOf,
   editConfigs,
   forgetTests,
+  groupLives,
+  groupsHere,
   lastFailure,
   message,
+  openGroups,
   pick,
   preparing,
   recentTests,
@@ -71,7 +75,13 @@ export const keyWords = (command: string) => {
 };
 
 export const iconFor = (c: { kind: string } | undefined): IconName =>
-  c?.kind === "tests" ? "flask" : c?.kind === "spring_boot" ? "bean" : "server";
+  c?.kind === "group"
+    ? "layers"
+    : c?.kind === "tests"
+      ? "flask"
+      : c?.kind === "spring_boot"
+        ? "bean"
+        : "server";
 
 export interface RunLook {
   /** Class of the dot: nothing, `live`, `wait`, `bad`, `held`. */
@@ -99,6 +109,13 @@ export function lookOf(c: Config | undefined): RunLook {
       return { dot: "bad", words: "The code does not compile", short: "build failed" };
     return { dot: "", words: "Stopped", short: "" };
   }
+  if (c.kind === "group") {
+    const { live, all, starting } = groupLives(c);
+    if (starting) return { dot: "wait", words: "Starting…", short: "Starting…" };
+    if (!live) return { dot: "", words: "", short: "" };
+    const words = live === all ? "All run" : `${live} of ${all} run`;
+    return { dot: "live", words, short: `${live}/${all}` };
+  }
   const r = runningOf(c);
   if (alive(r) && r) {
     if (r.status === "stopping") return { dot: "wait", words: "Stopping…", short: "Stopping…" };
@@ -117,6 +134,7 @@ export function lookOf(c: Config | undefined): RunLook {
       short: port ? `:${port}` : "",
     };
   }
+  if (r?.status === "frozen") return { dot: "", words: "Paused to free memory", short: "paused" };
   if (lastFailure[c.run]) return { dot: "bad", words: "Did not start", short: "did not start" };
   if (r?.status === "exited" && !broke(r)) return { dot: "", words: "Finished", short: "" };
   if (r?.status === "exited") return { dot: "bad", words: "Stopped by itself", short: "stopped" };
@@ -149,6 +167,7 @@ export function groupsOf(o: {
   root: string;
   find: string;
   running: Config[];
+  groups?: Config[];
   here: Config[];
   file: Row[];
   recent: Config[];
@@ -169,6 +188,7 @@ export function groupsOf(o: {
   const mains = new Set(o.here.map((c) => c.main).filter(Boolean));
   const fresh = (rows: Row[]) => rows.filter((r) => !r.main || !mains.has(r.main));
   return [
+    { title: "Groups", rows: once((o.groups ?? []).map(rowOf)) },
     { title: "Running", rows: once(o.running.map(rowOf)) },
     { title: repoName(o.root), rows: once(o.here.map(rowOf)) },
     { title: "In the open file", rows: once(fresh(o.file)) },
@@ -267,6 +287,7 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
       root: root(),
       find: find(),
       running: [...allRunning(), ...recentTests().filter(stoppable)],
+      groups: groupsHere(),
       here: configsOf(root()),
       file: file(),
       recent: recentTests().filter((c) => c.root === root()),
@@ -414,7 +435,7 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
                         <button type="button" class="run-row-name truncate" tabIndex={-1}>
                           {r.name}
                         </button>
-                        <Show when={r.root !== root()}>
+                        <Show when={r.root && r.root !== root()}>
                           <span class="meta truncate run-row-repo">{repoName(r.root)}</span>
                         </Show>
                         <span class="grow" />
@@ -431,15 +452,15 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
                             type="button"
                             class="icon-btn run-go"
                             tabIndex={-1}
-                            title={stoppable(r.config) ? "Run again" : "Run"}
-                            aria-label={`${stoppable(r.config) ? "Run again" : "Run"} ${r.name}`}
+                            title={again(r.config) ? "Run again" : "Run"}
+                            aria-label={`${again(r.config) ? "Run again" : "Run"} ${r.name}`}
                             disabled={!!preparing()[r.id]}
                             onClick={(e) => {
                               e.stopPropagation();
                               run(r, false);
                             }}
                           >
-                            <Icon name={stoppable(r.config) ? "reload" : "play"} size={13} />
+                            <Icon name={again(r.config) ? "reload" : "play"} size={13} />
                           </button>
                           <button
                             type="button"
@@ -524,12 +545,24 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
           class="menu-item"
           onClick={() => {
             const c = chosen();
-            editConfigs(c?.root ?? root(), c?.tests ? "" : c?.run);
+            editConfigs(c?.root || root(), c?.tests || c?.kind === "group" ? "" : c?.run);
             props.close();
           }}
         >
           <span class="grow">Edit run settings…</span>
           <Keys command="run.edit" />
+        </button>
+        <button
+          type="button"
+          class="menu-item"
+          onClick={() => {
+            const c = chosen();
+            openGroups(c?.kind === "group" ? c.run : "");
+            props.close();
+          }}
+        >
+          <span class="grow">Service groups…</span>
+          <Keys command="run.groups" />
         </button>
       </div>
     </>

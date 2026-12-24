@@ -833,8 +833,7 @@ impl Inner {
         if let Some(l) = a.language {
             return l;
         }
-        let kotlin = |f: &FileBreakpoints| f.path.extension().is_some_and(|e| e == "kt");
-        if a.breakpoints.iter().any(kotlin) {
+        if stops_in_kotlin(root, a.breakpoints.iter().map(|f| f.path.as_path())) {
             return Language::Kotlin;
         }
         if self.kotlin_program().is_err() {
@@ -1113,10 +1112,29 @@ async fn top_frame(s: &Session) -> Option<i64> {
     body.pointer("/stackFrames/0/id").and_then(Value::as_i64)
 }
 
+/// Whether it is to stop in Kotlin code of its own. The breakpoints of every
+/// project are sent; those of others say nothing about this one.
+fn stops_in_kotlin<'a>(root: &Path, mut files: impl Iterator<Item = &'a Path>) -> bool {
+    let real = root.canonicalize();
+    files.any(|f| {
+        f.extension().is_some_and(|e| e == "kt")
+            && (f.starts_with(root) || real.as_ref().is_ok_and(|r| f.starts_with(r)))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    #[test]
+    fn breakpoints_of_other_projects_do_not_choose_the_debugger() {
+        let kt = |p| stops_in_kotlin(Path::new("/w/orders"), [Path::new(p)].into_iter());
+        assert!(kt("/w/orders/src/main/kotlin/A.kt"));
+        assert!(!kt("/w/orders/src/main/java/A.java"));
+        assert!(!kt("/w/payments/src/main/kotlin/A.kt"));
+        assert!(!kt("/w/orders-api/src/A.kt"));
+    }
 
     fn ev(n: u64, event: &str, body: Value) -> Event {
         Event {
