@@ -1,0 +1,1 @@
+package org.junit.platform.launcher; public class TestIdentifier { public boolean isTest() { return false; } public String getDisplayName() { return null; } public java.util.Optional<org.junit.platform.engine.TestSource> getSource() { return null; } }

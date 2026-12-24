@@ -31,6 +31,7 @@ import {
   setRepoHere,
   showRun,
   start,
+  startCovered,
   stop,
 } from "../core/running";
 import { projectOf } from "../editor/codeTools";
@@ -99,6 +100,9 @@ export function RunBar() {
       items: [
         { label: "Run", run: () => void start(c) },
         { label: "Debug", run: () => void start(c, true) },
+        ...(c.kind === "tests"
+          ? [{ label: "Run with coverage", run: () => void startCovered(c) }]
+          : []),
         ...(alive(runningOf(c))
           ? [
               { label: "Stop", run: () => void stop(c) },

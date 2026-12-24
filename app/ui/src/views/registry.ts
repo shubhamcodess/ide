@@ -161,6 +161,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(() => import("./tests"), "TestsView"),
   },
+  coverage: {
+    title: "Coverage",
+    icon: "cover",
+    home: "bottom",
+    singleton: true,
+    component: pick(() => import("./coverage"), "CoverageView"),
+  },
   debugger: {
     title: "Debugger",
     icon: "bug",

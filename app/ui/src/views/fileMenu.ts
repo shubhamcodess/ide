@@ -184,6 +184,11 @@ export function keptItems(f: FileAt, info: FileInfo): MenuEntry[] {
   ];
 }
 
+const testItems = (f: FileAt): MenuEntry[] => [
+  { label: "Run its tests", run: () => void runTestsIn(f) },
+  { label: "Run its tests with coverage", run: () => void runTestsIn(f, true) },
+];
+
 /** The tree's items for a file or folder of this kind. */
 export function kindItems(t: FileAt & { dir: boolean }, module: boolean): MenuEntry[] {
   const f = { root: t.root, path: t.path };
@@ -192,7 +197,7 @@ export function kindItems(t: FileAt & { dir: boolean }, module: boolean): MenuEn
     const tests = /(^|\/)src\/[\w-]*test[\w-]*(\/|$)/i.test(t.path);
     return [
       { label: "Find in this folder…", run: () => findIn(f) },
-      ...(module || tests ? [{ label: "Run its tests", run: () => void runTestsIn(f) }] : []),
+      ...(module || tests ? testItems(f) : []),
       ...(src || module
         ? [
             {
@@ -222,7 +227,7 @@ export function kindItems(t: FileAt & { dir: boolean }, module: boolean): MenuEn
     const java = t.path.endsWith(".java");
     const test = isTest(t.path);
     return [
-      ...(test ? [{ label: "Run its tests", run: () => void runTestsIn(f) }] : []),
+      ...(test ? testItems(f) : []),
       { label: test ? "Go to the tested class" : "Go to test", run: () => void goToTest(f) },
       { label: "Copy as JSON", run: () => void copyAsJson(f) },
       {

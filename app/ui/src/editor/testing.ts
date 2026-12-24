@@ -93,9 +93,12 @@ export function isRunning(root: string, cls: string, method?: string): boolean {
 
 export const failed = (r: TestResult) => r.outcome === "failed" || r.outcome === "error";
 
+/** `cover`: see which lines they run. */
+type Way = boolean | "cover";
 interface Last {
   root: string;
   tests: Pick[];
+  cover: boolean;
   options?: Partial<Profile>;
 }
 let last: Last | null = null;
@@ -111,11 +114,13 @@ async function common(root: string): Promise<Partial<Profile> | undefined> {
 export async function runTests(
   root: string,
   tests: Pick[],
-  debug = false,
+  way: Way = false,
   options?: Partial<Profile>,
 ): Promise<void> {
+  const debug = way === true;
+  const cover = way === "cover";
   const o = options ?? (await common(root));
-  last = { root, tests, options: o };
+  last = { root, tests, options: o, cover };
   const picks = tests.filter((t) => t.module || t.class);
   openView("tests", { singleton: true, where: "bottom" });
   try {
@@ -126,7 +131,14 @@ export async function runTests(
     }
     const started = await call<TestRun>(
       "test.run",
-      { path: root, tests: picks, debug, vm_args: o?.vm_args ?? [], env: o?.env ?? {} },
+      {
+        path: root,
+        tests: picks,
+        debug,
+        coverage: cover,
+        vm_args: o?.vm_args ?? [],
+        env: o?.env ?? {},
+      },
       60_000,
     );
     setTestOutput([]);
@@ -144,6 +156,9 @@ export async function runTests(
       );
     }
     await follow(started.id);
+    const t = testRun();
+    if (cover && t?.id === started.id && t.coverage === "ready")
+      await (await import("./coverage")).covered(root, t.state === "passed");
   } catch (e) {
     notify({ kind: "error", text: `The tests of ${repoName(root)} did not run: ${message(e)}` });
   }
@@ -172,8 +187,15 @@ async function follow(id: number) {
   }
 }
 
-export function rerun(debug = false) {
-  if (last) void runTests(last.root, last.tests, debug, last.options);
+export const rerun = (debug = false) => again(debug || (last?.cover ?? false));
+/** The last tests once more, now with coverage. */
+export const rerunCovered = () => again("cover");
+function again(way: Way) {
+  if (!last) return;
+  if (way !== "cover") return void runTests(last.root, last.tests, way, last.options);
+  const { root, tests, options } = last;
+  // It may have to ask for the tool first.
+  void import("./coverage").then((c) => c.runCovered(root, tests, options));
 }
 
 export function rerunFailed(debug = false) {

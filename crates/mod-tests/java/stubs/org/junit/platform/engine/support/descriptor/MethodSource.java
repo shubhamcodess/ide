@@ -1,0 +1,1 @@
+package org.junit.platform.engine.support.descriptor; public class MethodSource implements org.junit.platform.engine.TestSource { public String getClassName() { return null; } public String getMethodName() { return null; } }

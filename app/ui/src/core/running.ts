@@ -99,6 +99,8 @@ export interface TestRun {
   root: string;
   tests: Pick[];
   state: string;
+  /** With coverage: `running`, then `ready` or `missing`. */
+  coverage?: string;
   elapsed_ms?: number | null;
   counts: Counts;
   results?: TestResult[];
@@ -283,6 +285,13 @@ interface Started {
   budget_mb?: number;
   already_running?: boolean;
   debug_port?: number | null;
+}
+
+/** Runs the tests of a setting and shows which lines they reach. */
+export async function startCovered(c: Config) {
+  const p = await profileOf(c);
+  const { runCovered } = await import("../editor/coverage");
+  return runCovered(c.root, [{ module: p.module, class: p.main, method: p.method }], p);
 }
 
 /** Compiles and starts it; one that runs is stopped first, as "Rerun" does. */

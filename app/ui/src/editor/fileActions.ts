@@ -386,7 +386,7 @@ export function testsUnder(d: Discovery, path: string) {
 }
 
 /** Runs the tests of a file, or of everything under a folder. */
-export async function runTestsIn(f: FileAt) {
+export async function runTestsIn(f: FileAt, cover = false) {
   try {
     const at = abs(f);
     // A folder is asked for by a file in it.
@@ -405,7 +405,8 @@ export async function runTestsIn(f: FileAt) {
       notify({ kind: "info", text: `There are no tests in ${nameOf(f.path) || "this folder"}.` });
       return;
     }
-    await (await import("./testing")).runTests(root, tests);
+    if (cover) await (await import("./coverage")).runCovered(root, tests);
+    else await (await import("./testing")).runTests(root, tests);
   } catch (e) {
     failed("The tests could not run")(e);
   }

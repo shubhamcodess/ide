@@ -44,6 +44,10 @@ pub struct Plan {
 const GRADLE_INIT: &str = r#"
 allprojects {
     tasks.withType(Test).configureEach { t ->
+        if (System.getProperty('tests.coverage') == 'true') {
+            // The project's own coverage would look at the same classes.
+            t.doFirst { t.extensions.findByName('jacoco')?.enabled = false }
+        }
         def jvm = new File(System.getProperty('tests.out'), '../jvmargs.txt')
         if (jvm.exists()) { t.jvmArgs(jvm.readLines('UTF-8').findAll { it }); t.maxParallelForks = 1 }
         t.outputs.upToDateWhen { false }
@@ -112,6 +116,8 @@ pub struct Fork {
     pub env: BTreeMap<String, String>,
     /// Waits for a debugger on this local port.
     pub debug_port: Option<u16>,
+    /// Our coverage agent is among `vm_args`: the build's own stays out.
+    pub coverage: bool,
 }
 
 impl Fork {
@@ -215,6 +221,9 @@ pub fn plan(
                 args.push("-Dsurefire.failIfNoSpecifiedTests=false".to_owned());
                 args.push("-DfailIfNoTests=false".to_owned());
             }
+            if fork.coverage {
+                args.push("-Djacoco.skip=true".to_owned());
+            }
             let options = fork.options();
             if !options.is_empty() {
                 // Surefire adds this to its fork whatever the build says in
@@ -263,6 +272,9 @@ pub fn plan(
                 init.to_string_lossy().into_owned(),
                 format!("-Dtests.out={}", out.display()),
             ]);
+            if fork.coverage {
+                args.push("-Dtests.coverage=true".to_owned());
+            }
             if modules.is_empty() {
                 args.push("test".to_owned());
             } else {

@@ -12,6 +12,9 @@
 //!   writes, per test, with the failure message, a trimmed stack trace and
 //!   the line in the test class where it failed.
 
+pub mod coverage;
+mod coverage_commands;
+pub mod coverage_tool;
 pub mod discover;
 pub mod lenses;
 mod module;

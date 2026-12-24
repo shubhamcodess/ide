@@ -249,6 +249,9 @@ agent edits and pull requests. No screen draws its own.
 - **No `<select>` of the browser or the system.** `kit/Select.tsx`: `Select` for one of a
   list, `Combo` for a box one types in that also knows good answers. Both open the app's own
   menu, as wide as the box, with a tick at what is chosen now.
+- **Coverage is a tint behind the line's number**, green, amber or red, from the theme. No
+  extra column. The words are on hover, what one can do on a click. Percentages never flatter:
+  not quite all is not 100 %.
 - **Run buttons in the code** are one joined control on the theme's soft accent, no
   border: run, debug, more. While it runs the same place says Stop with a red square; the
   control keeps its colour. Run and debug icons have the accent everywhere. Green and red

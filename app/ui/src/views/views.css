@@ -542,6 +542,19 @@
 .cm-host .cm-lineNumbers .cm-issue-line.error {
   font-weight: var(--w-title);
 }
+/* What the tests run: a tint behind the number, nothing beside the code. */
+.cm-host .cm-lineNumbers .cm-cover.full {
+  background: color-mix(in oklab, var(--c-ok) 14%, transparent);
+}
+.cm-host .cm-lineNumbers .cm-cover.part {
+  background: color-mix(in oklab, var(--c-warn) 24%, transparent);
+}
+.cm-host .cm-lineNumbers .cm-cover.none {
+  background: color-mix(in oklab, var(--c-danger) 20%, transparent);
+}
+.cm-host .cm-lineNumbers .cm-cover {
+  cursor: pointer;
+}
 /* The message beside the cursor's line: over empty space only, so it needs no line of its own. */
 .cm-issue-note {
   position: absolute;
@@ -4206,4 +4219,101 @@ button.log-ref:hover {
 .work-bar .choice {
   flex: none;
   width: 14ch;
+}
+
+/* Coverage */
+.cover-view fieldset {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+/* The rows leave room for the scrollbar; what stands above them does, too. */
+.cover-view .cover-heads,
+.cover-view .cover-total {
+  gap: var(--sp-2);
+  padding-right: calc(var(--sp-4) + 10px);
+}
+.cover-view [role="tree"],
+.cover-view [role="list"] {
+  overflow-y: scroll;
+}
+.cover-heads {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.cover-by {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.cover-by:hover,
+.cover-by.on {
+  color: var(--c-fg);
+}
+.cover-cell {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 178px;
+}
+.cover-meter {
+  flex: none;
+  width: 56px;
+  height: 3px;
+  background: color-mix(in oklab, var(--c-danger) 38%, transparent);
+}
+.cover-meter span {
+  display: block;
+  height: 100%;
+  background: var(--c-ok);
+}
+.cover-share {
+  width: 42px;
+  text-align: right;
+}
+.cover-of {
+  overflow: hidden;
+}
+.cover-row,
+.cover-total {
+  width: 100%;
+  gap: var(--sp-2);
+  padding-right: var(--sp-4);
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.cover-total {
+  flex: none;
+  padding-left: var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+  font-weight: var(--w-title);
+}
+.cover-row:focus-visible {
+  background: var(--c-accent-soft);
+  outline: 0;
+}
+.cover-twist {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-fg-3);
 }

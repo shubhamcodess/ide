@@ -522,6 +522,7 @@ fn debug_and_options_reach_the_forked_jvm() {
         vm_args: vec!["-Da=x y".into()],
         env: [("K".to_owned(), "v".to_owned())].into(),
         debug_port: Some(5005),
+        coverage: true,
     };
     let p = runner::plan(&project, &[], None, &t.path().join("w"), "r", 1000, &fork).unwrap();
     let arg = p
@@ -531,5 +532,6 @@ fn debug_and_options_reach_the_forked_jvm() {
         .find(|a| a.starts_with("-Dmaven.surefire.debug="))
         .unwrap();
     assert!(arg.contains("\"-Da=x y\"") && arg.contains("suspend=y,address=127.0.0.1:5005"));
+    assert!(p.spec.args.iter().any(|a| a == "-Djacoco.skip=true"));
     assert_eq!(p.spec.env["K"], "v");
 }

@@ -1,0 +1,1 @@
+package org.junit.platform.launcher; public interface TestExecutionListener { default void executionStarted(TestIdentifier id) {} default void executionFinished(TestIdentifier id, org.junit.platform.engine.TestExecutionResult r) {} }

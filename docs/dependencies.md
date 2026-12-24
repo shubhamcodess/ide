@@ -61,6 +61,7 @@ Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.
 | Tool | Why | Licence |
 |---|---|---|
 | Eclipse JDT LS 1.40.0, java-debug | Java code intelligence and debugging (ADR-0017, ADR-0025) | EPL-2.0, EPL-1.0 |
+| JaCoCo 0.8.16 (`org.jacoco.agent` runtime, `org.jacoco.cli` nodeps) | which lines the tests run, in Java and Kotlin (ADR-0066); 0.9 MB from Maven Central on the first use, checked by SHA-256 | EPL-2.0 (the CLI jar also holds ASM, BSD-3-Clause, and args4j, MIT) |
 | Kotlin server 271.4960.0 (JetBrains, alpha) | Kotlin code intelligence (ADR-0062); 370 MB from download.jetbrains.com, checked by SHA-256, run as published | repository Apache-2.0; parts are closed source, the archive names no licence of its own |
 | `kotlin-compiler-embeddable` (the project's own, never fetched by us) | compiles the Kotlin of mixed repositories for the Java server (ADR-0063); run from the local Maven repository or Gradle cache | Apache-2.0 |
 

@@ -30,6 +30,7 @@ import {
   repoName,
   saveProfile,
   start,
+  startCovered,
 } from "../core/running";
 import type { Var } from "../editor/envText";
 import { copyText } from "../editor/gitActions";
@@ -402,6 +403,16 @@ export function RunConfigs(props: ViewProps) {
     const c = configs().find((x) => x.run === f?.run);
     openContextMenu(left, bottom + 3, [
       { label: "Use in the top bar", disabled: !c, run: () => c && pick(c) },
+      ...(f?.profile.kind === "tests"
+        ? [
+            {
+              label: "Run with coverage",
+              disabled: !c || dirty(),
+              reason: "Save it first",
+              run: () => c && void startCovered(c),
+            },
+          ]
+        : []),
       { label: "Copy this setting", run: copy },
       {
         label: "Copy the command it starts",

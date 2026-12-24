@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import { openContextMenu } from "../core/menu";
 import { call } from "../core/rpc";
 import { repoName, type TestResult, testRun } from "../core/running";
+import { runCovered } from "../editor/coverage";
 import { copyText } from "../editor/gitActions";
 import { goTo } from "../editor/goto";
 import { relative } from "../editor/navigate";
@@ -10,6 +11,7 @@ import {
   failed,
   onSave,
   rerun,
+  rerunCovered,
   rerunFailed,
   runTests,
   setOnSave,
@@ -172,6 +174,11 @@ export function TestsView() {
     if (t) void runTests(t.root, [{ class: r.class, method: r.method }], debug);
   };
 
+  const cover = (r: { class: string; method?: string }) => {
+    const t = testRun();
+    if (t) void runCovered(t.root, [{ class: r.class, method: r.method }]);
+  };
+
   const Tool = (p: {
     icon: Parameters<typeof Icon>[0]["name"];
     title: string;
@@ -217,6 +224,13 @@ export function TestsView() {
           title="Debug the same tests"
           off={!testRun()}
           run={() => rerun(true)}
+        />
+        <Tool
+          icon="cover"
+          class="run-go"
+          title="Run the same tests with coverage"
+          off={!testRun() || running()}
+          run={rerunCovered}
         />
         <button
           type="button"
@@ -320,6 +334,7 @@ export function TestsView() {
                       openContextMenu(e.clientX, e.clientY, [
                         { label: "Run", run: () => again(t, false) },
                         { label: "Debug", run: () => again(t, true) },
+                        { label: "Run with coverage", run: () => cover(t) },
                         { label: "Go to the test", run: () => void open(t) },
                         "-",
                         {
@@ -352,6 +367,10 @@ export function TestsView() {
                       openContextMenu(e.clientX, e.clientY, [
                         { label: "Run the class", run: () => again({ class: cls }, false) },
                         { label: "Debug the class", run: () => again({ class: cls }, true) },
+                        {
+                          label: "Run the class with coverage",
+                          run: () => cover({ class: cls }),
+                        },
                       ]);
                     }}
                     onClick={() =>

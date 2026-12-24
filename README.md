@@ -124,6 +124,9 @@ returns its id; `test.status {id, wait_ms}` waits for it and returns live output
 then a result per test; `test.stop {id}` stops it.
 `test.lenses {path, file}` gives the run lenses of one file (test classes, test
 methods and `main` methods).
+Coverage: `test.run` with `coverage: true`, then `test.coverage {path}`, `test.coverage.file`,
+`test.coverage.tests` (which tests ran a line), `test.coverage.changed` and `test.coverage.export`
+(HTML or XML). JaCoCo is fetched by `test.coverage.install` (ADR-0066).
 
 Code changes: `lsp.code_actions`, `lsp.rename`, `lsp.extract {what: variable|method|...}`,
 `lsp.organize_imports` and `lsp.format` answer with an edit and never write a file;

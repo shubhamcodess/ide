@@ -22,6 +22,14 @@ pub const COMMANDS: &[&str] = &[
     "test.status",
     "test.stop",
     "test.lenses",
+    "test.coverage",
+    "test.coverage.changed",
+    "test.coverage.clear",
+    "test.coverage.export",
+    "test.coverage.file",
+    "test.coverage.install",
+    "test.coverage.tests",
+    "test.coverage.tool",
 ];
 
 const DEFAULT_TIMEOUT_MS: u64 = 30 * 60 * 1000;
@@ -34,16 +42,16 @@ const LIVE_LINES: usize = 2_000;
 const SHORT_LIVE_LINES: usize = 40;
 const SHORT_LINES: usize = 200;
 
-fn fail(msg: impl Into<String>) -> PluginError {
+pub(crate) fn fail(msg: impl Into<String>) -> PluginError {
     PluginError::Failed(msg.into())
 }
 
-fn params<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, PluginError> {
+pub(crate) fn params<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, PluginError> {
     let v = if v.is_null() { json!({}) } else { v };
     serde_json::from_value(v).map_err(|e| fail(format!("invalid parameters: {e}")))
 }
 
-fn dir(p: &Path) -> Result<PathBuf, PluginError> {
+pub(crate) fn dir(p: &Path) -> Result<PathBuf, PluginError> {
     if p.is_dir() {
         Ok(p.to_path_buf())
     } else {
@@ -74,7 +82,7 @@ fn so_far(live: &(Vec<PathBuf>, report::Snapshot)) -> Vec<TestResult> {
     out
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -103,6 +111,9 @@ struct RunParams {
     vm_args: Vec<String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
+    /// See which lines the tests run.
+    #[serde(default)]
+    coverage: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -163,6 +174,9 @@ struct Run {
     problems: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     debug_port: Option<u16>,
+    /// The run looks at coverage: `running`, `ready` or `missing`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coverage: Option<&'static str>,
     /// Where reports appear, and what was there before the run.
     #[serde(skip)]
     live: Option<Arc<(Vec<PathBuf>, report::Snapshot)>>,
@@ -202,6 +216,7 @@ pub struct TestsModule {
     jdks: OnceLock<Vec<Jdk>>,
     runs: Arc<Mutex<Runs>>,
     finished: Arc<Notify>,
+    pub(crate) covered: Arc<crate::coverage_commands::Covered>,
 }
 
 impl TestsModule {
@@ -214,6 +229,7 @@ impl TestsModule {
             jdks: OnceLock::new(),
             runs: Arc::new(Mutex::new(Runs::default())),
             finished: Arc::new(Notify::new()),
+            covered: Arc::default(),
         }
     }
 
@@ -223,7 +239,7 @@ impl TestsModule {
         Arc::new(Self::with_probe(Probe::from_env()))
     }
 
-    fn java_home(&self, ctx: &ModuleContext, root: &Path) -> Option<PathBuf> {
+    pub(crate) fn java_home(&self, ctx: &ModuleContext, root: &Path) -> Option<PathBuf> {
         let jdks = self.jdks.get_or_init(|| {
             let probe = ctx.data_dir("toolchains").map_or_else(
                 || self.probe.clone(),
@@ -303,10 +319,25 @@ impl TestsModule {
         } else {
             None
         };
+        let mut vm_args = p.vm_args;
+        let coverage = if p.coverage {
+            let jdk = java_home
+                .clone()
+                .ok_or_else(|| fail("coverage needs a JDK, and none was found"))?;
+            let c =
+                crate::coverage_commands::prepare(ctx, &self.covered, &project, &tests, &work, jdk)
+                    .await?;
+            // First, so that options of one's own win.
+            vm_args.splice(0..0, c.vm_args.iter().cloned());
+            Some(c)
+        } else {
+            None
+        };
         let fork = runner::Fork {
-            vm_args: p.vm_args,
+            vm_args,
             env: p.env,
             debug_port,
+            coverage: coverage.is_some(),
         };
         let plan = runner::plan(
             &project,
@@ -340,6 +371,7 @@ impl TestsModule {
             output_from: 0,
             problems: Vec::new(),
             debug_port,
+            coverage: coverage.as_ref().map(|_| "running"),
             live: None,
             job,
             stop_requested: false,
@@ -360,6 +392,7 @@ impl TestsModule {
         let ctx = ctx.clone();
         let runs = Arc::clone(&self.runs);
         let finished = Arc::clone(&self.finished);
+        let kept = Arc::clone(&self.covered);
         tokio::spawn(async move {
             let dirs = plan.report_dirs.clone();
             let before = if plan.shared_dirs {
@@ -398,6 +431,26 @@ impl TestsModule {
             .await;
             let (results, mut problems) =
                 read.unwrap_or_else(|e| (Vec::new(), vec![e.to_string()]));
+            let stopped = runs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .map
+                .get(&id)
+                .is_some_and(|r| r.stop_requested);
+            // An earlier coverage stays when this run gave none.
+            let covered = match coverage {
+                Some(c) if !stopped && result.is_ok() && !results.is_empty() => {
+                    match c.finish(&ctx, &kept).await {
+                        Ok(()) => Some("ready"),
+                        Err(e) => {
+                            problems.push(format!("The coverage could not be read: {e}"));
+                            Some("missing")
+                        }
+                    }
+                }
+                Some(_) => Some("missing"),
+                None => None,
+            };
             let mut summary = json!({ "run": id });
             {
                 let mut guard = runs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -420,6 +473,7 @@ impl TestsModule {
                         run.take_output(&r.output);
                     }
                     run.live = None;
+                    run.coverage = covered;
                     run.counts = counts;
                     run.results = results;
                     run.problems = problems;
@@ -429,6 +483,7 @@ impl TestsModule {
                         "state": run.state,
                         "counts": run.counts,
                         "elapsed_ms": run.elapsed_ms,
+                        "coverage": run.coverage,
                     });
                 }
             }
@@ -541,7 +596,7 @@ struct LensParams {
     file: PathBuf,
 }
 
-fn rel_of(root: &Path, file: &Path) -> String {
+pub(crate) fn rel_of(root: &Path, file: &Path) -> String {
     file.strip_prefix(root)
         .unwrap_or(file)
         .components()
@@ -630,11 +685,11 @@ impl Module for TestsModule {
                 on: strings(&["command:test.*"]),
             },
             permissions: plugin_sdk::Permissions {
-                network: Vec::new(),
+                network: strings(crate::coverage_tool::HOSTS),
                 secrets: Vec::new(),
-                fs: strings(&["worktrees:read", "toolchains:read", "cache:write"]),
+                fs: strings(&["worktrees:read", "toolchains:write", "cache:write"]),
                 process: true,
-                commands: Vec::new(),
+                commands: strings(&["git.diff"]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
@@ -681,6 +736,9 @@ impl Module for TestsModule {
             "test.run" => self.run(ctx, params(p)?).await,
             "test.status" => self.status(ctx, params(p)?).await,
             "test.stop" => self.stop(ctx, params(p)?).await,
+            c if c.starts_with("test.coverage") => {
+                crate::coverage_commands::invoke(self, ctx, c, p).await
+            }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }
@@ -723,6 +781,7 @@ mod output_tests {
             output_from: 0,
             problems: Vec::new(),
             debug_port: None,
+            coverage: None,
             live: None,
             job: String::new(),
             stop_requested: false,

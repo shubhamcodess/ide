@@ -78,7 +78,7 @@ Optional real-system tests run only when their variable is set:
 `JDTLS_HOME` (a JDT LS install), `JAVA_DEBUG_JAR` (the java-debug plugin jar),
 `KOTLIN_LSP_HOME` (an unpacked Kotlin server; the debug test also needs
 `KOTLIN_JARS`, the jars of a Kotlin compiler as a class path, its library second),
-`KAFKA_TEST_HOME` (a Kafka distribution), `KOTLIN_HOME` (a Kotlin compiler), `CONTAINERS_TEST_HOST` (a container
+`JACOCO_HOME` (a folder with JaCoCo's `agent.jar` and `cli.jar`), `KAFKA_TEST_HOME` (a Kafka distribution), `KOTLIN_HOME` (a Kotlin compiler), `CONTAINERS_TEST_HOST` (a container
 engine socket; read-only calls only). Set `CARGO_INCREMENTAL=0` on small
 disks and delete `target/release` after release runs.
 

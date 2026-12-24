@@ -50,6 +50,7 @@ import { Annotations, isAnnotated } from "./annotate";
 import { buildIssues } from "./buildErrors";
 import { goFromBuild, isBuildFile, isSpringConfig, modelProblems } from "./buildFile";
 import { ChangeMarks } from "./changeMarks";
+import { coverHover, coverMarks, coverMenu } from "./coverage";
 import {
   DocSession,
   type Fold,
@@ -658,18 +659,22 @@ export async function openSurface(
         lineNumbers({
           domEventHandlers: {
             // The coloured number of a line with a problem opens it, with its fixes.
-            click(v, line) {
+            click(v, line, e) {
               const at = issueOnLine(v.state, line.from, line.to);
-              if (at === null) return false;
+              if (at === null) return coverMenu(v, line.from, file, e as MouseEvent);
               openIssue(v, at);
               return true;
+            },
+            mouseover(v, line, e) {
+              coverHover(v, line.from, e);
+              return false;
             },
           },
         }),
         lsp ? inheritGutter(lsp, activate) : [],
         usesSlot.of([]),
         springSlot.of([]),
-        runs ? [debugMarks(file), runGutter] : [],
+        runs ? [debugMarks(file), runGutter, coverMarks(file)] : [],
         who?.extension ?? [],
         changes?.extension ?? [],
         talkSlot.of([]),

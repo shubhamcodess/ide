@@ -3526,10 +3526,12 @@ dependencies = [
 name = "mod-tests"
 version = "0.1.0"
 dependencies = [
+ "core-fetch",
  "core-kernel",
  "core-secrets",
  "core-settings",
  "mod-build",
+ "mod-git",
  "mod-lang-java",
  "mod-lang-kotlin",
  "mod-toolchains",
@@ -3538,6 +3540,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "similar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

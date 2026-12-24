@@ -118,7 +118,7 @@ fn launcher(
 /// # Errors
 /// No wrapper and no build tool on `PATH`.
 pub fn tool_launcher(project: &Project) -> Result<(PathBuf, Vec<String>), BuildError> {
-    match project.tool {
+    let (program, mut args) = match project.tool {
         Tool::Maven => launcher(
             &project.root,
             "mvnw",
@@ -139,7 +139,18 @@ pub fn tool_launcher(project: &Project) -> Result<(PathBuf, Vec<String>), BuildE
                 &["gradle"]
             },
         ),
-    }
+    }?;
+    // Kotlin compiles in a process that all builds of the computer share.
+    // It would belong to the job that starts it, and be stopped with it while
+    // another job compiles.
+    args.push(
+        match project.tool {
+            Tool::Maven => "-Dkotlin.compiler.daemon=false",
+            Tool::Gradle => "-Pkotlin.compiler.execution.strategy=in-process",
+        }
+        .to_owned(),
+    );
+    Ok((program, args))
 }
 
 /// What a failed Maven or Gradle run says is wrong, from its last lines.
