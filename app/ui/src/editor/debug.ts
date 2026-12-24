@@ -248,6 +248,19 @@ const edit = (id: string, change: (s: Session) => void) =>
   );
 const living = () => Object.values(sessions).filter((s) => s.state !== "ended");
 
+/** A program is debugged: whoever talks to it may have to wait for a person. */
+export const debugging = () => living().length > 0;
+/** Where one of them stands now, if it does. */
+export function standing(): { id: string; at: string } | null {
+  const s = living().find((x) => x.state === "stopped");
+  const f = s?.frames[s.frame];
+  if (!s) return null;
+  return {
+    id: s.id,
+    at: f?.path ? `${f.path.replace(/^.*[\\/]/, "")}:${f.line}` : (f?.name ?? ""),
+  };
+}
+
 // --------------------------------------------------------------- breakpoints
 
 /** Those that stopped, of the ones others wait for. */

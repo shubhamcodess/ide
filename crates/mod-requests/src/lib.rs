@@ -19,6 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use tokio::sync::Notify;
+
 use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, Secret, async_trait};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -32,6 +34,8 @@ use sent::{Before, Sent};
 pub const COMMANDS: &[&str] = &[
     "requests.list",
     "requests.send",
+    "requests.wait",
+    "requests.stop",
     "requests.save",
     "requests.remove",
     "requests.restore",
@@ -87,9 +91,35 @@ struct Env {
     vars: Vec<Var>,
 }
 
+/// How long an answer may take, in seconds; 0 is without end.
+const TIMEOUT: &str = "requests.timeout_seconds";
+const TIMEOUT_SECONDS: u64 = 60;
+
+/// A request that waits for its answer.
+#[derive(Debug, Clone)]
+struct OnWay {
+    agent: ureq::Agent,
+    /// Told once it may take as long as it takes.
+    unhurried: Arc<Notify>,
+}
+type OnWays = Arc<Mutex<HashMap<String, OnWay>>>;
+/// Ends the request when nobody waits for it any more.
+struct Waiting {
+    ways: OnWays,
+    ticket: String,
+}
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if let Some(w) = lock(&self.ways).remove(&self.ticket) {
+            w.agent.shutdown();
+        }
+    }
+}
+
 /// The requests module.
 #[derive(Debug, Default)]
 pub struct RequestsModule {
+    on_way: OnWays,
     before: Mutex<Before>,
     /// Removed in this session, with their secrets, so that it can be undone.
     gone: Mutex<HashMap<String, (Request, Secrets)>>,
@@ -140,8 +170,12 @@ impl RequestsModule {
             env: String,
             #[serde(default)]
             from: String,
+            /// Names it for `requests.wait` and `requests.stop`.
             #[serde(default)]
-            timeout_ms: Option<u64>,
+            ticket: String,
+            /// Without a limit, such as while the program is debugged.
+            #[serde(default)]
+            unhurried: bool,
         }
         let p: P = params(p)?;
         let whole = self.whole(ctx, p.request, &p.from)?;
@@ -149,16 +183,47 @@ impl RequestsModule {
         let ready = model::ready(whole.clone(), &p.base, &vars).map_err(fail)?;
         let (host, port) = send::target(&ready.url).map_err(fail)?;
         ctx.check_network(&format!("{host}:{port}"))?;
-        let limit = Duration::from_millis(p.timeout_ms.unwrap_or(60_000).clamp(100, 600_000));
+        let seconds = ctx
+            .setting(TIMEOUT)
+            .and_then(|v| v.as_u64())
+            .unwrap_or(TIMEOUT_SECONDS);
         let to = ready
             .url
             .split(['?', '#'])
             .next()
             .unwrap_or_default()
             .to_owned();
-        let answer = tokio::task::spawn_blocking(move || send::send(&ready, limit))
-            .await
-            .map_err(|e| fail(e.to_string()))?;
+        let agent = send::agent(&ready).map_err(fail)?;
+        let way = OnWay {
+            agent: agent.clone(),
+            unhurried: Arc::new(Notify::new()),
+        };
+        let ticket = if p.ticket.is_empty() {
+            new_id('t')
+        } else {
+            p.ticket
+        };
+        lock(&self.on_way).insert(ticket.clone(), way.clone());
+        let waiting = Waiting {
+            ways: self.on_way.clone(),
+            ticket,
+        };
+        let too_long = async {
+            if seconds == 0 || p.unhurried {
+                std::future::pending::<()>().await;
+            }
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(seconds)) => {}
+                () = way.unhurried.notified() => std::future::pending().await,
+            }
+        };
+        let answer = tokio::select! {
+            r = tokio::task::spawn_blocking(move || send::send(&ready, &agent)) => {
+                r.map_err(|e| fail(e.to_string()))?
+            }
+            () = too_long => Err(format!("{host}:{port} did not answer within {seconds} s.")),
+        };
+        drop(waiting);
         let (shown, secrets) = model::hide(whole);
         let id = new_id('s');
         let got = answer.as_ref().ok();
@@ -400,6 +465,13 @@ impl Module for RequestsModule {
         }
     }
 
+    async fn deactivate(&self) {
+        let ways: Vec<OnWay> = lock(&self.on_way).drain().map(|(_, w)| w).collect();
+        for w in ways {
+            w.agent.shutdown();
+        }
+    }
+
     async fn invoke(&self, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
         #[derive(Deserialize)]
         struct At {
@@ -422,6 +494,21 @@ impl Module for RequestsModule {
                 Ok(json!({ "kept": kept, "envs": envs, "sent": sent }))
             }
             "requests.send" => self.send(ctx, p).await,
+            // It may take as long as it takes from now on.
+            "requests.wait" => {
+                let id = params::<At>(p)?.id.unwrap_or_default();
+                let way = lock(&self.on_way).get(&id).cloned();
+                if let Some(w) = &way {
+                    w.unhurried.notify_one();
+                }
+                Ok(json!({ "waits": way.is_some() }))
+            }
+            "requests.stop" => {
+                let id = params::<At>(p)?.id.unwrap_or_default();
+                let way = lock(&self.on_way).remove(&id);
+                let stopped = way.map(|w| w.agent.shutdown()).is_some();
+                Ok(json!({ "stopped": stopped }))
+            }
             "requests.save" => self.save(ctx, p).await,
             "requests.remove" => self.remove(ctx, p).await,
             "requests.restore" => self.restore(ctx, p).await,

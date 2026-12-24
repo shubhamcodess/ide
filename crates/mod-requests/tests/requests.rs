@@ -249,3 +249,68 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+/// Takes what comes and never answers; says when the other side is gone.
+fn silent() -> (String, std::sync::mpsc::Receiver<()>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let (gone, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let (mut s, gone) = (s.unwrap(), gone.clone());
+            std::thread::spawn(move || {
+                let mut buf = [0; 4096];
+                while s.read(&mut buf).unwrap_or(0) > 0 {}
+                let _ = gone.send(());
+            });
+        }
+    });
+    (base, told)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_has_its_time_and_all_of_it_while_debugging() {
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let k = Arc::new(start(dir.path(), &Arc::new(MemoryStore::default())).await);
+    let (base, gone) = silent();
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .set_user("requests.timeout_seconds", json!(1))
+        .unwrap();
+    let send = |ticket: &str, unhurried: bool| {
+        let (k, p) = (
+            k.clone(),
+            json!({ "request": { "method": "GET", "url": "/slow" }, "base": base,
+                    "ticket": ticket, "unhurried": unhurried }),
+        );
+        tokio::spawn(async move { ask(&k, "requests.send", p).await })
+    };
+    let ended = || gone.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    // In time, or told; and the connection is not left behind.
+    let e = send("a", false).await.unwrap().unwrap_err();
+    assert!(e.contains("did not answer within 1 s"), "{e}");
+    ended();
+
+    // Debugged from the start, or from then on: past the limit it still waits.
+    let (b, c) = (send("b", true), send("c", false));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let r = call(&k, "requests.wait", json!({ "id": "c" })).await;
+    assert_eq!(r["waits"], true);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(!b.is_finished() && !c.is_finished());
+
+    // Stopped by the person it ends at once, for the server too.
+    for (id, t) in [("b", b), ("c", c)] {
+        let r = call(&k, "requests.stop", json!({ "id": id })).await;
+        assert_eq!(r["stopped"], true);
+        let r = tokio::time::timeout(Duration::from_secs(5), t).await;
+        assert!(r.unwrap().unwrap().is_err());
+        ended();
+    }
+    let r = call(&k, "requests.stop", json!({ "id": "b" })).await;
+    assert_eq!(r["stopped"], false);
+}

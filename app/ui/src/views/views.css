@@ -3064,6 +3064,14 @@
     min-height: 0;
   }
 }
+.req-answer > .view-empty {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.req-answer > .view-empty > span {
+  flex: 0 0 100%;
+}
 .req-bad {
   color: var(--c-danger);
 }

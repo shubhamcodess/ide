@@ -140,7 +140,7 @@ fn words(e: ureq::Error, host: &str, port: u16) -> String {
             format!("{host}:{port} closed the connection without an answer.")
         }
         ureq::Error::HostNotFound => format!("No server is called {host}."),
-        ureq::Error::Timeout(_) => format!("{host}:{port} did not answer in time."),
+        ureq::Error::Timeout(_) => format!("{host}:{port} could not be reached in time."),
         ureq::Error::TooManyRedirects => {
             "It is sent on from address to address without end.".to_owned()
         }
@@ -148,12 +148,16 @@ fn words(e: ureq::Error, host: &str, port: u16) -> String {
     }
 }
 
-/// Sends it and waits for the answer. Blocks.
+/// To reach a server takes this long at most, however long its answer may take.
+const REACHED_WITHIN: Duration = Duration::from_secs(30);
+
+/// What sends a request; shutting it down ends the request at once. It has no
+/// limit for the answer: who asks knows how long that may take.
 ///
 /// # Errors
-/// Why there is no answer, in words.
-pub fn send(r: &Request, limit: Duration) -> Result<Value, String> {
-    let (host, port) = target(&r.url)?;
+/// An address that is none.
+pub fn agent(r: &Request) -> Result<ureq::Agent, String> {
+    let (host, _) = target(&r.url)?;
     let here = matches!(
         host.as_str(),
         "localhost" | "127.0.0.1" | "0.0.0.0" | "[::1]"
@@ -162,7 +166,7 @@ pub fn send(r: &Request, limit: Duration) -> Result<Value, String> {
         .provider(ureq::tls::TlsProvider::NativeTls)
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .build();
-    let agent = ureq::Agent::config_builder()
+    Ok(ureq::Agent::config_builder()
         .tls_config(tls)
         .proxy(if here {
             None
@@ -172,9 +176,18 @@ pub fn send(r: &Request, limit: Duration) -> Result<Value, String> {
         .http_status_as_error(false)
         .max_redirects(if r.follow { 10 } else { 0 })
         .allow_non_standard_methods(true)
-        .timeout_global(Some(limit))
+        .timeout_resolve(Some(REACHED_WITHIN))
+        .timeout_connect(Some(REACHED_WITHIN))
         .build()
-        .new_agent();
+        .new_agent())
+}
+
+/// Sends it and waits for the answer. Blocks.
+///
+/// # Errors
+/// Why there is no answer, in words.
+pub fn send(r: &Request, agent: &ureq::Agent) -> Result<Value, String> {
+    let (host, port) = target(&r.url)?;
     let has = |n: &str| {
         r.headers
             .iter()

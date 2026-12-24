@@ -3,8 +3,9 @@
  * environments, and what is being written. Secrets that are kept never come
  * here; `(kept)` stands for them, and `from` says to the daemon whose they are.
  */
-import { createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal } from "solid-js";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
+import { debugging } from "../editor/debug";
 import { copyText } from "../editor/gitActions";
 import { blank, KEPT, type Req, toCurl } from "./httpText";
 import { openView, ws } from "./layout";
@@ -52,7 +53,11 @@ export interface Draft {
   failed?: string;
   /** Since when it is on its way. */
   since?: number;
+  /** What the daemon calls it by meanwhile. */
+  ticket?: string;
 }
+/** The longest a timer can be. */
+const FOREVER_MS = 2 ** 31 - 1;
 
 interface Lists {
   place: string;
@@ -219,13 +224,24 @@ export async function send() {
       });
     }
   }
-  setDrafts(key, { since, failed: undefined });
+  const ticket = `${key}/${since}`;
+  setDrafts(key, { since, ticket, failed: undefined });
+  const unhurried = debugging();
+  // Debugged only after it was sent: from then on it has all the time too.
+  const follow = createRoot((end) => {
+    createEffect(() => {
+      if (!unhurried && debugging())
+        void call("requests.wait", { id: ticket }).catch(() => undefined);
+    });
+    return end;
+  });
   const mine = () => drafts[key]?.since === since;
   try {
     const answer = await call<Answer>(
       "requests.send",
-      { request: req, base: baseOf(req), env: envNow()?.id ?? "", from },
-      70_000,
+      { request: req, base: baseOf(req), env: envNow()?.id ?? "", from, ticket, unhurried },
+      // How long it may take is for the daemon to say.
+      FOREVER_MS,
     );
     answers.set(answer.sent, answer);
     const oldest = answers.keys().next().value;
@@ -237,12 +253,15 @@ export async function send() {
     }
   } catch (e) {
     if (mine()) setDrafts(key, { answer: undefined, failed: message(e), since: undefined });
+  } finally {
+    follow();
   }
   await refreshRequests().catch(() => undefined);
 }
-/** Waits no longer. */
+/** Waits no longer; the connection is closed. */
 export const giveUp = () => {
   const d = current();
+  if (d?.ticket) void call("requests.stop", { id: d.ticket }).catch(() => undefined);
   if (d) setDrafts(d.key, { since: undefined, failed: "You stopped waiting for the answer." });
 };
 

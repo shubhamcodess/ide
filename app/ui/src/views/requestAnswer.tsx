@@ -1,12 +1,15 @@
 /** What came back: how it went, the text laid out, the headers, and ways to copy it. */
 import { createMemo, createSignal, For, Show } from "solid-js";
+import { openSettings } from "../core/commands";
 import { type Answer, copyCurl, type Draft, giveUp } from "../core/http";
 import { kindOf, laidOut } from "../core/httpText";
+import { openView } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { saveText } from "../core/os";
 import { message } from "../core/running";
 import { bytes } from "../core/units";
+import { debugging, setShown, standing } from "../editor/debug";
 import { copyText } from "../editor/gitActions";
 import { CodeBox } from "../kit/CodeBox";
 import { Icon } from "../kit/icons";
@@ -14,6 +17,24 @@ import { Icon } from "../kit/icons";
 const [side, setSide] = createSignal<"body" | "headers">("body");
 /** As it came, not laid out. */
 const [raw, setRaw] = createSignal(false);
+
+const toDebugger = (id: string) => {
+  setShown(id);
+  openView("debugger", { singleton: true, where: "bottom" });
+};
+/** Nothing yet, or why there is no answer. */
+function Unanswered(props: { text?: string }) {
+  return (
+    <>
+      <span>{props.text ?? "The answer comes here."}</span>
+      <Show when={/did not answer within/.test(props.text ?? "")}>
+        <button type="button" class="btn sm" onClick={() => openSettings("HTTP requests")}>
+          Change the time limit
+        </button>
+      </Show>
+    </>
+  );
+}
 
 const header = (a: Answer, name: string) =>
   a.headers.find(([k]) => k.toLowerCase() === name)?.[1] ?? "";
@@ -78,8 +99,18 @@ export function RequestAnswer(props: { d: Draft }) {
         when={!props.d.since && a()}
         fallback={
           <div class="view-empty" classList={{ "req-bad": !!props.d.failed && !props.d.since }}>
-            <Show when={props.d.since} fallback={props.d.failed ?? "The answer comes here."}>
-              <span>Waiting for the answer…</span>
+            <Show when={props.d.since} fallback={<Unanswered text={props.d.failed} />}>
+              <span>
+                Waiting for the answer…
+                <Show when={debugging()}> There is no time limit while you debug.</Show>
+              </span>
+              <Show when={standing()}>
+                {(s) => (
+                  <button type="button" class="btn sm" onClick={() => toDebugger(s().id)}>
+                    Stopped at {s().at}
+                  </button>
+                )}
+              </Show>
               <button type="button" class="btn sm" onClick={giveUp}>
                 Stop waiting
               </button>

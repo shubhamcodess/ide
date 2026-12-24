@@ -133,6 +133,7 @@ const SECTIONS = [
   "Keymap",
   "Accounts",
   "Git",
+  "HTTP requests",
   "Advanced",
   "Company policy",
 ] as const;
@@ -434,6 +435,34 @@ export function Settings() {
           disabled={isLocked("terminal.lend_keys")}
           onPick={async (on) => {
             if (await savePref("terminal.lend_keys", on)) void refetch();
+          }}
+        />
+      ),
+    },
+    {
+      key: "requests.timeout_seconds",
+      section: "HTTP requests",
+      title: "Time limit for an answer",
+      description:
+        "Seconds to wait before a request is given up; 0 waits without end. While a program is debugged there is no limit.",
+      control: () => (
+        <input
+          class="input mono value"
+          type="number"
+          min="0"
+          max="86400"
+          step="1"
+          value={String(effective("requests.timeout_seconds") ?? 60)}
+          aria-label="Time limit for an answer, in seconds"
+          disabled={isLocked("requests.timeout_seconds")}
+          onChange={async (e) => {
+            const v = e.currentTarget.valueAsNumber;
+            if (!Number.isInteger(v) || v < 0 || v > 86_400) {
+              e.currentTarget.value = String(effective("requests.timeout_seconds") ?? 60);
+              notify({ kind: "error", text: "Whole seconds, from 0 to 86400 (a day)." });
+              return;
+            }
+            if (await savePref("requests.timeout_seconds", v)) void refetch();
           }}
         />
       ),

@@ -289,10 +289,12 @@ function openPage(which: PageId) {
   else setPage(which);
 }
 
-export function openAccounts() {
-  setSettingsAt("Accounts");
+/** Settings, at one of its parts. */
+export function openSettings(part: string) {
+  setSettingsAt(part);
   openPage("settings");
 }
+export const openAccounts = () => openSettings("Accounts");
 
 function serverPicker(lang: Lang) {
   const st = lspState(lang);

@@ -13,7 +13,9 @@ interface Req {
 class Client {
   kept: Req[] = [];
   sent: { id: string; at_ms: number; request: Req; to: string; status: number; ms: number }[] = [];
-  asked: { request: Req; base: string; from: string }[] = [];
+  asked: { request: Req; base: string; from: string; ticket: string; unhurried: boolean }[] = [];
+  /** What was said of a request on its way. */
+  told: [string, string][] = [];
   answer(command: string, p: Record<string, never>): unknown {
     const hide = (r: Req) => ({
       ...r,
@@ -37,8 +39,11 @@ class Client {
         return { request: r };
       }
       case "requests.send": {
-        const q = p as unknown as { request: Req; base: string; from: string };
+        const q = p as unknown as Client["asked"][number];
         this.asked.push(q);
+        if (q.request.url === "/slow") return undefined;
+        if (q.request.url === "/late")
+          return { no: "localhost:18080 did not answer within 60 s." };
         const id = `s${this.asked.length}`;
         const to = q.base + q.request.url;
         this.sent.unshift({ id, at_ms: Date.now(), request: hide(q.request), to, status: 200, ms: 5 });
@@ -56,6 +61,26 @@ class Client {
           sent: id,
         };
       }
+      case "requests.wait":
+      case "requests.stop":
+        this.told.push([command, (p as { id: string }).id]);
+        return {};
+      case "debug.attach":
+        return { session: "d1", root: "/pretend/shop", language: "java", breakpoints: [] };
+      case "debug.events":
+        if ((p as { after: number }).after) return undefined;
+        return {
+          events: [{ n: 1, event: "stopped", body: { threadId: 1, reason: "breakpoint" } }],
+          last: 1,
+          ended: false,
+        };
+      case "debug.stack":
+        return {
+          thread: 1,
+          frames: [{ id: 5, name: "pay", line: 44, path: "/pretend/shop/src/Pay.java" }],
+        };
+      case "debug.scopes":
+        return { scopes: [] };
       default:
         return null;
     }
@@ -71,6 +96,12 @@ async function openWith(page: Page, client: Client) {
       const m = JSON.parse(String(text));
       const command = String(m.params?.command ?? m.method);
       const result = client.answer(command, m.params?.params ?? {});
+      if (result === undefined) return;
+      const no = (result as { no?: string } | null)?.no;
+      if (no)
+        return ws.send(
+          JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: no } }),
+        );
       const reply =
         result !== null
           ? { result }
@@ -146,4 +177,45 @@ test("a request is saved in a group and found again, without its token", async (
   });
   await page.getByLabel("Find a request").fill("nothing like it");
   await expect(rows.getByRole("button")).toHaveCount(0);
+});
+
+test("while a program is debugged an answer has all the time, and stopping ends it", async ({
+  page,
+}) => {
+  const client = new Client();
+  await openWith(page, client);
+  const url = page.getByLabel("Address", { exact: true });
+  const answer = page.locator(".req-answer");
+  const send = async (to: string) => {
+    await url.fill(to);
+    await url.press("Enter");
+  };
+  await send("/slow");
+  await expect(answer).toContainText("Waiting for the answer");
+  await expect(answer).not.toContainText("no time limit");
+  expect(client.asked[0]?.unhurried).toBe(false);
+  // Debugged only now: the one on its way is told so.
+  await page.evaluate(async () => {
+    const { attach } = await import("/src/editor/debug.ts" as string);
+    await attach({ name: "shop", root: "/pretend/shop", port: 1 });
+  });
+  const ticket = client.asked[0]?.ticket ?? "";
+  await expect.poll(() => client.told).toEqual([["requests.wait", ticket]]);
+  await expect(page.getByText("At a breakpoint")).toBeVisible();
+  await page.evaluate(async () => {
+    const { openView } = await import("/src/core/layout.ts" as string);
+    openView("request", { singleton: true, where: "bottom" });
+  });
+  await expect(answer).toContainText("no time limit while you debug");
+  await expect(answer.getByRole("button", { name: "Stopped at Pay.java:44" })).toBeVisible();
+  await answer.getByRole("button", { name: "Stop waiting" }).click();
+  await expect(answer).toContainText("You stopped waiting");
+  expect(client.told.at(-1)).toEqual(["requests.stop", ticket]);
+
+  // The next one has no limit from the start; one that was too late says where to change it.
+  await send("/late");
+  await expect(answer).toContainText("did not answer within 60 s");
+  expect(client.asked[1]?.unhurried).toBe(true);
+  await answer.getByRole("button", { name: "Change the time limit" }).click();
+  await expect(page.getByLabel("Time limit for an answer, in seconds")).toHaveValue("60");
 });
