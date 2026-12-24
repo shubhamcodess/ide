@@ -1693,7 +1693,7 @@
   stroke-linejoin: round;
 }
 .cm-run-mark .go {
-  fill: var(--c-ok);
+  fill: var(--c-accent);
 }
 .cm-run-mark .stop {
   fill: var(--c-danger);
@@ -1729,7 +1729,7 @@
   flex: none;
   height: 20px;
   border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--c-ok) 13%, transparent);
+  background: var(--c-accent-soft);
   overflow: hidden;
 }
 .cm-run-group button {
@@ -1739,44 +1739,28 @@
   padding: 0 9px;
   border: 0;
   background: transparent;
-  color: color-mix(in oklab, var(--c-ok) 45%, var(--c-fg));
+  color: var(--c-fg-2);
   font: var(--w-label) var(--fs-2) / 1 var(--font-ui);
 }
 .cm-run-group button + button {
-  box-shadow: inset 1px 0 color-mix(in oklab, var(--c-ok) 22%, transparent);
+  box-shadow: inset 1px 0 color-mix(in oklab, var(--c-accent) 22%, transparent);
 }
 .cm-run-group button:hover {
-  background: color-mix(in oklab, var(--c-ok) 20%, transparent);
+  background: var(--c-accent-soft);
   color: var(--c-fg);
 }
 .cm-run-group .icon {
-  color: var(--c-ok);
+  color: var(--c-accent);
 }
-.cm-run-group .run .icon path {
+.cm-run-group .run .icon path,
+.cm-run-group .stop .icon path {
   fill: currentColor;
 }
 .cm-run-group .more {
   padding: 0 5px;
 }
-.cm-run-group:has(.stop) {
-  background: color-mix(in oklab, var(--c-danger) 12%, transparent);
-}
-.cm-run-group .stop {
-  color: color-mix(in oklab, var(--c-danger) 55%, var(--c-fg));
-}
+/* Only the sign says stop: the control keeps its colour. */
 .cm-run-group .stop .icon {
-  color: var(--c-danger);
-}
-.cm-run-group .stop .icon path {
-  fill: currentColor;
-}
-.cm-run-group:has(.stop) button:hover {
-  background: color-mix(in oklab, var(--c-danger) 20%, transparent);
-}
-.cm-run-group:has(.stop) button + button {
-  box-shadow: inset 1px 0 color-mix(in oklab, var(--c-danger) 22%, transparent);
-}
-.cm-run-group:has(.stop) .more .icon {
   color: var(--c-danger);
 }
 .cm-run-said {
@@ -2035,6 +2019,30 @@
   color: var(--c-danger);
   font-size: var(--fs-2);
   white-space: pre-wrap;
+}
+/* Why a program stopped although nobody stopped it; opens the place. */
+.run-why {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  min-height: 26px;
+  padding: 0 var(--sp-4);
+  border: 0;
+  border-bottom: var(--line-w) solid var(--c-line);
+  background: transparent;
+  color: var(--c-danger);
+  font-size: var(--fs-3);
+  text-align: left;
+}
+.run-why:hover {
+  background: var(--c-control-hover);
+}
+/* The application's name matters more than its folder when there is no room. */
+.run-list .run-name {
+  flex-shrink: 0;
+  max-width: 75%;
 }
 .run-mark {
   display: grid;
@@ -2511,7 +2519,7 @@
 }
 .run-form .go,
 .tests-title .go {
-  color: var(--c-ok);
+  color: var(--c-accent);
 }
 .run-form-end {
   display: flex;

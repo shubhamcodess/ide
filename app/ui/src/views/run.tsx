@@ -19,10 +19,12 @@ import {
   start,
   stop,
 } from "../core/running";
+import { whyEnded } from "../editor/logPaint";
 import { Icon } from "../kit/icons";
 import { createOutput, type OutLine } from "../kit/Output";
 
 const KEPT = 20_000;
+const PART = 2000;
 
 export function RunView() {
   void refreshRuns().catch(() => undefined);
@@ -47,9 +49,16 @@ export function RunView() {
     () => setLines([]),
   );
 
+  // The list is read anew with every event; only another process is another output,
+  // and the end of a process leaves its output where one reads it.
+  const which = createMemo<string>((was) => {
+    const pid = run()?.pid;
+    return !pid && was.startsWith(`${shownRun()} `) ? was : `${shownRun()} ${pid ?? ""}`;
+  }, "");
   // Read again while it lives; a new start begins again at its first line.
   createEffect(
-    on([shownRun, () => run()?.pid], ([id]) => {
+    on(which, () => {
+      const id = shownRun();
       setLines([]);
       out.setFollow(true);
       if (!id) return;
@@ -61,14 +70,16 @@ export function RunView() {
           const r = await call<{ status: string; last: number; lines: OutLine[] }>("run.logs", {
             run: id,
             after,
-            limit: 2000,
+            limit: PART,
           });
           if (gone) return;
           if (r.lines.length) {
             after = r.last;
             const more = r.lines;
-            setLines((l) => [...l, ...more].slice(-KEPT));
+            // While one reads further up, nothing is taken away under the eyes.
+            setLines((l) => [...l, ...more].slice(out.follow() ? -KEPT : -2 * KEPT));
           }
+          if (r.lines.length >= PART) return void read();
           if (alive(r)) wait = window.setTimeout(read, r.lines.length ? 250 : 700);
           else void refreshRuns().catch(() => undefined);
         } catch {
@@ -87,11 +98,20 @@ export function RunView() {
     failures();
     return alive(run()) || preparing()[shownRun()] ? undefined : lastFailure[shownRun()];
   };
+  const ended = () => run()?.status === "exited" && !preparing()[shownRun()];
+  /** Why it stopped although nobody stopped it. */
+  const why = createMemo(() => (ended() ? whyEnded(lines()) : null));
   const about = () => {
     const r = run();
     if (!r) return "";
     return [
-      r.status,
+      {
+        running: "Running",
+        starting: "Starting",
+        stopping: "Stopping",
+        stopped: "Stopped",
+        exited: "Stopped by itself",
+      }[r.status] ?? r.status,
       Object.values(r.ports).length ? `port ${Object.values(r.ports).join(", ")}` : "",
       r.debug_port ? `debug port ${r.debug_port}` : "",
       r.rss_mb ? `${r.rss_mb} MB` : "",
@@ -138,9 +158,13 @@ export function RunView() {
               >
                 <span
                   class="run-dot"
-                  classList={{ live: alive(runningOf(c)), wait: !!preparing()[c.run] }}
+                  classList={{
+                    live: alive(runningOf(c)),
+                    wait: !!preparing()[c.run],
+                    bad: runningOf(c)?.status === "exited" && !preparing()[c.run],
+                  }}
                 />
-                <span class="truncate grow">{c.name}</span>
+                <span class="truncate grow run-name">{c.name}</span>
                 <span class="meta truncate">{repoName(c.root)}</span>
               </button>
             )}
@@ -194,6 +218,20 @@ export function RunView() {
           </div>
           <Show when={failure()}>
             <pre class="run-failure selectable">{failure()}</pre>
+          </Show>
+          <Show when={!failure() && why()}>
+            {(w) => (
+              <button
+                type="button"
+                class="run-why"
+                title={w().text}
+                onClick={() => out.reveal(w().n)}
+              >
+                <Icon name="error" size={13} />
+                <span class="truncate">{w().text}</span>
+                <span class="meta">Show</span>
+              </button>
+            )}
           </Show>
           <out.Lines />
         </div>

@@ -161,11 +161,14 @@
 .run-dot.live {
   background: var(--c-ok);
 }
+.run-dot.bad {
+  background: var(--c-danger);
+}
 .run-dot.wait {
   background: var(--c-warn);
 }
 .run-go:not(:disabled) .icon {
-  color: var(--c-ok);
+  color: var(--c-accent);
 }
 .run-stop:not(:disabled) .icon {
   color: var(--c-danger);

@@ -79,12 +79,9 @@ export function TestsView() {
   const running = () => testRun()?.state === "running";
   const root = () => testRun()?.root ?? "";
   const out = createOutput(testOutput, root);
-  createEffect(
-    on(
-      () => testRun()?.id,
-      () => out.setFollow(true),
-    ),
-  );
+  // It is read anew all the time; only another run starts at the end again.
+  const which = createMemo(() => testRun()?.id);
+  createEffect(on(which, () => out.setFollow(true)));
 
   const rows = createMemo<Row[]>(() => {
     const by = new Map<string, TestResult[]>();
@@ -119,9 +116,11 @@ export function TestsView() {
   // What failed first is shown once the run has ended; until then its output.
   createEffect(
     on(
-      () => testRun()?.state,
+      createMemo(() => testRun()?.state),
       (state) => {
         if (!state || state === "running" || shownTest()) return;
+        // Who reads further up in the output keeps it.
+        if (!out.follow()) return;
         const first = rows().find((r) => r.result && failed(r.result));
         if (first) setShownTest(first.key);
       },

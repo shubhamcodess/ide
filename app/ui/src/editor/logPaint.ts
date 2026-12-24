@@ -69,11 +69,15 @@ const THROWN =
 const LIBRARY =
   /^(?:java|javax|jakarta|jdk|sun|com\.sun|kotlin|kotlinx|org\.(?:springframework|apache|junit|testng|mockito|hibernate|aspectj|gradle|assertj|hamcrest|opentest4j|slf4j|codehaus|eclipse|jetbrains)|ch\.qos|com\.(?:zaxxer|fasterxml|intellij)|net\.bytebuddy|io\.(?:netty|micrometer|undertow)|reactor|junit|worker\.org)\./;
 
+/** Classes made while it runs have no source to look at either. */
+const inLibrary = (method: string, source: string) =>
+  LIBRARY.test(method) || source === "<generated>";
+const OMITTED = /^\s*\.\.\. \d+ (?:more|common frames omitted)/;
 /** A line of a stack trace that is in a library, which folds away. */
 export function isLibraryFrame(text: string): boolean {
-  if (/^\s*\.\.\. \d+ (?:more|common frames omitted)/.test(text)) return false;
+  if (OMITTED.test(text)) return true;
   const m = FRAME.exec(text);
-  return !!m && LIBRARY.test(m[3] ?? "");
+  return !!m && inLibrary(m[3] ?? "", m[4] ?? "");
 }
 
 const levelClass = (l: string) =>
@@ -114,10 +118,11 @@ export function paint(raw: string, level?: string): Piece[] {
   const own = ansi(raw);
   if (own) return own;
   const text = raw.replace(/\r/g, "");
+  if (OMITTED.test(text)) return [{ text, cls: "log-dim" }];
   const frame = FRAME.exec(text);
   if (frame) {
     const [, at = "", module = "", method = "", source = "", rest = ""] = frame;
-    const lib = LIBRARY.test(method);
+    const lib = inLibrary(method, source);
     const cls = lib ? "log-dim" : "log-own";
     const line = Number(/:(\d+)$/.exec(source)?.[1] ?? 0);
     // `com.corp.A$B.lambda$run$0` is in `com.corp.A`.
@@ -194,4 +199,30 @@ function verdict(text: string): string | undefined {
   const t = /^Tests run: (\d+), Failures: (\d+), Errors: (\d+)/.exec(text);
   if (t) return Number(t[2]) + Number(t[3]) ? "log-error" : "log-ok";
   return undefined;
+}
+
+function lastOf<T>(list: T[], is: (x: T) => boolean): number {
+  let i = list.length - 1;
+  while (i >= 0 && !is(list[i] as T)) i--;
+  return i;
+}
+
+/** The reason in the last lines of a program that ended by itself: what it says, and where. */
+export function whyEnded(lines: { n: number; text: string }[]): { n: number; text: string } | null {
+  const last = lines.slice(-600).map((l) => ({ n: l.n, text: plain(l.text) }));
+  // Spring Boot explains some failures in words: those are better than the exception.
+  const said = lastOf(last, (l) => /^APPLICATION FAILED TO START/.test(l.text));
+  if (said >= 0) {
+    const at = last.findIndex((l, i) => i > said && /^Description:/.test(l.text));
+    const words = at < 0 ? undefined : last.slice(at + 1).find((l) => l.text.trim());
+    if (words) return { n: words.n, text: words.text.trim() };
+  }
+  // The last cause of the last exception is the first thing that went wrong.
+  const at = lastOf(last, (l) => THROWN.test(l.text) && !/^\s*Suppressed: /.test(l.text));
+  const line = last[at];
+  const m = line && THROWN.exec(line.text);
+  if (!line || !m) return null;
+  const name = (m[2] ?? "").split(".").pop() ?? "";
+  const words = (m[4] ?? "").trim();
+  return { n: line.n, text: words ? `${words} (${name})` : name };
 }

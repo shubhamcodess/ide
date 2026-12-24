@@ -972,7 +972,7 @@ fn cached_classpath(
         PluginError::Failed(
             json!({
                 "message": "the classpath for this worktree has not been resolved yet",
-                "fix": { "command": "build.classpath", "params": { "path": root } },
+                "fix": { "command": "build.classpath", "params": { "path": root, "resolve": true } },
             })
             .to_string(),
         )

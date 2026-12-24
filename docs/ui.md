@@ -249,9 +249,10 @@ agent edits and pull requests. No screen draws its own.
 - **No `<select>` of the browser or the system.** `kit/Select.tsx`: `Select` for one of a
   list, `Combo` for a box one types in that also knows good answers. Both open the app's own
   menu, as wide as the box, with a tick at what is chosen now.
-- **Run buttons in the code** are one joined control on a soft wash of the ok colour, no
-  border: run, debug, more. While it runs the same place says Stop on a wash of the danger
-  colour. Behind it, in this order: how it ended (opens the result), then the author and the
+- **Run buttons in the code** are one joined control on the theme's soft accent, no
+  border: run, debug, more. While it runs the same place says Stop with a red square; the
+  control keeps its colour. Run and debug icons have the accent everywhere. Green and red
+  only say how something ended or that it lives. Behind it, in this order: how it ended (opens the result), then the author and the
   usages, all in one row. Never two rows above one method.
 - **Beside the line number** the triangle carries a tick or a cross in its corner; while it
   runs it is a square that stops it.
@@ -261,6 +262,8 @@ agent edits and pull requests. No screen draws its own.
   scrolls up. A program's own colours win; else time and thread are quiet, the level and
   what warnings and errors say are coloured, the logger has the accent, frames of libraries
   are folded and one's own frames are links.
+- **A program that stopped by itself** says why in one line above its output (the last
+  cause, or Spring's own words); a click goes there.
 - **Many values at once:** wherever a table of names and values is filled in, pasting a list
   fills it, and the same list can be edited as text.
 

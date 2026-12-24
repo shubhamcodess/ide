@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TestResult } from "../core/running";
-import { isLibraryFrame, paint, plain } from "../editor/logPaint";
+import { isLibraryFrame, paint, plain, whyEnded } from "../editor/logPaint";
 import { saidOf } from "../editor/testing";
 import { foldFrames } from "../kit/Output";
 import { compared, differs } from "../views/tests";
@@ -53,6 +53,8 @@ describe("colours of what programs print", () => {
     expect(paint("\tat org.junit.Assert.fail(Assert.java:89)").some((p) => p.link)).toBe(false);
     expect(isLibraryFrame("\tat java.base/java.lang.Thread.run(Thread.java:840)")).toBe(true);
     expect(isLibraryFrame(own)).toBe(false);
+    expect(isLibraryFrame("\tat com.corp.A$$SpringCGLIB$$0.b(<generated>)")).toBe(true);
+    expect(isLibraryFrame("\t... 30 common frames omitted")).toBe(true);
   });
   it("folds frames of libraries until they are opened", () => {
     const lib = "\tat org.junit.Assert.fail(Assert.java:89)";
@@ -67,6 +69,25 @@ describe("colours of what programs print", () => {
       lines[5],
     ]);
     expect(foldFrames(lines, new Set([1]))).toHaveLength(6);
+  });
+});
+
+describe("why a program ended", () => {
+  const of = (text: string) => whyEnded(text.split("\n").map((t, n) => ({ n, text: t })));
+  it("is the last cause of the last exception", () => {
+    expect(
+      of(
+        "ok\norg.x.BeanCreationException: outer\n\tat a.B.c(B.java:1)\nCaused by: org.x.JdbcException: no url\n\t... 30 common frames omitted\n",
+      ),
+    ).toEqual({ n: 3, text: "no url (JdbcException)" });
+  });
+  it("is Spring's own description when it has one, and nothing for a plain end", () => {
+    expect(
+      of(
+        "java.net.BindException: x\nAPPLICATION FAILED TO START\n***\n\nDescription:\n\nPort 80 was in use.\n",
+      ),
+    ).toEqual({ n: 6, text: "Port 80 was in use." });
+    expect(of("done")).toBeNull();
   });
 });
 

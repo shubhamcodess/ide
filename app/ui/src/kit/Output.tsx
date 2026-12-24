@@ -3,7 +3,7 @@
  * following its end until one scrolls up, with places that open and the frames
  * of libraries folded.
  */
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { notify } from "../core/notify";
 import { openWeb } from "../core/os";
 import { call } from "../core/rpc";
@@ -97,19 +97,40 @@ export function createOutput(lines: () => OutLine[], root: () => string, clear?:
   const watch = (el: HTMLElement) => {
     box = el;
     was = 0;
+    // The hand on the wheel is asked first: a new line in between must not pull back.
+    el.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.deltaY < 0 && el.scrollHeight > el.clientHeight && el.scrollTop > 0) setFollow(false);
+      },
+      { passive: true },
+    );
     el.addEventListener(
       "scroll",
       () => {
-        const end = el.scrollHeight - el.clientHeight - el.scrollTop < ROW * 1.5;
-        // Up leaves the end, back at the end follows again.
-        if (end) setFollow(true);
-        else if (el.scrollTop < was) setFollow(false);
-        was = el.scrollTop;
+        const top = el.scrollTop;
+        const left = el.scrollHeight - el.clientHeight - top;
+        // Up leaves the end, however little; down to the end follows again.
+        if (top < was && left > 1) setFollow(false);
+        else if (top > was && left < ROW / 2) setFollow(true);
+        was = top;
       },
       { passive: true },
     );
     // Opened, made larger or shown again: the end stays the end.
-    new ResizeObserver(() => requestAnimationFrame(() => follow() && toEnd())).observe(el);
+    const size = new ResizeObserver(() => requestAnimationFrame(() => follow() && toEnd()));
+    size.observe(el);
+    onCleanup(() => size.disconnect());
+  };
+  /** Brings a line into view, a little below the top. */
+  const reveal = (n: number) => {
+    setFollow(false);
+    setWords("");
+    setWrap(false);
+    requestAnimationFrame(() => {
+      const at = rows().findIndex((r) => !("fold" in r) && r.n === n);
+      if (at >= 0) box?.scrollTo(0, Math.max(0, (at - 2) * ROW));
+    });
   };
   const copy = () =>
     void copyText(
@@ -225,5 +246,5 @@ export function createOutput(lines: () => OutLine[], root: () => string, clear?:
       </div>
     </Show>
   );
-  return { Tools, Lines, setFollow };
+  return { Tools, Lines, follow, setFollow, reveal };
 }
