@@ -1879,8 +1879,20 @@
 .cm-values {
   margin-left: 2ch;
   color: var(--c-fg-3);
-  font-style: italic;
+  font-size: 0.92em;
   pointer-events: none;
+}
+
+/* Where values are, they are what is looked for. */
+.cm-line:has(.cm-values) .cm-uses,
+.cm-editor:has(.cm-stopped) .cm-issue-note {
+  display: none;
+}
+.cm-values > span + span {
+  margin-left: 2ch;
+}
+.cm-values .changed {
+  color: var(--c-accent);
 }
 
 /* Run, Tests, Debugger */
@@ -2504,13 +2516,107 @@
   min-width: 0;
   overflow: auto;
 }
-.debug-watches {
+.debug-place {
+  flex: none;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-link, var(--c-accent));
+  margin-left: var(--sp-2);
+}
+.debug-ask {
+  display: flex;
+  flex: none;
+  padding: var(--sp-2) var(--sp-3);
+}
+.debug-watches:has(.debug-value) {
+  padding-bottom: var(--sp-2);
   border-bottom: var(--line-w) solid var(--c-line);
 }
-.debug-watches > .input,
-.debug-console > .input {
-  width: calc(100% - 2 * var(--sp-3));
-  margin: var(--sp-2) var(--sp-3);
+.debug-suggest {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  max-width: min(560px, 60vw);
+  max-height: 200px;
+  padding: 5px;
+  overflow: auto;
+}
+.debug-suggest .menu-item.on {
+  background: var(--c-accent-soft);
+}
+.debug-value:focus {
+  outline: none;
+  background: var(--c-accent-soft);
+}
+.debug-value .icon-btn {
+  opacity: 0;
+}
+.debug-value:is(:hover, :focus-within) .icon-btn {
+  opacity: 1;
+}
+.debug-type {
+  color: var(--c-fg-3);
+}
+.debug-said.string {
+  color: var(--c-syn-string);
+}
+.debug-said.number {
+  color: var(--c-syn-number);
+}
+.debug-said.word {
+  color: var(--c-syn-keyword);
+}
+.debug-value.changed .debug-said {
+  color: var(--c-accent);
+}
+.break-form {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 420px);
+  align-items: center;
+  gap: var(--sp-3) var(--sp-4);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+.break-check {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.break-label {
+  color: var(--c-fg-2);
+}
+.break-panel {
+  position: fixed;
+  z-index: 50;
+  width: 400px;
+}
+.break-head {
+  display: flex;
+  align-items: center;
+  padding: var(--sp-2) var(--sp-2) 0 var(--sp-4);
+  font-weight: var(--w-label);
+}
+.debug-place:hover {
+  text-decoration: underline;
+}
+.debug-frames .meta {
+  color: var(--c-fg-3);
+}
+.debug-breaks .section-label {
+  padding: var(--sp-3) var(--sp-4) var(--sp-1);
+}
+.debug-breaks .bare {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.debug-breaks .break-row {
+  padding-left: var(--sp-5);
 }
 .debug-value {
   gap: var(--sp-2);
@@ -2522,7 +2628,7 @@
 }
 .debug-name {
   flex: none;
-  color: var(--c-accent);
+  color: var(--c-syn-property);
 }
 .debug-name::after {
   content: " =";
@@ -2545,22 +2651,6 @@
   font-size: var(--fs-2);
   white-space: pre-wrap;
 }
-.debug-breaks {
-  flex: 1;
-  overflow: auto;
-}
-.debug-exceptions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2) var(--sp-4);
-  padding: var(--sp-2) var(--sp-4);
-  border-bottom: var(--line-w) solid var(--c-line);
-}
-.debug-exceptions .input {
-  min-width: 200px;
-}
-
 /* Run settings */
 .run-configs {
   display: flex;

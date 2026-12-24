@@ -157,7 +157,7 @@ async fn kotlin_and_java_stop_at_breakpoints() {
     let stack = call(&k, "debug.stack", json!({ "session": s })).await;
     let top = &stack["frames"][0];
     assert_eq!(top["line"], 5, "{stack}");
-    assert!(top["path"].as_str().unwrap().ends_with("Loop.kt"), "{top}");
+    assert_eq!(top["path"], json!(kt), "a plain path, not an address");
     let scopes = call(
         &k,
         "debug.scopes",
@@ -205,7 +205,7 @@ async fn kotlin_and_java_stop_at_breakpoints() {
     .await;
     eprintln!("{b}");
     call(&k, "debug.continue", json!({ "session": s })).await;
-    let (_, hit) = stop_after(&k, &s, last).await;
+    let (mut last, hit) = stop_after(&k, &s, last).await;
     assert_eq!(hit["body"]["reason"], "breakpoint", "{hit}");
     let ev = call(
         &k,
@@ -214,6 +214,26 @@ async fn kotlin_and_java_stop_at_breakpoints() {
     )
     .await;
     assert_eq!(ev["result"], "0", "{ev}");
+    // On the head of a method it stops at the first line of the body.
+    for (file, other, head, first) in [(&java, &kt, 4, 5), (&kt, &java, 3, 4)] {
+        for (path, list) in [(other, json!([])), (file, json!([{ "line": head }]))] {
+            let b = call(
+                &k,
+                "debug.breakpoints",
+                json!({ "session": s, "path": path, "breakpoints": list }),
+            )
+            .await;
+            if path == file {
+                assert_eq!(b["breakpoints"][0]["line"], head, "{b}");
+            }
+        }
+        call(&k, "debug.continue", json!({ "session": s })).await;
+        let (n, _) = stop_after(&k, &s, last).await;
+        last = n;
+        let stack = call(&k, "debug.stack", json!({ "session": s })).await;
+        assert_eq!(stack["frames"][0]["line"], first, "{stack}");
+        assert_eq!(stack["frames"][0]["path"], json!(file), "{stack}");
+    }
     call(&k, "debug.disconnect", json!({ "session": s })).await;
     assert!(jvm.0.try_wait().unwrap().is_none(), "the program runs on");
     k.shutdown().await.unwrap();

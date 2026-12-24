@@ -4,7 +4,7 @@
  * shows one. A session is followed by one waiting request, not by a clock.
  */
 import { createSignal } from "solid-js";
-import { createStore, produce } from "solid-js/store";
+import { createStore, produce, reconcile } from "solid-js/store";
 import { openView } from "../core/layout";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
@@ -24,6 +24,10 @@ export interface Breakpoint {
   hits?: string;
   /** Taken away once it stopped. */
   once?: boolean;
+  /** Named only when another one waits for it. */
+  id?: string;
+  /** Holds only after the breakpoint of this id stopped. */
+  after?: string;
 }
 export interface Frame {
   id: number;
@@ -41,6 +45,9 @@ export interface Variable {
   named?: number | null;
   indexed?: number | null;
   expression?: string | null;
+  hint?: { lazy?: boolean; attributes?: string[] } | null;
+  /** Not what it was at the last stop. */
+  changed?: boolean;
 }
 export interface Thread {
   id: number;
@@ -55,6 +62,10 @@ export interface Session {
   run?: string;
   test?: number;
   state: "running" | "stopped" | "ended";
+  /** Told to go on; what it showed stays until it stops again or time passes. */
+  going?: boolean;
+  /** How often it stopped. */
+  stops: number;
   thread?: number;
   reason?: string;
   /** What was thrown, when it stopped for that. */
@@ -64,9 +75,13 @@ export interface Session {
   frame: number;
   scopes: { name: string; reference: number }[];
   variables: Variable[];
-  output: { n: number; text: string; kind: string }[];
+  /** Fields of the object it stands in, for the code only. */
+  fields: Variable[];
+  output: { text: string; kind: string }[];
   /** Lines the JVM holds a breakpoint at, by file. */
   held: Record<string, number[]>;
+  /** The debugger's numbers of breakpoints, to know which one it stopped at. */
+  ids: Record<number, { file: string; line: number }>;
   /** When it was attached. */
   since: number;
 }
@@ -103,6 +118,14 @@ export const [shown, setShown] = createSignal("");
 /** Goes up when the stopped place or a value changed: values are read again. */
 export const [stopTick, setStopTick] = createSignal(0);
 
+/** The breakpoint whose form is open over the code, and where. */
+export const [breakEdit, setBreakEdit] = createSignal<{
+  file: string;
+  line: number;
+  x: number;
+  y: number;
+} | null>(null);
+
 export const session = (): Session | undefined => sessions[shown()];
 export const frameHere = (): Frame | undefined => session()?.frames[session()?.frame ?? 0];
 /** The line execution stands at in a file, 1-based, of the session that is shown. */
@@ -110,6 +133,79 @@ export function standsAt(file: string): { line: number; top: boolean } | null {
   const s = session();
   const f = frameHere();
   return s?.state === "stopped" && f?.path === file ? { line: f.line, top: s.frame === 0 } : null;
+}
+
+const NAMED = /^([\w$.<>[\]]+)@([0-9a-f]+)(?:\s+([\s\S]+))?$/;
+/** `size=2` of a list or a map in words. */
+const many = (t: string) =>
+  t.replace(/^\s*size\s*=\s*(\d+)\s*$/, (_, n) => `${n} ${n === "1" ? "element" : "elements"}`);
+/** A value as it is shown: what it is, quietly, then what it says. */
+export function sayValue(v: { value: string; type?: string | null }): {
+  type: string;
+  text: string;
+  kind: "" | "string" | "number" | "word";
+} {
+  const plain = (t: string) => t.replace(/^.*[.$]/, "");
+  const m = NAMED.exec(v.value);
+  if (m) {
+    const words = m[3] ?? "";
+    // An entry of a map comes as "key":"value".
+    const text = many(words.includes('":"') ? words : words.replace(/^"([\s\S]*)"$/, "$1"));
+    return { type: `${plain(m[1] ?? "")}@${m[2]}`, text, kind: "" };
+  }
+  // The Kotlin debugger puts what an object says in quotes, as if it were text.
+  const quoted = /^"([\s\S]*)"$/.exec(v.value);
+  if (quoted && v.type && !/^(?:java\.lang\.)?String\b/.test(v.type))
+    return { type: "", text: quoted[1] ?? "", kind: "" };
+  const kind = /^["']/.test(v.value)
+    ? "string"
+    : /^-?[\d.]+(?:E-?\d+)?[LlFfDd]?$/.test(v.value)
+      ? "number"
+      : /^(?:true|false|null)$/.test(v.value)
+        ? "word"
+        : /^(?:java\.lang\.)?String\b/.test(v.type ?? "")
+          ? "string"
+          : "";
+  return { type: "", text: many(v.value), kind };
+}
+
+const FRAME = /^(?:at )?(?:(.*)\.)?([^.()]+)\((.*)\)$/;
+/** `Till.add(Till$Item)` and `at com.corp.Till.add(Till.kt:14)` in two parts. */
+export function frameName(name: string): { method: string; owner: string } {
+  const m = FRAME.exec(name.replace(/:\d+$/, ""));
+  return m
+    ? { method: m[2] ?? name, owner: (m[1] ?? "").replace(/^.*\.(?=[^.]+$)/, "") }
+    : { method: name, owner: "" };
+}
+/** A frame that is the same one at the next stop, however far it got. */
+const frameKey = (s: Session, i: number) => {
+  const f = s.frames[i];
+  const n = frameName(f?.name ?? "");
+  return `${s.frames.length - i} ${f?.path ?? ""} ${n.owner}.${n.method}`;
+};
+/** Where a value is found again at the next stop. */
+export const placeOf = (id: string) => {
+  const s = sessions[id];
+  return s ? frameKey(s, s.frame) : "";
+};
+/** Values as last seen, by session and place. */
+const seen = new Map<string, Map<string, { stop: number; value: string; changed: boolean }>>();
+/** Whether a value differs from the one at the stop before; and remembers it. */
+export function differs(
+  known: Map<string, { stop: number; value: string; changed: boolean }>,
+  place: string,
+  stop: number,
+  value: string,
+): boolean {
+  const old = known.get(place);
+  const changed = !!old && (old.value !== value || (old.stop === stop && old.changed));
+  known.set(place, { stop, value, changed });
+  return changed;
+}
+export function mark(id: string, place: string, value: string): boolean {
+  const known = seen.get(id) ?? new Map();
+  seen.set(id, known);
+  return differs(known, place, sessions[id]?.stops ?? 0, value);
 }
 
 const edit = (id: string, change: (s: Session) => void) =>
@@ -123,11 +219,28 @@ const living = () => Object.values(sessions).filter((s) => s.state !== "ended");
 
 // --------------------------------------------------------------- breakpoints
 
+/** Those that stopped, of the ones others wait for. */
+const reached = new Set<string>();
+const byId = (id: string) =>
+  Object.values(breakpoints)
+    .flat()
+    .some((b) => b.id === id);
+/** Waits for another breakpoint; not when that one is gone. */
+const waits = (b: Breakpoint) => !!b.after && !reached.has(b.after) && byId(b.after);
+/** Lets a breakpoint hold only after another one stopped. */
+export function setAfter(file: string, line: number, other?: { file: string; line: number }) {
+  if (!other) return changeBreakpoint(file, line, { after: undefined });
+  const known = breakpoints[other.file]?.find((b) => b.line === other.line);
+  const id = known?.id ?? `${Date.now().toString(36)}${other.line}`;
+  if (!known?.id) changeBreakpoint(other.file, other.line, { id });
+  changeBreakpoint(file, line, { after: id });
+}
+
 const toSend = (list: Breakpoint[]) =>
   muted()
     ? []
     : list
-        .filter((b) => b.on)
+        .filter((b) => b.on && !waits(b))
         .map((b) => ({
           line: b.line,
           condition: b.condition || undefined,
@@ -144,17 +257,36 @@ const linesOf = (file: string) => {
     : own;
 };
 
-async function tell(file: string) {
+interface Told {
+  id?: number | null;
+  line?: number;
+  verified: boolean;
+}
+/** Takes in what the debugger said of the breakpoints of a file, in our order. */
+function took(s: Session, file: string, sent: { line: number }[], got: Told[]) {
+  s.held[file] = got.filter((b) => b.verified).map((b) => b.line ?? 0);
+  for (const [i, b] of got.entries()) {
+    const line = sent[i]?.line;
+    if (b.id && line) s.ids[b.id] = { file, line };
+  }
+}
+/** Breakpoints on their way to a debugger: a step waits for them. */
+let telling: Promise<unknown> = Promise.resolve();
+const tell = (file: string) => {
+  telling = Promise.all([telling, tellNow(file)]);
+  return telling;
+};
+async function tellNow(file: string) {
   await Promise.all(
     living().map(async (s) => {
       try {
-        const r = await call<{ breakpoints: { line?: number; verified: boolean }[] }>(
-          "debug.breakpoints",
-          { session: s.id, path: file, breakpoints: linesOf(file) },
-        );
-        edit(s.id, (x) => {
-          x.held[file] = r.breakpoints.filter((b) => b.verified).map((b) => b.line ?? 0);
+        const sent = linesOf(file);
+        const r = await call<{ breakpoints: Told[] }>("debug.breakpoints", {
+          session: s.id,
+          path: file,
+          breakpoints: sent,
         });
+        edit(s.id, (x) => took(x, file, sent, r.breakpoints));
       } catch {
         // The session is ending, or the file belongs to another application.
       }
@@ -254,18 +386,19 @@ interface Attached {
   session: string;
   root: string;
   language: string;
-  breakpoints: { path: string; breakpoints: { line?: number; verified: boolean }[] }[];
+  breakpoints: { path: string; breakpoints: Told[] }[];
 }
 
 export async function attach(a: Attach): Promise<string> {
   const files = Object.keys(breakpoints).filter((f) => linesOf(f).length);
+  const sent = files.map((path) => ({ path, breakpoints: linesOf(path) }));
   const e = exceptions();
   const r = await call<Attached>(
     "debug.attach",
     {
       root: a.root,
       port: a.port,
-      breakpoints: files.map((path) => ({ path, breakpoints: linesOf(path) })),
+      breakpoints: sent,
       // With names of classes they are told just after, in one request.
       exceptions: muted() || e.classes.length ? [] : filtersOf(e),
     },
@@ -285,14 +418,16 @@ export async function attach(a: Attach): Promise<string> {
     frame: 0,
     scopes: [],
     variables: [],
+    fields: [],
+    stops: 0,
     output: [],
     since: Date.now(),
-    held: Object.fromEntries(
-      r.breakpoints.map((f) => [
-        f.path,
-        f.breakpoints.filter((b) => b.verified).map((b) => b.line ?? 0),
-      ]),
-    ),
+    held: {},
+    ids: {},
+  });
+  edit(r.session, (s) => {
+    for (const [i, f] of r.breakpoints.entries())
+      took(s, sent[i]?.path ?? f.path, sent[i]?.breakpoints ?? [], f.breakpoints);
   });
   setShown(r.session);
   openView("debugger", { singleton: true, where: "bottom" });
@@ -314,6 +449,7 @@ interface Event {
     changeType?: string;
     message?: string;
     allThreadsContinued?: boolean;
+    hitBreakpointIds?: number[];
   };
 }
 
@@ -344,9 +480,10 @@ function hear(id: string, e: Event) {
     const s = sessions[id];
     if (s && (e.body.allThreadsContinued || e.body.threadId === s.thread)) goes(id);
   } else if (e.event === "output" && e.body.output) {
+    if (/^Connected to the target VM/.test(e.body.output)) return;
     const text = e.body.output;
     edit(id, (s) => {
-      s.output.push({ n: e.n, text, kind: e.body.category ?? "console" });
+      s.output.push({ text, kind: e.body.category ?? "console" });
       if (s.output.length > OUTPUT_KEPT) s.output.splice(0, s.output.length - OUTPUT_KEPT);
     });
   } else if (e.event === "breakpoint") {
@@ -368,32 +505,64 @@ function hear(id: string, e: Event) {
   }
 }
 
+const RESTS_MS = 250;
+const rests = new Map<string, ReturnType<typeof setTimeout>>();
+/**
+ * It goes on. A step stops again in a moment: until then everything stays as
+ * it is, so that nothing flickers.
+ */
 const goes = (id: string) => {
+  if (sessions[id]?.state !== "stopped" || sessions[id]?.going) return;
   edit(id, (s) => {
-    s.state = "running";
-    s.thread = undefined;
-    s.reason = undefined;
-    s.thrown = undefined;
-    s.frames = [];
-    s.variables = [];
-    s.scopes = [];
-    s.frame = 0;
+    s.going = true;
   });
-  setStopTick((n) => n + 1);
+  rests.set(
+    id,
+    setTimeout(() => {
+      edit(id, (s) => {
+        s.state = "running";
+        s.going = false;
+        empty(s);
+      });
+      setStopTick((n) => n + 1);
+    }, RESTS_MS),
+  );
 };
+const stays = (id: string) => {
+  clearTimeout(rests.get(id));
+  rests.delete(id);
+};
+function empty(s: Session) {
+  s.thread = undefined;
+  s.reason = undefined;
+  s.thrown = undefined;
+  s.frames = [];
+  s.variables = [];
+  s.fields = [];
+  s.scopes = [];
+  s.frame = 0;
+}
 
 function end(id: string) {
   void call("debug.disconnect", { session: id }).catch(() => undefined);
+  stays(id);
+  seen.delete(id);
   edit(id, (s) => {
     s.state = "ended";
-    s.frames = [];
-    s.variables = [];
-    s.scopes = [];
+    s.going = false;
+    empty(s);
   });
   setStopTick((n) => n + 1);
+  if (!living().length) reached.clear();
   // One that goes on is shown; the ended one stays to be read until then.
   const next = living()[0];
   if (shown() === id && next) setShown(next.id);
+}
+
+/** The Kotlin debugger stops at every exception: the others go on by themselves. */
+export function meant(classes: string[], thrown: string): boolean {
+  const name = thrown.split(/[:\s]/)[0] ?? "";
+  return !classes.length || classes.some((c) => c === name || c === name.replace(/^.*[.$]/, ""));
 }
 
 async function stopped(id: string, e: Event) {
@@ -411,13 +580,25 @@ async function stopped(id: string, e: Event) {
         arguments: { threadId: st.thread },
       }).catch(() => null);
       // The description is the exception as text, in quotes.
-      thrown = (x?.description ?? x?.exceptionId ?? e.body.text)?.replace(/^"(.*)"$/s, "$1");
+      thrown = (x?.description || x?.exceptionId || e.body.text)?.replace(/^"(.*)"$/s, "$1");
     }
+    if (
+      e.body.reason === "exception" &&
+      sessions[id]?.language !== "java" &&
+      thrown &&
+      !meant(exceptions().classes, thrown)
+    ) {
+      await call("debug.continue", { session: id, thread: st.thread });
+      return;
+    }
+    stays(id);
     // The first frame of the person's own code is where they want to look.
     const own = st.frames.findIndex((f) => relative(f.path ?? null));
     const at = e.body.reason === "exception" ? Math.max(0, own) : 0;
     edit(id, (s) => {
       s.state = "stopped";
+      s.going = false;
+      s.stops++;
       s.thread = st.thread;
       s.reason = e.body.reason;
       s.thrown = thrown;
@@ -432,12 +613,21 @@ async function stopped(id: string, e: Event) {
       runTo = null;
       void tell(target.file);
     }
-    if (f?.path) {
-      const once = (breakpoints[f.path] ?? []).find((b) => b.once && b.line === f.line);
-      if (once)
+    const told = e.body.hitBreakpointIds?.map((n) => sessions[id]?.ids[n]).find(Boolean);
+    const place = told ?? (f?.path ? { file: f.path, line: f.line } : null);
+    if (place) {
+      const list = breakpoints[place.file] ?? [];
+      const hit = list.find((b) => b.line === place.line);
+      if (hit?.id && !reached.has(hit.id)) {
+        const { id: name } = hit;
+        reached.add(name);
+        for (const [file, list] of Object.entries(breakpoints))
+          if (list.some((b) => b.after === name)) void tell(file);
+      }
+      if (hit?.once)
         setFileBreakpoints(
-          f.path,
-          (breakpoints[f.path] ?? []).filter((b) => b !== once),
+          place.file,
+          list.filter((b) => b !== hit),
         );
     }
     await showFrame(id, at);
@@ -471,14 +661,60 @@ async function readValues(id: string) {
     frame: f.id,
   });
   const first = scopes[0];
-  const variables = first ? await children(id, first.reference) : [];
-  if (sessions[id]?.frames[sessions[id]?.frame ?? 0]?.id !== f.id) return;
-  edit(id, (x) => {
-    x.scopes = scopes;
-    x.variables = variables;
-  });
-  setStopTick((n) => n + 1);
+  const place = placeOf(id);
+  const same = () => {
+    const now = sessions[id];
+    return now?.frames[now.frame]?.id === f.id;
+  };
+  const show = (list: Variable[]) => {
+    if (!same()) return;
+    setSessions(id, "scopes", reconcile(scopes, { key: "name" }));
+    setSessions(id, "variables", reconcile(list, { key: "name" }));
+    setStopTick((n) => n + 1);
+  };
+  if (!first) return show([]);
+  await readChildren(id, first.reference, place, show);
+  const own = sessions[id]?.variables.find((v) => v.name === "this");
+  if (own?.reference && same())
+    await readChildren(id, own.reference, `${place}/this`, (list) => {
+      if (!same()) return;
+      setSessions(id, "fields", list);
+      setStopTick((n) => n + 1);
+    }).catch(() => undefined);
 }
+
+/** What the compiler added to a line returned something: nobody asked for that. */
+const BOXES = /^(?:Integer|Long|Double|Float|Boolean|Short|Byte|Character)\.\w+\(/;
+const FULL_WITHIN_MS = 120;
+/**
+ * What is inside a value. Java works out the words of an object only when
+ * asked: the names are shown at once and the words when they are there.
+ */
+export async function readChildren(
+  id: string,
+  reference: number,
+  place: string,
+  show: (list: Variable[]) => void,
+  start?: number,
+) {
+  const list = (await children(id, reference, start)).filter((v) => !BOXES.test(v.name));
+  const lazy = (v: Variable) => !!v.hint?.lazy && v.reference > 0;
+  const full = Promise.all(
+    list.map(async (v) => {
+      if (!lazy(v)) return v;
+      const [own] = await children(id, v.reference).catch(() => []);
+      return own ? { ...v, ...own, name: v.name, expression: v.expression } : v;
+    }),
+  );
+  const done = () =>
+    full.then((l) => l.map((v) => said(v, mark(id, `${place}/${v.name}`, v.value))));
+  if (!list.some(lazy)) return show(await done());
+  const soon = await Promise.race([done(), pause(FULL_WITHIN_MS)]);
+  if (Array.isArray(soon)) return show(soon);
+  show(list);
+  show(await done());
+}
+const said = (v: Variable, changed: boolean): Variable => ({ ...v, changed });
 
 export const PAGE = 100;
 export const children = async (id: string, reference: number, start?: number) =>
@@ -506,6 +742,9 @@ export async function showThread(id: string, thread: number) {
 
 export type Step = "continue" | "next" | "step_in" | "step_out" | "pause";
 export async function step(kind: Step, target?: number) {
+  await telling;
+  // Keys can come faster than it stops: each waits for the one before.
+  while (session()?.going) await pause(10);
   const s = session();
   if (!s || s.state === "ended" || (kind === "pause") !== (s.state === "running")) return;
   const { thread } = s;
@@ -565,6 +804,81 @@ export function evaluate(expression: string, context = "repl"): Promise<Value> {
   return call<Value>("debug.evaluate", { session: s.id, expression, frame: f.id, context }, 60_000);
 }
 
+/** Why an expression has no value, without what is said each time. */
+export const whyNot = (e: unknown) =>
+  message(e)
+    .replace(/^evaluate: /, "")
+    .replace(/^Cannot evaluate because of compilation error\(s\): /, "");
+
+/** Works something out in the console: what was asked and what came of it. */
+export async function ask(expression: string) {
+  const { id } = session() ?? {};
+  if (!id) return;
+  const say = (text: string, kind: string) =>
+    edit(id, (s) => {
+      s.output.push({ text, kind });
+    });
+  say(expression, "asked");
+  try {
+    say((await evaluate(expression)).result, "answer");
+    // It may have changed something.
+    await readValues(id);
+  } catch (e) {
+    say(whyNot(e), "stderr");
+  }
+}
+
+interface Item {
+  label: string;
+  text?: string;
+  type?: string;
+  start?: number;
+}
+export interface Suggestion {
+  label: string;
+  /** Put in place of the word that is being typed. */
+  text: string;
+  icon: "method" | "variable" | "field" | "class";
+}
+const SUGGESTED = 40;
+/** What can follow at the end of an expression, where the program stands. */
+export async function suggest(typed: string): Promise<Suggestion[]> {
+  const s = session();
+  const f = frameHere();
+  const word = /[\w$]*$/.exec(typed)?.[0] ?? "";
+  const dotted = typed.slice(0, typed.length - word.length).endsWith(".");
+  if (s?.state !== "stopped" || !f || (!word && !dotted)) return [];
+  const got = await call<{ targets?: Item[] }>("debug.request", {
+    session: s.id,
+    request: "completions",
+    arguments: { frameId: f.id, text: typed, column: typed.length + 1, line: 1 },
+  }).catch(() => null);
+  const low = word.toLowerCase();
+  const fits = (n: string) => n.toLowerCase().startsWith(low) && n !== word;
+  const own = dotted
+    ? []
+    : [...s.variables, ...s.fields].map(
+        (v): Suggestion => ({ label: v.name, text: v.name, icon: "variable" }),
+      );
+  const asked = (got?.targets ?? []).map((t): Suggestion => {
+    const text = (t.text ?? t.label).replace(/^.*\.(?=[\w$]+(?:\(|$))/, "");
+    const icon = /method|function|constructor/.test(t.type ?? "")
+      ? "method"
+      : /field|property/.test(t.type ?? "")
+        ? "field"
+        : /class|interface|enum|module/.test(t.type ?? "")
+          ? "class"
+          : "variable";
+    return { label: t.label, text, icon };
+  });
+  // A class is meant when it is typed as one.
+  const lower = /^[a-z]/.test(word);
+  const names = new Set(own.map((x) => x.label));
+  return [...own, ...asked.filter((x) => !(lower && x.icon === "class") && !names.has(x.text))]
+    .filter((x, i, l) => fits(x.text) && l.findIndex((y) => y.label === x.label) === i)
+    .slice(0, SUGGESTED);
+}
+
 export async function setValue(reference: number, name: string, value: string) {
   const s = session();
   if (!s) return;
@@ -576,8 +890,8 @@ export async function setValue(reference: number, name: string, value: string) {
   await readValues(s.id);
 }
 
-/** Stops when a field is written. It lives as long as the session. */
-export async function watchField(reference: number, name: string) {
+/** Stops when a field is written, or read too. It lives as long as the session. */
+export async function watchField(reference: number, name: string, read = false) {
   const s = session();
   if (!s) return;
   try {
@@ -590,14 +904,20 @@ export async function watchField(reference: number, name: string) {
       notify({ kind: "info", text: `${name} is not a field, so it cannot be watched.` });
       return;
     }
-    const all = [...(fields.get(s.id) ?? []), { dataId: info.dataId, accessType: "write" }];
+    const all = [
+      ...(fields.get(s.id) ?? []),
+      { dataId: info.dataId, accessType: read ? "readWrite" : "write" },
+    ];
     fields.set(s.id, all);
     await call("debug.request", {
       session: s.id,
       request: "setDataBreakpoints",
       arguments: { breakpoints: all },
     });
-    notify({ kind: "success", text: `Stops when ${name} is written, until this session ends.` });
+    notify({
+      kind: "success",
+      text: `Stops when ${name} is ${read ? "read or written" : "written"}, until this session ends.`,
+    });
   } catch (e) {
     notify({ kind: "error", text: message(e) });
   }

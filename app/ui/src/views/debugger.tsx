@@ -2,55 +2,39 @@
  * The Debugger window: what is stopped where, the values there, expressions to
  * watch and to work out, steps, and every breakpoint in one list.
  */
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  type JSX,
-  Match,
-  on,
-  Show,
-  Switch,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js";
 import { runCommand } from "../core/commands";
 import { keyCaps, keyFor } from "../core/keymap";
 import { openContextMenu } from "../core/menu";
-import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
-import { message, repoName } from "../core/running";
+import { configs, start } from "../core/running";
 import {
-  breakpoints,
-  changeBreakpoint,
-  children,
+  ask,
   dropFrame,
   evaluate,
-  exceptions,
   forget,
+  frameName,
   muted,
-  PAGE,
-  removeAllBreakpoints,
+  placeOf,
   session,
   sessions,
-  setExceptions,
   setMuted,
   setShown,
-  setValue,
   setWatches,
   showFrame,
   shown,
   showThread,
   stopTick,
-  toggleBreakpoint,
   type Value,
   type Variable,
   watches,
-  watchField,
+  whyNot,
 } from "../editor/debug";
 import { copyText } from "../editor/gitActions";
-import { goTo } from "../editor/goto";
 import { relative } from "../editor/navigate";
 import { Icon, type IconName } from "../kit/icons";
+import { Breakpoints } from "./breakpoints";
+import { Expression, Node, treeKeys, Values } from "./debugValues";
 
 const hint = (command: string) => {
   const key = keyFor(command);
@@ -68,6 +52,12 @@ const TABS = [
 type Tab = (typeof TABS)[number][0];
 const [tab, setTab] = createSignal<Tab>("values");
 export const showBreakpoints = () => setTab("breakpoints");
+const [asking, setAsking] = createSignal<string | null>(null);
+/** Puts an expression in the box, ready to be worked out. */
+export function askFor(text: string) {
+  setTab("values");
+  setAsking(text);
+}
 
 function Act(props: {
   icon: IconName;
@@ -112,7 +102,9 @@ export function DebuggerView() {
       ? `Thrown: ${x.thrown}`
       : x.reason === "breakpoint"
         ? "At a breakpoint"
-        : "Stopped";
+        : x.reason === "step"
+          ? "After a step"
+          : "Stopped";
   };
 
   return (
@@ -179,9 +171,22 @@ export function DebuggerView() {
         >
           <Icon name="mute" size={14} />
         </button>
-        <span class="truncate grow debug-why" classList={{ bad: !!s()?.thrown }} title={why()}>
+        <span class="truncate debug-why" classList={{ bad: !!s()?.thrown }} title={why()}>
           {why()}
         </span>
+        <Show when={stopped() && s()?.frames[0]}>
+          {(f) => (
+            <button
+              type="button"
+              class="link debug-place"
+              title="Show where it stands"
+              onClick={() => void showFrame(shown(), 0)}
+            >
+              {(f().source ?? frameName(f().name).owner) || "Here"}:{f().line}
+            </button>
+          )}
+        </Show>
+        <span class="grow" />
         <For each={TABS}>
           {([id, label]) => (
             <button
@@ -218,6 +223,18 @@ export function DebuggerView() {
               attach to a running JVM
             </button>
             .
+          </div>
+        </Match>
+        <Match when={s()?.state === "ended" && tab() === "values"}>
+          <div class="view-empty">
+            {s()?.name} has ended.{" "}
+            <Show when={configs().find((c) => c.run === s()?.run)}>
+              {(c) => (
+                <button type="button" class="link" onClick={() => void start(c(), true)}>
+                  Debug it again
+                </button>
+              )}
+            </Show>
           </div>
         </Match>
         <Match when={tab() === "console"}>
@@ -279,13 +296,16 @@ export function DebuggerView() {
                             run: () =>
                               void copyText(
                                 (s()?.frames ?? []).map((f) => `${f.name}:${f.line}`).join("\n"),
-                                "Stack copied",
+                                "the stack",
                               ),
                           },
                         ]);
                       }}
                     >
-                      <span class="truncate mono">{x.f.name}</span>
+                      <span class="truncate mono grow">
+                        {frameName(x.f.name).method}{" "}
+                        <span class="meta">{frameName(x.f.name).owner}</span>
+                      </span>
                       <span class="meta num">{x.f.line > 0 ? x.f.line : ""}</span>
                     </button>
                   )}
@@ -300,7 +320,7 @@ export function DebuggerView() {
                 </Show>
               </div>
             </div>
-            <div class="debug-values scroll">
+            <div class="debug-values scroll" role="tree" tabIndex={-1} onKeyDown={treeKeys}>
               <Watches />
               <For each={s()?.scopes}>
                 {(scope, i) => (
@@ -308,14 +328,33 @@ export function DebuggerView() {
                     <Show when={(s()?.scopes.length ?? 0) > 1}>
                       <div class="section-label">{scope.name}</div>
                     </Show>
-                    <Show when={i() === 0} fallback={<Values of={scope.reference} depth={0} />}>
+                    <Show
+                      when={i() === 0}
+                      fallback={
+                        <Values
+                          of={scope.reference}
+                          depth={0}
+                          place={`${placeOf(shown())}/${scope.name}`}
+                        />
+                      }
+                    >
                       <For each={s()?.variables}>
-                        {(v) => <Node v={v} parent={scope.reference} depth={0} />}
+                        {(v) => (
+                          <Node
+                            v={v}
+                            parent={scope.reference}
+                            depth={0}
+                            place={`${placeOf(shown())}/${v.name}`}
+                          />
+                        )}
                       </For>
                     </Show>
                   </>
                 )}
               </For>
+              <Show when={s()?.state === "running"}>
+                <div class="view-empty">Values are here when it stops.</div>
+              </Show>
             </div>
           </div>
         </Match>
@@ -324,339 +363,155 @@ export function DebuggerView() {
   );
 }
 
-/** What is inside a value, read when it is opened; long lists come in pages. */
-function Values(props: { of: number; depth: number; indexed?: number }) {
-  const [list, setList] = createSignal<Variable[]>([]);
-  const [bad, setBad] = createSignal("");
-  const more = async () => {
-    try {
-      const paged = (props.indexed ?? 0) > PAGE;
-      const got = await children(shown(), props.of, paged ? list().length : undefined);
-      setList((l) => [...l, ...got]);
-    } catch (e) {
-      setBad(message(e));
-    }
-  };
-  void more();
-  return (
-    <>
-      <For each={list()}>{(v) => <Node v={v} parent={props.of} depth={props.depth} />}</For>
-      <Show when={(props.indexed ?? 0) > list().length && list().length}>
-        <button
-          type="button"
-          class="row link"
-          style={{ "padding-left": `${props.depth * 14 + 24}px` }}
-          onClick={() => void more()}
-        >
-          {(props.indexed ?? 0) - list().length} more
-        </button>
-      </Show>
-      <Show when={bad()}>
-        <div class="meta">{bad()}</div>
-      </Show>
-    </>
-  );
-}
-
-function Node(props: { v: Variable; parent: number; depth: number; tail?: JSX.Element }) {
-  const [open, setOpen] = createSignal(false);
-  const [editing, setEditing] = createSignal(false);
-  const v = () => props.v;
-  const set = async (text: string) => {
-    setEditing(false);
-    if (text === v().value) return;
-    try {
-      await setValue(props.parent, v().name, text);
-    } catch (e) {
-      notify({ kind: "error", text: `${v().name} was not changed: ${message(e)}` });
-    }
-  };
-  return (
-    <>
-      <div
-        class="row debug-value"
-        style={{ "padding-left": `${props.depth * 14 + 8}px` }}
-        role="treeitem"
-        aria-expanded={v().reference ? open() : undefined}
-        tabIndex={-1}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          openContextMenu(e.clientX, e.clientY, [
-            { label: "Set value…", run: () => setEditing(true) },
-            { label: "Copy value", run: () => void copyText(v().value, "Value copied") },
-            {
-              label: "Add to watches",
-              run: () => setWatches([...new Set([...watches(), v().expression || v().name])]),
-            },
-            {
-              label: "Stop when it is written",
-              run: () => void watchField(props.parent, v().name),
-            },
-          ]);
-        }}
-      >
-        <button
-          type="button"
-          class="hier-twisty bare"
-          aria-label={open() ? "Close" : "Open"}
-          disabled={!v().reference}
-          onClick={() => setOpen(!open())}
-        >
-          <Show when={v().reference}>
-            <Icon name="chevron" size={12} class={open() ? "" : "rot"} />
-          </Show>
-        </button>
-        <span class="mono debug-name">{v().name}</span>
-        <Show
-          when={!editing()}
-          fallback={
-            <input
-              class="input mono grow"
-              value={v().value}
-              aria-label={`New value of ${v().name}`}
-              ref={(el) => queueMicrotask(() => el.select())}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === "Escape") e.stopPropagation();
-                if (e.key === "Enter") void set(e.currentTarget.value);
-                else if (e.key === "Escape") setEditing(false);
-              }}
-              onBlur={() => setEditing(false)}
-            />
-          }
-        >
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: the menu has "Set value" for the keyboard */}
-          <span
-            class="mono truncate grow"
-            title={[v().type, v().value].filter(Boolean).join("\n")}
-            onDblClick={() => setEditing(true)}
-          >
-            {v().value}
-          </span>
-        </Show>
-        {props.tail}
-      </div>
-      <Show when={open() && v().reference}>
-        <Values of={v().reference} depth={props.depth + 1} indexed={v().indexed ?? 0} />
-      </Show>
-    </>
-  );
-}
-
+/** Works something out, and keeps what is watched. */
 function Watches() {
   const [values, setValues] = createSignal<Record<string, Value | string>>({});
+  const [once, setOnce] = createSignal<{ q: string; got: Value | string; stop: number } | null>(
+    null,
+  );
+  const s = session;
+  const stopped = () => s()?.state === "stopped";
   createEffect(
     on([stopTick, watches, shown], async () => {
-      if (session()?.state !== "stopped") return;
+      if (!stopped()) return;
       const got = await Promise.all(
-        watches().map(
-          async (w) => [w, await evaluate(w, "watch").catch((e) => message(e))] as const,
-        ),
+        watches().map(async (w) => [w, await evaluate(w, "watch").catch(whyNot)] as const),
       );
       setValues(Object.fromEntries(got));
     }),
   );
+  const ask = async (q: string) => {
+    const got = await evaluate(q).catch(whyNot);
+    setOnce({ q, got, stop: s()?.stops ?? 0 });
+  };
+  const keep = (q: string) => {
+    setWatches([...new Set([...watches(), q])]);
+    setOnce(null);
+  };
+  const asValue = (name: string, got?: Value | string): Variable =>
+    typeof got === "object"
+      ? { name, value: got.result, type: got.type, reference: got.reference }
+      : { name, value: got ?? "", reference: 0 };
+  // What was worked out at an earlier stop is no longer true.
+  const now = () => {
+    const o = once();
+    return stopped() && o?.stop === s()?.stops ? o : null;
+  };
+  const Drop = (props: { label: string; run: () => void; icon: IconName }) => (
+    <button
+      type="button"
+      class="icon-btn"
+      aria-label={props.label}
+      title={props.label}
+      onClick={props.run}
+    >
+      <Icon name={props.icon} size={12} />
+    </button>
+  );
   return (
     <div class="debug-watches">
-      <input
-        class="input mono"
-        placeholder="Work out or watch an expression"
-        aria-label="Expression to watch"
-        onKeyDown={(e) => {
-          const text = e.currentTarget.value.trim();
-          if (e.key !== "Enter" || !text) return;
-          setWatches([...new Set([...watches(), text])]);
-          e.currentTarget.value = "";
-        }}
-      />
+      <div class="debug-ask">
+        <Expression
+          label="Expression"
+          place={stopped() ? "Work out an expression, Shift Enter keeps it" : "Watch an expression"}
+          onEnter={(text, shift) => {
+            if (shift || !stopped()) keep(text);
+            else void ask(text);
+            return true;
+          }}
+          ref={(el) =>
+            createEffect(() => {
+              const text = asking();
+              if (text === null) return;
+              setAsking(null);
+              queueMicrotask(() => {
+                el.value = text;
+                el.focus();
+                el.select();
+              });
+            })
+          }
+        />
+      </div>
+      <Show when={now()}>
+        {(o) => (
+          <Node
+            v={asValue(o().q, o().got)}
+            bad={typeof o().got === "string"}
+            parent={0}
+            depth={0}
+            place="once"
+            loose
+            tail={
+              <>
+                <Drop label="Keep watching it" icon="pin" run={() => keep(o().q)} />
+                <Drop label="Take it away" icon="close" run={() => setOnce(null)} />
+              </>
+            }
+          />
+        )}
+      </Show>
       <For each={watches()}>
-        {(w) => {
-          const got = () => values()[w];
-          const v = (): Variable => {
-            const g = got();
-            return typeof g === "object"
-              ? { name: w, value: g.result, type: g.type, reference: g.reference }
-              : { name: w, value: g ?? "", reference: 0 };
-          };
-          return (
-            <Node
-              v={v()}
-              parent={0}
-              depth={0}
-              tail={
-                <button
-                  type="button"
-                  class="icon-btn"
-                  aria-label={`Stop watching ${w}`}
-                  title="Stop watching"
-                  onClick={() => setWatches(watches().filter((x) => x !== w))}
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              }
-            />
-          );
-        }}
+        {(w) => (
+          <Node
+            v={asValue(w, stopped() ? values()[w] : "")}
+            bad={typeof values()[w] === "string"}
+            parent={0}
+            depth={0}
+            place={`watch/${w}`}
+            loose
+            tail={
+              <Drop
+                label={`Stop watching ${w}`}
+                icon="close"
+                run={() => setWatches(watches().filter((x) => x !== w))}
+              />
+            }
+          />
+        )}
       </For>
     </div>
   );
 }
 
 function Console() {
-  const [said, setSaid] = createSignal<{ q: string; a: string; bad?: boolean }[]>([]);
-  const past: string[] = [];
-  let at = 0;
   let box: HTMLDivElement | undefined;
   createEffect(() => {
-    said();
     session()?.output.length;
     queueMicrotask(() => box?.scrollTo(0, box.scrollHeight));
   });
-  const ask = async (q: string) => {
-    past.push(q);
-    at = past.length;
-    try {
-      const v = await evaluate(q);
-      setSaid((l) => [...l, { q, a: v.result }]);
-      const s = session();
-      // It may have changed something.
-      if (s) void showFrame(s.id, s.frame);
-    } catch (e) {
-      setSaid((l) => [...l, { q, a: message(e), bad: true }]);
-    }
-  };
+  const past = () => (session()?.output ?? []).filter((o) => o.kind === "asked").map((o) => o.text);
+  const stopped = () => session()?.state === "stopped";
   return (
     <div class="debug-console">
       <div class="scroll selectable mono" ref={box}>
         <For each={session()?.output}>
-          {(o) => <pre classList={{ bad: o.kind === "stderr" }}>{o.text}</pre>}
-        </For>
-        <For each={said()}>
-          {(x) => (
-            <>
-              <pre class="fg3">{x.q}</pre>
-              <pre classList={{ bad: x.bad }}>{x.a}</pre>
-            </>
+          {(o) => (
+            <pre classList={{ bad: o.kind === "stderr", fg3: o.kind === "asked" }}>{o.text}</pre>
           )}
         </For>
-      </div>
-      <input
-        class="input mono"
-        placeholder={
-          session()?.state === "stopped"
-            ? "Expression, worked out where it stands"
-            : "Expressions can be worked out while it is stopped"
-        }
-        aria-label="Expression"
-        disabled={session()?.state !== "stopped"}
-        onKeyDown={(e) => {
-          const el = e.currentTarget;
-          if (e.key === "Enter" && el.value.trim()) {
-            void ask(el.value.trim());
-            el.value = "";
-          } else if (e.key === "ArrowUp" && at > 0) el.value = past[--at] ?? "";
-          else if (e.key === "ArrowDown" && at < past.length) el.value = past[++at] ?? "";
-        }}
-      />
-    </div>
-  );
-}
-
-function Breakpoints() {
-  const list = createMemo(() =>
-    Object.entries(breakpoints).flatMap(([file, l]) => l.map((b) => ({ file, b }))),
-  );
-  const [classes, setClasses] = createSignal(exceptions().classes.join(", "));
-  const flip = (k: "caught" | "uncaught") =>
-    setExceptions({ ...exceptions(), [k]: !exceptions()[k] });
-  return (
-    <div class="scroll debug-breaks">
-      <div class="debug-exceptions">
-        <span>Stop when an exception is thrown</span>
-        <label>
-          <input
-            type="checkbox"
-            checked={exceptions().uncaught}
-            onChange={() => flip("uncaught")}
-          />{" "}
-          and not caught
-        </label>
-        <label>
-          <input type="checkbox" checked={exceptions().caught} onChange={() => flip("caught")} />{" "}
-          and caught
-        </label>
-        <input
-          class="input mono grow"
-          value={classes()}
-          placeholder="Any class. Or only these: java.lang.IllegalStateException"
-          aria-label="Only these exception classes"
-          onInput={(e) => setClasses(e.currentTarget.value)}
-          onChange={(e) =>
-            setExceptions({
-              ...exceptions(),
-              classes: e.currentTarget.value.split(/[\s,]+/).filter(Boolean),
-            })
-          }
-        />
-        <button
-          type="button"
-          class="btn ghost sm"
-          disabled={!list().length}
-          onClick={removeAllBreakpoints}
-        >
-          Remove all
-        </button>
-      </div>
-      <Show
-        when={list().length}
-        fallback={
+        <Show when={!session()?.output.length}>
           <div class="view-empty">
-            No breakpoints. Click beside a line number to add one; right-click it for conditions.
+            What breakpoints say comes here, and what you work out below.
           </div>
-        }
-      >
-        <For each={list()}>
-          {({ file, b }) => {
-            const at = relative(file);
-            return (
-              <div class="row">
-                <input
-                  type="checkbox"
-                  checked={b.on}
-                  aria-label={`Breakpoint at line ${b.line}`}
-                  onChange={() => changeBreakpoint(file, b.line, { on: !b.on })}
-                />
-                <button
-                  type="button"
-                  class="link truncate"
-                  onClick={() => at && goTo(at.root, at.path, b.line)}
-                >
-                  {file.split("/").pop()}:{b.line}
-                </button>
-                <span class="meta truncate grow">
-                  {[
-                    b.condition && `when ${b.condition}`,
-                    b.hits && `from hit ${b.hits}`,
-                    b.log && `says ${b.log}`,
-                    b.once && "once",
-                    at && repoName(at.root),
-                  ]
-                    .filter(Boolean)
-                    .join(", ")}
-                </span>
-                <button
-                  type="button"
-                  class="icon-btn"
-                  aria-label="Remove"
-                  title="Remove"
-                  onClick={() => toggleBreakpoint(file, b.line)}
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              </div>
-            );
+        </Show>
+      </div>
+      <div class="debug-ask">
+        <Expression
+          label="Expression"
+          place={
+            stopped()
+              ? "Expression, worked out where it stands"
+              : "Expressions can be worked out while it is stopped"
+          }
+          disabled={!stopped()}
+          past={past()}
+          onEnter={(q) => {
+            void ask(q);
+            return true;
           }}
-        </For>
-      </Show>
+        />
+      </div>
     </div>
   );
 }

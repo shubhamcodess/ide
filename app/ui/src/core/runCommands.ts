@@ -233,26 +233,9 @@ export const runCommands: Command[] = [
       const d = await debug();
       if (d.session()?.state !== "stopped")
         return notify({ kind: "info", text: "Nothing is stopped in the debugger." });
-      openPicker({
-        title: "Work out",
-        placeholder: "Expression",
-        asTyped: true,
-        initial: window.getSelection()?.toString().split("\n")[0] ?? "",
-        items: (q) =>
-          q.trim()
-            ? [
-                {
-                  id: "go",
-                  label: q.trim(),
-                  description: "work it out and watch it",
-                  run: () => {
-                    d.setWatches([...new Set([...d.watches(), q.trim()])]);
-                    panel("debugger")();
-                  },
-                },
-              ]
-            : [],
-      });
+      const text = window.getSelection()?.toString().split("\n")[0] ?? "";
+      panel("debugger")();
+      void import("../views/debugger").then((v) => v.askFor(text.trim()));
     },
   },
 ];

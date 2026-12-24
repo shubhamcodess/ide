@@ -46,12 +46,14 @@ import { runCovered } from "./coverage";
 import {
   type Breakpoint,
   breakpoints,
-  changeBreakpoint,
   evaluate,
   muted,
+  readChildren,
   runToLine,
+  sayValue,
   session,
   sessions,
+  setBreakEdit,
   setFileBreakpoints,
   standsAt,
   stopTick,
@@ -613,6 +615,8 @@ class BreakMarker extends GutterMarker {
         this.b.on ? "Breakpoint" : "Breakpoint, switched off",
         this.b.condition && `when ${this.b.condition}`,
         this.b.hits && `from hit ${this.b.hits}`,
+        this.b.after && "only after another one",
+        this.b.once && "removed once it stopped",
         this.b.log && `says “${this.b.log}”`,
         this.look.includes("loose") && "not loaded yet, or no code on this line",
       ]
@@ -635,7 +639,7 @@ const breakField = StateField.define<RangeSet<GutterMarker>>({
           .map((b) => {
             const look = [
               !b.on || e.value.muted ? "off" : "",
-              b.condition || b.hits ? "asks" : "",
+              b.condition || b.hits || b.after ? "asks" : "",
               b.log ? "logs" : "",
               held && b.on && !held.includes(b.line) ? "loose" : "",
             ]
@@ -650,59 +654,24 @@ const breakField = StateField.define<RangeSet<GutterMarker>>({
   },
 });
 
+/** A breakpoint's own form; on a line without one, what can be put there. */
 function breakMenu(e: MouseEvent, file: string, line: number) {
-  const b = (breakpoints[file] ?? []).find((x) => x.line === line);
-  const ask = async (key: "condition" | "log" | "hits", title: string, placeholder: string) => {
-    const { openPicker } = await import("../core/palette");
-    openPicker({
-      title,
-      placeholder,
-      asTyped: true,
-      initial: b?.[key] ?? "",
-      items: (q) => [
-        {
-          id: "ok",
-          label: q.trim() ? q.trim() : "Nothing: always",
-          run: () => changeBreakpoint(file, line, { [key]: q.trim() || undefined }),
-        },
-      ],
-    });
-  };
+  const at = { file, line, x: e.clientX + 12, y: e.clientY + 8 };
+  if (breakpoints[file]?.some((x) => x.line === line)) return setBreakEdit(at);
   openContextMenu(e.clientX, e.clientY, [
-    b
-      ? { label: "Remove breakpoint", run: () => toggleBreakpoint(file, line) }
-      : { label: "Add breakpoint", run: () => toggleBreakpoint(file, line) },
-    ...(b
-      ? [
-          {
-            label: b.on ? "Switch off" : "Switch on",
-            run: () => changeBreakpoint(file, line, { on: !b.on }),
-          },
-        ]
-      : []),
-    "-" as const,
+    { label: "Add breakpoint", run: () => toggleBreakpoint(file, line) },
     {
-      label: "Stop only when…",
-      meta: b?.condition,
-      run: () => void ask("condition", "Stop only when", "order.total() > 100"),
+      label: "Add breakpoint with a condition…",
+      run: () => {
+        toggleBreakpoint(file, line);
+        setBreakEdit(at);
+      },
     },
     {
-      label: "Stop from hit…",
-      meta: b?.hits,
-      run: () => void ask("hits", "Stop from this hit on", "10"),
+      label: "Run to this line",
+      disabled: session()?.state !== "stopped",
+      run: () => void runToLine(file, line),
     },
-    {
-      label: "Say something, do not stop…",
-      meta: b?.log,
-      run: () => void ask("log", "Write to the debug console", "total is {order.total()}"),
-    },
-    {
-      label: b?.once ? "Keep after it stopped" : "Remove once it stopped",
-      run: () => changeBreakpoint(file, line, { once: !b?.once }),
-    },
-    ...(session()?.state === "stopped"
-      ? (["-", { label: "Run to this line", run: () => void runToLine(file, line) }] as const)
-      : []),
   ]);
 }
 
@@ -710,17 +679,29 @@ function breakMenu(e: MouseEvent, file: string, line: number) {
 
 const setPlace = StateEffect.define<{ line: number; top: boolean } | null>();
 
+interface Beside {
+  text: string;
+  changed: boolean;
+}
 class Values extends WidgetType {
-  constructor(readonly text: string) {
+  constructor(readonly list: Beside[]) {
     super();
   }
   override eq(o: Values) {
-    return o.text === this.text;
+    return (
+      o.list.length === this.list.length &&
+      o.list.every((x, i) => x.text === this.list[i]?.text && x.changed === this.list[i]?.changed)
+    );
   }
   toDOM() {
     const el = document.createElement("span");
     el.className = "cm-values";
-    el.textContent = this.text;
+    for (const x of this.list) {
+      const one = document.createElement("span");
+      one.textContent = x.text;
+      if (x.changed) one.className = "changed";
+      el.append(one);
+    }
     return el;
   }
 }
@@ -728,25 +709,35 @@ class Values extends WidgetType {
 const VALUES_ABOVE = 60;
 const ONE_VALUE = 60;
 /**
- * The values of names beside the lines that use them, from the stopped line up
- * to where its method starts: each name once a line, nearest lines first.
+ * The values of names beside the code, from where the method starts down to the
+ * line it stands at (the last one): where a name comes first, where it is given
+ * a value, and at the line it stands at. Saying it at every use would hide the code.
  */
 export function valuesBeside(
   lines: string[],
-  names: { name: string; value: string }[],
-): Map<number, string> {
-  const out = new Map<number, string>();
-  const known = new Map(names.map((v) => [v.name, v.value]));
+  names: { name: string; value: string; type?: string | null; changed?: boolean }[],
+): Map<number, Beside[]> {
+  const out = new Map<number, Beside[]>();
+  const known = new Map(names.map((v) => [v.name, v]));
+  const told = new Set<string>();
   for (const [i, text] of lines.entries()) {
     const code = text.replace(/\/\/.*$/, "").replace(/"(?:[^"\\]|\\.)*"/g, '""');
-    const said: string[] = [];
-    for (const m of code.matchAll(/(?<![\w.$])[A-Za-z_$][\w$]*(?!\s*\()/g)) {
-      const value = known.get(m[0]);
-      if (value === undefined || said.some((s) => s.startsWith(`${m[0]} = `))) continue;
-      const short = value.length > ONE_VALUE ? `${value.slice(0, ONE_VALUE)}…` : value;
-      said.push(`${m[0]} = ${short}`);
+    const here = new Map<string, Beside>();
+    for (const m of code.matchAll(/(?<![\w.$]|(?<!\bthis)\.)[A-Za-z_$][\w$]*(?!\s*\()/g)) {
+      const name = m[0];
+      const v = known.get(name);
+      const given = /^\s*(?:[-+*/%&|^]|<<|>>>?)?=(?!=)/.test(code.slice(m.index + name.length));
+      if (!v || name === "this" || here.has(name)) continue;
+      if (told.has(name) && !given && i < lines.length - 1) continue;
+      told.add(name);
+      const said = sayValue(v);
+      // An object that says nothing of itself is only noise here.
+      if (!said.text) continue;
+      const words = said.text.replace(/\s+/g, " ");
+      const short = words.length > ONE_VALUE ? `${words.slice(0, ONE_VALUE)}…` : words;
+      here.set(name, { text: `${name} = ${short}`, changed: !!v.changed });
     }
-    if (said.length) out.set(i, said.slice(0, 4).join("   "));
+    if (here.size) out.set(i, [...here.values()].slice(0, 4));
   }
   return out;
 }
@@ -776,14 +767,16 @@ const placeField = StateField.define<DecorationSet>({
             text.trim() &&
             indent < depth &&
             /[)\w]\s*\{\s*$/.test(text) &&
-            !/^\s*(?:if|for|while|else|try|catch|switch|do|\})/.test(text)
+            !/^\s*(?:if|for|while|else|try|catch|switch|when|do|\})/.test(text)
           )
             break;
           first--;
         }
+        // Names of the method hide fields of the same name.
+        const names = [...s.fields, ...s.variables];
         const lines: string[] = [];
         for (let n = first; n <= at.line; n++) lines.push(doc.line(n).text);
-        for (const [i, text] of valuesBeside(lines, s.variables))
+        for (const [i, text] of valuesBeside(lines, names))
           out.push(
             Decoration.widget({ widget: new Values(text), side: 2 }).range(doc.line(first + i).to),
           );
@@ -795,6 +788,11 @@ const placeField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+const HOVER_ROWS = 12;
+const sayRow = (v: { name: string; value: string; type?: string | null }) => {
+  const x = sayValue(v);
+  return `  ${v.name} = ${(x.text || x.type).slice(0, 120)}`;
+};
 /**
  * The value of the name under the pointer while this file is stopped in. Calls
  * are left out: working one out could change something.
@@ -810,7 +808,17 @@ export async function valueAt(state: EditorState, file: string, at: number) {
     const text = rest < 0 ? m[0] : m[0].slice(0, at - from + rest);
     if (/^\s*\(/.test(line.text.slice(m.index + text.length))) return null;
     const v = await evaluate(text, "hover").catch(() => null);
-    return v && `\`\`\`java\n${text} = ${v.result}\n\`\`\`${v.type ? `\n${v.type}` : ""}`;
+    const s = session();
+    if (!v || !s) return null;
+    const inside: string[] = [];
+    if (v.reference)
+      await readChildren(s.id, v.reference, `hover/${text}`, (list) => {
+        inside.splice(0, inside.length, ...list.slice(0, HOVER_ROWS).map(sayRow));
+        if (list.length > HOVER_ROWS) inside.push(`  … ${list.length - HOVER_ROWS} more`);
+      }).catch(() => undefined);
+    const said = sayValue({ value: v.result, type: v.type });
+    const head = [text, "=", said.text || said.type].join(" ");
+    return `\`\`\`${s.language}\n${[head, ...inside].join("\n")}\n\`\`\`${v.type ? `\n${v.type.replace(/@\d+$/, "")}` : ""}`;
   }
   return null;
 }

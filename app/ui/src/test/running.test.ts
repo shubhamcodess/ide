@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TestResult } from "../core/running";
+import { differs, frameName, meant, sayValue } from "../editor/debug";
 import { asText, fromText, joined, KEPT, pastedVars } from "../editor/envText";
 import { valuesBeside } from "../editor/runGutter";
 import { verdictsOf } from "../editor/testing";
@@ -40,9 +41,28 @@ describe("values beside the code", () => {
         { name: "total", value: "x" },
       ],
     );
-    expect(v.get(0)).toBe("sum = 3");
-    expect(v.get(1)).toBe("price = 7");
+    const said = (i: number) => v.get(i)?.map((x) => x.text);
+    expect(said(0)).toEqual(["sum = 3"]);
+    expect(said(1)).toEqual(["price = 7"]);
     expect(v.has(2)).toBe(false);
+  });
+
+  it("a value is said where it comes first, is given or is stopped at, not at each use", () => {
+    const v = valuesBeside(
+      ["void add(Item item) {", "items.add(item);", "sold += item.count();", "return sold;"],
+      [
+        { name: "item", value: 'Till$Item@9 "Item[name=tea]"' },
+        { name: "sold", value: "3", changed: true },
+        { name: "items", value: "ArrayList@4 size=1" },
+      ],
+    );
+    expect([0, 1, 2, 3].map((i) => v.get(i)?.map((x) => x.text))).toEqual([
+      ["item = Item[name=tea]"],
+      ["items = 1 element"],
+      ["sold = 3"],
+      ["sold = 3"],
+    ]);
+    expect(v.get(3)?.[0]?.changed).toBe(true);
   });
 });
 
@@ -95,5 +115,37 @@ describe("a line of options", () => {
       ["C", "3"],
     ]);
     expect(fromText("C=3", have, true)).toHaveLength(1);
+  });
+});
+
+describe("the debugger's words", () => {
+  it("frames of both debuggers read the same", () => {
+    expect(frameName("Till.add(Till$Item)")).toEqual({ method: "add", owner: "Till" });
+    expect(frameName("at com.corp.Till.add(Till.kt:14)")).toEqual({ method: "add", owner: "Till" });
+    expect(frameName("something else")).toEqual({ method: "something else", owner: "" });
+  });
+  it("a value is marked when it is not what it was at the stop before", () => {
+    const known = new Map();
+    expect(differs(known, "a", 1, "1")).toBe(false);
+    expect(differs(known, "a", 1, "1")).toBe(false);
+    expect(differs(known, "a", 2, "2")).toBe(true);
+    // Read once more at the same stop, it is still new.
+    expect(differs(known, "a", 2, "2")).toBe(true);
+    expect(differs(known, "a", 3, "2")).toBe(false);
+  });
+  it("values are said by what they are", () => {
+    expect(sayValue({ value: 'com.corp.Till$Item@9 "Item[a]"' })).toEqual({
+      type: "Item@9",
+      text: "Item[a]",
+      kind: "",
+    });
+    expect(sayValue({ value: '"tea"' }).kind).toBe("string");
+    expect(sayValue({ value: "-2.5" }).kind).toBe("number");
+    expect(sayValue({ value: "null" }).kind).toBe("word");
+  });
+  it("only the exceptions that were named stop it", () => {
+    expect(meant([], "a.B: no")).toBe(true);
+    expect(meant(["IllegalStateException"], "java.lang.IllegalStateException: no")).toBe(true);
+    expect(meant(["a.C"], "a.B: no")).toBe(false);
   });
 });

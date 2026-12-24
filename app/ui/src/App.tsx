@@ -16,7 +16,7 @@ import { defineContext, resolveKeyDown, resolveKeyUp } from "./core/keymap";
 import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
 import { loadReview } from "./core/review";
-import { session } from "./editor/debug";
+import { breakEdit, session } from "./editor/debug";
 import { filesTick, gitTick, work } from "./editor/state";
 import { Keys } from "./kit/Keys";
 import { StatusLine, TopStrip } from "./shell/Chrome";
@@ -100,6 +100,10 @@ function Welcome() {
     </div>
   );
 }
+
+const BreakPanel = lazy(() =>
+  import("./views/breakpoints").then((m) => ({ default: m.BreakPanel })),
+);
 
 export default function App() {
   const mq = matchMedia(PHONE);
@@ -194,6 +198,9 @@ export default function App() {
       <Search />
       <Palette />
       <Toasts />
+      <Show when={breakEdit()}>
+        <BreakPanel />
+      </Show>
       <ContextMenu />
       <DragLabel />
       <Hints />

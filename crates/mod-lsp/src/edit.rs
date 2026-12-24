@@ -35,7 +35,7 @@ pub enum EditError {
     File(String),
 }
 
-fn path_of(uri: &str) -> Result<String, EditError> {
+pub(crate) fn path_of(uri: &str) -> Result<String, EditError> {
     uri_to_path(uri)
         .map(|p| p.to_string_lossy().into_owned())
         .ok_or_else(|| EditError::Malformed(format!("not a file uri: {uri}")))

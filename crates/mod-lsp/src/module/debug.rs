@@ -126,19 +126,33 @@ impl Session {
 
     async fn set_breakpoints(&self, path: &Path, bps: &[Breakpoint]) -> Result<Value, PluginError> {
         let path = file(path)?;
-        let wanted: Vec<Value> = bps.iter().map(Breakpoint::to_dap).collect();
+        let mut wanted: Vec<Value> = bps.iter().map(Breakpoint::to_dap).collect();
+        // The debuggers hold a breakpoint on the head of a method and never stop there.
+        if !bps.is_empty() {
+            let text = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+            let lines: Vec<&str> = text.lines().collect();
+            for (b, v) in bps.iter().zip(&mut wanted) {
+                v["line"] = json!(body_line(&lines, b.line));
+            }
+        }
         let body = self
             .request(
                 "setBreakpoints",
                 json!({
                     "source": { "path": path, "name": path.file_name().map(|n| n.to_string_lossy()) },
                     "breakpoints": wanted,
-                    "lines": bps.iter().map(|b| b.line).collect::<Vec<_>>(),
+                    "lines": wanted.iter().map(|b| b["line"].clone()).collect::<Vec<_>>(),
                     "sourceModified": false,
                 }),
             )
             .await?;
-        let result = verified(&body);
+        let mut result = verified(&body);
+        // A breakpoint is told of at the line it was put on.
+        for ((b, sent), got) in bps.iter().zip(&wanted).zip(&mut result) {
+            if sent["line"] != json!(b.line) && got["line"] == sent["line"] {
+                got["line"] = json!(b.line);
+            }
+        }
         let mut held = lock(&self.breakpoints);
         if bps.is_empty() {
             held.remove(&path);
@@ -147,6 +161,75 @@ impl Session {
         }
         Ok(json!({ "path": path, "breakpoints": result }))
     }
+}
+
+/// Whether a line of Java or Kotlin starts a method.
+fn is_head(line: &str) -> bool {
+    let first = line.split(['(', ' ']).next().unwrap_or_default();
+    let before = line.split('(').next().unwrap_or_default();
+    if line.split_whitespace().any(|w| w == "fun") {
+        return true;
+    }
+    // Java: a name with its type or a modifier before it, and nothing worked out.
+    !matches!(
+        first,
+        "if" | "for"
+            | "while"
+            | "switch"
+            | "try"
+            | "catch"
+            | "synchronized"
+            | "do"
+            | "else"
+            | "return"
+            | "new"
+            | "throw"
+            | "case"
+            | "when"
+            | "}"
+            | "//"
+            | "*"
+            | "@"
+            | ""
+    ) && line.contains('(')
+        && line.ends_with(['{', ',', '('])
+        && !before.contains(['=', '.', '"'])
+        && before.split_whitespace().count() > 1
+        && !line.contains("->")
+}
+
+/// Where a function whose head is at `line` (from 1) starts to do something;
+/// any other line stays.
+fn body_line(lines: &[&str], line: u32) -> u32 {
+    let at = line.saturating_sub(1) as usize;
+    let head = lines.get(at).map_or("", |l| l.trim());
+    if !is_head(head) {
+        return line;
+    }
+    let mut depth = 0i32;
+    let mut rest = lines.iter().enumerate().skip(at);
+    // The head may take several lines, up to the bracket that opens the body.
+    for (_, l) in rest.by_ref() {
+        for c in l.chars() {
+            depth += match c {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+        }
+        if depth <= 0 {
+            if l.trim_end().ends_with('{') && !l.contains(" = ") {
+                break;
+            }
+            return line;
+        }
+    }
+    rest.find(|(_, l)| {
+        let t = l.trim();
+        !(t.is_empty() || t.starts_with("//") || t.starts_with("/*") || t.starts_with('*'))
+    })
+    .and_then(|(i, _)| u32::try_from(i + 1).ok())
+    .unwrap_or(line)
 }
 
 /// The open debug sessions.
@@ -358,8 +441,23 @@ struct DisconnectParams {
     terminate: bool,
 }
 
+/// A source as a path: the Kotlin debugger names files by address.
+fn source_path(path: Option<&Value>) -> Value {
+    match path.and_then(Value::as_str) {
+        Some(p) if p.starts_with("file:") => {
+            crate::edit::path_of(p).map_or_else(|_| json!(p), |plain| json!(plain))
+        }
+        Some(p) => json!(p),
+        None => Value::Null,
+    }
+}
+
 fn event_json(e: &Event) -> Value {
-    json!({ "n": e.n, "event": e.event, "body": e.body })
+    let mut body = e.body.clone();
+    if let Some(p) = body.pointer_mut("/breakpoint/source/path") {
+        *p = source_path(Some(p));
+    }
+    json!({ "n": e.n, "event": e.event, "body": body })
 }
 
 /// The thread of the newest `stopped` event not followed by a resume of it.
@@ -412,7 +510,7 @@ fn frames(body: &Value) -> Vec<Value> {
                         "name": f.get("name"),
                         "line": f.get("line"),
                         "column": f.get("column"),
-                        "path": f.pointer("/source/path"),
+                        "path": source_path(f.pointer("/source/path")),
                         "source": f.pointer("/source/name"),
                         "reference": f.pointer("/source/sourceReference"),
                         "hint": f.get("presentationHint"),
@@ -611,8 +709,12 @@ impl Inner {
                 let t: SessionParams = params(p)?;
                 let s = self.debug.get(&t.session)?;
                 let body = s.request("threads", json!({})).await?;
+                let mut threads = body.get("threads").cloned().unwrap_or_else(|| json!([]));
+                for t in threads.as_array_mut().into_iter().flatten() {
+                    t["name"] = json!(thread_name(t["name"].as_str().unwrap_or_default()));
+                }
                 Ok(json!({
-                    "threads": body.get("threads").cloned().unwrap_or_else(|| json!([])),
+                    "threads": threads,
                     "stopped": s.stopped(),
                 }))
             }
@@ -957,6 +1059,20 @@ async fn first_thread(s: &Session) -> Result<i64, PluginError> {
     choose_thread(&all).ok_or_else(|| fail("the debugged JVM has no threads"))
 }
 
+/// `Thread [main]` of the Java debugger and `"main"@1 in group "main": RUNNING`
+/// of the Kotlin one are both `main`.
+fn thread_name(n: &str) -> String {
+    let plain = n
+        .strip_prefix("Thread [")
+        .and_then(|n| n.strip_suffix(']'))
+        .or_else(|| {
+            n.strip_prefix('"')
+                .and_then(|n| n.split_once("\"@"))
+                .map(|x| x.0)
+        });
+    plain.unwrap_or(n).to_owned()
+}
+
 /// Which thread a pause shows: the one that runs `main`, else a server's or a
 /// pool's, and the JVM's own housekeeping only when nothing else is there.
 fn choose_thread(all: &[Value]) -> Option<i64> {
@@ -971,12 +1087,7 @@ fn choose_thread(all: &[Value]) -> Option<i64> {
         "Monitor Deflation Thread",
         "DestroyJavaVM",
     ];
-    let name = |t: &Value| {
-        let n = t["name"].as_str().unwrap_or_default().to_owned();
-        n.strip_prefix("Thread [")
-            .and_then(|n| n.strip_suffix(']'))
-            .map_or(n.clone(), str::to_owned)
-    };
+    let name = |t: &Value| thread_name(t["name"].as_str().unwrap_or_default());
     all.iter()
         .find(|t| name(t) == "main")
         .or_else(|| {
@@ -1064,8 +1175,30 @@ mod tests {
         );
         let st = json!({ "stackFrames": [{ "id": 11, "name": "Loop.handle", "line": 7, "column": 1, "source": { "path": "/r/Loop.java", "name": "Loop.java" } }] });
         assert_eq!(frames(&st)[0]["path"], "/r/Loop.java");
+        let st = json!({ "stackFrames": [{ "id": 1, "name": "x", "line": 7, "source": { "path": "file:///r/a%20b/Loop.kt" } }] });
+        assert_eq!(frames(&st)[0]["path"], "/r/a b/Loop.kt");
+        assert_eq!(thread_name("\"main\"@1 in group \"main\": RUNNING"), "main");
+        assert_eq!(thread_name("Thread [pool-1]"), "pool-1");
         let vars = json!({ "variables": [{ "name": "n", "value": "3", "type": "int", "variablesReference": 0 }] });
         assert_eq!(variables(&vars)[0]["value"], "3");
+    }
+
+    #[test]
+    fn a_method_is_entered_at_its_first_line() {
+        let text = "fun a(x: Int): Int {\n\n    // note\n    return x\n}\nfun b(\n  x: Int,\n) {\n  go()\n}\nfun c() = 1\nval d = fun_()";
+        let lines: Vec<&str> = text.lines().collect();
+        let at = |n| body_line(&lines, n);
+        let java = "public Till(int x) {\n  sold = x;\n}\nint add(Item a,\n    Item b) throws E {\n  return go(a, b);\n}\nif (x) {\nlist.forEach(x -> {\nstart(new Thing(1) {\nint c = f(1);\nabstract int d();";
+        let lines: Vec<&str> = java.lines().collect();
+        let to = |n| body_line(&lines, n);
+        assert_eq!(
+            [to(1), to(4), to(8), to(9), to(10), to(11), to(12)],
+            [2, 6, 8, 9, 10, 11, 12]
+        );
+        assert_eq!(
+            [at(1), at(4), at(6), at(11), at(12), at(99)],
+            [4, 4, 9, 11, 12, 99]
+        );
     }
 
     #[test]
