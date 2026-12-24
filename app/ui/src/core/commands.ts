@@ -59,14 +59,18 @@ import {
   activeSurface,
   autoSave,
   compactPackages,
+  guideLines,
   setCompactPackages,
+  setGuideLines,
   setRevealTick,
   setStickyLines,
+  setTreeLines,
   setUsageCounts,
   setWhoAbove,
   setWhoAtLine,
   setWrapLines,
   stickyLinesOn,
+  treeLines,
   usageCounts,
   whoAbove,
   whoAtLine,
@@ -717,6 +721,18 @@ export function commands(): Command[] {
         const f = activeFile();
         if (f) stepProblem(f.root, f.path, activeSurface() ?? undefined, -1);
       },
+    },
+    {
+      id: "editor.toggleGuides",
+      title: "Indent lines in the code (on or off)",
+      category: "View",
+      run: () => setGuideLines(!guideLines()),
+    },
+    {
+      id: "files.toggleGuides",
+      title: "Indent lines in the file tree (on or off)",
+      category: "View",
+      run: () => setTreeLines(!treeLines()),
     },
     {
       id: "editor.toggleStickyLines",

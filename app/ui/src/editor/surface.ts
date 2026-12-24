@@ -63,7 +63,9 @@ import {
 } from "./doc";
 import { editorTalk } from "./editorTalk";
 import { type FileInfo, fileInfo } from "./fileActions";
+import { indentGuides } from "./guides";
 import { hover, hoverAtCursor } from "./hover";
+import { iconGutter } from "./iconGutter";
 import { Inheritance, inheritGutter } from "./inherit";
 import { issueNote } from "./issueNote";
 import {
@@ -82,6 +84,7 @@ import { breakClicks, debugMarks, refreshRunLenses, runGutter, valueAt } from ".
 import {
   autoSave,
   gitTick,
+  guideLines,
   openEditors,
   setActiveFile,
   setActiveSurface,
@@ -513,6 +516,7 @@ export async function openSurface(
   let spring: import("./spring").Spring | null = null;
   const runs = doc.snap.language === "java" || doc.snap.language === "kotlin";
   const clicks = breakClicks(file);
+  const guides = indentGuides(doc.snap.language ?? "");
   const about =
     maySpring || runs
       ? async (at: number) =>
@@ -531,6 +535,7 @@ export async function openSurface(
   const searchSlot = new Compartment();
   const wrapSlot = new Compartment();
   const usesSlot = new Compartment();
+  const guideSlot = new Compartment();
   const springSlot = new Compartment();
   const stickySlot = new Compartment();
   const talkSlot = new Compartment();
@@ -685,12 +690,12 @@ export async function openSurface(
               : {}),
           },
         }),
+        runs || lsp ? iconGutter(runs ? clicks : {}) : [],
         lsp ? inheritGutter(lsp, activate) : [],
         usesSlot.of([]),
         springSlot.of([]),
         runs ? [debugMarks(file), runGutter, coverMarks(file)] : [],
         who?.extension ?? [],
-        changes?.extension ?? [],
         talkSlot.of([]),
         highlightActiveLineGutter(),
         highlightSpecialChars(),
@@ -706,6 +711,9 @@ export async function openSurface(
         daemonFolds,
         codeFolding(),
         foldGutter({ markerDOM: foldMarker }),
+        // Last, on the edge the code starts at.
+        changes?.extension ?? [],
+        guideSlot.of(guideLines() ? guides : []),
         linkHover,
         searchSlot.of([]),
         wrapSlot.of(wrapLines() ? wrapping : []),
@@ -928,6 +936,13 @@ export async function openSurface(
   who?.attach(view);
   const dropGit = createRoot((dispose) => {
     createEffect(on(gitTick, () => void changes?.reload(), { defer: true }));
+    createEffect(
+      on(
+        guideLines,
+        (shown) => view.dispatch({ effects: guideSlot.reconfigure(shown ? guides : []) }),
+        { defer: true },
+      ),
+    );
     createEffect(
       on(usageCounts, (shown) => {
         if (!lsp) return;

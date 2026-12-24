@@ -11,10 +11,11 @@ import {
   StateEffect,
   StateField,
 } from "@codemirror/state";
-import { type EditorView, GutterMarker, gutter } from "@codemirror/view";
+import { type EditorView, GutterMarker } from "@codemirror/view";
 import { call } from "../core/rpc";
 import { iconElement } from "../kit/icons";
 import type { OutlineItem } from "./doc";
+import { gutterIcons } from "./iconGutter";
 import type { LspFile } from "./lsp";
 import { type Direction, openRelatives } from "./navigate";
 import { outlineField } from "./sticky";
@@ -112,38 +113,36 @@ export function columnOf(text: string, m: Pick<Mark, "name" | "character">): num
 export function inheritGutter(lsp: LspFile, activate: () => void): Extension {
   return [
     field,
-    gutter({
-      class: "cm-inherit-gutter",
+    gutterIcons.of({
+      icon: ".cm-inherit",
       markers: (v) => v.state.field(field),
-      domEventHandlers: {
-        mousedown(view, line, event) {
-          let hit: Mark | null = null;
-          view.state.field(field).between(line.from, line.from, (_f, _t, m) => {
-            if (m instanceof Arrow) hit = m.mark;
-          });
-          const m = hit as Mark | null;
-          if (!m || (event as MouseEvent).button !== 0) return false;
-          activate();
-          const at = view.state.doc.lineAt(line.from);
-          const from = event.target instanceof Element ? event.target.closest(".cm-inherit") : null;
-          const box = from?.getBoundingClientRect();
-          const mouse = event as MouseEvent;
-          const ways: Direction[] = [];
-          if (m.up.length) ways.push("up");
-          if (m.down) ways.push("down");
-          void openRelatives(
-            lsp,
-            {
-              line: at.number - 1,
-              col: columnOf(at.text, m),
-              name: m.name,
-              type: m.kind !== "method",
-            },
-            ways,
-            { x: box?.left ?? mouse.clientX, y: (box?.bottom ?? mouse.clientY) + 4 },
-          );
-          return true;
-        },
+      mousedown(view, line, event) {
+        let hit: Mark | null = null;
+        view.state.field(field).between(line.from, line.from, (_f, _t, m) => {
+          if (m instanceof Arrow) hit = m.mark;
+        });
+        const m = hit as Mark | null;
+        if (!m || (event as MouseEvent).button !== 0) return false;
+        activate();
+        const at = view.state.doc.lineAt(line.from);
+        const from = event.target instanceof Element ? event.target.closest(".cm-inherit") : null;
+        const box = from?.getBoundingClientRect();
+        const mouse = event as MouseEvent;
+        const ways: Direction[] = [];
+        if (m.up.length) ways.push("up");
+        if (m.down) ways.push("down");
+        void openRelatives(
+          lsp,
+          {
+            line: at.number - 1,
+            col: columnOf(at.text, m),
+            name: m.name,
+            type: m.kind !== "method",
+          },
+          ways,
+          { x: box?.left ?? mouse.clientX, y: (box?.bottom ?? mouse.clientY) + 4 },
+        );
+        return true;
       },
     }),
   ];

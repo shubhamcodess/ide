@@ -60,6 +60,7 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     more: [
       { label: "Expand all folders", command: "files.expandAll" },
       { label: "Packages in one row", command: "files.compactPackages" },
+      { label: "Indent lines", command: "files.toggleGuides" },
     ],
     component: pick(tree, "Files"),
   },

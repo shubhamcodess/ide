@@ -122,6 +122,9 @@ export const [whoAtLine, setWhoAtLine] = remembered("editor.who", true);
 export const [whoAbove, setWhoAbove] = remembered("editor.authors", true);
 /** How often classes, methods and fields are used, beside them (on by default, as in IntelliJ). */
 export const [usageCounts, setUsageCounts] = remembered("editor.usages", true);
+/** Lines down the blocks of the code, and down the open folders of the tree. */
+export const [guideLines, setGuideLines] = remembered("editor.guides", true);
+export const [treeLines, setTreeLines] = remembered("files.guides", true);
 /**
  * Saves by itself: a second after typing stops, and when the window or the tab
  * is left. Follows the person as the setting `editor.autosave` (core/prefs.ts);

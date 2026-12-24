@@ -46,6 +46,7 @@ import {
   problems,
   revealTick,
   setFilesTick,
+  treeLines,
 } from "../editor/state";
 import { FileIcon, type FileKind } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
@@ -719,6 +720,7 @@ export function FileTree(props: { root: string }) {
             style={{
               "padding-left": `${16 + r.depth * 14 + (r.dir ? 0 : 16)}px`,
               height: `${ROW_H}px`,
+              "--deep": treeLines() ? r.depth : 0,
             }}
             onClick={(e) => click(e, r, i)}
             onContextMenu={(e) => {

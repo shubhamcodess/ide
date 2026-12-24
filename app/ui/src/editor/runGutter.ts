@@ -16,7 +16,7 @@ import {
   type DecorationSet,
   EditorView,
   GutterMarker,
-  gutter,
+  lineNumberMarkers,
   ViewPlugin,
   WidgetType,
 } from "@codemirror/view";
@@ -59,6 +59,7 @@ import {
   stopTick,
   toggleBreakpoint,
 } from "./debug";
+import { gutterIcons } from "./iconGutter";
 import {
   isRunning,
   lastSaid,
@@ -542,29 +543,26 @@ const lensField = StateField.define<Marks>({
 
 export const runGutter: Extension = [
   lensField,
-  gutter({
-    class: "cm-run-gutter",
+  gutterIcons.of({
+    icon: ".cm-run-mark",
     markers: (v) => v.state.field(lensField).gutter,
-    initialSpacer: () => new RunMarker({ line: 0, kind: "", title: "" }, ""),
-    domEventHandlers: {
-      mousedown(view, line, event) {
-        const m = markAt(view, line.from);
-        if (!m) return false;
-        const e = event as MouseEvent;
-        e.preventDefault();
-        if (e.button !== 0) return true;
-        if (m.look.state === "running") void stopLens(m.lens, m.root);
-        else void runLens(m.lens, m.root, e.altKey);
-        return true;
-      },
-      contextmenu(view, line, event) {
-        const m = markAt(view, line.from);
-        if (!m) return false;
-        event.preventDefault();
-        const e = event as MouseEvent;
-        lensMenu(e.clientX, e.clientY, m.lens, m.root);
-        return true;
-      },
+    mousedown(view, line, event) {
+      const m = markAt(view, line.from);
+      if (!m) return false;
+      const e = event as MouseEvent;
+      e.preventDefault();
+      if (e.button !== 0) return true;
+      if (m.look.state === "running") void stopLens(m.lens, m.root);
+      else void runLens(m.lens, m.root, e.altKey);
+      return true;
+    },
+    contextmenu(view, line, event) {
+      const m = markAt(view, line.from);
+      if (!m) return false;
+      event.preventDefault();
+      const e = event as MouseEvent;
+      lensMenu(e.clientX, e.clientY, m.lens, m.root);
+      return true;
     },
   }),
 ];
@@ -823,14 +821,14 @@ export async function valueAt(state: EditorState, file: string, at: number) {
   return null;
 }
 
-/** The dot a click would put, while the pointer is on the number of its line. */
-function askBreak(view: EditorView, number: HTMLElement | null) {
-  const strip = view.dom.querySelector(".cm-break-gutter");
-  if (!strip) return;
-  strip.querySelector(".ask")?.classList.remove("ask");
-  if (!number) return;
-  const { top } = number.getBoundingClientRect();
-  for (const el of strip.children)
+/** The number under the dot a click would put, while the pointer is beside it. */
+function askBreak(view: EditorView, beside: HTMLElement | null) {
+  const numbers = view.dom.querySelector(".cm-lineNumbers");
+  if (!numbers) return;
+  numbers.querySelector(".ask")?.classList.remove("ask");
+  if (!beside || beside.childElementCount) return;
+  const { top } = beside.getBoundingClientRect();
+  for (const el of numbers.children)
     if (Math.abs(el.getBoundingClientRect().top - top) < 1) return el.classList.add("ask");
 }
 
@@ -850,7 +848,7 @@ export const breakClicks = (file: string) => ({
     return true;
   },
   mousemove(view: EditorView, _line: unknown, event: Event) {
-    askBreak(view, (event.target as HTMLElement).closest(".cm-gutterElement"));
+    askBreak(view, (event.target as HTMLElement).closest<HTMLElement>(".cm-gutterElement"));
     return false;
   },
   mouseleave(view: EditorView) {
@@ -863,13 +861,8 @@ export const breakClicks = (file: string) => ({
 export const debugMarks = (file: string): Extension => [
   breakField,
   placeField,
-  gutter({
-    class: "cm-break-gutter",
-    markers: (v) => v.state.field(breakField),
-    // Every line has its place, so that the pointer shows where one would go.
-    renderEmptyElements: true,
-    domEventHandlers: breakClicks(file),
-  }),
+  // On the number of its line, as in IntelliJ.
+  lineNumberMarkers.compute([breakField], (s) => s.field(breakField)),
   ViewPlugin.define((view) => {
     let gone = false;
     // A state cannot change while it is being drawn: these come just after.

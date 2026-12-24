@@ -35,12 +35,16 @@ import { createRead } from "../core/read";
 import { status } from "../core/rpc";
 import {
   autoSave,
+  guideLines,
+  setGuideLines,
   setStickyLines,
+  setTreeLines,
   setUsageCounts,
   setWhoAbove,
   setWhoAtLine,
   setWrapLines,
   stickyLinesOn,
+  treeLines,
   usageCounts,
   whoAbove,
   whoAtLine,
@@ -298,6 +302,28 @@ export function Settings() {
       description: "Off, long lines scroll sideways.",
       control: () => (
         <OnOff value={wrapLines()} disabled={isLocked("ui.editor.wrap")} onPick={setWrapLines} />
+      ),
+    },
+    {
+      key: "ui.editor.guides",
+      section: "Editor",
+      title: "Indent lines in the code",
+      description: "A thin line down each block; stronger around the cursor.",
+      control: () => (
+        <OnOff
+          value={guideLines()}
+          disabled={isLocked("ui.editor.guides")}
+          onPick={setGuideLines}
+        />
+      ),
+    },
+    {
+      key: "ui.files.guides",
+      section: "Editor",
+      title: "Indent lines in the file tree",
+      description: "A thin line down each open folder.",
+      control: () => (
+        <OnOff value={treeLines()} disabled={isLocked("ui.files.guides")} onPick={setTreeLines} />
       ),
     },
     {

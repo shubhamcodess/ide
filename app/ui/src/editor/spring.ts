@@ -7,7 +7,7 @@
  */
 import type { CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { type Extension, RangeSet, StateEffect, StateField } from "@codemirror/state";
-import { type EditorView, GutterMarker, gutter } from "@codemirror/view";
+import { type EditorView, GutterMarker } from "@codemirror/view";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
@@ -15,6 +15,7 @@ import { type IconName, iconElement } from "../kit/icons";
 import { isSpringConfig } from "./buildFile";
 import type { Issue } from "./doc";
 import { copyText } from "./fileActions";
+import { gutterIcons } from "./iconGutter";
 import { copyCurl, type Meeting, openPlace, type Place, rows, showElsewhere } from "./springPlaces";
 import { activeFile } from "./state";
 
@@ -156,29 +157,27 @@ export function menuOf(
 function springGutter(activate: () => void): Extension {
   return [
     field,
-    gutter({
-      class: "cm-inherit-gutter",
+    gutterIcons.of({
+      icon: ".cm-spring",
       markers: (v) => v.state.field(field),
-      domEventHandlers: {
-        mousedown(view, line, event) {
-          let hit: Icons | null = null;
-          view.state.field(field).between(line.from, line.from, (_f, _t, m) => {
-            if (m instanceof Icons) hit = m;
-          });
-          const m = hit as Icons | null;
-          const mouse = event as MouseEvent;
-          if (!m || mouse.button !== 0) return false;
-          activate();
-          const icon = event.target instanceof Element ? event.target.closest(".cm-spring") : null;
-          const box = icon?.getBoundingClientRect();
-          const at = { x: box?.left ?? mouse.clientX, y: (box?.bottom ?? mouse.clientY) + 4 };
-          const { one, menu } = menuOf(m.marks, m.port, at);
-          if (one) openPlace(one);
-          else if (m.marks.some((x) => x.places.length || x.endpoint))
-            openContextMenu(at.x, at.y, menu);
-          else notify({ kind: "info", text: `${plain(m.marks[0]?.title ?? "")}.` });
-          return true;
-        },
+      mousedown(view, line, event) {
+        let hit: Icons | null = null;
+        view.state.field(field).between(line.from, line.from, (_f, _t, m) => {
+          if (m instanceof Icons) hit = m;
+        });
+        const m = hit as Icons | null;
+        const mouse = event as MouseEvent;
+        if (!m || mouse.button !== 0) return false;
+        activate();
+        const icon = event.target instanceof Element ? event.target.closest(".cm-spring") : null;
+        const box = icon?.getBoundingClientRect();
+        const at = { x: box?.left ?? mouse.clientX, y: (box?.bottom ?? mouse.clientY) + 4 };
+        const { one, menu } = menuOf(m.marks, m.port, at);
+        if (one) openPlace(one);
+        else if (m.marks.some((x) => x.places.length || x.endpoint))
+          openContextMenu(at.x, at.y, menu);
+        else notify({ kind: "info", text: `${plain(m.marks[0]?.title ?? "")}.` });
+        return true;
       },
     }),
   ];

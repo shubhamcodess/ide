@@ -177,7 +177,18 @@
   padding: var(--sp-3) 0 var(--sp-7);
 }
 .cm-host .cm-line {
-  padding: 0 var(--sp-6) 0 var(--sp-2);
+  --code-pad: var(--sp-3);
+  padding: 0 var(--sp-6) 0 var(--code-pad);
+}
+/* Indent lines, in the code (editor/guides.ts) and in the tree. */
+.cm-host,
+.tree-row {
+  --c-guide: color-mix(in oklab, var(--c-fg) 12%, transparent);
+  --c-guide-on: color-mix(in oklab, var(--c-fg) 30%, transparent);
+}
+.cm-host .cm-line.cm-guides {
+  background-size: 1px 100%;
+  background-repeat: no-repeat;
 }
 .cm-host .cm-cursor {
   border-left: 2px solid var(--c-accent);
@@ -189,7 +200,7 @@
 }
 .cm-host .cm-lineNumbers .cm-gutterElement {
   min-width: 40px;
-  padding: 0 var(--sp-5) 0 var(--sp-4);
+  padding: 0 var(--sp-3) 0 var(--sp-4);
   font-size: var(--fs-2);
   font-variant-numeric: tabular-nums;
 }
@@ -299,6 +310,14 @@
   background: var(--c-accent-soft);
 }
 .tree-row {
+  background-image: repeating-linear-gradient(
+    to right,
+    color-mix(in oklab, var(--c-fg) 9%, transparent) 0 1px,
+    transparent 1px 14px
+  );
+  background-position: 21px 0;
+  background-size: calc(var(--deep, 0) * 14px) 100%;
+  background-repeat: no-repeat;
   cursor: default;
 }
 
@@ -645,6 +664,13 @@
   .busy-ring {
     animation: none;
   }
+}
+/* The code starts at a thin line; changes since the last commit lie on it. */
+.cm-host .cm-gutters:has(.cm-foldGutter)::after {
+  /* Not a border: at 1.5x WebKit rounds one here to nothing. */
+  content: "";
+  width: 1px;
+  background: var(--c-line);
 }
 .cm-host .cm-foldGutter .cm-gutterElement {
   display: flex;
@@ -1690,12 +1716,6 @@
 }
 
 /* Run from the code: an icon in the gutter and "Run  Debug" above */
-.cm-host .cm-run-gutter .cm-gutterElement {
-  width: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
 .cm-run-mark {
   display: grid;
   place-items: center;
@@ -1832,24 +1852,22 @@
 }
 
 /* Breakpoints and the line a program stands at */
-.cm-gutters:has(.cm-break-gutter) .cm-lineNumbers .cm-gutterElement,
-.cm-host .cm-break-gutter .cm-gutterElement {
+.cm-gutters:has(.cm-icon-gutter) .cm-lineNumbers .cm-gutterElement,
+.cm-host .cm-icon-gutter .cm-gutterElement {
   cursor: pointer;
 }
-.cm-host .cm-break-gutter {
-  width: 14px;
-}
-.cm-host .cm-break-gutter .cm-gutterElement {
+.cm-host .cm-lineNumbers .cm-gutterElement:has(.cm-break) {
   display: grid;
-  place-items: center;
+  justify-content: end;
+  align-content: center;
 }
-.cm-host .cm-break-gutter .cm-gutterElement.ask::before {
-  content: "";
-  grid-area: 1 / 1;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: color-mix(in oklab, var(--c-danger) 35%, transparent);
+/* Where a click would put one. */
+.cm-host .cm-lineNumbers .cm-gutterElement.ask:not(:has(.cm-break)) {
+  --ask: color-mix(in oklab, var(--c-danger) 40%, var(--c-canvas));
+  color: transparent;
+  background:
+    radial-gradient(circle, var(--ask) 5px, transparent 5.5px) calc(100% - 6px) 50% / 11px 11px
+    no-repeat;
 }
 .cm-break {
   grid-area: 1 / 1;
@@ -2798,12 +2816,20 @@
 }
 
 /* Arrows to what implements or overrides, and to what is overridden. The column keeps its width. */
-.cm-host .cm-inherit-gutter {
+.cm-host .cm-icon-gutter {
   width: 18px;
+  overflow: visible;
 }
-.cm-host .cm-inherit-gutter .cm-gutterElement {
+.cm-host .cm-icon-gutter .cm-gutterElement {
   display: flex;
-  justify-content: center;
+  justify-content: flex-end;
+}
+.cm-host .cm-icon-gutter .cm-gutterElement > :only-child {
+  margin-inline: auto;
+}
+/* Two on a line share the column. */
+.cm-host .cm-icon-gutter .cm-gutterElement > :not(:only-child) {
+  zoom: 0.72;
 }
 /* On the first row of a wrapped line, beside its number. */
 .cm-inherit {
