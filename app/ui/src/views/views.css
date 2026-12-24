@@ -1832,6 +1832,10 @@
 }
 
 /* Breakpoints and the line a program stands at */
+.cm-gutters:has(.cm-break-gutter) .cm-lineNumbers .cm-gutterElement,
+.cm-host .cm-break-gutter .cm-gutterElement {
+  cursor: pointer;
+}
 .cm-host .cm-break-gutter {
   width: 14px;
 }
@@ -1839,7 +1843,7 @@
   display: grid;
   place-items: center;
 }
-.cm-host .cm-break-gutter .cm-gutterElement:hover::before {
+.cm-host .cm-break-gutter .cm-gutterElement.ask::before {
   content: "";
   grid-area: 1 / 1;
   width: 9px;

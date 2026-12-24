@@ -78,7 +78,7 @@ import { type LocateKind, type Location, LspFile, langOf } from "./lsp";
 import { commentTokens, markup } from "./markup";
 import { editorMenu } from "./menu";
 import { goToDeclaration, isLibrary } from "./navigate";
-import { debugMarks, refreshRunLenses, runGutter, valueAt } from "./runGutter";
+import { breakClicks, debugMarks, refreshRunLenses, runGutter, valueAt } from "./runGutter";
 import {
   autoSave,
   gitTick,
@@ -512,6 +512,7 @@ export async function openSurface(
   const maySpring = (lsp !== null && !build) || (isSpringConfig(path) && !isLibrary(root));
   let spring: import("./spring").Spring | null = null;
   const runs = doc.snap.language === "java" || doc.snap.language === "kotlin";
+  const clicks = breakClicks(file);
   const about =
     maySpring || runs
       ? async (at: number) =>
@@ -660,6 +661,7 @@ export async function openSurface(
           domEventHandlers: {
             // The coloured number of a line with a problem opens it, with its fixes.
             click(v, line, e) {
+              if (runs) return false;
               const at = issueOnLine(v.state, line.from, line.to);
               if (at === null) return coverMenu(v, line.from, file, e as MouseEvent);
               openIssue(v, at);
@@ -669,6 +671,18 @@ export async function openSurface(
               coverHover(v, line.from, e);
               return false;
             },
+            // As in the strip beside it; what the tests ran is asked for by right-click.
+            ...(runs
+              ? {
+                  ...clicks,
+                  contextmenu: (v: EditorView, line: { from: number }, e: Event) => {
+                    if (!coverMenu(v, line.from, file, e as MouseEvent))
+                      return clicks.contextmenu(v, line, e);
+                    e.preventDefault();
+                    return true;
+                  },
+                }
+              : {}),
           },
         }),
         lsp ? inheritGutter(lsp, activate) : [],

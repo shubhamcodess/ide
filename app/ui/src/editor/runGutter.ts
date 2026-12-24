@@ -823,6 +823,42 @@ export async function valueAt(state: EditorState, file: string, at: number) {
   return null;
 }
 
+/** The dot a click would put, while the pointer is on the number of its line. */
+function askBreak(view: EditorView, number: HTMLElement | null) {
+  const strip = view.dom.querySelector(".cm-break-gutter");
+  if (!strip) return;
+  strip.querySelector(".ask")?.classList.remove("ask");
+  if (!number) return;
+  const { top } = number.getBoundingClientRect();
+  for (const el of strip.children)
+    if (Math.abs(el.getBoundingClientRect().top - top) < 1) return el.classList.add("ask");
+}
+
+/** The number of a line and the strip beside it both put a breakpoint. */
+export const breakClicks = (file: string) => ({
+  mousedown(view: EditorView, line: { from: number }, event: Event) {
+    const e = event as MouseEvent;
+    // Ctrl-click asks for the menu on a Mac.
+    if (e.button !== 0 || e.ctrlKey) return false;
+    e.preventDefault();
+    toggleBreakpoint(file, view.state.doc.lineAt(line.from).number);
+    return true;
+  },
+  contextmenu(view: EditorView, line: { from: number }, event: Event) {
+    event.preventDefault();
+    breakMenu(event as MouseEvent, file, view.state.doc.lineAt(line.from).number);
+    return true;
+  },
+  mousemove(view: EditorView, _line: unknown, event: Event) {
+    askBreak(view, (event.target as HTMLElement).closest(".cm-gutterElement"));
+    return false;
+  },
+  mouseleave(view: EditorView) {
+    askBreak(view, null);
+    return false;
+  },
+});
+
 /** Breakpoints, the stopped line and fresh marks for one file. */
 export const debugMarks = (file: string): Extension => [
   breakField,
@@ -830,20 +866,9 @@ export const debugMarks = (file: string): Extension => [
   gutter({
     class: "cm-break-gutter",
     markers: (v) => v.state.field(breakField),
-    domEventHandlers: {
-      mousedown(view, line, event) {
-        const e = event as MouseEvent;
-        if (e.button !== 0) return false;
-        e.preventDefault();
-        toggleBreakpoint(file, view.state.doc.lineAt(line.from).number);
-        return true;
-      },
-      contextmenu(view, line, event) {
-        event.preventDefault();
-        breakMenu(event as MouseEvent, file, view.state.doc.lineAt(line.from).number);
-        return true;
-      },
-    },
+    // Every line has its place, so that the pointer shows where one would go.
+    renderEmptyElements: true,
+    domEventHandlers: breakClicks(file),
   }),
   ViewPlugin.define((view) => {
     let gone = false;
