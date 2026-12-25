@@ -558,3 +558,44 @@ async fn a_file_keeps_its_encoding() {
     .await;
     assert_eq!(call(&k, "file.read", b).await["text"], "Ïð");
 }
+
+/// Compose files and Dockerfiles: what may be typed, counted as the editor counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn known_keys_are_offered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = core_index::canonical(tmp.path());
+    let k = start(&base).await;
+    let text = "# \u{1f680}\nservices:\n  web:\n    ima";
+    let at = text.encode_utf16().count();
+    let r = call(
+        &k,
+        "doc.complete",
+        json!({ "path": "a/compose.yaml", "text": text, "at": at }),
+    )
+    .await;
+    assert_eq!(
+        (r["from"].as_u64(), r["to"].as_u64()),
+        (Some(at as u64 - 3), Some(at as u64))
+    );
+    assert_eq!(r["choices"][0]["insert"], "image: |");
+    assert!(r["choices"][0]["doc"].as_str().unwrap().contains("image"));
+    let r = call(
+        &k,
+        "doc.complete",
+        json!({ "path": "a.txt", "text": "ima", "at": 3 }),
+    )
+    .await;
+    assert_eq!(r["choices"], json!([]));
+    let root = base.join("w");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("compose.yaml"), "services:\n  a:\n    imag: b\n").unwrap();
+    let d = call(
+        &k,
+        "doc.open",
+        json!({ "root": root, "path": "compose.yaml" }),
+    )
+    .await;
+    assert_eq!(d["language"], "compose");
+    let said = d["issues"].to_string();
+    assert!(said.contains("did you mean `image`"), "{said}");
+}

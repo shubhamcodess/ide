@@ -1,0 +1,401 @@
+# What Compose knows, for the checks and the suggestions. A group per kind of
+# block, then `key type -- what it does`. `!` after a key: it must be there.
+# Types: text bool num time size null any, `=a,b` one of these (`x*`: anything
+# that begins so), `~a,b` a text, mostly one of these, `pairs` names with values
+# or a list of `NAME=value`, `texts` one text or a list, `[t]` a list,
+# `{group}` a block, `<t>` a block with names of one's own, `<&services:t>`
+# with names from elsewhere in the file, `&services` such a name, `port`
+# `mount` `netmode` texts with a form of their own. `|` between alternatives.
+
+[file] a Compose file
+name text -- Name of the project: it begins the names of its containers, networks and volumes
+services <{service}> -- The containers that run, each with a name others reach it by
+networks <{network}|null> -- Networks the services are joined to
+volumes <{volume}|null> -- Named volumes: they keep data when a container is replaced
+configs <{config}> -- Files that services get to read
+secrets <{secret}> -- Files with secrets that services get to read, not part of the image
+include [text|{include}] -- Other Compose files that belong to this one
+models <{model}> -- AI models that services use
+version text -- Not used any more
+
+[include] an included file
+path! texts -- The file, or files that are laid over each other
+env_file texts -- Files with the variables it uses
+project_directory text -- The folder its relative paths start from
+
+[service] a service
+image text -- The image its container is made from, `name:tag`
+build text|{build} -- Builds the image from source: the folder, or how
+command texts|null -- Runs in place of the command of the image
+entrypoint texts|null -- Runs in place of the entry point of the image
+environment pairs -- Variables the container gets
+env_file text|[text|{env_file}] -- Files with variables the container gets
+ports [port|num|{port}] -- Opens ports of the container on this computer, `"8080:80"`
+expose [num|text] -- Ports for other services only
+volumes [mount|{mount}] -- Folders and volumes in the container, `data:/var/lib/data`
+depends_on [&services]|<&services:{dependency}> -- Services that start first
+networks [&networks]|<&networks:{attachment}|null> -- Networks it is joined to
+healthcheck {healthcheck} -- How it is known that the service is ready and well
+restart =no,always,unless-stopped,on-failure,on-failure:* -- When it is started again after it ended
+profiles [text] -- Starts only when one of these profiles is asked for
+container_name text -- A name of its own in place of the made one; it cannot be scaled then
+hostname text -- The name the container has for itself
+user text -- User, or `user:group`, that its process runs as
+working_dir text -- The folder its command starts in
+deploy {deploy} -- Limits of memory and processor, copies, updates
+logging {logging} -- Where its output goes
+labels pairs -- Labels of the container
+secrets [&secrets|{secret_use}] -- Secrets it can read, under /run/secrets
+configs [&configs|{config_use}] -- Configs it can read
+extends text|{extends} -- Takes over what another service has
+platform ~linux/amd64,linux/arm64 -- The system and processor its image is for
+pull_policy ~always,never,missing,build,if_not_present,daily,weekly,every_* -- When its image is fetched
+pull_refresh_after text -- After how long its image is fetched again
+stop_grace_period time -- How long it may take to end before it is killed
+stop_signal ~SIGTERM,SIGINT,SIGQUIT,SIGKILL -- The signal that asks it to end
+init bool -- Runs a small first process that passes on signals and clears up
+tty bool -- Gives it a terminal
+stdin_open bool -- Keeps its input open
+privileged bool -- Gives it nearly every right of the computer
+read_only bool -- Its file system cannot be written
+tmpfs texts -- Folders that are kept in memory
+shm_size size -- Size of its shared memory
+extra_hosts pairs -- More names of hosts with their addresses
+dns texts -- Its name servers
+dns_search texts -- Domains that are tried for short names
+dns_opt [text] -- Options of name lookup
+domainname text -- Its domain
+network_mode netmode -- Joins the network of the computer or of another service
+links [text] -- Another name for a service, `service:name`
+external_links [text] -- Containers of other projects
+ulimits <num|{ulimit}> -- Limits of open files, processes and more
+sysctls pairs -- Settings of the kernel in the container
+cap_add [text] -- Rights it gets besides the usual ones
+cap_drop [text] -- Rights that are taken from it, `ALL` for every one
+security_opt [text] -- Settings of security
+devices [text|{device}] -- Devices of the computer it can use
+device_cgroup_rules [text] -- Rules for devices
+gpus =all|[{gpu}] -- Graphics cards it can use
+cpus num -- How many processors it may use
+cpuset text -- Which processors it may use, `0-3`
+cpu_shares num -- Its share of the processors beside others
+cpu_quota num -- Processor time in a period
+cpu_period num -- Length of that period
+cpu_count num -- Number of processors, on Windows
+cpu_percent num -- Share of the processors, on Windows
+cpu_rt_period num -- Period of real-time processes
+cpu_rt_runtime num -- Processor time of real-time processes
+mem_limit size -- The most memory it may use
+mem_reservation size -- Memory it should have when it is scarce
+memswap_limit size -- The most memory together with swap
+mem_swappiness num -- How readily its memory is swapped out, 0 to 100
+oom_kill_disable bool -- It is not killed when memory runs out
+oom_score_adj num -- How early it is killed when memory runs out
+pids_limit num -- The most processes it may have
+blkio_config {blkio} -- Limits of reading from and writing to disks
+scale num -- How many containers of it run
+attach bool -- Its output is shown with that of the others
+develop {develop} -- What happens when files change, for `compose watch`
+post_start [{hook}] -- Runs once it has started
+pre_stop [{hook}] -- Runs before it is stopped
+annotations pairs -- Annotations of the container
+group_add [text|num] -- More groups its user is in
+cgroup =host,private -- The control group it uses
+cgroup_parent text -- The control group above it
+credential_spec {credential_spec} -- Account of a Windows service
+label_file texts -- Files with labels
+mac_address text -- Its network address in hardware form
+models [&models]|<&models:{model_use}|null> -- AI models it uses
+pid text|null -- Shares processes with the computer (`host`) or a service
+ipc text -- Shares memory with the computer (`host`) or a service
+uts text -- Shares the host name with the computer (`host`)
+userns_mode text -- Which user names it uses
+isolation text -- How it is kept apart, on Windows
+provider {provider} -- Another program that provides this service
+runtime text -- The runtime of its container
+storage_opt any -- Options of its storage
+use_api_socket bool -- Gives it access to the container engine
+volumes_from [text] -- Mounts everything another service mounts
+
+[build] a build
+context text -- The folder that is sent to the build
+dockerfile text -- The Dockerfile, from that folder
+dockerfile_inline text -- The Dockerfile itself, written here
+target text -- The stage that is built
+args pairs -- Values for `ARG`
+secrets [&secrets|{secret_use}] -- Secrets for the build only
+ssh pairs -- Keys the build may use to sign in
+cache_from [text] -- Images whose layers are used again
+cache_to [text] -- Where layers are kept
+no_cache bool -- Builds every step anew
+pull bool -- Fetches base images again
+platforms [text] -- Systems and processors to build for
+tags [text] -- More names of the image
+labels pairs -- Labels of the image
+additional_contexts pairs -- More folders or images to copy from
+network text -- The network of its `RUN` steps
+shm_size size -- Size of the shared memory
+extra_hosts pairs -- More names of hosts with their addresses
+ulimits <num|{ulimit}> -- Limits of open files, processes and more
+privileged bool -- Gives the build nearly every right
+entitlements [text] -- More rights of the build
+isolation text -- How it is kept apart, on Windows
+provenance text|bool -- Says in the image how it was built
+sbom text|bool -- Lists in the image what is in it
+
+[env_file] a file of variables
+path! text -- The file
+required bool -- `false`: it may be missing
+format text -- `raw`: values are taken as they are
+
+[port] a port
+target num -- The port in the container
+published text|num -- The port on this computer
+host_ip text -- The address it is opened on
+protocol =tcp,udp,sctp -- `tcp` or `udp`
+app_protocol text -- What is spoken there, `http`
+mode =ingress,host -- How it is opened in a swarm
+name text -- A name for it
+
+[mount] a mount
+type! =bind,volume,tmpfs,cluster,npipe,image -- A folder of this computer, a volume, or memory
+source text -- The folder or the volume
+target text -- Where it is in the container
+read_only bool -- It cannot be written
+consistency text -- How changes are kept the same
+bind {mount_bind} -- More for a folder
+volume {mount_volume} -- More for a volume
+tmpfs {mount_tmpfs} -- More for memory
+image {mount_image} -- More for an image
+
+[mount_bind] a folder
+propagation text -- Whether mounts below it are passed on
+create_host_path bool -- Makes the folder when it is missing
+recursive =enabled,disabled,writable,readonly -- Whether mounts below it come along
+selinux =z,Z -- Label of SELinux
+
+[mount_volume] a volume mount
+labels pairs -- Labels of the volume
+nocopy bool -- Does not copy what the image has there
+subpath text -- A folder inside the volume
+
+[mount_tmpfs] memory
+size size -- How large it may get
+mode num -- Rights of the folder
+
+[mount_image] an image mount
+subpath text -- A folder inside the image
+
+[dependency] a dependency
+condition! =service_started,service_healthy,service_completed_successfully -- What the other must have reached
+required bool -- `false`: it may be missing
+restart bool -- Starts again when the other does
+
+[attachment] a network of a service
+aliases [text] -- More names it is reached by there
+ipv4_address text -- A fixed address
+ipv6_address text -- A fixed address
+link_local_ips [text] -- Addresses of its own link
+mac_address text -- Its address in hardware form
+interface_name text -- Name of the network card in the container
+driver_opts <text|num> -- Options of the driver
+priority num -- Which network is joined first
+gw_priority num -- Which network leads outside
+
+[healthcheck] a health check
+test texts -- The command that looks: `["CMD", "curl", "-f", "http://localhost/"]`
+interval time -- How often it looks, `10s`
+timeout time -- How long one look may take
+retries num -- How many looks may fail in a row
+start_period time -- Failures do not count for this long after the start
+start_interval time -- How often it looks during that time
+disable bool -- Turns off the check of the image
+
+[deploy] a deployment
+resources {resources} -- Limits of memory and processor
+replicas num -- How many containers of it run
+mode =global,replicated,replicated-job,global-job -- One on each computer, or a number of them
+restart_policy {restart_policy} -- When it is started again
+update_config {update} -- How a new version takes over
+rollback_config {update} -- How the old version comes back
+placement {placement} -- On which computers it runs
+labels pairs -- Labels of the service
+endpoint_mode =vip,dnsrr -- How it is found by its name
+
+[resources] resources
+limits {limits} -- The most it may use
+reservations {reservations} -- What it is sure to have
+
+[limits] limits
+cpus num -- Processors, `"0.5"`
+memory size -- Memory, `512M`
+pids num -- Processes
+
+[reservations] reservations
+cpus num -- Processors, `"0.5"`
+memory size -- Memory, `256M`
+devices [{gpu}] -- Devices such as graphics cards
+generic_resources [any] -- Other things a computer can have
+
+[gpu] a device
+capabilities [text] -- What it must be able to do, `[gpu]`
+driver text -- Its driver, `nvidia`
+count num|=all -- How many
+device_ids [text] -- Which ones
+options pairs -- Options of the driver
+
+[restart_policy] a restart policy
+condition =none,on-failure,any -- After which end it is started again
+delay time -- How long to wait before
+max_attempts num -- How often it is tried
+window time -- How long it must run to count as started
+
+[update] an update
+parallelism num -- How many are replaced at once
+delay time -- How long to wait between them
+failure_action =continue,rollback,pause -- What happens when one fails
+monitor time -- How long each is watched
+max_failure_ratio num -- How many may fail
+order =start-first,stop-first -- Whether the new one starts before the old one stops
+
+[placement] a placement
+constraints [text] -- What the computer must be
+preferences [any] -- How they are spread
+max_replicas_per_node num -- The most on one computer
+
+[logging] logging
+driver ~json-file,local,none,journald,syslog,fluentd,gelf,awslogs -- Where the output goes
+options <text|num|null> -- Options of the driver: `max-size`, `max-file`
+
+[secret_use] a use of a secret
+source &secrets -- The secret
+target text -- The name of the file
+uid text -- Its owner
+gid text -- Its group
+mode num -- Its rights
+
+[config_use] a use of a config
+source &configs -- The config
+target text -- The path of the file
+uid text -- Its owner
+gid text -- Its group
+mode num -- Its rights
+
+[extends] an extended service
+service! text -- The service to take over
+file text -- The file it is in
+
+[ulimit] a limit
+soft! num -- The limit that counts
+hard! num -- The most it can be raised to
+
+[device] a device
+source! text -- The device of this computer
+target text -- Where it is in the container
+permissions text -- `rwm`: read, write, make
+
+[blkio] disk limits
+weight num -- Its share of the disk
+weight_device [{blkio_weight}] -- Its share of one disk
+device_read_bps [{blkio_rate}] -- Bytes read in a second
+device_write_bps [{blkio_rate}] -- Bytes written in a second
+device_read_iops [{blkio_rate}] -- Reads in a second
+device_write_iops [{blkio_rate}] -- Writes in a second
+
+[blkio_weight] a share
+path text -- The device
+weight num -- Its share
+
+[blkio_rate] a rate
+path text -- The device
+rate size -- The most in a second
+
+[develop] development
+watch [{watch}] -- What is watched, and what happens then
+
+[watch] a watched folder
+path! text -- The folder or file
+action! =rebuild,sync,restart,sync+restart,sync+exec -- What happens when it changes
+target text -- Where it is copied to
+ignore texts -- What does not count
+include texts -- What alone counts
+exec {hook} -- Runs after it was copied
+initial_sync bool -- Copies once at the start
+
+[hook] a command
+command! texts|null -- What runs
+user text -- As whom
+working_dir text -- Where
+environment pairs -- With which variables
+privileged bool -- With nearly every right
+
+[credential_spec] an account
+config text -- A config that has it
+file text -- A file that has it
+registry text -- Where the registry of Windows has it
+
+[provider] a provider
+type! text -- The program
+options any -- Its options
+
+[model_use] a use of a model
+endpoint_var text -- The variable that gets its address
+model_var text -- The variable that gets its name
+
+[network] a network
+driver ~bridge,overlay,host,none,macvlan,ipvlan -- What makes it
+external bool|{external} -- `true`: it is there already and is not made
+name text -- Its real name
+internal bool -- Nothing outside is reached from it
+attachable bool -- Other containers may join it
+enable_ipv4 bool -- Gives addresses of version 4
+enable_ipv6 bool -- Gives addresses of version 6
+ipam {ipam} -- Which addresses it has
+driver_opts <text|num> -- Options of the driver
+labels pairs -- Labels of the network
+
+[ipam] addresses
+driver text -- Who gives them
+config [{ipam_config}] -- The ranges
+options <text> -- Options of the driver
+
+[ipam_config] a range
+subnet text -- The range, `172.28.0.0/16`
+gateway text -- The address that leads outside
+ip_range text -- The part that containers get
+aux_addresses <text> -- Addresses that are taken
+
+[volume] a volume
+driver text -- What keeps it
+external bool|{external} -- `true`: it is there already and is not made
+name text -- Its real name
+driver_opts <text|num> -- Options of the driver
+labels pairs -- Labels of the volume
+
+[external] one that is there already
+name text -- Its real name
+
+[secret] a secret
+file text -- The file it is in
+environment text -- The variable it is in
+external bool|{external} -- `true`: it is there already
+name text -- Its real name
+labels pairs -- Labels
+driver text -- What keeps it
+driver_opts <text|num> -- Options of the driver
+template_driver text -- What fills it in
+
+[config] a config
+file text -- The file it is in
+content text -- What is in it, written here
+environment text -- The variable it is in
+external bool|{external} -- `true`: it is there already
+name text -- Its real name
+labels pairs -- Labels
+template_driver text -- What fills it in
+
+[model] a model
+model! text -- The model, by the name of its image
+name text -- Its real name
+context_size num -- How much it reads at once
+runtime_flags [text] -- Options of what runs it

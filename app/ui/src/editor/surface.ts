@@ -577,14 +577,16 @@ export async function openSurface(
   const completionSlot = new Compartment();
   /** Completion loads as its own chunk after the file shows; the index answers until the server is ready. */
   const enableCompletion = async () => {
-    if (!lsp && !build && !maySpring) return;
+    if (!lsp && !build && !maySpring && !boxes) return;
     const m = await import("./complete");
     const settings = async (ctx: CompletionContext) => (await spring?.complete(ctx)) ?? null;
-    const made = build
-      ? m.buildCompletion({ root, path })
-      : lsp
-        ? m.completion(lsp, root, file, [settings])
-        : m.shown(settings);
+    const made = boxes
+      ? m.boxCompletion(path)
+      : build
+        ? m.buildCompletion({ root, path })
+        : lsp
+          ? m.completion(lsp, root, file, [settings])
+          : m.shown(settings);
     view.dispatch({ effects: completionSlot.reconfigure(made) });
   };
   let searchLoaded = false;
@@ -1043,7 +1045,7 @@ export async function openSurface(
     return dispose;
   });
   if (lsp) void lsp.start(doc.text);
-  if (lsp || build || maySpring) {
+  if (lsp || build || maySpring || boxes) {
     setTimeout(() => void enableCompletion(), 0);
   }
   view.dispatch({ effects: setOutline.of(doc.snap.outline ?? []) });

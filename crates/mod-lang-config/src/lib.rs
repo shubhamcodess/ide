@@ -7,19 +7,23 @@
 //! still colours what comes after.
 
 mod code;
+mod compose;
 mod css;
 mod docker;
 mod html;
 mod json;
+mod keys;
 mod properties;
 mod scan;
 mod shell;
 mod sql;
+mod suggest;
 mod text;
 mod toml;
 mod yaml;
 
 use core_syntax::PlainLanguage;
+pub use suggest::{Choice, Suggestions, suggest};
 
 fn ends(name: &str, with: &[&str]) -> bool {
     name.rsplit_once('.')
@@ -32,6 +36,35 @@ const fn lang(
     read: fn(&str) -> core_syntax::Reading,
 ) -> PlainLanguage {
     PlainLanguage { id, takes, read }
+}
+
+const NO_DOCKERFILE: &[&str] = &[
+    "ts",
+    "tsx",
+    "js",
+    "mjs",
+    "cjs",
+    "py",
+    "go",
+    "rs",
+    "rb",
+    "java",
+    "kt",
+    "md",
+    "txt",
+    "json",
+    "yml",
+    "yaml",
+    "dockerignore",
+];
+
+/// `compose.yaml`, `docker-compose.yml`, `compose.dev.yaml`.
+fn is_compose(n: &str) -> bool {
+    ends(n, &["yml", "yaml"])
+        && n.strip_prefix("docker-")
+            .unwrap_or(n)
+            .strip_prefix("compose")
+            .is_some_and(|r| r.starts_with(['.', '-', '_']))
 }
 
 /// Every language of this crate; the first that takes a name has it.
@@ -66,6 +99,16 @@ pub fn languages() -> Vec<PlainLanguage> {
             },
             json::strict,
         ),
+        lang(
+            "compose",
+            |n| {
+                let stem = n.strip_prefix("docker-").unwrap_or(n);
+                matches!(stem, "compose.yaml" | "compose.yml")
+            },
+            compose::whole,
+        ),
+        // `compose.dev.yaml` is laid over `compose.yaml`.
+        lang("compose", is_compose, compose::part),
         lang("yaml", |n| ends(n, &["yml", "yaml"]), yaml::read),
         lang(
             "properties",
@@ -98,10 +141,15 @@ pub fn languages() -> Vec<PlainLanguage> {
         lang(
             "dockerfile",
             |n| {
-                n == "dockerfile"
-                    || n == "containerfile"
-                    || n.starts_with("dockerfile.")
-                    || ends(n, &["dockerfile"])
+                // `Dockerfile.dev`, but not code that writes such files.
+                let kind = n
+                    .strip_prefix("dockerfile")
+                    .or_else(|| n.strip_prefix("containerfile"));
+                match kind {
+                    Some("") => true,
+                    Some(k) => k.starts_with('.') && !ends(n, NO_DOCKERFILE),
+                    None => ends(n, &["dockerfile"]),
+                }
             },
             docker::read,
         ),

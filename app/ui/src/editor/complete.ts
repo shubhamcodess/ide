@@ -220,6 +220,67 @@ interface Choice {
   kind: string;
   /** `|` is where the cursor goes. */
   insert: string;
+  /** What it does. */
+  doc?: string;
+}
+
+/** A short explanation; what stands in backticks is code. */
+const told = (doc: string) => () => {
+  const el = document.createElement("span");
+  for (const [i, t] of doc.split("`").entries()) {
+    const part = document.createElement(i % 2 ? "code" : "span");
+    part.textContent = t;
+    el.append(part);
+  }
+  return el;
+};
+
+const typed = (c: Choice, then?: (view: EditorView) => void) => ({
+  label: c.label,
+  detail: c.detail || undefined,
+  info: c.doc ? told(c.doc) : undefined,
+  type: c.kind,
+  apply: (view: EditorView, _c: Completion, from: number, to: number) => {
+    const cursor = c.insert.indexOf("|");
+    const text = c.insert.replace("|", "");
+    view.dispatch({
+      changes: { from, to, insert: text },
+      selection: { anchor: from + (cursor < 0 ? text.length : cursor) },
+      userEvent: "input.complete",
+      scrollIntoView: true,
+    });
+    then?.(view);
+  },
+});
+
+/** Keys, values and names of a Compose file, instructions of a Dockerfile, from the daemon. */
+export function boxCompletion(path: string) {
+  return shown(async (ctx) => {
+    const line = ctx.state.doc.lineAt(ctx.pos);
+    const before = line.text.slice(0, ctx.pos - line.from);
+    // On an empty line, unasked, it would only be in the way.
+    if (!ctx.explicit && !/[\w.-]$|[^\s:]: $|- $|[[,] ?$|--from=$|\$\{?$/.test(before)) return null;
+    const r = await call<{ from: number; to: number; choices: Choice[] }>("doc.complete", {
+      path,
+      text: ctx.state.doc.toString(),
+      at: ctx.pos,
+    }).catch(() => null);
+    if (ctx.aborted || !r?.choices.length) return null;
+    // Already written in full: nothing to choose.
+    const there = ctx.state.sliceDoc(r.from, r.to);
+    if (!ctx.explicit && r.choices.length === 1 && r.choices[0]?.label === there) return null;
+    return {
+      from: r.from,
+      to: r.to,
+      filter: false,
+      options: r.choices.map((c) =>
+        typed(c, (view) => {
+          // What follows a name can be chosen as well.
+          if (/(:|:\n\s*(- )?|=| )\|$/.test(c.insert) && c.kind !== "volume") startCompletion(view);
+        }),
+      ),
+    };
+  });
 }
 
 /** Elements, libraries, versions and names of a Maven or Gradle file, from the daemon. */
@@ -247,24 +308,13 @@ export function buildCompletion(f: { root: string; path: string }) {
       to: r.to,
       // The daemon chose them for what is typed, and in their order.
       filter: false,
-      options: r.choices.map((c) => ({
-        label: c.label,
-        detail: c.detail || undefined,
-        type: c.kind,
-        apply: (view: EditorView, _c: Completion, from: number, to: number) => {
-          const cursor = c.insert.indexOf("|");
-          const text = c.insert.replace("|", "");
-          view.dispatch({
-            changes: { from, to, insert: text },
-            selection: { anchor: from + (cursor < 0 ? text.length : cursor) },
-            userEvent: "input.complete",
-            scrollIntoView: true,
-          });
+      options: r.choices.map((c) =>
+        typed(c, (view) => {
           // A library is asked for right away.
           if (c.kind === "element" && /<(groupId|artifactId|version|scope)>\|/.test(c.insert))
             startCompletion(view);
-        },
-      })),
+        }),
+      ),
     };
   });
 }

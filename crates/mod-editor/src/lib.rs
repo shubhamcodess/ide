@@ -66,6 +66,7 @@ pub const COMMANDS: &[&str] = &[
     "doc.save",
     "doc.close",
     "doc.list",
+    "doc.complete",
     "nav.push",
     "nav.back",
     "nav.forward",
@@ -84,6 +85,44 @@ pub(crate) type R<T> = Result<T, PluginError>;
 
 pub(crate) fn fail(msg: impl Into<String>) -> PluginError {
     PluginError::Failed(msg.into())
+}
+
+/// A place in the text of a file whose keys are known.
+#[derive(Debug, serde::Deserialize)]
+struct Typed {
+    path: String,
+    text: String,
+    /// In UTF-16 units, as everywhere in the editor.
+    at: usize,
+}
+
+/// What may be typed there; an empty list for files nothing is known of.
+fn complete(q: &Typed) -> R<Value> {
+    let mut units = 0;
+    let at = q
+        .text
+        .char_indices()
+        .find(|(_, c)| {
+            let here = units >= q.at;
+            units += c.len_utf16();
+            here
+        })
+        .map_or(q.text.len(), |(i, _)| i);
+    let found = mod_lang_config::suggest(&q.path, &q.text, at).unwrap_or_default();
+    let units = |byte: usize| {
+        q.text
+            .get(..byte)
+            .map_or(q.at, |t| t.encode_utf16().count())
+    };
+    let choices: Vec<Value> = found
+        .choices
+        .iter()
+        .map(|c| {
+            json!({ "label": c.label, "insert": c.insert, "detail": c.detail,
+                "kind": c.kind, "doc": c.about })
+        })
+        .collect();
+    Ok(json!({ "from": units(found.from), "to": units(found.to), "choices": choices }))
 }
 
 fn params<T: DeserializeOwned>(v: Value) -> R<T> {
@@ -495,6 +534,7 @@ impl EditorModule {
                 Ok(json!({ "closed": self.docs.close(id) }))
             }
             "doc.list" => Ok(json!({ "documents": self.docs.list() })),
+            "doc.complete" => complete(&params(p)?),
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }

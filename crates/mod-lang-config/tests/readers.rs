@@ -466,3 +466,286 @@ fn half_written_pages_and_documents_never_fail() {
         }
     }
 }
+
+const GOOD: &str = r#"name: shop
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: "10m" }
+services:
+  web:
+    <<: *logging
+    build:
+      context: .
+      args:
+        - VERSION=1
+    ports: ["8080:80", "127.0.0.1:9000-9001:9000-9001/udp", "${PORT}:1", 5000]
+    environment: # what it needs
+      GREETING: "olé: yes"
+      EMPTY:
+    depends_on:
+      db: { condition: service_healthy }
+      extra: { condition: service_started, required: false }
+    volumes:
+      - data:/data
+      - ./conf:/conf:ro
+      - ~/x:/x
+      - type: bind
+        source: ./a
+        target: /a
+    networks:
+      default:
+      inner: { aliases: [shop] }
+    deploy: { resources: { limits: { cpus: "0.5", memory: 512M } } }
+    restart: on-failure:3
+    x-note: anything
+  db:
+    image: postgres:17
+    healthcheck:
+      test: ["CMD", "pg_isready"]
+      interval: 1m30s
+      retries: 5
+    network_mode: "service:web"
+volumes:
+  data:
+networks:
+  inner:
+    external: true
+"#;
+
+#[test]
+fn a_right_compose_file_is_silent() {
+    assert_eq!(said("compose.yaml", GOOD), Vec::<String>::new());
+    assert_eq!(
+        said("docker-compose.yml", "services:\n  a:\n    image: b\n"),
+        Vec::<String>::new()
+    );
+    // Laid over another, it may name what is only there.
+    let over = "services:\n  web:\n    depends_on: [other]\n";
+    assert_eq!(said("compose.dev.yaml", over), Vec::<String>::new());
+    assert_eq!(said("compose.yaml", over).len(), 2);
+    let alone = "services:\n  web:\n    image: a\n    depends_on: [other]\n";
+    assert_eq!(
+        said("docker-compose-test.yml", alone),
+        ["4: There is no service `other` in this file"]
+    );
+    assert_eq!(
+        said("compose.yml", "web:\n  image: a\n"),
+        ["1: The service `web` belongs under `services:`"]
+    );
+    // Code and lists that only have the name.
+    for name in ["dockerfile.ts", "Dockerfile.dockerignore"] {
+        let l = languages()
+            .into_iter()
+            .find(|l| (l.takes)(&name.to_lowercase()));
+        assert!(l.is_none_or(|l| l.id != "dockerfile"), "{name}");
+    }
+    // No Compose file.
+    assert_eq!(said("app.yaml", "services: 5\n"), Vec::<String>::new());
+}
+
+#[test]
+fn compose_keys_values_and_names_are_checked() {
+    let of = |body: &str| {
+        said(
+            "compose.yaml",
+            &format!("services:\n  web:\n    image: a\n{body}"),
+        )
+    };
+    let one = |body: &str, message: &str| assert_eq!(of(body), [message], "{body}");
+    one(
+        "    prots: []\n",
+        "4: `prots` is no key of a service; did you mean `ports`?",
+    );
+    one(
+        "    frobnicate: 1\n",
+        "4: Compose knows no `frobnicate` in a service",
+    );
+    one(
+        "    restart: allways\n",
+        "4: `allways` is nothing `restart` knows; did you mean `always`?",
+    );
+    one("    tty: maybe\n", "4: `tty` needs `true` or `false`");
+    one("    ports: 8080\n", "4: `ports` needs a list (`- …`)");
+    one(
+        "    image:\n      a: b\n",
+        "4: `image` is there already in this block",
+    );
+    one(
+        "    ports:\n      - \"é:80\"\n",
+        "5: `é` is no port: a port is a number, as in `8080:80`",
+    );
+    one(
+        "    ports:\n      - 80:70000\n",
+        "5: `70000` is no port: the highest is 65535",
+    );
+    one(
+        "    healthcheck:\n      interval: 30\n",
+        "5: `interval` needs a time with its unit, such as `30s`",
+    );
+    one(
+        "    mem_limit: much\n",
+        "4: `mem_limit` needs a size, such as `512m`",
+    );
+    one(
+        "    depends_on: [dbb]\n  db: { image: b }\n",
+        "4: There is no service `dbb`; did you mean `db`?",
+    );
+    one(
+        "    volumes:\n      - data:/data\n",
+        "5: The volume `data` is missing under `volumes:`",
+    );
+    one(
+        "    networks: [inner]\n",
+        "4: The network `inner` is missing under `networks:`",
+    );
+    one(
+        "    environment:\n      A:\n        b: c\n",
+        "5: `A` needs a value, not a block",
+    );
+    one(
+        "    depends_on:\n      web:\n",
+        "5: A service cannot wait for itself",
+    );
+}
+
+#[test]
+fn services_are_checked_as_a_whole() {
+    let two = |a: &str, b: &str| {
+        said(
+            "compose.yaml",
+            &format!("services:\n  a:\n    image: x\n{a}  b:\n    image: y\n{b}"),
+        )
+    };
+    assert_eq!(
+        two("    ports: [\"80:1\"]\n", "    ports: [\"80:2\"]\n"),
+        ["7: Port 80 of this computer is used by `a` already"]
+    );
+    assert!(
+        two(
+            "    ports: [\"80:1\"]\n",
+            "    ports: [\"80:2\"]\n    profiles: [p]\n"
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        two("    depends_on: [b]\n", "    depends_on: [a]\n"),
+        ["2: These services wait for each other: a → b → a"]
+    );
+    assert_eq!(
+        said(
+            "compose.yaml",
+            "version: \"3\"\nservices:\n  a:\n    tty: true\n"
+        ),
+        [
+            "1: Compose does not use `version` any more: it can go",
+            "3: `a` needs an `image` or a `build`"
+        ]
+    );
+}
+
+#[test]
+fn a_dockerfile_is_checked_deeper() {
+    let of = |t: &str| said("Dockerfile", t);
+    assert_eq!(
+        of("FROM a\nCOPY --form=b x y\nEXPOSE 80 http 90/udp $PORT\nCMD a\nCMD b\n"),
+        [
+            "2: `COPY` has no option `--form`; did you mean `--from`?",
+            "3: `http` is no port: a number up to 65535, as in `8080`",
+            "4: Only the last `CMD` of a stage counts: this one does nothing"
+        ]
+    );
+    let right = "FROM a AS b\nCMD x\nFROM --platform=linux/amd64 c\nRUN --mount=type=cache,target=/m \\\n  x --odd\nCOPY --from=b --link x y\nCMD z\nHEALTHCHECK --interval=5s CMD w\n";
+    assert!(of(right).is_empty(), "{:?}", of(right));
+}
+
+/// What is offered where `|` stands.
+fn offered(name: &str, text: &str) -> Vec<String> {
+    let at = text.find('|').unwrap();
+    mod_lang_config::suggest(name, &text.replacen('|', "", 1), at)
+        .map(|s| s.choices.into_iter().map(|c| c.insert).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn compose_keys_are_suggested_where_they_fit() {
+    let c = |t: &str| offered("compose.yaml", t);
+    assert_eq!(c("serv|"), ["services:\n  |"]);
+    assert_eq!(
+        c("services:\n  web:\n    image: a\n    hea|\n"),
+        ["healthcheck:\n      |"]
+    );
+    assert_eq!(
+        c("services:\n  web:\n    por|\n"),
+        ["ports:\n      - |", "expose:\n      - |"][..1]
+    );
+    // What is there already is not offered, also when it stands below.
+    assert!(c("services:\n  web:\n    imag|\n    image: a\n").is_empty());
+    // Written over a name that has its colon, only the name changes.
+    assert_eq!(c("services:\n  web:\n    imag|x: a\n"), ["image"]);
+    assert_eq!(
+        c("services:\n  web:\n    deploy:\n      resources:\n        lim|\n"),
+        ["limits:\n          |"]
+    );
+    assert_eq!(
+        c("services:\n  web:\n    volumes:\n      - type: bind\n        sou|\n"),
+        ["source: |"]
+    );
+    // Names of one's own, texts, comments: nothing is known.
+    for none in [
+        "services:\n  we|",
+        "services:\n  web:\n    command: |\n",
+        "# serv|",
+        "services:\n  web:\n    command: >\n      ima|\n",
+    ] {
+        assert!(c(none).is_empty(), "{none}");
+    }
+}
+
+#[test]
+fn compose_values_and_names_are_suggested() {
+    let c = |t: &str| offered("compose.yaml", t);
+    assert_eq!(
+        c("services:\n  web:\n    restart: |\n")[..2],
+        ["\"no\"|", "always|"]
+    );
+    assert_eq!(c("services:\n  web:\n    tty: t|"), ["true|"]);
+    let two = |body: &str| {
+        c(&format!(
+            "services:\n  web:\n    image: a\n{body}\n  db:\n    image: b\n  mq:\n    image: c\nvolumes:\n  data:\n"
+        ))
+    };
+    assert_eq!(
+        two("    depends_on:\n      |"),
+        ["- db|", "- mq|", "db:\n        |", "mq:\n        |"]
+    );
+    assert_eq!(two("    depends_on:\n      - db\n      - |"), ["mq|"]);
+    assert_eq!(two("    depends_on: [db, |]"), ["mq|"]);
+    assert_eq!(two("    depends_on:\n    - m|"), ["mq|"]);
+    assert_eq!(
+        two("    depends_on:\n      db:\n        condition: h|"),
+        ["service_healthy|"]
+    );
+    assert_eq!(two("    volumes:\n      - da|"), ["data:|"]);
+    assert_eq!(two("    volumes:\n      - |")[..2], ["data:|", "type: |"]);
+    assert_eq!(two("    network_mode: service:d|"), ["service:db|"]);
+}
+
+#[test]
+fn a_dockerfile_is_suggested() {
+    let d = |t: &str| offered("Dockerfile", t);
+    assert_eq!(d("|"), ["FROM |", "ARG |"]);
+    assert_eq!(d("FROM a\nent|"), ["entrypoint [\"|\"]"]);
+    assert_eq!(d("FROM a\nWO|"), ["WORKDIR /|"]);
+    assert_eq!(d("FROM a AS build\nARG VER=1\nFROM |"), ["build |"]);
+    assert_eq!(d("FROM a |"), ["AS |"]);
+    assert_eq!(d("FROM a AS build\nFROM b\nCOPY --from=|"), ["build |"]);
+    assert_eq!(d("FROM a\nCOPY --ch|"), ["--chown=|", "--chmod=|"]);
+    assert_eq!(
+        d("FROM a\nARG VER=1\nENV A=1 B=2\nRUN x \\\n  ${V|"),
+        ["VER}|"]
+    );
+    assert_eq!(d("FROM a\nHEALTHCHECK --interval=5s |"), ["CMD |", "NONE|"]);
+    assert!(d("FROM a\nRUN x \\\n  EN|").is_empty());
+    assert!(d("FROM a\nCOPY x y --f|").is_empty());
+}

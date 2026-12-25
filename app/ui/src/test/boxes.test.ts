@@ -1,7 +1,7 @@
 import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { type Container, debugPort, doors, grouped, sayState } from "../core/boxes";
-import { placesOf } from "../editor/containerMarks";
+import { isDockerfile, placesOf } from "../editor/containerMarks";
 import { levelIn, levelOf } from "../editor/logPaint";
 
 const box = (c: Partial<Container>): Container => ({
@@ -103,6 +103,12 @@ describe("marks beside compose files and Dockerfiles", () => {
       { line: 5, service: "api" },
       { line: 8, service: "db" },
     ]);
+  });
+  it("knows a Dockerfile by its name", () => {
+    for (const n of ["Dockerfile", "a/Dockerfile.dev", "x.dockerfile", "Containerfile"])
+      expect(isDockerfile(n)).toBe(true);
+    for (const n of ["src/dockerfile.ts", "Dockerfile.dockerignore", "Dockerfile.md"])
+      expect(isDockerfile(n)).toBe(false);
   });
   it("finds the first FROM", () => {
     expect(at("Dockerfile", "# x\nARG V=1\nFROM a AS b\nFROM c")).toEqual([

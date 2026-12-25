@@ -112,6 +112,20 @@
   border-radius: var(--radius-item);
   line-height: 24px;
 }
+/* What the chosen one does stands beside the list: it must not be cut off. */
+.cm-host .cm-tooltip.cm-tooltip-autocomplete {
+  overflow: visible;
+}
+.cm-host .cm-tooltip.cm-completionInfo {
+  max-width: 320px;
+  margin: 0 4px;
+  padding: 8px 12px;
+  font: var(--fs-2) / 1.5 var(--font-ui);
+  white-space: normal;
+}
+.cm-completionInfo code {
+  font-family: var(--font-mono);
+}
 .cm-host .cm-completionDetail {
   font: var(--fs-2) var(--font-ui);
 }

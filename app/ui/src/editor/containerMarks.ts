@@ -17,7 +17,9 @@ export interface Place {
 }
 export const isCompose = (path: string) => /(^|\/)(docker-)?compose[^/]*\.ya?ml$/i.test(path);
 export const isDockerfile = (path: string) =>
-  /(^|\/)(dockerfile|containerfile)(\.[^/]+)?$|\.dockerfile$/i.test(path);
+  /(^|\/)(dockerfile|containerfile)(\.[^/]+)?$|\.dockerfile$/i.test(path) &&
+  // Code that writes such files only has the name.
+  !/\.([mc]?js|tsx?|py|go|rs|rb|java|kt|md|txt|json|ya?ml|dockerignore)$/i.test(path);
 
 export function placesOf(path: string, doc: Text): Place[] {
   const out: Place[] = [];
