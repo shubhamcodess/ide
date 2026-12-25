@@ -278,7 +278,7 @@ function Setup(props: { now?: Status; done: () => void }) {
           {error()}
         </p>
       </Show>
-      <div class="kafka-file">
+      <div class="kafka-line">
         <button type="submit" class="btn primary" disabled={busy() || !full()}>
           {own() ? "Use it" : busy() ? "Downloading…" : "Download it"}
         </button>

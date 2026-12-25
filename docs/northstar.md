@@ -1463,6 +1463,16 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Entry:** U5 done; mocks for the Kafka tool window.
 - **Scope:** §24.3 item 15.
 - **Exit:** Phase 7 exit criteria through the UI; the production colour and type-to-confirm are visible before any write.
+- **Status: built 2026-12-25** without mocks (D-128), beside the closing batches of U5 (ADR-0080, D-230 to D-234). For the product owner to try.
+  - *Clusters:* a Kafka window in the dock. Clusters are added, changed, renamed and removed for the open folder or for everywhere, with TLS and a company CA, a certificate of one's own, SASL PLAIN, SCRAM and OAuth, a schema registry, a colour and a mark for production. *Test the connection* works before saving and says in plain words what is wrong. Passwords go to the keychain and are never shown again. Writing is off until it is allowed.
+  - *Topics and messages:* topics with search, partitions, settings, making and deleting. Messages from the latest, the beginning, an offset, a time, or only new ones; filters by text, key, value, header, a field, or a regular expression; following; reading on; stopping at once. The value laid out with every digit, the key and the headers beside it; copy and export.
+  - *Sending:* key, value, headers, partition, format, placeholders, several at once; saved messages; a message that was read sent again; an export sent again.
+  - *Consumer groups:* state and members in words, how far behind each partition is; moving the place only after what changes was shown, and not while a member runs (it says why).
+  - *Streams and code:* a topology drawn from a service's output, a local address or pasted text, its topics open with a click; where topics are sent, read or named in Java, Kotlin and settings, opened at the line. The local broker is set up from a folder or a download with its checksum, started and stopped here.
+  - *Production:* its colour and the word stand over every part, and its name has to be typed before each write.
+  - *Found and fixed on the way:* a topic written in transactions was read until the time limit; passwords of clusters with capitals or of a folder could not be kept; a Kafka could not be downloaded, since Apache gives SHA-512 only; a name that Kotlin puts together was taken for a topic, and its `\${…}` was not read.
+  - *Checked:* through the kernel against the mock cluster of librdkafka, with the Phase 7 criteria (Avro through a company CA, production refuses without permission, the topology of a running Streams application); in Chromium against the same mock cluster with 6,000 messages, dark and light, wide and narrow; browser tests with a made-up daemon. *Not verified:* a real broker through this window (members and the list of groups come only from one; the mock has none), real SASL and OAuth, a real registry, WebKit, the local broker from this window, Windows, Linux, release builds.
+  - *Left:* Protobuf messages are shown as base64; changing a topic's settings and adding partitions; deleting a group; a search over all topics; schemas as a list of their own; Kerberos (D-079); topics under the cursor in the editor.
 
 ### Phase U7 — AI, MCP and ACP
 
@@ -1725,6 +1735,11 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-222 | A service group is a thing of its own, kept as an event: it names run settings, services of Compose files and saved containers, and one of them can be in several groups. Memory is asked for before anything starts; Compose files are used as they are (ADR-0070) | 1, 3 |
 | D-223 | A start value is shown with its whole chain of places. A folder shares values below the run setting, a group above it; a secret belongs to the layer that names it and is read only when it counts; `-D` options are properties (ADR-0071) | 1, 3, 6 |
 | D-224 | Running JVMs are listed from what the system tells (process list, open ports), never by asking them or trying a port; their arguments and variables are read in the daemon and never answered (ADR-0072) | 1, 3, 6 |
+| D-230 | A read of Kafka has an id, stops when asked, tells where to go on, and following is a chain of such reads; no group is joined and no offset is kept (ADR-0080) | 1, 3 |
+| D-231 | A Kafka cluster belongs to a folder or to everywhere; it is tried before it is saved, and its passwords move and go with it (ADR-0080) | 1, 6 |
+| D-232 | The Kafka window asks before each write what D-080 wants, in the window and under the cluster's name; the daemon alone decides (ADR-0080) | 6 |
+| D-233 | Offsets of a group are moved only after the dry run was shown for the very same question (ADR-0080) | 6 |
+| D-234 | A Streams topology is drawn by our own layout, topics as boxes in place of sources and sinks (ADR-0080) | 1, 9 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

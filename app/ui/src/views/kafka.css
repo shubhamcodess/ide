@@ -114,6 +114,9 @@
   font-size: var(--fs-2);
   overflow-wrap: anywhere;
 }
+.kafka-said .btn {
+  margin-left: var(--sp-3);
+}
 .kafka-said {
   flex: none;
   max-height: 120px;
@@ -184,8 +187,16 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.kafka-setup .org-form {
-  overflow: visible;
+.kafka-setup {
+  gap: var(--sp-3);
+  max-width: 720px;
+  padding: var(--sp-3) var(--sp-4) var(--sp-5);
+}
+.kafka-setup > .segmented {
+  align-self: flex-start;
+}
+.kafka-setup p {
+  margin: 0;
 }
 
 /* A list at the left, what is chosen beside it */
