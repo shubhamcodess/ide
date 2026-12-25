@@ -175,6 +175,22 @@ pub fn split(sql: &str, engine: &str) -> Vec<Part> {
     parts(sql, way_of(engine))
 }
 
+/// What a parameter is given.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Given {
+    /// A number as one, everything else as text; or null.
+    One(Option<String>),
+    /// A text, also when it looks like a number.
+    Text { text: String },
+    /// Several, for `in (…)`; `text` as above.
+    Many {
+        list: Vec<String>,
+        #[serde(default)]
+        text: bool,
+    },
+}
+
 /// Puts values where the parameters are: numbers and `true` as they are,
 /// everything else as text. A name without a value stops it.
 ///
@@ -183,7 +199,7 @@ pub fn split(sql: &str, engine: &str) -> Vec<Part> {
 pub fn fill(
     sql: &str,
     engine: &str,
-    values: &std::collections::BTreeMap<String, Option<String>>,
+    values: &std::collections::BTreeMap<String, Given>,
 ) -> Result<String, String> {
     let mut out = String::new();
     let mut from = 0;
@@ -193,24 +209,39 @@ pub fn fill(
             .ok_or_else(|| format!("`:{name}` has no value"))?;
         out.push_str(sql.get(from..a).unwrap_or(""));
         match v {
-            None => out.push_str("null"),
-            Some(v) if plain(v) => out.push_str(v),
-            Some(v) => {
-                let v = v.replace('\'', "''");
-                let v = if way_of(engine).backslash {
-                    v.replace('\\', "\\\\")
-                } else {
-                    v
-                };
-                out.push('\'');
-                out.push_str(&v);
-                out.push('\'');
+            Given::One(Some(v)) => put(&mut out, v, false, engine),
+            Given::Text { text } => put(&mut out, text, true, engine),
+            Given::One(None) => out.push_str("null"),
+            // Nothing is in an empty list; no database takes `()`.
+            Given::Many { list, .. } if list.is_empty() => out.push_str("null"),
+            Given::Many { list, text } => {
+                for (i, v) in list.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    put(&mut out, v, *text, engine);
+                }
             }
         }
         from = b;
     }
     out.push_str(sql.get(from..).unwrap_or(""));
     Ok(out)
+}
+
+fn put(out: &mut String, v: &str, text: bool, engine: &str) {
+    if !text && plain(v) {
+        out.push_str(v);
+        return;
+    }
+    let v = v.replace('\'', "''");
+    out.push('\'');
+    if way_of(engine).backslash {
+        out.push_str(&v.replace('\\', "\\\\"));
+    } else {
+        out.push_str(&v);
+    }
+    out.push('\'');
 }
 
 /// A number that means the same with and without quotes; `007` does not.
@@ -414,7 +445,7 @@ mod tests {
         );
         let names: Vec<_> = p[1].params.iter().map(|p| p.2.as_str()).collect();
         assert_eq!(names, ["b", "c_1"]);
-        let v = |x: &str| Some(x.to_owned());
+        let v = |x: &str| Given::One(Some(x.to_owned()));
         let m = std::collections::BTreeMap::from([
             ("b".to_owned(), v("it's")),
             ("c_1".to_owned(), v("-4.5")),
@@ -424,11 +455,21 @@ mod tests {
             "select a::text, ':no' from t where b = 'it''s' and c > -4.5"
         );
         assert!(fill("select :x", "h2", &m).is_err());
-        let zip =
-            std::collections::BTreeMap::from([("x".to_owned(), v("007")), ("y".to_owned(), None)]);
+        let zip = std::collections::BTreeMap::from([
+            ("x".to_owned(), v("007")),
+            ("y".to_owned(), Given::One(None)),
+        ]);
         assert_eq!(
             fill("select :x, :y", "h2", &zip).unwrap(),
             "select '007', null"
+        );
+        let given: std::collections::BTreeMap<String, Given> = serde_json::from_str(
+            r#"{"a": {"text": "5"}, "b": {"list": ["1", "2"]}, "c": {"list": ["1", "x'"], "text": true}, "d": null, "e": {"list": []}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            fill("select :a, :b, :c, :d, :e", "h2", &given).unwrap(),
+            "select '5', 1, 2, '1', 'x''', null, null"
         );
         let back = std::collections::BTreeMap::from([("x".to_owned(), v(r"a\' or 1=1 -- "))]);
         assert!(

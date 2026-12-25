@@ -368,3 +368,23 @@ test("a result that was let go is read again as far as it was", async ({ page })
   });
   expect(after).toEqual([true, true, true, true]);
 });
+
+test("the statement at the cursor stays the one that runs when the pane comes back", async ({
+  page,
+}) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  await button(page, "Query").click();
+  const text = view(page).locator(".cm-content");
+  await text.click();
+  await page.keyboard.type("select 1;\nselect 2");
+  const ran = async () => {
+    await button(page, "Run").click();
+    return daemon.of("db.statement").at(-1)?.at;
+  };
+  await expect.poll(ran).toBe(18);
+  await button(page, "Tables").click();
+  await expect(text).toHaveCount(0);
+  await button(page, "Query").click();
+  await expect.poll(ran).toBe(18);
+});

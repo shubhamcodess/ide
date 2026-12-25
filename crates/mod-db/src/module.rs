@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::connection::{Rules, Saved, by_hand, sounds_like_production};
 use crate::found::{self, Found, Given};
 use crate::helper::{Failure, Helper, SERVICE, downloaded, driver_jars, lock};
-use crate::{R, fail, params, sql, url};
+use crate::{R, fail, migrations, params, sql, url};
 
 /// Off: no writes to databases on other machines, whatever a connection says.
 const REMOTE_WRITES: &str = "db.remote_writes";
@@ -116,6 +116,7 @@ pub(crate) async fn invoke(
         }
         "db.table" => table(inner, ctx, p).await,
         "db.statement" => statement(p),
+        "db.migrations" => read_migrations(p).await,
         "db.query" => query(inner, ctx, p).await,
         "db.more" => {
             let q: QueryP = params(p)?;
@@ -304,6 +305,19 @@ fn short(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// The migrations of a project, as its files have them. No database is asked.
+async fn read_migrations(p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        root: PathBuf,
+    }
+    let p: P = params(p)?;
+    let sets = tokio::task::spawn_blocking(move || migrations::read(&p.root))
+        .await
+        .map_err(|e| fail(e.to_string()))?;
+    Ok(json!({ "sets": sets }))
 }
 
 async fn from_files(root: &Path) -> R<Vec<Cand>> {
@@ -1258,7 +1272,7 @@ async fn query(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
         #[serde(default)]
         limit: Option<u32>,
         #[serde(default)]
-        values: BTreeMap<String, Option<String>>,
+        values: BTreeMap<String, sql::Given>,
         /// Only the first value, whole, and the open result stays.
         #[serde(default)]
         peek: bool,
@@ -1303,7 +1317,7 @@ async fn write(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
         all_rows: bool,
         /// For parameters of a statement that a person wrote.
         #[serde(default)]
-        values: BTreeMap<String, Option<String>>,
+        values: BTreeMap<String, sql::Given>,
         #[serde(default)]
         confirm: Option<Value>,
     }

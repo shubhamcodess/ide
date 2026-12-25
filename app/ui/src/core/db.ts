@@ -1,5 +1,6 @@
 /** Databases as the window needs them: connections, what may be changed, failures in plain words. */
 import { createSignal } from "solid-js";
+import type { Entity, Wish } from "./dbEntity";
 import { place, roots } from "./kafka";
 import { openView } from "./layout";
 import { notify } from "./notify";
@@ -93,7 +94,7 @@ export interface Column {
   kind: "number" | "time" | "boolean" | "bytes" | "text";
   table: string | null;
 }
-export type Tab = "tables" | "query" | "connections";
+export type Tab = "tables" | "query" | "migrations" | "connections";
 
 // --- which one is looked at -------------------------------------------------------
 
@@ -103,6 +104,12 @@ export const [tab, setTab] = createSignal<Tab>("tables");
 export const keyOf = (t: { schema: string | null; name: string }) => `${t.schema ?? ""}.${t.name}`;
 /** The table that is shown, and what its rows are asked for. */
 export const [shown, setShown] = createSignal<{ table: Table; where: string } | null>(null);
+/** The entity whose rows are shown in place of a table. */
+export const [entity, setEntity] = createSignal<{
+  of: Entity;
+  wish: Wish;
+  against?: boolean;
+} | null>(null);
 /** What each open connection says about itself, its tables and what was read of them. */
 export const [infos, setInfos] = createSignal<Record<string, Info>>({});
 export const [tables, setTables] = createSignal<Record<string, Table[]>>({});
@@ -121,7 +128,10 @@ const [last, setLast] = createSignal(readLast());
 export const current = (): Conn | undefined => conns()?.find((c) => c.id === last()[place()]);
 
 export function choose(id: string) {
-  if (current()?.id !== id) setShown(null);
+  if (current()?.id !== id) {
+    setShown(null);
+    setEntity(null);
+  }
   const next = { ...last(), [place()]: id };
   setLast(next);
   localStorage.setItem(LAST, JSON.stringify(next));
@@ -178,6 +188,7 @@ export function openDb(at?: Tab) {
   openView("database", { singleton: true, where: "bottom" });
 }
 export function openTable(table: Table, where = "") {
+  setEntity(null);
   setShown({ table, where });
   openDb("tables");
 }

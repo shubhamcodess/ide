@@ -1,6 +1,7 @@
 /** One question to a database: its rows as they come, more when they are wanted, and a stop. */
 import { type Accessor, createSignal, type Setter } from "solid-js";
 import { ask, type Cell, type Column, plainly, type Table } from "./db";
+import type { Given } from "./dbDraft";
 import { rowsOf } from "./dbSql";
 
 export const PAGE = 500;
@@ -25,7 +26,7 @@ export class Reader {
   readonly asked: Accessor<boolean>;
   private readonly setAsked: Setter<boolean>;
   private query = "";
-  private last: { sql: string; values: Record<string, string | null> } = { sql: "", values: {} };
+  private last: { sql: string; values: Record<string, Given> } = { sql: "", values: {} };
 
   constructor(readonly id: string) {
     [this.columns, this.setColumns] = createSignal<Column[]>([]);
@@ -38,7 +39,7 @@ export class Reader {
   }
 
   /** Gives whether rows came; one that was asked anew meanwhile counts for nothing. */
-  async read(sql: string, values: Record<string, string | null> = {}): Promise<boolean> {
+  async read(sql: string, values: Record<string, Given> = {}): Promise<boolean> {
     const mine = `q${++ids}`;
     this.query = mine;
     this.last = { sql, values };

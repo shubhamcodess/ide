@@ -12,6 +12,7 @@
 pub mod connection;
 pub mod found;
 mod helper;
+mod migrations;
 mod module;
 mod projection;
 pub mod sql;
@@ -40,6 +41,7 @@ pub const COMMANDS: &[&str] = &[
     "db.more",
     "db.stop",
     "db.write",
+    "db.migrations",
 ];
 
 pub(crate) type R<T> = Result<T, PluginError>;

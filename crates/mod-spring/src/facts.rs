@@ -153,6 +153,9 @@ pub struct Mods {
     pub is_abstract: bool,
     /// Kotlin's `lateinit`.
     pub late: bool,
+    /// Holds nothing itself: Java's `transient`, a Kotlin property that is only
+    /// a getter or leaves its value to something else.
+    pub unkept: bool,
 }
 
 /// A field, method or constructor.
@@ -550,6 +553,7 @@ impl Reader<'_> {
                     "abstract" | "sealed" => m.is_abstract = true,
                     "open" | "override" => open = true,
                     "lateinit" => m.late = true,
+                    "transient" => m.unkept = true,
                     _ => {}
                 }
             }
@@ -830,6 +834,8 @@ impl Reader<'_> {
         };
         let mut calls = Vec::new();
         self.calls(n, 0, &mut calls);
+        let mut mods = self.mods(n);
+        mods.unkept |= value.is_some_and(|v| matches!(v.kind(), "getter" | "property_delegate"));
         Some(Member {
             name: self.text(name).to_owned(),
             kind,
@@ -842,7 +848,7 @@ impl Reader<'_> {
                 name,
             ),
             whole: self.span(n),
-            mods: self.mods(n),
+            mods,
             calls,
             value: value.map(|v| self.pieces(v)).unwrap_or_default(),
             doc: self.doc(n),

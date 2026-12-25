@@ -32,6 +32,7 @@ import type { LivePart } from "../editor/springLive";
 import { Icon } from "../kit/icons";
 import { createRunLog } from "./runLog";
 import { SpringRunning } from "./springRunning";
+import { SqlSent } from "./sqlSent";
 
 /** Ended ones taken out of the list, by the start they are of. */
 const [gone, setGone] = createSignal<Record<string, number>>({});
@@ -140,7 +141,7 @@ const WAITS: Record<string, string> = {
 };
 
 /** What is shown of a Spring application: its log, or what is inside. */
-const [inside, setInside] = createSignal<LivePart | "log">("log");
+const [inside, setInside] = createSignal<LivePart | "log" | "sql">("log");
 
 export function RunView() {
   const now = () => configs().find((c) => c.run === shownRun());
@@ -452,6 +453,9 @@ export function RunView() {
           </Show>
           <Show when={spring()}>
             {(c) => <SpringRunning config={c()} part={part()} setPart={setInside} log />}
+          </Show>
+          <Show when={part() === "sql"}>
+            <SqlSent run={shownRun()} />
           </Show>
           {/* It stays in the page, so that one finds it as one left it. */}
           <div class="run-log" hidden={part() !== "log"}>

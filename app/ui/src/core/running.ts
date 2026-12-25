@@ -9,6 +9,7 @@ import { inFolder, openView } from "./layout";
 import { notify } from "./notify";
 import { settle } from "./read";
 import { call, subscribe } from "./rpc";
+import { SQL_PROPS, saysSql } from "./sqlLog";
 import { explain } from "./startFailure";
 
 export interface PortSpec {
@@ -493,6 +494,18 @@ export async function repair(fix: { command: string; params: Record<string, unkn
   );
 }
 
+/**
+ * The build files may ask for other libraries than those loaded: then these are loaded first.
+ * When that fails it is said, and the start goes on with the ones there are.
+ */
+export async function newLibraries(root: string, run: string) {
+  const { loadBuild, lookAtBuild } = await import("../editor/build");
+  const file = `${root}/pom.xml`;
+  if ((await lookAtBuild(file))?.status !== "stale") return;
+  tellRun(run, "Reading the libraries");
+  await loadBuild(file);
+}
+
 /** Since when what `preparing` says is so. */
 export const preparingSince: Record<string, number> = {};
 export const tellRun = (key: string, text: string) => {
@@ -561,6 +574,8 @@ export async function start(
       tellRun(c.run, "Stopping");
       await call("run.stop", { run: c.run }, 40_000);
     }
+    await newLibraries(c.root, c.run);
+    if (givenUp.has(c.run)) return;
     tellRun(c.run, "Building");
     const ask = () =>
       call<Started>(
@@ -572,7 +587,9 @@ export async function start(
           wait: false,
           force,
           record,
-          ...(props ? { props } : {}),
+          ...(props || saysSql(c.run)
+            ? { props: { ...(saysSql(c.run) ? SQL_PROPS : {}), ...props } }
+            : {}),
           ...(group ? { group } : {}),
         },
         900_000,

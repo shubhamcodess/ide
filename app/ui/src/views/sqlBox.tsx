@@ -17,6 +17,7 @@ import {
   EditorView,
   keymap,
   lineNumbers,
+  placeholder,
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
@@ -47,12 +48,16 @@ const colours = ViewPlugin.fromClass(
   { decorations: (p) => p.decorations },
 );
 
+type Offers = { from: number; offers: Offer[] } | null;
+
 export function SqlBox(props: {
   label: string;
   value: string;
   /** Without it the text is only read. */
   onInput?: (text: string) => void;
-  offers?: (sql: string, at: number) => { from: number; offers: Offer[] } | null;
+  offers?: (sql: string, at: number) => Offers | Promise<Offers>;
+  /** One line, as a field of a form: Enter runs. */
+  line?: string;
   /** Mod+Enter. */
   onRun?: () => void;
   ready?: (view: EditorView) => void;
@@ -63,8 +68,8 @@ export function SqlBox(props: {
   const source = async (ctx: CompletionContext): Promise<CompletionResult | null> => {
     const word = ctx.matchBefore(/[\w$]+$/);
     if (!ctx.explicit && !word && !ctx.matchBefore(/[\w"`\]]\.$/)) return null;
-    const r = props.offers?.(ctx.state.doc.toString(), ctx.pos);
-    if (!r) return null;
+    const r = await props.offers?.(ctx.state.doc.toString(), ctx.pos);
+    if (!r || ctx.aborted) return null;
     return {
       from: r.from,
       options: r.offers.map(
@@ -85,9 +90,26 @@ export function SqlBox(props: {
       state: EditorState.create({
         doc: props.value,
         extensions: [
-          lineNumbers(),
           colours,
-          EditorView.lineWrapping,
+          ...(props.line === undefined
+            ? [lineNumbers(), EditorView.lineWrapping]
+            : [
+                placeholder(props.line),
+                // What is pasted stays on the line.
+                EditorState.transactionFilter.of((t) =>
+                  t.docChanged && t.newDoc.lines > 1
+                    ? [
+                        {
+                          changes: {
+                            from: 0,
+                            to: t.startState.doc.length,
+                            insert: t.newDoc.toString().replace(/\s*\n\s*/g, " "),
+                          },
+                        },
+                      ]
+                    : t,
+                ),
+              ]),
           drawSelection(),
           bracketMatching(),
           search({ top: true }),
@@ -108,9 +130,23 @@ export function SqlBox(props: {
             ]),
           ),
           ...(writes ? [shown(source)] : []),
+          ...(props.line === undefined
+            ? []
+            : [
+                keymap.of([
+                  {
+                    key: "Enter",
+                    run: () => {
+                      props.onRun?.();
+                      return true;
+                    },
+                  },
+                ]),
+              ]),
           keymap.of([
             ...searchKeymap,
-            ...(writes ? [...historyKeymap, indentWithTab] : []),
+            ...(writes ? historyKeymap : []),
+            ...(writes && props.line === undefined ? [indentWithTab] : []),
             ...defaultKeymap,
           ]),
           ...(writes
@@ -137,5 +173,5 @@ export function SqlBox(props: {
     ),
   );
   onCleanup(() => view?.destroy());
-  return <div class="cm-host code-box" ref={host} />;
+  return <div class="cm-host code-box" classList={{ line: props.line !== undefined }} ref={host} />;
 }

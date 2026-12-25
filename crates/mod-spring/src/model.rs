@@ -602,6 +602,15 @@ impl Model {
             .copied()
     }
 
+    /// The class of a name that only one here has.
+    #[must_use]
+    pub fn any_named(&self, name: &str) -> Option<ClassId> {
+        match self.by_name.get(name)?.as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        }
+    }
+
     /// The key a type goes by, and whether it is ours.
     #[must_use]
     pub fn key_of(&self, source: usize, ty: &Ty) -> (String, bool) {

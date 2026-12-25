@@ -37,6 +37,8 @@ import { Icon, type IconName } from "../kit/icons";
 import { Breakpoints } from "./breakpoints";
 import { asValue, Expression, Node, treeKeys, Values } from "./debugValues";
 import { DebugLog } from "./runLog";
+import { SqlSent } from "./sqlSent";
+import { Transaction } from "./transaction";
 
 const hint = (command: string) => {
   const key = keyFor(command);
@@ -49,6 +51,7 @@ const hint = (command: string) => {
 const TABS = [
   ["values", "Values"],
   ["log", "Log"],
+  ["sql", "SQL"],
   ["console", "Console"],
   ["breakpoints", "Breakpoints"],
 ] as const;
@@ -193,6 +196,7 @@ export function DebuggerView() {
             </button>
           )}
         </Show>
+        <Transaction />
         <span class="grow" />
         <Show when={tab() === "values" || tab() === "console"}>
           <button
@@ -249,6 +253,9 @@ export function DebuggerView() {
             </Match>
             <Match when={tab() === "log"}>
               <DebugLog />
+            </Match>
+            <Match when={tab() === "sql"}>
+              <SqlSent run={s()?.run ?? ""} />
             </Match>
             <Match when={s()?.state === "ended" && tab() === "values"}>
               <div class="view-empty">

@@ -32,6 +32,8 @@ export function editorMenu(
   lsp: LspFile | null,
   f: FileAt,
   info?: FileInfo,
+  /** What the database can be asked for from here. */
+  data: MenuEntry[] = [],
 ): MenuEntry[] {
   const sel = view.state.selection.main;
   const text = view.state.sliceDoc(sel.from, sel.to);
@@ -103,6 +105,7 @@ export function editorMenu(
       ? [{ label: "Evaluate…", command: "debug.evaluate" } as const, "-" as const]
       : []),
     ...review,
+    ...(data.length ? [...data, "-" as const] : []),
     ...(coded ? forCode : kind),
     "-",
     {

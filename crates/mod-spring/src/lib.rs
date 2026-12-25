@@ -19,16 +19,27 @@
 //! - `spring.target {root, path, text, at}`: `{places}`.
 //! - `spring.across {roots, endpoint}`: the other side of an endpoint, a call or
 //!   a topic in other repositories: `{places}`.
+//! - `spring.entity {root, path, text?, line}`: `{entity, why}`: the entity a line
+//!   is in, with its table, columns and relations.
+//! - `spring.entities {root}`: `{entities: [{name, table, path, line}]}`.
+//! - `spring.method {root, path, text?, line, engine}`: `{name, query, why}`: what a
+//!   method of a repository asks, as the SQL of an engine.
+//! - `spring.sql {root, path, text?, jpql, engine, keep}`: `{query, why}`: a query in
+//!   the words of the entities as SQL; `keep` keeps rows whose relation is empty.
 //! - `spring.start {name, group, artifact, package, java, kotlin, gradle, boot,
 //!   starters}`: `{files}` of a new application; nothing is written.
 
 pub mod assist;
 pub mod checks;
 pub mod config;
+pub mod entities;
 pub mod facts;
+pub mod jpql;
 pub mod meta;
 pub mod model;
+pub mod queries;
 pub mod start;
+mod writing;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -57,6 +68,10 @@ pub const COMMANDS: &[&str] = &[
     "spring.target",
     "spring.across",
     "spring.start",
+    "spring.entity",
+    "spring.entities",
+    "spring.method",
+    "spring.sql",
 ];
 
 /// How long an answer about which files there are is good for.
@@ -95,6 +110,14 @@ struct FileParams {
     text: Option<String>,
     #[serde(default)]
     at: usize,
+    #[serde(default)]
+    line: u32,
+    #[serde(default)]
+    engine: String,
+    #[serde(default)]
+    jpql: String,
+    #[serde(default)]
+    keep: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -386,6 +409,10 @@ struct Asked {
     path: String,
     text: String,
     at: usize,
+    line: u32,
+    engine: String,
+    jpql: String,
+    keep: bool,
     model: Arc<Model>,
 }
 
@@ -457,6 +484,7 @@ fn ask(state: &State, cache_dir: Option<&Path>, q: FileParams, writing: bool) ->
         None => std::fs::read_to_string(&file).map_err(|e| fail(format!("{}: {e}", q.path)))?,
     };
     let at = byte_at(&text, q.at);
+    let (line, engine, jpql, keep) = (q.line, q.engine, q.jpql, q.keep);
     let code = path.ends_with(".java") || path.ends_with(".kt");
     let model = if writing && code {
         state.drafted(&build, cache_dir, &path, &without_line(&text, at))?
@@ -472,6 +500,10 @@ fn ask(state: &State, cache_dir: Option<&Path>, q: FileParams, writing: bool) ->
         path,
         text,
         at,
+        line,
+        engine,
+        jpql,
+        keep,
         model,
     }))
 }
@@ -725,6 +757,18 @@ impl Module for SpringModule {
                 })
                 .await
             }
+            "spring.entities" => {
+                let q: RootParam = params(p)?;
+                blocking(move || {
+                    let mut out = Vec::new();
+                    for b in builds(&q.root) {
+                        let m = state.model(&b, dir.as_deref())?;
+                        out.extend(entities_of(&m, &q.root, &lead_of(&q.root, &b)));
+                    }
+                    Ok(json!({ "entities": out }))
+                })
+                .await
+            }
             "spring.problems" => {
                 let q: RootParam = params(p)?;
                 blocking(move || {
@@ -737,7 +781,7 @@ impl Module for SpringModule {
                 blocking(move || Ok(across(&state, &q))).await
             }
             "spring.marks" | "spring.check" | "spring.complete" | "spring.about"
-            | "spring.target" => {
+            | "spring.target" | "spring.entity" | "spring.method" | "spring.sql" => {
                 let q: FileParams = params(p)?;
                 let command = command.to_owned();
                 blocking(move || {
@@ -754,7 +798,8 @@ impl Module for SpringModule {
 fn answer(state: &State, command: &str, a: Option<&Asked>) -> Value {
     let Some(a) = a else {
         return json!({ "spring": false, "marks": [], "problems": [], "from": 0, "to": 0,
-            "choices": [], "places": [], "markdown": null });
+            "choices": [], "places": [], "markdown": null, "entity": null, "query": null,
+            "why": "This file is in no Spring application" });
     };
     let m = &a.model;
     match command {
@@ -775,7 +820,9 @@ fn answer(state: &State, command: &str, a: Option<&Asked>) -> Value {
                 let c = config::read(&a.text, a.yaml(), config::is_config(name).flatten());
                 m.check_config(&a.path, &c, a.yaml(), &state.jars)
             } else {
-                m.check_source(&a.path)
+                let mut found = m.check_source(&a.path);
+                m.check_queries_written(&a.path, &a.text, &mut found);
+                found
             };
             json!({ "spring": true, "problems": problems(&found, &a.text) })
         }
@@ -783,7 +830,11 @@ fn answer(state: &State, command: &str, a: Option<&Asked>) -> Value {
             let (from, list) = if a.is_config() {
                 m.complete_config(&a.text, a.at, a.yaml(), &state.jars)
             } else {
-                m.complete_code(&a.path, &a.text, a.at)
+                m.sources
+                    .iter()
+                    .position(|s| s.path == a.path)
+                    .and_then(|i| m.complete_query(i, &a.text, a.at))
+                    .unwrap_or_else(|| m.complete_code(&a.path, &a.text, a.at))
             };
             json!({ "from": units(&a.text, from), "to": units(&a.text, a.at),
                 "choices": choices(list, &a.text) })
@@ -801,8 +852,100 @@ fn answer(state: &State, command: &str, a: Option<&Asked>) -> Value {
             });
             json!({ "markdown": key.and_then(|k| m.about(&k)) })
         }
+        "spring.entity" => match m.entity_at(&a.path, a.line).and_then(|id| m.entity(id)) {
+            Some(e) => json!({ "entity": entity(m, &e, &a.root, &a.lead), "why": null }),
+            None => json!({ "entity": null, "why": "There is no entity here" }),
+        },
+        "spring.method" => match m.repository_method(&a.path, a.line) {
+            Some((id, x)) => {
+                let mut v = said(&x.name, m.method_query(id, x, &a.engine));
+                v["module"] = json!(module_of(m, id.0));
+                v
+            }
+            None => said(
+                "",
+                Err("There is no method of a repository here".to_owned()),
+            ),
+        },
+        "spring.sql" => {
+            let source = m.sources.iter().position(|s| s.path == a.path);
+            said(
+                "",
+                m.free_query(source.unwrap_or(0), &a.jpql, &a.engine, a.keep),
+            )
+        }
         _ => json!({ "places": a.places(&m.targets(&a.path, &a.text, a.at)) }),
     }
+}
+
+/// The name of the module a source belongs to.
+fn module_of(m: &Model, source: usize) -> Option<&str> {
+    let s = m.sources.get(source)?;
+    m.parts.get(s.part).map(|p| p.name.as_str())
+}
+
+fn said(name: &str, q: Result<queries::Query, String>) -> Value {
+    match q {
+        Ok(q) => json!({ "name": name, "query": q, "why": null }),
+        Err(why) => json!({ "name": name, "query": null, "why": why }),
+    }
+}
+
+/// An entity as the window needs it.
+fn entity(m: &Model, e: &entities::Entity, root: &Path, lead: &str) -> Value {
+    let place = |id: model::ClassId| {
+        let c = m.class(id)?;
+        Some(put(root, lead, &m.place(id.0, c.at, c.simple(), "")))
+    };
+    let own = |n: &entities::Name| json!({ "name": n.text, "exact": n.exact });
+    let fields: Vec<Value> = e
+        .fields
+        .iter()
+        .map(|f| {
+            // What a relation to one leads by: `customer.id`.
+            let key = f
+                .to
+                .filter(|_| f.kind == "one")
+                .and_then(|t| m.entity(t))
+                .and_then(|o| o.key().next().map(|k| k.name.clone()));
+            let back = match &f.join {
+                entities::Join::Mapped(b) => Some(b),
+                _ => None,
+            };
+            json!({ "name": f.name, "column": f.column.as_ref().map(&own),
+                "type": m.say_type(f), "kind": f.kind, "id": f.id, "table": f.table,
+                "to": f.to.filter(|_| matches!(f.kind, "one" | "many")).and_then(&place),
+                "key": key, "mapped": back,
+                "stored": f.stored, "constants": f.constants, "length": f.length,
+                "precision": f.precision, "scale": f.scale, "required": f.required,
+                "unique": f.unique, "definition": f.definition, "large": f.large,
+                "converted": f.converted, "generated": f.generated,
+                "line": f.at.line, "source": m.sources.get(f.source).map(|s| format!("{lead}{}", s.path)) })
+        })
+        .collect();
+    json!({ "name": e.name, "schema": e.schema.as_ref().map(&own),
+        "tables": e.tables.iter().map(&own).collect::<Vec<_>>(),
+        "several": e.only.as_ref().map(|(c, _)| &c.text),
+        "place": place(e.class), "fields": fields, "notes": e.notes,
+        "indexes": e.indexes.iter().map(|i| json!({ "columns": i.columns, "unique": i.unique })).collect::<Vec<_>>(),
+        "module": module_of(m, e.class.0) })
+}
+
+fn entities_of(m: &Model, root: &Path, lead: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (i, s) in m.sources.iter().enumerate().filter(|(_, s)| !s.test) {
+        for j in 0..s.facts.classes.len() {
+            if let Some(e) = m.entity((i, j))
+                && let Some(c) = m.class((i, j)).filter(|c| !c.mods.is_abstract)
+            {
+                out.push(json!({ "name": e.name,
+                    "table": e.tables.first().map(|t| t.text.clone()),
+                    "schema": e.schema.map(|s| s.text), "root": root,
+                    "path": format!("{lead}{}", s.path), "line": c.at.line }));
+            }
+        }
+    }
+    out
 }
 
 fn all_problems(state: &State, dir: Option<&Path>, root: &Path) -> R<Vec<Value>> {

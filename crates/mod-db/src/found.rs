@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use mod_spring::config::{canon, is_config, read};
 
-const SKIP: &[&str] = &[
+pub(crate) const SKIP: &[&str] = &[
     "target",
     "build",
     "out",
@@ -81,6 +81,36 @@ pub struct Files {
 }
 
 impl Files {
+    /// Every value a setting has, in any profile; also those of a list.
+    pub fn values(&self, key: &str) -> Vec<String> {
+        let look = Look {
+            files: self,
+            given: &Given::default(),
+            active: Vec::new(),
+        };
+        self.settings
+            .iter()
+            .filter(|s| {
+                s.canon
+                    .strip_prefix(key)
+                    .is_some_and(|r| r.is_empty() || r.starts_with('['))
+            })
+            .flat_map(|s| {
+                let v = look.fill(&s.value, &mut BTreeSet::new(), 0);
+                v.split(',')
+                    .map(|v| v.trim().to_owned())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| !v.is_empty())
+            .collect()
+    }
+
+    /// The module's folder.
+    #[must_use]
+    pub fn module(&self) -> &Path {
+        &self.module
+    }
+
     /// The name of the module's folder.
     #[must_use]
     pub fn folder(&self) -> &str {

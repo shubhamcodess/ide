@@ -1302,7 +1302,7 @@ pub fn criteria(name: &str) -> Vec<String> {
 
 /// Splits where a word starts that is one of these, not inside another word
 /// (`Order` has an `Or`).
-fn split_words(text: &str, at: &[&str]) -> Vec<String> {
+pub(crate) fn split_words(text: &str, at: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     let mut from = 0;
     let mut i = 0;

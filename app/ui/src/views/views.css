@@ -5663,3 +5663,8 @@ button.log-ref:hover {
 .group-much p {
   margin: 0 0 var(--sp-2);
 }
+
+/* SQL inside a text of the code (sqlCode.ts): the names in it are no text. */
+.cm-host .cm-sql {
+  color: var(--c-fg);
+}

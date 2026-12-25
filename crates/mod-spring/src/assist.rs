@@ -71,7 +71,8 @@ pub struct Place {
 pub struct Mark {
     /// 0-based.
     pub line: u32,
-    /// `bean`, `inject`, `endpoint`, `call`, `listener`, `producer`, `schedule`.
+    /// `bean`, `inject`, `endpoint`, `call`, `listener`, `producer`, `schedule`,
+    /// `entity`, `query`.
     pub kind: &'static str,
     /// What it says.
     pub title: String,
@@ -230,6 +231,36 @@ impl Model {
                 places,
                 endpoint: Some(own),
             });
+        }
+        let classes = self.sources.get(i).map(|s| &s.facts.classes);
+        for (j, c) in classes.into_iter().flatten().enumerate() {
+            let id = (i, j);
+            let mut add = |line, kind, title| {
+                out.push(Mark {
+                    line,
+                    kind,
+                    title,
+                    places: Vec::new(),
+                    endpoint: None,
+                });
+            };
+            if !c.mods.is_abstract && c.kind == "class" && self.is_entity(id) {
+                let table = self
+                    .entity(id)
+                    .and_then(|e| e.tables.into_iter().next())
+                    .map_or(String::new(), |t| t.text);
+                add(
+                    c.at.line,
+                    "entity",
+                    format!("Entity `{}`, table `{table}`", c.simple()),
+                );
+            } else if self.repository(id).is_some() {
+                for m in &c.members {
+                    if m.kind == Kind::Method && !m.body && !m.mods.fixed {
+                        add(m.at.line, "query", format!("Query `{}`", m.name));
+                    }
+                }
+            }
         }
         out.sort_by_key(|m| m.line);
         out

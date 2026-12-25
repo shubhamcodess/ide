@@ -21,7 +21,16 @@ import { activeFile } from "./state";
 
 export interface Mark {
   line: number;
-  kind: "bean" | "inject" | "endpoint" | "call" | "listener" | "producer" | "schedule";
+  kind:
+    | "bean"
+    | "inject"
+    | "endpoint"
+    | "call"
+    | "listener"
+    | "producer"
+    | "schedule"
+    | "entity"
+    | "query";
   title: string;
   places: Place[];
   endpoint?: Meeting | null;
@@ -50,6 +59,8 @@ const ICON: Record<Mark["kind"], IconName> = {
   listener: "listener",
   producer: "send",
   schedule: "clock",
+  entity: "database",
+  query: "play",
 };
 /** What the list of places is headed with. */
 const HEAD: Record<Mark["kind"], string> = {
@@ -60,6 +71,8 @@ const HEAD: Record<Mark["kind"], string> = {
   listener: "Sent from",
   producer: "Read by",
   schedule: "",
+  entity: "",
+  query: "",
 };
 const plain = (s: string) => s.replace(/`/g, "");
 
@@ -74,7 +87,10 @@ class Icons extends GutterMarker {
   }
   private get title() {
     const says = this.marks.map((m) => plain(m.title)).join("\n");
-    return servedBy(this.marks) ? `${says}\nClick to send a request, right-click for more` : says;
+    if (servedBy(this.marks)) return `${says}\nClick to send a request, right-click for more`;
+    const kind = dataOf(this.marks)?.kind;
+    if (kind === "entity") return `${says}\nClick to see its rows`;
+    return kind ? `${says}\nClick to run it on the database` : says;
   }
   override eq(o: Icons) {
     return o.title === this.title && JSON.stringify(o.marks) === JSON.stringify(this.marks);
@@ -113,6 +129,28 @@ const field = StateField.define<RangeSet<GutterMarker>>({
 /** The endpoint a click sends a request to: the first of the line that answers here. */
 export const servedBy = (marks: Mark[]): Meeting | undefined =>
   marks.find((m) => m.endpoint?.kind === "server")?.endpoint ?? undefined;
+
+/** What the database is asked for from this line: rows of an entity, or a method's query. */
+const dataOf = (marks: Mark[]) => marks.find((m) => m.kind === "entity" || m.kind === "query");
+
+function fromDatabase(m: Mark, view: EditorView, against = false) {
+  const f = activeFile();
+  if (!f) return;
+  const at = { root: f.root, path: f.path, line: m.line };
+  const text = view.state.doc.toString();
+  void import("../core/dbEntity").then((d) =>
+    m.kind === "entity" ? d.showRows(at, {}, text, against) : d.runMethod(at, text),
+  );
+}
+const dataEntries = (m: Mark, view: EditorView): MenuEntry[] => [
+  {
+    label: m.kind === "entity" ? "Show its rows" : "Run it on the database",
+    run: () => fromDatabase(m, view),
+  },
+  ...(m.kind === "entity"
+    ? [{ label: "Compare with its table", run: () => fromDatabase(m, view, true) }]
+    : []),
+];
 
 function ask(e: Meeting, port: number) {
   const f = activeFile();
@@ -176,10 +214,28 @@ function springGutter(activate: () => void): Extension {
       ask(served, m.port);
       return true;
     }
+    const data = dataOf(m.marks);
+    const mark = data && { ...data, line: view.state.doc.lineAt(line.from).number - 1 };
+    if (mark && !list) {
+      fromDatabase(mark, view);
+      return true;
+    }
     const icon = event.target instanceof Element ? event.target.closest(".cm-spring") : null;
     const box = icon?.getBoundingClientRect();
     const at = { x: box?.left ?? mouse.clientX, y: (box?.bottom ?? mouse.clientY) + 4 };
-    const { one, menu } = menuOf(m.marks, m.port, at);
+    const { one, menu } = menuOf(
+      m.marks.filter((x) => x !== data),
+      m.port,
+      at,
+    );
+    if (mark) {
+      const rest = one ? rows([one]) : menu.slice(1);
+      openContextMenu(at.x, at.y, [
+        ...dataEntries(mark, view),
+        ...(rest.length ? ["-" as const, ...rest] : []),
+      ]);
+      return true;
+    }
     if (one) openPlace(one);
     else if (m.marks.some((x) => x.places.length || x.endpoint)) openContextMenu(at.x, at.y, menu);
     else notify({ kind: "info", text: `${plain(m.marks[0]?.title ?? "")}.` });
@@ -270,6 +326,22 @@ export class Spring {
     } catch {
       // Help beside the code; the code is still checked by its own server.
     }
+  }
+
+  /** What the database can be asked for from the code at `at`, for the right-click menu. */
+  data(at: number): MenuEntry[] {
+    const { state } = this.view;
+    const set = state.field(field, false);
+    if (!set) return [];
+    const line = state.doc.lineAt(at);
+    let best: Mark | null = null;
+    // The class around it, or the method whose name stands on this line.
+    set.between(0, line.from, (from, _to, m) => {
+      const d = m instanceof Icons ? dataOf(m.marks) : undefined;
+      if (d && (d.kind === "entity" || from === line.from))
+        best = { ...d, line: state.doc.lineAt(from).number - 1 };
+    });
+    return best ? dataEntries(best, this.view) : [];
   }
 
   private place(at: number) {

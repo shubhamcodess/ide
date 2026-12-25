@@ -12,19 +12,6 @@
 .db-view .run-form {
   min-height: 0;
 }
-.db-view .link {
-  height: auto;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--c-accent);
-  font-size: inherit;
-  text-align: left;
-}
-.db-view .link:hover {
-  text-decoration: underline;
-}
-
 /* Which database is meant. In production the whole line is tinted. */
 .db-head {
   flex: none;
@@ -529,7 +516,7 @@
   gap: var(--sp-2);
   font-size: var(--fs-3);
 }
-.db-param .input {
+.db-param :is(.input, .select) {
   width: 160px;
   height: var(--control-h-sm);
 }
@@ -608,4 +595,179 @@
     flex: 1 1 50%;
     border-top: var(--line-w) solid var(--c-line);
   }
+}
+
+/* Rows of an entity: what is asked for, in the words of the code */
+.db-page .link.db-title {
+  color: var(--c-fg);
+  font-weight: var(--w-title);
+}
+.db-wish {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.db-line-box {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.db-line-box.where {
+  flex: 2 1 320px;
+}
+.db-limit {
+  flex: 0 0 104px;
+  min-width: 0;
+}
+.db-limit input {
+  font-size: var(--fs-code);
+}
+.db-via {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  min-width: 0;
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+}
+.code-box.line {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.code-box.line .cm-editor {
+  background: none;
+}
+.code-box.line .cm-scroller {
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+.code-box.line .cm-content {
+  padding: 0;
+}
+.code-box.line .cm-line {
+  padding: 0 var(--sp-2);
+}
+.db-made {
+  display: flex;
+  flex: 0 1 auto;
+  min-height: 52px;
+  max-height: 38%;
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.db-made > .code-box {
+  flex: 1;
+  min-width: 0;
+}
+.db-made > .db-buttons {
+  flex: none;
+  align-self: flex-start;
+  padding: var(--sp-2) var(--sp-3);
+}
+.db-view p.db-said {
+  flex: none;
+  padding: var(--sp-2) var(--sp-4);
+}
+/* The SQL of before, while what is written is not whole. */
+.db-made.old .cm-content {
+  opacity: 0.5;
+}
+
+/* What an entity and its table do not have in common */
+.db-against {
+  flex: none;
+  border-bottom: var(--line-w) solid var(--c-line);
+  font-size: var(--fs-3);
+}
+.db-against-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 28px;
+  padding: 0 var(--sp-4);
+}
+.db-against-list {
+  max-height: 160px;
+  margin: 0;
+  padding: 0 var(--sp-4) var(--sp-3);
+  list-style: none;
+}
+.db-against-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 22px;
+}
+.db-against-list .icon {
+  flex: none;
+  color: var(--c-fg-3);
+}
+.db-against .icon.db-warn {
+  color: var(--c-warn);
+}
+.db-migrate-head {
+  padding: 0 var(--sp-4);
+}
+.db-columns td.db-bad {
+  color: var(--c-danger);
+}
+
+/* What a running service sends (sqlSent.tsx) */
+.sql-list {
+  flex: 1;
+  min-height: 0;
+  padding: 0 0 var(--sp-5);
+}
+.sql-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sql-request {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-4) var(--sp-1);
+}
+.row.sql-sent {
+  width: 100%;
+  text-align: left;
+}
+.sql-sent .mono {
+  font-size: var(--fs-2);
+}
+.sql-often {
+  flex: none;
+  color: var(--c-warn);
+  font-size: var(--fs-2);
+}
+.sql-whole {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  align-items: flex-start;
+  padding: var(--sp-2) var(--sp-5) var(--sp-4);
+}
+.sql-whole p {
+  max-width: 80ch;
+  margin: 0;
+}
+.sql-whole pre {
+  max-width: 100%;
+  margin: 0;
+  overflow-x: auto;
+  font-size: var(--fs-3);
+}
+.link.sql-off {
+  margin: var(--sp-5) var(--sp-4) 0;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.debug-tx {
+  min-width: 0;
+  margin-left: var(--sp-4);
+  color: var(--c-fg-3);
 }

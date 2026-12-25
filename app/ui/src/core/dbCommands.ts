@@ -50,6 +50,15 @@ async function fromEditor() {
 const DB = "Database";
 export const dbCommands: Command[] = [
   { id: "db.table", title: "Go to table", category: DB, run: () => void toTable() },
+  {
+    id: "db.entity",
+    title: "Rows of an entity",
+    category: DB,
+    run: () =>
+      void Promise.all([import("./dbEntity"), import("./kafka")]).then(([d, k]) =>
+        d.pickEntity(k.roots()),
+      ),
+  },
   { id: "db.tables", title: "Tables", category: DB, run: at("tables") },
   { id: "db.query", title: "Query", category: DB, run: at("query") },
   {

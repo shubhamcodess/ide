@@ -18,6 +18,7 @@ import {
   groups,
   lastFailure,
   message,
+  newLibraries,
   openGroups,
   pick,
   readying,
@@ -147,6 +148,15 @@ export async function startGroup(run: string, debug = false, force = false): Pro
       3_600_000,
     );
   try {
+    // One after the other: each may run a build tool.
+    const seen = new Set<string>();
+    for (const r of g.runs) {
+      const root = configs().find((c) => c.run === r.run)?.root;
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      await newLibraries(root, r.run);
+      tellRun(r.run, "");
+    }
     let o = await ask();
     // What the build tool has to tell first; then the ones left are started.
     const fixes = new Map(

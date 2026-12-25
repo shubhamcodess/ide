@@ -306,7 +306,7 @@ export function SpringView(props: ViewProps) {
             <SpringRunning
               config={c()}
               part={part()}
-              setPart={(p) => p !== "log" && setPart(p)}
+              setPart={(p) => p !== "log" && p !== "sql" && setPart(p)}
               lead={
                 <Show
                   when={booted().length > 1}

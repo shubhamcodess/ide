@@ -150,3 +150,29 @@ test("the log of what is debugged stands beside the values and grows", async ({ 
   await page.locator(".debug-view").getByRole("button", { name: "Log", exact: true }).click();
   await expect(page.locator(".debug-part .run-out")).toContainText("order 7 is paid");
 });
+
+test("the SQL a service sends stands under its request, and equal ones are one", async ({
+  page,
+}) => {
+  const at = "2026-12-25T10:00:00.000+05:30 DEBUG 7 --- [exec-1]";
+  const written = [`${at} o.s.web.servlet.DispatcherServlet : GET "/orders", parameters={}`];
+  await stoppedIn(page, "java", "r1", written);
+  const view = page.locator(".debug-view");
+  await view.getByRole("button", { name: "SQL", exact: true }).click();
+  // Not switched on: it offers to start again with it, and says what that does.
+  await expect(view).toContainText("Nothing is written into the project");
+  await expect(view.getByRole("button", { name: "Start again with SQL" })).toBeVisible();
+  for (const id of [4, 5, 6])
+    written.push(
+      `${at} org.hibernate.SQL : select c1_0.name from customer c1_0 where c1_0.id=?`,
+      `${at} org.hibernate.orm.jdbc.bind : binding parameter (1:BIGINT) <- [${id}]`,
+    );
+  const request = view.getByRole("region", { name: "GET /orders" });
+  await expect(request).toContainText("3 queries");
+  await expect(request.getByRole("listitem")).toHaveCount(1);
+  await expect(request).toContainText("where c1_0.id=6");
+  await expect(request.getByText("3 times", { exact: true })).toBeVisible();
+  await request.getByRole("button", { expanded: false }).click();
+  await expect(request).toContainText("N+1");
+  await expect(request.getByRole("button", { name: "Open as a query" })).toBeVisible();
+});

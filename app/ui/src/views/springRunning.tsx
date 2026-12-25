@@ -135,8 +135,8 @@ async function openClass(c: Config, model: Project[], l: { type?: string; method
 
 export function SpringRunning(props: {
   config: Config;
-  part: LivePart | "log";
-  setPart: (p: LivePart | "log") => void;
+  part: LivePart | "log" | "sql";
+  setPart: (p: LivePart | "log" | "sql") => void;
   /** The output is one of the choices; whoever shows this shows it too. */
   log?: boolean;
   /** Before the parts, such as a choice of the application. */
@@ -147,7 +147,7 @@ export function SpringRunning(props: {
   const [opened, setOpened] = createSignal<ReadonlySet<string>>(new Set());
   const [marked, setMarked] = createSignal("");
   const run = () => runningOf(props.config);
-  const asks = () => props.part !== "log";
+  const asks = () => props.part !== "log" && props.part !== "sql";
   createEffect(on([() => props.config.run, () => props.part], () => setMarked("")));
 
   const [live, { refetch }] = createRead(
@@ -306,6 +306,15 @@ export function SpringRunning(props: {
             onClick={() => props.setPart("log")}
           >
             Log
+          </button>
+          <button
+            type="button"
+            class="find-toggle"
+            classList={{ on: props.part === "sql" }}
+            aria-pressed={props.part === "sql"}
+            onClick={() => props.setPart("sql")}
+          >
+            SQL
           </button>
         </Show>
         <For each={PARTS}>

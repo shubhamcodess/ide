@@ -1515,7 +1515,12 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
   - *To decide first, in an ADR with measurements:* one small helper JVM that uses the JDBC driver the project already has on its class path (every database the service can reach, also Oracle and DB2, no driver of ours; costs memory while open), or Rust clients for PostgreSQL and MySQL with that helper for the rest. Proposal: the helper first, with a memory cap and an idle stop, since it knows every database through one door.
   - *Known limit:* a database in the memory of the service itself (H2 `mem:`) cannot be reached from outside. While the service is debugged the query can be run inside it; otherwise the window says so and offers the change of address that opens it.
 
-**Part 2: the database from the code.**
+**Part 2: the database from the code.** **Built 2026-12-25** (ADR-0083, D-239). For the product owner to try.
+  - *Built:* everything below, in Java and Kotlin: *Show its rows*, *Run it on the database* and *Compare with its table* in the gutter and by right-click; SQL and JPQL in strings and `.sql` files with colours, completion and checks, *Open as a query*; the *Migrations* tab for Flyway and Liquibase; *SQL* beside the log in the Run window and the Debugger; the open transaction beside the place where it stands.
+  - *Checked:* by hand with a real PostgreSQL 17 and services with Spring Boot 3.5 and Hibernate 6.6, one in Java and one in Kotlin, stopped inside and outside a transaction; statements, values and five equal reads in one request matched what the services did.
+  - *Found and fixed on the way:* a service started after its build file had changed ran with the old libraries and said so nowhere: they are loaded first now, for groups too. After *Allow changes* the query pane came back with its cursor at the first statement, so that *Run* could have changed other rows than meant: the cursor and the given parameters stay now. Links in the Debugger looked like grey buttons.
+  - *Left:* `orm.xml`, naming strategies written by hand, Criteria queries, MyBatis and R2DBC; SQL of tests that are debugged; Hibernate 5 and JSON logs are tried with made-up lines only; the engines other than PostgreSQL are translated for but untried. Not checked on Windows and Linux.
+  - *The plan it was built from:*
   - On an entity, in the gutter and by right-click: *Show its rows* (with a limit), or choose its fields as columns and write conditions, order and limit with the names of the fields; the SQL is seen as it grows and opens in the query pane. Names of tables and columns follow the annotations and the naming strategy that the service has; relations lead to the other entity.
   - On a repository method: *Run it.* Names Spring Data derives, native `@Query` and the JPQL we can translate; parameters are asked; what cannot be translated says why.
   - SQL in strings and `.sql` files: tables and columns coloured, completed, checked against the connection.
@@ -1805,6 +1810,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-236 | Of IntelliJ's paid version only what a Java or Kotlin service developer uses weekly is taken over; web, other languages, application servers and remote development are left out to stay small | 2, 5 |
 | D-237 | Containers use the engine that is installed (OrbStack, Podman, Docker); an engine of our own stays a tried plan until Windows shows a clear gain (ADR-0081) | 2, 5 |
 | D-238 | Databases are reached through one small helper JVM with the JDBC driver the project already has; a query runs in a session the database itself keeps read only, a write is a command of its own (ADR-0082) | 1, 2, 5 |
+| D-239 | Entities and queries are read from the sources and one translator makes SQL of them or says why not; SQL in code is checked only against a connection that is open; drafts of migrations are files and never run; the SQL a service sends is read from its own log (ADR-0083) | 1, 2, 5 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

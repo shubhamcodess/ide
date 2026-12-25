@@ -526,6 +526,9 @@ export async function openSurface(
   const maySpring = (lsp !== null && !build) || (isSpringConfig(path) && !isLibrary(root));
   let spring: import("./spring").Spring | null = null;
   const runs = doc.snap.language === "java" || doc.snap.language === "kotlin";
+  /** SQL in the texts of the code, or a file of it (sqlCode.ts). */
+  const maySql = (runs || /\.(sql|ddl)$/i.test(path)) && !isLibrary(root);
+  let sql: import("./sqlCode").SqlCode | null = null;
   const boxes = isCompose(path) || isDockerfile(path);
   const clicks = breakClicks(file);
   const guides = indentGuides(doc.snap.language ?? "");
@@ -572,21 +575,23 @@ export async function openSurface(
   const usesSlot = new Compartment();
   const guideSlot = new Compartment();
   const springSlot = new Compartment();
+  const sqlSlot = new Compartment();
   const stickySlot = new Compartment();
   const talkSlot = new Compartment();
   const completionSlot = new Compartment();
   /** Completion loads as its own chunk after the file shows; the index answers until the server is ready. */
   const enableCompletion = async () => {
-    if (!lsp && !build && !maySpring && !boxes) return;
+    if (!lsp && !build && !maySpring && !boxes && !maySql) return;
     const m = await import("./complete");
     const settings = async (ctx: CompletionContext) => (await spring?.complete(ctx)) ?? null;
+    const queries = async (ctx: CompletionContext) => (await sql?.complete(ctx)) ?? null;
     const made = boxes
       ? m.boxCompletion(path)
       : build
         ? m.buildCompletion({ root, path })
         : lsp
-          ? m.completion(lsp, root, file, [settings])
-          : m.shown(settings);
+          ? m.completion(lsp, root, file, [queries, settings])
+          : m.shown(queries, settings);
     view.dispatch({ effects: completionSlot.reconfigure(made) });
   };
   let searchLoaded = false;
@@ -733,6 +738,7 @@ export async function openSurface(
         readSlot.of(reading()),
         usesSlot.of([]),
         springSlot.of([]),
+        sqlSlot.of([]),
         runs ? [debugMarks(file), runGutter, coverMarks(file), hotLines(file)] : [],
         who?.extension ?? [],
         talkSlot.of([]),
@@ -774,7 +780,14 @@ export async function openSurface(
             const { clientX, clientY } = e;
             void fileInfo({ root, path }).then((info) => {
               if (v.dom.isConnected)
-                openContextMenu(clientX, clientY, editorMenu(v, lsp, { root, path }, info));
+                openContextMenu(
+                  clientX,
+                  clientY,
+                  editorMenu(v, lsp, { root, path }, info, [
+                    ...(spring?.data(v.state.selection.main.head) ?? []),
+                    ...(sql?.menu(v.state.selection.main.head) ?? []),
+                  ]),
+                );
             });
             return true;
           },
@@ -822,6 +835,7 @@ export async function openSurface(
             lsp?.changed();
             model?.soon();
             spring?.soon();
+            sql?.soon();
             void doc
               .edit(edits, () => view.state.doc.toString())
               .then((found) => {
@@ -856,6 +870,12 @@ export async function openSurface(
         (e) => view.dispatch({ effects: springSlot.reconfigure(e) }),
         activate,
       );
+    });
+  if (maySql)
+    void import("./sqlCode").then((m) => {
+      if (closed) return;
+      view.dispatch({ effects: sqlSlot.reconfigure(m.sqlColours) });
+      sql = new m.SqlCode(view, { root, path }, (l) => issues("sql", l));
     });
   /** Where the name at a position leads. */
   const follow = async (at: number, point: { x: number; y: number } | null) => {
@@ -1045,7 +1065,7 @@ export async function openSurface(
     return dispose;
   });
   if (lsp) void lsp.start(doc.text);
-  if (lsp || build || maySpring || boxes) {
+  if (lsp || build || maySpring || boxes || maySql) {
     setTimeout(() => void enableCompletion(), 0);
   }
   view.dispatch({ effects: setOutline.of(doc.snap.outline ?? []) });
@@ -1204,6 +1224,7 @@ export async function openSurface(
     destroy() {
       closed = true;
       spring?.destroy();
+      sql?.destroy();
       model?.stop();
       dropDisk();
       window.removeEventListener("focus", onFocus);

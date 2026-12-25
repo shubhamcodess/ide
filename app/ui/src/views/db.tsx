@@ -23,6 +23,7 @@ import {
   choose,
   conns,
   current,
+  entity,
   infos,
   keep,
   keyOf,
@@ -35,6 +36,7 @@ import {
   refresh,
   sayFrom,
   sayWrites,
+  setEntity,
   setShown,
   setTab,
   shown,
@@ -52,6 +54,8 @@ import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { revealRow, VirtualList } from "../kit/VirtualList";
 import { Connections, connMenu, editConn } from "./dbConnections";
+import { EntityView } from "./dbEntity";
+import { Migrations } from "./dbMigrations";
 import { Query } from "./dbQuery";
 import { Trouble } from "./dbResult";
 import { TableView } from "./dbTable";
@@ -60,6 +64,7 @@ import "./db.css";
 const TABS: [Tab, string][] = [
   ["tables", "Tables"],
   ["query", "Query"],
+  ["migrations", "Migrations"],
   ["connections", "Connections"],
 ];
 const [wide, setWide] = remembered("db.tables", 240);
@@ -348,8 +353,13 @@ function Opened(props: { c: Conn }) {
       <Match when={!tables()[c().id]}>
         <div class="view-empty">Opening {c().name}…</div>
       </Match>
+      <Match when={tab() === "migrations"}>
+        <Show when={c().id} keyed>
+          <Migrations c={c()} />
+        </Show>
+      </Match>
       <Match when={true}>
-        <div class="db-body" classList={{ inside: tab() === "query" || !!shown() }}>
+        <div class="db-body" classList={{ inside: tab() === "query" || !!shown() || !!entity() }}>
           <Tables c={c()} />
           <Grip
             label="Width of the tables"
@@ -369,7 +379,7 @@ function Opened(props: { c: Conn }) {
               }
             >
               <Show
-                when={shown()}
+                when={entity() ?? shown()}
                 keyed
                 fallback={
                   <div class="view-empty db-none">
@@ -380,9 +390,24 @@ function Opened(props: { c: Conn }) {
                   </div>
                 }
               >
-                {(s) => (
-                  <TableView c={c()} table={s.table} where={s.where} back={() => setShown(null)} />
-                )}
+                {(s) =>
+                  "of" in s ? (
+                    <EntityView
+                      c={c()}
+                      of={s.of}
+                      wish={s.wish}
+                      against={s.against}
+                      back={() => setEntity(null)}
+                    />
+                  ) : (
+                    <TableView
+                      c={c()}
+                      table={s.table}
+                      where={s.where}
+                      back={() => setShown(null)}
+                    />
+                  )
+                }
               </Show>
             </Show>
           </div>

@@ -17,7 +17,19 @@ import {
   roots,
   tables,
 } from "../core/db";
-import { clearRan, draftOf, keepDraft, ranOn, remember, setWanted, wanted } from "../core/dbDraft";
+import {
+  clearRan,
+  draftOf,
+  type Given,
+  keepDraft,
+  type Origin,
+  originOf,
+  ranOn,
+  remember,
+  setWanted,
+  wanted,
+} from "../core/dbDraft";
+import { type Asked, given } from "../core/dbEntity";
 import { Reader, stopped } from "../core/dbRead";
 import { offers, planOf, sorted, spokenOf, textOf } from "../core/dbSql";
 import { isMac, keyCaps } from "../core/keymap";
@@ -32,6 +44,10 @@ import type { Spot } from "./dbGrid";
 import { formOpen, Result, readingOut, sayRows, setFormOpen, Trouble } from "./dbResult";
 import { SqlBox } from "./sqlBox";
 
+/** What a parameter takes, in its empty box. */
+const hint = (a: Asked | undefined) =>
+  !a ? "" : a.many ? `${a.choices[0]?.[0] ?? "a"}, ${a.choices[1]?.[0] ?? "b"}, …` : a.ty;
+
 const RUN = keyCaps("mod+enter")[0]?.join(isMac ? "" : "+");
 
 interface Statement {
@@ -45,19 +61,31 @@ interface Statement {
   all_rows: boolean;
 }
 
+/** What parameters were given, by connection: allowing changes opens it anew. Not kept on disk. */
+const givenTo: Record<string, Record<string, string | null>> = {};
+/** Where the cursor was: it says which statement runs, and must not go to another by itself. */
+const cursors: Record<string, { anchor: number; head: number }> = {};
+
 export function Query(props: { c: Conn }) {
   const c = () => props.c;
   const id = c().id;
   const r = new Reader(id);
   onCleanup(() => void r.stop());
   let view: EditorView | undefined;
+  onCleanup(() => {
+    const at = view?.state.selection.main;
+    if (at) cursors[id] = { anchor: at.anchor, head: at.head };
+  });
   const [text, setText] = createSignal(draftOf(id).text);
   const [at, setAt] = createSignal<Spot | null>(null);
   const [order, setOrder] = createSignal<{ column: string; down: boolean; i: number } | null>(null);
   const [words, setWords] = createSignal("");
   /** The parameters of the statement that waits for them, and what was given before. */
   const [params, setParams] = createSignal<string[]>([]);
-  const [values, setValues] = createSignal<Record<string, string | null>>({});
+  const [values, setValues] = createSignal<Record<string, string | null>>(givenTo[id] ?? {});
+  createEffect(() => {
+    givenTo[id] = values();
+  });
   const [failed, setFailed] = createSignal<unknown>(null);
   const [said, setSaid] = createSignal("");
   const [plan, setPlan] = createSignal(false);
@@ -110,6 +138,9 @@ export function Query(props: { c: Conn }) {
     view.focus();
   };
   let waits: { sql: string; explain: boolean } | null = null;
+  /** What the code says of the statement that waits: types, constants of an enum. */
+  const [origin, setOrigin] = createSignal<Origin | undefined>();
+  const askedOf = (p: string) => origin()?.asked.find((a) => a.name === p);
   const run = async (explain = false) => {
     if (r.busy() || writing()) return;
     setFailed(null);
@@ -118,16 +149,24 @@ export function Query(props: { c: Conn }) {
       const s = await chosen();
       if (!s) return setSaid("There is no statement here.");
       if (s.params.length && !(params().length && waits?.sql === s.sql)) {
+        // The rows of another statement would pass for this one's.
+        r.clear();
         waits = { sql: s.sql, explain };
+        setOrigin(originOf(s.sql));
         setParams(s.params);
         setValues(
           Object.fromEntries(s.params.map((p) => [p, p in values() ? (values()[p] ?? null) : ""])),
         );
         queueMicrotask(() => first?.focus());
+        // The line of parameters takes room: what it is for stays in sight.
+        requestAnimationFrame(() => view?.dispatch({ scrollIntoView: true }));
         return;
       }
       if (waits) waits.explain = explain;
-      const with_ = s.params.length ? values() : {};
+      const with_: Record<string, Given> = Object.fromEntries(
+        s.params.map((p) => [p, given(askedOf(p), values()[p] ?? null)]),
+      );
+      if (!s.params.length) setOrigin(originOf(s.sql));
       if (!s.params.length) setParams([]);
       if (!explain && !s.reads) return await change(s, with_);
       setPlan(explain);
@@ -144,7 +183,7 @@ export function Query(props: { c: Conn }) {
       setFailed(e);
     }
   };
-  const change = async (s: Statement, given: Record<string, string | null>) => {
+  const change = async (s: Statement, given: Record<string, Given>) => {
     if (locked(c()))
       throw new Error(`This ${s.kind.toUpperCase()} changes something, and ${locked(c())}`);
     const yes = await mayWrite(c(), {
@@ -179,7 +218,7 @@ export function Query(props: { c: Conn }) {
     if (writing()) void ask(id, "db.stop", { query: "change" }).catch(() => {});
     void r.stop();
   };
-  let first: HTMLInputElement | undefined;
+  let first: HTMLElement | undefined;
 
   // A text from elsewhere goes to the end of what is here, and is chosen.
   const take = () => {
@@ -187,6 +226,14 @@ export function Query(props: { c: Conn }) {
     if (!view || w?.id !== id) return;
     setWanted(null);
     const doc = view.state.doc;
+    // What is here already is not written again.
+    const same = doc.toString().indexOf(w.sql);
+    if (same >= 0) {
+      view.dispatch({ selection: { anchor: same + w.sql.length }, scrollIntoView: true });
+      view.focus();
+      if (w.run) void run();
+      return;
+    }
     const lead = doc.toString().trim() ? `${/\n\s*$/.test(doc.toString()) ? "" : "\n"}\n` : "";
     const from = lead ? doc.length : 0;
     view.dispatch({
@@ -440,6 +487,9 @@ export function Query(props: { c: Conn }) {
           onRun={() => void run()}
           ready={(v) => {
             view = v;
+            const was = cursors[id];
+            if (was && Math.max(was.anchor, was.head) <= v.state.doc.length)
+              v.dispatch({ selection: was, scrollIntoView: true });
             queueMicrotask(take);
           }}
           offers={(sql, pos) =>
@@ -464,19 +514,59 @@ export function Query(props: { c: Conn }) {
         >
           <For each={params()}>
             {(p, i) => (
-              <label class="db-param">
-                <span class="mono">{p}</span>
-                <input
-                  class="input mono"
-                  value={values()[p] ?? ""}
-                  placeholder={values()[p] === null ? "null" : ""}
-                  spellcheck={false}
-                  autocomplete="off"
-                  ref={(el) => {
-                    if (i() === 0) first = el;
-                  }}
-                  onInput={(e) => setValues({ ...values(), [p]: e.currentTarget.value })}
-                />
+              <div class="db-param">
+                <span class="mono" title={askedOf(p)?.ty}>
+                  {p}
+                </span>
+                <Show
+                  when={askedOf(p)?.choices.length && !askedOf(p)?.many}
+                  fallback={
+                    <input
+                      class="input mono"
+                      aria-label={p}
+                      value={values()[p] ?? ""}
+                      placeholder={values()[p] === null ? "null" : hint(askedOf(p))}
+                      title={
+                        askedOf(p)?.many ? "Several, with a comma between them" : askedOf(p)?.ty
+                      }
+                      spellcheck={false}
+                      autocomplete="off"
+                      ref={(el) => {
+                        if (i() === 0) first = el;
+                      }}
+                      onInput={(e) => setValues({ ...values(), [p]: e.currentTarget.value })}
+                    />
+                  }
+                >
+                  <button
+                    type="button"
+                    class="select mono"
+                    aria-haspopup="menu"
+                    aria-label={`${p}: ${values()[p] || askedOf(p)?.ty}`}
+                    ref={(el) => {
+                      if (i() === 0) first = el;
+                    }}
+                    onClick={(e) => {
+                      const el = e.currentTarget;
+                      const r = el.getBoundingClientRect();
+                      openContextMenu(
+                        r.left,
+                        r.bottom + 3,
+                        (askedOf(p)?.choices ?? []).map(([n]) => ({
+                          label: n,
+                          checked: values()[p] === n,
+                          run: () => setValues({ ...values(), [p]: n }),
+                        })),
+                        { width: r.width, back: el },
+                      );
+                    }}
+                  >
+                    <span class="truncate grow" classList={{ meta: !values()[p] }}>
+                      {values()[p] === null ? "null" : values()[p] || hint(askedOf(p))}
+                    </span>
+                    <Icon name="chevron" size={12} />
+                  </button>
+                </Show>
                 <button
                   type="button"
                   class="find-toggle"
@@ -487,13 +577,20 @@ export function Query(props: { c: Conn }) {
                 >
                   null
                 </button>
-              </label>
+              </div>
             )}
           </For>
           <button type="submit" class="btn sm" disabled={busy()}>
             Run with these
           </button>
         </form>
+      </Show>
+      <Show when={origin()}>
+        {(o) => (
+          <Show when={o().notes.length}>
+            <p class="meta db-said selectable">{`${o().name}: ${o().notes.join(". ")}.`}</p>
+          </Show>
+        )}
       </Show>
       <Show when={failed() ?? (stopped(r.failed()) ? null : r.failed())}>
         {(e) => <Trouble of={e()} />}
@@ -532,7 +629,7 @@ export function Query(props: { c: Conn }) {
                 ? "Stopped."
                 : r.asked()
                   ? `${sayRows(r, rows().length)}${order() && r.more() ? "; the order counts for the rows that are here" : ""}`
-                  : `Reads only, however it is written. ${RUN} runs the statement at the cursor.`)}
+                  : `${locked(c()) ? "Reads only, however it is written. " : ""}${RUN} runs the statement at the cursor.`)}
         </span>
         <span class="grow" />
         <Show when={r.asked() && !flat()}>
