@@ -189,6 +189,16 @@ One script (`docs/trials/containers/bench.sh`), the same image files loaded into
 
 **Not reliable, left out:** a final run of everything came out up to twice as slow, down to Postgres reads. The company's security scanner was using a whole processor core.
 
+## 7d. What decides it: Windows
+
+Product owner, 2026-12-25: OrbStack is already fast on a Mac, so our own engine brings little there. **Windows decides.** If our engine is clearly better than Podman there, we build it. Wherever an engine is already installed, the IDE uses that one. No Intel emulator work.
+
+**The test:** the same script and images as §7c on one Windows laptop, for our engine in a private WSL2 distribution and for a new Podman machine, three rounds each, taking turns, on mains power.
+
+**Proposed pass mark (not agreed yet):** no confirmed row lost in 12 kills, nothing slower than Podman by more than 10 %, and clearly better (by a third or more) in at least three of: start until Docker answers, memory at rest, memory given back after load, shared-folder files, Maven build. Both run on WSL2, so files shared from the Windows disk and raw speed may well come out equal; start, memory and care of the engine are where we can win.
+
+**All benchmark records:** Mac first round §7a, tuning §7b, comparison §7c (with Linux without root, tried only inside our VM), scripts in `docs/trials/containers/`. Real Linux desktop and Windows: nothing measured yet.
+
 ## 8. Building it, after a yes to the trial's result
 
 - **B1 Host and image:** a trait `EngineHost` (get, start, stop, sleep, state, remove) beside today's `VmKind`; the image built by a script from pinned sources; download and hash through `core-fetch`; the Mac host.
