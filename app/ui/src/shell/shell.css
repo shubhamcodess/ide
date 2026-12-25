@@ -311,7 +311,7 @@
 }
 .cell {
   display: flex;
-  overflow: hidden;
+  overflow: clip; /* the grip hangs over the edge; nothing may scroll to it */
   min-width: var(--min-stack);
   min-height: 90px;
 }

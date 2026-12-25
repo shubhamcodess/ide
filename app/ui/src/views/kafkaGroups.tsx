@@ -112,8 +112,9 @@ export function Groups(props: { c: Cluster }) {
     const w = words().trim();
     return w && !/\s/.test(w) && !rows().some((g) => g.group === w) ? w : "";
   };
+  const both = () => void Promise.all([refetch(), group() ? lookAgain() : undefined]);
   const menu = (g: string): MenuEntry[] => [
-    { label: "Look again", run: () => void Promise.all([refetch(), lookAgain()]) },
+    { label: "Look again", run: both },
     { label: "Copy name", run: () => void copyText(g, "Name copied") },
   ];
   return (
@@ -148,7 +149,7 @@ export function Groups(props: { c: Cluster }) {
             class="icon-btn"
             title="Look again"
             aria-label="Look for groups again"
-            onClick={() => void refetch()}
+            onClick={both}
           >
             <Icon name="reload" size={14} />
           </button>

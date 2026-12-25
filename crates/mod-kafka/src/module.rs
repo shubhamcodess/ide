@@ -577,6 +577,15 @@ async fn topic_configs(ctx: &ModuleContext, p: Value) -> R<Value> {
     Ok(json!({"topic": p.topic, "configs": entries}))
 }
 
+async fn settle(c: Conn, topic: &str, there: bool) -> R<()> {
+    let topic = topic.to_owned();
+    blocking(move || {
+        client::settle(&c, &topic, there);
+        Ok(())
+    })
+    .await
+}
+
 async fn topic_create(ctx: &ModuleContext, p: Value) -> R<Value> {
     #[derive(Deserialize)]
     struct P {
@@ -610,6 +619,7 @@ async fn topic_create(ctx: &ModuleContext, p: Value) -> R<Value> {
     client::create_topic(&c, &p.topic, parts, rf, &p.configs)
         .await
         .map_err(fail)?;
+    settle(c, &p.topic, true).await?;
     ctx.record(
         "kafka.topic.created",
         (!l.ws.is_empty()).then(|| l.ws.clone()),
@@ -656,6 +666,7 @@ async fn topic_delete(ctx: &ModuleContext, p: Value) -> R<Value> {
     }
     let c = conn(ctx, &l, &p.which)?;
     client::delete_topic(&c, &p.topic).await.map_err(fail)?;
+    settle(c, &p.topic, false).await?;
     ctx.record(
         "kafka.topic.deleted",
         (!l.ws.is_empty()).then(|| l.ws.clone()),

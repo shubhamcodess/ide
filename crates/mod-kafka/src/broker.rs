@@ -399,7 +399,7 @@ impl Broker {
                 break;
             }
             if Instant::now() >= deadline {
-                let _ = ctx.stop_service(SERVICE, 5_000).await;
+                let _ = ctx.stop_service(SERVICE, 0).await;
                 return Err(fail(format!(
                     "the broker did not open port {port} in 90 s:\n{}",
                     self.tail(ctx, 30).join("\n")
@@ -435,7 +435,8 @@ impl Broker {
         let was = lock(&self.running).take();
         let alive = ctx.service_alive(SERVICE);
         if alive {
-            ctx.stop_service(SERVICE, 15_000).await?;
+            // It ends when it is told to, not by itself: no wait before that.
+            ctx.stop_service(SERVICE, 0).await?;
         }
         Ok(json!({"stopped": alive, "port": was.map(|r| r.port)}))
     }

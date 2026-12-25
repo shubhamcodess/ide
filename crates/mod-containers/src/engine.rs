@@ -685,7 +685,7 @@ pub async fn start(
 /// The stop command fails.
 pub async fn stop(ctx: &ModuleContext, p: &Plan) -> Result<(), String> {
     if p.service.is_some() && ctx.service_alive(SERVICE) {
-        ctx.stop_service(SERVICE, 10_000)
+        ctx.stop_service(SERVICE, 0)
             .await
             .map_err(|e| e.to_string())?;
     }

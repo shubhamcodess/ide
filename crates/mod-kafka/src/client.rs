@@ -44,13 +44,17 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    fn note(&self, s: String) {
+    fn note(&self, s: &str) {
+        let s = without_address(s);
         if let Ok(mut p) = self.problems.lock() {
-            if p.iter().any(|x| *x == s) {
+            if p.contains(&s) {
                 return;
             }
             if p.len() >= 8 {
-                p.pop_front();
+                // What says the least goes, so that many tries of a dead
+                // address do not push out a refused password.
+                let least = (0..p.len()).min_by_key(|i| p.get(*i).map(|x| telling(x)));
+                p.remove(least.unwrap_or(0));
             }
             p.push_back(s);
         }
@@ -68,13 +72,13 @@ impl ClientContext for Ctx {
     fn log(&self, level: RDKafkaLogLevel, fac: &str, msg: &str) {
         tracing::debug!(target: "kafka", fac, "{msg}");
         if (level as i32) <= (RDKafkaLogLevel::Warning as i32) {
-            self.note(msg.to_owned());
+            self.note(msg);
         }
     }
 
     fn error(&self, error: KafkaError, reason: &str) {
         tracing::debug!(target: "kafka", %error, "{reason}");
-        self.note(reason.to_owned());
+        self.note(reason);
     }
 }
 
@@ -116,10 +120,10 @@ trait Served {
 
 impl Served for BaseConsumer<Ctx> {
     fn served(&self) -> &Ctx {
+        // One report is served for each call, which then gives nothing: a
+        // `None` does not say that there are no more.
         for _ in 0..64 {
-            if self.poll(Duration::ZERO).is_none() {
-                break;
-            }
+            let _ = self.poll(Duration::ZERO);
         }
         self.context()
     }
@@ -136,32 +140,46 @@ impl Served for BaseProducer<Ctx> {
 
 fn explain(conn: &Conn, what: &str, e: &KafkaError, ctx: &Ctx) -> String {
     let mut msg = format!("{what} on `{}` failed: {e}", conn.label);
-    let problems = ctx.problems();
-    let telling: Vec<&String> = problems
-        .iter()
-        .filter(|p| {
-            let l = p.to_lowercase();
-            [
-                "ssl",
-                "sasl",
-                "auth",
-                "certificate",
-                "handshake",
-                "resolve",
-                "refused",
-                "oauth",
-                "token",
-                "denied",
-            ]
-            .iter()
-            .any(|k| l.contains(k))
-        })
-        .collect();
-    if let Some(p) = telling.last().or(problems.last().as_ref()) {
+    // The most telling one, and of equals the last.
+    if let Some(p) = ctx.problems().iter().max_by_key(|p| telling(p)) {
         msg.push_str(": ");
         msg.push_str(p);
     }
     msg
+}
+
+/// A report without the thread and the way of the connection in front: in
+/// `[thrd:sasl_ssl://host:9092/1]: sasl_ssl://host:9092/1: Connect failed`
+/// the way would read as a trouble with the sign-in.
+fn without_address(s: &str) -> String {
+    let s = if s.starts_with("[thrd:") {
+        s.split_once("]: ").map_or(s, |(_, rest)| rest)
+    } else {
+        s
+    };
+    ["sasl_plaintext://", "sasl_ssl://", "plaintext://", "ssl://"]
+        .iter()
+        .fold(s.to_owned(), |s, way| s.replace(way, ""))
+}
+
+/// How much a report tells: a refused sign-in or certificate more than an
+/// address that does not answer (`localhost` is tried as `::1` as well).
+fn telling(s: &str) -> u8 {
+    let l = s.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| l.contains(w));
+    if has(&[
+        "ssl",
+        "sasl",
+        "auth",
+        "certificate",
+        "handshake",
+        "token",
+        "denied",
+    ]) {
+        2
+    } else {
+        u8::from(has(&["resolve", "refused"]))
+    }
 }
 
 /// A browsing consumer: no group membership, no commits.
@@ -318,17 +336,41 @@ fn bounds(c: &Cons, conn: &Conn, parts: &[(String, i32)]) -> Result<Bounds, Stri
         }
         (out.len() == parts.len()).then_some(out)
     };
-    if let (Some(lo), Some(hi)) = (ask(Offset::Beginning), ask(Offset::End)) {
-        return Ok(parts.iter().map(|k| (k.clone(), (lo[k], hi[k]))).collect());
+    let until = Instant::now() + SETTLE.min(conn.timeout);
+    loop {
+        if let (Some(lo), Some(hi)) = (ask(Offset::Beginning), ask(Offset::End)) {
+            return Ok(parts.iter().map(|k| (k.clone(), (lo[k], hi[k]))).collect());
+        }
+        let one_by_one: Result<Bounds, KafkaError> = parts
+            .iter()
+            .map(|(t, p)| {
+                c.fetch_watermarks(t, *p, conn.timeout)
+                    .map(|w| ((t.clone(), *p), w))
+            })
+            .collect();
+        match one_by_one {
+            Ok(out) => return Ok(out),
+            Err(e) if passing(&e) && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => return Err(explain(conn, "reading offsets", &e, c.served())),
+        }
     }
-    let mut out = BTreeMap::new();
-    for (t, p) in parts {
-        let w = c
-            .fetch_watermarks(t, *p, conn.timeout)
-            .map_err(|e| explain(conn, "reading offsets", &e, c.served()))?;
-        out.insert((t.clone(), *p), w);
-    }
-    Ok(out)
+}
+
+/// Whether a partition has no broker that answers for it just now, as right
+/// after its topic was made and while it moves to another broker.
+fn passing(e: &KafkaError) -> bool {
+    use rdkafka::types::RDKafkaErrorCode as C;
+    matches!(
+        e.rdkafka_error_code(),
+        Some(
+            C::UnknownPartition
+                | C::UnknownTopicOrPartition
+                | C::NotLeaderForPartition
+                | C::LeaderNotAvailable
+        )
+    )
 }
 
 /// Topic names with partition counts, and message counts when asked.
@@ -536,6 +578,33 @@ pub async fn delete_topic(conn: &Conn, topic: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Waits a little until the brokers tell of a topic that was just made, each
+/// partition with its leader, or no longer tell of one that was deleted. They
+/// say yes to either before they show it. The change itself is done, so that
+/// it takes longer is no failure.
+pub fn settle(conn: &Conn, topic: &str, there: bool) {
+    let Ok(c) = consumer(conn, None) else { return };
+    let until = Instant::now() + SETTLE;
+    while Instant::now() < until {
+        let Ok(m) = meta_of(&c, conn, None) else {
+            return;
+        };
+        let t = m.topics.iter().find(|t| t.name == topic);
+        let ready = t.is_some_and(|t| {
+            t.error.is_none()
+                && !t.partitions.is_empty()
+                && t.partitions.iter().all(|p| p.leader >= 0)
+        });
+        if ready == there && (there || t.is_none()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+}
+
+/// How long [`settle`] waits.
+const SETTLE: Duration = Duration::from_secs(5);
+
 // ------------------------------------------------------------------ consume
 
 /// Where reading starts.
@@ -683,6 +752,7 @@ pub fn read(
     let mut kept = 0usize;
     let mut bytes = 0usize;
     let mut first_kept: Option<Instant> = None;
+    let mut trouble: Option<KafkaError> = None;
     let mut pending: std::collections::BTreeSet<i32> = ends.keys().copied().collect();
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -719,7 +789,16 @@ pub fn read(
             pending.remove(&p);
             continue;
         }
-        let m = r.map_err(|e| explain(conn, "reading", &e, c.served()))?;
+        let m = match r {
+            Ok(m) => m,
+            // The client goes on by itself: with the next address of the
+            // same name, or when the broker is back.
+            Err(e) if connecting(&e) => {
+                trouble = Some(e);
+                continue;
+            }
+            Err(e) => return Err(explain(conn, "reading", &e, c.served())),
+        };
         stats.scanned += 1;
         let p = m.partition();
         if !follow && ends.get(&p).is_some_and(|end| m.offset() + 1 >= *end) {
@@ -758,7 +837,22 @@ pub fn read(
             first_kept.get_or_insert_with(Instant::now);
         }
     }
+    if let (Some(e), true, Some(p)) = (trouble, stats.timed_out, ends.keys().next())
+        && c.fetch_watermarks(topic, *p, Duration::from_secs(2).min(conn.timeout))
+            .is_err()
+    {
+        return Err(explain(conn, "reading", &e, c.served()));
+    }
     Ok(told(stats, &next))
+}
+
+/// Whether a failure is about one connection, not about the read.
+fn connecting(e: &KafkaError) -> bool {
+    use rdkafka::types::RDKafkaErrorCode as C;
+    matches!(
+        e.rdkafka_error_code(),
+        Some(C::BrokerTransportFailure | C::AllBrokersDown | C::Resolve | C::OperationTimedOut)
+    )
 }
 
 // ------------------------------------------------------------------ produce
@@ -1037,4 +1131,38 @@ pub fn reset(
             .map_err(|e| explain(conn, "moving offsets", &e, c.served()))?;
     }
     Ok(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[test]
+    fn the_most_telling_report_is_told() {
+        let conn = Conn {
+            label: "stage".into(),
+            settings: BTreeMap::new(),
+            timeout: Duration::from_secs(1),
+        };
+        let e = KafkaError::Canceled;
+        let at =
+            "[thrd:sasl_ssl://localhost:9093/bootstrap]: sasl_ssl://localhost:9093/bootstrap: ";
+        let dead = |n: u32| {
+            format!("{at}Connect to ipv6#[::1]:9093 failed: Connection refused (after {n}ms)")
+        };
+        let c = Ctx::default();
+        c.note(&dead(0));
+        let told = explain(&conn, "reading", &e, &c);
+        assert!(told.ends_with("(after 0ms)"), "{told}");
+        assert!(!told.to_lowercase().contains("sasl"), "{told}");
+        c.note(&format!(
+            "{at}SASL authentication error: Authentication failed"
+        ));
+        for n in 1..20 {
+            c.note(&dead(n));
+        }
+        let told = explain(&conn, "reading", &e, &c);
+        assert!(told.ends_with("Authentication failed"), "{told}");
+    }
 }
