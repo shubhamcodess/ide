@@ -242,7 +242,7 @@ export function DebuggerView() {
               <div class="view-empty">
                 Nothing is being debugged. Use Debug above a test or a main method, or{" "}
                 <button type="button" class="link" onClick={() => runCommand("debug.attach")}>
-                  attach to a running JVM
+                  attach to a running application
                 </button>
                 .
               </div>

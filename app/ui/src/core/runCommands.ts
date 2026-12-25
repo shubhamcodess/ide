@@ -10,11 +10,8 @@ import { openPicker } from "./palette";
 import {
   chosen,
   editConfigs,
-  message,
   openGroups,
   repoHere,
-  repoName,
-  runs,
   setRunPanel,
   start,
   startCovered,
@@ -35,47 +32,6 @@ const picked = (f: (c: NonNullable<ReturnType<typeof chosen>>) => void) => () =>
   else editConfigs(repoHere()?.root ?? "");
 };
 const panel = (id: string) => () => openView(id, { singleton: true, where: "bottom" });
-
-/** Applications that wait for a debugger: ours by name, any other by its port. */
-function attachTo() {
-  openPicker({
-    title: "Attach the debugger",
-    placeholder: "Port, or one of these",
-    asTyped: true,
-    items: (q) => {
-      const typed = Number(q.trim());
-      const go = (name: string, port: number, run?: string) => async () => {
-        const root = repoHere()?.root;
-        if (!root) return notify({ kind: "info", text: "Open a file of the application first." });
-        try {
-          await (await debug()).attach({ name, root, port, run });
-        } catch (e) {
-          notify({ kind: "error", text: `The debugger could not attach: ${message(e)}` });
-        }
-      };
-      return [
-        ...(Number.isInteger(typed) && typed > 0 && typed < 65536
-          ? [
-              {
-                id: "port",
-                label: `Port ${typed} on this computer`,
-                description: `with the code of ${repoName(repoHere()?.root ?? "")}`,
-                run: () => void go(`port ${typed}`, typed)(),
-              },
-            ]
-          : []),
-        ...runs()
-          .filter((r) => r.debug_port && r.name.toLowerCase().includes(q.trim().toLowerCase()))
-          .map((r) => ({
-            id: r.run,
-            label: r.name,
-            description: `port ${r.debug_port}`,
-            run: () => void go(r.name, r.debug_port ?? 0, r.run)(),
-          })),
-      ];
-    },
-  });
-}
 
 const RUN = "Run";
 export const runCommands: Command[] = [
@@ -173,7 +129,12 @@ export const runCommands: Command[] = [
     category: RUN,
     run: () => void import("../editor/coverage").then((c) => c.setMarksOn(!c.marksOn())),
   },
-  { id: "debug.attach", title: "Attach the debugger to a port", category: RUN, run: attachTo },
+  {
+    id: "debug.attach",
+    title: "Attach the debugger to a running application",
+    category: RUN,
+    run: () => void import("./jvms").then((m) => m.attachTo()),
+  },
   { id: "debug.resume", title: "Go on (resume)", category: RUN, run: step("continue") },
   { id: "debug.pause", title: "Pause", category: RUN, run: step("pause") },
   { id: "debug.over", title: "Step over", category: RUN, run: step("next") },

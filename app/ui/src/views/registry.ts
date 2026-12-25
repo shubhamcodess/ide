@@ -175,7 +175,7 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     icon: "bug",
     home: "bottom",
     singleton: true,
-    more: [{ label: "Attach to a port…", command: "debug.attach" }],
+    more: [{ label: "Attach to a running application…", command: "debug.attach" }],
     component: pick(() => import("./debugger"), "DebuggerView"),
   },
   containers: {

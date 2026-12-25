@@ -1429,7 +1429,7 @@ The UI stage turns the built backend into the product, one phase at a time (§24
   - *Tried now for the first time, with one small program in each language:* run to the cursor, attaching to a JVM started elsewhere, a stop shown in under 100 ms and a step in under 50 ms; a Gradle 9.8 project run, debugged and tested as a whole, by one test, under the debugger and with coverage. Watching a field works in Java.
   - *Found and fixed:* with Gradle the debugger and the coverage of tests were silently ignored, since their options never reached the tests' JVM. Kotlin's debugger cannot watch a field; it said that the name was no field.
   - *In the scope, works in the daemon, not on screen:* several services as one group, with their containers first and within the memory limit (`run.group.*`); the governor's proposals, freeze and memory hints; settings by layer (`run.env`, `run.layer.*`); a container started from a profile, such as a database (`containers.profile.*`, `containers.start`).
-  - *In the scope, not built:* attaching by a list of processes; completion and checks of keys in Dockerfile and Compose files; opening `.hprof` files; filters by instance and caller, forced return, marked objects, own renderers, a stream debugger, coroutines, new code in a running Kotlin program, watching a field in Kotlin.
+  - *In the scope, not built:* ~~attaching by a list of processes~~ (batch 3); completion and checks of keys in Dockerfile and Compose files; opening `.hprof` files; filters by instance and caller, forced return, marked objects, own renderers, a stream debugger, coroutines, new code in a running Kotlin program, watching a field in Kotlin.
   - *Exit criteria not met or not tried:* the group of six services through the UI; a real container started beside services, an image built and pushed, the debugger in a real container; a breakpoint in a Kafka consumer (U6); Podman; Windows with WSL2, Linux.
 - **Closing batches (agreed 2026-12-25), in this order, before U6 starts:**
   1. ~~Service groups: several services started, stopped and watched as one, their containers first (a database from saved settings among them); on the same screen what fits in the memory limit, freeze and memory hints.~~ **Built 2026-12-25** (D-222, ADR-0070):
@@ -1444,7 +1444,11 @@ The UI stage turns the built backend into the product, one phase at a time (§24
      - *Found and fixed on the way:* a `-D` option of a run setting lost against a built-in default; a replaced secret was still asked of the keychain; a service of a group that was run again alone lost the group's values.
      - *Checked:* through the kernel with real JVMs; in WebKit with a Java and a Kotlin Spring service started by a group: what the processes had was compared with what the screen said. *Not verified:* Windows, Linux.
      - *Left:* shared values as a file of the repository; shared values for tests.
-  3. Attaching the debugger by a list of running JVMs.
+  3. ~~Attaching the debugger by a list of running JVMs.~~ **Built 2026-12-25** (D-224, ADR-0072):
+     - *The list:* every JVM of the person, whoever started it, with its project, port and age: what can be joined first, then what is being debugged, then what was started without a debugger (it says how to start it with one). Build tools and IDEs come when they are typed. It keeps up while it is open; a port can still be typed.
+     - *Known of each:* the debugger's port from its options, its variables or its files of arguments; one that opens its port when asked (`onjcmd=y`) is asked; one that took a port of its own choice is tried at each.
+     - *Checked:* through the kernel with real JVMs; in WebKit with a Java and a Kotlin program started outside, joined and stopped at a breakpoint, let go and joined again. *Not verified:* Windows, Linux.
+     - *Left:* into WSL and through a tunnel to another machine (containers have it in their window).
   4. Completion and checks of keys in Dockerfile and Compose files.
   The rest of what the check found stays *Left* until after the beta.
 - **Added by the product owner (2026-12-21), to be split into batches when U5 starts:**
@@ -1720,6 +1724,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-221 | The to-do list reads the index and decides in the UI, line by line, whether a mark stands in a comment; names of the code and words of a text are left out, Kotlin's own `TODO()` counts. The words that count are the setting `editor.todo_marks` | 1, 3 |
 | D-222 | A service group is a thing of its own, kept as an event: it names run settings, services of Compose files and saved containers, and one of them can be in several groups. Memory is asked for before anything starts; Compose files are used as they are (ADR-0070) | 1, 3 |
 | D-223 | A start value is shown with its whole chain of places. A folder shares values below the run setting, a group above it; a secret belongs to the layer that names it and is read only when it counts; `-D` options are properties (ADR-0071) | 1, 3, 6 |
+| D-224 | Running JVMs are listed from what the system tells (process list, open ports), never by asking them or trying a port; their arguments and variables are read in the daemon and never answered (ADR-0072) | 1, 3, 6 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

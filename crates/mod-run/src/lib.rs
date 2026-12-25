@@ -19,6 +19,7 @@ mod jvm;
 mod logs;
 mod network;
 mod perf;
+mod processes;
 mod profile;
 mod projection;
 mod runner;
@@ -76,6 +77,8 @@ pub const COMMANDS: &[&str] = &[
     "run.request",
     "run.actuator",
     "run.address",
+    "run.processes",
+    "run.process.debug",
     "run.group.save",
     "run.group.remove",
     "run.group.list",

@@ -19,7 +19,7 @@ use crate::logs::{Log, Sources};
 use crate::profile::{
     Effective, Kind, Launch, Layer, LayerSpec, PortSpec, Profile, Sets, secret_key_ok,
 };
-use crate::{R, fail, now_ms, params, perf, sys};
+use crate::{R, fail, now_ms, params, perf, processes, sys};
 
 mod group;
 
@@ -336,6 +336,19 @@ pub(crate) async fn invoke(
             }
             let p: P = params(p)?;
             Ok(json!({ "addresses": crate::network::addresses(p.port).await }))
+        }
+        "run.processes" => jvms(r, ctx, p).await,
+        "run.process.debug" => {
+            #[derive(Deserialize)]
+            struct P {
+                pid: u32,
+            }
+            let p: P = params(p)?;
+            let jcmd = jcmd(r, ctx).ok_or_else(|| fail("no JDK with jcmd was found"))?;
+            let port = blocking(move || processes::wake(&jcmd, p.pid))
+                .await?
+                .map_err(fail)?;
+            Ok(json!({ "port": port }))
         }
         "run.group.save" => group::save(ctx, p).await,
         "run.group.remove" => group::remove(ctx, p).await,
@@ -2310,6 +2323,48 @@ async fn thaw(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
 
 // ---------------------------------------------------------------------------
 // Views
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| fail(e.to_string()))
+}
+
+/// The newest `jcmd` here; it talks to JVMs of other versions as well.
+fn jcmd(r: &Runner, ctx: &ModuleContext) -> Option<PathBuf> {
+    r.jdks(ctx)
+        .iter()
+        .filter(|j| !j.jre_only)
+        .max_by_key(|j| j.major)
+        .map(|j| {
+            j.home
+                .join("bin")
+                .join(format!("jcmd{}", std::env::consts::EXE_SUFFIX))
+        })
+}
+
+/// The JVMs of this computer, whoever started them. `roots` are the projects
+/// one of them may belong to.
+async fn jvms(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        #[serde(default)]
+        roots: Vec<String>,
+    }
+    let p: P = params(p)?;
+    ctx.check_process()?;
+    let jcmd = jcmd(r, ctx);
+    let runs: Vec<(u32, String, String)> = lock(&r.runs)
+        .values()
+        .filter_map(|run| {
+            let st = lock(&run.st);
+            let pid = st.pid.filter(|_| st.status.alive())?;
+            Some((pid, run.key.clone(), st.profile.root.clone()))
+        })
+        .collect();
+    let found = blocking(move || processes::list(&runs, &p.roots, jcmd.as_deref())).await?;
+    Ok(json!({ "processes": found }))
+}
 
 fn list(r: &Runner, ctx: &ModuleContext) -> Value {
     let runs: Vec<Arc<Run>> = lock(&r.runs).values().cloned().collect();

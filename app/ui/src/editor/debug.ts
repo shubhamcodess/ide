@@ -402,6 +402,8 @@ export interface Attach {
   port: number;
   run?: string;
   test?: number;
+  /** How long the port may take to answer. */
+  timeout?: number;
 }
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -442,6 +444,7 @@ export async function attach(a: Attach): Promise<string> {
     {
       root: a.root,
       port: a.port,
+      timeout_ms: a.timeout,
       breakpoints: sent,
       // With names of classes they are told just after, in one request.
       exceptions: muted() || e.classes.length ? [] : filtersOf(e),

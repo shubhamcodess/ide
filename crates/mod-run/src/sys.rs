@@ -90,7 +90,7 @@ fn spent_since_start(pid: u32) -> Option<u64> {
 }
 
 /// `1:02.34`, `01:02:03` or `2-01:02:03`, in ms.
-fn parse_time(text: &str) -> Option<u64> {
+pub(crate) fn parse_time(text: &str) -> Option<u64> {
     let (days, rest) = text.split_once('-').unwrap_or(("0", text));
     let mut s = 0.0;
     for part in rest.split(':') {

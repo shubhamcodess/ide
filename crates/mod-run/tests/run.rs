@@ -794,3 +794,107 @@ async fn a_job_in_a_group_may_end() {
         assert_eq!(g["started"][0]["run"], "job", "{g}");
     }
 }
+
+/// A JVM that nobody here started.
+struct Stranger(std::process::Child);
+impl Drop for Stranger {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn jvms_of_this_computer_and_who_can_join_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let root = profile("x")["root"].as_str().unwrap().to_owned();
+    let java = |options: &[&str], variable: Option<&str>| {
+        let mut c = std::process::Command::new("java");
+        c.args(options)
+            .args(["-Dserver.port=0", "-cp", "out", "demo.Svc"])
+            .current_dir(&root)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if let Some(v) = variable {
+            c.env("JAVA_TOOL_OPTIONS", v);
+        }
+        Stranger(c.spawn().unwrap())
+    };
+    let free = || {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let (a, b) = (free(), free());
+    let waits = java(
+        &[&format!(
+            "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:{a}"
+        )],
+        None,
+    );
+    let asleep = java(
+        &[&format!(
+            "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,onjcmd=y,address=127.0.0.1:{b}"
+        )],
+        None,
+    );
+    let without = java(&[], None);
+    let by_variable = java(
+        &[],
+        Some("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:0"),
+    );
+    call(
+        &k,
+        "run.profile.save",
+        json!({ "profile": profile("mine") }),
+    )
+    .await;
+    call(&k, "run.start", json!({ "run": "/mine" })).await;
+
+    let look = async || {
+        let v = call(&k, "run.processes", json!({ "roots": [root] })).await;
+        let all = v["processes"].as_array().unwrap().clone();
+        move |s: &Stranger| {
+            all.iter()
+                .find(|j| j["pid"] == s.0.id())
+                .cloned()
+                .unwrap_or_default()
+        }
+    };
+    let mut found = look().await;
+    for _ in 0..100 {
+        let ports = found(&by_variable)["ports"].as_array().map_or(0, Vec::len);
+        if found(&waits)["debug"] == "ready" && ports >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        found = look().await;
+    }
+    let w = found(&waits);
+    assert_eq!(w["debug"], "ready", "{w}");
+    assert_eq!(w["port"], a);
+    assert_eq!(w["name"], "demo.Svc");
+    assert_eq!(w["root"], root);
+    assert_eq!(w["tool"], false);
+    assert_eq!(found(&without)["debug"], "off");
+    // Which of its two ports is the debugger's it said only in its output.
+    assert_eq!(found(&by_variable)["debug"], "which");
+    assert_eq!(found(&asleep)["debug"], "asleep");
+    let woken = call(&k, "run.process.debug", json!({ "pid": asleep.0.id() })).await;
+    assert_eq!(woken["port"], b);
+    assert_eq!(look().await(&asleep)["debug"], "ready");
+    let msg = err(&k, "run.process.debug", json!({ "pid": without.0.id() })).await;
+    assert!(msg.contains("no debug port"), "{msg}");
+
+    let v = call(&k, "run.processes", json!({})).await;
+    let mine: Vec<&serde_json::Value> = v["processes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|j| j["run"] == "mine")
+        .collect();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0]["root"], root);
+    call(&k, "run.stop", json!({ "run": "/mine" })).await;
+    k.shutdown().await.unwrap();
+}
