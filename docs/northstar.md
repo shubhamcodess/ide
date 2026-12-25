@@ -764,7 +764,7 @@ Licensing of each engine must be checked against company policy; the IDE never a
 
 **Since then (looked up 2026-12-25, not tried):** Windows has WSL containers with an API for apps, generally available since 2026-09-29; Apple's `container` runs each container in a small VM of its own, wants macOS 26 for all of it and does not speak the Docker API. Both are candidates of the trial, which stands in the order between U6 and U7 (§20).
 
-**Proposed plan (2026-12-25):** [`containers-plan.md`](containers-plan.md): one small Linux image of ours with Docker's open-source engine on every platform; `libkrun` on the Mac, a private WSL2 distribution on Windows, no VM on Linux; asleep when unused. Tried on the Mac the same day: ready in under 1 s, memory given back in 1 s, no confirmed row lost in 20 sudden kills (§7a there); Windows, Linux and Intel images are still to be tried.
+**On hold since 2026-12-25 (D-237); the plan and its measurements:** [`containers-plan.md`](containers-plan.md): one small Linux image of ours with Docker's open-source engine on every platform; `libkrun` on the Mac, a private WSL2 distribution on Windows, no VM on Linux; asleep when unused. Tried on the Mac the same day: ready in under 1 s, memory given back in 1 s, no confirmed row lost in 20 sudden kills (§7a there); Windows, Linux and Intel images are still to be tried.
 
 **Questions it must answer:** which engine (Podman, or containerd with BuildKit and a Docker-compatible API) and its licence for shipping; download size and updates, pinned and checked by hash like JDT LS; cold start (target under 5 s), idle memory (target near zero: the VM stops by itself) and disk growth with a visible clean-up; file sharing speed into the VM; ports on localhost; Intel images on Apple silicon; corporate proxy, CA and registry; what needs administrator rights or is blocked by company policy, with the remote engine as the fallback; importing images from an existing engine. **Result:** a working spike on each platform, measured, then an ADR. Not before U5's screens work with existing engines.
 
@@ -1484,7 +1484,9 @@ The UI stage turns the built backend into the product, one phase at a time (§24
   - *Found with the real broker and fixed:* a topic that was just made was said not to exist; a wrong password could read as “connection refused” and a dead address on a secured cluster as a wrong password; the first miss of `localhost` (IPv6) ended a read; the local broker took 20 seconds to stop, now one; *Look again* left the open group as it was.
   - *Left:* Protobuf messages are shown as base64; changing a topic's settings and adding partitions; deleting a group; a search over all topics; schemas as a list of their own; Kerberos (D-079); topics under the cursor in the editor.
 
-### Phase U6b — Containers with nothing else to install: trial, then build (product owner, 2026-12-25)
+### Phase U6b — Containers with nothing else to install: trial done, build on hold (product owner, 2026-12-25)
+
+- **Status:** tried on the Mac against OrbStack and Podman (`containers-plan.md` §7a to §7c), Linux without root only inside the VM. Decision D-237 (ADR-0081): the IDE keeps using the engine that is installed; an engine of our own is not built now. *Not done:* anything on Windows, neither the engine nor the app itself; a real Linux desktop. It is taken up again if a Windows test shows a clear gain over Podman (§7d).
 
 - **Entry:** U6 merged. Its Windows part: a Windows machine of the product owner that can be reached.
 - **Trial:** §14.4 with its prompt. On the Mac: Apple's `container` as far as the macOS version allows, and a small VM of our own, measured against the engine in use there. On Windows: WSL containers through their API, and a private WSL2 distribution. Then an ADR and a stop.
@@ -1496,7 +1498,7 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 
 A slim phase between containers and AI. The measure is JetBrains' own table of what its subscription adds (read 2026-12-25) and VS Code, held against §24.8. Four parts, each built, tried and closed by itself, in this order. Everything about code works in Java and in Kotlin.
 
-- **Entry:** U6b done.
+- **Entry:** U6 done; U6b is on hold (D-237).
 - **Lean rules of the phase:** no driver, server or JVM is bundled; nothing of it runs until it is opened; one connection for each database looked at, closed when idle; results come in pages with a limit; no new frontend dependency.
 
 **Part 1: the Database window.**
@@ -1528,7 +1530,7 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
 
 ### Phase U7 — AI, MCP and ACP
 
-- **Entry:** U6, U6b and U6c done; mocks for chat, permission questions, instructions view and the git agent's plan.
+- **Entry:** U6 and U6c done; mocks for chat, permission questions, instructions view and the git agent's plan.
 - **First, the platforms (product owner, 2026-12-25):** as many as possible through one door, ACP. Its public registry lists 46 agents (read 2026-12-25), among them Claude, Codex, GitHub Copilot, Gemini, OpenCode and Junie, with version, licence, how each is got and started, and a checksum for some. A page *Agents* offers them: use the one that is installed already, or get it after a yes; each signs in by its own way with the person's own subscription and we never see the password; an organisation allows or refuses each. Several can be open at once, and one task can be given to two and their diffs compared. To check for each before building: its terms for use inside another tool, and what works in it (plans, models, modes, images, going on with an old chat). Agents that come as an npm package need the person's Node.js; none is bundled. The other way round, the MCP server lets Claude Code, Codex or VS Code use this IDE's tools from outside. Models on this computer (Ollama and what speaks the same API) for completion and chat without a subscription are looked at in the same ADR.
 - **Scope:** chat panel with streamed updates, tool calls, permission questions and diffs; inline completions; the instructions view; commit message drafts; the git agent; the MCP server (`daemon mcp`, allow-listed tools, ledger attribution) offered to ACP sessions; MCP client settings for servers the person or org adds; terminals for agents.
 - **Backend gaps:** live push of chat updates; the MCP server and client (new ADR); agent terminals.
@@ -1796,6 +1798,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-234 | A Streams topology is drawn by our own layout, topics as boxes in place of sources and sinks (ADR-0080) | 1, 9 |
 | D-235 | The database window, the database from entity code and the last editor gaps come before AI, as U6c in four parts; the database client is no longer a phase after release | 1, 2, 7 |
 | D-236 | Of IntelliJ's paid version only what a Java or Kotlin service developer uses weekly is taken over; web, other languages, application servers and remote development are left out to stay small | 2, 5 |
+| D-237 | Containers use the engine that is installed (OrbStack, Podman, Docker); an engine of our own stays a tried plan until Windows shows a clear gain (ADR-0081) | 2, 5 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

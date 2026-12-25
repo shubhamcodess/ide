@@ -1,5 +1,7 @@
 # Containers with nothing else to install: the plan for U6b
 
+**Status: on hold (product owner, 2026-12-25, D-237, ADR-0081).** The IDE uses the engine that is installed. The measurements stay here as the benchmark; Windows was not measured.
+
 Status: **proposed**. Looked up and tried on the Mac on 2026-12-25 (results in §7a); Windows and Linux not tried. The ADR follows the product owner's yes.
 Words: *measured by others* = figures of other people on their machines. *Ours to prove* = nobody has shown it for our case.
 
