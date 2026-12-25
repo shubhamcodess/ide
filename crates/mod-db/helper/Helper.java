@@ -182,6 +182,12 @@ public final class Helper {
             p.setProperty("maxResultBuffer", "32M");
         } else if (f[5].startsWith("jdbc:mysql:")) {
             p.setProperty("connectTimeout", "10000");
+        } else if (f[5].startsWith("jdbc:mariadb:")) {
+            p.setProperty("connectTimeout", "10000");
+        } else if (f[5].startsWith("jdbc:oracle:")) {
+            p.setProperty("oracle.net.CONNECT_TIMEOUT", "10000");
+        } else if (f[5].startsWith("jdbc:sqlserver:")) {
+            p.setProperty("loginTimeout", "10");
         }
         c.sqlite = f[5].startsWith("jdbc:sqlite:");
         c.driver = d;
@@ -658,6 +664,13 @@ public final class Helper {
         String text = big ? "these rows are too big to show; ask for fewer columns" : e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
         Throwable why = e.getCause();
         if (why != null && why.getMessage() != null && !text.contains(why.getMessage())) text += ": " + why.getMessage();
+        // Its own message is only the name.
+        for (int n = 0; why != null && n < 9; why = why.getCause(), n++) {
+            if (why instanceof java.net.UnknownHostException) {
+                text += " (unknown host)";
+                break;
+            }
+        }
         String state = e instanceof SQLException ? ((SQLException) e).getSQLState() : null;
         say(id, "{\"error\":" + str(text) + ",\"state\":" + str(state) + ",\"stopped\":" + stopped + "}");
     }

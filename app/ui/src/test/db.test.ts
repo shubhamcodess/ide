@@ -343,7 +343,7 @@ test("failures and places in plain words", () => {
     plainly(new Error("[SQLITE_ERROR] SQL error or missing database (no such table: nope)")).text,
   ).toBe("No such table: nope");
   expect(plainly(new Error("there is no database file `a.db` in /x"))).toEqual({
-    text: "The service has not made this file yet, or runs in another folder. Start it once, then try again.",
+    text: "There is no database file at this place. A service may make it when it starts, or may run in another folder.",
     detail: "there is no database file a.db in /x",
   });
   expect(sayFrom(conn({ from: "run", of: "shop", running: true }))).toBe("shop, running");

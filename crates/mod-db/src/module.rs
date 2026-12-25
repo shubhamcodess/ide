@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -97,6 +98,7 @@ pub(crate) async fn invoke(
         "db.save" => save(inner, ctx, p).await,
         "db.remove" => remove(inner, ctx, p).await,
         "db.secret.set" => secret_set(inner, ctx, p).await,
+        "db.test" => try_out(inner, ctx, p).await,
         "db.open" => {
             let w: Which = params(p)?;
             let (_, o) = open(inner, ctx, &w.id).await?;
@@ -1013,6 +1015,72 @@ async fn open(inner: &Inner, ctx: &ModuleContext, id: &str) -> R<(Arc<Helper>, A
     }
     let saved = all_saved(ctx).await?;
     let c = find(ctx, id, &saved).await?;
+    let (mut info, engine) = connect(ctx, &h, &c, id, None).await?;
+    let (r, color, _) = rules(ctx, &c, &saved);
+    info["id"] = json!(id);
+    info["name"] = json!(r.name);
+    info["engine"] = json!(engine.map(|e| e.id));
+    info["writes"] = json!(r.writes);
+    info["production"] = json!(r.production);
+    info["color"] = json!(color);
+    let o = Arc::new(Opened {
+        held: engine.is_some_and(|e| e.holds),
+        engine: engine.map(|e| e.id).unwrap_or_default().to_owned(),
+        info,
+        url: url::shown(&show(&c.url)),
+    });
+    lock(&inner.opened).insert(id.to_owned(), Arc::clone(&o));
+    Ok((h, o))
+}
+
+/// Connects once with what stands in the form and lets go again. Nothing is
+/// kept, and a connection that is open stays as it is.
+async fn try_out(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    #[derive(Deserialize)]
+    struct P {
+        connection: Saved,
+        /// Without it the one in the keychain is used.
+        #[serde(default)]
+        password: Option<String>,
+    }
+    let P {
+        mut connection,
+        mut password,
+    } = params(p)?;
+    if connection.id.is_empty() {
+        // Not saved yet: no key in the keychain may stand in for its password.
+        "own|new".clone_into(&mut connection.id);
+        password.get_or_insert_default();
+    }
+    if connection.name.trim().is_empty() {
+        "new".clone_into(&mut connection.name);
+    }
+    connection.validate().map_err(fail)?;
+    let c = if by_hand(&connection.id) {
+        of_saved(&connection)
+    } else {
+        find(ctx, &connection.id, &all_saved(ctx).await?).await?
+    };
+    let h = helper(inner, ctx).await?;
+    let key = format!("test|{}", COUNT.fetch_add(1, Ordering::Relaxed));
+    let start = std::time::Instant::now();
+    let done = connect(ctx, &h, &c, &key, password).await;
+    let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let _ = h.ask(&["close", &key]).await;
+    let (mut info, _) = done?;
+    info["ms"] = json!(ms);
+    Ok(info)
+}
+
+/// Opens `c` in the helper under `key`; `password` goes before its own.
+async fn connect(
+    ctx: &ModuleContext,
+    h: &Helper,
+    c: &Cand,
+    key: &str,
+    password: Option<String>,
+) -> R<(Value, Option<url::Engine>)> {
     if c.from == "file"
         && let Some(root) = &c.root
         && !mod_toolchains::trust::trusted(ctx.setting("trust.folders").as_ref(), root)
@@ -1046,11 +1114,14 @@ async fn open(inner: &Inner, ctx: &ModuleContext, id: &str) -> R<(Arc<Helper>, A
     let address = url::placed(&address, &folders, home().as_deref()).map_err(fail)?;
     let user = reveal(ctx, &c.user, &mut missing).await?;
     // Many databases on one's own computer ask for none; the database says so.
-    let password = reveal(ctx, &c.password, &mut Vec::new()).await?;
+    let password = match password {
+        Some(p) => p,
+        None => reveal(ctx, &c.password, &mut Vec::new()).await?,
+    };
     if let Some(m) = missing.first() {
         return Err(fail(format!("the keychain has nothing under `{m}`")));
     }
-    let files = jars(ctx, &c).await?;
+    let files = jars(ctx, c).await?;
     let list = std::env::join_paths(&files)
         .map_err(|e| fail(e.to_string()))?
         .to_string_lossy()
@@ -1061,26 +1132,11 @@ async fn open(inner: &Inner, ctx: &ModuleContext, id: &str) -> R<(Arc<Helper>, A
     } else {
         c.driver.as_str()
     };
-    let mut info = h
-        .ask(&["open", id, &list, driver, &address, &user, &password])
+    let info = h
+        .ask(&["open", key, &list, driver, &address, &user, &password])
         .await
         .map_err(|e| said(&e))?;
-    let engine = url::engine_of(&address);
-    let (r, color, _) = rules(ctx, &c, &saved);
-    info["id"] = json!(id);
-    info["name"] = json!(r.name);
-    info["engine"] = json!(engine.map(|e| e.id));
-    info["writes"] = json!(r.writes);
-    info["production"] = json!(r.production);
-    info["color"] = json!(color);
-    let o = Arc::new(Opened {
-        held: engine.is_some_and(|e| e.holds),
-        engine: engine.map(|e| e.id).unwrap_or_default().to_owned(),
-        info,
-        url: url::shown(&show(&c.url)),
-    });
-    lock(&inner.opened).insert(id.to_owned(), Arc::clone(&o));
-    Ok((h, o))
+    Ok((info, url::engine_of(&address)))
 }
 
 /// The connection itself broke: the helper closed it when idle, the

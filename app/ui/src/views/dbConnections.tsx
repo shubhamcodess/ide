@@ -1,5 +1,5 @@
 /** The connections: what was found where, one's own, and the form of each. */
-import { createSignal, For, type JSX, Show } from "solid-js";
+import { createMemo, createSignal, For, type JSX, onCleanup, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { askConfirm } from "../core/confirm";
 import {
@@ -23,6 +23,16 @@ import {
   setTab,
   shut,
 } from "../core/db";
+import {
+  fileFor,
+  KINDS,
+  kindOf,
+  made,
+  nameFrom,
+  type Parts,
+  taken,
+  turned,
+} from "../core/dbAddress";
 import { COLOURS } from "../core/kafkaForm";
 import { openView } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
@@ -245,13 +255,18 @@ export function idFor(name: string, taken: string[]): string {
 export const hasPassword = (url: string) =>
   /[?&;](password|pwd)=[^&;]/i.test(url) || /\/\/[^/@]*:[^/@]+@/.test(url);
 
-const EXAMPLE = "jdbc:postgresql://localhost:5432/orders";
+const FIRST: Parts = { kind: "postgresql", host: "localhost", port: "5432", base: "", rest: "" };
+interface Tried {
+  product: string | null;
+  version: string | null;
+  ms: number;
+}
 function ConnForm(props: { of?: Conn; done: () => void }) {
   const c = props.of;
   const own = !c || !!c.own;
   const [form, setForm] = createStore({
     name: c?.name ?? "",
-    url: c?.own?.url ?? "",
+    url: c ? (c.own?.url ?? "") : made(FIRST),
     user: c?.own?.user ?? "",
     password: "",
     driver: c?.own?.driver ?? "",
@@ -263,42 +278,101 @@ function ConnForm(props: { of?: Conn; done: () => void }) {
   });
   const [error, setError] = createSignal<unknown>(null);
   const [busy, setBusy] = createSignal(false);
+  // The address is what counts. The fields are another way to write it, and go
+  // away when it says more than they can.
+  const [other, setOther] = createSignal(!!c?.own && !taken(c.own.url));
+  // While the address is being typed they stay, so that nothing jumps.
+  const [typing, setTyping] = createSignal(false);
+  const parts = createMemo<Parts | null>(
+    (was) => (other() ? null : (taken(form.url) ?? (typing() ? was : null))),
+    null,
+  );
+  const kind = () => kindOf(parts()?.kind ?? "");
+  const called = () => form.name.trim() || nameFrom(parts() ?? { ...FIRST, kind: "" });
+  const [tried, setTried] = createSignal<Tried | null>(null);
+  const [trying, setTrying] = createSignal(false);
+  /** Goes up with every change: an answer to what stood there before is none. */
+  let round = 0;
+  onCleanup(() => round++);
   const change = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
     setForm(key as "name", value as string);
+    if (["name", "color", "production", "writes"].includes(key)) return;
+    round++;
+    setTrying(false);
+    setTried(null);
     setError(null);
+  };
+  const part = (what: Partial<Parts>) => {
+    const p = parts();
+    if (p) change("url", made({ ...p, ...what }));
+  };
+  const setKind = (id: string) => {
+    if (!id) return setOther(true);
+    const p = taken(form.url) ?? { ...FIRST, port: "" };
+    setOther(false);
+    if (id !== taken(form.url)?.kind) change("url", made(turned(p, id)));
+  };
+  const wrong = (): string => {
+    if (!own) return "";
+    if (!form.url.trim().startsWith("jdbc:"))
+      return "The address begins with jdbc:, as in the settings of a service.";
+    if (hasPassword(form.url))
+      return "Take the password out of the address; it has its own field and goes to the keychain.";
+    const p = parts();
+    if (p && kind()?.port && !p.host.trim()) return "It needs a host.";
+    if (p && !kind()?.port && !p.base.trim()) return "It needs a file.";
+    return "";
+  };
+  const asSaved = (id: string): Saved => ({
+    id,
+    name: called(),
+    url: own ? form.url.trim() : "",
+    ...(own && form.user.trim() ? { user: form.user.trim() } : {}),
+    ...(own && form.driver.trim() ? { driver: form.driver.trim() } : {}),
+    ...(own && form.jar.trim() ? { jar: form.jar.trim() } : {}),
+    ...(own && form.root ? { root: form.root } : {}),
+    writes: form.writes,
+    production: form.production,
+    ...(form.color ? { color: form.color } : {}),
+  });
+  const test = async () => {
+    if (trying()) return;
+    const bad = wrong();
+    setTried(null);
+    setError(bad ? new Error(bad) : null);
+    if (bad) return;
+    const mine = ++round;
+    setTrying(true);
+    try {
+      const r = await call<Tried>("db.test", {
+        connection: asSaved(id),
+        ...(own && form.password ? { password: form.password } : {}),
+      });
+      if (mine === round) setTried(r);
+    } catch (e) {
+      if (mine === round) setError(e);
+    } finally {
+      if (mine === round) setTrying(false);
+    }
   };
   /** The id it was saved under, so that a second try changes that one. */
   let id = c?.id ?? "";
   const save = async (open: boolean) => {
     if (busy()) return;
-    if (own && !form.name.trim()) return setError(new Error("It needs a name."));
-    if (own && !form.url.trim().startsWith("jdbc:"))
-      return setError(new Error("The address begins with jdbc:, as in the settings of a service."));
-    if (hasPassword(form.url))
-      return setError(
-        new Error(
-          "Take the password out of the address; it has its own field and goes to the keychain.",
-        ),
-      );
+    const bad = wrong() || (own && !called() ? "It needs a name." : "");
+    if (bad) return setError(new Error(bad));
+    round++;
+    setTrying(false);
+    setTried(null);
+    setError(null);
     setBusy(true);
     try {
       if (!id)
         id = idFor(
-          form.name,
+          called(),
           (conns() ?? []).map((x) => x.id),
         );
-      const connection: Saved = {
-        id,
-        name: form.name.trim(),
-        url: own ? form.url.trim() : "",
-        ...(own && form.user.trim() ? { user: form.user.trim() } : {}),
-        ...(own && form.driver.trim() ? { driver: form.driver.trim() } : {}),
-        ...(own && form.jar.trim() ? { jar: form.jar.trim() } : {}),
-        ...(own && form.root ? { root: form.root } : {}),
-        writes: form.writes,
-        production: form.production,
-        ...(form.color ? { color: form.color } : {}),
-      };
+      const connection = asSaved(id);
       await call("db.save", { connection });
       if (own && form.password) await call("db.secret.set", { id, value: form.password });
       forget(id);
@@ -320,9 +394,12 @@ function ConnForm(props: { of?: Conn; done: () => void }) {
     key: "name" | "url" | "user" | "driver" | "jar";
     hint?: string;
     place?: string;
+    typing?: (on: boolean) => void;
   }) => (
     <Row label={p.label} hint={p.hint}>
       <input
+        onFocus={() => p.typing?.(true)}
+        onBlur={() => p.typing?.(false)}
         class="input mono"
         value={form[p.key]}
         aria-label={p.label}
@@ -359,13 +436,75 @@ function ConnForm(props: { of?: Conn; done: () => void }) {
             <p class="meta">{`${c ? sayFrom(c) : ""}: ${c?.url}`}</p>
           </Row>
         </Show>
-        <Text label="Name" key="name" place="orders-test" />
         <Show when={own}>
+          <Row label="Type" hint={kind() ? undefined : "Any database with a JDBC driver."}>
+            <Select
+              label="Type"
+              value={kind()?.id ?? ""}
+              options={[
+                ...KINDS.map((k) => ({ value: k.id, label: k.name })),
+                { value: "", label: "Another, by its address" },
+              ]}
+              onChange={setKind}
+            />
+          </Row>
+          <Show when={kind()?.port}>
+            <Row label="Host">
+              <div class="db-file-row">
+                <input
+                  class="input mono grow"
+                  value={parts()?.host ?? ""}
+                  aria-label="Host"
+                  spellcheck={false}
+                  autocomplete="off"
+                  onInput={(e) => part({ host: e.currentTarget.value.replace(/[\s/?;,@]/g, "") })}
+                />
+                <span class="fg2">Port</span>
+                <input
+                  class="input mono db-port"
+                  value={parts()?.port ?? ""}
+                  aria-label="Port"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  placeholder={String(kind()?.port ?? "")}
+                  onInput={(e) => part({ port: e.currentTarget.value.replace(/\D/g, "") })}
+                />
+              </div>
+            </Row>
+          </Show>
+          <Show when={kind()}>
+            {(k) => (
+              <Row label={k().port ? (k().base ?? "Database") : "File"}>
+                <div class="db-file-row">
+                  <input
+                    class="input mono grow"
+                    value={parts()?.base ?? ""}
+                    aria-label={k().port ? (k().base ?? "Database") : "Database file"}
+                    spellcheck={false}
+                    autocomplete="off"
+                    onInput={(e) => part({ base: e.currentTarget.value.replace(/[?;]/g, "") })}
+                  />
+                  <Show when={!k().port && inShell()}>
+                    <button
+                      type="button"
+                      class="btn"
+                      onClick={() =>
+                        void pickFile().then((f) => f && part({ base: fileFor(k().id, f) }))
+                      }
+                    >
+                      Choose…
+                    </button>
+                  </Show>
+                </div>
+              </Row>
+            )}
+          </Show>
           <Text
             label="Address"
             key="url"
-            place={EXAMPLE}
-            hint="The same as in the settings of a service, without the password."
+            place="jdbc:…"
+            hint="The same as in the settings of a service, without the password. One can be pasted here."
+            typing={setTyping}
           />
           <Text label="User" key="user" />
           <Row label="Password" hint="Goes to the keychain and is not shown again.">
@@ -381,6 +520,7 @@ function ConnForm(props: { of?: Conn; done: () => void }) {
           </Row>
         </Show>
         <h3>What it is for</h3>
+        <Text label="Name" key="name" place={called()} />
         <Row label="Colour">
           <div class="db-file-row">
             <Mark c={form} />
@@ -478,6 +618,20 @@ function ConnForm(props: { of?: Conn; done: () => void }) {
         </Show>
         <button type="button" class="btn ghost" onClick={() => props.done()}>
           Cancel
+        </button>
+        <span class="grow" />
+        <span class="meta truncate db-tried" role="status">
+          <Show when={tried()} fallback={trying() ? "Connecting…" : ""}>
+            {(t) => (
+              <>
+                <Icon name="check" size={13} />
+                {`Connected: ${[t().product, t().version].filter(Boolean).join(" ") || "the database answers"}, ${t().ms} ms`}
+              </>
+            )}
+          </Show>
+        </span>
+        <button type="button" class="btn" disabled={trying() || busy()} onClick={() => void test()}>
+          Test connection
         </button>
       </footer>
     </form>

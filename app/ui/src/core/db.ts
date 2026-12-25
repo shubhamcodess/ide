@@ -301,16 +301,16 @@ const WHY: [RegExp, string][] = [
     "The database wants a password, and none was found.",
   ],
   [
-    /database .* does not exist|unknown database/i,
+    /database .* does not exist|unknown database|cannot open database|ORA-125(05|14)/i,
     "The server answers, but has no database of this name.",
   ],
   [
-    /connection .*refused|communications link failure|connection to .* refused/i,
-    "Nothing answers at this address. Does the database run, and is the port right?",
+    /unknownhost|unknown host|nodename nor servname|ORA-(12545|17868)/i,
+    "This computer does not know the address. Is it written right, and is the VPN on?",
   ],
   [
-    /unknownhost|unknown host|nodename nor servname/i,
-    "This computer does not know the address. Is it written right, and is the VPN on?",
+    /connection .*refused|communications link failure|ORA-12541/i,
+    "Nothing answers at this address. Does the database run, and is the port right?",
   ],
   [
     /connect(ion)? timed out|timeout.*connect|connection attempt failed/i,
@@ -318,7 +318,7 @@ const WHY: [RegExp, string][] = [
   ],
   [
     /no database file/i,
-    "The service has not made this file yet, or runs in another folder. Start it once, then try again.",
+    "There is no database file at this place. A service may make it when it starts, or may run in another folder.",
   ],
   [/database is locked|SQLITE_BUSY/i, "The service is writing to this file right now. Try again."],
   [/not a database|SQLITE_NOTADB/i, "This file is not a SQLite database, or it is encrypted."],

@@ -72,6 +72,8 @@ class Daemon {
     switch (command) {
       case "db.list":
         return { connections: this.connections, helper: null, notes: [] };
+      case "db.test":
+        return { product: "PostgreSQL", version: "17.5", ms: 12 };
       case "db.open":
         return {
           product: "PostgreSQL",
@@ -310,7 +312,7 @@ test("what cannot be opened says what to do, once, with the driver's words below
   await openWith(page, daemon, DEV.id);
   const said = view(page).getByRole("alert");
   await expect(said).toContainText("dev cannot be opened");
-  await expect(said).toContainText("The service has not made this file yet");
+  await expect(said).toContainText("There is no database file at this place");
   await expect(said).not.toContainText("/pretend/shop");
   await button(page, "Details").click();
   await expect(said).toContainText("in /pretend/shop");
@@ -387,4 +389,42 @@ test("the statement at the cursor stays the one that runs when the pane comes ba
   await expect(text).toHaveCount(0);
   await button(page, "Query").click();
   await expect.poll(ran).toBe(18);
+});
+
+test("a connection is written by its parts and tried before it is saved", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  await button(page, "Connections").click();
+  await button(page, "Write one by hand").click();
+  const v = view(page);
+  const box = (name: string) => v.getByLabel(name, { exact: true });
+  await box("Database").fill("core");
+  await expect(box("Address")).toHaveValue("jdbc:postgresql://localhost:5432/core");
+  await expect(box("Name")).toHaveAttribute("placeholder", "core local");
+  await box("Password").fill("typed");
+  await button(page, "Test connection").click();
+  await expect(v.getByRole("status")).toHaveText("Connected: PostgreSQL 17.5, 12 ms");
+  expect(daemon.of("db.test")[0]).toMatchObject({
+    connection: { id: "", url: "jdbc:postgresql://localhost:5432/core" },
+    password: "typed",
+  });
+  expect(daemon.of("db.save")).toHaveLength(0);
+  // What was said counts only for what stood there.
+  await box("Host").fill("db.example.org");
+  await expect(v.getByRole("status")).toHaveText("");
+  daemon.broken["db.test"] = "Connection to db.example.org:5432 refused.";
+  await button(page, "Test connection").click();
+  await expect(v.getByRole("alert")).toContainText("Nothing answers at this address");
+  // Another kind keeps the place, with its own usual port.
+  await v.getByRole("button", { name: /^Type/ }).click();
+  await page.getByRole("menu").getByText("SQL Server").click();
+  await expect(box("Address")).toHaveValue(
+    "jdbc:sqlserver://db.example.org:1433;databaseName=core",
+  );
+  // The fields stay while the address is typed, and go when it says more.
+  await box("Address").fill("");
+  await expect(box("Host")).toBeVisible();
+  await box("Address").fill("jdbc:postgresql://a:1,b:2/core");
+  await box("User").click();
+  await expect(box("Host")).toHaveCount(0);
 });

@@ -32,6 +32,7 @@ pub const COMMANDS: &[&str] = &[
     "db.save",
     "db.remove",
     "db.secret.set",
+    "db.test",
     "db.open",
     "db.close",
     "db.tables",

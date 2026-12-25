@@ -623,3 +623,51 @@ async fn postgresql_holds_by_itself() {
     .await;
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_is_tried_before_it_is_kept() {
+    if !ready() {
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().canonicalize().unwrap();
+    let url = format!("jdbc:h2:file:{}/shop", dir.display());
+    h2_file(&url, "right");
+    let k = start(t.path()).await;
+    let with = |id: &str, password: Value| {
+        json!({
+            "connection": { "id": id, "url": url, "user": "sa" },
+            "password": password,
+        })
+    };
+    let v = call(&k, "db.test", with("", json!("right"))).await;
+    assert_eq!(v["product"], "H2");
+    assert!(v["ms"].is_u64());
+    let list = json!({ "roots": [] });
+    assert_eq!(
+        call(&k, "db.list", list.clone()).await["connections"],
+        json!([])
+    );
+    for wrong in [json!("wrong"), Value::Null] {
+        let e = ask(&k, "db.test", with("", wrong)).await.unwrap_err();
+        assert!(e.contains("Wrong user name or password"), "{e}");
+    }
+    // A saved one takes the password of the keychain, unless another is typed.
+    let id = "own|new";
+    call(
+        &k,
+        "db.save",
+        json!({ "connection": { "id": id, "name": "new", "url": url, "user": "sa" } }),
+    )
+    .await;
+    call(&k, "db.secret.set", json!({ "id": id, "value": "right" })).await;
+    call(&k, "db.open", json!({ "id": id })).await;
+    call(&k, "db.test", with(id, Value::Null)).await;
+    assert!(ask(&k, "db.test", with(id, json!("wrong"))).await.is_err());
+    // One that is not saved never does, also when its name is the same.
+    assert!(ask(&k, "db.test", with("", Value::Null)).await.is_err());
+    // What was open is still open.
+    let l = call(&k, "db.list", list).await;
+    assert_eq!(l["connections"][0]["open"], true);
+    k.shutdown().await.unwrap();
+}
