@@ -13,9 +13,9 @@ mount -o discard,noatime /dev/vda /var/lib/docker || { echo "no data disk"; }
 if [ -b /dev/vdb ]; then blkid /dev/vdb | grep -q ext4 || mkfs.ext4 -q -E lazy_itable_init=1,lazy_journal_init=1 /dev/vdb; mkdir -p /var/lib/docker/volumes; mount -o discard,noatime /dev/vdb /var/lib/docker/volumes; fi
 grep -q slowrcu /proc/cmdline || echo 1 > /sys/kernel/rcu_expedited
 echo 200 > /sys/module/page_reporting/parameters/page_reporting_delay_ms
-mount -t virtiofs share /share 2>/dev/null
+mount -t virtiofs share /share 2>/dev/null; mkdir -p ${TRIAL_DIR}/share; mount --bind /share ${TRIAL_DIR}/share
 mkdir -p /sys/fs/cgroup/init; for p in $(cat /sys/fs/cgroup/cgroup.procs); do echo $p > /sys/fs/cgroup/init/cgroup.procs 2>/dev/null; done
 sed 's/ / +/g; s/^/+/' /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null
-socat VSOCK-LISTEN:1025,reuseaddr,fork UNIX-CONNECT:/run/docker.sock &
+socat -t 86400 VSOCK-LISTEN:1025,reuseaddr,fork UNIX-CONNECT:/run/docker.sock &
 GOMEMLIMIT=96MiB dockerd > /run/dockerd.log 2>&1 &
 while :; do wait; sleep 1; done

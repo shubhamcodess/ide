@@ -1,0 +1,165 @@
+diff -ru fs.orig/macos/passthrough.rs devices/src/virtio/fs/macos/passthrough.rs
+--- devices/src/virtio/fs/macos/passthrough.rs	2026-12-25 14:19:48
++++ devices/src/virtio/fs/macos/passthrough.rs	2026-12-25 14:23:52
+@@ -60,6 +60,7 @@
+     unlinked_fd: AtomicI64,
+     // Each guest process that maps a file keeps its own handle open, so the read-only handles of
+     // an inode share one host file instead of holding one descriptor each.
++    seen: Mutex<Option<(i64, i64, i64, i64, i64)>>,
+     read_only_file: Mutex<Weak<RwLock<File>>>,
+ }
+ 
+@@ -801,6 +802,8 @@
+     // Whether writeback caching is enabled for this directory. This will only be true when
+     // `cfg.writeback` is true and `init` was called with `FsOptions::WRITEBACK_CACHE`.
+     writeback: AtomicBool,
++    keep: bool,
++    no_flush: bool,
+     announce_submounts: AtomicBool,
+     cfg: Config,
+ }
+@@ -843,6 +846,8 @@
+             map_windows: Mutex::new(HashMap::new()),
+ 
+             writeback: AtomicBool::new(false),
++            keep: std::env::var("KFS_KEEP").is_ok(),
++            no_flush: std::env::var("KFS_NOFLUSH").is_ok(),
+             announce_submounts: AtomicBool::new(false),
+             cfg,
+         })
+@@ -929,7 +934,13 @@
+             InodeHandle::Fd(fd) => unsafe { libc::dup(fd) },
+         };
+         if fd < 0 {
+-            return Err(linux_error(io::Error::last_os_error()));
++            let e = io::Error::last_os_error();
++            // The file the guest knows is gone, but its name may stand for a new one (a program
++            // on the host saved by replacing it). ESTALE makes Linux look the name up again.
++            if e.raw_os_error() == Some(libc::ENOENT) {
++                return Err(io::Error::from_raw_os_error(116));
++            }
++            return Err(linux_error(e));
+         }
+ 
+         // Safe because we just opened this fd.
+@@ -1060,12 +1071,31 @@
+             CachePolicy::Never if !directory => OpenOptions::DIRECT_IO,
+             CachePolicy::Always if directory => OpenOptions::CACHE_DIR,
+             CachePolicy::Always => OpenOptions::KEEP_CACHE,
++            CachePolicy::Auto if !directory && self.keep && self.unchanged(inode, handle) => {
++                OpenOptions::KEEP_CACHE
++            }
+             _ => OpenOptions::empty(),
+         };
+ 
+         Ok((Some(handle), opts))
+     }
+ 
++    /// Whether the file is as it was when it was last opened, so that what the guest has cached
++    /// of it still holds.
++    fn unchanged(&self, inode: Inode, handle: Handle) -> bool {
++        let Some(h) = self.handles.read().unwrap().get(&handle).cloned() else { return false };
++        let Some(i) = self.inodes.read().unwrap().get(&inode).cloned() else { return false };
++        let mut st = MaybeUninit::<libc::stat>::zeroed();
++        let fd = h.file.read().unwrap().as_raw_fd();
++        if unsafe { libc::fstat(fd, st.as_mut_ptr()) } != 0 { return false }
++        let st = unsafe { st.assume_init() };
++        let now = Some((st.st_mtime, st.st_mtime_nsec, st.st_ctime, st.st_ctime_nsec, st.st_size));
++        let mut seen = i.seen.lock().unwrap();
++        let same = *seen == now;
++        *seen = now;
++        same
++    }
++
+     fn open_file(
+         &self,
+         inode: Inode,
+@@ -1561,6 +1591,7 @@
+                 dev: st.st_dev,
+                 refcount: AtomicU64::new(2),
+                 unlinked_fd: AtomicI64::new(-1),
++                seen: Mutex::new(None),
+                 read_only_file: Mutex::new(Weak::new()),
+             }),
+         );
+@@ -1663,7 +1694,8 @@
+                     dev: st.st_dev,
+                     refcount: AtomicU64::new(1),
+                     unlinked_fd: AtomicI64::new(-1),
+-                    read_only_file: Mutex::new(Weak::new()),
++                    seen: Mutex::new(None),
++                read_only_file: Mutex::new(Weak::new()),
+                 }),
+             );
+ 
+@@ -2470,6 +2502,10 @@
+         handle: Handle,
+         _lock_owner: u64,
+     ) -> io::Result<()> {
++        // ENOSYS: the guest stops asking. Closing a duplicate does nothing on a local disk.
++        if self.no_flush {
++            return Err(io::Error::from_raw_os_error(38));
++        }
+         let data = self
+             .handles
+             .read()
+diff -ru fs.orig/worker.rs devices/src/virtio/fs/worker.rs
+--- devices/src/virtio/fs/worker.rs	2026-12-25 14:19:48
++++ devices/src/virtio/fs/worker.rs	2026-12-25 14:22:23
+@@ -78,6 +78,7 @@
+     stop_fd: EventFd,
+     #[cfg(target_os = "macos")]
+     map_sender: Option<Sender<WorkerMessage>>,
++    poll: std::time::Duration,
+ }
+ 
+ impl FsWorker {
+@@ -104,6 +105,7 @@
+             stop_fd,
+             #[cfg(target_os = "macos")]
+             map_sender,
++            poll: std::time::Duration::from_micros(std::env::var("KFS_POLL").ok().and_then(|v| v.parse().ok()).unwrap_or(0)),
+         }
+     }
+ 
+@@ -115,6 +117,7 @@
+     }
+ 
+     fn work(mut self) {
++        hurry();
+         let stop_ev_fd = self.stop_fd.as_raw_fd();
+         let stop_token = self.queues.len() as u64;
+ 
+@@ -179,6 +182,18 @@
+ 
+             self.process_queue(queue_index);
+ 
++            // Requests usually come one after another: stay awake a moment for the next one
++            // instead of paying for a sleep, a guest exit and a wake-up each time.
++            let mut last = std::time::Instant::now();
++            while last.elapsed() < self.poll {
++                if self.queues[queue_index].is_empty(&self.mem) {
++                    std::hint::spin_loop();
++                } else {
++                    self.process_queue(queue_index);
++                    last = std::time::Instant::now();
++                }
++            }
++
+             if !self.queues[queue_index]
+                 .enable_notification(&self.mem)
+                 .unwrap()
+@@ -221,5 +236,13 @@
+                 self.interrupt.signal_used_queue();
+             }
+         }
++    }
++}
++
++/// Trial: ask macOS to run this thread as interactive work, which shortens its wake-ups.
++#[cfg(target_os = "macos")]
++fn hurry() {
++    if std::env::var("KQOS").is_ok() {
++        unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
+     }
+ }

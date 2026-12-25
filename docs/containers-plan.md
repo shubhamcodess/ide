@@ -140,7 +140,7 @@ Same Mac and parts, VM with 4 processors and 4 GB. Times are medians of 8 to 12 
 | After heavy parallel load (80 containers of 600 MB, 20 builds) | 1,700 to 3,200 MB stayed | **about 700 to 900 MB** after three tidy-ups |
 
 **What did it:**
-- **Two disks.** Database volumes on one with the strict flush, the engine's records and images on one with the relaxed flush. The 20 kills of §7a ran with everything on the strict disk; they must be repeated with two.
+- **Two disks.** Database volumes on one with the strict flush, the engine's records and images on one with the relaxed flush. The 20 kills of §7a ran with everything on the strict disk; repeated with two in §7c.
 - **`rcu_expedited`** in the kernel: network steps no longer wait 15 to 20 ms each.
 - **Tidying in quiet moments:** trim the cache, drop directory entries, compact six times (0.16 s), again after a few seconds while it still helps. One pass is not enough: free memory in pieces under 2 MB cannot go back. After ordinary use one pass left 460 to 500 MB.
 
@@ -150,6 +150,44 @@ Same Mac and parts, VM with 4 processors and 4 GB. Times are medians of 8 to 12 
 - **Linux without a VM** has the same engine figures: 36 MB of its own, ready in about 0.4 s. Running without root is not tried yet.
 
 **Needed before we may say "better than OrbStack and Podman":** the same script (`run`, start, pause, memory at rest, memory after load, 10,000 files, port speed, Maven build, Intel image) on all three, on this Mac.
+
+## 7c. Against OrbStack and Podman, on the same Mac (2026-12-25)
+
+One script (`docs/trials/containers/bench.sh`), the same image files loaded into each, all three runs within seven minutes of each other, on battery. Ours and Podman 5.5.2 (its default VM type) had 4 processors and 4 GB. OrbStack 2.0.5 ran with the owner's settings (14 processors, 16 GB) and three of the owner's containers, so its memory is not directly comparable.
+
+| | Ours | OrbStack | Podman |
+|---|---|---|---|
+| Start until Docker answers | **0.6 to 0.9 s** | 3.2 s (with the app and 3 containers) | 12.4 s |
+| `docker run --rm` | 226 ms | 237 ms | **164 ms** |
+| Start a stopped container | 75 ms | 76 ms | **68 ms** |
+| Pause / resume / exec | 27 / 26 / **30** ms | 30 / 29 / 37 ms | **23 / 23** / 77 ms |
+| Memory at rest, nothing running | **322 to 501 MB** | not measured (1,894 MB with 3 containers) | 916 MB |
+| 2 GB used by a container, then ended | **back in 2 s** | back in 8 to 20 s | not back after 30 s |
+| 10,000 shared files: first read | 1,327 ms | **474 ms** | 2,862 ms |
+| read again | 1,281, with our change **about 450** ms | 533 ms | 2,782 ms |
+| copy / delete | 2,947 (changed: 2,140) / 1,353 ms | **1,781 / 770 ms** | 5,282 / 1,937 ms |
+| Maven build in the shared folder | 1.7 s | 1.7 to 1.8 s | 1.6 s |
+| Postgres, writes per second | 564 strict, **12,503** relaxed | 2,941 | 12,127 |
+| Postgres, reads per second | **120,000 to 131,000** | 103,000 | 105,000 |
+| Port, container to Mac | 2.0 to 2.8 Gbit/s | **5.0 Gbit/s** | 2.3 Gbit/s |
+| Intel image, `java -version` | 572 ms (QEMU) | 527 ms | not run |
+
+**Verdict.** Clearly better than Podman on memory, start and files; Podman is a little faster at starting containers. Level with OrbStack in everyday container work and Maven builds, and ahead on start-up and on giving memory back. **Not ahead of OrbStack overall:** it wins on first reads and copies of many shared files, on port speed and, most of all, on heavy Intel programs.
+
+**What is open:**
+- **Intel programs that compute a lot.** A shell counting loop took 20.8 s in an Intel image and 2.2 s in an ARM one, about 9 times slower (the images differ, so this is rough). OrbStack was not given this loop. Apple's Rosetta works only with Apple's Virtualization framework, which we do not use. To try: FEX, or a second VM on that framework only for Intel images.
+- **Shared files, one after another.** Each waiting read costs about 65 microseconds of waking up between Mac and VM, on our own disk too. Polling, thread priority and a VM that never sleeps did not help enough to pay for their processor use. Four readers at once need 0.31 s.
+- **Memory after ordinary use:** 600 to 870 MB, 490 MB fresh in the last run. The 250 MB goal is not met.
+
+**A bug found and fixed in our copy of libkrun:** when a program on the Mac saves by replacing the file, as most editors do, a container that had read it got "No such file" in every one of the next 1,998 reads. The library now answers "stale" and Linux looks the name up again: 2,000 edits in three ways of saving, 0 stale reads. Two more changes: no flush call per closed file, and what was read stays cached while the file's times and size are the same at opening. All three are in `libkrun-fs.patch`; they should be offered to the project.
+
+**Crash test repeated with two disks:** 12 hard kills with the strict flush and 12 with the relaxed one, 0 confirmed rows lost. A kill of the VM is not a power cut; only the strict flush protects against that. `pg_amcheck` did not run (extension not installed); row counts were checked instead. **Proposed:** relaxed for volumes by default, with a switch per workspace for strict.
+
+**Linux without root**, tried inside our VM: works with Docker's `rootlesskit`. `run` 245 ms, start 65 ms, Postgres and a published port fine; engine 31 MB plus helpers 25 MB. Pause and memory limits need systemd, which the VM does not have, so they are untested. No real Linux desktop was tried.
+
+**Correction:** the trial's own socket relay cut any `docker` command that was quiet for half a second. It is fixed, and every number in this section was measured after that.
+
+**Not reliable, left out:** a final run of everything came out up to twice as slow, down to Postgres reads. The company's security scanner was using a whole processor core.
 
 ## 8. Building it, after a yes to the trial's result
 

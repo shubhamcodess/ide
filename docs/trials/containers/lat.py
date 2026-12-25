@@ -9,6 +9,6 @@ def m(name,cmd,n=8,pre=None):
 d="docker"
 img=sys.argv[1] if len(sys.argv)>1 else "base"
 m("docker program alone",[d,"version"]); m("run --rm",[d,"run","--rm",img,"true"],12); m("run --rm no network",[d,"run","--rm","--network","none",img,"true"])
-subprocess.run([d,"rm","-f","lat1"],capture_output=True); subprocess.run([d,"run","-d","--name","lat1",img,"sleep","900"],capture_output=True)
-m("start a stopped one",[d,"start","lat1"],pre=[d,"kill","lat1"]); m("pause",[d,"pause","lat1"],pre=[d,"unpause","lat1"]); m("resume",[d,"unpause","lat1"],pre=[d,"pause","lat1"]); m("exec",[d,"exec","lat1","true"]); m("kill",[d,"kill","lat1"],pre=[d,"start","lat1"])
-subprocess.run([d,"rm","-f","lat1"],capture_output=True)
+subprocess.run([d,"rm","-f","trial-lat1"],capture_output=True); subprocess.run([d,"run","-d","--name","trial-lat1",img,"sleep","900"],capture_output=True)
+m("start a stopped one",[d,"start","trial-lat1"],pre=[d,"kill","trial-lat1"]); m("pause",[d,"pause","trial-lat1"],pre=[d,"unpause","trial-lat1"]); m("resume",[d,"unpause","trial-lat1"],pre=[d,"pause","trial-lat1"]); m("exec",[d,"exec","trial-lat1","true"]); m("kill",[d,"kill","trial-lat1"],pre=[d,"start","trial-lat1"])
+subprocess.run([d,"rm","-f","trial-lat1"],capture_output=True)

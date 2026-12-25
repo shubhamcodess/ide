@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     b.set_sync_mode(if get(5, "full") == "full" { SyncMode::Full } else { SyncMode::Relaxed });
     b.set_parallel_reads(true);
     dev.add(b);
-    if d.join("vol.img").exists() { let mut v = BlockDevice::new("vol", &d.join("vol.img"), DiskFormat::Raw)?; v.set_sync_mode(SyncMode::Full); v.set_parallel_reads(true); dev.add(v); }
+    if d.join("vol.img").exists() { let mut v = BlockDevice::new("vol", &d.join("vol.img"), DiskFormat::Raw)?; v.set_sync_mode(if env::var("VOL").as_deref() == Ok("relaxed") { SyncMode::Relaxed } else { SyncMode::Full }); v.set_parallel_reads(true); dev.add(v); }
     dev.add(NetDevice::new_unixgram_path("net0", &d.join("net.sock"), [0x5a,0x94,0xef,0xe4,0x0c,0xee], 0, NetFlags::VFKIT)?);
     let mut v = VsockDevice::new(3, TsiFlags::empty())?;
     v.add_unix_port(1024, &d.join("ctl.sock"), true);
