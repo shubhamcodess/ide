@@ -192,6 +192,14 @@ fn relaxed(k: &str) -> String {
         .collect()
 }
 
+/// `x-$name`: Kotlin puts the name together while the service runs. No topic
+/// has a `$` in its name.
+fn templated(s: &str) -> bool {
+    s.split('$')
+        .skip(1)
+        .any(|after| after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
+}
+
 struct Resolver {
     consts: BTreeMap<String, BTreeSet<String>>,
     props: BTreeMap<String, BTreeSet<String>>,
@@ -232,6 +240,12 @@ impl Resolver {
     /// levels deep.
     fn expand(&self, s: &str, depth: usize) -> Option<BTreeSet<String>> {
         let ph = PLACEHOLDER.as_ref()?;
+        // Kotlin writes a placeholder of Spring as `\${…}`.
+        let plain = s.replace("\\$", "$");
+        let s = plain.as_str();
+        if templated(s) {
+            return None;
+        }
         if !s.contains("${") {
             return Some(BTreeSet::from([s.to_owned()]));
         }
@@ -502,5 +516,28 @@ mod tests {
         assert_eq!(site.file, "src/main/java/a/Listener.java");
         assert_eq!(site.line, 2);
         assert!(l.unresolved.is_empty() || l.unresolved.iter().all(|s| s.how == "table"));
+    }
+
+    #[test]
+    fn kotlin_templates_are_not_names_and_its_escaped_placeholders_are() {
+        let d = tree(&[
+            (
+                "src/main/kotlin/a/Pay.kt",
+                "class P {\n  @KafkaListener(topics = [\"\\${app.pay}\"])\n  fun on(s: String) {}\n  fun out(n: String) { kafkaTemplate.send(\"x-$n\", s) }\n}",
+            ),
+            (
+                "src/main/resources/application.properties",
+                "app.pay=payments\n",
+            ),
+        ]);
+        let l = scan(&[d.path().to_path_buf()]);
+        assert!(
+            l.topics["payments"].iter().any(|s| s.line == 2),
+            "{:?}",
+            l.topics
+        );
+        assert_eq!(l.unresolved.len(), 1, "{:?}", l.unresolved);
+        assert_eq!(l.unresolved[0].line, 4);
+        assert!(!l.topics.keys().any(|t| t.contains('$')));
     }
 }
