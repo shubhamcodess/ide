@@ -55,14 +55,24 @@ async fn profiles_layers_and_the_environment() {
     )
     .await;
     assert_eq!(e["env"]["GREETING"]["value"], "from-ws");
-    assert_eq!(e["env"]["GREETING"]["overrides"], json!(["profile"]));
+    assert_eq!(
+        e["env"]["GREETING"]["overrides"],
+        json!([{ "layer": "profile", "value": "from-profile" }])
+    );
+    assert_eq!(e["env"]["GREETING"]["from"], "payments");
     assert_eq!(e["props"]["db.url"]["value"], "jdbc:instance");
     assert_eq!(
         e["props"]["db.url"]["overrides"],
-        json!(["profile", "group"])
+        json!([
+            { "layer": "profile", "value": "jdbc:profile" },
+            { "layer": "group", "from": "shop", "value": "jdbc:group" },
+        ])
     );
     assert_eq!(e["props"]["server.port"]["layer"], "managed");
-    assert_eq!(e["env"]["DB_PASSWORD"]["value"], "********");
+    assert_eq!(
+        e["env"]["DB_PASSWORD"],
+        json!({ "layer": "profile", "secret": true, "missing": true })
+    );
     assert_eq!(e["missing_secrets"], json!(["run/orders/db"]));
 
     // A start without the secret says which one is missing.
@@ -158,6 +168,107 @@ async fn profiles_layers_and_the_environment() {
     );
 
     call(&k, "run.stop", json!({ "run": "payments/orders" })).await;
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shared_values_of_a_folder_and_a_group() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let mut p = profile("orders");
+    let root = p["root"].as_str().unwrap().to_owned();
+    p["env"] = json!({ "GREETING": "own" });
+    p["vm_args"] = json!(["-Ddb.url=jdbc:option"]);
+    call(&k, "run.profile.save", json!({ "profile": p })).await;
+    call(
+        &k,
+        "run.group.save",
+        json!({ "group": { "name": "shop", "runs": ["orders"] } }),
+    )
+    .await;
+    // Of the folder above it, of one beside it, and of the group.
+    let above = std::path::Path::new(&root).parent().unwrap();
+    for (scope, name, rest) in [
+        (
+            "folder",
+            above.to_string_lossy().into_owned(),
+            json!({ "env": { "GREETING": "folder", "REGION": "eu" },
+                    "secret_env": { "DB_PASSWORD": "run/shared/db" } }),
+        ),
+        (
+            "folder",
+            format!("{root}-other"),
+            json!({ "env": { "STRANGER": "1" } }),
+        ),
+        (
+            "group",
+            "shop".to_owned(),
+            json!({ "props": { "db.url": "jdbc:group" } }),
+        ),
+    ] {
+        let mut l = rest;
+        l["scope"] = json!(scope);
+        l["name"] = json!(name);
+        call(&k, "run.layer.save", l).await;
+    }
+    for bad in [
+        json!({ "scope": "folder", "name": "not/whole" }),
+        json!({ "scope": "group", "name": "g", "secret_env": { "A": "other/key" } }),
+        json!({ "scope": "planet", "name": "g" }),
+    ] {
+        err(&k, "run.layer.save", bad).await;
+    }
+
+    let alone = call(&k, "run.env", json!({ "run": "/orders", "group": "" })).await;
+    assert_eq!(alone["env"]["GREETING"]["value"], "own");
+    assert_eq!(alone["env"]["GREETING"]["overrides"][0]["layer"], "folder");
+    assert_eq!(alone["env"]["REGION"]["from"], json!(above));
+    assert!(alone["env"].get("STRANGER").is_none());
+    assert_eq!(alone["props"]["db.url"]["value"], "jdbc:option");
+    assert_eq!(alone["missing_secrets"], json!(["run/shared/db"]));
+    assert!(alone.get("running").is_none());
+    call(
+        &k,
+        "run.secret.set",
+        json!({ "key": "run/shared/db", "value": "s3cret-pw" }),
+    )
+    .await;
+
+    // Started for the group, and started again, it has the group's value.
+    let s = call(
+        &k,
+        "run.start",
+        json!({ "run": "/orders", "group": "shop" }),
+    )
+    .await;
+    assert_eq!(s["status"], "running", "{s}");
+    wait_log(&k, "/orders", "db.url=jdbc:group").await;
+    wait_log(&k, "/orders", "secret_len=9").await;
+    let e = call(&k, "run.env", json!({ "run": "/orders" })).await;
+    assert_eq!(e["group"], "shop");
+    assert_eq!(e["running"], json!({ "changed": [] }));
+    assert_eq!(
+        e["props"]["server.port"]["value"],
+        s["ports"]["http"].to_string()
+    );
+    call(
+        &k,
+        "run.layer.save",
+        json!({ "scope": "group", "name": "shop", "props": { "db.url": "jdbc:new" } }),
+    )
+    .await;
+    let e = call(&k, "run.env", json!({ "run": "/orders" })).await;
+    assert_eq!(e["running"], json!({ "changed": ["db.url"] }));
+    call(&k, "run.restart", json!({ "run": "/orders" })).await;
+    wait_log(&k, "/orders", "db.url=jdbc:new").await;
+    let e = call(&k, "run.env", json!({ "run": "/orders" })).await;
+    assert_eq!(e["running"], json!({ "changed": [] }));
+    call(&k, "run.stop", json!({ "run": "/orders" })).await;
+
+    // Its values go with the group.
+    call(&k, "run.group.remove", json!({ "group": "shop" })).await;
+    let l = call(&k, "run.layer.list", json!({})).await;
+    assert_eq!(l["layers"].as_array().unwrap().len(), 2);
     k.shutdown().await.unwrap();
 }
 

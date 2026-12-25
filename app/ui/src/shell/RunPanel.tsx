@@ -48,6 +48,7 @@ import {
   runningOf,
   saveTests,
   showRun,
+  showStartValues,
   start,
   startCovered,
   stayed,
@@ -360,7 +361,12 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
               ? [{ label: "Take off this list", run: () => forgetTests(c) }]
               : []),
           ]
-        : [{ label: "Edit…", run: () => act(r, (x) => editConfigs(x.root, x.run)) }]),
+        : [
+            { label: "Edit…", run: () => act(r, (x) => editConfigs(x.root, x.run)) },
+            ...(c && c.kind !== "tests" && c.kind !== "group"
+              ? [{ label: "What it starts with", run: () => showStartValues(c) }]
+              : []),
+          ]),
     ];
     openContextMenu(x, y, items);
   };

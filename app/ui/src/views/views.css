@@ -3491,6 +3491,93 @@
 .tests-title .go {
   color: var(--c-accent);
 }
+.run-form-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-6) 0;
+}
+.run-configs-list .run-shared {
+  flex: none;
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.shared-values {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  width: 100%;
+}
+.group-body > .shared-values {
+  box-sizing: border-box;
+  max-width: 752px;
+  padding: var(--sp-3) var(--sp-4);
+}
+.shared-end {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+/* What an application starts with */
+.start-values {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-3) var(--sp-6) var(--sp-6);
+}
+.run-form .sv-tools > .select {
+  width: 220px;
+}
+.sv-tools,
+.sv-stale {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.sv-stale {
+  margin-top: var(--sp-3);
+}
+.run-form .start-values h3 {
+  margin-top: var(--sp-5);
+}
+.sv-one {
+  padding: var(--sp-1) 0;
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.sv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 38fr) minmax(0, 40fr) minmax(0, 22fr);
+  align-items: baseline;
+  gap: var(--sp-4);
+  min-height: 22px;
+}
+.sv-name,
+.sv-said {
+  overflow-wrap: anywhere;
+}
+.sv-name.meta {
+  text-align: right;
+}
+.sv-was .sv-said {
+  color: var(--c-fg-3);
+}
+.sv-said.bad {
+  color: var(--c-danger);
+}
+.sv-place {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-fg-2);
+  text-align: left;
+}
+button.sv-place:hover {
+  text-decoration: underline;
+}
+.run-form p.sv-note {
+  margin: 0;
+}
+
 .run-form-end {
   display: flex;
   align-items: center;

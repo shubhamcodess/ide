@@ -253,6 +253,25 @@ impl Profile {
         Ok(())
     }
 
+    /// JVM options, with every `-Dname=value` among them taken out as a
+    /// property: only so it counts more than a default, and is seen.
+    #[must_use]
+    pub fn options(&self) -> (Vec<String>, BTreeMap<String, String>) {
+        let mut rest = Vec::new();
+        let mut props = BTreeMap::new();
+        for a in &self.vm_args {
+            match a.strip_prefix("-D").filter(|d| !d.is_empty()) {
+                Some(d) => {
+                    let (k, v) = d.split_once('=').unwrap_or((d, ""));
+                    props.insert(k.to_owned(), v.to_owned());
+                }
+                None => rest.push(a.clone()),
+            }
+        }
+        props.extend(self.props.clone());
+        (rest, props)
+    }
+
     /// The profile as TOML, for sharing as a file.
     ///
     /// # Errors
@@ -281,58 +300,94 @@ pub fn secret_key_ok(key: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && !rest.contains(".."))
 }
 
-/// Where a value came from.
+/// Where a value came from, the weakest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Layer {
     /// Dev profile and framework overrides.
     Defaults,
+    /// Shared by everything in a folder.
+    Folder,
     /// The profile itself.
     Profile,
     /// The workspace's layer.
     Workspace,
     /// The service group's layer.
     Group,
-    /// Given for this run only.
-    Instance,
     /// Set by the run manager (ports, Kafka isolation).
     Managed,
-    /// Filled from the keychain at launch.
-    Secret,
+    /// Given for this run only.
+    Instance,
+    /// Program arguments that Spring Boot reads as properties.
+    Arguments,
 }
 
-/// One effective value and its layer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// A value and where it was set.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
+    /// For a secret its key, until it is read for a launch.
     pub value: String,
     pub layer: Layer,
-    /// Layers it overrode, oldest first.
-    pub overrides: Vec<Layer>,
+    /// Which folder, workspace or group.
+    pub from: Option<String>,
+    pub secret: bool,
+    /// What it took the place of, oldest first.
+    pub overrides: Vec<Entry>,
+}
+
+impl Entry {
+    fn shown(&self) -> Value {
+        let mut v = json!({ "layer": self.layer });
+        if let Some(f) = &self.from {
+            v["from"] = json!(f);
+        }
+        if self.secret {
+            v["secret"] = json!(true);
+        } else {
+            v["value"] = json!(self.value);
+        }
+        if !self.overrides.is_empty() {
+            v["overrides"] = self.overrides.iter().map(Self::shown).collect();
+        }
+        v
+    }
+}
+
+type Pairs = BTreeMap<String, String>;
+
+/// What one layer sets. Secrets are named by their keys in the keychain.
+#[derive(Debug, Clone, Copy)]
+pub struct Sets<'a> {
+    pub env: &'a Pairs,
+    pub props: &'a Pairs,
+    pub secret_env: &'a Pairs,
+    pub secret_props: &'a Pairs,
 }
 
 /// Effective environment and properties, each with where it came from.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Effective {
     pub env: BTreeMap<String, Entry>,
     pub props: BTreeMap<String, Entry>,
 }
 
 impl Effective {
-    /// Puts each pair on top of what is there.
-    pub fn layer(
-        &mut self,
-        layer: Layer,
-        env: &BTreeMap<String, String>,
-        props: &BTreeMap<String, String>,
-    ) {
-        for (map, src) in [(&mut self.env, env), (&mut self.props, props)] {
+    /// Puts what a layer sets on top of what is there.
+    pub fn layer(&mut self, layer: Layer, from: Option<&str>, sets: Sets<'_>) {
+        for (env, src, secret) in [
+            (true, sets.env, false),
+            (false, sets.props, false),
+            (true, sets.secret_env, true),
+            (false, sets.secret_props, true),
+        ] {
+            let map = if env { &mut self.env } else { &mut self.props };
             for (k, v) in src {
                 let overrides = map
                     .remove(k)
-                    .map(|old| {
-                        let mut o = old.overrides;
-                        o.push(old.layer);
-                        o
+                    .map(|mut old| {
+                        let mut all = std::mem::take(&mut old.overrides);
+                        all.push(old);
+                        all
                     })
                     .unwrap_or_default();
                 map.insert(
@@ -340,6 +395,8 @@ impl Effective {
                     Entry {
                         value: v.clone(),
                         layer,
+                        from: from.map(str::to_owned),
+                        secret,
                         overrides,
                     },
                 );
@@ -347,22 +404,36 @@ impl Effective {
         }
     }
 
-    /// For showing: secrets masked.
+    /// The same for one without secrets.
+    pub fn plain(&mut self, layer: Layer, env: &Pairs, props: &Pairs) {
+        let none = Pairs::new();
+        self.layer(
+            layer,
+            None,
+            Sets {
+                env,
+                props,
+                secret_env: &none,
+                secret_props: &none,
+            },
+        );
+    }
+
+    /// The keys of the secrets that count.
+    pub fn secrets(&self) -> impl Iterator<Item = &str> {
+        self.env
+            .values()
+            .chain(self.props.values())
+            .filter(|e| e.secret)
+            .map(|e| e.value.as_str())
+    }
+
+    /// For showing: a secret has no value there.
     #[must_use]
     pub fn shown(&self) -> Value {
         let show = |m: &BTreeMap<String, Entry>| -> Value {
             m.iter()
-                .map(|(k, e)| {
-                    let value = if e.layer == Layer::Secret {
-                        json!("********")
-                    } else {
-                        json!(e.value)
-                    };
-                    (
-                        k.clone(),
-                        json!({ "value": value, "layer": e.layer, "overrides": e.overrides }),
-                    )
-                })
+                .map(|(k, e)| (k.clone(), e.shown()))
                 .collect::<serde_json::Map<_, _>>()
                 .into()
         };
@@ -370,17 +441,59 @@ impl Effective {
     }
 }
 
-/// A workspace or service-group layer.
+/// Values that several runs share.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LayerSpec {
-    /// `workspace` or `group`.
+    /// `folder`, `workspace` or `group`.
     pub scope: String,
-    /// Workspace or group name.
+    /// The path of the folder, or the name of the workspace or group.
     pub name: String,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub props: BTreeMap<String, String>,
+    /// Name to its key in the keychain.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub secret_env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub secret_props: BTreeMap<String, String>,
+}
+
+impl LayerSpec {
+    /// What is wrong with it, in a sentence.
+    ///
+    /// # Errors
+    /// The scope, the name or a secret's key cannot be used.
+    pub fn validate(&self) -> Result<(), String> {
+        let named = !self.name.trim().is_empty();
+        match self.scope.as_str() {
+            "folder" if !std::path::Path::new(&self.name).is_absolute() => {
+                return Err("shared values of a folder need its whole path as `name`".into());
+            }
+            "folder" => {}
+            "workspace" | "group" if named => {}
+            "workspace" | "group" => {
+                return Err("a layer needs the workspace or group `name`".into());
+            }
+            _ => return Err("a layer's scope is `folder`, `workspace` or `group`".into()),
+        }
+        for (k, v) in self.secret_env.iter().chain(&self.secret_props) {
+            if !secret_key_ok(v) {
+                return Err(format!("{k}: secret key `{v}` must start with `run/`"));
+            }
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn sets(&self) -> Sets<'_> {
+        Sets {
+            env: &self.env,
+            props: &self.props,
+            secret_env: &self.secret_env,
+            secret_props: &self.secret_props,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -442,14 +555,47 @@ mod tests {
     fn layers_keep_their_history() {
         let mut e = Effective::default();
         let m = |k: &str, v: &str| BTreeMap::from([(k.to_owned(), v.to_owned())]);
-        e.layer(Layer::Profile, &m("A", "1"), &m("p", "x"));
-        e.layer(Layer::Workspace, &m("A", "2"), &BTreeMap::new());
-        e.layer(Layer::Secret, &m("A", "s3cret"), &BTreeMap::new());
-        let a = &e.env["A"];
-        assert_eq!(a.value, "s3cret");
-        assert_eq!(a.overrides, vec![Layer::Profile, Layer::Workspace]);
-        let shown = e.shown().to_string();
-        assert!(!shown.contains("s3cret"));
+        let none = BTreeMap::new();
+        e.plain(Layer::Profile, &m("A", "1"), &m("p", "x"));
+        e.layer(
+            Layer::Folder,
+            Some("/w"),
+            Sets {
+                env: &none,
+                props: &none,
+                secret_env: &m("A", "run/a"),
+                secret_props: &none,
+            },
+        );
+        assert_eq!(e.secrets().collect::<Vec<_>>(), ["run/a"]);
+        assert_eq!(
+            e.shown()["env"]["A"],
+            json!({
+                "layer": "folder", "from": "/w", "secret": true,
+                "overrides": [{ "layer": "profile", "value": "1" }],
+            })
+        );
+        // Another value over it: the secret is not needed any more.
+        e.plain(Layer::Group, &m("A", "3"), &none);
+        assert_eq!(e.secrets().count(), 0);
+        assert_eq!(
+            e.shown()["env"]["A"]["overrides"].as_array().unwrap().len(),
+            2
+        );
         assert_eq!(e.props["p"].layer, Layer::Profile);
+    }
+
+    #[test]
+    fn properties_among_the_options_are_properties() {
+        let mut p = base();
+        p.vm_args = ["-Xmx1g", "-Da=1", "-Durl=x=y", "-Dflag", "-Da=2"]
+            .map(String::from)
+            .to_vec();
+        p.props.insert("flag".into(), "on".into());
+        let (rest, props) = p.options();
+        assert_eq!(rest, ["-Xmx1g"]);
+        assert_eq!(props["a"], "2");
+        assert_eq!(props["url"], "x=y");
+        assert_eq!(props["flag"], "on");
     }
 }

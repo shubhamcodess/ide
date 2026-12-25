@@ -10,6 +10,7 @@ async function open(page: Page) {
     group: null as null | { runs: string[]; containers: string[]; compose: unknown[]; name: string },
   };
   const kept = [{ name: "redis", image: "redis:7-alpine", ports: [{ container: 6379 }] }];
+  const layers: Record<string, unknown>[] = [];
   const profiles = ["orders", "payments"].map((name) => ({
     run: name,
     name,
@@ -84,6 +85,39 @@ async function open(page: Page) {
             elapsed_ms: 3000,
           };
         },
+        "run.profile.get": () => ({
+          profile: {
+            ...profiles.find((x) => x.run === p.run),
+            args: [],
+            vm_args: [],
+            props: {},
+            env: { REGION: "us" },
+            secret_env: {},
+            ports: [],
+            depends_on: [],
+          },
+        }),
+        "run.layer.list": () => ({ layers }),
+        "run.layer.save": () => {
+          layers.push(p);
+          return {};
+        },
+        "run.secret.set": () => ({ saved: p.key }),
+        "run.env": () => ({
+          env: {
+            REGION: p.group
+              ? {
+                  layer: "group",
+                  from: "Checkout",
+                  value: "eu",
+                  overrides: [{ layer: "profile", value: "us" }],
+                }
+              : { layer: "profile", value: "us" },
+            SHOP_TOKEN: { layer: "folder", from: "/pretend/shop", secret: true, missing: true },
+          },
+          props: {},
+          group: p.group ?? null,
+        }),
         "run.group.stop": () => {
           state.live = false;
           return { stopped: [], containers: [], kept: [] };
@@ -113,7 +147,7 @@ async function open(page: Page) {
     openFolder("/pretend/shop");
     openGroups();
   });
-  return { asked, state };
+  return { asked, state, layers };
 }
 const section = (page: Page, title: string) => page.locator(".group-title", { hasText: title });
 
@@ -175,4 +209,36 @@ test("a group says what failed, and asks before it takes too much memory", async
     false,
     true,
   ]);
+});
+
+test("a group shares values, and a service says where each of its values is set", async ({
+  page,
+}) => {
+  const { asked, state, layers } = await open(page);
+  state.group = { name: "Checkout", runs: ["orders", "payments"], containers: [], compose: [] };
+  await page.evaluate(async () => {
+    await (await import("/src/core/running.ts" as string)).refreshRuns();
+  });
+  const vars = page.locator(".env").first();
+  await vars.getByRole("button", { name: "Text", exact: true }).click();
+  await vars.locator("textarea").fill("REGION=eu\nSHOP_TOKEN=test-only");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  // The secret went to the keychain, its key to the group.
+  expect(layers).toHaveLength(1);
+  expect(layers[0]).toMatchObject({ scope: "group", name: "Checkout", env: { REGION: "eu" } });
+  expect(JSON.stringify(layers)).not.toContain("test-only");
+  expect(asked.filter((a) => a.command === "run.secret.set")).toHaveLength(1);
+
+  await page.locator(".group-row", { hasText: "orders" }).click({ button: "right" });
+  await page.getByText("What it starts with").click();
+  const region = page.locator(".sv-one", { hasText: "REGION" });
+  await expect(region).toContainText("Group Checkout");
+  await expect(region.locator(".sv-was")).toContainText("This run setting");
+  await expect(page.getByText("Not in the keychain: set its value")).toBeVisible();
+  await page.getByRole("button", { name: /^Seen as/ }).click();
+  await page.getByText("Started alone").last().click();
+  await expect(region.locator(".sv-was")).toHaveCount(0);
+  await page.getByRole("button", { name: "Shared in shop" }).click();
+  await expect(page.getByRole("button", { name: /^Folder: Everything in shop/ })).toBeVisible();
 });

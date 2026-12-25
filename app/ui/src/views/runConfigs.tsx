@@ -7,7 +7,7 @@ import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from 
 import { createStore, unwrap } from "solid-js/store";
 import { askConfirm } from "../core/confirm";
 import { renamedIn } from "../core/groups";
-import { setViewProps } from "../core/layout";
+import { inFolder, setViewProps, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
@@ -33,12 +33,15 @@ import {
   start,
   startCovered,
 } from "../core/running";
+import { keep, varsOf } from "../core/startValues";
 import type { Var } from "../editor/envText";
 import { copyText } from "../editor/gitActions";
 import { Icon } from "../kit/icons";
 import { Combo, type Option, Select } from "../kit/Select";
 import { EnvEditor } from "./envEditor";
 import type { ViewProps } from "./registry";
+import { SharedValues } from "./sharedValues";
+import { StartValuesOf } from "./startValues";
 
 /** Splits a command line as a shell does, with both kinds of quotes. */
 export function words(line: string): string[] {
@@ -116,15 +119,7 @@ const formOf = (p: Profile, run: string): Form => ({
   ]
     .map((o) => line([o]))
     .join("\n"),
-  vars: [
-    ...Object.entries(p.env).map(([name, value]) => ({ name, value, secret: false, kept: "" })),
-    ...Object.entries(p.secret_env).map(([name, kept]) => ({
-      name,
-      value: "",
-      secret: true,
-      kept,
-    })),
-  ],
+  vars: varsOf(p.env, p.secret_env),
   active: p.props[ACTIVE] ?? "",
   port: String(p.ports.find((x) => x.name === "http")?.fixed ?? ""),
   after: p.depends_on.join(", "),
@@ -137,6 +132,10 @@ const secretKey = (run: string, name: string) =>
 export function RunConfigs(props: ViewProps) {
   const root = () => props.view.props?.root || repoHere()?.root || configs()[0]?.root || "";
   const chosen = () => props.view.props?.run ?? "";
+  /** The folder whose shared values are open, instead of a run setting. */
+  const shared = () => props.view.props?.shared ?? "";
+  const values = () => props.view.props?.show === "values" && !shared();
+  const [version, setVersion] = createSignal(0);
   const [form, setForm] = createStore<{ at: Form | null }>({ at: null });
   const [dirty, setDirty] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -183,7 +182,23 @@ export function RunConfigs(props: ViewProps) {
     ];
   };
 
-  const go = (run: string, at = root()) => setViewProps(props.view.id, { root: at, run });
+  const go = (run: string, at = root(), show = "") =>
+    setViewProps(props.view.id, { root: at, run, show, shared: "", group: "" });
+  const openShared = async (folder: string) => {
+    const lost = dirty() && !shared();
+    if (!(await leave())) return;
+    if (lost) {
+      const run = form.at?.run;
+      setForm("at", run ? formOf(await profileOf({ run }), run) : null);
+    }
+    setDirty(false);
+    setViewProps(props.view.id, { root: root(), run: form.at?.run || chosen(), shared: folder });
+  };
+  /** Folders that can share values: the repository, and the open folder around it. */
+  const folders = () => {
+    const open = ws()?.root ?? "";
+    return [...new Set([root(), inFolder(root()) ? open : "", shared()].filter(Boolean))];
+  };
   const leave = async () =>
     !dirty() ||
     (await askConfirm({
@@ -249,18 +264,13 @@ export function RunConfigs(props: ViewProps) {
       p.args = words(f.args);
       p.vm_args = words(f.vm);
       p.props = f.active.trim() ? { [ACTIVE]: f.active.trim() } : {};
-      p.env = {};
-      p.secret_env = {};
-      for (const v of f.vars) {
-        const name = v.name.trim();
-        if (!name) continue;
-        if (!v.secret) p.env[name] = v.value;
-        else {
-          const key = v.value || !v.kept ? secretKey(p.name, name) : v.kept;
-          if (v.value) await call("run.secret.set", { key, value: v.value });
-          p.secret_env[name] = key;
-        }
-      }
+      // A new value has the key of this setting: a copy must not change the other's.
+      const kept = await keep(
+        f.vars.map((v) => (v.value ? { ...v, kept: "" } : v)),
+        (name) => secretKey(p.name, name),
+      );
+      p.env = kept.plain;
+      p.secret_env = kept.secret;
       if (p.kind !== "tests") {
         const others = p.ports.filter((x) => x.name !== "http");
         const port = Number(f.port);
@@ -288,6 +298,7 @@ export function RunConfigs(props: ViewProps) {
       }
       setForm("at", formOf(await profileOf(c), c.run));
       setDirty(false);
+      setVersion((n) => n + 1);
       go(c.run, c.root);
       return c;
     } catch (e) {
@@ -534,20 +545,33 @@ export function RunConfigs(props: ViewProps) {
             <Icon name="plus" size={14} />
           </button>
         </div>
+        <Show when={root()}>
+          <button
+            type="button"
+            class="row run-shared"
+            classList={{ on: !!shared() }}
+            title="Variables and properties for every application here"
+            onClick={() => void openShared(root())}
+          >
+            <Icon name="layers" size={13} />
+            <span class="truncate grow">Shared values</span>
+          </button>
+        </Show>
         <div class="scroll" role="listbox" aria-label="Run settings">
           <For each={configsOf(root())}>
             {(c) => (
               <button
                 type="button"
                 role="option"
-                aria-selected={form.at?.run === c.run}
+                aria-selected={form.at?.run === c.run && !shared()}
                 class="row"
-                classList={{ on: form.at?.run === c.run }}
+                classList={{ on: form.at?.run === c.run && !shared() }}
                 onClick={async () => {
-                  if (form.at?.run !== c.run && (await leave())) {
-                    setForm("at", null);
-                    go(c.run, c.root);
-                  }
+                  if (form.at?.run === c.run && !shared()) return;
+                  if (!(await leave())) return;
+                  setDirty(false);
+                  if (form.at?.run !== c.run) setForm("at", null);
+                  go(c.run, c.root, values() ? "values" : "");
                 }}
               >
                 <Icon
@@ -595,15 +619,47 @@ export function RunConfigs(props: ViewProps) {
           </Show>
         </div>
       </aside>
-      <Show
-        when={form.at}
-        fallback={
-          <div class="view-empty">
-            {error() ||
-              (root()
-                ? "Add a run setting with +."
-                : "Open a file of a Java or Kotlin repository first.")}
+      <Show when={shared()}>
+        <div class="run-form">
+          <div class="scroll org-form">
+            <h3>Shared values</h3>
+            <Row
+              label="For"
+              hint="Every application in the folder starts with them. What a run setting or its group says counts more. Tests do not get them."
+            >
+              <Select
+                label="Folder"
+                value={shared()}
+                options={folders().map((f) => ({
+                  value: f,
+                  label: `Everything in ${repoName(f)}`,
+                  meta: f === root() ? "this repository" : "the open folder",
+                }))}
+                onChange={(f) => void openShared(f)}
+              />
+            </Row>
+            <SharedValues
+              scope="folder"
+              name={shared()}
+              root={root()}
+              files={around()?.env_files}
+              dirty={setDirty}
+              saved={() => setVersion((n) => n + 1)}
+            />
           </div>
+        </div>
+      </Show>
+      <Show
+        when={!shared() && form.at}
+        fallback={
+          shared() ? null : (
+            <div class="view-empty">
+              {error() ||
+                (root()
+                  ? "Add a run setting with +."
+                  : "Open a file of a Java or Kotlin repository first.")}
+            </div>
+          )
         }
       >
         {(f) => {
@@ -617,210 +673,252 @@ export function RunConfigs(props: ViewProps) {
                 void save();
               }}
             >
-              <div class="scroll org-form">
-                <h3>{tests() ? "Tests" : "Application"}</h3>
-                <Text
-                  label="Name"
-                  value={p().name}
-                  set={(v) => field("name", v)}
-                  hint={
-                    /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p().name)
-                      ? undefined
-                      : "Letters, digits, dots, dashes; no spaces."
-                  }
-                />
-                <Row label={tests() ? "Test class" : "Main class"}>
-                  <Combo
-                    label={tests() ? "Test class" : "Main class"}
-                    value={p().main ?? ""}
-                    place={tests() ? "Empty: every test" : "com.example.Application"}
-                    onInput={(v) => {
-                      field("main", v);
-                      const c = around()?.candidates.find((x) => x.main === v);
-                      if (c?.module && !tests()) field("module", c.module);
-                    }}
-                    options={async () => {
-                      if (!tests()) {
-                        await lookAgain();
-                        return (around()?.candidates ?? []).map((c) => ({
-                          value: c.main,
-                          label: c.main.split(".").pop() ?? c.main,
-                          meta: c.main.split(".").slice(0, -1).join("."),
-                        }));
-                      }
-                      const d = await call<{ modules: { classes: { id: string }[] }[] }>(
-                        "test.discover",
-                        { path: root() },
-                        120_000,
-                      ).catch(() => null);
-                      return (d?.modules ?? [])
-                        .flatMap((m) => m.classes)
-                        .map((c) => ({
-                          value: c.id,
-                          label: c.id.split(".").pop() ?? c.id,
-                          meta: c.id.split(".").slice(0, -1).join("."),
-                        }));
-                    }}
+              <Show when={f().run && !tests()}>
+                <div class="run-form-head">
+                  <fieldset class="segmented" aria-label="What is shown">
+                    <button
+                      type="button"
+                      class="btn sm"
+                      classList={{ on: !values() }}
+                      aria-pressed={!values()}
+                      onClick={() => go(f().run)}
+                    >
+                      Settings
+                    </button>
+                    <button
+                      type="button"
+                      class="btn sm"
+                      classList={{ on: values() }}
+                      aria-pressed={values()}
+                      onClick={() => go(f().run, root(), "values")}
+                    >
+                      What it starts with
+                    </button>
+                  </fieldset>
+                  <Show when={values() && dirty()}>
+                    <span class="meta">Without what is not saved yet</span>
+                  </Show>
+                </div>
+              </Show>
+              <Show when={values() && !tests() && configs().find((c) => c.run === f().run)}>
+                {(c) => (
+                  <StartValuesOf
+                    config={c()}
+                    group={props.view.props?.group}
+                    version={version()}
+                    editSetting={() => go(f().run)}
+                    editFolder={(at) => void openShared(at)}
                   />
-                </Row>
-                <Show when={tests()}>
+                )}
+              </Show>
+              <Show when={!values() || tests() || !f().run}>
+                <div class="scroll org-form">
+                  <h3>{tests() ? "Tests" : "Application"}</h3>
                   <Text
-                    label="Method"
-                    value={p().method ?? ""}
-                    place="Empty: the whole class"
-                    set={(v) => field("method", v)}
-                  />
-                </Show>
-                <Row label="Module">
-                  <Combo
-                    label="Module"
-                    value={p().module ?? ""}
-                    place="The module of the class"
-                    onInput={(v) => field("module", v)}
-                    options={() =>
-                      [
-                        ...new Set(
-                          (around()?.candidates ?? []).flatMap((c) => (c.module ? [c.module] : [])),
-                        ),
-                      ].map((m) => ({ value: m, label: m }))
+                    label="Name"
+                    value={p().name}
+                    set={(v) => field("name", v)}
+                    hint={
+                      /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p().name)
+                        ? undefined
+                        : "Letters, digits, dots, dashes; no spaces."
                     }
                   />
-                </Row>
-                <Show when={p().kind === "spring_boot"}>
-                  <Row label="Profiles">
+                  <Row label={tests() ? "Test class" : "Main class"}>
                     <Combo
-                      label="Profiles"
-                      many
-                      value={f().active}
-                      place="local,dev"
-                      onInput={(v) => edit("active", v)}
+                      label={tests() ? "Test class" : "Main class"}
+                      value={p().main ?? ""}
+                      place={tests() ? "Empty: every test" : "com.example.Application"}
+                      onInput={(v) => {
+                        field("main", v);
+                        const c = around()?.candidates.find((x) => x.main === v);
+                        if (c?.module && !tests()) field("module", c.module);
+                      }}
+                      options={async () => {
+                        if (!tests()) {
+                          await lookAgain();
+                          return (around()?.candidates ?? []).map((c) => ({
+                            value: c.main,
+                            label: c.main.split(".").pop() ?? c.main,
+                            meta: c.main.split(".").slice(0, -1).join("."),
+                          }));
+                        }
+                        const d = await call<{ modules: { classes: { id: string }[] }[] }>(
+                          "test.discover",
+                          { path: root() },
+                          120_000,
+                        ).catch(() => null);
+                        return (d?.modules ?? [])
+                          .flatMap((m) => m.classes)
+                          .map((c) => ({
+                            value: c.id,
+                            label: c.id.split(".").pop() ?? c.id,
+                            meta: c.id.split(".").slice(0, -1).join("."),
+                          }));
+                      }}
+                    />
+                  </Row>
+                  <Show when={tests()}>
+                    <Text
+                      label="Method"
+                      value={p().method ?? ""}
+                      place="Empty: the whole class"
+                      set={(v) => field("method", v)}
+                    />
+                  </Show>
+                  <Row label="Module">
+                    <Combo
+                      label="Module"
+                      value={p().module ?? ""}
+                      place="The module of the class"
+                      onInput={(v) => field("module", v)}
                       options={() =>
-                        (around()?.profiles ?? []).map((x) => ({ value: x, label: x }))
-                      }
-                    />
-                  </Row>
-                </Show>
-                <Show when={!tests()}>
-                  <Text
-                    label="Port"
-                    value={f().port}
-                    place="As the application says"
-                    set={(v) => edit("port", v)}
-                  />
-                  <Text
-                    label="Arguments"
-                    value={f().args}
-                    set={(v) => edit("args", v)}
-                    place="--name=value other"
-                  />
-                </Show>
-                <h3>Java</h3>
-                <Show when={!tests()}>
-                  <Row label="Version">
-                    <Select
-                      label="Java"
-                      value={p().runtime ?? ""}
-                      options={javas()}
-                      onChange={(v) => field("runtime", v || null)}
-                    />
-                  </Row>
-                </Show>
-                <Row label="JVM options">
-                  <textarea
-                    class="input mono run-vm"
-                    aria-label="JVM options"
-                    spellcheck={false}
-                    rows={Math.min(10, Math.max(2, f().vm.split("\n").length))}
-                    placeholder={"-Xmx1g\n-Dname=value"}
-                    value={f().vm}
-                    onInput={(e) => edit("vm", e.currentTarget.value)}
-                  />
-                  <button
-                    type="button"
-                    class="btn ghost sm"
-                    onClick={(e) => {
-                      const r = e.currentTarget.getBoundingClientRect();
-                      const have = words(f().vm);
-                      openContextMenu(
-                        r.left,
-                        r.bottom + 3,
-                        OPTIONS.map(([o, what]) => ({
-                          label: what,
-                          meta: o,
-                          checked: have.includes(o),
-                          run: () =>
-                            edit(
-                              "vm",
-                              (have.includes(o) ? have.filter((x) => x !== o) : [...have, o])
-                                .map((x) => line([x]))
-                                .join("\n"),
+                        [
+                          ...new Set(
+                            (around()?.candidates ?? []).flatMap((c) =>
+                              c.module ? [c.module] : [],
                             ),
-                        })),
-                      );
-                    }}
-                  >
-                    Common options…
-                  </button>
-                </Row>
-                <h3>Environment</h3>
-                <EnvEditor
-                  vars={f().vars}
-                  root={root()}
-                  files={around()?.env_files ?? []}
-                  secrets={!tests()}
-                  set={(v) => edit("vars", v)}
-                  change={(i, change) => {
-                    setForm("at", "vars", i, change);
-                    setDirty(true);
-                  }}
-                />
-                <p class="meta">
-                  {tests()
-                    ? "Tests take no secrets: what is here is kept with the setting."
-                    : "With the key on, a value goes to this computer's keychain and is not shown again."}
-                </p>
-                <Show when={!tests()}>
-                  <h3>Start</h3>
-                  <Text
-                    label="Folder"
-                    value={p().cwd ?? ""}
-                    place="The module's folder"
-                    set={(v) => field("cwd", v)}
-                  />
-                  <Row label="Start before">
-                    <Combo
-                      label="Start before"
-                      many
-                      value={f().after}
-                      place="Other run settings that must run first"
-                      onInput={(v) => edit("after", v)}
-                      options={() =>
-                        configs()
-                          .filter((c) => c.name !== p().name && c.kind !== "tests")
-                          .map((c) => ({ value: c.name, label: c.name, meta: repoName(c.root) }))
+                          ),
+                        ].map((m) => ({ value: m, label: m }))
                       }
                     />
                   </Row>
-                  <Row label="">
-                    <Check
-                      on={p().compile}
-                      set={(v) => field("compile", v)}
-                      label="Build before it starts"
+                  <Show when={p().kind === "spring_boot"}>
+                    <Row label="Profiles">
+                      <Combo
+                        label="Profiles"
+                        many
+                        value={f().active}
+                        place="local,dev"
+                        onInput={(v) => edit("active", v)}
+                        options={() =>
+                          (around()?.profiles ?? []).map((x) => ({ value: x, label: x }))
+                        }
+                      />
+                    </Row>
+                  </Show>
+                  <Show when={!tests()}>
+                    <Text
+                      label="Port"
+                      value={f().port}
+                      place="As the application says"
+                      set={(v) => edit("port", v)}
                     />
-                    <Check
-                      on={p().dev_profile}
-                      set={(v) => field("dev_profile", v)}
-                      label="Use less memory and start faster"
-                      hint="Off: exactly as in production"
+                    <Text
+                      label="Arguments"
+                      value={f().args}
+                      set={(v) => edit("args", v)}
+                      place="--name=value other"
                     />
-                    <Check
-                      on={p().launch === "build_tool"}
-                      set={(v) => field("launch", v ? "build_tool" : "direct")}
-                      label="Start through Maven or Gradle"
+                  </Show>
+                  <h3>Java</h3>
+                  <Show when={!tests()}>
+                    <Row label="Version">
+                      <Select
+                        label="Java"
+                        value={p().runtime ?? ""}
+                        options={javas()}
+                        onChange={(v) => field("runtime", v || null)}
+                      />
+                    </Row>
+                  </Show>
+                  <Row label="JVM options">
+                    <textarea
+                      class="input mono run-vm"
+                      aria-label="JVM options"
+                      spellcheck={false}
+                      rows={Math.min(10, Math.max(2, f().vm.split("\n").length))}
+                      placeholder={"-Xmx1g\n-Dname=value"}
+                      value={f().vm}
+                      onInput={(e) => edit("vm", e.currentTarget.value)}
                     />
+                    <button
+                      type="button"
+                      class="btn ghost sm"
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        const have = words(f().vm);
+                        openContextMenu(
+                          r.left,
+                          r.bottom + 3,
+                          OPTIONS.map(([o, what]) => ({
+                            label: what,
+                            meta: o,
+                            checked: have.includes(o),
+                            run: () =>
+                              edit(
+                                "vm",
+                                (have.includes(o) ? have.filter((x) => x !== o) : [...have, o])
+                                  .map((x) => line([x]))
+                                  .join("\n"),
+                              ),
+                          })),
+                        );
+                      }}
+                    >
+                      Common options…
+                    </button>
                   </Row>
-                </Show>
-              </div>
+                  <h3>Environment</h3>
+                  <EnvEditor
+                    vars={f().vars}
+                    root={root()}
+                    files={around()?.env_files ?? []}
+                    secrets={!tests()}
+                    set={(v) => edit("vars", v)}
+                    change={(i, change) => {
+                      setForm("at", "vars", i, change);
+                      setDirty(true);
+                    }}
+                  />
+                  <p class="meta">
+                    {tests()
+                      ? "Tests take no secrets: what is here is kept with the setting."
+                      : "With the key on, a value goes to this computer's keychain and is not shown again."}
+                  </p>
+                  <Show when={!tests()}>
+                    <h3>Start</h3>
+                    <Text
+                      label="Folder"
+                      value={p().cwd ?? ""}
+                      place="The module's folder"
+                      set={(v) => field("cwd", v)}
+                    />
+                    <Row label="Start before">
+                      <Combo
+                        label="Start before"
+                        many
+                        value={f().after}
+                        place="Other run settings that must run first"
+                        onInput={(v) => edit("after", v)}
+                        options={() =>
+                          configs()
+                            .filter((c) => c.name !== p().name && c.kind !== "tests")
+                            .map((c) => ({ value: c.name, label: c.name, meta: repoName(c.root) }))
+                        }
+                      />
+                    </Row>
+                    <Row label="">
+                      <Check
+                        on={p().compile}
+                        set={(v) => field("compile", v)}
+                        label="Build before it starts"
+                      />
+                      <Check
+                        on={p().dev_profile}
+                        set={(v) => field("dev_profile", v)}
+                        label="Use less memory and start faster"
+                        hint="Off: exactly as in production"
+                      />
+                      <Check
+                        on={p().launch === "build_tool"}
+                        set={(v) => field("launch", v ? "build_tool" : "direct")}
+                        label="Start through Maven or Gradle"
+                      />
+                    </Row>
+                  </Show>
+                </div>
+              </Show>
               <Show when={error()}>
                 <pre class="run-failure selectable">{error()}</pre>
               </Show>

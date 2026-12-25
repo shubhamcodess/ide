@@ -16,7 +16,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use crate::governor::{self, Seat};
 use crate::jvm;
 use crate::logs::{Log, Sources};
-use crate::profile::{Effective, Kind, Launch, Layer, LayerSpec, PortSpec, Profile, secret_key_ok};
+use crate::profile::{
+    Effective, Kind, Launch, Layer, LayerSpec, PortSpec, Profile, Sets, secret_key_ok,
+};
 use crate::{R, fail, now_ms, params, perf, sys};
 
 mod group;
@@ -109,6 +111,8 @@ struct State {
     frozen_with: Option<&'static str>,
     /// The command line with secrets masked.
     shown_command: Vec<String>,
+    /// What it was started with, secrets by their keys.
+    settings: Effective,
     /// The real environment, kept for a CRaC restore.
     process_env: BTreeMap<String, String>,
     cwd: PathBuf,
@@ -299,7 +303,7 @@ pub(crate) async fn invoke(
         }
         "run.ides" => ides_cmd(p).await,
         "run.adopt" => adopt(ctx, p).await,
-        "run.env" => env_cmd(ctx, p).await,
+        "run.env" => env_cmd(r, ctx, p).await,
         "run.plan" => plan_cmd(r, ctx, p).await,
         "run.start" => {
             let s: StartParams = params(p)?;
@@ -668,12 +672,7 @@ async fn adopt(ctx: &ModuleContext, p: Value) -> R<Value> {
 
 async fn layer_save(ctx: &ModuleContext, p: Value) -> R<Value> {
     let l: LayerSpec = params(p)?;
-    if !matches!(l.scope.as_str(), "workspace" | "group") {
-        return Err(fail("a layer's scope is `workspace` or `group`"));
-    }
-    if l.name.trim().is_empty() {
-        return Err(fail("a layer needs the workspace or group `name`"));
-    }
+    l.validate().map_err(fail)?;
     let ws = (l.scope == "workspace").then(|| l.name.clone());
     let seq = ctx
         .record(
@@ -822,6 +821,7 @@ fn managed(
         if let Some(suffix) = group_suffix(ctx) {
             for gp in group_props {
                 if let Some(base) = so_far.props.get(&gp)
+                    && !base.secret
                     && !base.value.ends_with(&format!("-{suffix}"))
                 {
                     props.insert(gp, format!("{}-{suffix}", base.value));
@@ -844,8 +844,24 @@ fn managed(
     (env, props)
 }
 
-/// The layered environment. Secrets are read from the keychain only when
-/// `secrets` is set; otherwise they show as masked placeholders.
+/// The shared values of the folders a profile is in, the outermost first.
+async fn folder_layers(ctx: &ModuleContext, root: &str) -> R<Vec<LayerSpec>> {
+    let rows = ctx
+        .query(
+            "SELECT body FROM run_layers WHERE scope = 'folder' ORDER BY length(name)",
+            Vec::new(),
+        )
+        .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| r.get("body").and_then(Value::as_str))
+        .filter_map(|b| serde_json::from_str::<LayerSpec>(b).ok())
+        .filter(|l| Path::new(root).starts_with(&l.name))
+        .collect())
+}
+
+/// The layered environment. A secret stands in it by its key: only those
+/// that count are read, by [`unlock`].
 async fn effective(
     ctx: &ModuleContext,
     prof: &Profile,
@@ -853,56 +869,64 @@ async fn effective(
     instance: &Instance,
     ports: &BTreeMap<String, String>,
     service: &str,
-    secrets: bool,
-) -> R<(Effective, Vec<String>)> {
+) -> R<Effective> {
     let mut e = Effective::default();
-    e.layer(
+    e.plain(
         Layer::Defaults,
         &BTreeMap::new(),
         &jvm::framework_props(prof),
     );
-    e.layer(Layer::Profile, &prof.env, &prof.props);
+    for l in folder_layers(ctx, &prof.root).await? {
+        e.layer(Layer::Folder, Some(&l.name), l.sets());
+    }
+    let (_, props) = prof.options();
+    e.layer(
+        Layer::Profile,
+        None,
+        Sets {
+            env: &prof.env,
+            props: &props,
+            secret_env: &prof.secret_env,
+            secret_props: &prof.secret_props,
+        },
+    );
     if !ws.is_empty()
         && let Some(l) = layer(ctx, "workspace", ws).await?
     {
-        e.layer(Layer::Workspace, &l.env, &l.props);
+        e.layer(Layer::Workspace, Some(ws), l.sets());
     }
     if let Some(g) = &prof.group
         && let Some(l) = layer(ctx, "group", g).await?
     {
-        e.layer(Layer::Group, &l.env, &l.props);
+        e.layer(Layer::Group, Some(g), l.sets());
     }
     let (menv, mprops) = managed(ctx, prof, service, ports, &e);
-    e.layer(Layer::Managed, &menv, &mprops);
-    e.layer(Layer::Instance, &instance.env, &instance.props);
+    e.plain(Layer::Managed, &menv, &mprops);
+    e.plain(Layer::Instance, &instance.env, &instance.props);
+    Ok(e)
+}
+
+/// Puts the values of the secrets in, for a launch; those that are not in the
+/// keychain are named.
+fn unlock(ctx: &ModuleContext, e: &mut Effective) -> R<Vec<String>> {
     let mut missing = Vec::new();
-    let mut fetch = |pairs: &BTreeMap<String, String>| -> R<BTreeMap<String, String>> {
-        let mut out = BTreeMap::new();
-        for (name, key) in pairs {
-            if !secrets {
-                out.insert(name.clone(), String::new());
-                continue;
-            }
-            match ctx.secret(key)? {
-                Some(s) => {
-                    out.insert(name.clone(), s.expose().to_owned());
-                }
-                None => missing.push(key.clone()),
+    for x in e.env.values_mut().chain(e.props.values_mut()) {
+        if x.secret {
+            match ctx.secret(&x.value)? {
+                Some(s) => s.expose().clone_into(&mut x.value),
+                None => missing.push(x.value.clone()),
             }
         }
-        Ok(out)
-    };
-    let senv = fetch(&prof.secret_env)?;
-    let sprops = fetch(&prof.secret_props)?;
-    e.layer(Layer::Secret, &senv, &sprops);
-    Ok((e, missing))
+    }
+    missing.dedup();
+    Ok(missing)
 }
 
 fn values(e: &Effective, mask: bool) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
     let pick = |m: &BTreeMap<String, crate::profile::Entry>| {
         m.iter()
             .map(|(k, v)| {
-                let value = if mask && v.layer == Layer::Secret {
+                let value = if mask && v.secret {
                     "********".to_owned()
                 } else {
                     v.value.clone()
@@ -923,43 +947,98 @@ struct StartParams {
     /// Start even when over the memory budget.
     #[serde(default)]
     force: bool,
+    /// The group it is started for: that one's shared values count.
+    #[serde(default)]
+    group: Option<String>,
     /// Wait until the service is ready (default true).
     #[serde(default)]
     wait: Option<bool>,
 }
 
-async fn env_cmd(ctx: &ModuleContext, p: Value) -> R<Value> {
+/// What a start would get, value by value with where each comes from. Of one
+/// that runs, unless `group` asks for another start: what is not as it was.
+async fn env_cmd(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let s: StartParams = params(p)?;
-    let (ws, prof) = resolve(ctx, &s.target).await?;
-    let service = service_of(&key_of(&ws, &prof.name));
+    let (ws, mut prof) = resolve(ctx, &s.target).await?;
+    let key = key_of(&ws, &prof.name);
+    let service = service_of(&key);
+    let mut instance = s.instance.clone();
+    let mut running = None;
+    let mut held = BTreeMap::new();
+    let live = r.run(&key).filter(|x| lock(&x.st).status.alive());
+    if let Some(run) = live.filter(|x| {
+        s.group
+            .as_ref()
+            .is_none_or(|g| *g == lock(&x.st).profile.group.clone().unwrap_or_default())
+    }) {
+        let st = lock(&run.st);
+        prof.group.clone_from(&st.profile.group);
+        instance = st.instance.clone();
+        held.clone_from(&st.ports);
+        running = Some(st.settings.clone());
+    } else {
+        within(ctx, &ws, &mut prof, s.group.as_deref()).await?;
+    }
     let ports: BTreeMap<String, String> = port_specs(&prof)
         .iter()
         .map(|p| {
             (
                 p.name.clone(),
-                p.fixed.map_or_else(|| "auto".to_owned(), |f| f.to_string()),
+                held.get(&p.name)
+                    .copied()
+                    .or(p.fixed)
+                    .map_or_else(|| "auto".to_owned(), |f| f.to_string()),
             )
         })
         .collect();
-    let (e, _) = effective(ctx, &prof, &ws, &s.instance, &ports, &service, false).await?;
-    let missing: Vec<&String> = prof
-        .secret_env
-        .values()
-        .chain(prof.secret_props.values())
-        .filter(|k| ctx.secret(k).ok().flatten().is_none())
+    let mut e = effective(ctx, &prof, &ws, &instance, &ports, &service).await?;
+    let changed = running.as_ref().map(|was| changed(was, &e));
+    if prof.kind == Kind::SpringBoot {
+        // They count more than every property (Spring Boot's own order).
+        let args = instance.args.as_ref().unwrap_or(&prof.args);
+        let given = args
+            .iter()
+            .filter_map(|a| a.strip_prefix("--"))
+            .map(|a| a.split_once('=').unwrap_or((a, "")))
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        e.plain(Layer::Arguments, &BTreeMap::new(), &given);
+    }
+    // Only looked for: the keychain is not to ask for anything here.
+    let missing: Vec<&str> = e
+        .secrets()
+        .filter(|k| matches!(ctx.peek_secret(k), Ok(plugin_sdk::Peek::Absent)))
         .collect();
     let mut shown = e.shown();
+    for (kind, map) in [("env", &e.env), ("props", &e.props)] {
+        for (name, x) in map {
+            if x.secret && missing.contains(&x.value.as_str()) {
+                shown[kind][name]["missing"] = json!(true);
+            }
+        }
+    }
     shown["missing_secrets"] = json!(missing);
-    shown["order"] = json!([
-        "defaults",
-        "profile",
-        "workspace",
-        "group",
-        "managed",
-        "instance",
-        "secret"
-    ]);
+    shown["group"] = json!(prof.group);
+    if let Some(names) = changed {
+        shown["running"] = json!({ "changed": names });
+    }
     Ok(shown)
+}
+
+/// Names whose value is another one than what it was started with.
+fn changed(was: &Effective, now: &Effective) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    for (a, b) in [(&was.env, &now.env), (&was.props, &now.props)] {
+        for k in a.keys().chain(b.keys()) {
+            let of = |m: &BTreeMap<String, crate::profile::Entry>| {
+                m.get(k).map(|e| (e.secret, e.value.clone()))
+            };
+            if of(a) != of(b) {
+                names.insert(k.clone());
+            }
+        }
+    }
+    names.into_iter().collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -973,6 +1052,7 @@ struct Prepared {
     args: Vec<String>,
     shown: Vec<String>,
     env: BTreeMap<String, String>,
+    settings: Effective,
     cwd: PathBuf,
     jdk: Jdk,
     jdk_reason: &'static str,
@@ -1295,7 +1375,13 @@ async fn prepare(
             )
         })
         .collect();
-    let (eff, missing) = effective(ctx, prof, ws, instance, &port_text, &service, !dry_run).await?;
+    let mut eff = effective(ctx, prof, ws, instance, &port_text, &service).await?;
+    let settings = eff.clone();
+    let missing = if dry_run {
+        Vec::new()
+    } else {
+        unlock(ctx, &mut eff)?
+    };
     if !missing.is_empty() {
         return Err(fail(format!(
             "these secrets are not in the keychain yet: {}; add them with run.secret.set",
@@ -1351,6 +1437,7 @@ async fn prepare(
         None
     };
     let args = instance.args.clone().unwrap_or_else(|| prof.args.clone());
+    let (vm_args, _) = prof.options();
     let mut process_env = env;
     process_env
         .entry("JAVA_HOME".to_owned())
@@ -1382,15 +1469,15 @@ async fn prepare(
                     Err(why) => notes.push(why.to_owned()),
                 }
             }
-            let real = jvm::direct_args(&flags, &prof.vm_args, &props, &cp, &main, &args);
-            let shown = jvm::direct_args(&flags, &prof.vm_args, &shown_props, &cp, &main, &args);
+            let real = jvm::direct_args(&flags, &vm_args, &props, &cp, &main, &args);
+            let shown = jvm::direct_args(&flags, &vm_args, &shown_props, &cp, &main, &args);
             (jvm::java_bin(&jdk.home), real, shown)
         }
         Launch::BuildTool => {
             projected += BUILD_TOOL_MB;
             let jvm_opts = |p: &BTreeMap<String, String>| {
                 let mut v = flags.clone();
-                v.extend(prof.vm_args.iter().cloned());
+                v.extend(vm_args.iter().cloned());
                 v.extend(p.iter().map(|(k, v)| format!("-D{k}={v}")));
                 v
             };
@@ -1410,6 +1497,7 @@ async fn prepare(
         args: real,
         shown: shown_command,
         env: process_env,
+        settings,
         cwd,
         recording,
         jdk,
@@ -1731,6 +1819,7 @@ fn run_entry(r: &Runner, ws: &str, prof: &Profile) -> Arc<Run> {
                 crac_dir: None,
                 frozen_with: None,
                 shown_command: Vec::new(),
+                settings: Effective::default(),
                 process_env: BTreeMap::new(),
                 cwd: PathBuf::new(),
                 recording: None,
@@ -1816,6 +1905,7 @@ async fn start_one(
         st.crac_dir = prep.crac_dir.clone();
         st.frozen_with = None;
         st.shown_command = prep.shown.clone();
+        st.settings = prep.settings;
         st.process_env = prep.env.clone();
         st.cwd = prep.cwd.clone();
     }
@@ -1920,12 +2010,27 @@ async fn start_order(ctx: &ModuleContext, ws: &str, first: Profile) -> R<Vec<Pro
     Ok(order)
 }
 
+/// Sets the group a profile is started for: `None` leaves the one it names
+/// itself, an empty name means none.
+async fn within(ctx: &ModuleContext, ws: &str, prof: &mut Profile, group: Option<&str>) -> R<()> {
+    let Some(g) = group else { return Ok(()) };
+    if g.is_empty() {
+        prof.group = None;
+    } else if group::members(ctx, ws, g).await?.contains(&prof.name) {
+        prof.group = Some(g.to_owned());
+    }
+    Ok(())
+}
+
 async fn start_with_deps(r: &Runner, ctx: &ModuleContext, s: &StartParams) -> R<Value> {
-    let (ws, prof) = resolve(ctx, &s.target).await?;
+    let (ws, mut prof) = resolve(ctx, &s.target).await?;
     let order = start_order(ctx, &ws, prof.clone()).await?;
+    let group = s.group.as_deref();
+    within(ctx, &ws, &mut prof, group).await?;
     let mut deps = Vec::new();
-    for dep in order.iter().filter(|p| p.name != prof.name) {
-        let v = start_one(r, ctx, &ws, dep, &Instance::default(), s.force, true).await?;
+    for mut dep in order.into_iter().filter(|p| p.name != prof.name) {
+        within(ctx, &ws, &mut dep, group).await?;
+        let v = start_one(r, ctx, &ws, &dep, &Instance::default(), s.force, true).await?;
         if v.get("admission").is_some() {
             return Ok(v);
         }
@@ -1949,7 +2054,8 @@ async fn start_with_deps(r: &Runner, ctx: &ModuleContext, s: &StartParams) -> R<
 
 async fn plan_cmd(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let s: StartParams = params(p)?;
-    let (ws, prof) = resolve(ctx, &s.target).await?;
+    let (ws, mut prof) = resolve(ctx, &s.target).await?;
+    within(ctx, &ws, &mut prof, s.group.as_deref()).await?;
     let key = key_of(&ws, &prof.name);
     let prep = prepare(r, ctx, &ws, &prof, &s.instance, &BTreeMap::new(), true).await?;
     let (budget_mb, economy) = budget(ctx);
@@ -2023,7 +2129,7 @@ async fn restart(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
         lock(&run.st).instance.clone()
     };
     stop(ctx, &run, Status::Stopping).await?;
-    let (ws, prof) = resolve(
+    let (ws, mut prof) = resolve(
         ctx,
         &Target {
             name: Some(run.name.clone()),
@@ -2032,6 +2138,9 @@ async fn restart(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
         },
     )
     .await?;
+    // It goes on in the group it was started for.
+    let group = s.group.or_else(|| lock(&run.st).profile.group.clone());
+    within(ctx, &ws, &mut prof, group.as_deref()).await?;
     let mut v = start_one(
         r,
         ctx,

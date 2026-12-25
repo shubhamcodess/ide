@@ -656,7 +656,7 @@ A run profile describes how to run one service:
 - main class / Spring Boot app / Kafka Streams app / test task;
 - JDK; resolved classpath (from cache) or build-tool task;
 - JVM options (dev profile applied by default);
-- environment and properties, **layered**: profile defaults → workspace → service group → run instance → secrets (from keychain, injected at launch, never written to disk);
+- environment and properties, **layered**, the weakest first: built-in defaults → shared by a folder → run setting → workspace → service group → ports and the like → this start only. Every layer can name secrets, which come from the keychain at launch and are never written to disk (ADR-0071);
 - ports (auto-allocated to avoid clashes), dependencies (start broker / other services first);
 - Kafka settings (bootstrap servers, group id suffix per developer, Streams `state.dir` isolation).
 
@@ -1438,7 +1438,12 @@ The UI stage turns the built backend into the product, one phase at a time (§24
      - *Found and fixed on the way:* a breakpoint in a Kotlin file of any project gave a Java service the Kotlin debugger, and with it a second language server; a start during the end of the run before it was taken for a running one.
      - *Checked:* through the kernel with real JVMs and a fake container engine; in WebKit with two Java and two Kotlin projects: start, failure, debugging all four, pausing, the memory limit, stopping during the start. *Not verified:* a real container started by a group, Windows, Linux.
      - *Left:* one service that waits for a job to end; a start of independent services side by side.
-  2. Settings by layer: where each value of a start comes from and what overrides it.
+  2. ~~Settings by layer: where each value of a start comes from and what overrides it.~~ **Built 2026-12-25** (D-223, ADR-0071):
+     - *What it is:* a second page of a run setting, *What it starts with*: every variable and property with its value, where it is set (a click goes there) and what it took the place of; a search; the same service seen alone, with a group, or as it runs now, where it says which values are newer than the start. A secret that is not in the keychain is marked before the start fails. For Spring Boot it says when a property is taken instead of a variable of the same meaning.
+     - *Shared values:* variables, properties and secrets of a repository or of the open folder (above the list of run settings), and of a service group (on its page).
+     - *Found and fixed on the way:* a `-D` option of a run setting lost against a built-in default; a replaced secret was still asked of the keychain; a service of a group that was run again alone lost the group's values.
+     - *Checked:* through the kernel with real JVMs; in WebKit with a Java and a Kotlin Spring service started by a group: what the processes had was compared with what the screen said. *Not verified:* Windows, Linux.
+     - *Left:* shared values as a file of the repository; shared values for tests.
   3. Attaching the debugger by a list of running JVMs.
   4. Completion and checks of keys in Dockerfile and Compose files.
   The rest of what the check found stays *Left* until after the beta.
@@ -1714,6 +1719,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-220 | A running Spring application is looked into in the Run window, beside its log: endpoints, beans with who needs whom, settings, health; one's own first. The daemon learns from the output on which port and path the actuator answers. Spring Boot 3 hides every value, so a value is read from the project's file at the line Spring names, never opened on the network; passwords and tokens stay hidden | 1, 2, 4 |
 | D-221 | The to-do list reads the index and decides in the UI, line by line, whether a mark stands in a comment; names of the code and words of a text are left out, Kotlin's own `TODO()` counts. The words that count are the setting `editor.todo_marks` | 1, 3 |
 | D-222 | A service group is a thing of its own, kept as an event: it names run settings, services of Compose files and saved containers, and one of them can be in several groups. Memory is asked for before anything starts; Compose files are used as they are (ADR-0070) | 1, 3 |
+| D-223 | A start value is shown with its whole chain of places. A folder shares values below the run setting, a group above it; a secret belongs to the layer that names it and is read only when it counts; `-D` options are properties (ADR-0071) | 1, 3, 6 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

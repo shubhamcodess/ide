@@ -197,6 +197,18 @@ async fn load(ctx: &ModuleContext, g: &GroupParams) -> R<(Group, bool)> {
     Ok((x, false))
 }
 
+/// The names of the run settings in a group; none when there is no such group.
+pub(super) async fn members(ctx: &ModuleContext, ws: &str, name: &str) -> R<Vec<String>> {
+    if let Some(g) = saved(ctx)
+        .await?
+        .into_iter()
+        .find(|g| g.ws == ws && g.name == name)
+    {
+        return Ok(g.runs);
+    }
+    Ok(implied(ctx, ws, name).await?.runs)
+}
+
 pub(super) async fn save(ctx: &ModuleContext, p: Value) -> R<Value> {
     #[derive(Deserialize)]
     struct P {
@@ -249,6 +261,15 @@ pub(super) async fn remove(ctx: &ModuleContext, p: Value) -> R<Value> {
         json!({ "ws": ws, "name": p.group }),
     )
     .await?;
+    // A later group of this name starts afresh.
+    if layer(ctx, "group", &p.group).await?.is_some() {
+        ctx.record(
+            "run.layer.removed",
+            None,
+            json!({ "scope": "group", "name": p.group }),
+        )
+        .await?;
+    }
     Ok(json!({ "removed": p.group }))
 }
 

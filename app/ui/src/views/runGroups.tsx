@@ -57,6 +57,7 @@ import {
   runningOf,
   saveProfile,
   showRun,
+  showStartValues,
   start,
   stop,
 } from "../core/running";
@@ -65,6 +66,7 @@ import { Icon } from "../kit/icons";
 import { lookOf } from "../shell/RunPanel";
 import { ContainerForm } from "./containerForm";
 import type { ViewProps } from "./registry";
+import { SharedValues } from "./sharedValues";
 
 interface InFile {
   project: string;
@@ -99,6 +101,24 @@ export function RunGroups(props: ViewProps) {
   let view: HTMLDivElement | undefined;
   const chosen = () => props.view.props?.run ?? "";
   const go = (run: string) => setViewProps(props.view.id, { run });
+  /** Shared values that are not saved yet. */
+  const [unsaved, setUnsaved] = createSignal(false);
+  /** It takes the place of the group's page, with what is typed there. */
+  const openForm = (f: { spec?: Spec }) => {
+    if (unsaved()) notify({ kind: "info", text: "Save or discard the shared values first." });
+    else setForm(f);
+  };
+  const choose = async (run: string) => {
+    if (run === chosen()) return;
+    const yes =
+      !unsaved() ||
+      (await askConfirm({
+        title: "Leave without saving?",
+        body: "What was changed in the shared values of this group is lost.",
+        action: "Leave",
+      }));
+    if (yes) go(run);
+  };
   const here = createMemo(() => {
     const seen = new Set(groupsHere().map((c) => c.run));
     return groups().filter((g) => seen.has(groupConfig(g).run));
@@ -388,7 +408,7 @@ export function RunGroups(props: ViewProps) {
         run: () =>
           void pickFile(["compose"], "No compose file is in the open folder.", (f) => fromFile(f)),
       },
-      { label: "New database, cache or broker…", run: () => setForm({}) },
+      { label: "New database, cache or broker…", run: () => openForm({}) },
       ...(free.length ? [{ label: "Saved before", heading: true }] : []),
       ...free.map((s) => ({
         label: s.name,
@@ -434,7 +454,7 @@ export function RunGroups(props: ViewProps) {
         run: act("containers.stop"),
       },
       "-",
-      ...(spec ? [{ label: "Edit…", run: () => setForm({ spec }) }] : []),
+      ...(spec ? [{ label: "Edit…", run: () => openForm({ spec }) }] : []),
       { label: "Take out of the group", run: () => void without(b) },
     ];
   };
@@ -445,8 +465,11 @@ export function RunGroups(props: ViewProps) {
     return [
       ...(c
         ? [
-            { label: lively ? "Run again" : "Run", run: () => void start(c) },
-            { label: "Debug", run: () => void start(c, true) },
+            {
+              label: lively ? "Run again" : "Run",
+              run: () => void start(c, false, false, undefined, false, g?.name),
+            },
+            { label: "Debug", run: () => void start(c, true, false, undefined, false, g?.name) },
             {
               label: "Stop",
               disabled: !lively,
@@ -462,6 +485,7 @@ export function RunGroups(props: ViewProps) {
             "-" as const,
             { label: "Show its output", run: () => showRun(c.run) },
             { label: "Edit run setting…", run: () => editConfigs(c.root, c.run) },
+            { label: "What it starts with", run: () => showStartValues(c, g?.name) },
           ]
         : []),
       {
@@ -562,7 +586,7 @@ export function RunGroups(props: ViewProps) {
                   aria-selected={c.run === chosen()}
                   class="row"
                   classList={{ on: c.run === chosen() }}
-                  onClick={() => go(c.run)}
+                  onClick={() => void choose(c.run)}
                 >
                   <span class={`run-dot ${look().dot}`} />
                   <span class="truncate grow">{g.name}</span>
@@ -887,6 +911,14 @@ export function RunGroups(props: ViewProps) {
                       );
                     }}
                   </For>
+                  <div class="group-title">
+                    <h3>Shared values</h3>
+                    <span class="meta">
+                      its services get them when they start with the group; they count more than a
+                      run setting
+                    </span>
+                  </div>
+                  <SharedValues scope="group" name={g().name} dirty={setUnsaved} />
                   <div class="group-title">
                     <h3>Memory</h3>
                     <span class="grow" />

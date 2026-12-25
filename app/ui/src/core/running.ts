@@ -67,6 +67,8 @@ export interface Running {
   uptime_ms?: number | null;
   ports: Record<string, number>;
   debug_port?: number | null;
+  /** The group it was started for. */
+  group?: string | null;
   rss_mb?: number | null;
   cpu?: number | null;
   java?: string;
@@ -450,7 +452,16 @@ export async function configFor(root: string, main: string): Promise<Config> {
 export const editConfigs = (root: string, run = "") =>
   run.startsWith("group:")
     ? openGroups(run)
-    : openView("runconfigs", { singleton: true, props: { root, run } });
+    : openView("runconfigs", {
+        singleton: true,
+        props: { root, run, show: "", shared: "", group: "" },
+      });
+/** What it starts with and where each value is set, on its own or for a group. */
+export const showStartValues = (c: Config, group = "") =>
+  openView("runconfigs", {
+    singleton: true,
+    props: { root: c.root, run: c.run, show: "values", shared: "", group },
+  });
 
 /** What a failed start asks to be done first (the service names the command). */
 export function fixOf(e: unknown): { command: string; params: Record<string, unknown> } | null {
@@ -524,6 +535,8 @@ export async function start(
   props?: Record<string, string>,
   /** Records what it does from its very start. */
   record = false,
+  /** Started for this group: with the values that its services share. */
+  forGroup?: string,
 ): Promise<void> {
   if (c.kind === "tests") {
     pick(c);
@@ -541,7 +554,10 @@ export async function start(
   // Started from a window that waits for it: that one stays in front.
   if (!props && !record) openView("run", { singleton: true, where: "bottom" });
   try {
-    if (alive(runningOf(c))) {
+    const was = runningOf(c);
+    // Run again, it stays in the group it was started for.
+    const group = forGroup ?? (alive(was) ? was?.group : undefined);
+    if (alive(was)) {
       tellRun(c.run, "Stopping");
       await call("run.stop", { run: c.run }, 40_000);
     }
@@ -557,6 +573,7 @@ export async function start(
           force,
           record,
           ...(props ? { props } : {}),
+          ...(group ? { group } : {}),
         },
         900_000,
       );

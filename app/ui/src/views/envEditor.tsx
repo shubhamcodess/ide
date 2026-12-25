@@ -17,6 +17,8 @@ import { Icon } from "../kit/icons";
 
 export function EnvEditor(props: {
   vars: Var[];
+  /** What they are called, when they are not variables. */
+  noun?: "variables" | "properties";
   root: string;
   /** Files with variables in the repository. */
   files: string[];
@@ -25,13 +27,16 @@ export function EnvEditor(props: {
   set: (vars: Var[]) => void;
   change: (at: number, change: Partial<Var>) => void;
 }) {
+  const noun = () => props.noun ?? "variables";
+  const count = (n: number) => (n === 1 ? `1 ${one().toLowerCase()}` : `${n || "No"} ${noun()}`);
+  const one = () => (noun() === "variables" ? "Variable" : "Property");
   const [text, setText] = createSignal<string | null>(null);
   const add = (list: [string, string][]) => {
     props.set(joined(props.vars, list, props.secrets));
     const kept = props.secrets ? list.filter(([n]) => SECRET.test(n)).length : 0;
     notify({
       kind: "success",
-      text: `${list.length} variables were taken over${kept ? `, ${kept} of them for the keychain` : ""}.`,
+      text: `${count(list.length)} ${list.length === 1 ? "was" : "were"} taken over${kept ? `, ${kept} of them for the keychain` : ""}.`,
     });
   };
   /** Several at once from anywhere in the table; one only where its name goes. */
@@ -46,7 +51,7 @@ export function EnvEditor(props: {
       const f = await call<{ text: string }>("file.read", { root: props.root, path });
       const list = pastedVars(f.text);
       if (list.length) add(list);
-      else notify({ kind: "info", text: `${path} has no variables.` });
+      else notify({ kind: "info", text: `${path} has no ${noun()}.` });
     } catch (e) {
       notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
     }
@@ -77,7 +82,7 @@ export function EnvEditor(props: {
           </button>
         </fieldset>
         <span class="meta grow">
-          {props.vars.filter((v) => v.name).length || "No"} variables
+          {count(props.vars.filter((v) => v.name).length)}
           <Show when={doubled(props.vars).length}>
             <span class="bad">, {doubled(props.vars).join(", ")} twice</span>
           </Show>
@@ -110,10 +115,12 @@ export function EnvEditor(props: {
           <>
             <textarea
               class="input mono env-text"
-              aria-label="Variables as text"
+              aria-label={`${one() === "Variable" ? "Variables" : "Properties"} as text`}
               spellcheck={false}
               rows={Math.min(16, Math.max(5, (text() ?? "").split("\n").length + 1))}
-              placeholder={"NAME=value\nOTHER=value"}
+              placeholder={
+                noun() === "variables" ? "NAME=value\nOTHER=value" : "some.name=value\nother=value"
+              }
               value={text() ?? ""}
               onInput={(e) => {
                 setText(e.currentTarget.value);
@@ -135,7 +142,8 @@ export function EnvEditor(props: {
           fallback={
             // biome-ignore lint/a11y/noNoninteractiveTabindex: it takes a paste, as the table does
             <div class="env-none" tabIndex={0} onPaste={(e) => paste(e, true)}>
-              Paste many at once here (A=1,B=2), or add one.
+              Paste many at once here ({noun() === "variables" ? "A=1,B=2" : "a.b=1,c.d=2"}), or add
+              one.
             </div>
           }
         >
@@ -146,8 +154,8 @@ export function EnvEditor(props: {
                   <input
                     class="mono"
                     value={v.name}
-                    placeholder="NAME"
-                    aria-label="Variable name"
+                    placeholder={noun() === "variables" ? "NAME" : "some.name"}
+                    aria-label={`${one()} name`}
                     spellcheck={false}
                     ref={(el) => !v.name && queueMicrotask(() => el.focus())}
                     onInput={(e) => props.change(i(), { name: e.currentTarget.value })}

@@ -27,10 +27,10 @@ export function pastedVars(text: string): [string, string][] {
     t
       .replace(/(^|\s)(?:-e|--env)[ =]/g, "\n")
       // A comma inside a value is no end: the next name must follow it.
-      .split(/\r?\n|[;,](?=\s*(?:export\s+)?[A-Za-z_][\w.]*\s*=)/)
+      .split(/\r?\n|[;,](?=\s*(?:export\s+|-D)?[A-Za-z_][\w.[\]-]*\s*=)/)
       .flatMap((l): [string, string][] => {
         const m =
-          /^\s*(?:-\s+)?(?:export\s+|set\s+)?["']?([A-Za-z_][\w.]*)["']?\s*=\s*(.*?)\s*;?\s*$/.exec(
+          /^\s*(?:-\s+)?(?:export\s+|set\s+|-D)?["']?([A-Za-z_][\w.[\]-]*)["']?\s*=\s*(.*?)\s*;?\s*$/.exec(
             l,
           ) ??
           // YAML: only names as variables have them, or any sentence would do.
