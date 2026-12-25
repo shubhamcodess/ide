@@ -97,6 +97,7 @@ import { VIEW_TYPES } from "../views/registry";
 import { askRename, deleteAll, onTree, paste, toClipboard } from "../views/treeActions";
 import { door, openKeys, pickKey } from "./access";
 import { cycleFocus, focusEditor } from "./focus";
+import { kafkaCommands } from "./kafkaCommands";
 import { isMac, PRESET_NAMES, type PresetId, preset } from "./keymap";
 import {
   closeWorkspace,
@@ -752,6 +753,7 @@ export function commands(): Command[] {
       run: () => void runTestAtCursor(),
     },
     ...runCommands,
+    ...kafkaCommands,
     {
       id: "code.copyReference",
       title: "Copy reference",

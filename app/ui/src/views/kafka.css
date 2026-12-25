@@ -1,0 +1,518 @@
+/* The Kafka window (docs/ui.md §10). What it shares with other windows is in views.css. */
+.kafka-view {
+  container: kafka / inline-size;
+}
+
+.kafka-view .meta {
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.kafka-view .run-form {
+  min-height: 0;
+}
+
+/* Which cluster is meant. In production the whole line is tinted. */
+.kafka-head {
+  flex-wrap: wrap;
+}
+.kafka-head.production,
+.kafka-ask.production {
+  background: color-mix(in oklab, var(--c-danger) 14%, var(--c-panel));
+}
+.kafka-head .kafka-which {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 120px;
+  max-width: 280px;
+}
+.kafka-mark {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: var(--line-w) solid var(--c-line-strong);
+}
+.kafka-prod,
+.kafka-word.strong {
+  color: var(--c-danger);
+  font-size: var(--fs-2);
+  font-weight: var(--w-title);
+}
+.kafka-may {
+  margin: 0 var(--sp-3) 0 var(--sp-2);
+  white-space: nowrap;
+}
+.kafka-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.kafka-title {
+  flex: 0 1 auto;
+  min-width: 4em;
+  margin-right: var(--sp-3);
+}
+.kafka-view .hier-head .select {
+  flex: none;
+  max-width: 240px;
+}
+.kafka-view .link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-accent);
+  font: inherit;
+  font-weight: var(--w-title);
+  text-align: left;
+}
+.kafka-view .link:hover {
+  text-decoration: underline;
+}
+
+/* The question before a write */
+.kafka-ask {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line-strong);
+  background: color-mix(in oklab, var(--c-warn) 10%, var(--c-panel));
+  overflow-wrap: anywhere;
+}
+.kafka-ask .input {
+  flex: 1 1 140px;
+  max-width: 320px;
+}
+.kafka-locked {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.kafka-trouble {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  overflow-wrap: anywhere;
+}
+.kafka-trouble p,
+.kafka-note,
+.kafka-said {
+  margin: 0;
+}
+.kafka-note {
+  flex: none;
+  padding: var(--sp-2) var(--sp-4);
+  font-size: var(--fs-2);
+  overflow-wrap: anywhere;
+}
+.kafka-said {
+  flex: none;
+  max-height: 120px;
+  overflow: auto;
+  padding: var(--sp-3) var(--sp-5);
+  border-top: var(--line-w) solid var(--c-line);
+  overflow-wrap: anywhere;
+}
+
+/* Clusters */
+.kafka-list {
+  flex: 1;
+}
+.kafka-list .row {
+  padding: 0 var(--sp-4);
+}
+.kafka-none {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+.kafka-none p {
+  margin: 0;
+}
+.kafka-name {
+  flex: 0 1 200px;
+}
+.kafka-word {
+  flex: 0 0 104px;
+}
+.kafka-wide {
+  flex: 0 1 150px;
+}
+.kafka-more {
+  color: var(--c-fg-2);
+}
+.kafka-file {
+  display: flex;
+  gap: var(--sp-2);
+}
+.kafka-file > .kafka-mark {
+  align-self: center;
+}
+.kafka-file > :first-child:not(.kafka-mark) {
+  flex: 1;
+  min-width: 0;
+}
+.kafka-broker {
+  margin-top: var(--sp-5);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.kafka-broker > .section-label {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-4) var(--sp-2);
+}
+.kafka-plain:hover {
+  background: none;
+}
+.kafka-output {
+  max-height: 220px;
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  overflow: auto;
+  border-top: var(--line-w) solid var(--c-line);
+  background: var(--c-canvas);
+  font-size: var(--fs-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kafka-setup .org-form {
+  overflow: visible;
+}
+
+/* A list at the left, what is chosen beside it */
+.kafka-body,
+.kafka-both,
+.kafka-write {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.kafka-side {
+  display: flex;
+  flex: 0 1 var(--wide);
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.kafka-side .row {
+  padding: 0 var(--sp-4);
+}
+.kafka-main,
+.kafka-messages,
+.kafka-send,
+.kafka-rows {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.kafka-main {
+  container: kafka-main / inline-size;
+  flex-basis: 40%;
+}
+.kafka-back {
+  display: none;
+}
+
+/* Messages */
+.kafka-ask-line {
+  flex-wrap: wrap;
+}
+.kafka-ask-line .fbox {
+  flex: 1 1 180px;
+}
+.kafka-at {
+  flex: 0 1 150px;
+}
+.kafka-told {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 26px;
+  padding: 0 var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+  font-size: var(--fs-2);
+}
+.kafka-filters {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.kafka-field {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  white-space: nowrap;
+}
+.kafka-field .input {
+  width: 130px;
+}
+.kafka-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 24px;
+  padding: 0 var(--sp-4);
+  font-size: var(--fs-3);
+  cursor: default;
+}
+.kafka-row:hover {
+  background: var(--c-control);
+}
+.kafka-row.on {
+  background: var(--c-accent-soft);
+}
+.kafka-row.kafka-names {
+  flex: none;
+  border-bottom: var(--line-w) solid var(--c-line);
+  background: none;
+  font-size: var(--fs-2);
+}
+.kafka-row > .mono {
+  font-size: var(--fs-code);
+}
+.kafka-time {
+  flex: 0 0 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kafka-num {
+  flex: 0 0 32px;
+  text-align: right;
+}
+.kafka-num.wide {
+  flex-basis: 72px;
+}
+.kafka-key {
+  flex: 0 0 min(180px, 24%);
+  min-width: 0;
+}
+.kafka-row > .grow {
+  flex: 1 1 0;
+}
+.kafka-one {
+  display: flex;
+  flex: 0 1 var(--wide);
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.kafka-headers {
+  margin: var(--sp-3) var(--sp-4);
+}
+
+/* Sending */
+.kafka-count {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.kafka-count .input {
+  width: 64px;
+}
+.kafka-write-side {
+  display: flex;
+  flex: 0 1 min(360px, 42%);
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-right: var(--line-w) solid var(--c-line);
+}
+.kafka-write-value {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.kafka-line {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.kafka-line > .select {
+  width: auto;
+  max-width: 220px;
+}
+.kafka-write-side .kafka-line {
+  justify-content: space-between;
+}
+.kafka-write-value > .kafka-line {
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+
+/* Tables of numbers */
+.kafka-table table {
+  border-collapse: collapse;
+  font-size: var(--fs-3);
+  font-variant-numeric: tabular-nums;
+}
+.kafka-main > .kafka-table {
+  flex: 1;
+  overflow: auto;
+}
+.kafka-table :is(th, td) {
+  height: 24px;
+  padding: 0 var(--sp-5) 0 var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+  text-align: left;
+  white-space: nowrap;
+}
+.kafka-table th {
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  font-weight: 400;
+}
+.kafka-table .quiet {
+  color: var(--c-fg-3);
+}
+.kafka-table td.grow {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kafka-lag {
+  margin-bottom: var(--sp-5);
+}
+.kafka-lag > .kafka-line {
+  padding: var(--sp-3) var(--sp-4) var(--sp-2);
+}
+
+/* In the code */
+.kafka-site {
+  height: 24px;
+  min-height: 0;
+  padding: 0 var(--sp-4) 0 var(--sp-6);
+}
+.kafka-site.head {
+  padding-left: var(--sp-4);
+}
+.kafka-site.on {
+  background: var(--c-accent-soft);
+}
+.kafka-does {
+  flex: 0 0 56px;
+}
+.kafka-where {
+  flex: 0 1 auto;
+}
+.kafka-how {
+  flex: 0 1 auto;
+  max-width: 40%;
+}
+
+/* The drawing of a topology */
+.kafka-draw {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--c-canvas);
+}
+.kafka-draw svg {
+  display: block;
+}
+.kafka-edge {
+  fill: none;
+  stroke: var(--c-fg-3);
+}
+.kafka-edge.back {
+  stroke-dasharray: 4 3;
+}
+#kafka-arrow path {
+  fill: var(--c-fg-3);
+}
+.kafka-box rect {
+  fill: var(--c-panel);
+  stroke: var(--c-line-strong);
+}
+.kafka-box.topic rect {
+  fill: var(--c-accent-soft);
+  stroke: var(--c-accent-line);
+}
+.kafka-box text {
+  fill: var(--c-fg);
+  font-size: var(--fs-3);
+}
+.kafka-box .store {
+  fill: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.kafka-box.opens {
+  cursor: pointer;
+}
+.kafka-box.opens:is(:hover, :focus-visible) rect {
+  stroke: var(--c-accent);
+}
+
+/* In a narrow window the list and what is chosen take turns. */
+@container kafka (max-width: 640px) {
+  .kafka-body > .gutter,
+  .kafka-body:not(.inside) > .kafka-main,
+  .kafka-body.inside > .kafka-side {
+    display: none;
+  }
+  .kafka-side {
+    flex: 1;
+  }
+  .kafka-back {
+    display: inline-flex;
+  }
+  .kafka-wide,
+  .kafka-how {
+    display: none;
+  }
+}
+/* Where the chosen one has little room, its parts stand below each other. */
+@container kafka-main (max-width: 640px) {
+  .kafka-both > .gutter {
+    display: none;
+  }
+  .kafka-both {
+    flex-direction: column;
+  }
+  .kafka-one {
+    flex: 1 1 50%;
+    border-top: var(--line-w) solid var(--c-line);
+  }
+  .kafka-send > .hier-head {
+    flex-wrap: wrap;
+  }
+  .kafka-write {
+    flex-direction: column;
+    overflow: auto;
+  }
+  .kafka-write-side {
+    flex: none;
+    border-right: 0;
+    border-bottom: var(--line-w) solid var(--c-line);
+  }
+  .kafka-write-value {
+    flex: 1 0 180px;
+  }
+}
+@container kafka-main (max-width: 480px) {
+  .kafka-row .kafka-time {
+    display: none;
+  }
+  .kafka-key {
+    flex-basis: 90px;
+  }
+}

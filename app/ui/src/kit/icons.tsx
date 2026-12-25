@@ -86,6 +86,7 @@ const PATHS = {
   flask: "M9 3h6M10 3v6l-5 10h14L14 9V3M7.5 14h9",
   inheritBoth: "M8 19V5M4 9l4-4 4 4M16 5v14M12 15l4 4 4-4",
   box: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9",
+  topics: "M4 9h6v6H4zM14 4h6v6h-6zM14 14h6v6h-6zM10 12h2M14 7h-2v10h2",
   gauge: "M4 18a9 9 0 1 1 16 0M12 15l4-6M12 15a1 1 0 1 0 0 2a1 1 0 0 0 0-2",
   cover: "M4 5h16M4 10h8M4 15h6M4 20h6M13 16l3 3 5-7",
   evaluate:
