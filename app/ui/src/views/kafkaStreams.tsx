@@ -241,7 +241,7 @@ export function Streams() {
                       classList={{ opens: opens() }}
                       transform={`translate(${b.x} ${b.y})`}
                       role={opens() ? "button" : undefined}
-                      tabIndex={opens() ? 0 : undefined}
+                      tabindex={opens() ? 0 : undefined}
                       aria-label={opens() ? `Topic ${b.label}` : undefined}
                       onClick={() => opens() && openTopic(b.label)}
                       onKeyDown={(e) => {
