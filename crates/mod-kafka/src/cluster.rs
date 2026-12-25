@@ -223,8 +223,37 @@ pub struct Creds {
 /// The keychain key for one of a cluster's secrets.
 #[must_use]
 pub fn secret_key(ws: &str, cluster: &str, kind: &str) -> String {
-    let ws = if ws.is_empty() { "_" } else { ws };
-    format!("kafka/{ws}/{cluster}/{kind}")
+    let ws = if ws.is_empty() {
+        "_".to_owned()
+    } else {
+        key_part(ws)
+    };
+    format!("kafka/{ws}/{}/{kind}", key_part(cluster))
+}
+
+/// One part of a keychain key, which allows `a-z 0-9 . _ -` only. Another
+/// name (`Prod-EU`, a folder's path) keeps what can be read of it and gets a
+/// checksum, so that no two names meet.
+fn key_part(s: &str) -> String {
+    let ok = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c);
+    if !s.is_empty() && s.chars().all(ok) {
+        return s.to_owned();
+    }
+    let read: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| if ok(c) { c } else { '-' })
+        .collect();
+    let end: String = read
+        .chars()
+        .skip(read.chars().count().saturating_sub(40))
+        .collect();
+    let sum = core_fetch::sha256_bytes(s.as_bytes());
+    format!(
+        "{}-{}",
+        end.trim_matches('-'),
+        sum.get(..12).unwrap_or(&sum)
+    )
 }
 
 /// Host and port of `host:port` (IPv6 as `[::1]:9092`).
@@ -473,6 +502,22 @@ mod tests {
 
     fn c(v: serde_json::Value) -> Cluster {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn keychain_keys_take_any_name() {
+        assert_eq!(secret_key("", "stage", "sasl"), "kafka/_/stage/sasl");
+        let (a, b) = (
+            secret_key("/work/Shop", "Prod-EU", "sasl"),
+            secret_key("/work/shop", "prod-eu", "sasl"),
+        );
+        assert_ne!(a, b);
+        assert!(a.starts_with("kafka/work-shop-"), "{a}");
+        assert!(
+            a.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "/._-".contains(c)),
+            "{a}"
+        );
     }
 
     #[test]

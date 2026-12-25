@@ -33,6 +33,9 @@ const LOG_LINES: usize = 2_000;
 pub struct Download {
     pub version: String,
     pub url: String,
+    /// SHA-256, or the SHA-512 that Apache publishes beside its archives
+    /// (`sha512` is read as well).
+    #[serde(alias = "sha512")]
     pub sha256: String,
 }
 
@@ -59,15 +62,21 @@ pub fn download(v: &Value) -> Result<Download, String> {
             "{DOWNLOAD_SETTING}: url should end in .tgz, .tar.gz or .zip"
         ));
     }
-    if !core_fetch::is_sha256(&d.sha256.to_lowercase()) {
+    // Published ones stand in groups of digits, after the name of the file.
+    let sum: String = d
+        .sha256
+        .rsplit(':')
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<String>()
+        .to_lowercase();
+    if !core_fetch::is_sha256(&sum) && !core_fetch::is_sha512(&sum) {
         return Err(format!(
-            "{DOWNLOAD_SETTING}: sha256 should be 64 hex digits"
+            "{DOWNLOAD_SETTING}: the checksum should be 64 (SHA-256) or 128 (SHA-512) hex digits"
         ));
     }
-    Ok(Download {
-        sha256: d.sha256.to_lowercase(),
-        ..d
-    })
+    Ok(Download { sha256: sum, ..d })
 }
 
 /// Whether a directory is a Kafka distribution.
@@ -435,7 +444,13 @@ impl Broker {
     pub fn status(&self, ctx: &ModuleContext, lines: usize) -> Value {
         let r = lock(&self.running).clone();
         let alive = ctx.service_alive(SERVICE);
+        let ready = Self::home(ctx);
         json!({
+            "usable": ready.is_ok(),
+            "missing": ready.as_ref().err().map(ToString::to_string),
+            "found": ready.ok(),
+            "chosen_home": ctx.setting(HOME_SETTING),
+            "download": ctx.setting(DOWNLOAD_SETTING),
             "running": alive && r.is_some(),
             "bootstrap": r.as_ref().map(|r| format!("127.0.0.1:{}", r.port)),
             "home": r.as_ref().map(|r| r.home.clone()),
@@ -455,6 +470,10 @@ mod tests {
     fn settings_and_config() {
         let ok = json!({"version": "3.9.1", "url": "https://mirror.example/kafka_2.13-3.9.1.tgz", "sha256": "A".repeat(64)});
         assert_eq!(download(&ok).unwrap().sha256, "a".repeat(64));
+        // As it stands in a `.sha512` file beside the archive.
+        let apache = json!({"version": "3.9.1", "url": "https://m/kafka.tgz",
+            "sha512": format!("kafka.tgz: {}\n  {}", "0A1B ".repeat(16), "FFEE ".repeat(16))});
+        assert_eq!(download(&apache).unwrap().sha256.len(), 128);
         for bad in [
             json!({"version": "../x", "url": "https://m/k.tgz", "sha256": "a".repeat(64)}),
             json!({"version": "1", "url": "http://m/k.tgz", "sha256": "a".repeat(64)}),

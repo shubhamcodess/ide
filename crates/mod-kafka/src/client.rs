@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rdkafka::admin::{AdminClient, AdminOptions, NewTopic, ResourceSpecifier, TopicReplication};
@@ -174,7 +175,9 @@ fn consumer(conn: &Conn, group: Option<&str>) -> Result<Cons, String> {
     c.set("enable.auto.commit", "false");
     c.set("enable.auto.offset.store", "false");
     c.set("auto.offset.reset", "earliest");
-    c.set("enable.partition.eof", "false");
+    // The end of a partition is told, also where its last record is no message
+    // (the mark of a transaction): without it a read would wait for nothing.
+    c.set("enable.partition.eof", "true");
     c.set("fetch.wait.max.ms", "100");
     c.set("allow.auto.create.topics", "false");
     c.create_with_context(Ctx::default())
@@ -546,6 +549,23 @@ pub enum From {
     Timestamp(i64),
     /// The last N of each partition, newest kept overall.
     Latest(i64),
+    /// Where an earlier read ended ([`Ask::starts`]).
+    Next,
+}
+
+/// What to read, and when it is enough.
+#[derive(Debug, Clone)]
+pub struct Ask {
+    pub from: From,
+    /// The next offset of each partition, for [`From::Next`].
+    pub starts: BTreeMap<i32, i64>,
+    /// Wait for new messages and give them as soon as some are there.
+    pub follow: bool,
+    pub limit: usize,
+    pub max_scan: u64,
+    /// Bytes of kept messages after which a read ends.
+    pub max_bytes: usize,
+    pub wait: Duration,
 }
 
 /// A raw message.
@@ -566,25 +586,30 @@ pub struct ReadStats {
     pub scanned: u64,
     pub reached_end: bool,
     pub timed_out: bool,
+    /// The person stopped it.
+    pub stopped: bool,
+    /// It held as much as one answer may.
+    pub full: bool,
     pub partitions: Vec<Value>,
 }
+
+/// How long a read that follows collects before it gives what is there.
+const GATHER: Duration = Duration::from_millis(800);
 
 /// Reads messages and hands each to `keep`, which returns whether it
 /// counted towards `limit`.
 ///
 /// # Errors
 /// No such topic, or the cluster cannot be reached.
-#[allow(clippy::too_many_arguments)]
 pub fn read(
     conn: &Conn,
     topic: &str,
     only: Option<&[i32]>,
-    from: From,
-    limit: usize,
-    max_scan: u64,
-    wait: Duration,
+    ask: &Ask,
+    stop: &AtomicBool,
     keep: &mut dyn FnMut(Raw) -> bool,
 ) -> Result<ReadStats, String> {
+    let from = ask.from;
     let c = consumer(conn, None)?;
     let t = one_topic(&c, conn, topic)?;
     let ids: Vec<i32> = t
@@ -614,7 +639,9 @@ pub fn read(
             }
         }
     }
+    let follow = ask.follow || from == From::End;
     let mut stats = ReadStats::default();
+    let mut spans: Vec<(i32, i64, i64, i64)> = Vec::new();
     let mut tpl = TopicPartitionList::new();
     let mut ends: BTreeMap<i32, i64> = BTreeMap::new();
     for p in &ids {
@@ -625,28 +652,51 @@ pub fn read(
             From::Offset(n) => n.clamp(lo, hi),
             From::Timestamp(_) => starts.get(p).copied().unwrap_or(hi).clamp(lo, hi),
             From::Latest(n) => (hi - n.max(0)).max(lo),
+            From::Next => ask.starts.get(p).copied().unwrap_or(hi).clamp(lo, hi),
         };
-        stats
-            .partitions
-            .push(json!({"partition": p, "low": lo, "high": hi, "start": start}));
-        if from == From::End || start < hi {
+        spans.push((*p, lo, hi, start));
+        if follow || start < hi {
             tpl.add_partition_offset(topic, *p, Offset::Offset(start))
                 .map_err(|e| e.to_string())?;
             ends.insert(*p, hi);
         }
     }
-    let follow = from == From::End;
+    // Where a later read goes on: after the last message that was looked at.
+    let mut next: BTreeMap<i32, i64> = spans.iter().map(|(p, _, _, s)| (*p, *s)).collect();
+    let told = |mut stats: ReadStats, next: &BTreeMap<i32, i64>| {
+        stats.partitions = spans
+            .iter()
+            .map(|(p, lo, hi, start)| {
+                json!({"partition": p, "low": lo, "high": hi, "start": start,
+                       "next": next.get(p).copied().unwrap_or(*start)})
+            })
+            .collect();
+        stats
+    };
     if ends.is_empty() {
         stats.reached_end = true;
-        return Ok(stats);
+        return Ok(told(stats, &next));
     }
     c.assign(&tpl)
         .map_err(|e| explain(conn, "reading", &e, c.served()))?;
-    let deadline = Instant::now() + wait;
+    let deadline = Instant::now() + ask.wait;
     let mut kept = 0usize;
+    let mut bytes = 0usize;
+    let mut first_kept: Option<Instant> = None;
     let mut pending: std::collections::BTreeSet<i32> = ends.keys().copied().collect();
     loop {
-        if kept >= limit || stats.scanned >= max_scan {
+        if stop.load(Ordering::Relaxed) {
+            stats.stopped = true;
+            break;
+        }
+        if kept >= ask.limit || stats.scanned >= ask.max_scan {
+            break;
+        }
+        if bytes >= ask.max_bytes {
+            stats.full = true;
+            break;
+        }
+        if follow && first_kept.is_some_and(|t| t.elapsed() >= GATHER) {
             break;
         }
         if !follow && pending.is_empty() {
@@ -659,8 +709,16 @@ pub fn read(
             break;
         }
         let Some(r) = c.poll((deadline - now).min(Duration::from_millis(200))) else {
+            // What came is shown now rather than with what may still come.
+            if follow && first_kept.is_some() {
+                break;
+            }
             continue;
         };
+        if let Err(KafkaError::PartitionEOF(p)) = r {
+            pending.remove(&p);
+            continue;
+        }
         let m = r.map_err(|e| explain(conn, "reading", &e, c.served()))?;
         stats.scanned += 1;
         let p = m.partition();
@@ -670,6 +728,7 @@ pub fn read(
         if !follow && ends.get(&p).is_some_and(|end| m.offset() >= *end) {
             continue;
         }
+        next.insert(p, m.offset() + 1);
         let (timestamp, ts_type) = match m.timestamp() {
             Timestamp::NotAvailable => (None, "none"),
             Timestamp::CreateTime(t) => (Some(t), "create"),
@@ -692,11 +751,14 @@ pub fn read(
             value: m.payload().map(<[u8]>::to_vec),
             headers,
         };
+        let size = raw.key.as_ref().map_or(0, Vec::len) + raw.value.as_ref().map_or(0, Vec::len);
         if keep(raw) {
             kept += 1;
+            bytes += size;
+            first_kept.get_or_insert_with(Instant::now);
         }
     }
-    Ok(stats)
+    Ok(told(stats, &next))
 }
 
 // ------------------------------------------------------------------ produce

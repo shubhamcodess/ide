@@ -24,6 +24,10 @@ const MAX_FILES: usize = 50_000;
 /// One place a topic is used.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Site {
+    /// The worktree the file is in.
+    pub root: String,
+    /// Its path there.
+    pub path: String,
     pub file: String,
     pub line: usize,
     /// `consumes`, `produces` or `config`.
@@ -341,6 +345,8 @@ pub fn scan(roots: &[PathBuf]) -> Links {
                     };
                     let expr = arg.as_str();
                     let site = Site {
+                        root: root.to_string_lossy().into_owned(),
+                        path: rel(p),
                         file: file_name(p),
                         line: line_of(t, all.start()),
                         role: pat.role,
@@ -397,6 +403,8 @@ pub fn scan(roots: &[PathBuf]) -> Links {
                         let names = r.placeholders(name).unwrap_or_default();
                         for n in names {
                             links.topics.entry(n).or_default().push(Site {
+                                root: root.to_string_lossy().into_owned(),
+                                path: rel(p),
                                 file: file_name(p),
                                 line,
                                 role,

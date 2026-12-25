@@ -48,6 +48,8 @@ pub const COMMANDS: &[&str] = &[
     "kafka.topic.create",
     "kafka.topic.delete",
     "kafka.consume",
+    "kafka.consume.stop",
+    "kafka.exports",
     "kafka.produce",
     "kafka.replay",
     "kafka.collection.save",
