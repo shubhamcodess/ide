@@ -254,6 +254,9 @@ agent edits and pull requests. No screen draws its own.
 | Values in the code | Quiet, after the line: where a name comes first, where it is given a value and where the program stands, never at each use, never for an object that says nothing of itself. Usages and the problem note step aside. |
 | Gutter | Number, one 18 px column for every icon (`editor/iconGutter.ts`; two on a line share it), fold, changes on a thin line where the code starts. A breakpoint takes the place of its number. Nothing gets a column of its own. |
 | Bookmarks | A small accent outline in the icon column, or its digit or letter in its place. The list has files as in To do; a row says the words given to it, else the line as code. |
+| Names and types in the line | Smaller, `fg-3`, no box and no colour. They are no text: the cursor passes them and they are not copied. A switch in Settings and in the editor's menu. |
+| Quick definition | A small window under the word with the code of the preview; ← and → step through implementations, Enter opens, Esc closes. |
+| Local history | As the history of a file: versions left, the difference right. A row says in words what happened; saves in a row and files of one action are one row that opens. A label has the bookmark's sign. |
 | Templates in the list | Below what the language server says, never in front of it: the word, what it does, *template* at the right, its text beside. A place to fill in is tinted with `accent-soft` until it is typed over. |
 | Several cursors | All blink; those that are not the main one at 60%. The bracket at the cursor and the one it belongs to have an `accent-soft` ground, no frame. |
 | Indent lines | 1 px, faint, from under a block's first line to its last; the one around the cursor is stronger. Not at the left edge, and not under a statement that only goes on. In the file tree one down each open folder, fainter. Each has a switch in Settings and as a command. |

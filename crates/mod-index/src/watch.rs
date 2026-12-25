@@ -14,7 +14,12 @@ use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
+/// More at once is a tool at work, such as another branch: Git has it.
+const MOST_TOLD: usize = 2000;
 const FLUSH_EVERY: Duration = Duration::from_secs(60);
+
+/// Hears which files changed, and which of them are new.
+pub(crate) type Told = Arc<dyn Fn(&Path, Vec<(String, bool)>) + Send + Sync>;
 
 /// Active watchers by worktree root.
 #[derive(Default)]
@@ -37,7 +42,13 @@ fn rel(root: &Path, path: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-fn apply(ix: &Indexer, root: &Path, paths: BTreeSet<PathBuf>, last_flush: &mut Instant) {
+fn apply(
+    ix: &Indexer,
+    root: &Path,
+    paths: BTreeSet<PathBuf>,
+    last_flush: &mut Instant,
+    told: &Told,
+) {
     let mut rescan = false;
     let mut rels = Vec::new();
     for p in paths {
@@ -55,12 +66,20 @@ fn apply(ix: &Indexer, root: &Path, paths: BTreeSet<PathBuf>, last_flush: &mut I
         }
         rels.push(r);
     }
-    let res = if rescan {
-        ix.index_worktree(root).map(|_| ())
-    } else if rels.is_empty() {
+    // By name first, so that it is known what changed; a scan does not say.
+    let named = if rels.is_empty() || (rescan && rels.len() > MOST_TOLD) {
         Ok(())
     } else {
-        ix.update_paths(root, &rels).map(|_| ())
+        ix.update_paths(root, &rels).map(|r| {
+            if !r.changed.is_empty() && r.changed.len() <= MOST_TOLD {
+                told(root, r.changed);
+            }
+        })
+    };
+    let res = if rescan {
+        ix.index_worktree(root).map(|_| ())
+    } else {
+        named
     };
     if let Err(e) = res {
         tracing::warn!(root = %root.display(), error = %e, "index update failed");
@@ -77,7 +96,7 @@ fn apply(ix: &Indexer, root: &Path, paths: BTreeSet<PathBuf>, last_flush: &mut I
 impl Watchers {
     /// Starts watching `root` (idempotent). Failures are logged: search
     /// still works, it just needs `index.refresh` after outside changes.
-    pub(crate) fn watch(&self, ix: &Arc<Indexer>, root: &Path) {
+    pub(crate) fn watch(&self, ix: &Arc<Indexer>, root: &Path, told: Told) {
         let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         if active.contains_key(root) {
             return;
@@ -106,7 +125,7 @@ impl Watchers {
                         Ok(DebouncedEventBatch::Events(events)) => {
                             let paths: BTreeSet<PathBuf> =
                                 events.into_iter().map(|e| e.path).collect();
-                            apply(&ix, &root_owned, paths, &mut last_flush);
+                            apply(&ix, &root_owned, paths, &mut last_flush, &told);
                         }
                         Ok(_) => {
                             // Events were missed: re-scan (cheap, contents are reused).

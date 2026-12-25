@@ -37,9 +37,11 @@ import { status } from "../core/rpc";
 import {
   autoSave,
   guideLines,
+  inlaysOn,
   readComments,
   readPages,
   setGuideLines,
+  setInlaysOn,
   setReadComments,
   setReadPages,
   setStickyLines,
@@ -315,6 +317,16 @@ export function Settings() {
       ),
     },
     {
+      key: "ui.editor.inlays",
+      section: "Editor",
+      title: "Parameter names and types in the code",
+      description:
+        "What a number, a text or null is for, and the type where the code leaves it out.",
+      control: () => (
+        <OnOff value={inlaysOn()} disabled={isLocked("ui.editor.inlays")} onPick={setInlaysOn} />
+      ),
+    },
+    {
       key: "ui.editor.authors",
       section: "Editor",
       title: "Authors above classes and methods",
@@ -471,6 +483,65 @@ export function Settings() {
         />
       ),
     },
+    {
+      key: "localhistory.enabled",
+      section: "Local history",
+      title: "Keep every version of files",
+      description:
+        "On this computer only, compressed, whoever changes them: this app, a terminal, Git or another program.",
+      control: () => (
+        <OnOff
+          value={effective("localhistory.enabled") !== false}
+          disabled={isLocked("localhistory.enabled")}
+          onPick={async (on) => {
+            if (await savePref("localhistory.enabled", on)) void refetch();
+          }}
+        />
+      ),
+    },
+    ...(
+      [
+        [
+          "localhistory.days",
+          "Days with every version",
+          "Older ones: the last of each hour for a month, then of each day for half a year. Labelled ones stay.",
+          7,
+          1,
+          180,
+        ],
+        [
+          "localhistory.max_mib",
+          "Most space it may take",
+          "In MB. The oldest versions go first.",
+          1024,
+          16,
+          1048576,
+        ],
+      ] as const
+    ).map(([key, title, description, or, min, max]) => ({
+      key,
+      section: "Local history",
+      title,
+      description,
+      control: () => (
+        <input
+          class="input mono value"
+          type="number"
+          min={min}
+          max={max}
+          step="1"
+          value={String(effective(key) ?? or)}
+          aria-label={title}
+          disabled={isLocked(key)}
+          onChange={async (e) => {
+            const v = e.currentTarget.valueAsNumber;
+            const ok = Number.isInteger(v) && v >= min && v <= max;
+            if (ok && (await savePref(key, v))) void refetch();
+            else e.currentTarget.value = String(effective(key) ?? or);
+          }}
+        />
+      ),
+    })),
     {
       key: "requests.timeout_seconds",
       section: "HTTP requests",

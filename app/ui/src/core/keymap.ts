@@ -84,6 +84,8 @@ function inCode(id: PresetId, mac: boolean): Binding[] {
       c("mod+alt+k", "bookmarks.toggle"),
       c("mod+alt+j", "bookmarks.previous"),
       c("mod+alt+l", "bookmarks.next"),
+      c("alt+f12", "nav.quickDefinition"),
+      c(mac ? "mod+delete" : "alt+delete", "code.safeDelete"),
     ];
   return [
     ...both,
@@ -103,6 +105,9 @@ function inCode(id: PresetId, mac: boolean): Binding[] {
     c("mod+shift+u", "edit.toggleCase"),
     c(mac ? "mod+alt+t" : "ctrl+alt+t", "edit.surround"),
     c("mod+j", "edit.template"),
+    c(mac ? "alt+space" : "ctrl+shift+i", "nav.quickDefinition"),
+    ...(mac ? [c("mod+y", "nav.quickDefinition")] : []),
+    c(mac ? "mod+delete" : "alt+delete", "code.safeDelete"),
     c(mac ? "ctrl+m" : "ctrl+shift+m", "edit.matchingBracket"),
     c(mac ? "f3" : "f11", "bookmarks.toggle"),
     c(mac ? "alt+f3" : "ctrl+f11", "bookmarks.named"),

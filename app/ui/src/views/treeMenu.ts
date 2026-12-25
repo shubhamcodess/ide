@@ -156,7 +156,22 @@ export function treeMenu(
   const kept = !t.dir && known.info ? keptItems(t, known.info) : [];
   if (kept.length) items.push("-", { label: "File", items: kept });
   const at = abs(t.root, t.path).replace(/\/$/, "");
-  items.push(...(kept.length ? [] : ["-" as const]), {
+  const past = (run: (m: typeof import("../editor/localHistory")) => void) => () =>
+    void import("../editor/localHistory").then(run);
+  if (!kept.length) items.push("-");
+  items.push(
+    t.dir
+      ? {
+          label: "Local history",
+          items: [
+            { label: "Show", run: past((m) => m.openLocalHistory(at, true)) },
+            { label: "Restore deleted files…", run: past((m) => void m.restoreDeleted(at)) },
+            { label: "Put a label…", run: past((m) => m.putLabel(at)) },
+          ],
+        }
+      : { label: "Local history", run: past((m) => m.openLocalHistory(at)) },
+  );
+  items.push({
     label: "Git",
     items: [
       ...(t.dir ? [] : [{ label: "History of the file", run: () => void openHistory(at) }]),

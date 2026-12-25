@@ -247,6 +247,7 @@ impl HostServices for Services {
             "cache" => Some(self.paths.cache.clone()),
             "toolchains" => Some(self.paths.toolchains.clone()),
             "settings" => Some(self.paths.settings.clone()),
+            "history" => Some(self.paths.history.clone()),
             _ => None,
         }
     }

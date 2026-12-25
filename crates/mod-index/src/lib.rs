@@ -188,7 +188,7 @@ impl IndexModule {
             json!({ "root": root, "ok": report.is_ok() }),
         );
         let report = report?;
-        self.watcher.watch(&ix, &root);
+        self.watcher.watch(&ix, &root, history(ctx));
         Ok(Some(report))
     }
 
@@ -223,6 +223,28 @@ impl IndexModule {
         }
         Ok(out)
     }
+}
+
+/// Changes by whatever hand go to local history (ADR-0086).
+fn history(ctx: &ModuleContext) -> watch::Told {
+    let ctx = ctx.clone();
+    let here = tokio::runtime::Handle::current();
+    Arc::new(move |root, changed| {
+        let (new, old): (Vec<_>, Vec<_>) = changed.into_iter().partition(|(_, new)| *new);
+        let (ctx, root) = (ctx.clone(), root.to_path_buf());
+        here.spawn(async move {
+            for (list, cause) in [(old, "outside"), (new, "created")] {
+                if list.is_empty() {
+                    continue;
+                }
+                let paths: Vec<String> = list.into_iter().map(|(p, _)| p).collect();
+                let what = json!({ "root": root, "paths": paths, "cause": cause });
+                if let Err(e) = ctx.invoke("localhistory.keep", what).await {
+                    tracing::debug!(error = %e, "no local history");
+                }
+            }
+        });
+    })
 }
 
 /// Worktree paths of a workspace (the active one when `ws` is `None`), or
@@ -295,7 +317,7 @@ impl Module for IndexModule {
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read", "cache:write"]),
                 process: false,
-                commands: Vec::new(),
+                commands: vec!["localhistory.keep".to_owned()],
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),

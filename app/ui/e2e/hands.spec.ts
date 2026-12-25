@@ -30,6 +30,16 @@ async function open(page: Page, saved: unknown[][] = [], effective = {}) {
       if (/^doc\.(issues|outline|folding)$/.test(method)) result = [];
       if (method === "doc.around") result = { around: [] };
       if (method === "settings.get") result = { effective, locked: [] };
+      if (method === "lsp.apply_edit") {
+        // Only edits of a whole text are made here.
+        const files = params.edit.changes.map((c: { path: string; edits: { text: string }[] }) => ({
+          path: c.path,
+          text: c.edits[0]?.text,
+          created: false,
+        }));
+        result = { files, deleted: [], renamed: [] };
+      }
+      if (method === "file.write") saved.push([params.path, params.text, params.what]);
       if (method === "settings.set") saved.push([params.key, params.value]);
       ws.send(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
     }),
@@ -140,4 +150,58 @@ test("a bookmark stays with its line and is kept; tabs are pinned and come back"
   await expect(tabs).toHaveCount(2);
   await page.locator(".bookmark-row").press("Delete");
   await expect(page.locator(".bookmarks")).toContainText("No bookmarks yet");
+});
+
+test("local history: what a version changed, and the version brought back", async ({ page }) => {
+  const saved: unknown[][] = [];
+  await open(page, saved);
+  const texts: Record<number, string> = { 1: "one = 1\n", 2: "one = 2\n" };
+  await page.exposeFunction("told", (m: string) => {
+    const { method, params } = JSON.parse(m);
+    if (method === "localhistory.timeline") {
+      const v = { path: "/pretend/a.conf", gone: false, size: 8 };
+      return JSON.stringify({
+        versions: [
+          { id: 2, at: 2_000_000, cause: "changed", action: "x", what: "Rename", ...v },
+          { id: 1, at: 1_000_000, cause: "saved", ...v },
+        ],
+        labels: [{ id: 5, path: "/pretend", at: 1_500_000, name: "before it" }],
+        more: false,
+      });
+    }
+    if (method === "localhistory.version")
+      return JSON.stringify({
+        text: texts[params.id],
+        previous: params.id === 2 && params.previous ? { text: texts[1] } : null,
+      });
+    return "{}";
+  });
+  await page.evaluate(() => {
+    const say = (window as unknown as { told: (m: string) => Promise<string> }).told;
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (text) {
+      const m = JSON.parse(String(text));
+      const method = String(m.params?.command ?? m.method);
+      if (!method.startsWith("localhistory.")) return send.call(this, text);
+      void say(JSON.stringify({ method, params: m.params?.params ?? m.params })).then((r) =>
+        this.onmessage?.(
+          new MessageEvent("message", {
+            data: JSON.stringify({ jsonrpc: "2.0", id: m.id, result: JSON.parse(r) }),
+          }),
+        ),
+      );
+    };
+  });
+  await run(page, "file.localHistory");
+  const rows = page.locator(".hist-row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("Rename");
+  await expect(rows.nth(1)).toContainText("before it");
+  await expect(rows.nth(2)).toContainText("Saved");
+  await expect(page.locator(".diff-host")).toContainText("one = 2");
+  await rows.nth(2).click();
+  await page.getByRole("button", { name: "Bring back", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("a.conf is as it was");
+  // Written as one named action, which local history keeps.
+  expect(saved).toEqual([["a.conf", "one = 1\n", "Bring a version back"]]);
 });

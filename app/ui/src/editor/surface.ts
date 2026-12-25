@@ -87,6 +87,7 @@ import { hotLines } from "./hotLines";
 import { hover, hoverAtCursor } from "./hover";
 import { iconGutter } from "./iconGutter";
 import { Inheritance, inheritGutter } from "./inherit";
+import { Inlays, inlayWords } from "./inlays";
 import { issueNote } from "./issueNote";
 import {
   currentIssues,
@@ -114,6 +115,7 @@ import {
   autoSave,
   gitTick,
   guideLines,
+  inlaysOn,
   openEditors,
   readComments,
   readPages,
@@ -178,6 +180,8 @@ export interface EditorSurface {
   /** Mark the word at the cursor while a lookup runs for it. */
   seeking(on: boolean): void;
   /** Screen position just under the cursor, for a popup. */
+  /** What the file declares, as last parsed. */
+  outline(): OutlineItem[];
   cursorPoint(): { x: number; y: number } | null;
   /** Open the hover card at the cursor. */
   hoverCard(): Promise<boolean>;
@@ -538,6 +542,7 @@ export async function openSurface(
             if (current) {
               arrows?.refresh();
               uses?.refresh();
+              inlays?.refresh();
             }
           },
           () => view.state.doc.toString(),
@@ -787,6 +792,7 @@ export async function openSurface(
         lsp ? inheritGutter(lsp, activate) : [],
         readSlot.of(reading()),
         usesSlot.of([]),
+        lsp ? inlayWords : [],
         springSlot.of([]),
         sqlSlot.of([]),
         runs ? [debugMarks(file), runGutter, coverMarks(file), hotLines(file)] : [],
@@ -956,6 +962,7 @@ export async function openSurface(
   let closed = false;
   const arrows = lsp ? new Inheritance(view, lsp) : null;
   const uses = lsp ? new UsageCounts(view, lsp) : null;
+  const inlays = lsp ? new Inlays(view, lsp) : null;
   let saved = view.state.doc;
   let reloading = false;
 
@@ -1126,6 +1133,9 @@ export async function openSurface(
       }),
     );
     createEffect(
+      on(inlaysOn, (shown) => (shown ? inlays?.refresh() : inlays?.clear()), { defer: true }),
+    );
+    createEffect(
       on(
         autoSave,
         () => {
@@ -1235,6 +1245,7 @@ export async function openSurface(
       if (!view.dom.isConnected) return;
       view.dispatch({ effects: setSeeking.of(w ? { from: w.from, to: w.to } : null) });
     },
+    outline: () => view.state.field(outlineState),
     cursorPoint() {
       const c = view.coordsAtPos(view.state.selection.main.head);
       return c ? { x: c.left, y: c.bottom + 4 } : null;
@@ -1335,6 +1346,7 @@ export async function openSurface(
       who?.destroy();
       arrows?.destroy();
       uses?.destroy();
+      inlays?.destroy();
       lsp?.dispose();
       if (openEditors.get(file) === surface) {
         openEditors.delete(file);

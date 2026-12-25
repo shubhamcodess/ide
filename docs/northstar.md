@@ -1535,7 +1535,9 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
   - *Checked:* in the window with a real daemon and the real Java and Kotlin servers, one file each, and a Java 8 project for types in place of `var`; browser tests with a made-up daemon; typing as fast as before.
   - *Found and fixed on the way:* Kotlin variables inside a function stood in the structure as members of the class, so that a method moved into the middle of another; a bookmark was lost when a file with unsaved text was opened again.
   - *Left of this half:* own templates for one framework, postfix words of one's own; a bookmark on a deleted line does not come back with undo. The JavaScript that loads first is 270 KB compressed, over the 250 KB of §24.6: 265 KB before this work, 5 KB from it. The VS Code keys were not tried by hand. Not checked on Windows and Linux.
-  - **Second half, next:** parameter names and inferred types in the line, quick definition, safe delete, local history.
+  - **Second half built 2026-12-26** (ADR-0086, D-242). For the product owner to try. *Built:* names of parameters and types the code leaves out in quiet letters in the line, with a switch; *Quick definition* in a small window that steps through implementations; *Safe delete*, which lists usages when there are any; *Local history* of a file or folder: every save, change of the app, change from outside, deleted and moved file; what a version changed or all since then; some lines, a version, a whole action or a folder at a time brought back; deleted files restored; labels; export and import without secrets; settings for on or off, days and size.
+  - *Checked:* in the window with a real daemon and the real Java and Kotlin servers; tests of the store and through the kernel; browser tests with a made-up daemon.
+  - *Left:* the cap knows no share of the disk; export and import tried by tests only, not in the app window; a file of another encoding comes back as UTF-8; no filter by cause. Not checked on Windows and Linux.
 
 **Part 4: around the service.**
   - `.http` files sent from the editor, with environments, through the HTTP client that is there; requests made from an OpenAPI file.
@@ -1821,6 +1823,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-239 | Entities and queries are read from the sources and one translator makes SQL of them or says why not; SQL in code is checked only against a connection that is open; drafts of migrations are files and never run; the SQL a service sends is read from its own log (ADR-0083) | 1, 2, 5 |
 | D-240 | What a database has beside tables is read from its own catalogue, name by name and on demand; rows leave for a file over a connection of their own, in the background; query books are kept by the window (ADR-0084) | 1, 2, 5 |
 | D-241 | What a selection grows by and which value stands before a dot come from the daemon's syntax tree; templates are ours with one's own as a setting; in the code a key of the app comes before the editor library's; bookmarks are a setting (ADR-0085) | 1, 2, 4 |
+| D-242 | Local history lies in one SQLite database without pack files, owned by one thread; the editor and the index tell it, no second watcher; bringing back is an ordinary change; names and types in the line come from the language servers (ADR-0086, supersedes the storage part of ADR-0037) | 1, 2, 3 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -2020,10 +2023,10 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 - ✓ (U6c part 3, 2026-12-26, ADR-0085) Multiple cursors and column selection (⌥-drag, ⌥⌘↓, select next occurrence ⌘D / ⌃G), expand/shrink selection (⌥↑ / ⌥↓), move line/statement up and down, duplicate line (⌘D in IntelliJ), delete line (⌘⌫), join lines, comment line/block, surround with (⌥⌘T), live templates and postfix completion (`.var`, `.for`, `.if`, `sout`), auto-close brackets and quotes, auto-indent on paste. ✓ Auto-indent on Enter and on typing a closing bracket, following the file's own indentation.
 - ○ Optimise imports on the fly (unambiguous imports added while typing; setting), gutter marks: overrides/implements (jump) ✓ (2026-12-22), fixes, run test/main, breakpoints, Git changes (added/modified/deleted with inline revert), bookmarks (F3) with mnemonic ✓ (2026-12-26).
 - ✓ Horizontal scroll at any width; word wrap toggle (corner button, VS Code ⌥Z) with hanging indent. ○ Wrap per file type, a right-margin wrap column.
-- ○ Inlay hints (parameter names, inferred types), code lens (usages count, authors), semantic highlighting from the server, matching bracket ✓ and scope highlight, whitespace and indent guides, rulers.
-- ✓ Change signature dialog. ○ Extract with in-place name editing; inline; move class/member; safe delete (with usages check); pull up / push down; introduce parameter/field/constant with choices.
-- ○ Quick documentation (F1 / ⌃J) with JavaDoc and source download; quick definition (⌥Space); type hierarchy and call hierarchy views (backend exists).
-- ○ Local history of every file (independent of Git), with diff and revert: designed in ADR-0037 (D-129), built at a later stage.
+- ✓ Inlay hints (parameter names, inferred types; U6c part 3, 2026-12-26). ○ Code lens (usages count, authors), semantic highlighting from the server, matching bracket ✓ and scope highlight, whitespace and indent guides, rulers.
+- ✓ Change signature dialog. ○ Extract with in-place name editing; inline; move class/member; safe delete (with usages check) ✓ (2026-12-26); pull up / push down; introduce parameter/field/constant with choices.
+- ○ Quick documentation (F1 / ⌃J) with JavaDoc and source download; quick definition (⌥Space) ✓ (2026-12-26); type hierarchy and call hierarchy views (backend exists).
+- ✓ (U6c part 3, 2026-12-26, ADR-0086) Local history of every file (independent of Git), with diff and revert.
 - ✓ Configuration files and scripts in colour with their problems, XML and YAML formatted, encodings, Java to Kotlin (FA4, 2026-12-23). ○ Schemas for JSON and YAML.
 - ○ Large files, minified files, binary files: graceful read-only views.
 - ○ An open tab whose file was deleted outside the app: mark it deleted (VS Code) or close it when clean (IntelliJ); today it shows a read error.

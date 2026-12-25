@@ -3,7 +3,6 @@
  * Its own chunk: the merge code loads only when a diff opens.
  */
 
-import { Text } from "@codemirror/state";
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
 import { keyFor } from "../core/keymap";
 import { openContextMenu } from "../core/menu";
@@ -22,13 +21,13 @@ import {
   type Side,
   talkOf,
 } from "../core/talk";
-import { applyEditSet, lastApplied, undoRefactoring } from "../editor/apply";
 import { type Block, type Hunk, type LineSel, linesAt, linesOfBlock } from "../editor/blocks";
 import { headOf, loadSides } from "../editor/compare";
 import { type BlockAction, type BlockEdit, type DiffHandle, showDiff } from "../editor/diffKit";
 import { setUnified, unified } from "../editor/diffLayout";
 import { diffLines } from "../editor/lineDiff";
 import { ReviewViews } from "../editor/ReviewViews";
+import { revertBlock } from "../editor/revertBlock";
 import { gitTick, openEditors, setGitTick } from "../editor/state";
 import { ofSide, talkMarks } from "../editor/talkMarks";
 import { Icon } from "../kit/icons";
@@ -139,46 +138,10 @@ export function Diff(props: ViewProps) {
     setGitTick(gitTick() + 1);
     return done;
   };
-  /** Puts the old text of a block back into the file; one undo brings the change back. */
   const revert = async (e: BlockEdit) => {
     const at = file();
     const text = sides()?.right;
-    if (!at || text === undefined) return;
-    const open = openEditors.get(at);
-    const wasSaved = open ? open.text() === open.savedText() : false;
-    const doc = Text.of(text.split(/\r?\n/));
-    const pos = (o: number) => {
-      const line = doc.lineAt(o);
-      return { line: line.number - 1, col: o - line.from };
-    };
-    const insert = text.includes("\r\n") ? e.insert.replace(/\n/g, "\r\n") : e.insert;
-    const edit = { range: { start: pos(e.from), end: pos(e.to) }, text: insert };
-    const done = await applyEditSet(
-      { changes: [{ kind: "text", path: at, edits: [edit] }], edits: 1, files: 1 },
-      "Revert block",
-      { expect: { [at]: text } },
-    );
-    if (!done) return;
-    const save = async () => {
-      if (wasSaved) await openEditors.get(at)?.save();
-      setGitTick(gitTick() + 1);
-    };
-    await save();
-    // Only the latest one can be taken back: an older undo would act on the wrong change.
-    const mine = lastApplied();
-    notify({
-      kind: "success",
-      text: "Block reverted.",
-      actions: [
-        {
-          label: "Undo",
-          run: () => {
-            if (lastApplied() === mine) void undoRefactoring().then(save);
-            else notify({ kind: "info", text: "A later change is undone first." });
-          },
-        },
-      ],
-    });
+    if (at && text !== undefined) await revertBlock(at, text, e);
   };
   /** The pull request this compares a file of, as a whole; comments go to its lines. */
   const prFile = createMemo<PrFile | null>(

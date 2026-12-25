@@ -345,6 +345,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(() => import("./work"), "Work"),
   },
+  localhistory: {
+    title: "Local history",
+    icon: "clock",
+    home: "main",
+    singleton: false,
+    component: pick(() => import("./localHistory"), "LocalHistory"),
+  },
   timeline: {
     title: "Timeline",
     icon: "clock",

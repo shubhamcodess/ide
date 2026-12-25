@@ -260,6 +260,8 @@ export async function applyEditSet(
 
   // 2. Change the files. Steps are kept so a failure part-way can be undone.
   const steps: Step[] = [];
+  /** All files of it are one entry in local history. */
+  const act = { action: crypto.randomUUID(), what: label };
   const announced: { path: string; kind: string }[] = [];
   const written = new Set<string>();
   try {
@@ -268,11 +270,11 @@ export async function applyEditSet(
       const [a, b] = [locate(from), locate(to)];
       if (!b || (!a && c.kind === "move")) throw new Error(`${from} is outside the open folder`);
       if (c.kind === "move" && a) {
-        await call("file.rename", { root: b.root, from: a.path, to: b.path });
+        await call("file.rename", { root: b.root, from: a.path, to: b.path, ...act });
         steps.push({ kind: "rename", root: b.root, from: a.path, to: b.path });
         announced.push({ path: from, kind: "deleted" });
       } else {
-        await call("file.copy", { root: b.root, from, to: b.path }, 120_000);
+        await call("file.copy", { root: b.root, from, to: b.path, ...act }, 120_000);
         steps.push({ kind: "made", root: b.root, path: b.path });
       }
       announced.push({ path: to, kind: "created" });
@@ -281,7 +283,7 @@ export async function applyEditSet(
       const a = locate(r.from);
       const b = locate(r.to);
       if (!a || !b) throw new Error(`${r.from} is outside the open folder`);
-      await call("file.rename", { root: a.root, from: a.path, to: b.path });
+      await call("file.rename", { root: a.root, from: a.path, to: b.path, ...act });
       steps.push({ kind: "rename", root: a.root, from: a.path, to: b.path });
       announced.push({ path: r.from, kind: "deleted" }, { path: r.to, kind: "created" });
       const v = versions.get(r.from);
@@ -313,6 +315,7 @@ export async function applyEditSet(
         text: f.text,
         expected_version: known ?? null,
         keep_eol: true,
+        ...act,
       });
       steps.push({
         kind: "write",
@@ -329,7 +332,7 @@ export async function applyEditSet(
       if (moved(p)) continue;
       const at = locate(p);
       if (!at) throw new Error(`${p} is outside the open folder`);
-      const d = await call<{ trash_id: string }>("file.delete", at);
+      const d = await call<{ trash_id: string }>("file.delete", { ...at, ...act });
       steps.push({ kind: "delete", trash: d.trash_id });
       announced.push({ path: p, kind: "deleted" });
     }
@@ -342,6 +345,7 @@ export async function applyEditSet(
     return 0;
   }
 
+  await typed(steps, act);
   // The tree and the tabs follow at once; the servers may be busy.
   for (const r of preview.renamed) followMove(r.from, r.to);
   for (const c of whole) if (c.kind === "move") followed(c.from ?? "", c.to ?? "");
@@ -391,6 +395,23 @@ export async function applyEditSet(
   }
   set.after?.();
   return Math.max(files, preview.renamed.length + whole.length);
+}
+
+/** Texts that changed in editors are not on disk yet: local history hears of them here. */
+async function typed(steps: Step[], act: { action: string; what: string }) {
+  const mine = steps.filter((s) => s.kind === "editor");
+  const root = ws()?.root;
+  if (!mine.length || !root) return;
+  const keep = (side: "before" | "after", more: object) => {
+    const at = mine.map((s) => ({ path: locate(s.file)?.path ?? "", text: s[side] }));
+    return call("localhistory.keep", { root, files: at.filter((f) => f.path), ...more });
+  };
+  try {
+    await keep("before", { cause: "before" });
+    await keep("after", { cause: "changed", ...act });
+  } catch {
+    // The change is made; undo works without it.
+  }
 }
 
 /**

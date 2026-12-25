@@ -32,6 +32,7 @@ import { Search } from "./shell/Search";
 import { SignatureSheet } from "./shell/SignatureSheet";
 import { Toasts } from "./shell/Toasts";
 import { TrustBar } from "./shell/TrustBar";
+import { QuickDefinition } from "./views/quickDefinition";
 import { Welcome } from "./views/welcome";
 
 const PHONE = "(max-width: 760px)";
@@ -224,6 +225,7 @@ export default function App() {
       <Show when={peek()}>
         <ValuePanel />
       </Show>
+      <QuickDefinition />
       <Show when={breakEdit()}>
         <BreakPanel />
       </Show>

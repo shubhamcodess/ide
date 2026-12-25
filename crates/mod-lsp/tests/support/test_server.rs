@@ -164,7 +164,7 @@ fn main() {
             ),
             "initialize" => reply(
                 &mut out,
-                json!({ "capabilities": { "textDocumentSync": 1, "hoverProvider": true, "definitionProvider": true, "completionProvider": {}, "implementationProvider": true, "typeDefinitionProvider": true, "callHierarchyProvider": true, "typeHierarchyProvider": true, "signatureHelpProvider": { "triggerCharacters": ["("] }, "codeActionProvider": { "resolveProvider": true }, "renameProvider": { "prepareProvider": true }, "documentFormattingProvider": true, "documentRangeFormattingProvider": true, "executeCommandProvider": { "commands": ["test.fix"] } }, "serverInfo": { "name": "test-server" } }),
+                json!({ "capabilities": { "textDocumentSync": 1, "hoverProvider": true, "definitionProvider": true, "completionProvider": {}, "implementationProvider": true, "typeDefinitionProvider": true, "callHierarchyProvider": true, "typeHierarchyProvider": true, "inlayHintProvider": true, "signatureHelpProvider": { "triggerCharacters": ["("] }, "codeActionProvider": { "resolveProvider": true }, "renameProvider": { "prepareProvider": true }, "documentFormattingProvider": true, "documentRangeFormattingProvider": true, "executeCommandProvider": { "commands": ["test.fix"] } }, "serverInfo": { "name": "test-server" } }),
             ),
             "textDocument/didOpen" => {
                 let text = p
@@ -198,6 +198,14 @@ fn main() {
                     json!({ "contents": { "kind": "markdown", "value": format!("hover {line}:{ch}") } }),
                 );
             }
+            // One in the lines asked for, one far outside of them.
+            "textDocument/inlayHint" => reply(
+                &mut out,
+                json!([
+                    { "position": { "line": 1, "character": 2 }, "label": ": String", "kind": 1 },
+                    { "position": { "line": 900, "character": 0 }, "label": "far:", "kind": 2 },
+                ]),
+            ),
             "textDocument/completion" => reply(
                 &mut out,
                 json!({ "isIncomplete": false, "items": [{ "label": "alpha" }, { "label": "beta" }, { "label": "gamma", "insertText": "gamma()" }] }),

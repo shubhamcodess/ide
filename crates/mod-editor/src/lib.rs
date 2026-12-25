@@ -27,6 +27,7 @@ mod files;
 mod nav;
 mod paths;
 mod review;
+mod versions;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,7 @@ use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use versions::Act;
 
 pub use review::ReviewProjector;
 
@@ -283,7 +285,8 @@ struct NoteList {
 pub struct EditorModule {
     registry: OnceLock<Arc<Registry>>,
     trash: OnceLock<PathBuf>,
-    docs: docs::Docs,
+    docs: Arc<docs::Docs>,
+    versions: versions::Watch,
     nav: nav::Navigation,
 }
 
@@ -353,13 +356,27 @@ impl EditorModule {
                 serde_json::to_value(t).map_err(|e| fail(e.to_string()))
             }
             "file.write" => {
+                let act = Act::of(&p);
                 let wp: files::WriteParams = params(p)?;
-                blocking(move || files::write(&wp)).await
+                let (root, path) = (wp.root.clone(), wp.path.clone());
+                versions::before(ctx, &root, &path).await;
+                let done = blocking(move || files::write(&wp)).await?;
+                let cause = if done["created"] == true {
+                    "created"
+                } else {
+                    "changed"
+                };
+                versions::seen(ctx, &root, &path, cause, &act).await;
+                Ok(done)
             }
             "file.create" => {
+                let act = Act::of(&p);
                 let c: CreateParams = params(p)?;
                 let (root, path, dir) = (c.root.clone(), c.path.clone(), c.dir);
                 blocking(move || files::create(&c.root, &c.path, c.text.as_deref(), c.dir)).await?;
+                if !dir {
+                    versions::seen(ctx, &root, &path, "created", &act).await;
+                }
                 ctx.record(
                     "file.created",
                     None,
@@ -369,9 +386,12 @@ impl EditorModule {
                 Ok(json!({ "path": paths::normal(&path) }))
             }
             "file.rename" => {
+                let act = Act::of(&p);
                 let r: RenameParams = params(p)?;
                 let (root, from, to) = (r.root.clone(), r.from.clone(), r.to.clone());
+                versions::before(ctx, &root, &from).await;
                 blocking(move || files::rename(&r.root, &r.from, &r.to)).await?;
+                versions::moved(ctx, &root, &from, &to, &act).await;
                 let ws = active_ws(ctx).await;
                 let canon = core_index::canonical(&root);
                 self.nav
@@ -385,9 +405,11 @@ impl EditorModule {
                 Ok(json!({ "path": paths::normal(&to) }))
             }
             "file.copy" => {
+                let act = Act::of(&p);
                 let r: RenameParams = params(p)?;
                 let (root, to) = (r.root.clone(), r.to.clone());
                 let dir = blocking(move || files::copy(&r.root, &r.from, &r.to)).await?;
+                versions::seen(ctx, &root, &to, "created", &act).await;
                 ctx.record(
                     "file.created",
                     None,
@@ -400,6 +422,7 @@ impl EditorModule {
                 let At { root, path } = params(p)?;
                 let r2 = root.clone();
                 let copy = blocking(move || files::duplicate(&r2, &path)).await?;
+                versions::seen(ctx, &root, &copy, "created", &Act::default()).await;
                 ctx.record(
                     "file.created",
                     None,
@@ -409,9 +432,12 @@ impl EditorModule {
                 Ok(json!({ "path": copy }))
             }
             "file.delete" => {
+                let act = Act::of(&p);
                 let At { root, path } = params(p)?;
                 let trash = self.trash()?;
+                versions::before(ctx, &root, &path).await;
                 let meta = blocking(move || files::delete(&trash, &root, &path)).await?;
+                versions::seen(ctx, &meta.root, &meta.path, "deleted", &act).await;
                 let ws = active_ws(ctx).await;
                 self.nav.with(&ws, |h| h.forget(&meta.root, &meta.path));
                 ctx.record(
@@ -426,6 +452,7 @@ impl EditorModule {
                 let Id { id } = params(p)?;
                 let trash = self.trash()?;
                 let meta = blocking(move || files::restore(&trash, &id)).await?;
+                versions::seen(ctx, &meta.root, &meta.path, "restored", &Act::default()).await;
                 ctx.record(
                     "file.restored",
                     None,
@@ -471,13 +498,17 @@ impl EditorModule {
             }
             "file.set" => {
                 let s: files::SetParams = params(p)?;
-                blocking(move || files::set(&s)).await
+                let (root, path) = s.at();
+                versions::before(ctx, &root, &path).await;
+                let done = blocking(move || files::set(&s)).await?;
+                versions::seen(ctx, &root, &path, "changed", &Act::default()).await;
+                Ok(done)
             }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }
 
-    async fn doc_cmd(&self, command: &str, p: Value) -> R<Value> {
+    async fn doc_cmd(&self, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
         match command {
             "doc.open" => {
                 let o: OpenParams = params(p)?;
@@ -512,10 +543,21 @@ impl EditorModule {
                 };
                 let registry = self.registry()?;
                 let text = files::line_ends(&text, false);
+                if disk_version.is_some() {
+                    // As it was before anyone changes it; the editor does not wait.
+                    let (ctx, root, path) = (ctx.clone(), root.clone(), path.clone());
+                    tokio::spawn(async move {
+                        versions::seen(&ctx, &root, &path, "opened", &Act::default()).await;
+                    });
+                }
                 self.docs
                     .open(&registry, root, path, text, (encoding, crlf), disk_version)
             }
-            "doc.edit" => self.docs.edit(&params(p)?),
+            "doc.edit" => {
+                let done = self.docs.edit(&params(p)?)?;
+                self.versions.typed(ctx, &self.docs);
+                Ok(done)
+            }
             "doc.tokens" => self.docs.tokens(&params(p)?),
             "doc.outline" | "doc.folding" | "doc.issues" | "doc.symbols" => {
                 let DocId { id } = params(p)?;
@@ -524,7 +566,10 @@ impl EditorModule {
             "doc.save" => {
                 let DocId { id } = params(p)?;
                 let wp = self.docs.content(id)?;
+                let (root, path) = (wp.root.clone(), wp.path.clone());
+                versions::before(ctx, &root, &path).await;
                 let res = blocking(move || files::write(&wp)).await?;
+                versions::seen(ctx, &root, &path, "saved", &Act::default()).await;
                 let version = res
                     .get("version")
                     .and_then(Value::as_str)
@@ -535,7 +580,9 @@ impl EditorModule {
             }
             "doc.close" => {
                 let DocId { id } = params(p)?;
-                Ok(json!({ "closed": self.docs.close(id) }))
+                let (closed, left) = self.docs.close(id);
+                versions::unsaved(ctx, left.into_iter().collect()).await;
+                Ok(json!({ "closed": closed }))
             }
             "doc.list" => Ok(json!({ "documents": self.docs.list() })),
             "doc.complete" => complete(&params(p)?),
@@ -804,7 +851,7 @@ impl Module for EditorModule {
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:write", "cache:write"]),
                 process: true,
-                commands: Vec::new(),
+                commands: strings(&["localhistory.keep", "localhistory.moved"]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
@@ -832,11 +879,15 @@ impl Module for EditorModule {
         Ok(())
     }
 
+    async fn deactivate(&self) {
+        self.versions.stop();
+    }
+
     async fn invoke(&self, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
         self.activate(ctx).await?;
         match command.split('.').next() {
             Some("file") => self.file_cmd(ctx, command, p).await,
-            Some("doc") => self.doc_cmd(command, p).await,
+            Some("doc") => self.doc_cmd(ctx, command, p).await,
             Some("nav") => self.nav_cmd(ctx, command, p).await,
             Some("diff") => self.diff_cmd(command, p).await,
             Some("review") => self.review_cmd(ctx, command, p).await,

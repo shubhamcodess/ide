@@ -107,6 +107,13 @@ export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[
     "-",
     ...(f
       ? ([
+          {
+            label: "Local history",
+            run: () =>
+              void import("../editor/localHistory").then((m) =>
+                m.openLocalHistory(abs(f.root, f.path)),
+              ),
+          },
           { label: "Copy path", run: () => void copy(abs(f.root, f.path)) },
           { label: "Copy relative path", run: () => void copy(f.path) },
           "-",

@@ -280,8 +280,20 @@ export async function findUsages(popup?: { x: number; y: number } | null) {
   if (popup) openContextMenu(popup.x, popup.y, await asMenu(name, all, () => fill(all)));
 }
 
+/** Usages that were found some other way, in the Usages view. */
+export function listUsages(name: string, items: Location[]) {
+  setReferences({ title: TITLE.references, items, name });
+  openView("references", { singleton: true, where: "bottom" });
+}
+
 /** A few usages as a menu: file, line and the code there. */
-async function asMenu(name: string, list: Location[], openAll: () => void): Promise<MenuEntry[]> {
+export async function asMenu(
+  name: string,
+  found: Location[],
+  openAll: () => void,
+  most = found.length,
+): Promise<MenuEntry[]> {
+  const list = found.slice(0, most);
   const texts = new Map<string, string[]>();
   for (const l of list) {
     const rel = relative(l.path);
@@ -301,7 +313,7 @@ async function asMenu(name: string, list: Location[], openAll: () => void): Prom
     };
   });
   return [
-    { label: `${list.length} ${list.length === 1 ? "usage" : "usages"} of ${name}`, heading: true },
+    { label: `${count(found.length, "usage")} of ${name}`, heading: true },
     ...entries,
     "-",
     { label: "Open in Usages", run: openAll },

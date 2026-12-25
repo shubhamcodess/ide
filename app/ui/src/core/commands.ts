@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { openBranches, openLog, withRepo } from "../editor/branches";
+import { quickDefinition } from "../editor/quickDefinition";
 import { setShowJobs } from "./background";
 
 /**
@@ -61,10 +62,12 @@ import {
   autoSave,
   compactPackages,
   guideLines,
+  inlaysOn,
   readComments,
   readPages,
   setCompactPackages,
   setGuideLines,
+  setInlaysOn,
   setReadComments,
   setReadPages,
   setRevealTick,
@@ -571,6 +574,33 @@ export function commands(): Command[] {
       },
     },
     {
+      id: "file.localHistory",
+      title: "Local history of the file",
+      category: "File",
+      run: () => {
+        const s = activeSurface();
+        if (s) void import("../editor/localHistory").then((m) => m.openLocalHistory(s.file));
+      },
+    },
+    {
+      id: "folder.localHistory",
+      title: "Local history of the open folder",
+      category: "File",
+      run: () => {
+        const root = ws()?.root;
+        if (root) void import("../editor/localHistory").then((m) => m.openLocalHistory(root, true));
+      },
+    },
+    {
+      id: "file.label",
+      title: "Put a label in local history",
+      category: "File",
+      run: () => {
+        const root = ws()?.root;
+        if (root) void import("../editor/localHistory").then((m) => m.putLabel(root));
+      },
+    },
+    {
       id: "git.fileTimeline",
       title: "Timeline of the file: when, how much, by whom",
       category: "Git",
@@ -608,6 +638,24 @@ export function commands(): Command[] {
       title: "Usage counts beside classes, methods and fields (on or off)",
       category: "View",
       run: () => setUsageCounts(!usageCounts()),
+    },
+    {
+      id: "editor.toggleInlays",
+      title: "Parameter names and types between the code (on or off)",
+      category: "View",
+      run: () => setInlaysOn(!inlaysOn()),
+    },
+    {
+      id: "nav.quickDefinition",
+      title: "Quick definition",
+      category: "Go",
+      run: () => void quickDefinition(),
+    },
+    {
+      id: "code.safeDelete",
+      title: "Safe delete",
+      category: "Code",
+      run: () => void import("../editor/safeDelete").then((m) => m.safeDelete()),
     },
     {
       id: "editor.toggleAutosave",

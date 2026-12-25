@@ -29,7 +29,8 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog, tool downloads, the Schema Registry and HTTP requests to applications or any address; OS TLS for corporate CAs | MIT/Apache-2.0 |
 | sha2 | SHA-256 of downloaded JDKs, language servers and the Java debugger (ADR-0017, ADR-0025); class-data archive names per classpath (ADR-0024) | MIT/Apache-2.0 |
 | flate2 (zlib-rs) | gzip for `.tar.gz` tool archives; pure-Rust backend, shared with zip | MIT/Apache-2.0 |
-| tar | unpacking `.tar.gz` JDK and JDT LS archives (links checked by us) | MIT/Apache-2.0 |
+| zstd (no default features) | pieces of local history compressed (ADR-0086); its C library is built for rdkafka already | MIT (library: BSD-3-Clause) |
+| tar | archives of local history (ADR-0086); unpacking `.tar.gz` JDK and JDT LS archives (links checked by us) | MIT/Apache-2.0 |
 | zip (deflate only) | unpacking Windows JDK and Kotlin server archives (links checked by us) | MIT |
 | winreg (Windows) | reading JDK install paths from the registry, read-only | MIT |
 | tree-sitter | incremental parsing for Tier 0 syntax (C core compiled with `cc`) | MIT |

@@ -128,6 +128,16 @@ async fn start_on_open_requests_idle_stop_and_warm_start() {
     )
     .await;
     assert_eq!(hover["text"], "hover 1:6");
+    let hints = call(
+        &k,
+        "lsp.inlays",
+        json!({ "path": file, "from": 0, "to": 5 }),
+    )
+    .await;
+    assert_eq!(hints["hints"].as_array().unwrap().len(), 1, "{hints}");
+    assert_eq!(hints["hints"][0]["line"], 1);
+    assert_eq!(hints["hints"][0]["kind"], "type");
+    assert_eq!(hints["hints"][0]["text"], "String");
     let comp = call(
         &k,
         "lsp.completion",

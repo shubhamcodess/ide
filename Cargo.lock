@@ -1145,6 +1145,7 @@ dependencies = [
  "mod-history",
  "mod-index",
  "mod-kafka",
+ "mod-localhistory",
  "mod-lsp",
  "mod-moves",
  "mod-pulls",
@@ -3390,6 +3391,29 @@ dependencies = [
  "core-syntax",
  "roxmltree",
  "tree-sitter-xml",
+]
+
+[[package]]
+name = "mod-localhistory"
+version = "0.1.0"
+dependencies = [
+ "core-index",
+ "core-kernel",
+ "core-secrets",
+ "core-settings",
+ "mod-editor",
+ "mod-index",
+ "plugin-sdk",
+ "rusqlite",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "zstd",
 ]
 
 [[package]]
@@ -8069,6 +8093,24 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zstd"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf06bd8162af0734b344780deb55b42a2429ae430870d13fcc12f238e880fe6e"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "8.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae42c0555055784c70058d19ba8e275528e8a99a706684868ace5da4e716a4ab"
+dependencies = [
+ "zstd-sys",
+]
 
 [[package]]
 name = "zstd-sys"

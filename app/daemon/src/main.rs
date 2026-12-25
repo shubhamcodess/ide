@@ -166,6 +166,9 @@ async fn run(args: Args) -> Result<(), String> {
     let (history, history_projectors) = mod_history::HistoryModule::bundle();
     config.modules.push(history);
     config.projectors.extend(history_projectors);
+    config
+        .modules
+        .push(mod_localhistory::LocalHistoryModule::bundle());
     let (run, run_projectors) = mod_run::RunModule::bundle();
     config.modules.push(run);
     config.projectors.extend(run_projectors);

@@ -399,6 +399,25 @@ input[type="checkbox"]:indeterminate::before {
 .cm-content.cm-lineWrapping {
   overflow-x: clip;
 }
+/* Names of parameters and types that the code leaves out. */
+.cm-inlay {
+  color: var(--c-fg-3);
+  font-family: var(--font-ui);
+  font-size: 0.86em;
+  line-height: 1;
+  white-space: pre;
+  cursor: default;
+  user-select: none;
+}
+.cm-inlay::before {
+  content: attr(data-text);
+}
+.cm-inlay.name {
+  margin-right: 0.45ch;
+}
+.cm-sticky .cm-inlay {
+  display: none;
+}
 /* How often a declaration is used, after its line. */
 .cm-uses {
   /* In the line, so it always follows the code, but without a width: it
@@ -533,6 +552,14 @@ input[type="checkbox"]:indeterminate::before {
 }
 .hist-by .hist-was {
   color: var(--c-warn);
+}
+.hist-row.inside {
+  padding-left: var(--sp-7);
+}
+.hist-twist {
+  display: inline-flex;
+  padding: 2px;
+  margin: -2px;
 }
 .hist-diff {
   display: flex;

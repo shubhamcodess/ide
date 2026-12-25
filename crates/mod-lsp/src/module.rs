@@ -19,6 +19,7 @@ mod actions;
 mod debug;
 mod files;
 mod inherit;
+mod inlays;
 mod interop;
 mod library;
 mod pull;
@@ -51,6 +52,7 @@ pub const COMMANDS: &[&str] = &[
     "lsp.inheritance",
     "lsp.relatives",
     "lsp.usages",
+    "lsp.inlays",
     "lsp.change_signature",
     "lsp.files_changed",
     "lsp.watch",
@@ -256,6 +258,9 @@ impl Handler for ServerHandler {
                 pushed.cursor = params.pointer("/selection/start").cloned();
             }
             return Ok(json!({ "success": shown }));
+        }
+        if method == "workspace/configuration" {
+            tracing::debug!(asked = %params, "the server asks for settings");
         }
         core_lsp::default_request(method, params, |section| match section {
             None => self.settings.clone(),
@@ -947,6 +952,7 @@ impl Inner {
                         "resolveSupport": { "properties": ["edit"] },
                     },
                     "rename": { "prepareSupport": true },
+                    "inlayHint": { "dynamicRegistration": false },
                     "formatting": { "dynamicRegistration": false },
                     "rangeFormatting": { "dynamicRegistration": false },
                 },
@@ -1061,6 +1067,8 @@ impl Inner {
                 // A change in one open file shows in the others.
                 "edit": { "validateAllOpenBuffersOnChanges": true },
                 "maven": { "downloadSources": false },
+                // Which of them are shown is decided in `inlays`.
+                "inlayHints": { "parameterNames": { "enabled": "all" } },
             }
         });
         if let Some(p) = &profile
@@ -1263,7 +1271,7 @@ impl Inner {
             )]
             .into(),
             workspace: workspace.clone(),
-            settings: json!({}),
+            settings: inlays::kotlin_settings(),
             // Its index is large: beside what else we keep for this worktree.
             init_options: json!({ "indexDir": dir.join("index") }),
             detail: json!({
@@ -1913,6 +1921,7 @@ impl Module for LspModule {
             "lsp.library" => inner.library(ctx, params(p)?).await,
             "lsp.inheritance" => inner.inheritance(params(p)?).await,
             "lsp.relatives" => inner.relatives(params(p)?).await,
+            "lsp.inlays" => inner.inlays(params(p)?).await,
             "lsp.usages" => inner.usages(params(p)?).await,
             "lsp.super" => inner.super_of(params(p)?).await,
             "lsp.rename" => inner.rename(ctx, params(p)?).await,

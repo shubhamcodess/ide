@@ -124,6 +124,10 @@ pub struct IndexReport {
     pub symbols: usize,
     /// Wall time.
     pub elapsed_ms: u64,
+    /// Files that say something else now, are new or are gone, and which of
+    /// them are new (after `update_paths` only).
+    #[serde(skip)]
+    pub changed: Vec<(String, bool)>,
 }
 
 /// One worktree's index status.
@@ -747,15 +751,21 @@ impl Indexer {
             for (p, ch) in changes {
                 match ch {
                     Some((oid, _)) => {
-                        let old = v.set(p, oid);
+                        let old = v.set(p.clone(), oid);
                         if old != Some(oid) {
+                            report.changed.push((p, old.is_none()));
                             adds.push(oid);
                             drops.extend(old);
                         } else {
                             report.reused += 1;
                         }
                     }
-                    None => drops.extend(v.remove(&p)),
+                    None => {
+                        if let Some(old) = v.remove(&p) {
+                            drops.push(old);
+                            report.changed.push((p, false));
+                        }
+                    }
                 }
             }
             report.files = v.files.len();

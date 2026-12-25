@@ -23,6 +23,8 @@ pub struct Paths {
     /// Tools installed per user: JDKs and language servers. Not a cache:
     /// deleting it removes installed tools.
     pub toolchains: PathBuf,
+    /// Versions of files (local history): not a cache, it cannot be made again.
+    pub history: PathBuf,
     /// Installed plugins.
     pub plugins: PathBuf,
     /// Rotating logs.
@@ -53,6 +55,7 @@ impl Paths {
             worktrees: j("ws"),
             cache: j("cache"),
             toolchains: j("toolchains"),
+            history: j("history"),
             plugins: j("plugins"),
             logs: j("logs"),
             run: j("run"),

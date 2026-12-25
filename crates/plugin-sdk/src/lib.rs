@@ -897,7 +897,8 @@ impl ModuleContext {
 
     /// A host data directory (`repos`, `worktrees`, `cache`, since API 1.3
     /// `toolchains`, and since API 1.5 `settings`, which modules only read:
-    /// org-managed files such as instruction files live there).
+    /// org-managed files such as instruction files live there), and `history`
+    /// for the versions of files.
     #[must_use]
     pub fn data_dir(&self, kind: &str) -> Option<std::path::PathBuf> {
         self.services.data_dir(kind)

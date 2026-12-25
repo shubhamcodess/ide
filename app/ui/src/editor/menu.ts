@@ -13,7 +13,7 @@ import { standsAt } from "./debug";
 import { type FileAt, type FileInfo, isJvm, isTest } from "./fileActions";
 import { isLibrary } from "./library";
 import type { LspFile } from "./lsp";
-import { usageCounts, whoAbove, whoAtLine } from "./state";
+import { inlaysOn, usageCounts, whoAbove, whoAtLine } from "./state";
 import { canComment } from "./talkMarks";
 import { isJava } from "./toKotlin";
 
@@ -63,6 +63,7 @@ export function editorMenu(
         code("Implementations", "nav.implementation"),
         code("Parent class or method", "nav.super"),
         code("Type definition", "nav.typeDefinition"),
+        code("Quick definition", "nav.quickDefinition"),
         code("Usages", "nav.usages"),
         ...(jvm
           ? [
@@ -84,6 +85,7 @@ export function editorMenu(
         "-",
         code("Rename…", "code.rename"),
         code("Change signature…", "code.changeSignature"),
+        ...(own ? [code("Safe delete", "code.safeDelete")] : []),
         ...(own && isJava(f.path)
           ? ["-" as const, { label: "Convert to Kotlin", command: "code.toKotlin" }]
           : []),
@@ -118,6 +120,7 @@ export function editorMenu(
         { label: "With clipboard", command: "edit.compareWithClipboard" },
       ],
     },
+    ...(own ? [{ label: "Local history", command: "file.localHistory" }] : []),
     {
       label: "Git",
       items: [
@@ -176,6 +179,10 @@ export function editorMenu(
           {
             label: usageCounts() ? "Hide usage counts" : "Show usage counts",
             command: "editor.toggleUsages",
+          },
+          {
+            label: inlaysOn() ? "Hide names and types" : "Show names and types",
+            command: "editor.toggleInlays",
           },
         ]
       : []),

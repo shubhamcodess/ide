@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::PoisonError;
+use std::time::{Duration, Instant};
 
 use core_syntax::{
     Document, FoldRange, OutlineItem, PlainDocument, Registry, SymbolDef, SyntaxIssue, TextEdit,
@@ -80,6 +81,8 @@ struct Open {
     encoding: Encoding,
     /// Disk version when opened or last saved.
     disk: Option<String>,
+    /// When it was typed in last, until that text is saved or kept.
+    typed: Option<Instant>,
 }
 
 /// Open documents by id.
@@ -193,6 +196,7 @@ impl Docs {
             crlf,
             encoding,
             disk,
+            typed: None,
         };
         let snap = snapshot(&o, id);
         self.open
@@ -229,6 +233,7 @@ impl Docs {
                 }
             }
             o.version += 1;
+            o.typed = Some(Instant::now());
             let issues = o.doc.as_ref().map_or(0, |d| d.issues().len());
             Ok(json!({ "version": o.version, "issues": issues }))
         })
@@ -296,16 +301,35 @@ impl Docs {
     pub(crate) fn saved(&self, id: u64, disk: String) -> R<()> {
         self.with(id, |o| {
             o.disk = Some(disk);
+            o.typed = None;
             Ok(())
         })
     }
 
-    pub(crate) fn close(&self, id: u64) -> bool {
-        self.open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&id)
-            .is_some()
+    /// Closes a document; its text where that was neither saved nor kept.
+    pub(crate) fn close(&self, id: u64) -> (bool, Option<Unsaved>) {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let gone = open.remove(&id);
+        let left = gone.as_ref().filter(|o| o.typed.is_some()).map(as_kept);
+        (gone.is_some(), left)
+    }
+
+    /// Whether some text is neither saved nor kept.
+    pub(crate) fn typed(&self) -> bool {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.values().any(|o| o.typed.is_some())
+    }
+
+    /// Unsaved text in which nothing was typed for a while; each only once.
+    pub(crate) fn idle(&self, since: Duration) -> Vec<Unsaved> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.values_mut()
+            .filter(|o| o.typed.is_some_and(|t| t.elapsed() >= since))
+            .map(|o| {
+                o.typed = None;
+                as_kept(o)
+            })
+            .collect()
     }
 
     pub(crate) fn list(&self) -> Value {
@@ -319,6 +343,18 @@ impl Docs {
         v.sort_by_key(|x| x.get("id").and_then(Value::as_u64));
         json!(v)
     }
+}
+
+/// Root, path and text as the file would have it.
+pub(crate) type Unsaved = (PathBuf, String, String);
+
+fn as_kept(o: &Open) -> Unsaved {
+    let text = if o.crlf {
+        files::line_ends(&o.text, true)
+    } else {
+        o.text.clone()
+    };
+    (o.root.clone(), o.path.clone(), text)
 }
 
 /// Applies edits to text with no language (no syntax tree).

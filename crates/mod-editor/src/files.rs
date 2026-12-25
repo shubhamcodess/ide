@@ -124,6 +124,12 @@ pub(crate) struct SetParams {
     executable: Option<bool>,
 }
 
+impl SetParams {
+    pub(crate) fn at(&self) -> (PathBuf, String) {
+        (self.root.clone(), self.path.clone())
+    }
+}
+
 /// Changes how a file is kept, not what it says.
 pub(crate) fn set(p: &SetParams) -> R<Value> {
     let full = inside(&p.root, &p.path)?;
