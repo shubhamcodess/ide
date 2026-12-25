@@ -172,7 +172,62 @@ fn way_of(engine: &str) -> Way {
 /// The statements of a text as `engine` reads them.
 #[must_use]
 pub fn split(sql: &str, engine: &str) -> Vec<Part> {
-    parts(sql, way_of(engine))
+    let mut out: Vec<Part> = Vec::new();
+    let mut open = 0;
+    for p in parts(sql, way_of(engine)) {
+        // The `;` in the body of a procedure ends a line of it, not the procedure.
+        if open > 0
+            && let Some(last) = out.last_mut()
+        {
+            open = blocks(&p.words, open);
+            last.to = p.to;
+            last.words.extend(p.words);
+            last.params.extend(p.params);
+            continue;
+        }
+        open = if has_body(&p.words) {
+            blocks(&p.words, 0)
+        } else {
+            0
+        };
+        out.push(p);
+    }
+    out
+}
+
+/// `create … procedure` and the like, whose body is made of statements.
+fn has_body(words: &[String]) -> bool {
+    matches!(words.first().map(String::as_str), Some("create" | "alter"))
+        && words.iter().take(14).any(|w| {
+            matches!(
+                w.as_str(),
+                "procedure" | "function" | "trigger" | "event" | "package"
+            )
+        })
+}
+
+/// How many `begin … end` are open behind `words`, when `open` were before.
+fn blocks(words: &[String], open: usize) -> usize {
+    let mut open = open;
+    let mut it = words.iter().map(String::as_str).peekable();
+    while let Some(w) = it.next() {
+        match w {
+            "begin" | "case" => open += 1,
+            "end" => match it.peek() {
+                Some(&("if" | "loop" | "while" | "repeat" | "for")) => {
+                    it.next();
+                }
+                n => {
+                    if n == Some(&"case") {
+                        it.next();
+                    }
+                    open = open.saturating_sub(1);
+                }
+            },
+            _ => {}
+        }
+    }
+    open
 }
 
 /// What a parameter is given.
@@ -343,9 +398,20 @@ pub fn may_read(sql: &str, held: bool) -> Result<(), String> {
 ///
 /// # Errors
 /// Why it may not.
-pub fn may_write(sql: &str) -> Result<(), String> {
-    for way in ways() {
-        let words = one(sql, way)?;
+pub fn may_write(sql: &str, engine: &str) -> Result<(), String> {
+    // Of a database that is known, only its own reading counts: the body of a
+    // function would be several statements to another.
+    let readings: Vec<Vec<String>> = if engine.is_empty() {
+        ways().map(|w| one(sql, w)).collect::<Result<_, _>>()?
+    } else {
+        let mut all = split(sql, engine);
+        match all.len() {
+            1 => vec![all.remove(0).words],
+            0 => return Err("there is no statement".to_owned()),
+            _ => return Err("one statement at a time".to_owned()),
+        }
+    };
+    for words in readings {
         let first = words.first().map_or("", String::as_str);
         if CONTROL.contains(&first) {
             return Err(format!(
@@ -370,9 +436,10 @@ pub fn hits_all(sql: &str) -> bool {
 /// The first word, for the ledger: what kind of change it was.
 #[must_use]
 pub fn kind(sql: &str) -> String {
+    // The first word is the same in every reading.
     ways()
         .next()
-        .and_then(|w| one(sql, w).ok())
+        .and_then(|w| statements(sql, w).into_iter().next())
         .and_then(|w| w.into_iter().next())
         .unwrap_or_default()
 }
@@ -435,6 +502,25 @@ mod tests {
     }
 
     #[test]
+    fn a_body_belongs_to_its_procedure() {
+        let my = "create procedure p(in a int)\nbegin\n  if a > 1 then select 1; end if;\n  select case when a then 1 else 2 end;\nend;\nselect 2;";
+        let s = split(my, "mysql");
+        assert_eq!(s.len(), 2, "{s:?}");
+        assert!(my[s[0].from..s[0].to].ends_with("end"));
+        assert!(may_write(&my[s[0].from..s[0].to], "mysql").is_ok());
+        assert!(may_write(my, "mysql").is_err());
+        let pg = "create function f() returns int language plpgsql as $$ begin perform 1; return 1; end $$";
+        assert_eq!(split(pg, "postgresql").len(), 1);
+        assert!(may_write(pg, "postgresql").is_ok());
+        assert_eq!(kind(pg), "create");
+        let lite = "create trigger t after insert on a begin update a set n = 1 where id = new.id; end; select 1";
+        assert_eq!(split(lite, "sqlite").len(), 2);
+        for bad in ["commit", "delete from t; commit", "begin; delete from t"] {
+            assert!(may_write(bad, "postgresql").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn statements_have_places_and_parameters() {
         let s = "select 1; -- x\nselect a::text, ':no' from t where b = :b and c > :c_1;\n";
         let p = split(s, "postgresql");
@@ -480,9 +566,9 @@ mod tests {
 
     #[test]
     fn a_change_is_seen_for_what_it_is() {
-        assert!(may_write("update t set a = 1 where id = 2").is_ok());
-        assert!(may_write("commit").is_err());
-        assert!(may_write("delete from t; delete from u").is_err());
+        assert!(may_write("update t set a = 1 where id = 2", "").is_ok());
+        assert!(may_write("commit", "").is_err());
+        assert!(may_write("delete from t; delete from u", "").is_err());
         assert!(hits_all("DELETE FROM t"));
         assert!(hits_all("update t set a = 'where'"));
         assert!(!hits_all("update t set a = 1 where id = 2"));

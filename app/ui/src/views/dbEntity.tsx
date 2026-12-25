@@ -26,7 +26,7 @@ import { remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { Against } from "./dbAgainst";
 import type { Spot } from "./dbGrid";
-import { formOpen, Result, readingOut, sayRows, setFormOpen, Trouble } from "./dbResult";
+import { Export, formOpen, Result, readingOut, sayRows, setFormOpen, Trouble } from "./dbResult";
 import { SqlBox } from "./sqlBox";
 
 const [sqlOpen, setSqlOpen] = remembered("db.entitySql", true);
@@ -228,8 +228,8 @@ export function EntityView(props: {
         <button
           type="button"
           class="icon-btn db-back"
-          aria-label="Back to the tables"
-          title="Back to the tables"
+          aria-label="Back to the tree"
+          title="Back to the tree"
           onClick={() => props.back()}
         >
           <Icon name="chevron" size={13} class="turn" />
@@ -274,18 +274,6 @@ export function EntityView(props: {
           onClick={() => setFormOpen(!formOpen())}
         >
           Form
-        </button>
-        <button
-          type="button"
-          class="icon-btn"
-          title="Copy or save the rows"
-          aria-label="Copy or save the rows"
-          onClick={(e) => {
-            const b = e.currentTarget.getBoundingClientRect();
-            openContextMenu(b.left, b.bottom + 3, out(null), { back: e.currentTarget });
-          }}
-        >
-          <Icon name="more" size={14} />
         </button>
       </div>
       <div class="db-wish">
@@ -432,6 +420,8 @@ export function EntityView(props: {
                   ? sayRows(r)
                   : ""}
         </span>
+        <span class="grow" />
+        <Export disabled={!r.rows().length} entries={() => out(null)} />
       </div>
     </div>
   );

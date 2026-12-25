@@ -1,6 +1,15 @@
 /** The query pane: a text with names of the database at hand, its parameters, and what it gave. */
 import type { EditorView } from "@codemirror/view";
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  Show,
+  untrack,
+} from "solid-js";
 import {
   ask,
   type Cell,
@@ -18,15 +27,21 @@ import {
   tables,
 } from "../core/db";
 import {
+  addBook,
+  type Book,
+  bookOf,
+  booksOf,
   clearRan,
-  draftOf,
+  closeBook,
   type Given,
-  keepDraft,
+  keepBook,
   type Origin,
+  openBook,
   originOf,
   ranOn,
   remember,
   setWanted,
+  showBook,
   wanted,
 } from "../core/dbDraft";
 import { type Asked, given } from "../core/dbEntity";
@@ -35,13 +50,14 @@ import { offers, planOf, sorted, spokenOf, textOf } from "../core/dbSql";
 import { isMac, keyCaps } from "../core/keymap";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
+import { saveText } from "../core/os";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
 import { copyText } from "../editor/fileActions";
 import { Icon } from "../kit/icons";
 import { Locked } from "./db";
 import type { Spot } from "./dbGrid";
-import { formOpen, Result, readingOut, sayRows, setFormOpen, Trouble } from "./dbResult";
+import { Export, formOpen, Result, readingOut, sayRows, setFormOpen, Trouble } from "./dbResult";
 import { SqlBox } from "./sqlBox";
 
 /** What a parameter takes, in its empty box. */
@@ -61,30 +77,173 @@ interface Statement {
   all_rows: boolean;
 }
 
-/** What parameters were given, by connection: allowing changes opens it anew. Not kept on disk. */
+/** What parameters were given, by book: allowing changes opens it anew. Not kept on disk. */
 const givenTo: Record<string, Record<string, string | null>> = {};
 /** Where the cursor was: it says which statement runs, and must not go to another by itself. */
 const cursors: Record<string, { anchor: number; head: number }> = {};
 
+/** The books of a connection, one beside the other; each keeps its rows while another is looked at. */
 export function Query(props: { c: Conn }) {
+  const id = props.c.id;
+  const [seen, setSeen] = createSignal<string[]>([]);
+  createEffect(() => {
+    const k = openBook(id).key;
+    if (!untrack(seen).includes(k)) setSeen([...untrack(seen), k]);
+  });
+  const keys = createMemo(() => seen().filter((k) => bookOf(id, k)));
+  return (
+    <div class="db-page">
+      <Books c={props.c} />
+      <For each={keys()}>{(k) => <Pane c={props.c} book={k} open={openBook(id).key === k} />}</For>
+    </div>
+  );
+}
+
+const close = (id: string, b: Book) => {
+  const back = closeBook(id, b.key);
+  if (b.text.trim() && b.text !== b.saved)
+    notify({
+      kind: "info",
+      text: `${b.name} was closed.`,
+      actions: [{ label: "Open it again", run: back }],
+    });
+};
+
+function Books(props: { c: Conn }) {
+  const id = props.c.id;
+  const [naming, setNaming] = createSignal("");
+  const menu = (b: Book): MenuEntry[] => [
+    { label: "Rename…", run: () => setNaming(b.key) },
+    {
+      label: "Copy into a new one",
+      run: () => addBook(id, { name: `${b.name} copy`, text: b.text }),
+    },
+    "-",
+    { label: "Close", run: () => close(id, b) },
+    {
+      label: "Close the others",
+      disabled: booksOf(id).length < 2,
+      run: () => {
+        for (const x of booksOf(id)) if (x.key !== b.key) close(id, x);
+      },
+    },
+  ];
+  const named = (b: Book, name: string) => {
+    if (naming() !== b.key) return;
+    setNaming("");
+    if (name.trim()) keepBook(id, b.key, { name: name.trim().slice(0, 60) });
+  };
+  return (
+    <div class="db-books" role="tablist" aria-label="Queries">
+      <For each={booksOf(id).map((b) => b.key)}>
+        {(k) => (
+          <Show when={bookOf(id, k)}>
+            {(b) => (
+              <div class="db-book" classList={{ on: openBook(id).key === k }}>
+                <Show
+                  when={naming() === k}
+                  fallback={
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={openBook(id).key === k}
+                      class="truncate"
+                      title={
+                        b().file
+                          ? `${b().name}: ${b().file?.path}`
+                          : `${b().name}, kept on this computer`
+                      }
+                      onClick={() => showBook(id, k)}
+                      onDblClick={() => setNaming(k)}
+                      onAuxClick={(e) => e.button === 1 && close(id, b())}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        openContextMenu(e.clientX, e.clientY, menu(b()));
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "F2") setNaming(k);
+                        else return;
+                        e.preventDefault();
+                      }}
+                    >
+                      {b().name}
+                      {b().file && b().saved !== b().text ? " •" : ""}
+                    </button>
+                  }
+                >
+                  <input
+                    class="input"
+                    aria-label="Name of the query"
+                    value={b().name}
+                    spellcheck={false}
+                    ref={(el) =>
+                      queueMicrotask(() => {
+                        el.focus();
+                        el.select();
+                      })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") named(b(), e.currentTarget.value);
+                      else if (e.key === "Escape") setNaming("");
+                      else return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onBlur={(e) => named(b(), e.currentTarget.value)}
+                  />
+                </Show>
+                <button
+                  type="button"
+                  class="db-book-close"
+                  aria-label={`Close ${b().name}`}
+                  title="Close"
+                  onClick={() => close(id, b())}
+                >
+                  <Icon name="close" size={11} />
+                </button>
+              </div>
+            )}
+          </Show>
+        )}
+      </For>
+      <button
+        type="button"
+        class="icon-btn"
+        title="New query"
+        aria-label="New query"
+        onClick={() => addBook(id)}
+      >
+        <Icon name="plus" size={13} />
+      </button>
+    </div>
+  );
+}
+
+/** Words that begin something one can run. Half a word has no sign yet. */
+const RUNS =
+  /^(select|with|values|table|show|describe|desc|explain|insert|update|delete|merge|replace|upsert|create|alter|drop|truncate|call|exec|grant|revoke|comment|analyze|vacuum|reindex|refresh|pragma|do|rename|optimize|copy|cluster|check)$/i;
+
+function Pane(props: { c: Conn; book: string; open: boolean }) {
   const c = () => props.c;
   const id = c().id;
+  const own = `${id}\n${props.book}`;
+  const book = (): Book => bookOf(id, props.book) ?? { key: props.book, name: "Query", text: "" };
   const r = new Reader(id);
   onCleanup(() => void r.stop());
   let view: EditorView | undefined;
   onCleanup(() => {
     const at = view?.state.selection.main;
-    if (at) cursors[id] = { anchor: at.anchor, head: at.head };
+    if (at) cursors[own] = { anchor: at.anchor, head: at.head };
   });
-  const [text, setText] = createSignal(draftOf(id).text);
+  const [text, setText] = createSignal(book().text);
   const [at, setAt] = createSignal<Spot | null>(null);
   const [order, setOrder] = createSignal<{ column: string; down: boolean; i: number } | null>(null);
   const [words, setWords] = createSignal("");
   /** The parameters of the statement that waits for them, and what was given before. */
   const [params, setParams] = createSignal<string[]>([]);
-  const [values, setValues] = createSignal<Record<string, string | null>>(givenTo[id] ?? {});
+  const [values, setValues] = createSignal<Record<string, string | null>>(givenTo[own] ?? {});
   createEffect(() => {
-    givenTo[id] = values();
+    givenTo[own] = values();
   });
   const [failed, setFailed] = createSignal<unknown>(null);
   const [said, setSaid] = createSignal("");
@@ -93,7 +252,15 @@ export function Query(props: { c: Conn }) {
   const info = () => infos()[id];
   const input = (t: string) => {
     setText(t);
-    keepDraft(id, { ...draftOf(id), text: t });
+    keepBook(id, props.book, { text: t });
+  };
+  const starts = async (sql: string) => {
+    if (!sql.trim()) return [];
+    const all = await call<{ statements: { from: number; kind: string; runs: boolean }[] }>(
+      "db.statements",
+      { sql, engine: c().engine ?? "" },
+    );
+    return all.statements.filter((s) => s.runs && RUNS.test(s.kind)).map((s) => s.from);
   };
 
   // The columns of the tables that are spoken of are read once, while one writes.
@@ -223,7 +390,7 @@ export function Query(props: { c: Conn }) {
   // A text from elsewhere goes to the end of what is here, and is chosen.
   const take = () => {
     const w = wanted();
-    if (!view || w?.id !== id) return;
+    if (!view || w?.id !== id || !props.open) return;
     setWanted(null);
     const doc = view.state.doc;
     // What is here already is not written again.
@@ -244,7 +411,12 @@ export function Query(props: { c: Conn }) {
     view.focus();
     if (w.run) void run();
   };
-  createEffect(on(wanted, take, { defer: true }));
+  createEffect(on([wanted, () => props.open], take, { defer: true }));
+  /** The sign beside a statement: the cursor goes there, so that all that follows means this one. */
+  const runAt = (at?: number) => {
+    if (at !== undefined && view) view.dispatch({ selection: { anchor: at } });
+    void run();
+  };
 
   const rows = createMemo(() => {
     const w = words().trim().toLowerCase();
@@ -283,18 +455,20 @@ export function Query(props: { c: Conn }) {
     ]);
   };
   const out = (one: Spot | null): MenuEntry[] =>
-    readingOut(c(), r, { rows, name: "result", into: into(), one });
+    readingOut(c(), r, { rows, name: book().name, into: into(), one });
 
   // --- files ---------------------------------------------------------------
-  const file = () => draftOf(id).file;
-  const unsaved = () => !!file() && draftOf(id).saved !== text();
+  const file = () => book().file;
+  const unsaved = () => !!file() && book().saved !== text();
+  const short = (path: string) => (path.split("/").pop() ?? path).replace(/\.sql$/i, "");
   const openSql = () => {
     const use = async (f: { root: string; path: string }) => {
       try {
         const got = await call<{ text: string | null }>("file.read", f);
         const t = got.text ?? "";
-        setText(t);
-        keepDraft(id, { text: t, file: f, saved: t });
+        const has = booksOf(id).find((b) => b.file?.root === f.root && b.file.path === f.path);
+        if (has) showBook(id, has.key);
+        else addBook(id, { name: short(f.path), text: t, file: f, saved: t });
       } catch (e) {
         notify({ kind: "error", text: plainly(e).text });
       }
@@ -308,7 +482,7 @@ export function Query(props: { c: Conn }) {
         const files = got.files.filter((f) => /\.sql$/i.test(f.path));
         if (!files.length) return notify({ kind: "info", text: "There is no .sql file here." });
         openPicker({
-          title: "Open a .sql file in the query pane",
+          title: "Open a .sql file as a query",
           placeholder: "Name of a file",
           items: () =>
             files.map((f) => ({
@@ -326,7 +500,7 @@ export function Query(props: { c: Conn }) {
     if (f && !as) {
       try {
         const now = await call<{ text: string | null; version: string }>("file.read", f);
-        if (now.text !== draftOf(id).saved)
+        if (now.text !== book().saved)
           return notify({
             kind: "error",
             text: `${f.path} was changed elsewhere since you opened it. Save under another name.`,
@@ -337,7 +511,7 @@ export function Query(props: { c: Conn }) {
           expected_version: now.version,
           keep_eol: true,
         });
-        keepDraft(id, { ...draftOf(id), saved: text() });
+        keepBook(id, props.book, { saved: text() });
         notify({ kind: "success", text: `Saved ${f.path}` });
       } catch (e) {
         notify({ kind: "error", text: plainly(e).text });
@@ -348,7 +522,11 @@ export function Query(props: { c: Conn }) {
     openPicker({
       title: "Save the query as a file",
       placeholder: "Path in the project",
-      initial: f?.path ?? "queries/query.sql",
+      initial:
+        f?.path ??
+        `queries/${book()
+          .name.toLowerCase()
+          .replace(/[^\p{L}\p{N}]+/gu, "-")}.sql`,
       asTyped: true,
       items: (typed) => {
         const path = typed.trim().replace(/^[\\/]+/, "");
@@ -361,7 +539,11 @@ export function Query(props: { c: Conn }) {
                 run: () =>
                   void call("file.create", { root, path: name, text: text() })
                     .then(() => {
-                      keepDraft(id, { text: text(), file: { root, path: name }, saved: text() });
+                      keepBook(id, props.book, {
+                        name: /^Query \d+$/.test(book().name) ? short(name) : book().name,
+                        file: { root, path: name },
+                        saved: text(),
+                      });
                       notify({ kind: "success", text: `Saved ${name}` });
                     })
                     .catch((e) => notify({ kind: "error", text: plainly(e).text })),
@@ -394,19 +576,32 @@ export function Query(props: { c: Conn }) {
       b.bottom + 3,
       [
         { label: "Open a .sql file…", run: openSql },
+        "-",
         {
-          label: file() ? `Save ${file()?.path}` : "Save as a file…",
+          label: "Save under another name…",
           disabled: !text().trim(),
-          run: () => void saveSql(!file()),
+          run: () => void saveSql(true),
+        },
+        {
+          label: "Save a copy outside the project…",
+          disabled: !text().trim(),
+          run: () =>
+            void saveText(`${book().name}.sql`, text())
+              .then(
+                (at) =>
+                  at !== null &&
+                  notify({ kind: "success", text: `Saved${at ? ` to ${at}` : ""}.` }),
+              )
+              .catch((e) => notify({ kind: "error", text: plainly(e).text })),
         },
         ...(file()
           ? [
-              { label: "Save under another name…", run: () => void saveSql(true) },
-              { label: `Let go of ${file()?.path}`, run: () => keepDraft(id, { text: text() }) },
+              {
+                label: `Let go of ${file()?.path}`,
+                run: () => keepBook(id, props.book, { file: undefined, saved: undefined }),
+              },
             ]
           : []),
-        "-",
-        ...out(null),
       ],
       { back: e.currentTarget },
     );
@@ -414,7 +609,7 @@ export function Query(props: { c: Conn }) {
   const busy = () => writing() || r.busy() === "asks";
 
   return (
-    <div class="db-page">
+    <div class="db-page" classList={{ "db-hidden": !props.open }}>
       <div class="hier-head">
         <Show
           when={busy()}
@@ -449,6 +644,19 @@ export function Query(props: { c: Conn }) {
         <button type="button" class="btn ghost sm" disabled={!ranOn(id).length} onClick={before}>
           Ran before
         </button>
+        <button
+          type="button"
+          class="btn ghost sm"
+          disabled={!text().trim() || (!!file() && !unsaved())}
+          title={
+            file()
+              ? `Save ${file()?.path}`
+              : "Save as a .sql file of the project. The text itself is kept on this computer anyway."
+          }
+          onClick={() => void saveSql(!file())}
+        >
+          {file() ? "Save" : "Save…"}
+        </button>
         <Show when={file()}>
           {(f) => (
             <span class="meta truncate db-file" title={`${f().root}/${f().path}`}>
@@ -469,25 +677,21 @@ export function Query(props: { c: Conn }) {
         >
           Form
         </button>
-        <button
-          type="button"
-          class="icon-btn"
-          title="Files, copying and saving"
-          aria-label="Files, copying and saving"
-          onClick={more}
-        >
+        <button type="button" class="icon-btn" title="Files" aria-label="Files" onClick={more}>
           <Icon name="more" size={14} />
         </button>
       </div>
       <div class="db-text">
         <SqlBox
-          label={`Query on ${c().name}`}
+          label={`${book().name} on ${c().name}`}
           value={text()}
           onInput={input}
-          onRun={() => void run()}
+          onRun={runAt}
+          starts={starts}
+          onSave={() => text().trim() && void saveSql(!file())}
           ready={(v) => {
             view = v;
-            const was = cursors[id];
+            const was = cursors[own];
             if (was && Math.max(was.anchor, was.head) <= v.state.doc.length)
               v.dispatch({ selection: was, scrollIntoView: true });
             queueMicrotask(take);
@@ -646,6 +850,7 @@ export function Query(props: { c: Conn }) {
               }}
             />
           </label>
+          <Export disabled={!rows().length} entries={() => out(null)} />
         </Show>
       </div>
     </div>

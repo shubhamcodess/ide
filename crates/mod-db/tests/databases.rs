@@ -382,6 +382,7 @@ async fn a_sqlite_file_beside_its_service() {
                 "create table kinds (id text primary key);
                  insert into kinds values ('toy');
                  create table items (id integer primary key, name text not null, kind text references kinds(id), data blob);
+                 create trigger seen after delete on items begin select 1; end;
                  with recursive n(i) as (select 1 union all select i + 1 from n where i < 1200)
                  insert into items select i, 'item ' || i, 'toy', x'0102' from n;",
             )
@@ -397,6 +398,11 @@ async fn a_sqlite_file_beside_its_service() {
         .await;
         assert_eq!(d["key"], json!(["id"]), "{d}");
         assert_eq!(d["refers"][0]["table"], "kinds", "{d}");
+
+        let parts = json!({ "id": id, "schema": "", "table": "items", "view": false });
+        let parts = call(&k, "db.parts", parts).await;
+        assert_eq!(parts["triggers"][0]["name"], "seen", "{parts}");
+        assert_eq!(names(&k, &id, "trigger").await, ["seen"]);
 
         // Between two pages the service can write.
         let r = call(&k, "db.query", json!({ "id": id, "query": "q", "sql": "select * from items order by id", "limit": 500 })).await;
@@ -563,6 +569,170 @@ async fn what_cannot_be_opened_says_why() {
     k.shutdown().await.unwrap();
 }
 
+/// Names of one kind among all that a database has.
+async fn names(k: &Kernel, id: &str, kind: &str) -> Vec<String> {
+    let all = call(k, "db.objects", json!({ "id": id })).await;
+    assert_eq!(all["refused"], json!([]), "{all}");
+    all["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["kind"] == kind)
+        .map(|o| o["name"].as_str().unwrap().to_lowercase())
+        .collect()
+}
+
+/// Exports and gives the text of the file, which is gone afterwards.
+async fn exported(k: &Kernel, id: &str, sql: &str, form: &str) -> String {
+    let r = call(
+        k,
+        "db.export",
+        json!({ "id": id, "sql": sql, "form": form, "name": "x", "to": "x", "into": "t", "values": {} }),
+    )
+    .await;
+    for _ in 0..200 {
+        let all = call(k, "db.exports", json!({})).await;
+        let e = all["exports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == r["export"])
+            .unwrap()
+            .clone();
+        if e["state"] == "runs" {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            continue;
+        }
+        assert_eq!(e["state"], "done", "{e}");
+        let file = PathBuf::from(e["file"].as_str().unwrap());
+        let text = std::fs::read_to_string(&file).unwrap();
+        call(k, "db.export.stop", r.clone()).await;
+        assert!(!file.exists());
+        return text;
+    }
+    panic!("the export did not end");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn all_that_a_database_has_and_its_rows_as_files() {
+    if !ready() {
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    let url = format!(
+        "jdbc:h2:file:{}",
+        t.path().canonicalize().unwrap().join("stock").display()
+    );
+    h2_file(&url, "s3cret");
+    let k = start(t.path()).await;
+    let id = "own|stock";
+    call(&k, "db.save", json!({ "connection": { "id": id, "name": "stock", "url": url, "user": "sa", "writes": true } })).await;
+    call(&k, "db.secret.set", json!({ "id": id, "value": "s3cret" })).await;
+    call(
+        &k,
+        "db.write",
+        json!({ "id": id, "statements": [
+            "create table item (id int primary key, name varchar(40), price decimal(10,2), constraint dear check (price > 0))",
+            "create view cheap as select * from item where price < 10",
+            "create sequence label start with 7",
+            "insert into item select x, 'a|b ' || x, x from system_range(1, 1500)",
+        ]}),
+    )
+    .await;
+    assert_eq!(names(&k, id, "sequence").await, ["label"]);
+    let p = call(
+        &k,
+        "db.parts",
+        json!({ "id": id, "schema": "PUBLIC", "table": "ITEM", "view": false }),
+    )
+    .await;
+    let kinds: Vec<_> = p["constraints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["kind"].as_str().unwrap())
+        .collect();
+    assert!(
+        kinds.contains(&"primary key") && kinds.contains(&"check"),
+        "{p}"
+    );
+    let p = call(
+        &k,
+        "db.parts",
+        json!({ "id": id, "schema": "PUBLIC", "table": "CHEAP", "view": true }),
+    )
+    .await;
+    assert!(
+        p["made"].as_str().unwrap().to_lowercase().contains("item"),
+        "{p}"
+    );
+
+    // An open result goes on while the rows leave.
+    let sql = "select * from item order by id";
+    call(
+        &k,
+        "db.query",
+        json!({ "id": id, "query": "q", "sql": sql, "limit": 100 }),
+    )
+    .await;
+    let csv = exported(&k, id, sql, "csv").await;
+    assert_eq!(csv.lines().count(), 1501);
+    assert!(csv.starts_with("ID,NAME,PRICE\n1,a|b 1,1.00\n"), "{csv}");
+    let next = call(
+        &k,
+        "db.more",
+        json!({ "id": id, "query": "q", "limit": 10 }),
+    )
+    .await;
+    assert_eq!(next["rows"][0][0], "101");
+    let two = "select id, name from item where id < 3 order by id";
+    for (form, text) in [
+        ("tsv", "ID\tNAME\n1\ta|b 1\n2\ta|b 2\n"),
+        (
+            "json",
+            "[\n  {\"ID\": 1, \"NAME\": \"a|b 1\"},\n  {\"ID\": 2, \"NAME\": \"a|b 2\"}\n]\n",
+        ),
+        (
+            "jsonl",
+            "{\"ID\": 1, \"NAME\": \"a|b 1\"}\n{\"ID\": 2, \"NAME\": \"a|b 2\"}\n",
+        ),
+        (
+            "markdown",
+            "|  ID | NAME   |\n| --: | ------ |\n|   1 | a\\|b 1 |\n|   2 | a\\|b 2 |\n",
+        ),
+        (
+            "table",
+            " ID | NAME\n----+------\n  1 | a|b 1\n  2 | a|b 2\n",
+        ),
+        (
+            "insert",
+            "insert into t (\"ID\", \"NAME\") values (1, 'a|b 1');\ninsert into t (\"ID\", \"NAME\") values (2, 'a|b 2');\n",
+        ),
+    ] {
+        assert_eq!(exported(&k, id, two, form).await, text, "{form}");
+    }
+    // What changes something is no export.
+    assert!(
+        ask(&k, "db.export", json!({ "id": id, "sql": "delete from item", "form": "csv", "name": "x", "to": "x", "into": "t", "values": {} }))
+            .await
+            .is_err()
+    );
+    let s = call(
+        &k,
+        "db.statements",
+        json!({ "sql": "-- é\nselect 1;\n\nselect 2", "engine": "h2" }),
+    )
+    .await;
+    let from: Vec<_> = s["statements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["from"].as_u64().unwrap())
+        .collect();
+    assert_eq!(from, [5, 16], "{s}");
+    k.shutdown().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn postgresql_holds_by_itself() {
     let Ok(url) = std::env::var("DATABASE_TEST_URL") else {
@@ -614,11 +784,46 @@ async fn postgresql_holds_by_itself() {
     let wide = "select i, repeat('x', 300000) from generate_series(1, 500) i";
     let r = call(&k, "db.query", q(wide)).await;
     assert_eq!(r["rows"].as_array().unwrap().len(), 500);
+    // All that it has, and what one of them takes and says.
+    call(&k, "db.write", json!({ "id": id, "statements": [
+        "create or replace function held_up(p_by int default 1) returns int language sql as $$ select p_by + 1; $$",
+        "create or replace function held_on() returns trigger language plpgsql as $$ begin return new; end; $$",
+        "create trigger held_go before insert on held for each row execute function held_on()",
+    ] })).await;
+    assert!(
+        names(&k, id, "function")
+            .await
+            .contains(&"held_up".to_owned())
+    );
+    let all = call(&k, "db.objects", json!({ "id": id })).await;
+    let up = all["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["name"] == "held_up")
+        .unwrap();
+    let mut asked = up.clone();
+    asked["id"] = json!(id);
+    let look = call(&k, "db.object", asked).await;
+    assert_eq!(
+        (
+            &look["parameters"][0]["name"],
+            &look["parameters"][0]["default"]
+        ),
+        (&json!("p_by"), &json!("1")),
+        "{look}"
+    );
+    assert!(look["made"].as_str().unwrap().contains("p_by + 1"));
+    let parts = json!({ "id": id, "schema": "public", "table": "held", "view": false });
+    assert_eq!(
+        call(&k, "db.parts", parts).await["triggers"][0]["name"],
+        "held_go"
+    );
     // The database throws us out; the next query just connects again.
     call(
         &k,
         "db.write",
-        json!({ "id": id, "statements": ["drop table held"] }),
+        json!({ "id": id, "statements": ["drop table held", "drop function held_up", "drop function held_on"] }),
     )
     .await;
     k.shutdown().await.unwrap();

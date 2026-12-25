@@ -9,7 +9,9 @@
 //!
 //! Only the public plugin contract is used (rule M2).
 
+pub mod catalog;
 pub mod connection;
+mod export;
 pub mod found;
 mod helper;
 mod migrations;
@@ -37,11 +39,18 @@ pub const COMMANDS: &[&str] = &[
     "db.close",
     "db.tables",
     "db.table",
+    "db.objects",
+    "db.parts",
+    "db.object",
     "db.statement",
+    "db.statements",
     "db.query",
     "db.more",
     "db.stop",
     "db.write",
+    "db.export",
+    "db.exports",
+    "db.export.stop",
     "db.migrations",
 ];
 

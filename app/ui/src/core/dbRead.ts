@@ -4,8 +4,10 @@ import { ask, type Cell, type Column, plainly, type Table } from "./db";
 import type { Given } from "./dbDraft";
 import { rowsOf } from "./dbSql";
 
+/** What a look costs: a hundred rows. Who scrolls gets more at once. */
+export const FIRST = 100;
 export const PAGE = 500;
-/** What is kept of one result at the most; a file gets no more either. */
+/** What is kept of one result at the most; a file gets all of them. */
 export const MOST = 50_000;
 let ids = 0;
 
@@ -38,6 +40,9 @@ export class Reader {
     [this.asked, this.setAsked] = createSignal(false);
   }
 
+  /** What was asked last, to ask it again for a file. */
+  question = () => this.last;
+
   /** Gives whether rows came; one that was asked anew meanwhile counts for nothing. */
   async read(sql: string, values: Record<string, Given> = {}): Promise<boolean> {
     const mine = `q${++ids}`;
@@ -49,7 +54,7 @@ export class Reader {
       const r = await ask<{ columns: Column[]; rows: Cell[][]; more: boolean; ms: number }>(
         this.id,
         "db.query",
-        { query: mine, sql, limit: PAGE, values },
+        { query: mine, sql, limit: FIRST, values },
         3_600_000,
       );
       if (this.query !== mine) return false;

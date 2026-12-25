@@ -23,6 +23,13 @@ import {
   many,
   mayWrite,
   openTable,
+  type Parts,
+  parts,
+  partsOf,
+  plainly,
+  type Side,
+  setSide,
+  side,
   type Table,
   tables,
 } from "../core/db";
@@ -30,6 +37,7 @@ import { toQuery } from "../core/dbDraft";
 import { stopped, TableReader } from "../core/dbRead";
 import {
   countEdits,
+  countOf,
   cut,
   links,
   noEdits,
@@ -40,35 +48,59 @@ import {
   thisRow,
   whole,
 } from "../core/dbSql";
+import { constraintsOf, indexesOf, typeOf } from "../core/dbTree";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { copyText } from "../editor/fileActions";
 import { Icon } from "../kit/icons";
 import { Locked } from "./db";
 import type { Spot } from "./dbGrid";
-import { formOpen, Result, readingOut, sayRows, setFormOpen, Trouble } from "./dbResult";
+import { Export, formOpen, Result, readingOut, sayRows, setFormOpen, Trouble } from "./dbResult";
 import { SqlBox } from "./sqlBox";
-
-type Part = "rows" | "columns" | "create";
-const [part, setPart] = createSignal<Part>("rows");
 
 export function TableView(props: { c: Conn; table: Table; where: string; back: () => void }) {
   const c = () => props.c;
   const info = () => infos()[c().id];
   const quote = () => info()?.quote ?? '"';
   const detail = (): Detail | undefined => details()[`${c().id}\n${keyOf(props.table)}`];
+  const more = () => parts()[`${c().id}\n${keyOf(props.table)}\nparts`];
   const [failed, setFailed] = createSignal<unknown>(null);
   const look = () => {
     setFailed(null);
     detailOf(c().id, props.table).catch(setFailed);
   };
-  look();
+  // Also when the structure was read anew.
+  createEffect(on(detail, (d) => !d && !failed() && look()));
+  createEffect(() => {
+    if (!/^(constraints|triggers|create)$/.test(side()) || more()) return;
+    // What a database does not say is left out; the page says so.
+    partsOf(c().id, props.table).catch(() => setNoParts(true));
+  });
+  const [noParts, setNoParts] = createSignal(false);
+  /** All rows there are, once somebody wanted to know. */
+  const [total, setTotal] = createSignal<string | null>(null);
+  const [counting, setCounting] = createSignal(false);
+  const count = async () => {
+    setCounting(true);
+    try {
+      const v = await ask<{ value: Cell }>(c().id, "db.query", {
+        query: "count",
+        peek: true,
+        sql: countOf(props.table, quote(), r.where()),
+      });
+      setTotal(textOf(v.value));
+    } catch (e) {
+      notify({ kind: "error", text: plainly(e).text });
+    } finally {
+      setCounting(false);
+    }
+  };
   // The rows need no key and no columns first: both are asked, in the order of the wish.
   const r = new TableReader(c().id, props.table, quote(), props.where);
   onCleanup(() => void r.stop());
   let read = false;
   createEffect(
-    on(part, (p) => {
+    on(side, (p) => {
       if (p !== "rows" || read) return;
       read = true;
       void r.look();
@@ -104,6 +136,7 @@ export function TableView(props: { c: Conn; table: Table; where: string; back: (
   const again = () => {
     if (changed()) return notify({ kind: "info", text: "Save or drop your changes first." });
     setAt(null);
+    setTotal(null);
     void r.look();
   };
 
@@ -282,11 +315,18 @@ export function TableView(props: { c: Conn; table: Table; where: string; back: (
       sql: `select ${quoted(name, quote())} from ${whole(props.table, quote())} where ${only}`,
     }).then((v) => textOf(v.value));
   };
-  const PARTS: [Part, string][] = [
+  const go = (t: string, s: string | null) => {
+    const to = tables()[c().id]?.find((x) => x.name === t && (!s || x.schema === s));
+    if (to) openTable(to);
+  };
+  const SIDES: [Side, string][] = [
     ["rows", "Rows"],
     ["columns", "Columns"],
+    ["constraints", "Constraints"],
+    ["triggers", "Triggers"],
     ["create", "Statement"],
   ];
+  const made = () => more()?.made ?? detail()?.create ?? "";
 
   return (
     <div class="db-page">
@@ -294,8 +334,8 @@ export function TableView(props: { c: Conn; table: Table; where: string; back: (
         <button
           type="button"
           class="icon-btn db-back"
-          aria-label="Back to the tables"
-          title="Back to the tables"
+          aria-label="Back to the tree"
+          title="Back to the tree"
           onClick={() => props.back()}
         >
           <Icon name="chevron" size={13} class="turn" />
@@ -303,21 +343,21 @@ export function TableView(props: { c: Conn; table: Table; where: string; back: (
         <strong class="truncate db-title" title={keyOf(props.table)}>
           {props.table.name}
         </strong>
-        <For each={PARTS}>
+        <For each={SIDES}>
           {([id, label]) => (
             <button
               type="button"
               class="find-toggle"
-              classList={{ on: part() === id }}
-              aria-pressed={part() === id}
-              onClick={() => setPart(id)}
+              classList={{ on: side() === id }}
+              aria-pressed={side() === id}
+              onClick={() => setSide(id)}
             >
               {label}
             </button>
           )}
         </For>
         <span class="grow" />
-        <Show when={part() === "rows"}>
+        <Show when={side() === "rows"}>
           <Show
             when={locked(c())}
             fallback={
@@ -344,35 +384,13 @@ export function TableView(props: { c: Conn; table: Table; where: string; back: (
           >
             Form
           </button>
-          <button
-            type="button"
-            class="icon-btn"
-            title="Copy or save the rows"
-            aria-label="Copy or save the rows"
-            onClick={(e) => {
-              const b = e.currentTarget.getBoundingClientRect();
-              openContextMenu(
-                b.left,
-                b.bottom + 3,
-                readingOut(c(), r, {
-                  rows: r.rows,
-                  name: props.table.name,
-                  into: whole(props.table, quote()),
-                  one: null,
-                }),
-                { back: e.currentTarget },
-              );
-            }}
-          >
-            <Icon name="more" size={14} />
-          </button>
         </Show>
       </div>
       <Show when={failed()}>
         <Trouble of={failed()} again={look} />
       </Show>
       <Switch>
-        <Match when={part() === "rows"}>
+        <Match when={side() === "rows"}>
           <form
             class="db-where"
             onSubmit={(e) => {
@@ -486,15 +504,39 @@ export function TableView(props: { c: Conn; table: Table; where: string; back: (
             <Show
               when={changed()}
               fallback={
-                <span class="meta">
-                  {r.busy() === "asks"
-                    ? "Reading…"
-                    : stopped(r.failed()) && r.failed()
-                      ? "Stopped."
-                      : r.asked()
-                        ? sayRows(r)
-                        : ""}
-                </span>
+                <>
+                  <span class="meta truncate">
+                    {r.busy() === "asks"
+                      ? "Reading…"
+                      : stopped(r.failed()) && r.failed()
+                        ? "Stopped."
+                        : r.asked()
+                          ? sayRows(r, undefined, total())
+                          : ""}
+                  </span>
+                  <Show when={r.asked() && r.more() && !total()}>
+                    <button
+                      type="button"
+                      class="link"
+                      disabled={counting()}
+                      onClick={() => void count()}
+                    >
+                      {counting() ? "Counting…" : "Count all"}
+                    </button>
+                  </Show>
+                  <span class="grow" />
+                  <Export
+                    disabled={!r.rows().length}
+                    entries={() =>
+                      readingOut(c(), r, {
+                        rows: r.rows,
+                        name: props.table.name,
+                        into: whole(props.table, quote()),
+                        one: null,
+                      })
+                    }
+                  />
+                </>
               }
             >
               <span>{many(changed(), "row")} changed here, not in the database yet</span>
@@ -525,29 +567,53 @@ export function TableView(props: { c: Conn; table: Table; where: string; back: (
         <Match when={!detail()}>
           <div class="view-empty">{failed() ? "" : "Reading…"}</div>
         </Match>
-        <Match when={part() === "columns"}>
-          <Columns
-            d={detail() as Detail}
-            go={(t, s) => {
-              const to = tables()[c().id]?.find((x) => x.name === t && (!s || x.schema === s));
-              if (to) openTable(to);
-            }}
-          />
+        <Match when={side() === "columns"}>
+          <Columns d={detail() as Detail} go={go} />
         </Match>
-        <Match when={part() === "create"}>
-          <SqlBox
-            label={`Statement that makes ${props.table.name}`}
-            value={detail()?.create ?? ""}
-          />
+        <Match when={side() === "constraints"}>
+          <Constraints d={detail() as Detail} p={more()} go={go} reading={!more() && !noParts()} />
+        </Match>
+        <Match when={side() === "triggers"}>
+          <Show
+            when={more()?.triggers?.length}
+            fallback={
+              <div class="view-empty">
+                {!more() && !noParts()
+                  ? "Reading…"
+                  : more()?.triggers
+                    ? "It has no triggers."
+                    : "This database does not say what triggers there are."}
+              </div>
+            }
+          >
+            <div class="scroll db-columns">
+              <For each={more()?.triggers}>
+                {(t) => (
+                  <section class="db-trigger">
+                    <h3 class="section-label">
+                      <span class="mono selectable">{t.name}</span>
+                      <span class="meta">{t.note}</span>
+                    </h3>
+                    <pre class="mono selectable">{t.text}</pre>
+                  </section>
+                )}
+              </For>
+            </div>
+          </Show>
+        </Match>
+        <Match when={side() === "create"}>
+          <SqlBox label={`Statement that makes ${props.table.name}`} value={made()} />
           <div class="db-foot">
-            <span class="meta">
-              Written from what the database says; checks, triggers and grants are not in it.
+            <span class="meta truncate">
+              {more()?.made
+                ? "As the database keeps it."
+                : "Written from what the database says; checks, triggers and grants are not in it."}
             </span>
             <span class="grow" />
             <button
               type="button"
               class="btn sm"
-              onClick={() => void copyText(detail()?.create ?? "", "Statement copied")}
+              onClick={() => void copyText(made(), "Statement copied")}
             >
               Copy
             </button>
@@ -565,29 +631,15 @@ export function TableView(props: { c: Conn; table: Table; where: string; back: (
   );
 }
 
-function Columns(props: { d: Detail; go: (table: string, schema: string | null) => void }) {
+type Go = (table: string, schema: string | null) => void;
+const Link = (p: { l: ReturnType<typeof links>[number]; go: Go }) => (
+  <button type="button" class="link mono" onClick={() => p.go(p.l.table, p.l.schema)}>
+    {`${p.l.table} (${p.l.pairs.map((x) => x[1]).join(", ")})`}
+  </button>
+);
+
+function Columns(props: { d: Detail; go: Go }) {
   const refs = createMemo(() => links(props.d.refers));
-  const back = createMemo(() =>
-    links(props.d.referred.map((k) => ({ ...k, column: k.to, to: k.column }))),
-  );
-  const size = (k: Detail["columns"][number]) =>
-    /char|numeric|decimal/i.test(k.type) && k.size > 0 && k.size < 1e9 && !k.type.includes("(")
-      ? `(${k.size}${/char/i.test(k.type) ? "" : `,${k.scale}`})`
-      : "";
-  const indexes = createMemo(() => {
-    const out = new Map<string, { unique: boolean; columns: string[] }>();
-    for (const i of props.d.indexes) {
-      const e = out.get(i.name) ?? { unique: i.unique, columns: [] };
-      if (i.column) e.columns.push(i.column);
-      out.set(i.name, e);
-    }
-    return [...out];
-  });
-  const Link = (p: { l: ReturnType<typeof links>[number]; far?: boolean }) => (
-    <button type="button" class="link mono" onClick={() => props.go(p.l.table, p.l.schema)}>
-      {`${p.l.table} (${p.l.pairs.map((x) => x[1]).join(", ")})`}
-    </button>
-  );
   return (
     <div class="scroll db-columns">
       <table>
@@ -611,12 +663,12 @@ function Columns(props: { d: Detail; go: (table: string, schema: string | null) 
                     <Icon name="key" size={11} class="db-key" />
                   </Show>
                 </td>
-                <td class="mono">{k.type + size(k)}</td>
+                <td class="mono">{typeOf(k)}</td>
                 <td class="quiet">{k.null ? "may be null" : "never"}</td>
                 <td class="mono selectable">{k.default ?? ""}</td>
                 <td>
                   <For each={refs().filter((l) => l.pairs[0]?.[0] === k.name)}>
-                    {(l) => <Link l={l} />}
+                    {(l) => <Link l={l} go={props.go} />}
                   </For>
                 </td>
                 <td class="quiet wrap">{k.note ?? ""}</td>
@@ -625,27 +677,77 @@ function Columns(props: { d: Detail; go: (table: string, schema: string | null) 
           </For>
         </tbody>
       </table>
-      <Show when={indexes().length}>
-        <h3 class="section-label">Indexes</h3>
-        <For each={indexes()}>
-          {([name, i]) => (
-            <p class="db-index">
-              <span class="mono selectable">{name}</span>
-              <span class="mono">{i.columns.join(", ")}</span>
-              <span class="meta">{i.unique ? "unique" : ""}</span>
-            </p>
-          )}
-        </For>
-      </Show>
-      <Show when={back().length}>
-        <h3 class="section-label">Tables that point here</h3>
-        <For each={back()}>
-          {(l) => (
-            <p class="db-index">
-              <Link l={l} />
-            </p>
-          )}
-        </For>
+    </div>
+  );
+}
+
+/** What holds the rows together: constraints, indexes, and who points here. */
+function Constraints(props: { d: Detail; p: Parts | undefined; go: Go; reading: boolean }) {
+  const back = createMemo(() =>
+    links(props.d.referred.map((k) => ({ ...k, column: k.to, to: k.column }))),
+  );
+  const list = () => constraintsOf(props.d, props.p);
+  const indexes = () => indexesOf(props.d);
+  return (
+    <div class="scroll db-columns">
+      <Show
+        when={list().length || indexes().length || back().length}
+        fallback={<div class="view-empty">{props.reading ? "Reading…" : "It has none."}</div>}
+      >
+        <Show when={list().length}>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Constraint</th>
+                <th scope="col">Kind</th>
+                <th scope="col">Definition</th>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={list()}>
+                {(k) => (
+                  <tr>
+                    <td class="mono selectable">{k.name}</td>
+                    <td class="quiet">{k.kind}</td>
+                    <td class="mono selectable wrap">{k.text}</td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </Show>
+        <Show when={indexes().length}>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Index</th>
+                <th scope="col">Unique</th>
+                <th scope="col">Columns</th>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={indexes()}>
+                {(i) => (
+                  <tr>
+                    <td class="mono selectable">{i.name}</td>
+                    <td class="quiet">{i.unique ? "unique" : ""}</td>
+                    <td class="mono selectable">{i.columns.join(", ")}</td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </Show>
+        <Show when={back().length}>
+          <h3 class="section-label">Tables that point here</h3>
+          <For each={back()}>
+            {(l) => (
+              <p class="db-index">
+                <Link l={l} go={props.go} />
+              </p>
+            )}
+          </For>
+        </Show>
       </Show>
     </div>
   );

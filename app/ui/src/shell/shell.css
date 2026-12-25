@@ -801,7 +801,7 @@ body.dragging {
   color: var(--c-accent);
 }
 .app.phone {
-  grid-template-rows: var(--topbar-h) minmax(0, 1fr);
+  grid-template-rows: var(--topbar-h) auto minmax(0, 1fr);
 }
 .app.phone .statusbar,
 .app.phone .ctx {

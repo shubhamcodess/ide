@@ -16,6 +16,7 @@
 .db-head {
   flex: none;
   flex-wrap: wrap;
+  min-height: 35px;
 }
 .db-head.production,
 .db-ask.production {
@@ -224,7 +225,7 @@
   min-width: 0;
 }
 
-/* The tables at the left, what is chosen beside them */
+/* The tree at the left, what is chosen beside it */
 .db-body,
 .db-both {
   display: flex;
@@ -239,18 +240,51 @@
   min-width: 0;
   min-height: 0;
 }
-.db-side .row {
-  height: 24px;
-  min-height: 0;
-  padding: 0 var(--sp-4);
-}
-.db-search {
+.db-side-head {
+  display: flex;
   flex: none;
-  margin: var(--sp-2) var(--sp-3) 0;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-2) 0 var(--sp-3);
 }
-.db-schema {
+.db-side-head .fbox {
+  min-width: 0;
+}
+.db-node {
+  height: 24px;
+  gap: var(--sp-2);
+}
+.db-node > .icon {
+  flex: none;
+}
+.db-no-icon {
+  flex: none;
+  width: 13px;
+}
+.db-node.quiet .db-node-name {
+  color: var(--c-fg-2);
+}
+/* The name keeps its place; what is said of it gives way first. */
+.db-node-name {
+  flex: 0 1 auto;
+}
+.db-node > .meta {
+  flex: 1 100 0;
+  min-width: 0;
+}
+.db-turn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--c-fg-3);
-  font-size: var(--fs-2);
+}
+.db-turn:hover {
+  color: var(--c-fg);
 }
 .db-shut {
   transform: rotate(-90deg);
@@ -531,6 +565,143 @@
 .db-param :is(.input, .select) {
   width: 160px;
   height: var(--control-h-sm);
+}
+
+.db-page.db-hidden {
+  display: none;
+}
+
+/* The queries of a connection */
+.db-books {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: var(--sp-2) var(--sp-3) 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+.db-book {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 72px;
+  max-width: 200px;
+  height: 24px;
+  border-radius: var(--radius-control);
+  color: var(--c-fg-3);
+}
+.db-book:hover {
+  background: var(--c-control);
+}
+.db-book.on {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+.db-book > [role="tab"] {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0 0 var(--sp-4);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-2);
+  text-align: left;
+}
+.db-book > .input {
+  width: 110px;
+  height: 20px;
+  margin: 0 2px;
+  font-size: var(--fs-2);
+}
+.db-book-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: 0 3px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: none;
+  color: var(--c-fg-3);
+  opacity: 0;
+}
+.db-book:is(:hover, .on, :focus-within) .db-book-close {
+  opacity: 1;
+}
+.db-book-close:hover {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+.db-run-gutter .cm-gutterElement {
+  display: flex;
+  align-items: flex-start;
+  padding: 0 2px;
+}
+.db-run-mark {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 1lh;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: none;
+  color: var(--c-ok);
+}
+.db-run-mark:hover {
+  background: var(--c-control-hover);
+}
+.db-export {
+  flex: none;
+}
+
+/* A routine, a sequence, a trigger */
+.db-columns.db-facts {
+  flex: 0 1 auto;
+  max-height: 50%;
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.db-columns.db-facts.alone {
+  flex: 1;
+  max-height: none;
+  border: 0;
+}
+.db-fact-list {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+}
+.db-fact-list > div {
+  display: flex;
+  gap: var(--sp-4);
+  min-height: 22px;
+}
+.db-fact-list dt {
+  flex: 0 0 140px;
+  color: var(--c-fg-3);
+}
+.db-fact-list dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.db-said {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+}
+.db-trigger pre {
+  margin: 0;
+  padding: 0 var(--sp-4) var(--sp-3);
+  font-size: var(--fs-code);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.db-columns table + table {
+  margin-top: var(--sp-5);
 }
 
 /* Columns of a table */

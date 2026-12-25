@@ -22,11 +22,15 @@ import {
   plainly,
   sayFrom,
   type Table,
+  type Thing,
 } from "../core/db";
+import { addBook, booksOf, closeBook, keepBook, openBook } from "../core/dbDraft";
 import { Reader, TableReader } from "../core/dbRead";
 import {
   type At,
+  callOf,
   countEdits,
+  type Form,
   isJson,
   links,
   literal,
@@ -42,6 +46,7 @@ import {
   typed,
   writeOut,
 } from "../core/dbSql";
+import { linesOf } from "../core/dbTree";
 import { hasPassword, idFor } from "../views/dbConnections";
 
 const conn = (o: Partial<Conn> = {}): Conn => ({
@@ -188,6 +193,104 @@ test("rows read out as CSV, JSON and statements keep what they say", () => {
     `insert into x ("n", "t", "j", "b") values (null, '', null, false);\n`,
   );
   expect(isJson("{oops}")).toBe(false);
+});
+
+test("the other forms are the same text as the helper writes to a file", () => {
+  // The same two rows and texts as in `crates/mod-db/tests/databases.rs`.
+  const columns = [col("ID", "number"), col("NAME", "text")];
+  const rows: Cell[][] = [
+    ["1", "a|b 1"],
+    ["2", "a|b 2"],
+  ];
+  const into = { name: "t", quote: '"', engine: "h2" };
+  const as = (f: Form) => writeOut(f, columns, rows, into);
+  expect(as("tsv")).toBe("ID\tNAME\n1\ta|b 1\n2\ta|b 2\n");
+  expect(as("jsonl")).toBe('{"ID": 1, "NAME": "a|b 1"}\n{"ID": 2, "NAME": "a|b 2"}\n');
+  expect(as("markdown")).toBe(
+    "|  ID | NAME   |\n| --: | ------ |\n|   1 | a\\|b 1 |\n|   2 | a\\|b 2 |\n",
+  );
+  expect(as("table")).toBe(" ID | NAME\n----+------\n  1 | a|b 1\n  2 | a|b 2\n");
+});
+
+test("a routine is called by its parameters", () => {
+  const t = (kind: string) => ({ schema: "stock", kind, name: "left_of" });
+  const look = {
+    parameters: [
+      { name: "p_item", way: "in" },
+      { name: "p_n", way: "out" },
+    ],
+  };
+  expect(callOf(t("function"), "postgresql", '"', look)).toBe("select stock.left_of(:p_item);");
+  expect(callOf(t("procedure"), "postgresql", '"', look)).toBe(
+    "call stock.left_of(:p_item, null);",
+  );
+  expect(callOf(t("sequence"), "postgresql", '"')).toBe("select nextval('stock.left_of');");
+  expect(callOf(t("trigger"), "postgresql", '"')).toBe("");
+});
+
+test("query books keep their names, and a closed one comes back", () => {
+  const id = "own|books";
+  expect(booksOf(id).map((b) => b.name)).toEqual(["Query 1"]);
+  keepBook(id, "1", { text: "select 1" });
+  const two = addBook(id, { text: "select 2" });
+  expect(openBook(id).name).toBe("Query 2");
+  const back = closeBook(id, "1");
+  expect(booksOf(id).map((b) => b.name)).toEqual(["Query 2"]);
+  // The free number is used again; the closed one still finds its place.
+  addBook(id);
+  back();
+  expect(booksOf(id).map((b) => [b.name, b.text])).toEqual([
+    ["Query 3", "select 1"],
+    ["Query 2", "select 2"],
+    ["Query 1", ""],
+  ]);
+  expect(new Set(booksOf(id).map((b) => b.key)).size).toBe(3);
+  for (const b of booksOf(id)) closeBook(id, b.key);
+  expect(booksOf(id)).toMatchObject([{ name: "Query 1", text: "" }]);
+  expect(two).toBe("2");
+});
+
+test("the tree shows the own schema first, and only what there is", () => {
+  const thing = (kind: string, name: string, schema = "shop"): Thing => ({
+    schema,
+    kind,
+    name,
+    of: null,
+    note: null,
+    key: null,
+  });
+  const has = (words: string, turned: string[] = []) =>
+    linesOf({
+      tables: [T("orders"), { ...T("open_orders"), kind: "VIEW" }, T("log", "audit")],
+      things: [thing("function", "left_of"), thing("sequence", "orders_seq")],
+      schema: "shop",
+      turned: new Set(turned),
+      words,
+      detail: () => undefined,
+      parts: () => undefined,
+      look: () => undefined,
+      failed: () => undefined,
+    }).map((n) => `${"  ".repeat(n.level)}${n.text}`);
+  expect(has("")).toEqual([
+    "shop",
+    "  Tables",
+    "    orders",
+    "  Views",
+    "  Functions",
+    "  Sequences",
+    "audit",
+  ]);
+  // Who looks for a name sees it wherever it is.
+  expect(has("ord")).toEqual([
+    "shop",
+    "  Tables",
+    "    orders",
+    "  Views",
+    "    open_orders",
+    "  Sequences",
+    "    orders_seq",
+  ]);
+  expect(has("", ["t|shop.orders"])).toContain("      Reading…");
 });
 
 test("numbers are put in order by size, nothing at the end", () => {

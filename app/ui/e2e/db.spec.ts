@@ -110,9 +110,44 @@ class Daemon {
           create: `create table shop.${p.table} ();\n`,
         };
       case "db.query":
-        return { columns: COLUMNS, rows: ROWS(0, 500), more: true, ms: 3 };
+        return { columns: COLUMNS, rows: ROWS(0, 100), more: true, ms: 3 };
       case "db.more":
-        return { rows: ROWS(500, 100), more: false };
+        return { rows: ROWS(100, 500), more: false };
+      case "db.objects":
+        return {
+          objects: [
+            { kind: "function", name: "left_of", note: "(p_item bigint) integer" },
+            { kind: "sequence", name: "orders_id_seq", note: "orders.id" },
+          ].map((o) => ({ schema: "shop", of: null, key: null, ...o })),
+          refused: [],
+        };
+      case "db.parts":
+        return {
+          constraints: [
+            { name: "orders_pkey", kind: "primary key", text: "PRIMARY KEY (id)" },
+            { name: "paid", kind: "check", text: "CHECK (total > 0)" },
+          ],
+          triggers: [{ name: "told", note: "tell()", text: "CREATE TRIGGER told" }],
+          made: null,
+        };
+      case "db.object":
+        return {
+          parameters: [{ name: "p_item", way: "in", type: "bigint", default: "" }],
+          facts: [["Gives", "integer"]],
+          made: "create function left_of",
+          refused: [],
+        };
+      case "db.statements": {
+        const sql = String(p.sql);
+        return {
+          statements: [...sql.matchAll(/(select|delete|selct)[^;]*/g)].map((m) => ({
+            from: m.index,
+            to: m.index + m[0].length,
+            kind: m[1],
+            runs: true,
+          })),
+        };
+      }
       case "db.write":
         return { changed: [1], ms: 2 };
       case "db.statement": {
@@ -158,6 +193,9 @@ async function openWith(page: Page, daemon: Daemon, last = DEV.id) {
   });
   await page.goto("/");
   await expect(page.locator(".statusbar")).toBeVisible();
+  await openView(page, last);
+}
+async function openView(page: Page, last: string) {
   await page.evaluate(async (last) => {
     const { openFolder, openView } = await import("/src/core/layout.ts" as string);
     const { choose } = await import("/src/core/db.ts" as string);
@@ -169,7 +207,7 @@ async function openWith(page: Page, daemon: Daemon, last = DEV.id) {
 const view = (page: Page) => page.locator(".db-view");
 const button = (page: Page, name: string) =>
   view(page).getByRole("button", { name, exact: true });
-const table = (page: Page, name: RegExp) => view(page).getByRole("option", { name });
+const table = (page: Page, name: RegExp) => view(page).getByRole("treeitem", { name });
 const cell = (page: Page, row: number, col: number) =>
   view(page).locator(".db-line").nth(row).getByRole("gridcell").nth(col);
 const foot = (page: Page) => view(page).locator(".db-foot");
@@ -178,7 +216,8 @@ test("rows come as one scrolls; a foreign key leads to its row", async ({ page }
   const daemon = new Daemon();
   await openWith(page, daemon);
   await table(page, /orders/).click();
-  await expect(foot(page)).toContainText("500 rows");
+  await expect(foot(page)).toContainText("100 rows");
+  expect(daemon.of("db.query")[0]).toMatchObject({ limit: 100 });
   expect(await view(page).locator(".db-line").count()).toBeLessThan(80);
   await view(page)
     .getByRole("grid")
@@ -218,7 +257,7 @@ test("a changed cell is a statement that is shown before it runs", async ({ page
   expect(daemon.of("db.write")[0]).toMatchObject({ id: DEV.id, statements: [sql], rows: 1 });
   // By its key the row stays where it was.
   await expect.poll(() => String(daemon.of("db.query").at(-1)?.sql)).toContain('order by "id"');
-  await expect(foot(page)).toContainText("500 rows");
+  await expect(foot(page)).toContainText("100 rows");
 });
 
 test("a refused change keeps what was typed", async ({ page }) => {
@@ -264,7 +303,7 @@ test("read only means that no cell opens and no change runs", async ({ page }) =
   const daemon = new Daemon();
   await openWith(page, daemon, READ.id);
   await table(page, /orders/).click();
-  await expect(foot(page)).toContainText("500 rows");
+  await expect(foot(page)).toContainText("100 rows");
   await cell(page, 1, 2).dblclick();
   await expect(view(page).getByLabel("New value of status")).toHaveCount(0);
   await button(page, "Query").click();
@@ -285,7 +324,7 @@ test("a parameter is asked for once, and a failure takes the old rows away", asy
   expect(daemon.of("db.query")).toHaveLength(0);
   await page.keyboard.type("5");
   await page.keyboard.press("Enter");
-  await expect(foot(page)).toContainText("500 rows");
+  await expect(foot(page)).toContainText("100 rows");
   expect(daemon.of("db.query")[0]).toMatchObject({ values: { id: "5" } });
   await button(page, "Plan").click();
   await expect.poll(() => String(daemon.of("db.query").at(-1)?.sql)).toMatch(/^explain select/);
@@ -359,14 +398,14 @@ test("a result that was let go is read again as far as it was", async ({ page })
     (window as unknown as { r: unknown }).r = r;
     return r.rows().length;
   }, DEV.id);
-  expect(seen).toBe(6500);
+  expect(seen).toBe(6100);
   gone = true;
   const after = await page.evaluate(async () => {
     const r = (window as unknown as { r: { next(): Promise<boolean>; rows(): string[][] } }).r;
     const first = r.rows()[0];
     const ok = await r.next();
     const rows = r.rows();
-    return [ok, rows.length >= 6500, new Set(rows.map((x) => x[0])).size === rows.length, rows[0] === first];
+    return [ok, rows.length >= 6100, new Set(rows.map((x) => x[0])).size === rows.length, rows[0] === first];
   });
   expect(after).toEqual([true, true, true, true]);
 });
@@ -397,6 +436,8 @@ test("a connection is written by its parts and tried before it is saved", async 
   await button(page, "Connections").click();
   await button(page, "Write one by hand").click();
   const v = view(page);
+  // It has nothing to do with the one that was looked at before.
+  await expect(v.locator(".db-head")).toHaveText("New connection");
   const box = (name: string) => v.getByLabel(name, { exact: true });
   await box("Database").fill("core");
   await expect(box("Address")).toHaveValue("jdbc:postgresql://localhost:5432/core");
@@ -427,4 +468,113 @@ test("a connection is written by its parts and tried before it is saved", async 
   await box("Address").fill("jdbc:postgresql://a:1,b:2/core");
   await box("User").click();
   await expect(box("Host")).toHaveCount(0);
+});
+
+test("the tree has more than tables, and opens what is asked for", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  const v = view(page);
+  await button(page, "Open Functions").click();
+  await button(page, "Open left_of").click();
+  await expect(table(page, /^p_item/)).toContainText("bigint");
+  await table(page, /left_of/).click();
+  await expect(v.locator(".db-main")).toContainText("Gives");
+  await expect(v.locator(".db-main")).toContainText("create function left_of");
+  await button(page, "Call it…").click();
+  await expect(v.locator(".cm-content").first()).toContainText("select shop.left_of(:p_item);");
+  await button(page, "Tables").click();
+  // Nothing of a table is read before it is opened.
+  expect(daemon.of("db.table")).toHaveLength(0);
+  await button(page, "Open orders").click();
+  await expect(table(page, /customer_id/)).toBeVisible();
+  await button(page, "Open Constraints").click();
+  await table(page, /paid/).click();
+  await expect(v.locator(".db-main")).toContainText("CHECK (total > 0)");
+  await v.getByLabel("Find in the database").fill("seq");
+  await expect(v.getByRole("treeitem")).toHaveCount(2);
+  await expect(table(page, /orders_id_seq/)).toBeVisible();
+});
+
+test("each query book has its own text and rows; each statement its sign", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  const v = view(page);
+  await button(page, "Query").click();
+  const text = v.locator(".cm-content:visible");
+  await text.click();
+  await page.keyboard.type("select 1;\nselct 2;\nselect 3");
+  const sign = v.locator(".db-run-mark:visible");
+  // The word that is none has no sign.
+  await expect(sign).toHaveCount(2);
+  await sign.nth(1).click();
+  await expect(foot(page)).toContainText("100 rows");
+  expect(daemon.of("db.statement").at(-1)?.at).toBe(19);
+  await button(page, "New query").click();
+  await expect(v.getByRole("tab", { name: "Query 2" })).toHaveAttribute("aria-selected", "true");
+  await expect(v.getByRole("grid")).toHaveCount(0);
+  await text.fill("select 4");
+  await v.getByRole("tab", { name: "Query 2" }).dblclick();
+  await v.getByLabel("Name of the query").fill("late orders");
+  await page.keyboard.press("Enter");
+  await v.getByRole("tab", { name: "Query 1" }).click();
+  await expect(text).toContainText("select 3");
+  await expect(v.getByRole("grid")).toBeVisible();
+  await button(page, "Close late orders").click();
+  await expect(v.getByRole("tab")).toHaveCount(1);
+  await page.getByRole("button", { name: "Open it again" }).first().click();
+  await expect(text).toContainText("select 4");
+  await page.reload();
+  await openView(page, DEV.id);
+  await button(page, "Query").click();
+  await expect(v.getByRole("tab", { name: "late orders" })).toBeVisible();
+});
+
+test("rows are saved and copied in the form one asks for", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  const pick = async (what: string, form: string) => {
+    await button(page, "Export").click();
+    await page.getByRole("menu").getByText(what, { exact: true }).click();
+    await page.getByRole("menu").getByText(form, { exact: true }).click();
+  };
+  await table(page, /orders/).click();
+  await expect(foot(page)).toContainText("100 rows");
+  // In a browser the rest is read here first.
+  const file = page.waitForEvent("download");
+  await pick("Save all rows to a file", "Markdown table");
+  expect((await file).suggestedFilename()).toBe("orders.md");
+  await expect(foot(page)).toContainText("600 rows");
+  // In the app the daemon does it, and the finished file goes where one said.
+  const said: string[][] = [];
+  await page.exposeFunction("said", (...a: string[]) => void said.push(a));
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__TAURI__ = {
+      core: {
+        invoke: async (c: string, a: { name?: string; from?: string; to?: string }) => {
+          await (w.said as (...x: string[]) => Promise<void>)(c, a.from ?? "", a.to ?? "");
+          return c === "choose_place" ? `/pretend/${a.name}` : null;
+        },
+      },
+    };
+  });
+  const old = daemon.answer.bind(daemon);
+  let looks = 0;
+  daemon.answer = (command, p) => {
+    if (command === "db.export") old(command, p);
+    if (command === "db.export") return { export: 4 };
+    if (command !== "db.exports") return old(command, p);
+    looks++;
+    const e = { id: 4, conn: DEV.id, name: "orders.csv", to: "/pretend/orders.csv" };
+    const now = { rows: 2_000_000, state: looks < 4 ? "runs" : "done", file: "/cache/4" };
+    return { exports: [{ ...e, ...now, why: null, ms: 9000 }] };
+  };
+  await button(page, "Read again").click();
+  await expect(foot(page)).toContainText("more as you scroll");
+  await pick("Save all rows to a file", "CSV");
+  await expect(page.locator(".statusbar")).toContainText("orders.csv, 2,000,000 rows");
+  await expect(page.getByText("2,000,000 rows saved to /pretend/orders.csv.").first()).toBeVisible();
+  expect(daemon.of("db.export")[0]).toMatchObject({ form: "csv", file: "orders.csv" });
+  expect(said.at(-1)).toEqual(["keep_file", "/cache/4", "/pretend/orders.csv"]);
+  await expect(page.locator(".statusbar")).not.toContainText("orders.csv");
 });

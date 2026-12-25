@@ -16,6 +16,8 @@ export interface Job {
   text: string;
   project: string;
   since: number;
+  /** For work that is no process of its own. */
+  stop?: () => void;
 }
 
 const WORDS: [RegExp, string][] = [
@@ -37,7 +39,10 @@ export const jobsOf = (list: Process[], now: number): Job[] =>
     }))
     .sort((a, b) => a.since - b.since);
 
-export const [jobs, setJobs] = createSignal<Job[]>([]);
+const [processes, setJobs] = createSignal<Job[]>([]);
+/** Work inside the daemon, such as an export of rows; whoever began it keeps this current. */
+export const [others, setOthers] = createSignal<Job[]>([]);
+export const jobs = createRoot(() => createMemo(() => [...others(), ...processes()]));
 /** The list over the status line. */
 export const [showJobs, setShowJobs] = createSignal(false);
 const [tick, setTick] = createSignal(0);
@@ -52,7 +57,7 @@ export const longJobs = createRoot(() =>
 
 export async function refreshJobs() {
   setJobs(jobsOf(await call<Process[]>("process.list"), Date.now()));
-  if (jobs().length) setTimeout(() => setTick((n) => n + 1), SHOWN_AFTER_MS + 50);
+  if (processes().length) setTimeout(() => setTick((n) => n + 1), SHOWN_AFTER_MS + 50);
 }
 let watching = false;
 let soon: ReturnType<typeof setTimeout> | undefined;
@@ -68,6 +73,7 @@ export function watchJobs() {
   });
 }
 export async function stopJob(j: Job) {
+  if (j.stop) return j.stop();
   try {
     await call("process.stop", { id: j.id }, 40_000);
   } catch (e) {

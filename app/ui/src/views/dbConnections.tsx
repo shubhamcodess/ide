@@ -22,6 +22,8 @@ import {
   sayWrites,
   setTab,
   shut,
+  type Tab,
+  tab,
 } from "../core/db";
 import {
   fileFor,
@@ -46,9 +48,11 @@ import { Select } from "../kit/Select";
 import { Mark } from "./db";
 import { Trouble } from "./dbResult";
 
-const [editing, setEditing] = createSignal<{ of?: Conn } | null>(null);
+const [editing, setEditing] = createSignal<{ of?: Conn; from: Tab } | null>(null);
+/** A new one is being written: it has nothing to do with the one that was looked at. */
+export const writing = () => !!editing() && !editing()?.of;
 export function editConn(of?: Conn) {
-  setEditing({ of });
+  setEditing({ of, from: tab() === "connections" ? (editing()?.from ?? "connections") : tab() });
   openDb("connections");
 }
 
@@ -202,7 +206,16 @@ export function Connections() {
         </div>
       }
     >
-      {(e) => <ConnForm of={e.of} done={() => setEditing(null)} />}
+      {(e) => (
+        <ConnForm
+          of={e.of}
+          done={(kept) => {
+            setEditing(null);
+            // Back to where one was, unless the new one is open now.
+            if (!kept) setTab(e.from);
+          }}
+        />
+      )}
     </Show>
   );
 }
@@ -261,7 +274,7 @@ interface Tried {
   version: string | null;
   ms: number;
 }
-function ConnForm(props: { of?: Conn; done: () => void }) {
+function ConnForm(props: { of?: Conn; done: (kept: boolean) => void }) {
   const c = props.of;
   const own = !c || !!c.own;
   const [form, setForm] = createStore({
@@ -382,7 +395,7 @@ function ConnForm(props: { of?: Conn; done: () => void }) {
         choose(id);
         setTab("tables");
       }
-      props.done();
+      props.done(true);
     } catch (e) {
       setError(e);
     } finally {
@@ -426,11 +439,11 @@ function ConnForm(props: { of?: Conn; done: () => void }) {
       onKeyDown={(e) => {
         if (e.key !== "Escape" || e.defaultPrevented) return;
         e.stopPropagation();
-        props.done();
+        props.done(false);
       }}
     >
       <div class="scroll org-form">
-        <h3>{c ? c.name : "New connection"}</h3>
+        <h3>{c ? c.name : "Where it is"}</h3>
         <Show when={c && !c.own}>
           <Row label="Found in">
             <p class="meta">{`${c ? sayFrom(c) : ""}: ${c?.url}`}</p>
@@ -616,7 +629,7 @@ function ConnForm(props: { of?: Conn; done: () => void }) {
             Only save
           </button>
         </Show>
-        <button type="button" class="btn ghost" onClick={() => props.done()}>
+        <button type="button" class="btn ghost" onClick={() => props.done(false)}>
           Cancel
         </button>
         <span class="grow" />

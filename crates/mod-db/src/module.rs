@@ -30,6 +30,7 @@ const KEY: (char, char) = ('\u{1}', '\u{2}');
 pub(crate) struct Inner {
     helper: tokio::sync::Mutex<Option<Arc<Helper>>>,
     opened: Mutex<HashMap<String, Arc<Opened>>>,
+    pub(crate) exports: Mutex<std::collections::BTreeMap<u64, crate::export::Export>>,
 }
 
 impl std::fmt::Debug for Inner {
@@ -40,10 +41,10 @@ impl std::fmt::Debug for Inner {
 
 /// A connection that the helper has.
 #[derive(Debug)]
-struct Opened {
+pub(crate) struct Opened {
     /// Refuses writes by itself.
-    held: bool,
-    engine: String,
+    pub(crate) held: bool,
+    pub(crate) engine: String,
     info: Value,
     /// What it was opened with, to see when a service got another address.
     url: String,
@@ -88,7 +89,7 @@ pub(crate) fn reaper(inner: &Arc<Inner>, ctx: &ModuleContext) -> tokio::task::Jo
 }
 
 pub(crate) async fn invoke(
-    inner: &Inner,
+    inner: &Arc<Inner>,
     ctx: &ModuleContext,
     command: &str,
     p: Value,
@@ -117,7 +118,11 @@ pub(crate) async fn invoke(
             ask(inner, ctx, &w.id, &["tables", &w.id, &w.schema]).await
         }
         "db.table" => table(inner, ctx, p).await,
+        "db.objects" => objects(inner, ctx, p).await,
+        "db.parts" => parts(inner, ctx, p).await,
+        "db.object" => object(inner, ctx, p).await,
         "db.statement" => statement(p),
+        "db.statements" => statements(p),
         "db.migrations" => read_migrations(p).await,
         "db.query" => query(inner, ctx, p).await,
         "db.more" => {
@@ -141,11 +146,14 @@ pub(crate) async fn invoke(
             }
         }
         "db.write" => write(inner, ctx, p).await,
+        "db.export" => crate::export::start(inner, ctx, p).await,
+        "db.exports" => Ok(crate::export::list(inner)),
+        "db.export.stop" => crate::export::stop(inner, p).await,
         other => Err(PluginError::UnknownCommand(other.to_owned())),
     }
 }
 
-fn said(f: &Failure) -> PluginError {
+pub(crate) fn said(f: &Failure) -> PluginError {
     if f.stopped {
         fail("stopped")
     } else {
@@ -913,7 +921,7 @@ async fn secret_set(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
 
 // ------------------------------------------------------------------- opening
 
-async fn running(inner: &Inner) -> Option<Arc<Helper>> {
+pub(crate) async fn running(inner: &Inner) -> Option<Arc<Helper>> {
     inner.helper.lock().await.clone().filter(|h| h.alive())
 }
 
@@ -1008,7 +1016,27 @@ async fn jars(ctx: &ModuleContext, c: &Cand) -> R<Vec<PathBuf>> {
     }))
 }
 
-async fn open(inner: &Inner, ctx: &ModuleContext, id: &str) -> R<(Arc<Helper>, Arc<Opened>)> {
+/// One more connection to the same database, under `key`; the caller closes it.
+pub(crate) async fn another(
+    inner: &Inner,
+    ctx: &ModuleContext,
+    id: &str,
+    key: &str,
+) -> R<Arc<Helper>> {
+    let h = helper(inner, ctx).await?;
+    let c = find(ctx, id, &all_saved(ctx).await?).await?;
+    if let Err(e) = connect(ctx, &h, &c, key, None).await {
+        let _ = h.ask(&["close", key]).await;
+        return Err(e);
+    }
+    Ok(h)
+}
+
+pub(crate) async fn open(
+    inner: &Inner,
+    ctx: &ModuleContext,
+    id: &str,
+) -> R<(Arc<Helper>, Arc<Opened>)> {
     let h = helper(inner, ctx).await?;
     if let Some(o) = lock(&inner.opened).get(id) {
         return Ok((h, Arc::clone(o)));
@@ -1175,6 +1203,190 @@ async fn table(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
     Ok(v)
 }
 
+/// Asks several questions about what the database has. Each answer is a list
+/// of rows, or why there is none.
+async fn catalog(
+    inner: &Inner,
+    ctx: &ModuleContext,
+    id: &str,
+    questions: &[Option<&str>],
+) -> R<Vec<Option<Result<Vec<Value>, String>>>> {
+    let some: Vec<&str> = questions.iter().flatten().copied().collect();
+    let mut answers = Vec::new();
+    if !some.is_empty() {
+        let mut p = vec!["catalog", id];
+        p.extend(some);
+        let mut v = ask(inner, ctx, id, &p).await?;
+        if let Value::Array(a) = v["answers"].take() {
+            answers = a;
+        }
+    }
+    let mut answers = answers.into_iter();
+    Ok(questions
+        .iter()
+        .map(|q| {
+            q.is_some().then(|| {
+                let mut a = answers.next().unwrap_or_default();
+                if let Some(e) = a["error"].as_str() {
+                    return Err(e.to_owned());
+                }
+                let columns = a["columns"].take();
+                let rows = match a["rows"].take() {
+                    Value::Array(r) => r,
+                    _ => Vec::new(),
+                };
+                Ok(std::iter::once(columns).chain(rows).collect())
+            })
+        })
+        .collect())
+}
+
+/// Rows of an answer, without the names of its columns, each as an object.
+fn named(answer: Option<Result<Vec<Value>, String>>, names: &[&str]) -> Value {
+    match answer {
+        Some(Ok(rows)) => rows
+            .into_iter()
+            .skip(1)
+            .map(|mut r| {
+                Value::Object(
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| ((*n).to_owned(), r[i].take()))
+                        .collect(),
+                )
+            })
+            .collect(),
+        _ => Value::Null,
+    }
+}
+
+/// The first value of every row, one after another.
+fn joined(answer: Option<Result<Vec<Value>, String>>, column: usize) -> Option<String> {
+    let rows = answer?.ok()?;
+    let text: String = rows
+        .iter()
+        .skip(1)
+        .filter_map(|r| r[column].as_str())
+        .collect();
+    (!text.trim().is_empty()).then(|| text.trim().to_owned())
+}
+
+/// Routines, sequences, triggers, types and events, of every schema.
+async fn objects(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let w: Which = params(p)?;
+    let (_, o) = open(inner, ctx, &w.id).await?;
+    let q = crate::catalog::objects(&o.engine);
+    let list: Vec<_> = q.iter().map(|s| Some(s.as_str())).collect();
+    let mut all = Vec::new();
+    let mut refused = Vec::new();
+    for a in catalog(inner, ctx, &w.id, &list).await? {
+        if let Some(Err(e)) = &a {
+            refused.push(e.clone());
+        }
+        if let Value::Array(v) = named(a, &["schema", "kind", "name", "of", "note", "key"]) {
+            all.extend(v);
+        }
+    }
+    Ok(json!({ "objects": all, "refused": refused }))
+}
+
+/// Constraints and triggers of a table, and the statement of a view. What
+/// this database does not say is null.
+async fn parts(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        id: String,
+        #[serde(default)]
+        schema: String,
+        table: String,
+        #[serde(default)]
+        view: bool,
+    }
+    let p: P = params(p)?;
+    let (_, o) = open(inner, ctx, &p.id).await?;
+    let q = crate::catalog::parts(&o.engine, &p.schema, &p.table, p.view);
+    let list = [
+        q.constraints.as_deref(),
+        q.triggers.as_deref(),
+        q.made.as_deref(),
+    ];
+    let mut a = catalog(inner, ctx, &p.id, &list).await?.into_iter();
+    let mut next = || a.next().flatten();
+    let constraints = named(next(), &["name", "kind", "text"]);
+    let triggers = named(next(), &["name", "note", "text"]);
+    // `show create table` gives the name first.
+    let second = usize::from(!p.view && matches!(o.engine.as_str(), "mysql" | "mariadb"));
+    Ok(json!({
+        "constraints": constraints, "triggers": triggers, "made": joined(next(), second),
+    }))
+}
+
+/// One routine, sequence, trigger or type: parameters, facts, statement.
+async fn object(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        id: String,
+        #[serde(default)]
+        schema: Option<String>,
+        kind: String,
+        name: String,
+        #[serde(default)]
+        of: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
+    }
+    let p: P = params(p)?;
+    let (_, o) = open(inner, ctx, &p.id).await?;
+    let q = crate::catalog::look(
+        &o.engine,
+        crate::catalog::Object {
+            schema: p.schema.as_deref().unwrap_or_default(),
+            kind: &p.kind,
+            name: &p.name,
+            of: p.of.as_deref().unwrap_or_default(),
+            key: p.key.as_deref().unwrap_or_default(),
+        },
+    )
+    .map_err(fail)?;
+    let list = [
+        q.parameters.as_deref(),
+        q.facts.as_deref(),
+        q.made.as_ref().map(|m| m.0.as_str()),
+    ];
+    let mut a = catalog(inner, ctx, &p.id, &list).await?;
+    // Everything refused is a failure; a part of it is said beside the rest.
+    let refused: Vec<String> = a
+        .iter()
+        .flatten()
+        .filter_map(|r| r.as_ref().err().cloned())
+        .collect();
+    if !refused.is_empty() && refused.len() == a.iter().flatten().count() {
+        return Err(fail(refused.join("; ")));
+    }
+    let made = a.pop().flatten();
+    let facts = a.pop().flatten();
+    let parameters = named(a.pop().flatten(), &["name", "way", "type", "default"]);
+    let facts: Vec<Value> = match facts {
+        Some(Ok(rows)) => match rows.as_slice() {
+            [names, row, ..] => names
+                .as_array()
+                .into_iter()
+                .flatten()
+                .zip(row.as_array().into_iter().flatten())
+                .filter(|(_, v)| !v.is_null())
+                .map(|(n, v)| json!([n, v]))
+                .collect(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    Ok(json!({
+        "parameters": parameters, "facts": facts,
+        "made": joined(made, q.made.map_or(0, |m| m.1)), "refused": refused,
+    }))
+}
+
 /// The statement that would make such a table, from what the driver says.
 fn create(v: &Value, schema: &str, table: &str, quote: &str) -> String {
     let name = |s: &str| {
@@ -1319,6 +1531,35 @@ fn statement(p: Value) -> R<Value> {
     })
 }
 
+/// Where every statement of a text stands, and what kind it is.
+fn statements(p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        sql: String,
+        #[serde(default)]
+        engine: String,
+    }
+    let p: P = params(p)?;
+    // Counted once from the start to the end, however many there are.
+    let (mut byte, mut unit) = (0, 0);
+    let mut units = |to: usize| {
+        unit += p.sql.get(byte..to).map_or(0, |s| s.encode_utf16().count());
+        byte = to;
+        unit
+    };
+    let all: Vec<Value> = sql::split(&p.sql, &p.engine)
+        .iter()
+        .map(|s| {
+            let text = p.sql.get(s.from..s.to).unwrap_or("");
+            json!({
+                "from": units(s.from), "to": units(s.to), "kind": sql::kind(text),
+                "runs": sql::may_read(text, true).is_ok() || sql::may_write(text, &p.engine).is_ok(),
+            })
+        })
+        .collect();
+    Ok(json!({ "statements": all }))
+}
+
 async fn query(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
     #[derive(Deserialize)]
     struct P {
@@ -1396,8 +1637,9 @@ async fn write(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
         )));
     }
     r.allow_write(p.confirm.as_ref()).map_err(fail)?;
+    let engine = url::engine_of(&c.url).map_or("", |e| e.id);
     for s in &p.statements {
-        sql::may_write(s).map_err(fail)?;
+        sql::may_write(s, engine).map_err(fail)?;
         if !p.all_rows && sql::hits_all(s) {
             return Err(fail("there is no `where`: it would change every row"));
         }

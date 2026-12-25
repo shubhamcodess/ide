@@ -26,11 +26,9 @@ import {
   entity,
   infos,
   keep,
-  keyOf,
   load,
   locked,
   many,
-  openTable,
   place,
   plainly,
   refresh,
@@ -39,26 +37,25 @@ import {
   setEntity,
   setShown,
   setTab,
+  setThing,
   shown,
   type Tab,
-  type Table,
   tab,
   tables,
+  thing,
 } from "../core/db";
-import { toQuery } from "../core/dbDraft";
-import { typed, whole } from "../core/dbSql";
-import { type MenuEntry, openContextMenu } from "../core/menu";
+import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
-import { copyText } from "../editor/fileActions";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
-import { revealRow, VirtualList } from "../kit/VirtualList";
-import { Connections, connMenu, editConn } from "./dbConnections";
+import { Connections, connMenu, editConn, writing } from "./dbConnections";
 import { EntityView } from "./dbEntity";
 import { Migrations } from "./dbMigrations";
 import { Query } from "./dbQuery";
 import { Trouble } from "./dbResult";
 import { TableView } from "./dbTable";
+import { ThingView } from "./dbThing";
+import { Tree } from "./dbTree";
 import "./db.css";
 
 const TABS: [Tab, string][] = [
@@ -68,7 +65,6 @@ const TABS: [Tab, string][] = [
   ["connections", "Connections"],
 ];
 const [wide, setWide] = remembered("db.tables", 240);
-const ROW = 24;
 
 /** The colour somebody gave a connection; it is never the only sign. */
 export const Mark = (p: { c: { color?: string | null } }) => (
@@ -156,159 +152,6 @@ function Ask(props: { of: Asking }) {
   );
 }
 
-type Line = { schema: string } | { table: Table };
-const [folded, setFolded] = createSignal<string[]>([]);
-const [words, setWords] = createSignal("");
-
-function Tables(props: { c: Conn }) {
-  const c = () => props.c;
-  let list: HTMLDivElement | undefined;
-  const all = () => tables()[c().id];
-  const info = () => infos()[c().id];
-  const lines = createMemo<Line[]>(() => {
-    const want = words().toLowerCase().split(/\s+/).filter(Boolean);
-    const by = new Map<string, Table[]>();
-    for (const t of all() ?? []) {
-      const s = t.schema ?? "";
-      if (!want.every((w) => keyOf(t).toLowerCase().includes(w))) continue;
-      by.set(s, [...(by.get(s) ?? []), t]);
-    }
-    // The schema one is in comes first.
-    const mine = info()?.schema ?? "";
-    const names = [...by.keys()].sort((a, b) =>
-      a === mine ? -1 : b === mine ? 1 : a.localeCompare(b),
-    );
-    const some = names.length > 1;
-    return names.flatMap((s) => [
-      ...(some ? [{ schema: s }] : []),
-      ...(some && !want.length && folded().includes(`${c().id}\n${s}`)
-        ? []
-        : (by.get(s) ?? []).map((table) => ({ table }))),
-    ]);
-  });
-  const at = () => {
-    const s = shown();
-    return s ? lines().findIndex((l) => "table" in l && keyOf(l.table) === keyOf(s.table)) : -1;
-  };
-  const go = (to: number, way: number) => {
-    let i = Math.max(0, Math.min(lines().length - 1, to));
-    while (lines()[i] && !("table" in (lines()[i] as Line))) i += way;
-    const l = lines()[i];
-    if (!l || !("table" in l)) return;
-    openTable(l.table);
-    revealRow(list, i, ROW);
-  };
-  const fold = (s: string) => {
-    const k = `${c().id}\n${s}`;
-    setFolded(folded().includes(k) ? folded().filter((x) => x !== k) : [...folded(), k]);
-  };
-  const menu = (t: Table): MenuEntry[] => {
-    const q = info()?.quote ?? '"';
-    return [
-      { label: "Rows", run: () => openTable(t) },
-      {
-        label: "New query on it",
-        run: () => toQuery(c(), `select * from ${whole(t, q)};`),
-      },
-      {
-        label: "Count its rows",
-        run: () => toQuery(c(), `select count(*) from ${whole(t, q)};`, true),
-      },
-      "-",
-      {
-        label: "Copy the name",
-        run: () => void copyText(typed(t.name, q, c().engine), "Name copied"),
-      },
-    ];
-  };
-  return (
-    <div class="db-side" style={{ "--wide": `${wide()}px` }}>
-      <label class="fbox db-search">
-        <Icon name="search" size={13} />
-        <input
-          aria-label="Name of a table"
-          placeholder="Name of a table"
-          value={words()}
-          spellcheck={false}
-          onInput={(e) => setWords(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && words()) setWords("");
-            else if (e.key === "Enter" || e.key === "ArrowDown") {
-              go(0, 1);
-              if (e.key === "ArrowDown") list?.focus();
-            } else return;
-            e.preventDefault();
-            e.stopPropagation();
-          }}
-        />
-      </label>
-      <Show
-        when={lines().length}
-        fallback={
-          <p class="view-empty">{words() ? "No table with this name." : "It has no tables."}</p>
-        }
-      >
-        <VirtualList
-          items={lines()}
-          rowHeight={ROW}
-          role="listbox"
-          label={`Tables of ${c().name}`}
-          activeId={at() >= 0 ? `db-table-${at()}` : undefined}
-          ref={(el) => {
-            list = el;
-          }}
-          onKeyDown={(e) => {
-            const i = at();
-            if (e.key === "ArrowDown") go(i + 1, 1);
-            else if (e.key === "ArrowUp") go(i - 1, -1);
-            else if (e.key === "Home") go(0, 1);
-            else if (e.key === "End") go(lines().length, -1);
-            else return;
-            e.preventDefault();
-          }}
-        >
-          {(l, i) =>
-            "table" in l ? (
-              // biome-ignore lint/a11y/useKeyWithClickEvents: the list has the keys
-              <div
-                id={`db-table-${i}`}
-                role="option"
-                tabIndex={-1}
-                aria-selected={i === at()}
-                class="row db-table"
-                classList={{ on: i === at() }}
-                title={[keyOf(l.table).replace(/^\./, ""), l.table.note].filter(Boolean).join("\n")}
-                onClick={() => openTable(l.table)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  openContextMenu(e.clientX, e.clientY, menu(l.table));
-                }}
-              >
-                <span class="truncate grow">{l.table.name}</span>
-                <span class="meta">{/view/i.test(l.table.kind) ? "view" : ""}</span>
-              </div>
-            ) : (
-              <button
-                type="button"
-                class="row db-schema"
-                aria-expanded={!folded().includes(`${c().id}\n${l.schema}`)}
-                onClick={() => fold(l.schema)}
-              >
-                <Icon
-                  name="chevron"
-                  size={11}
-                  class={folded().includes(`${c().id}\n${l.schema}`) ? "db-shut" : ""}
-                />
-                <span class="truncate">{l.schema || "without a schema"}</span>
-              </button>
-            )
-          }
-        </VirtualList>
-      </Show>
-    </div>
-  );
-}
-
 /** What stands beside the tables once the connection is open. */
 function Opened(props: { c: Conn }) {
   const c = () => props.c;
@@ -359,10 +202,13 @@ function Opened(props: { c: Conn }) {
         </Show>
       </Match>
       <Match when={true}>
-        <div class="db-body" classList={{ inside: tab() === "query" || !!shown() || !!entity() }}>
-          <Tables c={c()} />
+        <div
+          class="db-body"
+          classList={{ inside: tab() === "query" || !!shown() || !!entity() || !!thing() }}
+        >
+          <Tree c={c()} wide={wide()} />
           <Grip
-            label="Width of the tables"
+            label="Width of the tree"
             size={wide()}
             min={140}
             max={560}
@@ -379,11 +225,11 @@ function Opened(props: { c: Conn }) {
               }
             >
               <Show
-                when={entity() ?? shown()}
+                when={entity() ?? thing() ?? shown()}
                 keyed
                 fallback={
                   <div class="view-empty db-none">
-                    <p>Choose a table.</p>
+                    <p>Choose a table, a view or a routine at the left.</p>
                     <p class="meta selectable">
                       {`${infos()[c().id]?.product ?? ""} ${infos()[c().id]?.version ?? ""}, ${many(tables()[c().id]?.length ?? 0, "table")}`}
                     </p>
@@ -391,7 +237,9 @@ function Opened(props: { c: Conn }) {
                 }
               >
                 {(s) =>
-                  "of" in s ? (
+                  "kind" in s ? (
+                    <ThingView c={c()} of={s} back={() => setThing(null)} />
+                  ) : "of" in s ? (
                     <EntityView
                       c={c()}
                       of={s.of}
@@ -457,72 +305,83 @@ export function Database() {
   };
   return (
     <div class="tests-view db-view">
-      <div class="hier-head db-head" classList={{ production: !!current()?.production }}>
-        <Show when={conns()?.length}>
-          <button
-            type="button"
-            class="select db-which"
-            aria-haspopup="menu"
-            aria-label={current() ? `Database: ${current()?.name}` : "Choose a database"}
-            onClick={(e) => choice(e.currentTarget)}
-          >
-            <Show when={current()} fallback={<span class="grow">Choose a database</span>}>
-              {(c) => (
-                <>
-                  <Mark c={c()} />
-                  <span class="truncate grow">{c().name}</span>
-                </>
-              )}
-            </Show>
-            <Icon name="chevron" size={12} />
-          </button>
-        </Show>
-        <Show when={current()}>
-          {(c) => (
-            <>
-              <Show when={c().production}>
-                <strong class="db-prod">Production</strong>
-              </Show>
-              <span
-                class="meta db-may truncate"
-                title={c().url}
-              >{`${sayFrom(c())}, ${sayWrites(c())}`}</span>
-            </>
-          )}
-        </Show>
-        <span class="db-tabs">
-          <For each={TABS}>
-            {([id, label]) => (
-              <button
-                type="button"
-                class="find-toggle"
-                classList={{ on: tab() === id }}
-                aria-pressed={tab() === id}
-                onClick={() => setTab(id)}
-              >
-                {label}
-              </button>
-            )}
-          </For>
-        </span>
-        <span class="grow" />
-        <Show when={current()}>
-          {(c) => (
+      <Show
+        when={!(tab() === "connections" && writing())}
+        fallback={
+          // A connection that is only being written belongs to none that is there.
+          <div class="hier-head db-head">
+            <Icon name="plus" size={13} />
+            <strong class="db-title">New connection</strong>
+          </div>
+        }
+      >
+        <div class="hier-head db-head" classList={{ production: !!current()?.production }}>
+          <Show when={conns()?.length}>
             <button
               type="button"
-              class="icon-btn"
-              title="More for this database"
-              aria-label="More for this database"
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                openContextMenu(r.left, r.bottom + 3, connMenu(c()), { back: e.currentTarget });
-              }}
+              class="select db-which"
+              aria-haspopup="menu"
+              aria-label={current() ? `Database: ${current()?.name}` : "Choose a database"}
+              onClick={(e) => choice(e.currentTarget)}
             >
-              <Icon name="more" size={14} />
+              <Show when={current()} fallback={<span class="grow">Choose a database</span>}>
+                {(c) => (
+                  <>
+                    <Mark c={c()} />
+                    <span class="truncate grow">{c().name}</span>
+                  </>
+                )}
+              </Show>
+              <Icon name="chevron" size={12} />
             </button>
-          )}
-        </Show>
-      </div>
+          </Show>
+          <Show when={current()}>
+            {(c) => (
+              <>
+                <Show when={c().production}>
+                  <strong class="db-prod">Production</strong>
+                </Show>
+                <span
+                  class="meta db-may truncate"
+                  title={c().url}
+                >{`${sayFrom(c())}, ${sayWrites(c())}`}</span>
+              </>
+            )}
+          </Show>
+          <span class="db-tabs">
+            <For each={TABS}>
+              {([id, label]) => (
+                <button
+                  type="button"
+                  class="find-toggle"
+                  classList={{ on: tab() === id }}
+                  aria-pressed={tab() === id}
+                  onClick={() => setTab(id)}
+                >
+                  {label}
+                </button>
+              )}
+            </For>
+          </span>
+          <span class="grow" />
+          <Show when={current()}>
+            {(c) => (
+              <button
+                type="button"
+                class="icon-btn"
+                title="More for this database"
+                aria-label="More for this database"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  openContextMenu(r.left, r.bottom + 3, connMenu(c()), { back: e.currentTarget });
+                }}
+              >
+                <Icon name="more" size={14} />
+              </button>
+            )}
+          </Show>
+        </div>
+      </Show>
       <Show when={asking()} keyed>
         {(q) => <Ask of={q} />}
       </Show>

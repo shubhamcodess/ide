@@ -49,6 +49,8 @@ public final class Helper {
         /** For going on in a result that was let go: what was asked, and how many rows came. */
         String text = "";
         long came;
+        /** How many rows an export wrote until now; read from outside. */
+        volatile long wrote;
 
         Conn() {
             line.allowCoreThreadTimeOut(true);
@@ -114,6 +116,11 @@ public final class Helper {
             say(id, "{\"stopped\":" + hit + "}");
             return;
         }
+        if (what.equals("wrote")) {
+            Conn c = CONNS.get(key);
+            say(id, "{\"rows\":" + (c == null ? 0 : c.wrote) + "}");
+            return;
+        }
         Conn c = CONNS.computeIfAbsent(key, k -> new Conn());
         c.line.execute(() -> {
             try {
@@ -147,6 +154,10 @@ public final class Helper {
                 return tables(c, f[3]);
             case "table":
                 return table(c, f[3], f[4]);
+            case "catalog":
+                return catalog(c, f);
+            case "export":
+                return export(c, f[3], f[4], f[5], f[6], f[7], f[8]);
             case "query":
                 return query(c, f[3], f[4], Integer.parseInt(f[5]), Integer.parseInt(f[6]));
             case "peek":
@@ -358,6 +369,55 @@ public final class Helper {
         return b.append("]}").toString();
     }
 
+    /**
+     * Several questions about what the database has, from f[3] on. One that is refused, for lack of a
+     * right or in an older version, says so and takes nothing from the others.
+     */
+    private static String catalog(Conn c, String[] f) throws Exception {
+        if (c.mysql) c.drop();
+        Connection s = live(c);
+        reads(s);
+        boolean marks = s.getMetaData().supportsSavepoints();
+        StringBuilder b = new StringBuilder("{\"answers\":[");
+        for (int q = 3; q < f.length; q++) {
+            if (q > 3) b.append(',');
+            int begin = b.length();
+            // Rows that are open would go with the transaction that an error ends.
+            Savepoint mark = marks ? s.setSavepoint() : null;
+            try (Statement st = s.createStatement()) {
+                if (!c.sqlite) st.setQueryTimeout(30);
+                c.running = st;
+                b.append("{\"columns\":[");
+                try (ResultSet r = st.executeQuery(f[q])) {
+                    ResultSetMetaData m = r.getMetaData();
+                    int cols = m.getColumnCount(), n = 0;
+                    for (int i = 1; i <= cols; i++) b.append(i > 1 ? "," : "").append(str(m.getColumnLabel(i)));
+                    b.append("],\"rows\":[");
+                    while (n < 20_000 && b.length() < 8_000_000 && r.next()) {
+                        b.append(n++ > 0 ? ",[" : "[");
+                        for (int i = 1; i <= cols; i++) {
+                            if (i > 1) b.append(',');
+                            String v = r.getString(i);
+                            b.append(str(v != null && v.length() > 1_000_000 ? v.substring(0, 1_000_000) : v));
+                        }
+                        b.append(']');
+                    }
+                    b.append("],\"more\":").append((n >= 20_000 || b.length() >= 8_000_000) && r.next()).append('}');
+                }
+            } catch (SQLException e) {
+                b.setLength(begin);
+                b.append("{\"error\":").append(str(String.valueOf(e.getMessage()))).append('}');
+                if (mark != null) s.rollback(mark);
+                else c.drop();
+                if (s.isClosed()) throw e;
+            } finally {
+                c.running = null;
+            }
+        }
+        if (c.rows == null) s.rollback();
+        return b.append("]}").toString();
+    }
+
     private static void refs(StringBuilder b, ResultSet r, String far, boolean catalogs) throws SQLException {
         String sep = "";
         while (r.next()) {
@@ -455,6 +515,242 @@ public final class Helper {
         StringBuilder b = new StringBuilder("{");
         page(c, b, limit);
         return b.append(",\"ms\":").append(ms(t)).append('}').toString();
+    }
+
+    /**
+     * All rows of a query into a file, whole values, a few rows in memory at a time. It has a connection
+     * of its own, so that the window goes on. The writer of the page (`writeOut`) gives the same text.
+     */
+    private static String export(Conn c, String asked, String sql, String file, String form, String into, String engine)
+            throws Exception {
+        c.drop();
+        c.asked = asked;
+        c.wrote = 0;
+        Connection s = live(c);
+        reads(s);
+        if (c.postgres) tell(s, "select 1");
+        long t = System.nanoTime();
+        try (Statement st = s.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+            st.setFetchSize(c.url.startsWith("jdbc:mysql:") ? Integer.MIN_VALUE : c.postgres ? 50 : 500);
+            if (asked.equals(c.stopped)) throw new SQLException("stopped", "57014");
+            c.running = st;
+            try (ResultSet r = st.executeQuery(sql);
+                    Writer w = new BufferedWriter(
+                            new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8), 1 << 16)) {
+                ResultSetMetaData m = r.getMetaData();
+                int cols = m.getColumnCount();
+                String[] names = new String[cols], kinds = new String[cols], types = new String[cols];
+                int[] sql_types = new int[cols];
+                String q = s.getMetaData().getIdentifierQuoteString().trim();
+                for (int i = 0; i < cols; i++) {
+                    names[i] = m.getColumnLabel(i + 1);
+                    types[i] = m.getColumnTypeName(i + 1);
+                    sql_types[i] = m.getColumnType(i + 1);
+                    kinds[i] = kind(sql_types[i]);
+                }
+                Out o = new Out(w, form, names, kinds, types, into, q, engine);
+                while (r.next()) {
+                    // Not every driver ends a result when its statement is stopped.
+                    if (asked.equals(c.stopped)) throw new SQLException("stopped", "57014");
+                    String[] v = new String[cols];
+                    for (int i = 0; i < cols; i++) v[i] = all(r, i + 1, sql_types[i]);
+                    o.row(v);
+                    c.wrote++;
+                }
+                o.end();
+            }
+        }
+        s.rollback();
+        return "{\"rows\":" + c.wrote + ",\"ms\":" + ms(t) + "}";
+    }
+
+    /** A value, whole. */
+    private static String all(ResultSet r, int i, int type) throws Exception {
+        switch (type) {
+            case Types.BLOB: case Types.BINARY: case Types.VARBINARY: case Types.LONGVARBINARY: {
+                try (InputStream in = r.getBinaryStream(i)) {
+                    if (in == null) return null;
+                    StringBuilder x = new StringBuilder("0x");
+                    byte[] some = new byte[8192];
+                    for (int n; (n = in.read(some)) > 0; ) {
+                        for (int k = 0; k < n; k++)
+                            x.append(Character.forDigit(some[k] >> 4 & 15, 16)).append(Character.forDigit(some[k] & 15, 16));
+                    }
+                    return x.toString();
+                }
+            }
+            case Types.CLOB: case Types.NCLOB: {
+                Clob k = r.getClob(i);
+                return k == null ? null : k.getSubString(1, (int) Math.min(Integer.MAX_VALUE, k.length()));
+            }
+            case Types.DECIMAL: case Types.NUMERIC:
+                try {
+                    BigDecimal d = r.getBigDecimal(i);
+                    return d == null ? null : d.toPlainString();
+                } catch (SQLException | NumberFormatException e) {
+                    return r.getString(i);
+                }
+            default:
+                return r.getString(i);
+        }
+    }
+
+    /** Rows as text in one of the forms; the same as `writeOut` in the page. */
+    private static final class Out {
+        private static final java.util.regex.Pattern NUMBER =
+                java.util.regex.Pattern.compile("-?(0|[1-9]\\d*)(\\.\\d+)?([eE][+-]?\\d+)?");
+        private static final java.util.regex.Pattern LOOSE =
+                java.util.regex.Pattern.compile("-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?");
+        final Writer w;
+        final String form, engine, head;
+        final String[] names, kinds, types;
+        long n;
+        /** The first rows of a table say how wide its columns are. */
+        List<String[]> first = new ArrayList<>();
+        int[] wide;
+
+        Out(Writer w, String form, String[] names, String[] kinds, String[] types, String into, String q, String engine)
+                throws IOException {
+            this.w = w;
+            this.form = form;
+            this.names = names;
+            this.kinds = kinds;
+            this.types = types;
+            this.engine = engine;
+            StringBuilder b = new StringBuilder("insert into ").append(into).append(" (");
+            for (int i = 0; i < names.length; i++)
+                b.append(i > 0 ? ", " : "").append(q).append(q.isEmpty() ? names[i] : names[i].replace(q, q + q)).append(q);
+            head = b.append(") values (").toString();
+            if (form.equals("csv") || form.equals("tsv")) line(names);
+            else if (form.equals("json")) w.write("[");
+        }
+
+        void row(String[] v) throws IOException {
+            n++;
+            switch (form) {
+                case "csv":
+                case "tsv":
+                    line(v);
+                    break;
+                case "json":
+                    w.write(n > 1 ? ",\n  " : "\n  ");
+                    object(v);
+                    break;
+                case "jsonl":
+                    object(v);
+                    w.write('\n');
+                    break;
+                case "insert":
+                    w.write(head);
+                    for (int i = 0; i < v.length; i++) {
+                        if (i > 0) w.write(", ");
+                        w.write(literal(v[i], kinds[i]));
+                    }
+                    w.write(");\n");
+                    break;
+                default:
+                    if (first == null) cells(v, ' ');
+                    else {
+                        first.add(v);
+                        if (first.size() >= 200) table();
+                    }
+            }
+        }
+
+        void end() throws IOException {
+            if (form.equals("json")) w.write(n > 0 ? "\n]\n" : "]\n");
+            else if ((form.equals("markdown") || form.equals("table")) && first != null) table();
+        }
+
+        private void table() throws IOException {
+            List<String[]> all = first;
+            first = null;
+            wide = new int[names.length];
+            for (int i = 0; i < names.length; i++) {
+                wide[i] = Math.max(3, flat(names[i]).length());
+                for (String[] v : all) wide[i] = Math.max(wide[i], flat(v[i]).length());
+                wide[i] = Math.min(60, wide[i]);
+            }
+            cells(names, ' ');
+            cells(null, '-');
+            for (String[] v : all) cells(v, ' ');
+        }
+
+        private String flat(String v) {
+            if (v == null) return form.equals("markdown") ? "" : "null";
+            String one = v.replace("\r\n", "\n").replace('\r', '\n');
+            return form.equals("markdown") ? one.replace("|", "\\|").replace("\n", "<br>") : one.replace('\n', ' ');
+        }
+
+        private void cells(String[] v, char fill) throws IOException {
+            boolean md = form.equals("markdown");
+            StringBuilder b = new StringBuilder(md ? "|" : "");
+            for (int i = 0; i < names.length; i++) {
+                boolean right = kinds[i].equals("number");
+                String t = v == null ? "" : flat(v[i]);
+                String pad = String.valueOf(fill).repeat(Math.max(0, wide[i] - t.length()));
+                if (!md && i > 0) b.append(v == null ? "-+-" : " | ");
+                if (md) b.append(' ');
+                if (v == null && md && right) b.append(pad, 0, pad.length() - 1).append(':');
+                else if (right) b.append(pad).append(t);
+                else b.append(t).append(pad);
+                if (md) b.append(" |");
+            }
+            w.write(b.toString().stripTrailing());
+            w.write('\n');
+        }
+
+        private void line(String[] v) throws IOException {
+            boolean csv = form.equals("csv");
+            for (int i = 0; i < v.length; i++) {
+                if (i > 0) w.write(csv ? ',' : '\t');
+                String t = v[i];
+                if (t == null) continue;
+                boolean q = t.isEmpty() || t.indexOf('"') >= 0 || t.indexOf('\n') >= 0 || t.indexOf('\r') >= 0
+                        || t.indexOf(csv ? ',' : '\t') >= 0
+                        || Character.isWhitespace(t.charAt(0)) || Character.isWhitespace(t.charAt(t.length() - 1));
+                w.write(q ? '"' + t.replace("\"", "\"\"") + '"' : t);
+            }
+            w.write('\n');
+        }
+
+        private void object(String[] v) throws IOException {
+            w.write('{');
+            for (int i = 0; i < v.length; i++) {
+                if (i > 0) w.write(", ");
+                w.write(str(names[i]));
+                w.write(": ");
+                String t = v[i];
+                if (t != null && kinds[i].equals("number") && NUMBER.matcher(t).matches()) w.write(t);
+                else if (t != null && kinds[i].equals("boolean") && t.matches("(?i)true|false|t|f|0|1"))
+                    w.write(t.matches("(?i)t.*|1") ? "true" : "false");
+                // The database checked it already.
+                else if (t != null && types[i] != null && types[i].matches("(?i)jsonb?")) w.write(t.replace('\n', ' '));
+                else w.write(str(t));
+            }
+            w.write('}');
+        }
+
+        private String literal(String v, String kind) {
+            if (v == null) return "null";
+            if ((kind.equals("number") || kind.equals("boolean")) && LOOSE.matcher(v).matches()) return v;
+            if (kind.equals("boolean") && v.matches("(?i)true|false|t|f"))
+                return v.matches("(?i)t.*") ? "true" : "false";
+            if (kind.equals("bytes") && v.startsWith("0x")) {
+                String x = v.substring(2);
+                switch (engine) {
+                    case "postgresql": return "'\\x" + x + "'";
+                    case "sqlserver": return v;
+                    case "oracle": return "hextoraw('" + x + "')";
+                    default: return "X'" + x + "'";
+                }
+            }
+            boolean slashes = engine.equals("mysql") || engine.equals("mariadb");
+            String text = "'" + (slashes ? v.replace("\\", "\\\\") : v).replace("'", "''") + "'";
+            if (kind.equals("time") && engine.equals("oracle") && v.matches("\\d{4}-\\d\\d-\\d\\d \\d.*"))
+                return "timestamp " + text;
+            return engine.equals("sqlserver") && kind.equals("text") ? "N" + text : text;
+        }
     }
 
     private static void page(Conn c, StringBuilder b, int limit) throws Exception {

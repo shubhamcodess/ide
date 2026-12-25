@@ -217,6 +217,70 @@ async fn save_text(
         .map_err(|e| e.to_string())?
 }
 
+/// Places the person chose in a dialog, and nothing was put there yet.
+#[derive(Default)]
+struct Chosen(Mutex<Vec<PathBuf>>);
+
+/// Asks where a file shall go that is still being written. Only a place
+/// from here is taken by `keep_file`.
+#[tauri::command]
+async fn choose_place(app: tauri::AppHandle, name: String) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let work = move || {
+        let Some(place) = app
+            .dialog()
+            .file()
+            .set_file_name(file_name(&name))
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let path = place.into_path().map_err(|e| e.to_string())?;
+        let shown = path.display().to_string();
+        let chosen: State<'_, Chosen> = app.state();
+        chosen
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(path);
+        Ok(Some(shown))
+    };
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The file of an export, when `from` is one: straight in the folder for them.
+fn exported(cache: &Path, from: &str) -> Option<PathBuf> {
+    let from = Path::new(from);
+    let own = cache.join("db-out");
+    (from.parent() == Some(own.as_path()) && from.is_file()).then(|| from.to_path_buf())
+}
+
+/// Moves a finished export to a place that the person chose before.
+#[tauri::command]
+async fn keep_file(chosen: State<'_, Chosen>, from: String, to: String) -> Result<(), String> {
+    let paths = Paths::resolve().map_err(|e| e.to_string())?;
+    let from = exported(&paths.cache, &from).ok_or("this is not a file of an export")?;
+    let to = {
+        let mut all = chosen.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = all
+            .iter()
+            .position(|p| p.display().to_string() == to)
+            .ok_or("this place was not chosen")?;
+        all.remove(at)
+    };
+    let work = move || {
+        // Another disk cannot be reached by a rename.
+        std::fs::rename(&from, &to)
+            .or_else(|_| std::fs::copy(&from, &to).map(|_| ()))
+            .map_err(|e| format!("It could not be saved: {e}"))
+    };
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// The text on the clipboard; empty when it holds something else.
 #[tauri::command]
 fn paste_text(clip: State<'_, Clip>) -> Result<String, String> {
@@ -337,6 +401,7 @@ fn run() -> Result<(), String> {
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Clip::default())
+        .manage(Chosen::default())
         .invoke_handler(tauri::generate_handler![
             daemon_endpoint,
             open_web,
@@ -346,6 +411,8 @@ fn run() -> Result<(), String> {
             copy_files,
             paste_files,
             save_text,
+            choose_place,
+            keep_file,
             show_file
         ])
         .on_page_load(move |_, load| {
@@ -394,7 +461,28 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use super::{Clip, file_name, is_web};
+    use super::{Clip, exported, file_name, is_web};
+
+    #[test]
+    fn only_the_file_of_an_export_is_moved() {
+        let cache = std::env::temp_dir().join(format!("exports-{}", std::process::id()));
+        std::fs::create_dir_all(cache.join("db-out/in")).unwrap();
+        for f in ["db-out/1-1", "db-out/in/2", "other"] {
+            std::fs::write(cache.join(f), "x").unwrap();
+        }
+        let is = |p: &str| exported(&cache, &cache.join(p).display().to_string()).is_some();
+        assert!(is("db-out/1-1"));
+        for p in [
+            "other",
+            "db-out/../other",
+            "db-out/in/2",
+            "db-out/in",
+            "db-out/9",
+        ] {
+            assert!(!is(p), "{p}");
+        }
+        std::fs::remove_dir_all(&cache).unwrap();
+    }
 
     /// With the real clipboard, so only when asked for; text on it is put back.
     #[test]

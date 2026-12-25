@@ -52,6 +52,14 @@ export async function saveText(name: string, text: string): Promise<string | nul
   return undefined;
 }
 
+/** Asks where a file goes that is not written yet; `null` when they changed their mind. */
+export const choosePlace = async (name: string) =>
+  (await tauri()?.core?.invoke("choose_place", { name })) as string | null | undefined;
+/** Moves a finished export to a place from `choosePlace`. */
+export async function keepFile(from: string, to: string) {
+  await tauri()?.core?.invoke("keep_file", { from, to });
+}
+
 /** Kinds that an app shows and none runs; the shell checks the same list. */
 export const opensOutside = (path: string) =>
   /\.(html?|pdf|png|jpe?g|gif|webp|svg|csv|tsv|xlsx?|docx?|pptx?|md|txt|log|json|xml|ya?ml)$/i.test(

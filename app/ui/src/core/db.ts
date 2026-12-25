@@ -94,6 +94,28 @@ export interface Column {
   kind: "number" | "time" | "boolean" | "bytes" | "text";
   table: string | null;
 }
+/** A routine, sequence, trigger, type or event. */
+export interface Thing {
+  schema: string | null;
+  kind: string;
+  name: string;
+  /** The table of a trigger. */
+  of: string | null;
+  note: string | null;
+  key: string | null;
+}
+export interface Look {
+  parameters: { name: string; way: string; type: string; default: string }[] | null;
+  facts: [string, string][];
+  made: string | null;
+  refused: string[];
+}
+/** What a table has that is not in `Detail`; null where this database does not say it. */
+export interface Parts {
+  constraints: { name: string; kind: string; text: string }[] | null;
+  triggers: { name: string; note: string; text: string }[] | null;
+  made: string | null;
+}
 export type Tab = "tables" | "query" | "migrations" | "connections";
 
 // --- which one is looked at -------------------------------------------------------
@@ -110,10 +132,18 @@ export const [entity, setEntity] = createSignal<{
   wish: Wish;
   against?: boolean;
 } | null>(null);
+/** The routine, sequence or the like that is shown in place of a table. */
+export const [thing, setThing] = createSignal<Thing | null>(null);
+/** Which side of a table is shown. */
+export type Side = "rows" | "columns" | "constraints" | "triggers" | "create";
+export const [side, setSide] = createSignal<Side>("rows");
 /** What each open connection says about itself, its tables and what was read of them. */
 export const [infos, setInfos] = createSignal<Record<string, Info>>({});
 export const [tables, setTables] = createSignal<Record<string, Table[]>>({});
 export const [details, setDetails] = createSignal<Record<string, Detail>>({});
+export const [things, setThings] = createSignal<Record<string, Thing[]>>({});
+export const [parts, setParts] = createSignal<Record<string, Parts>>({});
+export const [looksOf, setLooksOf] = createSignal<Record<string, Look>>({});
 
 const LAST = "db.last";
 const readLast = (): Record<string, string> => {
@@ -131,6 +161,7 @@ export function choose(id: string) {
   if (current()?.id !== id) {
     setShown(null);
     setEntity(null);
+    setThing(null);
   }
   const next = { ...last(), [place()]: id };
   setLast(next);
@@ -153,13 +184,20 @@ export async function refresh() {
 export const ask = <T>(id: string, command: string, params: object = {}, timeoutMs = 120_000) =>
   call<T>(command, { id, ...params }, timeoutMs);
 
+const without = <T>(id: string, all: Record<string, T>) =>
+  Object.fromEntries(Object.entries(all).filter(([k]) => k !== id && !k.startsWith(`${id}\n`)));
+/** What was read of single tables and objects. */
+function forgetParts(id: string) {
+  setDetails(without(id, details()));
+  setParts(without(id, parts()));
+  setLooksOf(without(id, looksOf()));
+}
 /** Forgets what was read, so that the next look asks again. */
 export function forget(id: string) {
-  const without = <T>(all: Record<string, T>) =>
-    Object.fromEntries(Object.entries(all).filter(([k]) => k !== id && !k.startsWith(`${id}\n`)));
-  setTables(without(tables()));
-  setDetails(without(details()));
-  setInfos(without(infos()));
+  setTables(without(id, tables()));
+  setThings(without(id, things()));
+  forgetParts(id);
+  setInfos(without(id, infos()));
 }
 /** Opens it and reads the names of its tables. */
 export async function load(id: string) {
@@ -167,16 +205,48 @@ export async function load(id: string) {
   setInfos({ ...infos(), [id]: info });
   setConns(conns()?.map((c) => (c.id === id ? { ...c, open: true } : c)) ?? null);
   const r = await ask<{ tables: Table[] }>(id, "db.tables");
+  // After a change of the structure nothing old may stay beside it.
+  forgetParts(id);
   setTables({ ...tables(), [id]: r.tables });
+  // The tables do not wait for the rest; where it is refused the tree has less.
+  void ask<{ objects: Thing[] }>(id, "db.objects")
+    .then((o) => setThings({ ...things(), [id]: o.objects }))
+    .catch(() => {});
 }
-export async function detailOf(id: string, t: Table): Promise<Detail> {
-  const at = `${id}\n${keyOf(t)}`;
-  const known = details()[at];
-  if (known) return known;
-  const d = await ask<Detail>(id, "db.table", { schema: t.schema ?? "", table: t.name });
-  setDetails({ ...details(), [at]: d });
-  return d;
+/** Asked once at a time: a tree and a page may want the same. */
+const asked = new Map<string, Promise<unknown>>();
+function once<T>(
+  at: string,
+  all: () => Record<string, T>,
+  set: (all: Record<string, T>) => void,
+  read: () => Promise<T>,
+): Promise<T> {
+  const known = all()[at];
+  if (known) return Promise.resolve(known);
+  const runs = asked.get(at) as Promise<T> | undefined;
+  if (runs) return runs;
+  const p = read()
+    .then((v) => {
+      set({ ...all(), [at]: v });
+      return v;
+    })
+    .finally(() => asked.delete(at));
+  asked.set(at, p);
+  return p;
 }
+export const isView = (t: Table) => /view/i.test(t.kind);
+export const partsOf = (id: string, t: Table) =>
+  once(`${id}\n${keyOf(t)}\nparts`, parts, setParts, () =>
+    ask<Parts>(id, "db.parts", { schema: t.schema ?? "", table: t.name, view: isView(t) }),
+  );
+export const thingKey = (t: Thing) =>
+  [t.schema ?? "", t.kind, t.name, t.of ?? "", t.key ?? ""].join("\u0001");
+export const lookAt = (id: string, t: Thing) =>
+  once(`${id}\n${thingKey(t)}`, looksOf, setLooksOf, () => ask<Look>(id, "db.object", t));
+export const detailOf = (id: string, t: Table) =>
+  once(`${id}\n${keyOf(t)}`, details, setDetails, () =>
+    ask<Detail>(id, "db.table", { schema: t.schema ?? "", table: t.name }),
+  );
 export async function shut(id: string) {
   await ask(id, "db.close");
   forget(id);
@@ -189,7 +259,15 @@ export function openDb(at?: Tab) {
 }
 export function openTable(table: Table, where = "") {
   setEntity(null);
+  setThing(null);
   setShown({ table, where });
+  openDb("tables");
+}
+
+export function openThing(t: Thing) {
+  setEntity(null);
+  setShown(null);
+  setThing(t);
   openDb("tables");
 }
 

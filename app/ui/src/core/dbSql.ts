@@ -129,6 +129,9 @@ export function rowsOf(
   return `select * from ${whole(t, quote)}${only}${by}`;
 }
 
+export const countOf = (t: Table, quote: string, where: string) =>
+  `select count(*) from ${whole(t, quote)}${where.trim() ? `\nwhere (${where.trim()}\n)` : ""}`;
+
 /** The foreign keys of a table, each with all its columns. */
 export function links(refs: Detail["refers"]) {
   const out = new Map<
@@ -156,7 +159,8 @@ export function pointed(at: Omit<At, "table" | "key">, row: Cell[], pairs: [stri
 
 // --- reading out -------------------------------------------------------------------
 
-export type Form = "csv" | "json" | "insert";
+/** The helper writes the same forms for a file (`Out` in `Helper.java`); both have one test text. */
+export type Form = "csv" | "tsv" | "json" | "jsonl" | "markdown" | "table" | "insert";
 /** Values that were cut would be wrong data: they are named, not written silently. */
 export const cutIn = (rows: Cell[][]) => rows.some((r) => r.some(cut));
 
@@ -166,26 +170,29 @@ export function writeOut(
   rows: Cell[][],
   into: { name: string; quote: string; engine: string | null },
 ): string {
-  if (form === "csv") {
+  if (form === "csv" || form === "tsv") {
+    const odd = form === "csv" ? /[",\r\n]|^\s|\s$/ : /["\t\r\n]|^\s|\s$/;
     const field = (v: string | null) =>
-      v === null ? "" : v === "" || /[",\r\n]|^\s|\s$/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+      v === null ? "" : v === "" || odd.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
     return `${[columns.map((c) => c.name), ...rows.map((r) => r.map(textOf))]
-      .map((r) => r.map(field).join(","))
+      .map((r) => r.map(field).join(form === "csv" ? "," : "\t"))
       .join("\n")}\n`;
   }
-  if (form === "json") {
+  if (form === "markdown" || form === "table") return lined(form === "markdown", columns, rows);
+  if (form === "json" || form === "jsonl") {
     const value = (v: string | null, c: Column | undefined) => {
       if (v === null) return "null";
       // As it stands: a long number would lose its end as a number of this program.
       if (c?.kind === "number" && /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(v)) return v;
       if (c?.kind === "boolean" && /^(true|false|t|f|0|1)$/i.test(v))
         return /^(t|1)/i.test(v) ? "true" : "false";
-      if (/^jsonb?$/i.test(c?.type ?? "") && isJson(v)) return v;
+      if (/^jsonb?$/i.test(c?.type ?? "") && isJson(v)) return v.replace(/\n/g, " ");
       return JSON.stringify(v);
     };
     const line = (r: Cell[]) =>
-      `  {${columns.map((c, i) => `${JSON.stringify(c.name)}: ${value(textOf(r[i]), c)}`).join(", ")}}`;
-    return rows.length ? `[\n${rows.map(line).join(",\n")}\n]\n` : "[]\n";
+      `{${columns.map((c, i) => `${JSON.stringify(c.name)}: ${value(textOf(r[i]), c)}`).join(", ")}}`;
+    if (form === "jsonl") return rows.map((r) => `${line(r)}\n`).join("");
+    return rows.length ? `[\n${rows.map((r) => `  ${line(r)}`).join(",\n")}\n]\n` : "[]\n";
   }
   const names = columns.map((c) => quoted(c.name, into.quote)).join(", ");
   return rows
@@ -196,6 +203,31 @@ export function writeOut(
           .join(", ")});\n`,
     )
     .join("");
+}
+/** Columns under each other: a table of Markdown, or one to read as it is. */
+function lined(md: boolean, columns: Column[], rows: Cell[][]): string {
+  const flat = (v: string | null) => {
+    if (v === null) return md ? "" : "null";
+    const one = v.replace(/\r\n?/g, "\n");
+    return md ? one.replace(/\|/g, "\\|").replace(/\n/g, "<br>") : one.replace(/\n/g, " ");
+  };
+  const text = rows.map((r) => columns.map((_, i) => flat(textOf(r[i]))));
+  const wide = columns.map((c, i) =>
+    Math.min(
+      60,
+      Math.max(3, flat(c.name).length, ...text.slice(0, 200).map((r) => r[i]?.length ?? 0)),
+    ),
+  );
+  const line = (cells: string[] | null) => {
+    const parts = columns.map((c, i) => {
+      const w = wide[i] ?? 3;
+      const right = c.kind === "number";
+      if (!cells) return md && right ? `${"-".repeat(w - 1)}:` : "-".repeat(w);
+      return right ? (cells[i] ?? "").padStart(w) : (cells[i] ?? "").padEnd(w);
+    });
+    return (md ? `| ${parts.join(" | ")} |` : parts.join(cells ? " | " : "-+-")).trimEnd();
+  };
+  return `${[line(columns.map((c) => flat(c.name))), line(null), ...text.map(line)].join("\n")}\n`;
 }
 export function isJson(v: string): boolean {
   if (!/^\s*[[{]/.test(v)) return false;
@@ -385,3 +417,38 @@ export const planOf = (engine: string | null): string =>
     : /^(postgresql|mysql|mariadb|h2)$/.test(engine ?? "")
       ? "explain "
       : "";
+
+/** A statement that uses a routine or a sequence; empty where no simple one is known. */
+export function callOf(
+  t: { schema: string | null; kind: string; name: string },
+  engine: string | null,
+  quote: string,
+  look?: { parameters: { name: string; way: string }[] | null },
+): string {
+  const name =
+    (t.schema ? `${typed(t.schema, quote, engine)}.` : "") + typed(t.name, quote, engine);
+  // What it only gives back is not asked for; PostgreSQL wants a place for it in a call.
+  const given = (look?.parameters ?? []).filter((p) => p.way !== "gives" && p.way !== "column");
+  const args = given
+    .filter((p) => t.kind === "procedure" || p.way !== "out")
+    .map((p, i) =>
+      p.way === "out" && engine === "postgresql"
+        ? "null"
+        : `:${p.name.replace(/^@/, "").replace(/\W/g, "_") || `p${i + 1}`}`,
+    )
+    .join(", ");
+  if (t.kind === "function" || t.kind === "aggregate")
+    return `select ${name}(${args})${engine === "oracle" ? " from dual" : ""};`;
+  if (t.kind === "procedure")
+    return engine === "sqlserver"
+      ? `exec ${name} ${args};`.replace(" ;", ";")
+      : `call ${name}(${args});`;
+  if (t.kind !== "sequence") return "";
+  return engine === "postgresql"
+    ? `select nextval('${name.replace(/'/g, "''")}');`
+    : engine === "oracle"
+      ? `select ${name}.nextval from dual;`
+      : engine === "sqlserver" || engine === "h2" || engine === "mariadb"
+        ? `select next value for ${name};`
+        : "";
+}

@@ -1,10 +1,11 @@
 /** What a table and a query show alike: the grid, one row as a form, a line below, reading out. */
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { type Cell, type Column, type Conn, infos, many, place, plainly } from "../core/db";
+import { saveAll } from "../core/dbOut";
 import { MOST, type Reader } from "../core/dbRead";
 import { cut, cutIn, type Form, isJson, textOf, writeOut } from "../core/dbSql";
 import { pretty } from "../core/httpText";
-import type { MenuEntry } from "../core/menu";
+import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { inShell, saveText, showFile } from "../core/os";
 import { trust } from "../core/trust";
@@ -215,10 +216,12 @@ export function Result(
   );
 }
 
-/** How many rows there are here, and how long the database took. */
-export const sayRows = (r: Reader, seen = r.rows().length) => {
+/** How many rows there are here, and how long the database took. `total` when they were counted. */
+export const sayRows = (r: Reader, seen = r.rows().length, total?: string | null) => {
   const all = r.rows().length;
   const some = seen < all ? `${seen.toLocaleString("en-US")} of ` : "";
+  if (total && r.more())
+    return `${some}${all.toLocaleString("en-US")} of ${Number(total).toLocaleString("en-US")} rows, ${r.ms()} ms`;
   const more =
     r.more() && all >= MOST
       ? `; there are more, ${MOST.toLocaleString("en-US")} is the most here`
@@ -228,10 +231,19 @@ export const sayRows = (r: Reader, seen = r.rows().length) => {
   return `${some}${many(all, "row")}, ${r.ms()} ms${more}`;
 };
 
-const NAMES: Record<Form, string> = { csv: "CSV", json: "JSON", insert: "INSERT statements" };
-const END: Record<Form, string> = { csv: "csv", json: "json", insert: "sql" };
+/** The forms, in the order of the menus: what it is called and how its file ends. */
+const FORMS: [Form, string, string][] = [
+  ["csv", "CSV", "csv"],
+  ["tsv", "TSV, for a spreadsheet", "tsv"],
+  ["json", "JSON", "json"],
+  ["jsonl", "JSON, a line for each row", "jsonl"],
+  ["markdown", "Markdown table", "md"],
+  ["table", "Text table", "txt"],
+  ["insert", "INSERT statements", "sql"],
+];
+const nameOf = (f: Form) => (FORMS.find(([x]) => x === f)?.[1] ?? f).split(",")[0];
 
-/** Copying and saving what is here, in three forms. */
+/** Copying and saving, each in every form. What is here is quick; all rows of a big one go on their own. */
 export function readingOut(
   c: Conn,
   r: Reader,
@@ -245,52 +257,75 @@ export function readingOut(
     });
   const said = (rows: Cell[][]) =>
     cutIn(rows) ? " Some long values are not whole: only their beginning was read." : "";
-  const copy = async (form: Form, rows: Cell[][], what: string) => {
-    await copyText(as(form, rows), `${what} copied as ${NAMES[form]}.${said(rows)}`);
-  };
-  const save = async (form: Form) => {
-    try {
-      await r.rest();
-      const rows = q.rows();
-      const at = await saveText(`${q.name}.${END[form]}`, as(form, rows));
-      if (at === null) return;
+  const failed = (e: unknown) => notify({ kind: "error", text: plainly(e).text });
+  const copy = (form: Form, rows: Cell[][], what: string) =>
+    copyText(as(form, rows), `${what} copied as ${nameOf(form)}.${said(rows)}`);
+  const copyAll = async (form: Form) => {
+    await r.rest();
+    const rows = q.rows();
+    await copy(form, rows, many(rows.length, "row"));
+    if (r.more())
       notify({
-        kind: cutIn(rows) ? "info" : "success",
-        text: `${many(rows.length, "row")} saved${at ? ` to ${at}` : ""}.${r.more() ? " There are more; this is the most at once." : ""}${said(rows)}`,
-        actions:
-          at && inShell() ? [{ label: "Show the file", run: () => void showFile(at) }] : undefined,
+        kind: "info",
+        text: `The clipboard has the first ${rows.length.toLocaleString("en-US")} rows. Save to a file to get all.`,
       });
-    } catch (e) {
-      notify({ kind: "error", text: plainly(e).text });
-    }
   };
-  const FORMS: Form[] = ["csv", "json", "insert"];
+  const save = async (form: Form, end: string) => {
+    const file = `${q.name.replace(/[\\/:]/g, "-")}.${end}`;
+    // What is not all here, or not whole, is read again on the side, row by row into the file.
+    if (inShell() && (r.more() || cutIn(r.rows())) && q.rows().length === r.rows().length)
+      return saveAll(c, { ...r.question(), form, file, into: q.into });
+    await r.rest();
+    const rows = q.rows();
+    const at = await saveText(file, as(form, rows));
+    if (at === null) return;
+    notify({
+      kind: cutIn(rows) ? "info" : "success",
+      text: `${many(rows.length, "row")} saved${at ? ` to ${at}` : ""}.${r.more() ? " There are more; the app saves all of them." : ""}${said(rows)}`,
+      actions:
+        at && inShell() ? [{ label: "Show the file", run: () => void showFile(at) }] : undefined,
+    });
+  };
   const none = !q.rows().length;
   const row = q.one ? q.rows()[q.one.row] : undefined;
+  const forms = (run: (f: Form, end: string) => Promise<unknown>) =>
+    FORMS.map(([f, label, end]) => ({ label, run: () => void run(f, end).catch(failed) }));
+  const n = many(q.rows().length, "row");
+  const some = q.rows().length < r.rows().length;
   return [
-    ...(row
-      ? [
-          {
-            label: "Copy the row",
-            items: FORMS.map((f) => ({
-              label: `As ${NAMES[f]}`,
-              run: () => void copy(f, [row], "The row"),
-            })),
-          },
-        ]
+    ...(row ? [{ label: "Copy the row", items: forms((f) => copy(f, [row], "The row")) }] : []),
+    {
+      label: r.more() ? `Copy the ${n} that are here` : `Copy ${n}`,
+      disabled: none,
+      items: forms((f) => copy(f, q.rows(), n)),
+    },
+    ...(r.more() && !some
+      ? [{ label: "Copy all rows", disabled: none, items: forms((f) => copyAll(f)) }]
       : []),
     {
-      label: "Copy the rows that are here",
+      label: some ? `Save ${n} to a file` : "Save all rows to a file",
       disabled: none,
-      items: FORMS.map((f) => ({
-        label: `As ${NAMES[f]}`,
-        run: () => void copy(f, q.rows(), many(q.rows().length, "row")),
-      })),
-    },
-    {
-      label: "Save all rows to a file",
-      disabled: none,
-      items: FORMS.map((f) => ({ label: `${NAMES[f]}…`, run: () => void save(f) })),
+      items: forms((f, end) => save(f, end)),
     },
   ];
+}
+
+/** The button below a result: every form, to the clipboard or to a file. */
+export function Export(props: { entries: () => MenuEntry[]; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      class="btn ghost sm db-export"
+      aria-haspopup="menu"
+      disabled={props.disabled}
+      title="Copy or save the rows: CSV, JSON, Markdown, INSERT and more"
+      onClick={(e) => {
+        const b = e.currentTarget.getBoundingClientRect();
+        openContextMenu(b.left, b.bottom + 3, props.entries(), { back: e.currentTarget });
+      }}
+    >
+      Export
+      <Icon name="chevron" size={11} />
+    </button>
+  );
 }
