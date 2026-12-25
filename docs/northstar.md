@@ -764,6 +764,8 @@ Licensing of each engine must be checked against company policy; the IDE never a
 
 **Since then (looked up 2026-12-25, not tried):** Windows has WSL containers with an API for apps, generally available since 2026-09-29; Apple's `container` runs each container in a small VM of its own, wants macOS 26 for all of it and does not speak the Docker API. Both are candidates of the trial, which stands in the order between U6 and U7 (§20).
 
+**Proposed plan (2026-12-25):** [`containers-plan.md`](containers-plan.md): one small Linux image of ours with Docker's open-source engine on every platform; `libkrun` on the Mac, a private WSL2 distribution on Windows, no VM on Linux; asleep when unused; tried and measured before it is built.
+
 **Questions it must answer:** which engine (Podman, or containerd with BuildKit and a Docker-compatible API) and its licence for shipping; download size and updates, pinned and checked by hash like JDT LS; cold start (target under 5 s), idle memory (target near zero: the VM stops by itself) and disk growth with a visible clean-up; file sharing speed into the VM; ports on localhost; Intel images on Apple silicon; corporate proxy, CA and registry; what needs administrator rights or is blocked by company policy, with the remote engine as the fallback; importing images from an existing engine. **Result:** a working spike on each platform, measured, then an ADR. Not before U5's screens work with existing engines.
 
 **Prompt for when this work starts** (give it to the agent as it is):
