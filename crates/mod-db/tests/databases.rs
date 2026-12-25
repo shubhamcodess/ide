@@ -81,6 +81,45 @@ fn ready() -> bool {
     h2 && jdk
 }
 
+/// The jars below `dir`.
+fn jars(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().is_dir() {
+            out.extend(jars(&e.path()));
+        } else if e.path().extension().is_some_and(|x| x == "jar") {
+            out.push(e.path());
+        }
+    }
+    out
+}
+
+/// What a service does at its first start: H2 makes its file.
+fn h2_file(url: &str, password: &str) {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let jar = [
+        ".m2/repository/com/h2database/h2",
+        ".gradle/caches/modules-2/files-2.1/com.h2database/h2",
+    ]
+    .iter()
+    .flat_map(|p| jars(&home.join(p)))
+    .filter(|j| !j.to_string_lossy().ends_with("sources.jar"))
+    .max_by_key(|j| j.file_name().map(std::ffi::OsStr::to_os_string))
+    .unwrap();
+    let jdk = mod_toolchains::detect(&mod_toolchains::Probe::from_env())
+        .into_iter()
+        .find(|j| !j.jre_only && j.major >= 11)
+        .unwrap();
+    let done = std::process::Command::new(jdk.home.join("bin/java"))
+        .arg("-cp")
+        .arg(jar)
+        .args(["org.h2.tools.Shell", "-url", url, "-user", "sa"])
+        .args(["-password", password, "-sql", "select 1"])
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+
 fn project(dir: &Path, url: &str) {
     let res = dir.join("src/main/resources");
     std::fs::create_dir_all(&res).unwrap();
@@ -102,6 +141,10 @@ async fn from_the_settings_of_a_service_to_its_rows() {
     project(
         &root,
         &format!("jdbc:h2:file:{}", root.join("data/shop").display()),
+    );
+    h2_file(
+        &format!("jdbc:h2:file:{}", root.join("data/shop").display()),
+        "s3cret",
     );
     let k = start(t.path()).await;
 
@@ -291,6 +334,148 @@ async fn from_the_settings_of_a_service_to_its_rows() {
         (&json!(1), &json!(1))
     );
     assert!(!text.contains("secret name") && !text.contains("s3cret"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sqlite_file_beside_its_service() {
+    use core_state::rusqlite::Connection;
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let driver = [
+        ".m2/repository/org/xerial/sqlite-jdbc",
+        ".gradle/caches/modules-2/files-2.1/org.xerial/sqlite-jdbc",
+    ]
+    .iter()
+    .any(|p| home.join(p).is_dir());
+    if !ready() || !driver {
+        eprintln!("skipped: needs a downloaded SQLite driver");
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().canonicalize().unwrap().join("shop");
+    project(&root, "jdbc:sqlite:shop.db");
+    std::fs::write(
+        root.join("src/main/resources/application.properties"),
+        "spring.datasource.url=jdbc:sqlite:shop.db?busy_timeout=15000&journal_mode=WAL&open_mode=6\n",
+    )
+    .unwrap();
+    let k = start(t.path()).await;
+    trust(&k, &root);
+    let l = call(&k, "db.list", json!({ "roots": [root] })).await;
+    let id = l["connections"][0]["id"].as_str().unwrap().to_owned();
+
+    // Nothing is made where there was nothing.
+    let e = ask(&k, "db.open", json!({ "id": id })).await.unwrap_err();
+    assert!(e.contains("no database file"), "{e}");
+    let file = root.join("shop.db");
+    assert!(!file.exists());
+
+    for wal in [false, true] {
+        let _ = std::fs::remove_file(&file);
+        let service = Connection::open(&file).unwrap();
+        if wal {
+            service
+                .query_row("pragma journal_mode = wal", [], |_| Ok(()))
+                .unwrap();
+        }
+        service
+            .execute_batch(
+                "create table kinds (id text primary key);
+                 insert into kinds values ('toy');
+                 create table items (id integer primary key, name text not null, kind text references kinds(id), data blob);
+                 with recursive n(i) as (select 1 union all select i + 1 from n where i < 1200)
+                 insert into items select i, 'item ' || i, 'toy', x'0102' from n;",
+            )
+            .unwrap();
+        call(&k, "db.open", json!({ "id": id })).await;
+        let all = call(&k, "db.tables", json!({ "id": id })).await;
+        assert_eq!(all["tables"].as_array().unwrap().len(), 2, "{all}");
+        let d = call(
+            &k,
+            "db.table",
+            json!({ "id": id, "schema": "", "table": "items" }),
+        )
+        .await;
+        assert_eq!(d["key"], json!(["id"]), "{d}");
+        assert_eq!(d["refers"][0]["table"], "kinds", "{d}");
+
+        // Between two pages the service can write.
+        let r = call(&k, "db.query", json!({ "id": id, "query": "q", "sql": "select * from items order by id", "limit": 500 })).await;
+        assert_eq!(
+            (r["rows"][0].clone(), &r["more"]),
+            (json!(["1", "item 1", "toy", "0x0102"]), &json!(true))
+        );
+        service
+            .execute("update items set name = 'new' where id = 501", [])
+            .unwrap();
+        let r = call(
+            &k,
+            "db.more",
+            json!({ "id": id, "query": "q", "limit": 500 }),
+        )
+        .await;
+        assert_eq!(r["rows"][0][1], "new");
+        let r = call(
+            &k,
+            "db.more",
+            json!({ "id": id, "query": "q", "limit": 500 }),
+        )
+        .await;
+        assert_eq!(
+            (r["rows"].as_array().unwrap().len(), &r["more"]),
+            (200, &json!(false))
+        );
+
+        let copy = root.join("copy.db");
+        for bad in [
+            "delete from items".to_owned(),
+            format!("vacuum into '{}'", copy.display()),
+            "with x as (select 1) delete from items".to_owned(),
+        ] {
+            assert!(
+                ask(
+                    &k,
+                    "db.query",
+                    json!({ "id": id, "query": "b", "sql": bad })
+                )
+                .await
+                .is_err(),
+                "{bad}"
+            );
+        }
+        assert!(!copy.exists());
+
+        call(
+            &k,
+            "db.save",
+            json!({ "connection": { "id": id, "name": "shop", "writes": true } }),
+        )
+        .await;
+        let write = |s: &str| json!({ "id": id, "statements": [s], "rows": 1 });
+        // A row that others belong to stays.
+        assert!(
+            ask(&k, "db.write", write("delete from kinds where id = 'toy'"))
+                .await
+                .is_err()
+        );
+        call(
+            &k,
+            "db.write",
+            write("update items set name = 'mine' where id = 1"),
+        )
+        .await;
+        let name: String = service
+            .query_row("select name from items where id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(name, "mine");
+        // The file stays in the mode the service gave it.
+        let mode: String = service
+            .query_row("pragma journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, if wal { "wal" } else { "delete" });
+        call(&k, "db.close", json!({ "id": id })).await;
+        drop(service);
+    }
+    k.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

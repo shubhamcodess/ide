@@ -194,6 +194,8 @@ struct Cand {
     /// The folder of the build, for the driver; the module in it.
     root: Option<PathBuf>,
     module: Option<PathBuf>,
+    /// Where the service runs, when a run setting says so.
+    runs_in: Option<PathBuf>,
     file: Option<PathBuf>,
     missing: Vec<String>,
 }
@@ -294,6 +296,10 @@ async fn files_of(root: PathBuf) -> R<Vec<found::Files>> {
         .map_err(|e| fail(e.to_string()))
 }
 
+fn home() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
 fn short(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -373,8 +379,12 @@ async fn from_run(ctx: &ModuleContext, key: &str, running: bool) -> R<Vec<Cand>>
             }
         }
     }
+    let runs_in = prof["cwd"]
+        .as_str()
+        .map_or_else(|| root.clone(), |c| root.join(c));
     for c in &mut out {
         c.running = running;
+        c.runs_in = Some(runs_in.clone());
     }
     Ok(out)
 }
@@ -960,9 +970,7 @@ async fn jars(ctx: &ModuleContext, c: &Cand) -> R<Vec<PathBuf>> {
     {
         return Ok(j);
     }
-    let home =
-        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-    if let (Some(e), Some(home)) = (engine, home)
+    if let (Some(e), Some(home)) = (engine, home())
         && let Some(j) = downloaded(&home, e.coords)
     {
         return Ok(vec![j]);
@@ -1016,6 +1024,12 @@ async fn open(inner: &Inner, ctx: &ModuleContext, id: &str) -> R<(Arc<Helper>, A
     }
     let mut missing = Vec::new();
     let address = reveal(ctx, &c.url, &mut missing).await?;
+    let folders: Vec<PathBuf> = [&c.runs_in, &c.module, &c.root]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    let address = url::placed(&address, &folders, home().as_deref()).map_err(fail)?;
     let user = reveal(ctx, &c.user, &mut missing).await?;
     // Many databases on one's own computer ask for none; the database says so.
     let password = reveal(ctx, &c.password, &mut Vec::new()).await?;

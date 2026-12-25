@@ -26,6 +26,9 @@ public final class Helper {
     private static DataOutputStream out;
 
     /** One database. Everything on it runs in one thread, one after another; only a stop comes from outside. */
+    private static final Set<String> FILE_WIDE = Set.of("journal_mode", "auto_vacuum", "page_size", "encoding",
+            "user_version", "application_id", "schema_version", "wal_autocheckpoint", "locking_mode", "open_mode", "mode");
+
     private static final class Conn {
         final ThreadPoolExecutor line =
                 new ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
@@ -38,6 +41,14 @@ public final class Helper {
         volatile long used = System.currentTimeMillis();
         boolean postgres;
         boolean mysql;
+        /** SQLite: read only from its opening on, so a write needs a connection of its own. */
+        boolean sqlite;
+        Driver driver;
+        String url;
+        Properties given;
+        /** For going on in a result that was let go: what was asked, and how many rows came. */
+        String text = "";
+        long came;
 
         Conn() {
             line.allowCoreThreadTimeOut(true);
@@ -172,7 +183,18 @@ public final class Helper {
         } else if (f[5].startsWith("jdbc:mysql:")) {
             p.setProperty("connectTimeout", "10000");
         }
-        Connection s = d.connect(f[5], p);
+        c.sqlite = f[5].startsWith("jdbc:sqlite:");
+        c.driver = d;
+        c.url = f[5];
+        c.given = p;
+        if (c.sqlite) {
+            // The driver takes this only now. It also keeps SQLite from making a file that is not there.
+            p = new Properties();
+            p.putAll(c.given);
+            p.setProperty("open_mode", "1");
+        }
+        if (c.sqlite) c.url = plain(f[5]);
+        Connection s = d.connect(c.url, p);
         if (s == null) throw new SQLException("this driver does not know the address");
         c.sql = s;
         DatabaseMetaData m = s.getMetaData();
@@ -229,6 +251,19 @@ public final class Helper {
         if (found == null) throw new SQLException("no driver for this address among the libraries of the project");
         DRIVERS.put(key, found);
         return found;
+    }
+
+    /** What a service asks of its SQLite file at its start changes the file: not for one that looks. */
+    private static String plain(String url) {
+        int at = url.indexOf('?');
+        if (at < 0) return url;
+        StringBuilder b = new StringBuilder();
+        for (String part : url.substring(at + 1).split("&")) {
+            String name = part.split("=", 2)[0].trim().toLowerCase(Locale.ROOT);
+            if (FILE_WIDE.contains(name)) continue;
+            b.append(b.length() == 0 ? '?' : '&').append(part);
+        }
+        return url.substring(0, at) + b;
     }
 
     private static Connection live(Conn c) throws SQLException {
@@ -339,6 +374,8 @@ public final class Helper {
     private static String query(Conn c, String asked, String sql, int limit, int seconds) throws Exception {
         c.drop();
         c.asked = asked;
+        c.text = sql;
+        c.came = 0;
         Connection s = live(c);
         s.setAutoCommit(false);
         reads(s);
@@ -352,7 +389,8 @@ public final class Helper {
         // PostgreSQL's driver begins with a few: how wide the rows are is known only then.
         int first = c.postgres ? 50 : 500;
         st.setFetchSize(s.getMetaData().getURL().startsWith("jdbc:mysql:") ? Integer.MIN_VALUE : Math.min(limit, first));
-        if (seconds > 0) st.setQueryTimeout(seconds);
+        // SQLite takes it for how long to wait for a file that is locked.
+        if (seconds > 0 && !c.sqlite) st.setQueryTimeout(seconds);
         if (asked.equals(c.stopped)) throw new SQLException("stopped", "57014");
         c.running = st;
         if (!st.execute(sql)) {
@@ -382,7 +420,7 @@ public final class Helper {
         reads(s);
         try (Statement st = s.createStatement()) {
             st.setMaxRows(1);
-            st.setQueryTimeout(30);
+            if (!c.sqlite) st.setQueryTimeout(30);
             c.running = st;
             StringBuilder b = new StringBuilder("{\"value\":");
             try (ResultSet r = st.executeQuery(sql)) {
@@ -395,10 +433,19 @@ public final class Helper {
     }
 
     private static String more(Conn c, String asked, int limit) throws Exception {
-        if (c.rows == null) throw new SQLException("the result was closed; run the query again", "24000");
         c.asked = asked;
-        c.running = c.rowsOf;
         long t = System.nanoTime();
+        if (c.rows == null && c.sqlite && !c.text.isEmpty()) {
+            Statement st = live(c).createStatement();
+            c.rowsOf = st;
+            c.running = st;
+            c.rows = st.executeQuery(c.text);
+            for (long i = 0; i < c.came && c.rows.next(); i++) {
+                // Seen before.
+            }
+        }
+        if (c.rows == null) throw new SQLException("the result was closed; run the query again", "24000");
+        c.running = c.rowsOf;
         StringBuilder b = new StringBuilder("{");
         page(c, b, limit);
         return b.append(",\"ms\":").append(ms(t)).append('}').toString();
@@ -425,7 +472,9 @@ public final class Helper {
             b.append(']');
         }
         b.append("],\"more\":").append(more);
-        if (!more) c.drop();
+        c.came += n;
+        // An open result of SQLite keeps the service from writing to the file.
+        if (!more || c.sqlite) c.drop();
     }
 
     /** Text as the database writes it; numbers too, since a JSON number would lose digits. */
@@ -510,8 +559,49 @@ public final class Helper {
     // ----------------------------------------------------------------- write
 
     /** All statements in one transaction: all of them count, or none. f[4]: how many rows each has to change, or -1. */
+    /** Beside the connection that only reads; one that may write, for as long as this takes. */
+    private static String writeFile(Conn c, String[] f) throws Exception {
+        live(c);
+        c.asked = f[3];
+        long t = System.nanoTime();
+        StringBuilder b = new StringBuilder("{\"changed\":[");
+        Properties p = new Properties();
+        p.putAll(c.given);
+        p.setProperty("open_mode", "2");
+        // Off in SQLite unless asked for, and then a row could lose the one it belongs to.
+        p.setProperty("foreign_keys", "true");
+        try (Connection s = c.driver.connect(c.url, p)) {
+            s.setAutoCommit(false);
+            try {
+                run(c, s, f, Integer.parseInt(f[4]), b);
+                s.commit();
+            } catch (SQLException e) {
+                s.rollback();
+                throw e;
+            }
+        } finally {
+            c.running = null;
+        }
+        return b.append("],\"ms\":").append(ms(t)).append('}').toString();
+    }
+
+    private static void run(Conn c, Connection s, String[] f, int want, StringBuilder b) throws SQLException {
+        for (int i = 5; i < f.length; i++) {
+            try (Statement st = s.createStatement()) {
+                c.running = st;
+                if (f[3].equals(c.stopped)) throw new SQLException("stopped", "57014");
+                st.execute(f[i]);
+                int n = Math.max(0, st.getUpdateCount());
+                if (want >= 0 && n != want)
+                    throw new SQLException("statement " + (i - 4) + " would change " + n + " rows; nothing was changed");
+                b.append(i > 5 ? "," : "").append(n);
+            }
+        }
+    }
+
     private static String write(Conn c, String[] f) throws Exception {
         c.drop();
+        if (c.sqlite) return writeFile(c, f);
         c.asked = f[3];
         Connection s = live(c);
         int want = Integer.parseInt(f[4]);
@@ -523,17 +613,7 @@ public final class Helper {
         s.setAutoCommit(false);
         try {
             if (c.postgres) tell(s, "set transaction read write");
-            for (int i = 5; i < f.length; i++) {
-                try (Statement st = s.createStatement()) {
-                    c.running = st;
-                    if (f[3].equals(c.stopped)) throw new SQLException("stopped", "57014");
-                    st.execute(f[i]);
-                    int n = Math.max(0, st.getUpdateCount());
-                    if (want >= 0 && n != want)
-                        throw new SQLException("statement " + (i - 4) + " would change " + n + " rows; nothing was changed");
-                    b.append(i > 5 ? "," : "").append(n);
-                }
-            }
+            run(c, s, f, want, b);
             s.commit();
         } finally {
             c.running = null;

@@ -69,7 +69,12 @@ On a Mac with an M-series processor, PostgreSQL 17 on the same machine:
   the window says so and names the address that would work.
 - Compose files are not read for their databases; their containers are, once
   they run.
-- Only PostgreSQL and H2 were tried. MySQL, MariaDB, Oracle, SQL Server, DB2
-  and SQLite go through the same door and are untried.
+- PostgreSQL, H2 and SQLite were tried. MySQL, MariaDB, Oracle, SQL Server and
+  DB2 go through the same door and are untried.
+- A database in a file is looked for where the service runs, then in its module
+  and its build. A file that is not there is said, never made. A SQLite file is
+  opened read only, without the settings of the address that would change it; a
+  write has a connection of its own; between two pages nothing is held open, so
+  the service can write.
 - The statement that makes a table is written from what the driver tells:
   checks, triggers, grants and the schema of an own type are not in it.

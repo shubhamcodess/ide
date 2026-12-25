@@ -316,19 +316,16 @@ function Opened(props: { c: Conn }) {
       setFailed(e);
     }
   };
-  // Asked when it is shown the first time, and when it was forgotten.
-  createEffect(
-    on(
-      () => !tables()[c().id],
-      (gone) => {
-        if (gone && !cannot(c())) void look();
-      },
-    ),
+  // Asked when it is shown the first time, when it was forgotten, and when it is another address.
+  // The list is read anew all the time: that alone is no reason to try one that failed again.
+  const wanted = createMemo(() =>
+    tables()[c().id] || cannot(c()) ? "" : [c().url, c().user, c().missing.join()].join("\n"),
   );
+  createEffect(on(wanted, (w) => w && void look()));
   return (
     <Switch>
       <Match when={cannot(c())}>
-        <Trouble of={new Error(`It cannot be opened: ${cannot(c())}.`)}>
+        <Trouble title={`${c().name} cannot be opened`} of={new Error(`${cannot(c())}.`)}>
           <Show when={c().in_memory}>
             <p class="meta">
               With an address such as{" "}
@@ -342,7 +339,7 @@ function Opened(props: { c: Conn }) {
         </Trouble>
       </Match>
       <Match when={failed()}>
-        <Trouble of={failed()} again={() => void look()}>
+        <Trouble title={`${c().name} cannot be opened`} of={failed()} again={() => void look()}>
           <button type="button" class="btn ghost sm" onClick={() => editConn(c())}>
             Settings of the connection
           </button>
@@ -506,7 +503,11 @@ export function Database() {
       </Show>
       <Switch>
         <Match when={failed()}>
-          <Trouble of={failed()} again={() => void look()} />
+          <Trouble
+            title="The databases could not be listed"
+            of={failed()}
+            again={() => void look()}
+          />
         </Match>
         <Match when={!conns()}>
           <div class="view-empty">Looking for databases…</div>

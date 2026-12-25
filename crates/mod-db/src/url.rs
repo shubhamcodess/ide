@@ -1,5 +1,7 @@
 //! JDBC addresses: which database, on which machine, and without secrets.
 
+use std::path::{Path, PathBuf};
+
 use serde::Serialize;
 
 /// A kind of database and where its driver comes from.
@@ -174,6 +176,94 @@ pub fn in_memory(url: &str) -> bool {
         || url.starts_with("jdbc:derby:memory:")
 }
 
+/// Where the path of a database in a file stands in its address, and what its
+/// files are called.
+fn file_in(url: &str) -> Option<(std::ops::Range<usize>, &'static [&'static str])> {
+    let (head, end, names): (&str, char, &[&str]) = if url.starts_with("jdbc:sqlite:") {
+        ("jdbc:sqlite:", '?', &[""])
+    } else if url.starts_with("jdbc:h2:") {
+        ("jdbc:h2:", ';', &[".mv.db", ".h2.db"])
+    } else if url.starts_with("jdbc:hsqldb:file:") {
+        ("jdbc:hsqldb:", ';', &[".script"])
+    } else {
+        return None;
+    };
+    let mut from = head.len();
+    if url.get(from..)?.starts_with("file:") {
+        from += 5;
+    }
+    let rest = url.get(from..)?;
+    let path = rest.split(end).next().unwrap_or("");
+    // Another way to it (`tcp:`, `mem:`, `:resource:`), not the letter of a disk.
+    if path.is_empty() || path.find(':').is_some_and(|i| i != 1) {
+        return None;
+    }
+    Some((from..from + path.len(), names))
+}
+
+/// The address of a database in a file with its whole path. A service means a
+/// path from the folder it runs in; the first of `folders` that has the file
+/// counts. Without the file it is an error: the drivers would make an empty one.
+///
+/// # Errors
+/// What is missing, in words.
+pub fn placed(url: &str, folders: &[PathBuf], home: Option<&Path>) -> Result<String, String> {
+    let Some((at, names)) = file_in(url) else {
+        return Ok(url.to_owned());
+    };
+    let path = url.get(at.clone()).unwrap_or("");
+    let there = |p: &Path| {
+        names.iter().any(|n| {
+            let mut f = p.as_os_str().to_owned();
+            f.push(n);
+            Path::new(&f).is_file()
+        })
+    };
+    let own = path
+        .strip_prefix("~/")
+        .and_then(|p| home.map(|h| h.join(p)))
+        .or_else(|| {
+            let p = Path::new(path);
+            (p.is_absolute() || p.has_root()).then(|| p.to_path_buf())
+        });
+    let tries: Vec<PathBuf> = match own {
+        Some(p) => vec![p],
+        None => {
+            let p: PathBuf = Path::new(path)
+                .components()
+                .filter(|c| !matches!(c, std::path::Component::CurDir))
+                .collect();
+            folders.iter().map(|f| f.join(&p)).collect()
+        }
+    };
+    if tries.is_empty() {
+        return Err(format!("`{path}` needs its whole path here"));
+    }
+    match tries.iter().find(|p| there(p)) {
+        Some(p) => {
+            let mut out = url.to_owned();
+            out.replace_range(at, &p.to_string_lossy());
+            Ok(out)
+        }
+        None => {
+            let mut folders: Vec<String> = Vec::new();
+            for f in tries.iter().filter_map(|p| p.parent()) {
+                let f = f.display().to_string();
+                if !folders.contains(&f) {
+                    folders.push(f);
+                }
+            }
+            let name = Path::new(path)
+                .file_name()
+                .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
+            Err(format!(
+                "there is no database file `{name}` in {}",
+                folders.join(" or ")
+            ))
+        }
+    }
+}
+
 /// The address without a password in it.
 #[must_use]
 pub fn shown(url: &str) -> String {
@@ -231,6 +321,60 @@ pub fn shown(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_looked_for_where_the_service_runs() {
+        let t = std::env::temp_dir().join(format!("placed-{}", std::process::id()));
+        let (run, module) = (t.join("run"), t.join("module"));
+        std::fs::create_dir_all(run.join("data")).unwrap();
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(module.join("c.db"), "").unwrap();
+        std::fs::write(run.join("data/a.mv.db"), "").unwrap();
+        let folders = [run.clone(), module.clone()];
+        let go = |u: &str| placed(u, &folders, Some(&run));
+        for (from, to) in [
+            (
+                "jdbc:sqlite:c.db?journal_mode=WAL",
+                format!(
+                    "jdbc:sqlite:{}?journal_mode=WAL",
+                    module.join("c.db").display()
+                ),
+            ),
+            (
+                "jdbc:sqlite:file:./c.db",
+                format!("jdbc:sqlite:file:{}", module.join("c.db").display()),
+            ),
+            (
+                "jdbc:h2:./data/a;MODE=MySQL",
+                format!("jdbc:h2:{};MODE=MySQL", run.join("data/a").display()),
+            ),
+            (
+                "jdbc:h2:file:~/data/a",
+                format!("jdbc:h2:file:{}", run.join("data/a").display()),
+            ),
+        ] {
+            assert_eq!(go(from).unwrap(), to);
+        }
+        for same in [
+            "jdbc:h2:tcp://db/a",
+            "jdbc:h2:mem:a",
+            "jdbc:sqlite::memory:",
+            "jdbc:postgresql://db/a",
+        ] {
+            assert_eq!(go(same).unwrap(), same);
+        }
+        let e = go("jdbc:sqlite:gone.db").unwrap_err();
+        assert!(
+            e.contains("no database file `gone.db`") && e.contains("module"),
+            "{e}"
+        );
+        assert!(
+            placed("jdbc:sqlite:c.db", &[], None)
+                .unwrap_err()
+                .contains("whole path")
+        );
+        std::fs::remove_dir_all(&t).unwrap();
+    }
 
     #[test]
     fn local_only_when_every_machine_is_this_one() {

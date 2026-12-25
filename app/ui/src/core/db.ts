@@ -306,6 +306,12 @@ const WHY: [RegExp, string][] = [
     "The database did not answer in time. Is the address right, and is the VPN on?",
   ],
   [
+    /no database file/i,
+    "The service has not made this file yet, or runs in another folder. Start it once, then try again.",
+  ],
+  [/database is locked|SQLITE_BUSY/i, "The service is writing to this file right now. Try again."],
+  [/not a database|SQLITE_NOTADB/i, "This file is not a SQLite database, or it is encrypted."],
+  [
     /result was closed/i,
     "The rest of the rows was let go, as nobody read on for a minute. Read again to go on.",
   ],
@@ -327,7 +333,11 @@ export function plainly(e: unknown): { text: string; detail: string } {
   const known = WHY.find(([at]) => at.test(own))?.[1];
   if (known) return { text: known, detail: own };
   // PostgreSQL says ERROR before, and hints and the place on lines after it.
-  const [head = "", ...rest] = own.replace(/^ERROR: /, "").split("\n");
+  // SQLite says in brackets at the end what it is about.
+  const [head = "", ...rest] = own
+    .replace(/^ERROR: /, "")
+    .replace(/^\[SQLITE_\w+\] [^(]*\(([\s\S]+)\)$/, "$1")
+    .split("\n");
   return {
     text: head.charAt(0).toUpperCase() + head.slice(1),
     detail: rest

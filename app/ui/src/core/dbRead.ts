@@ -80,6 +80,17 @@ export class Reader {
         { query, ...this.last, limit: had.length + limit },
         600_000,
       );
+      // One answer has 5,000 rows at the most.
+      while (r.more && r.rows.length < had.length && this.query === mine) {
+        const on = await ask<{ rows: Cell[][]; more: boolean }>(
+          this.id,
+          "db.more",
+          { query, limit: 5000 },
+          600_000,
+        );
+        r.rows.push(...on.rows);
+        r.more = on.more;
+      }
       if (this.query !== mine || r.rows.length < had.length) return false;
       this.query = query;
       // A row that is as it was stays the same one: changes belong to it.

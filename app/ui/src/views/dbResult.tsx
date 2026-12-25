@@ -11,6 +11,7 @@ import { trust } from "../core/trust";
 import { copyText } from "../editor/fileActions";
 import { partsOf } from "../kit/CodeBox";
 import { Grip, remembered } from "../kit/Grip";
+import { Icon } from "../kit/icons";
 import { Grid, type GridProps, type Spot } from "./dbGrid";
 
 const [formOpen, setFormOpen] = remembered("db.form", false);
@@ -18,31 +19,68 @@ const [formWide, setFormWide] = remembered("db.formWide", 340);
 
 export { formOpen, setFormOpen };
 
-/** What went wrong, what to do, and the database's own words below. */
-export function Trouble(props: { of: unknown; again?: () => void; children?: JSX.Element }) {
+/**
+ * What went wrong and what to do. With a title it is the whole page, as nothing could be opened;
+ * without one a line above what is still there. The driver's own words wait below.
+ */
+export function Trouble(props: {
+  of: unknown;
+  title?: string;
+  again?: () => void;
+  children?: JSX.Element;
+}) {
   const said = () => plainly(props.of);
+  const [open, setOpen] = createSignal(false);
   return (
-    <div class="db-trouble" role="alert">
-      <p class="bad selectable">{said().text}</p>
-      <Show when={said().detail}>
-        <p class="meta selectable">{said().detail}</p>
-      </Show>
-      <div class="db-buttons">
-        <Show when={/is not trusted/.test(said().text)}>
+    <div class="db-trouble" classList={{ whole: !!props.title }} role="alert">
+      <Icon name="error" size={props.title ? 18 : 14} />
+      <div class="db-trouble-text">
+        <Show when={props.title}>
+          <h2>{props.title}</h2>
+        </Show>
+        <p class="selectable">{said().text}</p>
+        <Show when={said().detail}>
           <button
             type="button"
-            class="btn primary sm"
-            onClick={() => void trust(place()).then((ok) => ok && props.again?.())}
+            class="db-trouble-more"
+            aria-expanded={open()}
+            onClick={() => setOpen(!open())}
           >
-            Trust this folder
+            <Icon name="chevron" size={11} class={open() ? "" : "db-shut"} />
+            Details
           </button>
+          <Show when={open()}>
+            <div class="db-trouble-own">
+              <pre class="mono selectable">{said().detail}</pre>
+              <button
+                type="button"
+                class="btn icon ghost"
+                aria-label="Copy the details"
+                title="Copy"
+                onClick={() => void copyText(said().detail, "Copied the details.")}
+              >
+                <Icon name="copy" size={13} />
+              </button>
+            </div>
+          </Show>
         </Show>
-        <Show when={props.again}>
-          <button type="button" class="btn sm" onClick={() => props.again?.()}>
-            Try again
-          </button>
-        </Show>
-        {props.children}
+        <div class="db-buttons">
+          <Show when={/is not trusted/.test(said().text)}>
+            <button
+              type="button"
+              class="btn primary sm"
+              onClick={() => void trust(place()).then((ok) => ok && props.again?.())}
+            >
+              Trust this folder
+            </button>
+          </Show>
+          <Show when={props.again}>
+            <button type="button" class="btn sm" onClick={() => props.again?.()}>
+              Try again
+            </button>
+          </Show>
+          {props.children}
+        </div>
       </div>
     </div>
   );

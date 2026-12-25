@@ -301,3 +301,70 @@ test("a database in the memory of its service says so and is not tried", async (
   await expect(view(page)).toContainText("nobody else can reach it");
   expect(daemon.of("db.open")).toHaveLength(0);
 });
+
+test("what cannot be opened says what to do, once, with the driver's words below", async ({
+  page,
+}) => {
+  const daemon = new Daemon();
+  daemon.broken["db.open"] = "there is no database file `shop.db` in /pretend/shop";
+  await openWith(page, daemon, DEV.id);
+  const said = view(page).getByRole("alert");
+  await expect(said).toContainText("dev cannot be opened");
+  await expect(said).toContainText("The service has not made this file yet");
+  await expect(said).not.toContainText("/pretend/shop");
+  await button(page, "Details").click();
+  await expect(said).toContainText("in /pretend/shop");
+  // The list is read anew: that is no reason to try again by itself.
+  await page.evaluate(async () => {
+    const { refresh } = await import("/src/core/db.ts" as string);
+    await refresh();
+    await refresh();
+  });
+  expect(daemon.of("db.open")).toHaveLength(1);
+  delete daemon.broken["db.open"];
+  await button(page, "Try again").click();
+  await expect(table(page, /orders/)).toBeVisible();
+});
+
+test("a result that was let go is read again as far as it was", async ({ page }) => {
+  const daemon = new Daemon();
+  const old = daemon.answer.bind(daemon);
+  let end = 0;
+  let gone = false;
+  daemon.answer = (command, p) => {
+    const was = old(command, p);
+    // The daemon gives 5,000 rows at the most, whatever is asked.
+    const n = Math.min(Number(p.limit ?? 500), 5000);
+    if (command === "db.query") {
+      end = n;
+      gone = false;
+      return { columns: COLUMNS, rows: ROWS(0, n), more: true, ms: 1 };
+    }
+    if (command === "db.more") {
+      if (gone) throw new Error("the result was closed; run the query again");
+      end += n;
+      return { rows: ROWS(end - n, n), more: true };
+    }
+    return was;
+  };
+  await openWith(page, daemon, DEV.id);
+  const seen = await page.evaluate(async (id) => {
+    const { Reader } = await import("/src/core/dbRead.ts" as string);
+    const r = new Reader(id);
+    await r.read("select 1");
+    await r.next(5000);
+    await r.next(1000);
+    (window as unknown as { r: unknown }).r = r;
+    return r.rows().length;
+  }, DEV.id);
+  expect(seen).toBe(6500);
+  gone = true;
+  const after = await page.evaluate(async () => {
+    const r = (window as unknown as { r: { next(): Promise<boolean>; rows(): string[][] } }).r;
+    const first = r.rows()[0];
+    const ok = await r.next();
+    const rows = r.rows();
+    return [ok, rows.length >= 6500, new Set(rows.map((x) => x[0])).size === rows.length, rows[0] === first];
+  });
+  expect(after).toEqual([true, true, true, true]);
+});

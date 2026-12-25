@@ -81,7 +81,8 @@ impl Helper {
                 name: SERVICE.to_owned(),
                 program: tool(java_home, "java"),
                 args,
-                cwd: None,
+                // Whatever a driver leaves behind never lands in a project.
+                cwd: Some(classes.clone()),
                 env: std::collections::BTreeMap::new(),
                 memory_bytes: Some(MEMORY),
                 log_lines: 200,
