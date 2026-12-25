@@ -236,6 +236,21 @@
   display: none;
 }
 
+.kafka-rows {
+  container: kafka-rows / inline-size;
+  min-width: min(300px, 48%);
+  overflow: hidden;
+}
+@container kafka-rows (width < 420px) {
+  .kafka-row > .kafka-num:not(.wide),
+  .kafka-row > .grow {
+    display: none;
+  }
+  .kafka-row > .kafka-key {
+    flex: 1 1 0;
+  }
+}
+
 /* Messages */
 .kafka-ask-line {
   flex-wrap: wrap;
@@ -345,6 +360,9 @@
   min-width: 0;
   padding: var(--sp-3) var(--sp-4);
   border-right: var(--line-w) solid var(--c-line);
+}
+.kafka-write-side > * {
+  flex: none;
 }
 .kafka-write-value {
   display: flex;
