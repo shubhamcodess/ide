@@ -213,6 +213,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(() => import("./request"), "RequestView"),
   },
+  bookmarks: {
+    title: "Bookmarks",
+    icon: "bookmark",
+    home: "left",
+    singleton: true,
+    component: pick(() => import("./bookmarks"), "BookmarksView"),
+  },
   todo: {
     title: "To do",
     icon: "todo",

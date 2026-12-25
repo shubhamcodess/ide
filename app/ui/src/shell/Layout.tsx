@@ -7,11 +7,13 @@ import { dragFrom, dropTarget, type Over } from "../core/drag";
 import {
   activate,
   canHide,
+  closeTab,
   closeView,
   focusStack,
   type LayoutNode,
   moveView,
   openView,
+  pinView,
   resize,
   type SplitNode,
   type StackNode,
@@ -331,7 +333,7 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                             }
                           }
                         }}
-                        onAuxClick={(e) => e.button === 1 && closeView(id)}
+                        onAuxClick={(e) => e.button === 1 && closeTab(id)}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           openContextMenu(e.clientX, e.clientY, tabMenu(props.ws, props.stack, id));
@@ -342,14 +344,22 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                         <button
                           type="button"
                           class="tab-x"
-                          classList={{ dirty: dirtyOf(view()) }}
-                          aria-label={dirtyOf(view()) ? "Close (not saved)" : "Close"}
+                          classList={{ dirty: dirtyOf(view()), pinned: view().pinned }}
+                          aria-label={
+                            view().pinned
+                              ? "Unpin"
+                              : dirtyOf(view())
+                                ? "Close (not saved)"
+                                : "Close"
+                          }
+                          title={view().pinned ? "Pinned: click to unpin" : undefined}
                           onClick={(e) => {
                             e.stopPropagation();
-                            closeView(id);
+                            if (view().pinned) pinView(id, false);
+                            else closeView(id);
                           }}
                         >
-                          <Icon name="close" size={12} />
+                          <Icon name={view().pinned ? "pin" : "close"} size={12} />
                         </button>
                       </div>
                     )}

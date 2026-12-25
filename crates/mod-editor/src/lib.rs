@@ -8,6 +8,8 @@
 //!   Structural changes are recorded as `file.*` ledger events.
 //!   `file.info|set`: line ends, and whether a file may be run.
 //!   `file.changed` waits until something shown on screen changed on disk.
+//! - `doc.around|ending`: the ranges a selection grows through, and the
+//!   values that end at a place (for templates typed behind them).
 //! - `doc.open|edit|tokens|outline|folding|issues|symbols|save|close|list`:
 //!   open documents parsed incrementally for highlighting, outline,
 //!   folding and syntax errors.
@@ -67,6 +69,8 @@ pub const COMMANDS: &[&str] = &[
     "doc.close",
     "doc.list",
     "doc.complete",
+    "doc.around",
+    "doc.ending",
     "nav.push",
     "nav.back",
     "nav.forward",
@@ -535,6 +539,12 @@ impl EditorModule {
             }
             "doc.list" => Ok(json!({ "documents": self.docs.list() })),
             "doc.complete" => complete(&params(p)?),
+            "doc.around" => self.docs.around(&params(p)?),
+            "doc.ending" => {
+                let registry = self.registry()?;
+                let q = params(p)?;
+                blocking(move || docs::ending_at(&registry, q)).await
+            }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }

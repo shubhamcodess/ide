@@ -7,11 +7,14 @@ import {
   type Completion,
   type CompletionContext,
   type CompletionResult,
+  closeBrackets,
+  closeBracketsKeymap,
   completionKeymap,
   insertCompletionText,
   startCompletion,
 } from "@codemirror/autocomplete";
-import { Prec } from "@codemirror/state";
+import { indentMore } from "@codemirror/commands";
+import { EditorState, Prec } from "@codemirror/state";
 import { type EditorView, keymap } from "@codemirror/view";
 import { call } from "../core/rpc";
 import type { CompletionItem, LspFile } from "./lsp";
@@ -192,6 +195,31 @@ export function completion(lsp: LspFile, root: string, path: string, more: Sourc
   };
   return [shown(...more, source), signatures(lsp)];
 }
+
+/**
+ * An opening bracket or quote brings the one that closes it, or goes around
+ * what is selected. In prose an apostrophe is one.
+ */
+export const pairs = (path: string) => [
+  closeBrackets(),
+  EditorState.languageData.of(() => [
+    {
+      closeBrackets: {
+        brackets: /\.(java|kts?|groovy|gradle|toml|py)$/i.test(path)
+          ? ["(", "[", "{", '"', "'", '"""']
+          : /\.(md|markdown|txt|adoc|log)$/i.test(path)
+            ? ["(", "[", "{"]
+            : ["(", "[", "{", '"', "'"],
+        before: ")]}:;>,",
+      },
+    },
+  ]),
+  keymap.of(closeBracketsKeymap),
+];
+
+/** Tab for a template and for what the list has chosen, before it stands in lines. */
+export const tabTakes = (run: (v: EditorView, otherwise: (v: EditorView) => boolean) => boolean) =>
+  Prec.high(keymap.of([{ key: "Tab", run: (v) => run(v, indentMore) }]));
 
 /** The list as it looks in every language: the kind as a word. */
 export const shown = (...sources: Source[]) => [

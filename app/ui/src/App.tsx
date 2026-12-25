@@ -13,7 +13,7 @@ import {
 import { Dynamic } from "solid-js/web";
 import { type PageId, page, runCommand, setPage } from "./core/commands";
 import { focusEditor } from "./core/focus";
-import { defineContext, resolveKeyDown, resolveKeyUp } from "./core/keymap";
+import { defineContext, pendingChord, resolveKeyDown, resolveKeyUp } from "./core/keymap";
 import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
 import { arrived, look, remember, setHere } from "./core/places";
@@ -91,6 +91,9 @@ export default function App() {
   defineContext("workspaceOpen", () => !!ws());
   defineContext("lens", () => !!ws()?.lens);
   defineContext("editorFocus", () => !!document.activeElement?.closest(".cm-editor"));
+  // In the text of a file, not in its find bar or in a box of code elsewhere.
+  const inCode = () => !!document.activeElement?.closest(".cm-host .cm-content");
+  defineContext("codeFocus", inCode);
   defineContext("treeFocus", () => !!document.activeElement?.closest(".tree"));
   defineContext("phone", phone);
   defineContext("debugging", () => session()?.state === "stopped");
@@ -111,6 +114,15 @@ export default function App() {
     }
     const id = resolveKeyDown(e);
     if (id) runCommand(id);
+  };
+  // In the code a key of the app comes before the editor's own meaning of it.
+  const onKeyFirst = (e: KeyboardEvent) => {
+    if (e.key === "Escape" || e.key === "Shift" || paletteOpen() || !inCode()) return;
+    // A letter being typed asks nothing, unless it is the second half of a key.
+    if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && !pendingChord()) return;
+    const id = resolveKeyDown(e);
+    if (id) runCommand(id);
+    if (e.defaultPrevented) e.stopImmediatePropagation();
   };
   const onKeyUp = (e: KeyboardEvent) => {
     if (paletteOpen()) return;
@@ -169,6 +181,7 @@ export default function App() {
     window.addEventListener("dragover", onDrop);
     window.addEventListener("drop", onDrop);
     mq.addEventListener("change", onMq);
+    window.addEventListener("keydown", onKeyFirst, true);
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
   });
@@ -177,6 +190,7 @@ export default function App() {
     window.removeEventListener("dragover", onDrop);
     window.removeEventListener("drop", onDrop);
     mq.removeEventListener("change", onMq);
+    window.removeEventListener("keydown", onKeyFirst, true);
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("keyup", onKeyUp);
   });

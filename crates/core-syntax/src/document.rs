@@ -337,6 +337,36 @@ impl Document {
         crate::receiver::superclass(&self.tree, &self.text, class)
     }
 
+    /// The ranges a selection grows through, the closest first.
+    ///
+    /// # Errors
+    /// The position is outside the text.
+    pub fn around(&self, range: Range) -> Result<Vec<Range>, SyntaxError> {
+        let from = self.lines.byte(&self.text, range.start)?;
+        let to = self.lines.byte(&self.text, range.end)?;
+        Ok(crate::around::around(
+            &self.tree,
+            &self.text,
+            &self.lines,
+            from,
+            to,
+        ))
+    }
+
+    /// The values that end at `pos`, the shortest first.
+    ///
+    /// # Errors
+    /// The position is outside the text.
+    pub fn ending_at(&self, pos: Pos) -> Result<Vec<crate::Ending>, SyntaxError> {
+        let at = self.lines.byte(&self.text, pos)?;
+        Ok(crate::around::ending_at(
+            &self.tree,
+            &self.text,
+            &self.lines,
+            at,
+        ))
+    }
+
     /// Position of a byte offset.
     #[must_use]
     pub fn pos(&self, byte: usize) -> Pos {

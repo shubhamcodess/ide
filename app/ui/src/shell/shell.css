@@ -471,10 +471,14 @@ body.dragging {
 .tab-x.dirty {
   visibility: visible;
 }
-.tab-x.dirty svg {
+/* Pinned: the pin is always there. */
+.tab-x.pinned {
+  visibility: visible;
+}
+.tab-x.dirty:not(.pinned) svg {
   display: none;
 }
-.tab-x.dirty::before {
+.tab-x.dirty:not(.pinned)::before {
   content: "";
   width: 7px;
   height: 7px;

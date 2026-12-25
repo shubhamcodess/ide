@@ -104,6 +104,31 @@ pub(crate) struct LinesParams {
     pub(crate) last: Option<u32>,
 }
 
+/// Ranges to grow a selection from; more than one with several cursors.
+#[derive(Debug, Deserialize)]
+pub(crate) struct AroundParams {
+    pub(crate) id: u64,
+    pub(crate) ranges: Vec<core_syntax::Range>,
+}
+
+/// A text without what is typed behind the dot, and where that dot was.
+#[derive(Debug, Deserialize)]
+pub(crate) struct EndingParams {
+    pub(crate) path: String,
+    pub(crate) text: String,
+    pub(crate) at: core_syntax::Pos,
+}
+
+/// The values that end at a place; none in a file without a grammar.
+pub(crate) fn ending_at(registry: &Registry, p: EndingParams) -> R<Value> {
+    let Some(lang) = registry.for_path(std::path::Path::new(&p.path)) else {
+        return Ok(json!({ "values": [] }));
+    };
+    let bad = |e: core_syntax::SyntaxError| fail(e.to_string());
+    let d = Document::new(lang, p.text).map_err(bad)?;
+    Ok(json!({ "values": d.ending_at(p.at).map_err(bad)? }))
+}
+
 fn snapshot(o: &Open, id: u64) -> Value {
     let (tokens, outline, folding, issues, language) = match &o.doc {
         Some(d) => (
@@ -231,6 +256,22 @@ impl Docs {
                 _ => return Err(fail(format!("unknown view `{what}`"))),
             };
             Ok(json!({ "version": o.version, what: v }))
+        })
+    }
+
+    /// For each range, those it grows through.
+    pub(crate) fn around(&self, p: &AroundParams) -> R<Value> {
+        self.with(p.id, |o| {
+            let Some(Doc::Tree(d)) = &o.doc else {
+                return Ok(json!({ "around": [] }));
+            };
+            let all = p
+                .ranges
+                .iter()
+                .map(|r| d.around(*r))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| fail(e.to_string()))?;
+            Ok(json!({ "around": all }))
         })
     }
 

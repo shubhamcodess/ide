@@ -15,9 +15,11 @@ import {
   foldGutter,
   foldKeymap,
   foldService,
+  getIndentation,
   getIndentUnit,
   indentOnInput,
   indentService,
+  indentString,
   indentUnit,
 } from "@codemirror/language";
 import {
@@ -42,12 +44,15 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { createEffect, createRoot, on } from "solid-js";
+import { bookmarks, marksOf } from "../core/bookmarks";
 import { followDisk, type Stamp } from "../core/disk";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
+import { wasAt } from "../core/recent";
 import { call } from "../core/rpc";
 import { foldMarker, SEARCH_PHRASES } from "../kit/codeKit";
 import { Annotations, isAnnotated } from "./annotate";
+import { bookmarkMarks, followBookmarks, syncBookmarks } from "./bookmarkMarks";
 import { buildIssues } from "./buildErrors";
 import { goFromBuild, isBuildFile, isSpringConfig, modelProblems } from "./buildFile";
 import { ChangeMarks } from "./changeMarks";
@@ -65,8 +70,19 @@ import {
   unix,
 } from "./doc";
 import { editorTalk } from "./editorTalk";
+import type { CodeHere } from "./expand";
 import { type FileInfo, fileInfo } from "./fileActions";
 import { indentGuides } from "./guides";
+import {
+  fitPaste,
+  grownFrom,
+  type Hand,
+  type HandsOn,
+  handle,
+  isBraced,
+  notOurs,
+  severalCursors,
+} from "./hands";
 import { hotLines } from "./hotLines";
 import { hover, hoverAtCursor } from "./hover";
 import { iconGutter } from "./iconGutter";
@@ -167,6 +183,8 @@ export interface EditorSurface {
   hoverCard(): Promise<boolean>;
   /** Show parameter hints for the call around the cursor. */
   parameterHints(): Promise<void>;
+  /** What the hands do: cursors, a growing selection, whole lines, templates. */
+  hand(what: Hand): void;
   /** Open the find bar (with replace focused when asked); loads search on first use. */
   find(replace: boolean): Promise<void>;
   gotoLine(line: number, col?: number): void;
@@ -421,6 +439,17 @@ const hangingIndent = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
+/** Pasted lines stand as far in as the line they come to. */
+const pasted = (text: string, state: EditorState) => {
+  const { main } = state.selection;
+  if (!text.includes("\n") || state.selection.ranges.length > 1) return text;
+  const line = state.doc.lineAt(main.from);
+  const there = line.text.slice(0, main.from - line.from);
+  if (there.trim()) return text;
+  const want = indentString(state, getIndentation(state, line.from) ?? 0);
+  return fitPaste(unix(text), there, want.startsWith(there) ? want : there);
+};
+
 /** What wrapping turns on: soft wrap and the hanging indent. */
 const wrapping = [EditorView.lineWrapping, hangingIndent];
 
@@ -569,6 +598,8 @@ export async function openSurface(
           : commentSources;
   const commented = /\.(java|kts?|groovy|gradle|scala)$/i.test(path);
   const wrap = () => (paged() ? [] : wrapLines() ? wrapping : []);
+  const icons = runs || !!lsp || boxes || commented;
+  const iconSlot = new Compartment();
   const readSlot = new Compartment();
   const searchSlot = new Compartment();
   const wrapSlot = new Compartment();
@@ -581,8 +612,10 @@ export async function openSurface(
   const completionSlot = new Compartment();
   /** Completion loads as its own chunk after the file shows; the index answers until the server is ready. */
   const enableCompletion = async () => {
-    if (!lsp && !build && !maySpring && !boxes && !maySql) return;
-    const m = await import("./complete");
+    const [m, x] = await Promise.all([import("./complete"), import("./expand")]);
+    x.templatesIn(view, around);
+    const words = x.templateWords(around);
+    const behind = x.templatesBehind(around);
     const settings = async (ctx: CompletionContext) => (await spring?.complete(ctx)) ?? null;
     const queries = async (ctx: CompletionContext) => (await sql?.complete(ctx)) ?? null;
     const made = boxes
@@ -590,9 +623,26 @@ export async function openSurface(
       : build
         ? m.buildCompletion({ root, path })
         : lsp
-          ? m.completion(lsp, root, file, [queries, settings])
-          : m.shown(queries, settings);
-    view.dispatch({ effects: completionSlot.reconfigure(made) });
+          ? m.completion(lsp, root, file, [queries, settings, words, behind])
+          : m.shown(queries, settings, words);
+    view.dispatch({
+      effects: completionSlot.reconfigure([made, m.pairs(path), m.tabTakes(x.expandWord)]),
+    });
+  };
+  /** What the editing commands and templates know of the code here. */
+  const around: HandsOn & CodeHere = {
+    root,
+    path,
+    around: (ranges) => doc.around(ranges),
+    outline: () => view.state.field(outlineState),
+    inText(at) {
+      let found = false;
+      view.state.field(tokenField).between(Math.max(0, at - 1), at, (_from, _to, d) => {
+        if (/\bt-(string|comment)\b/.test(d.spec.class ?? "")) found = true;
+      });
+      return found;
+    },
+    hover: async (p) => (lsp?.ready ? lsp.hover(p.line, p.col) : null),
   };
   let searchLoaded = false;
 
@@ -732,7 +782,7 @@ export async function openSurface(
               : {}),
           },
         }),
-        runs || lsp || boxes || commented ? iconGutter(runs ? clicks : {}) : [],
+        iconSlot.of(icons || marksOf({ root, path }).length ? iconGutter(runs ? clicks : {}) : []),
         boxes ? containerMarks({ root, path }) : [],
         lsp ? inheritGutter(lsp, activate) : [],
         readSlot.of(reading()),
@@ -746,6 +796,10 @@ export async function openSurface(
         highlightSpecialChars(),
         history(),
         drawSelection(),
+        severalCursors,
+        bookmarkMarks,
+        grownFrom,
+        isBraced(path) ? EditorView.clipboardInputFilter.of(pasted) : [],
         highlightActiveLine(),
         tokenField,
         isLibrary(root) ? EditorState.readOnly.of(true) : [],
@@ -820,7 +874,7 @@ export async function openSurface(
           { key: "Mod-s", run: save },
           indentWithTab,
           ...foldKeymap,
-          ...defaultKeymap.filter((k) => k.key !== "Mod-[" && k.key !== "Mod-]"),
+          ...defaultKeymap.filter((k) => k.key !== "Mod-[" && k.key !== "Mod-]" && notOurs(k)),
           ...historyKeymap,
         ]),
         keepsLine(),
@@ -828,6 +882,7 @@ export async function openSurface(
           if (u.docChanged && reloading) {
             // Reloaded from disk: the document reopens instead of taking edits.
             lsp?.changed();
+            queueMicrotask(() => !closed && syncBookmarks(view, { root, path }, true));
           } else if (u.docChanged) {
             changes?.changed();
             who?.changed();
@@ -845,6 +900,8 @@ export async function openSurface(
               });
             tellDirty();
             autoSaveSoon();
+            if (u.startState.doc.lines !== u.state.doc.lines) followBookmarks(view, { root, path });
+            placeSoon();
           } else if (u.viewportChanged) {
             refreshTokens();
           }
@@ -857,6 +914,17 @@ export async function openSurface(
       ],
     }),
   });
+
+  /** A pause in typing: this is a place one worked at, and marked lines may read differently. */
+  let placeTimer: ReturnType<typeof setTimeout> | undefined;
+  const placeSoon = () => {
+    clearTimeout(placeTimer);
+    placeTimer = setTimeout(() => {
+      followBookmarks(view, { root, path });
+      const line = view.state.doc.lineAt(view.state.selection.main.head);
+      wasAt({ root, path, line: line.number, text: line.text, edited: true });
+    }, 900);
+  };
 
   const model = build ? modelProblems(view, { root, path }, (l) => issues("model", l)) : null;
   model?.soon(0);
@@ -1005,7 +1073,22 @@ export async function openSurface(
       if (more && view.dom.isConnected) view.dispatch({ effects: talkSlot.reconfigure(more) });
     });
   who?.attach(view);
+  syncBookmarks(view, { root, path }, true);
   const dropGit = createRoot((dispose) => {
+    createEffect(
+      on(
+        bookmarks,
+        () => {
+          const any = marksOf({ root, path }).length > 0;
+          // A file without icons has no room for them until it has a bookmark.
+          const now = iconSlot.get(view.state);
+          if (!icons && any !== (Array.isArray(now) ? now.length > 0 : !!now))
+            view.dispatch({ effects: iconSlot.reconfigure(any ? iconGutter() : []) });
+          syncBookmarks(view, { root, path });
+        },
+        { defer: true },
+      ),
+    );
     createEffect(on(gitTick, () => void changes?.reload(), { defer: true }));
     createEffect(
       on(
@@ -1065,9 +1148,7 @@ export async function openSurface(
     return dispose;
   });
   if (lsp) void lsp.start(doc.text);
-  if (lsp || build || maySpring || boxes || maySql) {
-    setTimeout(() => void enableCompletion(), 0);
-  }
+  if (!isLibrary(root)) setTimeout(() => void enableCompletion(), 0);
   view.dispatch({ effects: setOutline.of(doc.snap.outline ?? []) });
   if (doc.snap.language === "java" || doc.snap.language === "kotlin")
     void refreshRunLenses(view, file);
@@ -1164,6 +1245,15 @@ export async function openSurface(
       const m = await import("./complete");
       m.showSignature(view, lsp);
     },
+    hand(what) {
+      if (what === "surround" || what === "template")
+        void import("./expand").then((m) => {
+          m.templatesIn(view, around);
+          if (what === "template") m.pickTemplate(view);
+          else void m.surround(view);
+        });
+      else void handle(view, what, around);
+    },
     async find(replace) {
       const m = await import("@codemirror/search");
       if (!searchLoaded) {
@@ -1171,7 +1261,12 @@ export async function openSurface(
         view.dispatch({
           effects: searchSlot.reconfigure([
             m.search({ top: true }),
-            keymap.of(m.searchKeymap),
+            // Choosing the next one alike is a command of the app, with its own key.
+            keymap.of(
+              m.searchKeymap.filter(
+                (k) => k.run !== m.selectNextOccurrence && k.run !== m.selectSelectionMatches,
+              ),
+            ),
             EditorState.phrases.of(SEARCH_PHRASES),
           ]),
         });
@@ -1230,6 +1325,7 @@ export async function openSurface(
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
       clearTimeout(saveTimer);
+      clearTimeout(placeTimer);
       document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(tokenTimer);
       clearTimeout(structureTimer);

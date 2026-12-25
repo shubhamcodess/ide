@@ -21,6 +21,7 @@
 //! Positions are `line` (0-based) and `col` in UTF-16 code units, which is
 //! what editors running in a web view use.
 
+mod around;
 mod document;
 mod folding;
 mod highlight;
@@ -32,6 +33,7 @@ mod plain;
 mod receiver;
 mod symbols;
 
+pub use around::Ending;
 pub use document::{Document, SyntaxIssue, TextEdit};
 pub use folding::{FoldKind, FoldRange};
 pub use highlight::{Token, TokenKind, encode as encode_tokens};

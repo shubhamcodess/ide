@@ -361,6 +361,18 @@ fn imports_and_references() {
 }
 
 #[test]
+fn kotlin_variables_of_a_body_are_no_members() {
+    let text = "val top = 1\nenum class E {\n    A;\n    val e = 1\n    fun f() {\n        val inner = 2\n        run { val deep = 3 }\n    }\n}\nobject O {\n    val o = 1\n    init { val i = 1 }\n}\n";
+    let names: Vec<String> = doc("kotlin", text)
+        .symbols()
+        .into_iter()
+        .filter(|s| s.kind == SymbolKind::Property)
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(names, vec!["top", "e", "o"]);
+}
+
+#[test]
 fn kotlin_multi_dollar_strings_keep_the_outline() {
     let text = "class Topology(\n    @Value($$\"${topic.name}\") topic: String,\n) {\n    fun build() = 1\n}\n";
     let mut d = doc("kotlin", text);
@@ -480,4 +492,97 @@ fn the_type_before_the_dot() {
     assert_eq!(ty("class S { void a() { Order.| } }"), t("Order"));
     assert_eq!(ty("class S { void b(Order o) {} void a() { o.| } }"), None);
     assert_eq!(ty("class S { void a() { find().| } }"), None);
+}
+
+/// What each step of growing from the cursor (`|`) selects.
+fn grown(lang: &str, text: &str) -> Vec<String> {
+    let at = text.find('|').unwrap_or_default();
+    let d = doc(lang, &text.replacen('|', "", 1));
+    let p = d.pos(at);
+    let all = d.around(Range { start: p, end: p }).unwrap_or_default();
+    all.iter()
+        .map(|r| {
+            let b = |p| d.lines().byte(d.text(), p).unwrap_or_default();
+            d.text().get(b(r.start)..b(r.end)).unwrap_or("").to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn a_selection_grows_by_what_the_code_means() {
+    let java = "class A {\n    // Adds.\n    int add(int a) {\n        return sum(a, \"one t|wo\");\n    }\n}\n";
+    let g = grown("java", java);
+    assert_eq!(
+        g[..5],
+        [
+            "one two",
+            "\"one two\"",
+            "a, \"one two\"",
+            "(a, \"one two\")",
+            "sum(a, \"one two\")"
+        ]
+    );
+    assert!(g.contains(&"return sum(a, \"one two\");".to_owned()));
+    assert!(
+        g.iter()
+            .any(|s| s.starts_with("// Adds.\n    int add") && s.ends_with('}')),
+        "{g:#?}"
+    );
+    assert_eq!(g.last().map(String::len), Some(java.len() - 1));
+
+    let kotlin = "class A {\n    /** Adds. */\n    fun add(a: Int): Int {\n        return sum(ab|, 2)\n    }\n}\n";
+    let g = grown("kotlin", kotlin);
+    assert_eq!(g[..3], ["ab", "ab, 2", "(ab, 2)"]);
+    assert!(g.contains(&"sum(ab, 2)".to_owned()));
+    assert!(g.iter().any(|s| s.starts_with("/** Adds. */\n    fun add")));
+}
+
+/// The values that end at the cursor, `=` before one that is the whole statement.
+fn ending(lang: &str, body: &str) -> Vec<String> {
+    let text = match lang {
+        "java" => format!("class A {{\n  void f() {{\n    {body}\n  }}\n}}\n"),
+        _ => format!("class A {{\n  fun f() {{\n    {body}\n  }}\n}}\n"),
+    };
+    let at = text.find('|').unwrap_or_default();
+    let d = doc(lang, &text.replacen('|', "", 1));
+    d.ending_at(d.pos(at))
+        .unwrap_or_default()
+        .iter()
+        .map(|e| {
+            let b = d.lines().byte(d.text(), e.range.start).unwrap_or_default();
+            format!(
+                "{}{}{}",
+                if e.whole { "=" } else { "" },
+                d.text().get(b..at).unwrap_or(""),
+                if e.statement.is_some() { "" } else { " (in)" }
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_values_before_a_dot_are_known() {
+    for lang in ["java", "kotlin"] {
+        assert_eq!(ending(lang, "users|"), ["=users"], "{lang}");
+        assert_eq!(
+            ending(lang, "repo.find(1).name()|"),
+            ["=repo.find(1).name()"],
+            "{lang}"
+        );
+        assert_eq!(ending(lang, "a > b|"), ["b", "=a > b"], "{lang}");
+        assert_eq!(
+            ending(lang, "save(user.name()|)"),
+            ["user.name()"],
+            "{lang}"
+        );
+        assert_eq!(
+            ending(lang, "while (a.ok()|) { }"),
+            ["a.ok() (in)"],
+            "{lang}"
+        );
+    }
+    assert_eq!(ending("java", "return a + b|;"), ["b", "a + b"]);
+    assert_eq!(ending("java", "new Order(1)|"), ["=new Order(1)"]);
+    assert_eq!(ending("java", "run(() -> job.now()|);"), ["job.now() (in)"]);
+    assert_eq!(ending("kotlin", "user?.name|"), ["=user?.name"]);
 }

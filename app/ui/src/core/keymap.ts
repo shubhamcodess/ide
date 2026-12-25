@@ -57,10 +57,64 @@ function inTree(id: PresetId, mac: boolean): Binding[] {
   ];
 }
 
+/** Keys that only mean something while one is in the code. */
+function inCode(id: PresetId, mac: boolean): Binding[] {
+  const c = (key: string, command: string) => b(key, command, "codeFocus");
+  const both = [
+    c("mod+alt+arrowup", "edit.cursorAbove"),
+    c("mod+alt+arrowdown", "edit.cursorBelow"),
+    c("mod+/", "edit.comment"),
+  ];
+  if (id === "vscode")
+    return [
+      ...both,
+      c("mod+d", "edit.nextOccurrence"),
+      c("mod+shift+l", "edit.allOccurrences"),
+      c("mod+u", "edit.dropOccurrence"),
+      c(mac ? "ctrl+shift+meta+arrowright" : "shift+alt+arrowright", "edit.grow"),
+      c(mac ? "ctrl+shift+meta+arrowleft" : "shift+alt+arrowleft", "edit.shrink"),
+      c("shift+alt+arrowdown", "edit.duplicate"),
+      c("shift+alt+arrowup", "edit.duplicateUp"),
+      c("alt+arrowup", "edit.lineUp"),
+      c("alt+arrowdown", "edit.lineDown"),
+      c("mod+shift+k", "edit.deleteLine"),
+      ...(mac ? [c("ctrl+j", "edit.joinLines")] : []),
+      c("shift+alt+a", "edit.blockComment"),
+      c("mod+shift+\\", "edit.matchingBracket"),
+      c("mod+alt+k", "bookmarks.toggle"),
+      c("mod+alt+j", "bookmarks.previous"),
+      c("mod+alt+l", "bookmarks.next"),
+    ];
+  return [
+    ...both,
+    c(mac ? "ctrl+g" : "alt+j", "edit.nextOccurrence"),
+    c(mac ? "ctrl+shift+g" : "alt+shift+j", "edit.dropOccurrence"),
+    c(mac ? "ctrl+meta+g" : "ctrl+alt+shift+j", "edit.allOccurrences"),
+    c(mac ? "alt+arrowup" : "ctrl+w", "edit.grow"),
+    c(mac ? "alt+arrowdown" : "ctrl+shift+w", "edit.shrink"),
+    c("mod+d", "edit.duplicate"),
+    c(mac ? "mod+backspace" : "ctrl+y", "edit.deleteLine"),
+    c("alt+shift+arrowup", "edit.lineUp"),
+    c("alt+shift+arrowdown", "edit.lineDown"),
+    c("mod+shift+arrowup", "edit.statementUp"),
+    c("mod+shift+arrowdown", "edit.statementDown"),
+    c("ctrl+shift+j", "edit.joinLines"),
+    c(mac ? "mod+alt+/" : "ctrl+shift+/", "edit.blockComment"),
+    c("mod+shift+u", "edit.toggleCase"),
+    c(mac ? "mod+alt+t" : "ctrl+alt+t", "edit.surround"),
+    c("mod+j", "edit.template"),
+    c(mac ? "ctrl+m" : "ctrl+shift+m", "edit.matchingBracket"),
+    c(mac ? "f3" : "f11", "bookmarks.toggle"),
+    c(mac ? "alt+f3" : "ctrl+f11", "bookmarks.named"),
+    ...[..."1234567890"].map((n) => c(`ctrl+${n}`, `bookmarks.go.${n}`)),
+  ];
+}
+
 export function presetBindings(id: PresetId, mac: boolean): Binding[] {
   if (id === "vscode") {
     return [
       ...inTree(id, mac),
+      ...inCode(id, mac),
       b("mod+p", "ui.palette.files"),
       b("mod+shift+p", "ui.palette.commands"),
       b("f1", "ui.palette.commands"),
@@ -73,6 +127,9 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
       b("mod+k z", "ui.lens.toggle"),
       b("mod+k mod+t", "ui.theme.pick"),
       b("mod+k f", "workspace.close"),
+      b("mod+w", "ui.view.close"),
+      b("mod+shift+t", "ui.view.reopen"),
+      b("mod+k shift+enter", "ui.view.pin"),
       b("mod+,", "ui.settings.open"),
       b("f12", "nav.definition"),
       b("ctrl+f5", "run.start"),
@@ -120,11 +177,18 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
   }
   return [
     ...inTree(id, mac),
+    ...inCode(id, mac),
     b("shift shift", "ui.palette.open"),
     b(mac ? "mod+shift+o" : "ctrl+shift+n", "ui.palette.files"),
     b("mod+shift+a", "ui.palette.commands"),
     b(mac ? "mod+l" : "ctrl+g", "ui.palette.line"),
     b(mac ? "mod+1" : "alt+1", "ui.stack.left.toggle"),
+    b(mac ? "mod+w" : "ctrl+f4", "ui.view.close"),
+    b("mod+alt+shift+t", "ui.view.reopen"),
+    b("mod+e", "nav.recentFiles"),
+    b("mod+shift+e", "nav.recentPlaces"),
+    b(mac ? "mod+f3" : "shift+f11", "ui.open.bookmarks"),
+    b(mac ? "mod+2" : "alt+2", "ui.open.bookmarks"),
     b("alt+f12", "terminal.toggle"),
     b("mod+shift+f12", "ui.lens.toggle"),
     b("ctrl+`", "ui.theme.pick"),
@@ -144,7 +208,7 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
     b("f1", "editor.hover"),
     b("mod+u", "nav.super"),
     b("mod+k", "git.changes"),
-    b(mac ? "mod+j" : "ctrl+q", "editor.hover"),
+    b(mac ? "ctrl+j" : "ctrl+q", "editor.hover"),
     b("ctrl+alt+h", "nav.callHierarchy"),
     b(mac ? "mod+o" : "ctrl+n", "ui.palette.workspaceSymbols"),
     b(mac ? "mod+alt+o" : "ctrl+alt+shift+n", "ui.palette.workspaceSymbols"),
@@ -284,8 +348,12 @@ export function setKeymap(p: PresetId, o: Binding[]) {
   setOverridesSignal(o);
 }
 
+let made: { of: PresetId; and: Binding[]; list: Binding[] } | null = null;
+
 /** Preset plus overrides, normalized. `-command` in an override removes that command's bindings. */
 export function bindings(): Binding[] {
+  // Asked on every key: made anew only when a preset or an own key changed.
+  if (made?.of === preset() && made.and === overrides()) return made.list;
   const removed = new Set(
     overrides()
       .filter((o) => o.command.startsWith("-"))
@@ -293,10 +361,12 @@ export function bindings(): Binding[] {
   );
   const base = presetBindings(preset(), isMac).filter((x) => !removed.has(x.command));
   const added = overrides().filter((o) => !o.command.startsWith("-"));
-  return [...added, ...base].map((x) => ({
+  const list = [...added, ...base].map((x) => ({
     ...x,
     key: x.key === "shift shift" ? x.key : normalizeKey(x.key),
   }));
+  made = { of: preset(), and: overrides(), list };
+  return list;
 }
 
 /** The first binding of a command, for display next to it. */

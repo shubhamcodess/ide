@@ -4,6 +4,7 @@
  */
 import { createSignal } from "solid-js";
 import { openView } from "../core/layout";
+import { wasAt } from "../core/recent";
 import { activeFile, activeSurface, cursor, setPendingGoto } from "./state";
 
 interface Place {
@@ -25,6 +26,16 @@ function here(): Place | null {
   return f && c ? { root: f.root, path: f.path, line: c.line, col: c.col } : null;
 }
 
+/** Remembers a place for Recent places, with what its line says. */
+export function noted(p: Place, edited: boolean, text?: string) {
+  const s = activeSurface();
+  const f = activeFile();
+  const says =
+    text ??
+    (s && f?.root === p.root && f.path === p.path ? s.text().split("\n")[p.line - 1] : undefined);
+  if (says) wasAt({ root: p.root, path: p.path, line: p.line, text: says, edited });
+}
+
 function show(p: Place) {
   const f = activeFile();
   const s = activeSurface();
@@ -42,6 +53,7 @@ export function goTo(root: string, path: string, line: number, col = 1) {
   if (from && !(from.root === root && from.path === path && from.line === line)) {
     setBack((b) => [...b, from].slice(-LIMIT));
     setForward([]);
+    noted(from, false);
   }
   show({ root, path, line, col });
 }

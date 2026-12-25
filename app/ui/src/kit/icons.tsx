@@ -35,6 +35,7 @@ const PATHS = {
   palette: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   lens: "M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5",
   expand: "M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7",
+  bookmark: "M7 3h10v18l-5-4-5 4z",
   pin: "M9 3h6l-1 7 4 4H6l4-4zM12 14v7",
   panelLeft: "M3 4h18v16H3zM9 4v16",
   panelRight: "M3 4h18v16H3zM15 4v16",

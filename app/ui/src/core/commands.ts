@@ -98,6 +98,7 @@ import { askRename, deleteAll, onTree, paste, toClipboard } from "../views/treeA
 import { door, openKeys, pickKey } from "./access";
 import { dbCommands } from "./dbCommands";
 import { cycleFocus, focusEditor } from "./focus";
+import { handCommands } from "./handCommands";
 import { kafkaCommands } from "./kafkaCommands";
 import { isMac, PRESET_NAMES, type PresetId, preset } from "./keymap";
 import {
@@ -804,6 +805,7 @@ export function commands(): Command[] {
       category: "Edit",
       run: () => void activeSurface()?.find(true),
     },
+    ...handCommands(),
     { id: "nav.back", title: "Back", category: "Go", run: goBack },
     { id: "nav.forward", title: "Forward", category: "Go", run: goForward },
     {

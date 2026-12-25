@@ -16,6 +16,7 @@
  * edits name a file by its path before the move, and are written where it is now.
  */
 import { createSignal } from "solid-js";
+import { bookmarksFollow } from "../core/bookmarks";
 import { closeView, setViewProps, ws } from "../core/layout";
 import { marksFollow } from "../core/marks";
 import { notify } from "../core/notify";
@@ -133,6 +134,7 @@ export function followMove(from: string, to: string) {
 function followed(from: string, to: string) {
   followMove(from, to);
   marksFollow(from, to);
+  bookmarksFollow(from, to);
   const [a, b] = [locate(from), locate(to)];
   if (a && b) treeMoved(a.root, a.path, b.path);
 }

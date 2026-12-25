@@ -99,7 +99,7 @@ Workspace and repository commands go through `plugin.invoke`, for example
 Phase 2 commands, also through `plugin.invoke`:
 `index.add|refresh|remove|status`, `search.text|symbols|files`,
 `nav.resolve`; `file.read|write|create|rename|duplicate|delete|restore|trash|list`,
-`doc.open|edit|tokens|outline|folding|issues|symbols|save|close|list`,
+`doc.open|edit|tokens|outline|folding|issues|symbols|around|ending|save|close|list`,
 `nav.push|back|forward|history`, `diff.texts|file|changes`,
 `review.note.add|list|resolve|reopen|delete`;
 `terminal.open|write|resize|read|list|close`.

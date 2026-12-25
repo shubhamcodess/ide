@@ -1531,6 +1531,11 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
   - While debugging: SQL that the service sends, with its values filled in, beside the request it belongs to, opened in the query pane with a click; many equal queries in one request are pointed out (N+1); whether a transaction is open at the stopped line.
 
 **Part 3: what hands miss in the editor** (the ○ of §24.8 that people use daily): several cursors and column selection; grow and shrink the selection; duplicate and delete a line, surround with; live templates and postfix completion; parameter names and inferred types in the line; quick definition; bookmarks and recent places; safe delete; pin a tab and open a closed one again; local history (ADR-0037).
+  - **First half built 2026-12-26** (ADR-0085, D-241). For the product owner to try. *Built:* several cursors, a column by Alt+drag, the next or all alike; grow and shrink by what the code means; duplicate, delete, move and join lines, a method past its neighbour with its comment; comments, case, matching bracket; brackets and quotes in pairs; pasted lines take the indent of their place; *Surround with*; 58 live templates and 55 words behind a value, one's own in Settings → *Templates*; *Bookmarks* with a key or a few words, a view and marks beside the lines; *Recent files*, *Recent places*; tabs pinned and reopened. Keys of IntelliJ and VS Code for all of it.
+  - *Checked:* in the window with a real daemon and the real Java and Kotlin servers, one file each, and a Java 8 project for types in place of `var`; browser tests with a made-up daemon; typing as fast as before.
+  - *Found and fixed on the way:* Kotlin variables inside a function stood in the structure as members of the class, so that a method moved into the middle of another; a bookmark was lost when a file with unsaved text was opened again.
+  - *Left of this half:* own templates for one framework, postfix words of one's own; a bookmark on a deleted line does not come back with undo. The JavaScript that loads first is 270 KB compressed, over the 250 KB of §24.6: 265 KB before this work, 5 KB from it. The VS Code keys were not tried by hand. Not checked on Windows and Linux.
+  - **Second half, next:** parameter names and inferred types in the line, quick definition, safe delete, local history.
 
 **Part 4: around the service.**
   - `.http` files sent from the editor, with environments, through the HTTP client that is there; requests made from an OpenAPI file.
@@ -1815,6 +1820,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-238 | Databases are reached through one small helper JVM with the JDBC driver the project already has; a query runs in a session the database itself keeps read only, a write is a command of its own (ADR-0082) | 1, 2, 5 |
 | D-239 | Entities and queries are read from the sources and one translator makes SQL of them or says why not; SQL in code is checked only against a connection that is open; drafts of migrations are files and never run; the SQL a service sends is read from its own log (ADR-0083) | 1, 2, 5 |
 | D-240 | What a database has beside tables is read from its own catalogue, name by name and on demand; rows leave for a file over a connection of their own, in the background; query books are kept by the window (ADR-0084) | 1, 2, 5 |
+| D-241 | What a selection grows by and which value stands before a dot come from the daemon's syntax tree; templates are ours with one's own as a setting; in the code a key of the app comes before the editor library's; bookmarks are a setting (ADR-0085) | 1, 2, 4 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -1999,7 +2005,7 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 **Shell, dock and layout**
 - ◐ **Tool dock** (D-127, ADR-0036; built 2026-12-19 except dragging icons and module badges): a slim strip of icons on the left and right edges, always visible, one icon per view (Files, Structure, Problems, Usages, Refactoring, Git, Run, Tests, Debug, Maven, Gradle, Containers, Kafka, Database, Terminal, agent, and any view a module or mod registers). Clicking an icon opens or folds its stack; hiding a stack from the title bar folds it into the dock, never removes it. Icons can be dragged between edges and reordered; badges show counts (problems, changes, running). Per workspace, like the layout.
 - ○ Stack header actions per view (collapse all, select opened file, filter, settings), as IntelliJ's tool-window title bar.
-- ○ Drag a tab to split; drag to another window; pin tabs; close others, close to the right, reopen closed tab (⌘⇧T); tab limit with oldest-unused closing; dirty dot on tabs.
+- ✓ Pin tabs, close others, close to the right, reopen a closed tab (⌥⇧⌘T; VS Code ⇧⌘T), dirty dot on tabs. ○ Drag a tab to split; drag to another window; tab limit with oldest-unused closing.
 - ✓ Splits, Lens, moving views between stacks (ADR-0032). ○ Zen / distraction-free, full-screen a stack (⌘⇧F12).
 - ◐ Breadcrumbs that navigate (✓ symbol; ○ path). ✓ Sticky lines: enclosing class and method pinned while scrolling.
 
@@ -2011,10 +2017,10 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 
 **Editor**
 - ✓ Completion with import, parameter hints, hover, go to definition/implementation/type, usages, rename, fixes (⌥⏎), Refactor this (⌃T), organise imports, format with the repo's style, find/replace in file, folding, outline.
-- ○ Multiple cursors and column selection (⌥-drag, ⌥⌘↓, select next occurrence ⌘D / ⌃G), expand/shrink selection (⌥↑ / ⌥↓), move line/statement up and down, duplicate line (⌘D in IntelliJ), delete line (⌘⌫), join lines, comment line/block, surround with (⌥⌘T), live templates and postfix completion (`.var`, `.for`, `.if`, `sout`), auto-close brackets and quotes, auto-indent on paste. ✓ Auto-indent on Enter and on typing a closing bracket, following the file's own indentation.
-- ○ Optimise imports on the fly (unambiguous imports added while typing; setting), gutter marks: overrides/implements (jump) ✓ (2026-12-22), fixes, run test/main, breakpoints, Git changes (added/modified/deleted with inline revert), bookmarks (F3) with mnemonic.
+- ✓ (U6c part 3, 2026-12-26, ADR-0085) Multiple cursors and column selection (⌥-drag, ⌥⌘↓, select next occurrence ⌘D / ⌃G), expand/shrink selection (⌥↑ / ⌥↓), move line/statement up and down, duplicate line (⌘D in IntelliJ), delete line (⌘⌫), join lines, comment line/block, surround with (⌥⌘T), live templates and postfix completion (`.var`, `.for`, `.if`, `sout`), auto-close brackets and quotes, auto-indent on paste. ✓ Auto-indent on Enter and on typing a closing bracket, following the file's own indentation.
+- ○ Optimise imports on the fly (unambiguous imports added while typing; setting), gutter marks: overrides/implements (jump) ✓ (2026-12-22), fixes, run test/main, breakpoints, Git changes (added/modified/deleted with inline revert), bookmarks (F3) with mnemonic ✓ (2026-12-26).
 - ✓ Horizontal scroll at any width; word wrap toggle (corner button, VS Code ⌥Z) with hanging indent. ○ Wrap per file type, a right-margin wrap column.
-- ○ Inlay hints (parameter names, inferred types), code lens (usages count, authors), semantic highlighting from the server, matching bracket and scope highlight, whitespace and indent guides, rulers.
+- ○ Inlay hints (parameter names, inferred types), code lens (usages count, authors), semantic highlighting from the server, matching bracket ✓ and scope highlight, whitespace and indent guides, rulers.
 - ✓ Change signature dialog. ○ Extract with in-place name editing; inline; move class/member; safe delete (with usages check); pull up / push down; introduce parameter/field/constant with choices.
 - ○ Quick documentation (F1 / ⌃J) with JavaDoc and source download; quick definition (⌥Space); type hierarchy and call hierarchy views (backend exists).
 - ○ Local history of every file (independent of Git), with diff and revert: designed in ADR-0037 (D-129), built at a later stage.
@@ -2025,7 +2031,7 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 - ✓ Breadcrumbs that navigate (symbol, in the status line, 2026-12-19).
 
 **Navigation and search**
-- ✓ Go to file, symbol in file, line, commands. ○ Search everywhere across files, classes, symbols, actions, settings (⇧⇧ is wired; results need classes and symbols across the workspace), recent files (⌘E), recent locations (⌘⇧E), ✓ find and replace in files (U2c, 2026-12-19; ○ scopes beyond the workspace and include/exclude, saved searches), go to test / test subject, navigate to next error (F2), last edit location (⌘⇧⌫).
+- ✓ Go to file, symbol in file, line, commands. ○ Search everywhere across files, classes, symbols, actions, settings (⇧⇧ is wired; results need classes and symbols across the workspace), ✓ recent files (⌘E), recent locations (⌘⇧E), ✓ find and replace in files (U2c, 2026-12-19; ○ scopes beyond the workspace and include/exclude, saved searches), go to test / test subject, navigate to next error (F2), last edit location (⌘⇧⌫).
 
 **Project, build and tools**
 - ○ Maven and Gradle views: lifecycle and tasks, run with profiles, dependencies tree, reload project, offline mode, effective POM.

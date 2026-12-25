@@ -32,6 +32,16 @@ export interface ViewInst {
   id: string;
   type: string;
   props?: Record<string, string>;
+  /** It stays when the others are closed, and stands before them. */
+  pinned?: boolean;
+}
+/** A tab that was closed, and where it was. */
+export interface Closed {
+  type: string;
+  props: Record<string, string>;
+  stack: string;
+  index: number;
+  pinned?: boolean;
 }
 export interface Project {
   id: string;
@@ -54,6 +64,8 @@ export interface Workspace {
   space?: string;
   /** Where each tool's icon sits in the dock, when moved from its default (D-127). */
   dock?: Record<string, DockPlace>;
+  /** Tabs closed lately, the last one at the end. */
+  closed?: Closed[];
 }
 
 /** A dock icon's place: which edge, and the upper or lower group. */
@@ -201,11 +213,59 @@ export function moveView(viewId: string, toStack: string, index?: number) {
     // Moved within its own row, the places after it have shifted by one.
     const at = index !== undefined && was >= 0 && was < index ? index - 1 : index;
     to.views.splice(at ?? to.views.length, 0, viewId);
+    // Pinned ones stay before the others, wherever it was let go.
+    to.views = [
+      ...to.views.filter((id) => w.views[id]?.pinned),
+      ...to.views.filter((id) => !w.views[id]?.pinned),
+    ];
     to.active = viewId;
     to.hidden = false;
     w.focus = to.id;
     w.layout = prune(w.layout);
   });
+}
+
+const CLOSED = 25;
+/** The tab closed last is there again, where it was; false when there is none. */
+export function reopenClosed(): boolean {
+  const last = ws()?.closed?.at(-1);
+  if (!last) return false;
+  update((w) => {
+    w.closed = (w.closed ?? []).slice(0, -1);
+  });
+  const w = ws();
+  const there = () =>
+    Object.values(ws()?.views ?? {}).find(
+      (v) => v.type === last.type && JSON.stringify(v.props) === JSON.stringify(last.props),
+    );
+  // Opened another way meanwhile: the one before it is meant.
+  if (there()) return reopenClosed();
+  openView(last.type, {
+    props: last.props,
+    where: w && findStack(w.layout, last.stack) ? last.stack : "main",
+  });
+  const now = there();
+  if (now) moveView(now.id, stackOf((ws() as Workspace).layout, now.id)?.id ?? "main", last.index);
+  if (now && last.pinned) pinView(now.id, true);
+  return true;
+}
+
+/** Pinned tabs stand first in their row, in the order they were pinned. */
+export function pinView(viewId: string, on: boolean) {
+  update((w) => {
+    const v = w.views[viewId];
+    const s = stackOf(w.layout, viewId);
+    if (!v || !s) return;
+    v.pinned = on || undefined;
+    const others = s.views.filter((id) => id !== viewId);
+    const at = others.filter((id) => w.views[id]?.pinned).length;
+    s.views = [...others.slice(0, at), viewId, ...others.slice(at)];
+  });
+}
+
+/** Closes a tab by hand; a pinned one stays, that is what it was pinned for. */
+export function closeTab(viewId: string) {
+  if (!ws()?.views[viewId]?.pinned) closeView(viewId);
 }
 
 /** Called when a view of a type is closed for good (a terminal ends its shell). */
@@ -223,6 +283,19 @@ export function closeView(viewId: string) {
   const v = ws()?.views[viewId];
   if (v) closeHooks.get(v.type)?.(v);
   update((w) => {
+    const from = stackOf(w.layout, viewId);
+    // A shell ended with its tab: it does not come back.
+    if (v?.props?.path && from && v.type !== "terminal")
+      w.closed = [
+        ...(w.closed ?? []),
+        {
+          type: v.type,
+          props: { ...v.props },
+          stack: from.id,
+          index: from.views.indexOf(viewId),
+          pinned: v.pinned,
+        },
+      ].slice(-CLOSED);
     detach(w, viewId);
     delete w.views[viewId];
     w.layout = prune(w.layout);

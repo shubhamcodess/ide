@@ -16,6 +16,12 @@
 (property_declaration
   (modifiers (property_modifier "const"))
   (variable_declaration (identifier) @name)) @definition.constant
-(property_declaration (variable_declaration (identifier) @name)) @definition.property
+; Only of a file or a type: a `val` in a body is a variable, not a member.
+(source_file
+  (property_declaration (variable_declaration (identifier) @name)) @definition.property)
+(class_body
+  (property_declaration (variable_declaration (identifier) @name)) @definition.property)
+(enum_class_body
+  (property_declaration (variable_declaration (identifier) @name)) @definition.property)
 (enum_entry (identifier) @name) @definition.enum_member
 (type_alias type: (identifier) @name) @definition.type_alias

@@ -69,6 +69,7 @@ import {
   saveAppearance,
 } from "../kit/theme";
 import { KeysPage } from "./keys";
+import { TemplatesPage } from "./templatesPage";
 
 type Tree = Record<string, unknown>;
 
@@ -132,6 +133,7 @@ interface Row {
 const SECTIONS = [
   "Appearance",
   "Editor",
+  "Templates",
   "Keymap",
   "Accounts",
   "Git",
@@ -516,37 +518,42 @@ export function Settings() {
   const advanced = createMemo<Row[]>(() => {
     const eff = data()?.effective;
     if (!eff) return [];
-    return flatten(eff)
-      .filter(([k]) => !k.startsWith("ui.") && !known.some((r) => r.key === k))
-      .map(([key, value]) => ({
-        key,
-        section: isLocked(key) ? "Company policy" : "Advanced",
-        title: key,
-        description: "",
-        control: () => (
-          <input
-            class="input mono value"
-            value={JSON.stringify(value)}
-            aria-label={key}
-            disabled={isLocked(key)}
-            onChange={async (e) => {
-              const raw = e.currentTarget.value;
-              let v: unknown = raw;
-              try {
-                v = JSON.parse(raw);
-              } catch {
-                // Plain text is a string value.
-              }
-              if (await savePref(key, v)) {
-                notify({ kind: "success", text: `${key} saved` });
-                void refetch();
-              }
-            }}
-          />
-        ),
-      }));
+    return (
+      flatten(eff)
+        // These have a page or a view of their own.
+        .filter(([k]) => !/^editor\.(templates|bookmarks)\b/.test(k))
+        .filter(([k]) => !k.startsWith("ui.") && !known.some((r) => r.key === k))
+        .map(([key, value]) => ({
+          key,
+          section: isLocked(key) ? "Company policy" : "Advanced",
+          title: key,
+          description: "",
+          control: () => (
+            <input
+              class="input mono value"
+              value={JSON.stringify(value)}
+              aria-label={key}
+              disabled={isLocked(key)}
+              onChange={async (e) => {
+                const raw = e.currentTarget.value;
+                let v: unknown = raw;
+                try {
+                  v = JSON.parse(raw);
+                } catch {
+                  // Plain text is a string value.
+                }
+                if (await savePref(key, v)) {
+                  notify({ kind: "success", text: `${key} saved` });
+                  void refetch();
+                }
+              }}
+            />
+          ),
+        }))
+    );
   });
 
+  const ownPage = () => !query() && ["Accounts", "Templates"].includes(section());
   const rows = createMemo(() => {
     const q = query().trim().toLowerCase();
     const all = [...known, ...advanced()];
@@ -591,10 +598,13 @@ export function Settings() {
           <Show when={section() === "Accounts" && !query()}>
             <KeysPage />
           </Show>
+          <Show when={section() === "Templates" && !query()}>
+            <TemplatesPage locked={isLocked("editor.templates")} />
+          </Show>
           <For
-            each={section() === "Accounts" && !query() ? [] : rows()}
+            each={ownPage() ? [] : rows()}
             fallback={
-              <div class="prefs-empty" hidden={section() === "Accounts" && !query()}>
+              <div class="prefs-empty" hidden={ownPage()}>
                 {section() === "Company policy" && !query()
                   ? "Your organisation has not locked any settings."
                   : "No settings match."}

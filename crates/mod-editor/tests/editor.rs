@@ -599,3 +599,77 @@ async fn known_keys_are_offered() {
     let said = d["issues"].to_string();
     assert!(said.contains("did you mean `image`"), "{said}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_selection_grows_and_the_value_before_a_dot_is_told() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = core_index::canonical(tmp.path());
+    let repo = repo(&base);
+    let k = start(&base).await;
+    let d = call(
+        &k,
+        "doc.open",
+        json!({ "root": repo, "path": "src/a/App.java", "text": APP }),
+    )
+    .await;
+    let at = |line: u32, col: u32| json!({ "line": line, "col": col });
+    let r = call(
+        &k,
+        "doc.around",
+        json!({ "id": d["id"], "ranges": [
+            { "start": at(4, 16), "end": at(4, 16) },
+            { "start": at(3, 9), "end": at(3, 9) },
+        ] }),
+    )
+    .await;
+    assert_eq!(
+        r["around"][0][0],
+        json!({ "start": at(4, 15), "end": at(4, 20) })
+    );
+    assert_eq!(
+        r["around"][0][1],
+        json!({ "start": at(4, 15), "end": at(4, 26) })
+    );
+    assert_eq!(
+        r["around"][1][0],
+        json!({ "start": at(3, 8), "end": at(3, 13) })
+    );
+
+    // A file without a grammar has nothing to grow through: the editor's own steps do.
+    let n = call(
+        &k,
+        "doc.open",
+        json!({ "root": repo, "path": "notes.txt", "text": "one\n" }),
+    )
+    .await;
+    let r = call(
+        &k,
+        "doc.around",
+        json!({ "id": n["id"], "ranges": [{ "start": at(0, 1), "end": at(0, 1) }] }),
+    )
+    .await;
+    assert_eq!(r["around"], json!([]));
+
+    let text = "class A {\n  void f() {\n    users.all()\n  }\n}\n";
+    let r = call(
+        &k,
+        "doc.ending",
+        json!({ "path": "A.java", "text": text, "at": at(2, 15) }),
+    )
+    .await;
+    assert_eq!(
+        r["values"],
+        json!([{
+            "range": { "start": at(2, 4), "end": at(2, 15) },
+            "whole": true,
+            "statement": at(2, 4),
+        }])
+    );
+    let r = call(
+        &k,
+        "doc.ending",
+        json!({ "path": "a.txt", "text": "x", "at": at(0, 1) }),
+    )
+    .await;
+    assert_eq!(r["values"], json!([]));
+}

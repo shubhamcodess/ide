@@ -9,6 +9,8 @@ import {
   activate,
   closeView,
   moveView,
+  pinView,
+  reopenClosed,
   type StackNode,
   setLens,
   splitView,
@@ -56,10 +58,12 @@ export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[
   const closeAll = (ids: string[]) => () => {
     for (const x of ids) closeView(x);
   };
-  const others = list.filter((x) => x !== id);
-  const left = list.slice(0, Math.max(0, at));
-  const right = list.slice(at + 1);
-  const clean = list.filter((x) => {
+  // What is pinned stays when many are closed at once.
+  const loose = (ids: string[]) => ids.filter((x) => !ws.views[x]?.pinned);
+  const others = loose(list.filter((x) => x !== id));
+  const left = loose(list.slice(0, Math.max(0, at)));
+  const right = loose(list.slice(at + 1));
+  const clean = loose(list).filter((x) => {
     const v = ws.views[x];
     return v && !isDirty(v);
   });
@@ -84,7 +88,7 @@ export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[
   return [
     { label: "Close", run: () => closeView(id) },
     { label: "Close other tabs", disabled: !others.length, run: closeAll(others) },
-    { label: "Close all tabs", run: closeAll([...list]) },
+    { label: "Close all tabs", disabled: !loose(list).length, run: closeAll(loose(list)) },
     {
       label: "Close unmodified tabs",
       disabled: !clean.length,
@@ -92,6 +96,14 @@ export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[
     },
     { label: "Close tabs to the left", disabled: !left.length, run: closeAll(left) },
     { label: "Close tabs to the right", disabled: !right.length, run: closeAll(right) },
+    "-",
+    { label: view?.pinned ? "Unpin" : "Pin", run: () => pinView(id, !view?.pinned) },
+    {
+      label: "Reopen closed tab",
+      command: "ui.view.reopen",
+      disabled: !ws.closed?.length,
+      run: () => void reopenClosed(),
+    },
     "-",
     ...(f
       ? ([

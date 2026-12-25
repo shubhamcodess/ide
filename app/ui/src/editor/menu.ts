@@ -35,8 +35,10 @@ export function editorMenu(
   /** What the database can be asked for from here. */
   data: MenuEntry[] = [],
 ): MenuEntry[] {
-  const sel = view.state.selection.main;
-  const text = view.state.sliceDoc(sel.from, sel.to);
+  const text = view.state.selection.ranges
+    .map((r) => view.state.sliceDoc(r.from, r.to))
+    .filter(Boolean)
+    .join("\n");
   const java = lsp !== null;
   const ready = Boolean(lsp?.ready);
   const why = java
@@ -88,6 +90,7 @@ export function editorMenu(
       ],
     },
     code("Generate…", "code.generate"),
+    ...(own ? [{ label: "Surround with…", command: "edit.surround" }] : []),
     code("Show fixes and actions", "code.actions"),
     ...(jvm ? [{ label: "Copy as JSON", command: "code.copyAsJson" }] : []),
     "-",
@@ -145,8 +148,7 @@ export function editorMenu(
       disabled: !text,
       run: () =>
         void copy(text).then((ok) => {
-          if (ok)
-            view.dispatch({ changes: { from: sel.from, to: sel.to }, userEvent: "delete.cut" });
+          if (ok) view.dispatch({ ...view.state.replaceSelection(""), userEvent: "delete.cut" });
         }),
     },
     { label: "Copy", disabled: !text, run: () => void copy(text) },
@@ -156,12 +158,7 @@ export function editorMenu(
       run: () =>
         void readClipboard()
           .then((t) => {
-            const s = view.state.selection.main;
-            view.dispatch({
-              changes: { from: s.from, to: s.to, insert: t },
-              selection: { anchor: s.from + t.length },
-              userEvent: "input.paste",
-            });
+            view.dispatch({ ...view.state.replaceSelection(t), userEvent: "input.paste" });
             view.focus();
           })
           .catch(() =>
@@ -183,6 +180,7 @@ export function editorMenu(
         ]
       : []),
     ...(own && info ? keptItems(f, info) : []),
+    { label: "Bookmark", command: "bookmarks.toggle" },
     { label: "Find in file", command: "edit.find" },
   ];
 }

@@ -5668,3 +5668,103 @@ button.log-ref:hover {
 .cm-host .cm-sql {
   color: var(--c-fg);
 }
+/* Bookmarks: the sign beside a line, and the same one in their list. */
+.cm-bookmark,
+.bookmark-key {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-1);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--c-accent);
+}
+.cm-bookmark {
+  border-radius: var(--radius-item);
+}
+.cm-bookmark:hover {
+  background: var(--c-control-hover);
+}
+.bookmarks .spring-row {
+  gap: var(--sp-2);
+  padding-left: var(--sp-6);
+}
+/* The bracket at the cursor and the one that belongs to it. */
+.cm-host .cm-focused .cm-matchingBracket {
+  border-radius: 2px;
+  background: var(--c-accent-soft);
+  color: inherit;
+}
+.cm-host .cm-focused .cm-nonmatchingBracket {
+  background: transparent;
+  color: var(--c-danger);
+}
+/* More cursors than one: the others are quieter than the main one. */
+.cm-host .cm-cursor-secondary {
+  opacity: 0.6;
+}
+/* A place of a template that waits to be filled in. */
+.cm-host .cm-snippetField {
+  border-radius: 2px;
+  background: var(--c-accent-soft);
+}
+.cm-host .cm-snippetFieldPosition {
+  border-left-color: var(--c-accent);
+}
+.tpl-shows {
+  margin: 0;
+  font-size: var(--fs-2);
+  white-space: pre;
+}
+.tpl {
+  display: flex;
+  flex-direction: column;
+  max-width: 760px;
+  padding: var(--sp-4) var(--sp-5) var(--sp-6);
+}
+.tpl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+}
+.tpl-head:not(:first-child) {
+  margin-top: var(--sp-5);
+}
+.tpl-head h3 {
+  margin: 0;
+  font-size: var(--fs-body);
+}
+.tpl-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+.tpl-form p {
+  margin: 0;
+}
+.tpl-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.tpl-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 28px;
+  border-top: var(--line-w) solid var(--c-line);
+}
+.tpl-word {
+  flex: 0 0 110px;
+}
+.tpl-form textarea {
+  height: auto;
+  padding-block: var(--sp-3);
+  line-height: 1.5;
+  resize: vertical;
+}

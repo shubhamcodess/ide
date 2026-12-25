@@ -193,6 +193,13 @@ export class DocSession {
     return (r[what] ?? []) as K extends "outline" ? OutlineItem[] : Fold[];
   }
 
+  /** For each range, those a selection grows through, the closest first; empty without a grammar. */
+  async around(ranges: Range[]): Promise<Range[][]> {
+    await this.queue;
+    const r = await call<{ around: Range[][] }>("doc.around", { id: this.snap.id, ranges });
+    return r.around;
+  }
+
   async save(): Promise<void> {
     await this.queue;
     const r = await call<{ version?: string }>("doc.save", { id: this.snap.id });
