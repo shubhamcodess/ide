@@ -351,15 +351,17 @@ export async function refreshRuns() {
     call<{ profiles: Config[] }>("run.profile.list", {}),
     call<{ runs: Running[]; governor?: Governor }>("run.list", {}),
     // Without it single applications still start.
-    call<{ groups: Group[] }>("run.group.list", {}).catch(() => ({ groups: [] })),
+    call<{ groups: Group[] } | null>("run.group.list", {})
+      .then((l) => l?.groups ?? [])
+      .catch(() => [] as Group[]),
   ]);
   setConfigs(p.profiles);
   setRuns(r.runs);
   setGovernor(r.governor ?? null);
-  setGroups((was) => settle(was, g.groups));
+  setGroups((was) => settle(was, g));
   // What a group does right now, said at the service it is about.
   const now: Record<string, string> = {};
-  for (const x of g.groups)
+  for (const x of g)
     if (x.step?.run) now[x.step.run] = x.step.doing === "building" ? "Building" : "Starting";
   for (const run of Object.keys(stepped)) if (!now[run]) tellRun(run, "");
   for (const [run, text] of Object.entries(now)) if (stepped[run] !== text) tellRun(run, text);
