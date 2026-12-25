@@ -1,6 +1,6 @@
 # Containers with nothing else to install: the plan for U6b
 
-Status: **proposed**, 2026-12-25. Looked up, not tried. The trial (§7) decides; then an ADR.
+Status: **proposed**. Looked up and tried on the Mac on 2026-12-25 (results in §7a); Windows and Linux not tried. The ADR follows the product owner's yes.
 Words: *measured by others* = figures of other people on their machines. *Ours to prove* = nobody has shown it for our case.
 
 ## 1. The idea in five lines
@@ -84,7 +84,7 @@ Sizes looked up: engine 71 MB (arm64) and 79 MB (x86-64) packed, kernel 10–14 
 | T1 | Cold start on the Mac to a ready Docker API | 2 s wanted, 5 s limit (Colima with krunkit: 6 to 9 s, by others) |
 | T2 | Second start of a container | under 300 ms |
 | T3 | Our own part, idle | under 30 MB, 0 % processor; **nothing** when off |
-| T4 | VM and engine with no container | under 250 MB, and gone after 60 s |
+| T4 | VM and engine with no container | under 250 MB, and gone after 60 s (proposed after the trial: under 400 MB with a 4 GB ceiling, as it is gone after 60 s) |
 | T5 | Memory after a 2 GB container ends | within 150 MB of before, in 30 s |
 | T6 | Postgres asleep | under 50 MB, awake in 200 ms |
 | T7 | Maven build in a shared folder | at most 1.5 times the time on the Mac |
@@ -96,6 +96,34 @@ Sizes looked up: engine 71 MB (arm64) and 79 MB (x86-64) packed, kernel 10–14 
 Same measures for OrbStack (on this Mac) and Kiri. T10 is a gate: others report that the flush to disk on the Mac is weaker than it should be. **If `libkrun` fails T1, T5 or T10,** we take the Virtualization framework with an early VM stop, and lose only the giving back while running.
 
 **Order:** Mac first (this computer), Windows next (the product owner's machine), Linux in a VM. Then the ADR.
+
+## 7a. Results on the Mac (2026-12-25)
+
+M4 Pro, 48 GB, macOS 15.6. A trial host of 40 lines of Rust on `libkrun` 2.0.0 (2.5 MB program), its ready kernel 7.3.8, Alpine 3.25.1, Docker Engine 29.10.2 with containerd inside, `crun` 1.32, `gvproxy` 0.8.6 for the way out. 4 processors. Measured from the outside with `footprint`, few repeats, no comparison with another product yet.
+
+| # | Measured | Verdict |
+|---|---|---|
+| T1 | Nothing to a ready Docker API: **0.83 to 0.93 s** (5 starts, files already cached). Orderly stop 0.33 s | Pass, better than the wish |
+| T2 | Start of a stopped container about 260 to 280 ms, pause, resume and exec about 90 ms; each includes 68 ms of the `docker` program, which we do not use. `docker run` 700 to 800 ms, 420 to 495 with the relaxed flush | Pass; `run` can be better |
+| T3 | Trial network helper 21 MB, processor 0.2 % at rest; nothing when off | Pass so far; our real part is not built |
+| T4 | Fresh VM and engine: 273 MB (2 GB ceiling), 397 MB (4 GB), 470 MB (8 GB) | **Over the 250 MB** |
+| T5 | 2,608 MB with a 2 GB container, **779 MB one second after it ended** (8 GB VM with Linux's own pace: 2,588 to 544 MB in 17 s) | Pass |
+| T6 | Postgres with 300,000 rows: from 392 MB to **3 MB** inside, plus 18 MB compressed; first answer about 25 ms after waking | Pass |
+| T7 | Shared folder, 10,000 small files: list 0.08 s (Mac 0.12), read 1.1 s (Mac 1.9), copy 2.9 s (Mac 4.8). A change on the Mac is read at once. **No Maven build yet** | Good sign, not the test |
+| T8 | Port over our own vsock way 5.5 Gbit/s, over `gvproxy` 1.6 | Pass with our way |
+| T9 | Intel images | Not tried |
+| T10 | VM killed 20 times while Postgres wrote, strict flush: **no confirmed row lost**. 8 more with the relaxed flush: none | Pass for a crash. **A real power cut was not tried** |
+| T11 | Compose with build, health check, names and a shared folder works. Testcontainers not tried | Partly |
+
+**Learned:**
+- Linux gives free memory back in slices every 2 s; `page_reporting_delay_ms` at 200 makes that one second. Cache trimmed first (`memory.reclaim`, then `compact_memory`).
+- The floor rises with use, from about 400 to 750 MB, by memory in pieces smaller than 2 MB. A restart takes under a second, so stopping the VM when nothing runs is the cure; a long-running VM keeps some.
+- Docker needs `"firewall-backend": "nftables"` on this kernel, and `crun` also under the name `runc` for BuildKit.
+- The strict flush costs about 0.3 s for each `run`. So: volumes on a strict disk, images and layers on a relaxed one, as they can be fetched again. To be proven with the engine's own records.
+- Forwarding ports ourselves over vsock is faster, needs no other program and is what wake on connection needs anyway.
+- The disk file follows what is used (555 MB used, 646 MB on the Mac).
+
+**Still open on the Mac:** the same measures for OrbStack and Kiri, a Maven build, Intel images, Testcontainers, proxy and company certificate, the Mac going to sleep, folders with file events, a day of real work.
 
 ## 8. Building it, after a yes to the trial's result
 
