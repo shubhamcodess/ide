@@ -125,6 +125,32 @@ M4 Pro, 48 GB, macOS 15.6. A trial host of 40 lines of Rust on `libkrun` 2.0.0 (
 
 **Still open on the Mac:** the same measures for OrbStack and Kiri, a Maven build, Intel images, Testcontainers, proxy and company certificate, the Mac going to sleep, folders with file events, a day of real work.
 
+## 7b. Second round on the Mac: tuning (2026-12-25)
+
+Same Mac and parts, VM with 4 processors and 4 GB. Times are medians of 8 to 12 and include about 28 ms of the `docker` program, which the app does not use.
+
+| | First round's design | Tuned |
+|---|---|---|
+| `docker run --rm` | 690 ms | **218 to 225 ms** |
+| the same without a network | 473 ms | 111 to 164 ms |
+| Start a stopped container | 218 ms | **75 ms** |
+| Pause / resume | 45 / 44 ms | 27 / 26 ms |
+| Kill | 305 ms | 151 to 170 ms |
+| Memory of a fresh VM at rest | 462 MB | **322 MB** |
+| After heavy parallel load (80 containers of 600 MB, 20 builds) | 1,700 to 3,200 MB stayed | **about 700 to 900 MB** after three tidy-ups |
+
+**What did it:**
+- **Two disks.** Database volumes on one with the strict flush, the engine's records and images on one with the relaxed flush. The 20 kills of §7a ran with everything on the strict disk; they must be repeated with two.
+- **`rcu_expedited`** in the kernel: network steps no longer wait 15 to 20 ms each.
+- **Tidying in quiet moments:** trim the cache, drop directory entries, compact six times (0.16 s), again after a few seconds while it still helps. One pass is not enough: free memory in pieces under 2 MB cannot go back. After ordinary use one pass left 460 to 500 MB.
+
+**Also learned:**
+- Under that load no container and no build failed.
+- Containers run on while the engine is off (`live-restore`): off in 0.03 s, back in 0.4 s, no log line missing in a short test. In the VM it saves only 18 MB, so it is not worth it there. On Linux without a VM it saves about 100 MB (36 MB of it the engine's own). Docker's port helper stops with the engine; ports forwarded by us to the container's address keep working.
+- **Linux without a VM** has the same engine figures: 36 MB of its own, ready in about 0.4 s. Running without root is not tried yet.
+
+**Needed before we may say "better than OrbStack and Podman":** the same script (`run`, start, pause, memory at rest, memory after load, 10,000 files, port speed, Maven build, Intel image) on all three, on this Mac.
+
 ## 8. Building it, after a yes to the trial's result
 
 - **B1 Host and image:** a trait `EngineHost` (get, start, stop, sleep, state, remove) beside today's `VmKind`; the image built by a script from pinned sources; download and hash through `core-fetch`; the Mac host.

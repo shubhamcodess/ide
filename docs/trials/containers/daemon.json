@@ -1,0 +1,1 @@
+{"live-restore":true,"firewall-backend":"nftables","features":{"embedded-containerd":true},"runtimes":{"crun":{"path":"/usr/bin/crun"}},"default-runtime":"crun","hosts":["unix:///run/docker.sock"]}
