@@ -762,6 +762,8 @@ Licensing of each engine must be checked against company policy; the IDE never a
 | Windows | a private WSL2 distribution that the app imports, with the engine inside (§14.5); nothing visible in the person's other distributions |
 | Linux | no VM: a rootless engine the app installs for the user, or the system's if present |
 
+**Since then (looked up 2026-12-25, not tried):** Windows has WSL containers with an API for apps, generally available since 2026-09-29; Apple's `container` runs each container in a small VM of its own, wants macOS 26 for all of it and does not speak the Docker API. Both are candidates of the trial, which stands in the order between U6 and U7 (§20).
+
 **Questions it must answer:** which engine (Podman, or containerd with BuildKit and a Docker-compatible API) and its licence for shipping; download size and updates, pinned and checked by hash like JDT LS; cold start (target under 5 s), idle memory (target near zero: the VM stops by itself) and disk growth with a visible clean-up; file sharing speed into the VM; ports on localhost; Intel images on Apple silicon; corporate proxy, CA and registry; what needs administrator rights or is blocked by company policy, with the remote engine as the fallback; importing images from an existing engine. **Result:** a working spike on each platform, measured, then an ADR. Not before U5's screens work with existing engines.
 
 **Prompt for when this work starts** (give it to the agent as it is):
@@ -1469,9 +1471,17 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Scope:** §24.3 item 15.
 - **Exit:** Phase 7 exit criteria through the UI; the production colour and type-to-confirm are visible before any write.
 
+### Phase U6b — Containers with nothing else to install: trial, then build (product owner, 2026-12-25)
+
+- **Entry:** U6 merged. Its Windows part: a Windows machine of the product owner that can be reached.
+- **Trial:** §14.4 with its prompt. On the Mac: Apple's `container` as far as the macOS version allows, and a small VM of our own, measured against the engine in use there. On Windows: WSL containers through their API, and a private WSL2 distribution. Then an ADR and a stop.
+- **Build:** what was decided, one platform at a time. An engine that is there already keeps working.
+- **Beside it:** the app built and tried on Windows for the first time, with a list of what fails.
+- **Exit:** a container of a service group starts on a machine that has no engine installed; memory and start time measured on both systems; nothing of it runs while no container does.
+
 ### Phase U7 — AI, MCP and ACP
 
-- **Entry:** U6 done; mocks for chat, permission questions, instructions view and the git agent's plan.
+- **Entry:** U6 and U6b done; mocks for chat, permission questions, instructions view and the git agent's plan.
 - **Scope:** chat panel with streamed updates, tool calls, permission questions and diffs; inline completions; the instructions view; commit message drafts; the git agent; the MCP server (`daemon mcp`, allow-listed tools, ledger attribution) offered to ACP sessions; MCP client settings for servers the person or org adds; terminals for agents.
 - **Backend gaps:** live push of chat updates; the MCP server and client (new ADR); agent terminals.
 - **Exit:** Phase 6 exit criteria through the UI; an ACP agent uses the IDE's search and diagnostics tools through MCP and every call is in the ledger as `agent:<id>`; a write tool waits for the person's yes; typing p95 unchanged with completions in flight.
