@@ -11,6 +11,7 @@ pub mod jdk;
 pub mod machine;
 pub mod pin;
 pub mod registry;
+pub mod trust;
 
 use std::cmp::Reverse;
 use std::collections::HashSet;

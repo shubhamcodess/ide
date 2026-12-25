@@ -1,0 +1,258 @@
+/** What a table and a query show alike: the grid, one row as a form, a line below, reading out. */
+import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { type Cell, type Column, type Conn, infos, many, place, plainly } from "../core/db";
+import { MOST, type Reader } from "../core/dbRead";
+import { cut, cutIn, type Form, isJson, textOf, writeOut } from "../core/dbSql";
+import { pretty } from "../core/httpText";
+import type { MenuEntry } from "../core/menu";
+import { notify } from "../core/notify";
+import { inShell, saveText, showFile } from "../core/os";
+import { trust } from "../core/trust";
+import { copyText } from "../editor/fileActions";
+import { partsOf } from "../kit/CodeBox";
+import { Grip, remembered } from "../kit/Grip";
+import { Grid, type GridProps, type Spot } from "./dbGrid";
+
+const [formOpen, setFormOpen] = remembered("db.form", false);
+const [formWide, setFormWide] = remembered("db.formWide", 340);
+
+export { formOpen, setFormOpen };
+
+/** What went wrong, what to do, and the database's own words below. */
+export function Trouble(props: { of: unknown; again?: () => void; children?: JSX.Element }) {
+  const said = () => plainly(props.of);
+  return (
+    <div class="db-trouble" role="alert">
+      <p class="bad selectable">{said().text}</p>
+      <Show when={said().detail}>
+        <p class="meta selectable">{said().detail}</p>
+      </Show>
+      <div class="db-buttons">
+        <Show when={/is not trusted/.test(said().text)}>
+          <button
+            type="button"
+            class="btn primary sm"
+            onClick={() => void trust(place()).then((ok) => ok && props.again?.())}
+          >
+            Trust this folder
+          </button>
+        </Show>
+        <Show when={props.again}>
+          <button type="button" class="btn sm" onClick={() => props.again?.()}>
+            Try again
+          </button>
+        </Show>
+        {props.children}
+      </div>
+    </div>
+  );
+}
+
+/** A value to read: JSON on lines of its own, with its colours. */
+function Whole(props: { text: string }) {
+  const json = createMemo(() => props.text.length < 400_000 && isJson(props.text));
+  const text = createMemo(() => (json() ? pretty(props.text) : props.text));
+  const parts = createMemo(() => {
+    if (!json() || text().length > 60_000) return [{ text: text(), cls: "" }];
+    const out: { text: string; cls: string }[] = [];
+    let at = 0;
+    for (const p of partsOf("json", text())) {
+      out.push({ text: text().slice(at, p.from), cls: "" });
+      out.push({ text: text().slice(p.from, p.to), cls: p.cls });
+      at = p.to;
+    }
+    return [...out, { text: text().slice(at), cls: "" }];
+  });
+  return (
+    <pre class="db-value mono selectable">
+      <For each={parts()}>{(p) => <span class={p.cls}>{p.text}</span>}</For>
+    </pre>
+  );
+}
+
+function RowForm(props: {
+  columns: Column[];
+  row: Cell[] | undefined;
+  look?: GridProps["look"];
+  /** Reads a long value whole; null when this result cannot. */
+  whole?: (col: number) => Promise<string | null> | null;
+  linkOf?: (col: number) => { label: string; run: () => void } | null;
+}) {
+  return (
+    <div class="scroll db-form">
+      <Show when={props.row} fallback={<p class="meta">Choose a row.</p>}>
+        {(row) => (
+          <For each={props.columns}>
+            {(c, i) => {
+              const [full, setFull] = createSignal<{ of: Cell | undefined; text: string }>();
+              const cell = () => row()[i()];
+              const value = () => {
+                const l = props.look?.(row(), i());
+                if (l && l.value !== undefined) return l.value;
+                const f = full();
+                return f && f.of === cell() ? f.text : textOf(cell());
+              };
+              const short = () => {
+                const v = cell();
+                return cut(v) && full()?.of !== v ? v : null;
+              };
+              const read = () => {
+                const of = cell();
+                void props
+                  .whole?.(i())
+                  ?.then((text) => text !== null && setFull({ of, text }))
+                  .catch((e) => notify({ kind: "error", text: plainly(e).text }));
+              };
+              return (
+                <div class="db-field">
+                  <div class="db-field-name">
+                    <span class="selectable">{c.name}</span>
+                    <span class="meta">{c.type}</span>
+                    <span class="grow" />
+                    <Show when={props.linkOf?.(i())}>
+                      {(l) => (
+                        <button type="button" class="link" onClick={() => l().run()}>
+                          {l().label}
+                        </button>
+                      )}
+                    </Show>
+                  </div>
+                  <Show when={value() !== null} fallback={<span class="meta">null</span>}>
+                    <Whole text={value() ?? ""} />
+                  </Show>
+                  <Show when={short()}>
+                    {(v) => (
+                      <p class="meta">
+                        {c.kind === "bytes"
+                          ? "Only its first 64 bytes."
+                          : `The first ${v().text.length.toLocaleString("en-US")} of ${v().length.toLocaleString("en-US")} characters.`}{" "}
+                        <Show when={c.kind !== "bytes" && props.whole}>
+                          <button type="button" class="link" onClick={read}>
+                            Show all
+                          </button>
+                        </Show>
+                      </p>
+                    )}
+                  </Show>
+                </div>
+              );
+            }}
+          </For>
+        )}
+      </Show>
+    </div>
+  );
+}
+
+/** The grid, and the chosen row beside it when that is wanted. */
+export function Result(
+  props: GridProps & {
+    whole?: (col: number) => Promise<string | null> | null;
+    linkOf?: (col: number) => { label: string; run: () => void } | null;
+  },
+) {
+  return (
+    <div class="db-both">
+      <Grid {...props} />
+      <Show when={formOpen()}>
+        <Grip
+          label="Width of the row's form"
+          size={formWide()}
+          min={200}
+          max={900}
+          grows="left"
+          set={setFormWide}
+        />
+        <div class="db-side-form" style={{ "--wide": `${formWide()}px` }}>
+          <RowForm
+            columns={props.columns}
+            row={props.at ? props.rows[props.at.row] : undefined}
+            look={props.look}
+            whole={props.whole}
+            linkOf={props.linkOf}
+          />
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+/** How many rows there are here, and how long the database took. */
+export const sayRows = (r: Reader, seen = r.rows().length) => {
+  const all = r.rows().length;
+  const some = seen < all ? `${seen.toLocaleString("en-US")} of ` : "";
+  const more =
+    r.more() && all >= MOST
+      ? `; there are more, ${MOST.toLocaleString("en-US")} is the most here`
+      : r.more()
+        ? "; more as you scroll"
+        : "";
+  return `${some}${many(all, "row")}, ${r.ms()} ms${more}`;
+};
+
+const NAMES: Record<Form, string> = { csv: "CSV", json: "JSON", insert: "INSERT statements" };
+const END: Record<Form, string> = { csv: "csv", json: "json", insert: "sql" };
+
+/** Copying and saving what is here, in three forms. */
+export function readingOut(
+  c: Conn,
+  r: Reader,
+  q: { rows: () => Cell[][]; name: string; into: string; one: Spot | null },
+): MenuEntry[] {
+  const as = (form: Form, rows: Cell[][]) =>
+    writeOut(form, r.columns(), rows, {
+      name: q.into,
+      quote: infos()[c.id]?.quote ?? '"',
+      engine: c.engine,
+    });
+  const said = (rows: Cell[][]) =>
+    cutIn(rows) ? " Some long values are not whole: only their beginning was read." : "";
+  const copy = async (form: Form, rows: Cell[][], what: string) => {
+    await copyText(as(form, rows), `${what} copied as ${NAMES[form]}.${said(rows)}`);
+  };
+  const save = async (form: Form) => {
+    try {
+      await r.rest();
+      const rows = q.rows();
+      const at = await saveText(`${q.name}.${END[form]}`, as(form, rows));
+      if (at === null) return;
+      notify({
+        kind: cutIn(rows) ? "info" : "success",
+        text: `${many(rows.length, "row")} saved${at ? ` to ${at}` : ""}.${r.more() ? " There are more; this is the most at once." : ""}${said(rows)}`,
+        actions:
+          at && inShell() ? [{ label: "Show the file", run: () => void showFile(at) }] : undefined,
+      });
+    } catch (e) {
+      notify({ kind: "error", text: plainly(e).text });
+    }
+  };
+  const FORMS: Form[] = ["csv", "json", "insert"];
+  const none = !q.rows().length;
+  const row = q.one ? q.rows()[q.one.row] : undefined;
+  return [
+    ...(row
+      ? [
+          {
+            label: "Copy the row",
+            items: FORMS.map((f) => ({
+              label: `As ${NAMES[f]}`,
+              run: () => void copy(f, [row], "The row"),
+            })),
+          },
+        ]
+      : []),
+    {
+      label: "Copy the rows that are here",
+      disabled: none,
+      items: FORMS.map((f) => ({
+        label: `As ${NAMES[f]}`,
+        run: () => void copy(f, q.rows(), many(q.rows().length, "row")),
+      })),
+    },
+    {
+      label: "Save all rows to a file",
+      disabled: none,
+      items: FORMS.map((f) => ({ label: `${NAMES[f]}…`, run: () => void save(f) })),
+    },
+  ];
+}

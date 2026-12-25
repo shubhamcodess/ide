@@ -1,0 +1,546 @@
+/* The Database window (docs/ui.md §10). What it shares with other windows is in views.css. */
+.db-view {
+  container: db / inline-size;
+}
+.db-view .meta {
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.db-view p {
+  margin: 0;
+}
+.db-view .run-form {
+  min-height: 0;
+}
+.db-view .link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-accent);
+  font-size: inherit;
+  text-align: left;
+}
+.db-view .link:hover {
+  text-decoration: underline;
+}
+
+/* Which database is meant. In production the whole line is tinted. */
+.db-head {
+  flex: none;
+  flex-wrap: wrap;
+}
+.db-head.production,
+.db-ask.production {
+  background: color-mix(in oklab, var(--c-danger) 14%, var(--c-panel));
+}
+.db-head .db-which {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 120px;
+  max-width: 280px;
+}
+.db-mark {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: var(--line-w) solid var(--c-line-strong);
+}
+.db-prod,
+.db-word.strong {
+  color: var(--c-danger);
+  font-size: var(--fs-2);
+  font-weight: var(--w-title);
+}
+.db-may {
+  max-width: 320px;
+  margin: 0 var(--sp-3) 0 var(--sp-2);
+}
+.db-tabs {
+  display: flex;
+  flex: none;
+}
+.db-ask {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line-strong);
+  background: color-mix(in oklab, var(--c-warn) 10%, var(--c-panel));
+  overflow-wrap: anywhere;
+}
+.db-ask .input {
+  flex: 1 1 140px;
+  max-width: 320px;
+}
+.db-locked {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.db-trouble {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  max-height: 60%;
+  padding: var(--sp-4) var(--sp-5);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.db-trouble p {
+  white-space: pre-wrap;
+}
+.db-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.db-buttons:empty {
+  display: none;
+}
+
+/* Connections */
+.db-list {
+  flex: 1;
+}
+.db-list .row {
+  padding: 0 var(--sp-4);
+}
+.db-none {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.db-name {
+  flex: 0 1 180px;
+}
+.db-word {
+  flex: 0 0 68px;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.db-from {
+  flex: 0 1 220px;
+  min-width: 90px;
+}
+.db-engine {
+  flex: 0 1 80px;
+}
+.db-wide {
+  flex: none;
+}
+.db-cannot {
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+}
+.db-more {
+  padding: var(--sp-3) var(--sp-4);
+}
+.db-note {
+  padding: 0 var(--sp-4) var(--sp-2);
+  overflow-wrap: anywhere;
+}
+.db-file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.db-file-row > .select,
+.db-file-row > .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The tables at the left, what is chosen beside them */
+.db-body,
+.db-both {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.db-side {
+  display: flex;
+  flex: 0 1 var(--wide);
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.db-side .row {
+  height: 24px;
+  min-height: 0;
+  padding: 0 var(--sp-4);
+}
+.db-search {
+  flex: none;
+  margin: var(--sp-2) var(--sp-3) 0;
+}
+.db-schema {
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.db-shut {
+  transform: rotate(-90deg);
+}
+.db-main,
+.db-page {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.db-main {
+  container: db-main / inline-size;
+  flex-basis: 40%;
+}
+.db-page > .hier-head {
+  flex: none;
+}
+.db-title {
+  flex: 0 1 auto;
+  min-width: 3em;
+  margin-right: var(--sp-3);
+}
+.db-back {
+  display: none;
+}
+.db-where {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.db-where .fbox {
+  min-width: 0;
+}
+.db-where input {
+  font-size: var(--fs-code);
+}
+.db-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 28px;
+  padding: 2px var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+  font-size: var(--fs-2);
+}
+.db-find {
+  flex: 0 1 180px;
+  height: 22px;
+}
+
+/* Rows */
+.db-grid {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--c-canvas);
+  font: var(--fs-code) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.db-grid:focus,
+.db-grid:focus-visible {
+  outline: none;
+}
+.db-grid-head {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  min-width: 100%;
+  border-bottom: var(--line-w) solid var(--c-line);
+  background: var(--c-panel);
+  font: var(--fs-2) var(--font-ui);
+}
+.db-num {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  display: inline-block;
+  height: 100%;
+  padding-right: var(--sp-3);
+  border-right: var(--line-w) solid var(--c-line);
+  background: var(--c-panel);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  line-height: 22px;
+  text-align: right;
+}
+.db-col,
+.db-cell {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  border-right: var(--line-w) solid var(--c-line);
+}
+.db-col > button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--sp-3);
+  border: 0;
+  background: none;
+  color: var(--c-fg-2);
+  font: inherit;
+}
+.db-col > button:hover {
+  background: var(--c-control-hover);
+}
+.db-edge {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+}
+.db-line {
+  position: absolute;
+  left: 0;
+  min-width: 100%;
+}
+.db-line:hover {
+  background: var(--c-control);
+}
+.db-line.on {
+  background: var(--c-accent-soft);
+}
+.db-cell {
+  padding: 0 var(--sp-3);
+  cursor: default;
+}
+.db-cell.number {
+  justify-content: flex-end;
+}
+.db-cell.null,
+.db-cell.unset {
+  color: var(--c-fg-3);
+  font-style: italic;
+}
+.db-cell.at {
+  box-shadow: inset 0 0 0 1px var(--c-accent-line);
+}
+.db-grid:focus .db-cell.at {
+  box-shadow: inset 0 0 0 1px var(--c-accent);
+}
+.db-cell.changed,
+.db-cell.new {
+  background: color-mix(in oklab, var(--c-warn) 14%, transparent);
+}
+.db-cell.gone {
+  background: color-mix(in oklab, var(--c-danger) 10%, transparent);
+  color: var(--c-fg-3);
+  text-decoration: line-through;
+}
+.db-write {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0 var(--sp-3);
+  border: var(--line-w) solid var(--c-accent);
+  outline: none;
+  background: var(--c-raised);
+  color: var(--c-fg);
+  font: inherit;
+}
+
+/* One row as a form */
+.db-side-form {
+  display: flex;
+  flex: 0 1 var(--wide);
+  min-width: 0;
+  min-height: 0;
+}
+.db-form {
+  flex: 1;
+  min-width: 0;
+  padding: var(--sp-2) 0;
+}
+.db-form > .meta {
+  padding: var(--sp-3) var(--sp-4);
+}
+.db-field {
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
+}
+.db-field + .db-field {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.db-field-name {
+  display: flex;
+  gap: var(--sp-3);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+}
+.db-value {
+  max-height: 320px;
+  margin: var(--sp-1) 0 0;
+  overflow: auto;
+  font-size: var(--fs-code);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Statements before they run */
+.db-plan {
+  display: flex;
+  flex: none;
+  max-height: 45%;
+  border-top: var(--line-w) solid var(--c-line-strong);
+  background: var(--c-canvas);
+}
+.db-plan .scroll {
+  flex: 1;
+  padding: var(--sp-3) var(--sp-4);
+}
+.db-plan pre,
+.db-plan-text {
+  margin: 0;
+  font-size: var(--fs-code);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.db-plan-text {
+  flex: 1 1 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+  background: var(--c-canvas);
+}
+
+/* The query pane */
+.db-text {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 64px;
+}
+.db-text > .code-box {
+  flex: 1;
+  min-width: 0;
+}
+.db-text ~ .db-both {
+  flex-grow: 1.6;
+  border-top: var(--line-w) solid var(--c-line);
+}
+.db-file {
+  max-width: 260px;
+}
+.db-params {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-5);
+  max-height: 40%;
+  padding: var(--sp-3) var(--sp-4);
+  overflow: auto;
+  border-top: var(--line-w) solid var(--c-line);
+}
+.db-param {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-3);
+}
+.db-param .input {
+  width: 160px;
+  height: var(--control-h-sm);
+}
+
+/* Columns of a table */
+.db-columns {
+  flex: 1;
+  padding-bottom: var(--sp-5);
+}
+.db-columns table {
+  border-collapse: collapse;
+  font-size: var(--fs-3);
+}
+.db-columns :is(th, td) {
+  height: 24px;
+  padding: 0 var(--sp-5) 0 var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+  text-align: left;
+  white-space: nowrap;
+}
+.db-columns th {
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  font-weight: 400;
+}
+.db-columns .quiet {
+  color: var(--c-fg-3);
+}
+.db-columns td.wrap {
+  white-space: normal;
+}
+.db-columns .section-label {
+  margin: 0;
+  padding: var(--sp-5) var(--sp-4) var(--sp-2);
+}
+.db-columns .db-key {
+  margin-left: var(--sp-2);
+  color: var(--c-fg-3);
+  vertical-align: -1px;
+}
+.db-index {
+  display: flex;
+  gap: var(--sp-5);
+  padding: var(--sp-1) var(--sp-4);
+  font-size: var(--fs-3);
+}
+
+/* In a narrow window the tables and what is chosen take turns. */
+@container db (max-width: 640px) {
+  .db-body > .gutter,
+  .db-body:not(.inside) > .db-main,
+  .db-body.inside > .db-side {
+    display: none;
+  }
+  .db-side {
+    flex: 1;
+  }
+  .db-back {
+    display: inline-flex;
+  }
+  .db-engine,
+  .db-wide,
+  .db-may {
+    display: none;
+  }
+}
+/* Where the rows have little room, the form stands below them. */
+@container db-main (max-width: 560px) {
+  .db-both {
+    flex-direction: column;
+  }
+  .db-both > .gutter {
+    display: none;
+  }
+  .db-side-form {
+    flex: 1 1 50%;
+    border-top: var(--line-w) solid var(--c-line);
+  }
+}

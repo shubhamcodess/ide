@@ -1139,6 +1139,7 @@ dependencies = [
  "mod-ai",
  "mod-build",
  "mod-containers",
+ "mod-db",
  "mod-editor",
  "mod-git",
  "mod-history",
@@ -3216,6 +3217,29 @@ dependencies = [
  "tokio",
  "tracing",
  "yaml-rust2",
+]
+
+[[package]]
+name = "mod-db"
+version = "0.1.0"
+dependencies = [
+ "core-kernel",
+ "core-ledger",
+ "core-secrets",
+ "core-settings",
+ "core-state",
+ "mod-build",
+ "mod-run",
+ "mod-spring",
+ "mod-toolchains",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

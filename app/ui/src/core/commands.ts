@@ -96,6 +96,7 @@ import { openNew } from "../views/newFile";
 import { VIEW_TYPES } from "../views/registry";
 import { askRename, deleteAll, onTree, paste, toClipboard } from "../views/treeActions";
 import { door, openKeys, pickKey } from "./access";
+import { dbCommands } from "./dbCommands";
 import { cycleFocus, focusEditor } from "./focus";
 import { kafkaCommands } from "./kafkaCommands";
 import { isMac, PRESET_NAMES, type PresetId, preset } from "./keymap";
@@ -754,6 +755,7 @@ export function commands(): Command[] {
     },
     ...runCommands,
     ...kafkaCommands,
+    ...dbCommands,
     {
       id: "code.copyReference",
       title: "Copy reference",

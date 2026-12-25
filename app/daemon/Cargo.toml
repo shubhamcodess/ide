@@ -32,6 +32,7 @@ mod-history = { path = "../../crates/mod-history" }
 mod-run = { path = "../../crates/mod-run" }
 mod-requests = { path = "../../crates/mod-requests" }
 mod-ai = { path = "../../crates/mod-ai" }
+mod-db = { path = "../../crates/mod-db" }
 mod-kafka = { path = "../../crates/mod-kafka" }
 mod-containers = { path = "../../crates/mod-containers" }
 mod-index = { path = "../../crates/mod-index" }

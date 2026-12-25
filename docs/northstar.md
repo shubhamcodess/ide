@@ -1501,7 +1501,12 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
 - **Entry:** U6 done; U6b is on hold (D-237).
 - **Lean rules of the phase:** no driver, server or JVM is bundled; nothing of it runs until it is opened; one connection for each database looked at, closed when idle; results come in pages with a limit; no new frontend dependency.
 
-**Part 1: the Database window.**
+**Part 1: the Database window.** **Built 2026-12-25** (ADR-0082, D-238). For the product owner to try.
+  - *Built:* everything below but what *Left* names: connections found and by hand, *Open its database* on a run, tables with their columns, keys, indexes and statement, a query pane with completion, parameters, plan, history and `.sql` files, a result as a list or a form with foreign keys to follow, copy and export, changed cells as statements.
+  - *Checked:* through the kernel against H2 and a real PostgreSQL 17 (eight ways to write past the read-only session, all held; a million narrow rows, wide rows, stop); in the window with a Java and a Kotlin service that ran from here, dark and light, wide and narrow; browser tests with a made-up daemon. Measurements are in the ADR.
+  - *Found and fixed on the way:* the driver's own read-only setting let a write through after a `commit`; a setting meant for wide rows made it read a whole table of narrow ones; a look at the columns closed the open result; a changed row jumped to the end of the list; two services with one database hid each other's connection.
+  - *Left:* MySQL, MariaDB, Oracle, SQL Server, DB2 and SQLite are untried; Compose files whose containers do not run are not listed; a query inside a debugged service for a database in its memory; several results side by side. Not checked on Windows and Linux.
+  - *The plan it was built from:*
   - *Connections:* found by themselves from what a service starts with (`run.env`: every value, its place, profiles and secrets, D-223), from `application.properties` and YAML, from environment variables, from Compose files and from containers that run; also written by hand. A running service offers *Open its database* with the address it really has, a random port of Testcontainers too. Passwords stay in the keychain or where the service has them and are never shown.
   - *Browse:* schemas, tables, views, columns, keys and indexes, with search; the statement that makes a table; go to a table by name.
   - *Query:* a pane with completion of tables and columns, run the statement at the cursor or the selection, stop it, history, saved queries beside the project's own `.sql` files, parameters asked, the plan of a query (`EXPLAIN`).
@@ -1799,6 +1804,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-235 | The database window, the database from entity code and the last editor gaps come before AI, as U6c in four parts; the database client is no longer a phase after release | 1, 2, 7 |
 | D-236 | Of IntelliJ's paid version only what a Java or Kotlin service developer uses weekly is taken over; web, other languages, application servers and remote development are left out to stay small | 2, 5 |
 | D-237 | Containers use the engine that is installed (OrbStack, Podman, Docker); an engine of our own stays a tried plan until Windows shows a clear gain (ADR-0081) | 2, 5 |
+| D-238 | Databases are reached through one small helper JVM with the JDBC driver the project already has; a query runs in a session the database itself keeps read only, a write is a command of its own (ADR-0082) | 1, 2, 5 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

@@ -79,7 +79,8 @@ Optional real-system tests run only when their variable is set:
 `KOTLIN_LSP_HOME` (an unpacked Kotlin server; the debug test also needs
 `KOTLIN_JARS`, the jars of a Kotlin compiler as a class path, its library second),
 `JACOCO_HOME` (a folder with JaCoCo's `agent.jar` and `cli.jar`), `KAFKA_TEST_HOME` (a Kafka distribution), `KOTLIN_HOME` (a Kotlin compiler), `CONTAINERS_TEST_HOST` (a container
-engine socket; read-only calls only). Set `CARGO_INCREMENTAL=0` on small
+engine socket; read-only calls only), `DATABASE_TEST_URL` and `DATABASE_TEST_USER` (a scratch PostgreSQL without a password,
+as a JDBC address; the test makes and drops a table). Set `CARGO_INCREMENTAL=0` on small
 disks and delete `target/release` after release runs.
 
 When the UI exists (phase U0 onwards), also run in `app/ui`:

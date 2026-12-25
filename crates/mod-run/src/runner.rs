@@ -970,7 +970,11 @@ struct StartParams {
 
 /// What a start would get, value by value with where each comes from. Of one
 /// that runs, unless `group` asks for another start: what is not as it was.
+///
+/// With `keys`, a secret says under which key the keychain has it. Never the
+/// secret: who may read that key is for the reader's own permissions.
 async fn env_cmd(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    let keys = p.get("keys").and_then(Value::as_bool) == Some(true);
     let s: StartParams = params(p)?;
     let (ws, mut prof) = resolve(ctx, &s.target).await?;
     let key = key_of(&ws, &prof.name);
@@ -1027,6 +1031,9 @@ async fn env_cmd(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
         for (name, x) in map {
             if x.secret && missing.contains(&x.value.as_str()) {
                 shown[kind][name]["missing"] = json!(true);
+            }
+            if x.secret && keys {
+                shown[kind][name]["key"] = json!(x.value);
             }
         }
     }

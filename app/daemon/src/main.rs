@@ -176,6 +176,9 @@ async fn run(args: Args) -> Result<(), String> {
     let (kafka, kafka_projectors) = mod_kafka::KafkaModule::bundle();
     config.modules.push(kafka);
     config.projectors.extend(kafka_projectors);
+    let (db, db_projectors) = mod_db::DbModule::bundle();
+    config.modules.push(db);
+    config.projectors.extend(db_projectors);
     let (containers, containers_projectors) = mod_containers::ContainersModule::bundle();
     config.modules.push(containers);
     config.projectors.extend(containers_projectors);

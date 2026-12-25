@@ -1,0 +1,31 @@
+[package]
+name = "mod-db"
+description = "Built-in module: databases of the services, through the JDBC drivers the projects have: connections found by themselves, tables, queries in pages, and writes only when allowed."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+core-ledger.workspace = true
+core-state.workspace = true
+mod-spring = { path = "../mod-spring" }
+mod-toolchains.workspace = true
+plugin-sdk.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1_smol.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+core-kernel = { path = "../core-kernel" }
+core-secrets.workspace = true
+core-settings.workspace = true
+mod-build = { path = "../mod-build" }
+mod-run = { path = "../mod-run" }
+tempfile.workspace = true
+
+[lints]
+workspace = true

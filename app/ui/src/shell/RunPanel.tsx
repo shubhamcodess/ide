@@ -364,7 +364,14 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
         : [
             { label: "Edit…", run: () => act(r, (x) => editConfigs(x.root, x.run)) },
             ...(c && c.kind !== "tests" && c.kind !== "group"
-              ? [{ label: "What it starts with", run: () => showStartValues(c) }]
+              ? [
+                  { label: "What it starts with", run: () => showStartValues(c) },
+                  {
+                    label: "Open its database",
+                    run: () =>
+                      act(r, async (x) => (await import("../core/db")).openOf(x.run, x.name)),
+                  },
+                ]
               : []),
           ]),
     ];

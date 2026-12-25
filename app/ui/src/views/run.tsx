@@ -48,6 +48,11 @@ const byItself = (r?: Running) => r?.exit?.code == null || r.exit.code === 1;
 /** The port of its pages. */
 const portOf = (r?: Running) => r?.ports.http ?? Object.values(r?.ports ?? {})[0];
 /** How a run ended, in words. */
+const openDbEntry = (c: { run: string; name: string }) => ({
+  label: "Open its database",
+  run: () => void import("../core/db").then((d) => d.openOf(c.run, c.name)),
+});
+
 export function endOf(r: Running): string {
   const ran =
     r.started_ms && r.ended_ms
@@ -227,6 +232,10 @@ export function RunView() {
         disabled: !alive(r),
         run: () => openView("performance", { singleton: true, where: "bottom" }),
       },
+      {
+        ...openDbEntry(c),
+        disabled: c.kind === "tests" || c.kind === "group",
+      },
       "-",
       {
         label: "Copy the command line",
@@ -304,6 +313,7 @@ export function RunView() {
                             { label: "Debug", run: () => void start(c, true) },
                             { label: "Stop", disabled: !lives(), run: () => void stop(c) },
                             "-",
+                            ...(c.kind === "tests" || c.kind === "group" ? [] : [openDbEntry(c)]),
                             { label: "Edit run setting…", run: () => editConfigs(c.root, c.run) },
                           ]),
                         );
