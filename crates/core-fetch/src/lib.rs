@@ -26,7 +26,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 use ureq::http::Uri;
 
 pub use unpack::{Format, Limits, install};
@@ -218,6 +218,35 @@ pub fn is_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Whether a string is a 128-digit hex SHA-512, as some projects publish
+/// with their archives.
+#[must_use]
+pub fn is_sha512(s: &str) -> bool {
+    s.len() == 128 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The digest that a checksum of this length was made with.
+enum Digester {
+    S256(Sha256),
+    S512(Sha512),
+}
+
+impl Digester {
+    fn update(&mut self, b: &[u8]) {
+        match self {
+            Self::S256(h) => h.update(b),
+            Self::S512(h) => h.update(b),
+        }
+    }
+
+    fn done(self) -> String {
+        match self {
+            Self::S256(h) => hex(&h.finalize()),
+            Self::S512(h) => hex(&h.finalize()),
+        }
+    }
+}
+
 impl Fetcher {
     /// A client that names itself `user_agent`.
     #[must_use]
@@ -325,8 +354,8 @@ impl Fetcher {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// Downloads `url` to `dest`, checking its SHA-256 before `dest`
-    /// appears. Returns the size in bytes. A failed or mismatching
+    /// Downloads `url` to `dest`, checking its SHA-256 (or SHA-512, told
+    /// by its length) before `dest` appears. Returns the size in bytes. A failed or mismatching
     /// download leaves nothing behind.
     ///
     /// # Errors
@@ -335,13 +364,13 @@ impl Fetcher {
         &self,
         url: &str,
         dest: &Path,
-        sha256: &str,
+        checksum: &str,
         max_bytes: u64,
         allow: &dyn Fn(&str) -> bool,
     ) -> Result<u64, FetchError> {
-        if !is_sha256(sha256) {
+        if !is_sha256(checksum) && !is_sha512(checksum) {
             return Err(FetchError::Checksum {
-                expected: sha256.to_owned(),
+                expected: checksum.to_owned(),
                 actual: "(no valid SHA-256 to check against)".to_owned(),
             });
         }
@@ -363,7 +392,11 @@ impl Fetcher {
         let result = (|| {
             let mut out = std::fs::File::create(&part)?;
             let mut reader = body.into_with_config().limit(u64::MAX).reader();
-            let mut h = Sha256::new();
+            let mut h = if is_sha512(checksum) {
+                Digester::S512(Sha512::new())
+            } else {
+                Digester::S256(Sha256::new())
+            };
             let mut buf = vec![0u8; 256 * 1024];
             let mut total: u64 = 0;
             loop {
@@ -385,10 +418,10 @@ impl Fetcher {
                 out.write_all(chunk)?;
             }
             out.sync_all()?;
-            let actual = hex(&h.finalize());
-            if !actual.eq_ignore_ascii_case(sha256) {
+            let actual = h.done();
+            if !actual.eq_ignore_ascii_case(checksum) {
                 return Err(FetchError::Checksum {
-                    expected: sha256.to_ascii_lowercase(),
+                    expected: checksum.to_ascii_lowercase(),
                     actual,
                 });
             }

@@ -185,6 +185,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(() => import("./containers"), "Containers"),
   },
+  kafka: {
+    title: "Kafka",
+    icon: "topics",
+    home: "bottom",
+    singleton: true,
+    component: pick(() => import("./kafka"), "Kafka"),
+  },
   performance: {
     title: "Performance",
     icon: "gauge",

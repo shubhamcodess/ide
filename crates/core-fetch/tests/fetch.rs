@@ -97,6 +97,20 @@ fn download_checks_the_sha256_before_the_file_appears() {
     assert_eq!(n, body.len() as u64);
     assert_eq!(std::fs::read(&dest).unwrap(), body);
     no_leftovers(dest.parent().unwrap());
+
+    // A SHA-512, as some projects publish; a wrong one is refused as well.
+    let sum = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+    srv.route("/abc.tgz", Route::ok(b"abc".to_vec()));
+    let (url, dest) = (
+        format!("{}/abc.tgz", srv.base()),
+        dir.path().join("abc.tgz"),
+    );
+    assert!(
+        f.download(&url, &dest, &"0".repeat(128), 1 << 20, &allow)
+            .is_err()
+    );
+    assert!(!dest.exists());
+    assert_eq!(f.download(&url, &dest, sum, 1 << 20, &allow).unwrap(), 3);
 }
 
 #[test]

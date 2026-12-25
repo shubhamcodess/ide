@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::client::{self, Conn, From, Out, Raw, To};
+use crate::client::{self, Ask, Conn, From, Out, Raw, To};
 use crate::cluster::{Cluster, Creds, RegistryAuth, secret_key};
 use crate::codec::{self, Format};
 use crate::{R, broker, fail, links, now_ms, params, registry, template, topology};
@@ -23,11 +24,44 @@ const REMOTE_WRITES: &str = "kafka.remote_writes";
 const TIMEOUT: &str = "kafka.timeout_ms";
 const MAX_LIMIT: usize = 5_000;
 const MAX_PRODUCE: u64 = 10_000;
+/// Keys and values one answer may hold.
+const MAX_ANSWER: usize = 48 * 1024 * 1024;
+/// The secrets a cluster may have in the keychain.
+const SECRETS: &[&str] = &["sasl", "key", "registry"];
 
 #[derive(Debug, Default)]
 pub(crate) struct Inner {
     broker: broker::Broker,
     registries: Mutex<HashMap<String, Arc<registry::Client>>>,
+    /// Reads that go on now, by the name their caller gave them.
+    reads: Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
+
+/// A read that can be stopped; it is forgotten when it ends.
+struct Reading<'a> {
+    inner: &'a Inner,
+    id: Option<String>,
+    stop: Arc<AtomicBool>,
+}
+
+impl<'a> Reading<'a> {
+    fn new(inner: &'a Inner, id: Option<String>) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Some(id) = &id {
+            lock(&inner.reads).insert(id.clone(), Arc::clone(&stop));
+        }
+        Self { inner, id, stop }
+    }
+}
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        // Also when the caller went away in the middle of it.
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(id) = &self.id {
+            lock(&self.inner.reads).remove(id);
+        }
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -59,6 +93,8 @@ pub(crate) async fn invoke(
         "kafka.topic.create" => topic_create(ctx, p).await,
         "kafka.topic.delete" => topic_delete(ctx, p).await,
         "kafka.consume" => consume(inner, ctx, p).await,
+        "kafka.consume.stop" => consume_stop(inner, p),
+        "kafka.exports" => exports(ctx),
         "kafka.produce" => produce(inner, ctx, p).await,
         "kafka.replay" => replay(inner, ctx, p).await,
         "kafka.collection.save" => collection_save(ctx, p).await,
@@ -149,14 +185,18 @@ fn secret(ctx: &ModuleContext, ws: &str, name: &str, kind: &str) -> R<Option<Str
 }
 
 fn conn(ctx: &ModuleContext, l: &Loaded, which: &Which) -> R<Conn> {
-    for b in &l.cluster.bootstrap {
-        ctx.check_network(b)?;
-    }
     let creds = Creds {
         sasl: secret(ctx, &l.ws, &l.cluster.name, "sasl")?,
         key: secret(ctx, &l.ws, &l.cluster.name, "key")?,
     };
-    let settings = l.cluster.client_settings(&creds).map_err(fail)?;
+    conn_with(ctx, l, which, &creds)
+}
+
+fn conn_with(ctx: &ModuleContext, l: &Loaded, which: &Which, creds: &Creds) -> R<Conn> {
+    for b in &l.cluster.bootstrap {
+        ctx.check_network(b)?;
+    }
+    let settings = l.cluster.client_settings(creds).map_err(fail)?;
     let ms = which
         .timeout_ms
         .or_else(|| ctx.setting(TIMEOUT).and_then(|v| v.as_u64()))
@@ -174,13 +214,29 @@ fn registry_for(
     ctx: &ModuleContext,
     l: &Loaded,
 ) -> R<Option<Arc<registry::Client>>> {
-    let Some(r) = &l.cluster.registry else {
+    if l.cluster.registry.is_none() {
         return Ok(None);
-    };
+    }
     let key = format!("{}/{}", l.ws, l.cluster.name);
     if let Some(c) = lock(&inner.registries).get(&key) {
         return Ok(Some(Arc::clone(c)));
     }
+    let pw = secret(ctx, &l.ws, &l.cluster.name, "registry")?;
+    let made = registry_with(ctx, l, pw)?;
+    if let Some(c) = &made {
+        lock(&inner.registries).insert(key, Arc::clone(c));
+    }
+    Ok(made)
+}
+
+fn registry_with(
+    ctx: &ModuleContext,
+    l: &Loaded,
+    pw: Option<String>,
+) -> R<Option<Arc<registry::Client>>> {
+    let Some(r) = &l.cluster.registry else {
+        return Ok(None);
+    };
     ctx.check_network(&registry::target(&r.url))?;
     let ca_path =
         r.ca.as_ref()
@@ -191,7 +247,6 @@ fn registry_for(
         }
         None => None,
     };
-    let pw = secret(ctx, &l.ws, &l.cluster.name, "registry")?;
     let auth = match r.auth {
         RegistryAuth::None => registry::Auth::None,
         RegistryAuth::Basic => registry::Auth::Basic(
@@ -210,9 +265,9 @@ fn registry_for(
             ))
         })?),
     };
-    let c = Arc::new(registry::Client::new(&r.url, auth, ca.as_deref()).map_err(fail)?);
-    lock(&inner.registries).insert(key, Arc::clone(&c));
-    Ok(Some(c))
+    registry::Client::new(&r.url, auth, ca.as_deref())
+        .map(|c| Some(Arc::new(c)))
+        .map_err(fail)
 }
 
 fn guard(ctx: &ModuleContext, c: &Cluster, what: &str, confirm: Option<&Value>) -> R<()> {
@@ -235,6 +290,10 @@ async fn cluster_save(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> 
         cluster: Cluster,
         #[serde(default)]
         ws: Option<String>,
+        /// The profile this one takes the place of, when its name or
+        /// workspace changed; its secrets go along.
+        #[serde(default)]
+        was: Option<Was>,
     }
     let p: P = params(p)?;
     let mut c = p.cluster;
@@ -260,27 +319,58 @@ async fn cluster_save(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> 
     )
     .await?;
     lock(&inner.registries).remove(&format!("{ws}/{}", c.name));
+    if let Some(was) = p.was {
+        let old = was.ws.unwrap_or_default();
+        if (old.as_str(), was.name.as_str()) != (ws.as_str(), c.name.as_str()) {
+            for kind in SECRETS {
+                if let Some(v) = secret(ctx, &old, &was.name, kind)? {
+                    ctx.set_secret(&secret_key(&ws, &c.name, kind), Secret::new(v))?;
+                }
+            }
+            forget(inner, ctx, &old, &was.name).await?;
+        }
+    }
     Ok(json!({"saved": c.name, "local": c.local(), "read_only": !c.local() && !c.writes}))
+}
+
+/// Another profile, named by its workspace.
+#[derive(Debug, Clone, Deserialize)]
+struct Was {
+    name: String,
+    #[serde(default)]
+    ws: Option<String>,
+}
+
+/// Takes a profile away, and its secrets out of the keychain.
+async fn forget(inner: &Inner, ctx: &ModuleContext, ws: &str, name: &str) -> R<()> {
+    ctx.record(
+        "kafka.cluster.removed",
+        (!ws.is_empty()).then(|| ws.to_owned()),
+        json!({"ws": ws, "name": name, "summary": format!("Removed Kafka cluster {name}")}),
+    )
+    .await?;
+    lock(&inner.registries).remove(&format!("{ws}/{name}"));
+    for kind in SECRETS {
+        let key = secret_key(ws, name, kind);
+        if ctx.secret(&key)?.is_some() {
+            ctx.delete_secret(&key)?;
+        }
+    }
+    Ok(())
 }
 
 async fn cluster_remove(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let w: Which = params(p)?;
     let l = load(ctx, &w).await?;
-    ctx.record(
-        "kafka.cluster.removed",
-        (!l.ws.is_empty()).then(|| l.ws.clone()),
-        json!({"ws": l.ws, "name": l.cluster.name, "summary": format!("Removed Kafka cluster {}", l.cluster.name)}),
-    )
-    .await?;
-    lock(&inner.registries).remove(&format!("{}/{}", l.ws, l.cluster.name));
+    forget(inner, ctx, &l.ws, &l.cluster.name).await?;
     Ok(json!({"removed": l.cluster.name}))
 }
 
 fn view(ctx: &ModuleContext, ws: &str, c: &Cluster) -> Value {
     let mut has = BTreeMap::new();
-    for kind in ["sasl", "key", "registry"] {
+    for kind in SECRETS {
         has.insert(
-            kind,
+            *kind,
             ctx.secret(&secret_key(ws, &c.name, kind))
                 .ok()
                 .flatten()
@@ -322,7 +412,13 @@ async fn cluster_list(ctx: &ModuleContext, p: Value) -> R<Value> {
             out.push(view(ctx, scope, &c));
         }
     }
-    Ok(json!({ "clusters": out }))
+    Ok(json!({
+        "clusters": out,
+        "remote_writes": {
+            "allowed": ctx.setting(REMOTE_WRITES) != Some(Value::Bool(false)),
+            "locked": ctx.setting_locked(REMOTE_WRITES),
+        },
+    }))
 }
 
 async fn cluster_get(ctx: &ModuleContext, p: Value) -> R<Value> {
@@ -331,11 +427,51 @@ async fn cluster_get(ctx: &ModuleContext, p: Value) -> R<Value> {
     Ok(view(ctx, &l.ws, &l.cluster))
 }
 
+/// Tries a profile: a saved one by name, or one as it is being written, with
+/// secrets that are typed but not kept yet (`was` names the saved profile
+/// whose secrets stand in for those left empty).
 async fn cluster_test(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
-    let w: Which = params(p)?;
-    let l = load(ctx, &w).await?;
-    let c = conn(ctx, &l, &w)?;
-    let reg = registry_for(inner, ctx, &l);
+    #[derive(Deserialize)]
+    struct Draft {
+        profile: Cluster,
+        #[serde(default)]
+        secrets: HashMap<String, String>,
+        #[serde(default)]
+        was: Option<Was>,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    }
+    let (c, reg) = if p.get("profile").is_some() {
+        let d: Draft = params(p)?;
+        d.profile.validate().map_err(fail)?;
+        let given = |kind: &str| -> R<Option<String>> {
+            if let Some(v) = d.secrets.get(kind).filter(|v| !v.is_empty()) {
+                return Ok(Some(v.clone()));
+            }
+            match &d.was {
+                Some(w) => secret(ctx, w.ws.as_deref().unwrap_or(""), &w.name, kind),
+                None => Ok(None),
+            }
+        };
+        let creds = Creds {
+            sasl: given("sasl")?,
+            key: given("key")?,
+        };
+        let pw = given("registry")?;
+        let l = Loaded {
+            ws: String::new(),
+            cluster: d.profile.clone(),
+        };
+        let w = Which {
+            timeout_ms: d.timeout_ms,
+            ..Which::default()
+        };
+        (conn_with(ctx, &l, &w, &creds)?, registry_with(ctx, &l, pw))
+    } else {
+        let w: Which = params(p)?;
+        let l = load(ctx, &w).await?;
+        (conn(ctx, &l, &w)?, registry_for(inner, ctx, &l))
+    };
     let m = blocking(move || client::metadata(&c, None)).await?;
     let registry = match reg {
         Ok(Some(r)) => match blocking(move || r.subjects()).await {
@@ -364,12 +500,17 @@ async fn secret_set(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
         value: String,
     }
     let p: P = params(p)?;
-    if !["sasl", "key", "registry"].contains(&p.kind.as_str()) {
+    if !SECRETS.contains(&p.kind.as_str()) {
         return Err(fail("kind should be sasl, key or registry"));
     }
     let ws = p.ws.unwrap_or_default();
-    ctx.set_secret(&secret_key(&ws, &p.cluster, &p.kind), Secret::new(p.value))?;
+    let key = secret_key(&ws, &p.cluster, &p.kind);
     lock(&inner.registries).remove(&format!("{ws}/{}", p.cluster));
+    if p.value.is_empty() {
+        ctx.delete_secret(&key)?;
+        return Ok(json!({"removed": p.kind}));
+    }
+    ctx.set_secret(&key, Secret::new(p.value))?;
     Ok(json!({"set": p.kind}))
 }
 
@@ -695,13 +836,27 @@ struct ConsumeP {
     #[serde(flatten)]
     which: Which,
     topic: String,
-    /// `latest` (default), `beginning`, `end`, `offset`, `timestamp`.
+    /// Names the read, so that `kafka.consume.stop` can end it.
+    #[serde(default)]
+    read: Option<String>,
+    /// `latest` (default), `beginning`, `end`, `offset`, `timestamp`, or
+    /// `next` to go on where an earlier read ended.
     #[serde(default)]
     from: Option<String>,
     #[serde(default)]
     offset: Option<i64>,
     #[serde(default)]
     timestamp: Option<Value>,
+    /// The `next` offset of each partition, as an earlier read told it.
+    #[serde(default)]
+    next: BTreeMap<String, i64>,
+    /// Wait for new messages and answer as soon as some are there.
+    #[serde(default)]
+    follow: bool,
+    /// Keys and values as text: JSON exactly as it was sent, so that long
+    /// numbers stay what they are.
+    #[serde(default)]
+    text: bool,
     #[serde(default)]
     partitions: Option<Vec<i32>>,
     #[serde(default)]
@@ -785,8 +940,62 @@ fn message_json(
     (out, kv, vv, headers)
 }
 
+/// A decoded key or value as text; JSON as its bytes have it.
+fn shown(raw: Option<&[u8]>, decoded: &Value, format: &Value) -> Option<String> {
+    let raw = raw?;
+    Some(match (format.as_str(), std::str::from_utf8(raw)) {
+        (Some("json"), Ok(s)) => s.to_owned(),
+        _ => codec::text(decoded),
+    })
+}
+
+fn exports_dir(ctx: &ModuleContext) -> R<PathBuf> {
+    Ok(ctx
+        .data_dir("cache")
+        .ok_or_else(|| fail("no cache directory"))?
+        .join("kafka")
+        .join("exports"))
+}
+
+/// The exports on this computer, the newest first.
+fn exports(ctx: &ModuleContext) -> R<Value> {
+    let mut out: Vec<(u64, Value)> = std::fs::read_dir(exports_dir(ctx)?)
+        .map(|rd| rd.flatten().collect::<Vec<_>>())
+        .unwrap_or_default()
+        .iter()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            let at = m
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+            Some((at, json!({"file": e.path(), "bytes": m.len(), "at_ms": at})))
+        })
+        .collect();
+    out.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    out.truncate(100);
+    Ok(json!({"exports": out.into_iter().map(|(_, v)| v).collect::<Vec<_>>()}))
+}
+
+/// Ends a read; it answers with what it has.
+fn consume_stop(inner: &Inner, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        read: String,
+    }
+    let p: P = params(p)?;
+    let known = lock(&inner.reads).get(&p.read).cloned();
+    if let Some(s) = &known {
+        s.store(true, Ordering::Relaxed);
+    }
+    Ok(json!({"stopped": known.is_some()}))
+}
+
 async fn consume(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let p: ConsumeP = params(p)?;
+    let reading = Reading::new(inner, p.read.clone());
     let l = load(ctx, &p.which).await?;
     let c = conn(ctx, &l, &p.which)?;
     let reg = registry_for(inner, ctx, &l)?;
@@ -801,21 +1010,22 @@ async fn consume(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
                 .as_ref()
                 .ok_or_else(|| fail("from timestamp needs `timestamp`"))?,
         )?),
+        "next" => From::Next,
         other => return Err(fail(format!("unknown start `{other}`"))),
     };
     let wait = Duration::from_millis(
         p.wait_ms
-            .unwrap_or(if from == From::End { 5_000 } else { 15_000 })
+            .unwrap_or(if from == From::End || p.follow {
+                5_000
+            } else {
+                15_000
+            })
             .clamp(100, 120_000),
     );
     let max_scan = p.max_scan.unwrap_or(200_000).clamp(1, 10_000_000);
     let filter = Compiled::new(&p.filter)?;
     let export_path = if p.export {
-        let dir = ctx
-            .data_dir("cache")
-            .ok_or_else(|| fail("no cache directory"))?
-            .join("kafka")
-            .join("exports");
+        let dir = exports_dir(ctx)?;
         std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
         Some(dir.join(format!("{}-{}-{}.jsonl", l.cluster.name, p.topic, now_ms())))
     } else {
@@ -824,6 +1034,25 @@ async fn consume(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let (kf, vf, export) = (p.key_format, p.value_format, export_path.clone());
     let topic = p.topic.clone();
     let partitions = p.partitions.clone();
+    let as_text = p.text;
+    let stop = Arc::clone(&reading.stop);
+    let ask = Ask {
+        from,
+        starts: p
+            .next
+            .iter()
+            .filter_map(|(k, v)| k.parse().ok().map(|k| (k, *v)))
+            .collect(),
+        follow: p.follow,
+        limit: if matches!(from, From::Latest(_)) {
+            usize::MAX
+        } else {
+            limit
+        },
+        max_scan,
+        max_bytes: MAX_ANSWER,
+        wait,
+    };
     let t0 = Instant::now();
     let (mut msgs, stats) = blocking(move || {
         let mut file = match &export {
@@ -834,39 +1063,29 @@ async fn consume(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
         };
         let mut msgs: Vec<(i64, Value)> = Vec::new();
         let mut werr: Option<String> = None;
-        let read_limit = if matches!(from, From::Latest(_)) {
-            usize::MAX
-        } else {
-            limit
-        };
-        let stats = client::read(
-            &c,
-            &topic,
-            partitions.as_deref(),
-            from,
-            read_limit,
-            max_scan,
-            wait,
-            &mut |m| {
-                let (j, k, v, h) = message_json(&m, kf, vf, reg.as_deref(), export.is_some());
-                if !filter.keep(&k, &v, &h) {
-                    return false;
-                }
-                let mut j = j;
-                if let Some(f) = file.as_mut()
-                    && let Err(e) = writeln!(f, "{j}")
-                {
-                    werr = Some(e.to_string());
-                }
-                if let Some(o) = j.as_object_mut() {
-                    o.remove("key_b64");
-                    o.remove("value_b64");
-                    o.remove("headers_b64");
-                }
-                msgs.push((m.timestamp.unwrap_or(0), j));
-                true
-            },
-        )?;
+        let stats = client::read(&c, &topic, partitions.as_deref(), &ask, &stop, &mut |m| {
+            let (j, k, v, h) = message_json(&m, kf, vf, reg.as_deref(), export.is_some());
+            if !filter.keep(&k, &v, &h) {
+                return false;
+            }
+            let mut j = j;
+            if let Some(f) = file.as_mut()
+                && let Err(e) = writeln!(f, "{j}")
+            {
+                werr = Some(e.to_string());
+            }
+            if let Some(o) = j.as_object_mut() {
+                o.remove("key_b64");
+                o.remove("value_b64");
+                o.remove("headers_b64");
+            }
+            if as_text {
+                j["key"] = json!(shown(m.key.as_deref(), &j["key"], &j["key_format"]));
+                j["value"] = json!(shown(m.value.as_deref(), &j["value"], &j["value_format"]));
+            }
+            msgs.push((m.timestamp.unwrap_or(0), j));
+            true
+        })?;
         if let Some(mut f) = file {
             f.flush().map_err(|e| e.to_string())?;
         }
@@ -893,6 +1112,8 @@ async fn consume(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
         "scanned": stats.scanned,
         "reached_end": stats.reached_end,
         "timed_out": stats.timed_out,
+        "stopped": stats.stopped,
+        "full": stats.full,
         "partitions": stats.partitions,
         "export": export_path,
         "elapsed_ms": u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX),

@@ -1370,7 +1370,7 @@ The UI stage turns the built backend into the product, one phase at a time (§24
     - ~~**FA2, actions by file type.**~~ Built 2026-12-23 (ADR-0050). Java and Kotlin: *Copy as JSON* (nested types, collections, enums, dates, Jackson, Gson and kotlinx names, Lombok, records; types of other repositories), a record, Lombok class, class or data class from JSON (clipboard, typed or a `.json` file), go to test and back or make it (⇧⌘T), run its tests, copy reference; Java: usages, type hierarchy, format, organise imports from the tree. Folders: find in it, run its tests, format and organise imports with a preview. `pom.xml` and Gradle: load, goals and tasks, dependencies. Dockerfile: build; compose: up, build, logs, down; scripts: run (all in a terminal tab). JSON: format, sort keys; properties: sort keys; JSON, YAML, properties: convert, copy the key's path. Every file: reload from disk, line ends (kept when saving), make executable, open in its default app. Test icons and test runs also work for repositories below the workspace folder. *Left:* see FA4 and the line under it. *Not verified:* Windows and Linux, Gradle and Docker commands against the real tools.
     - ~~**FA3, the tree itself.**~~ Built 2026-12-23 (ADR-0051): cut, copy and paste (⌘X ⌘C ⌘V, also with Finder), drag to move, with packages, imports and full names corrected in Java, Kotlin and configuration; what changes other files is shown first, and all is one step to undo; several chosen at once (⌘click, ⇧click, ⇧↑↓); a package renamed with its folder, in the sources and the tests; a class copied beside itself under a new name; delete asks when other files use it; packages in one row; expand and collapse all; a folder marked as sources or tests (the Java server compiles it) or excluded (no search shows it); errors and Git state on names; keys in the tree (⌘N, ⌫, ⇧F6, F2); tabs of tests and build output in their colour. Moves were checked against the real JDT LS. *Not verified:* files between the app and the file manager on Windows and Linux; Finder itself by hand (the clipboard was tested, Finder's side of it not). *Left:* a move does not follow into another repository (it is said); overwriting or skipping when names are taken (nothing is moved then); members and single classes out of a file with several (U-stage refactorings, §24.8).
     - ~~**FA4, what FA1 and FA2 left.**~~ Built 2026-12-23 (ADR-0052 to ADR-0056), with coloured icons for every file type and folder. JSON, YAML, properties, TOML, Dockerfile, SQL and shell files in colour, folded, with problems on their line. *Add a dependency* to `pom.xml` and Gradle by name and version, from this computer or on request from Maven Central; a `pom.xml` is completed, checked with its parents and BOMs, and leads to parents, modules and properties. XML and YAML formatted. Encodings shown, opened with another, converted. *Convert to Kotlin*. Maven actions run against real Maven 3.9.9, also with a wrapper and a folder with a space. *Left:* company Maven mirrors with sign-in, `libs.versions.toml`, completion and problems in Gradle files, schemas for JSON and YAML, text search in files that are not UTF-8, zsh problems, converting several Java files at once and their Kotlin callers. *Not verified:* Docker against a running engine (it takes the commands; the engine was off), Gradle (not installed), Windows and Linux.
-    - *Left by FA2 to later phases:* gist to U4d (sign-in); run and debug `main` and tests to U5; Dockerfile and compose on screen to U5; SQL against a connection to the database phase; `.http` requests, OpenAPI and Avro (preview, generate) to the phase of their screens.
+    - *Left by FA2 to later phases:* gist to U4d (sign-in); run and debug `main` and tests to U5; Dockerfile and compose on screen to U5; SQL against a connection to U6c; `.http` requests, OpenAPI and Avro (preview, generate) to the phase of their screens.
   - ~~**U4d, access and the terminal.**~~ Built 2026-12-23 (ADR-0044, ADR-0057). *Settings, Keys*: organisations with their keys (GitHub sign-in through `gh` in a terminal tab, access token, SSH key by its path, GitHub App), each with rights, end, what uses it and requests left; check, renew, rename, move, use for an owner or a server, add an SSH key to the account, remove with another key in its place. A repository finds its key by itself and says so once. *Push* is off with its reason when the key may not. A refused push, fetch or clone says why and offers the repair, then goes on. Remotes changed from SSH to HTTPS with undo. In the terminal: web addresses, files with lines, commits, `#123` and branches are links, from the folder the shell is in; a refused sign-in shows its repair under the output; keys lent to Git there on request (off at first). *Create a gist* from a file or selection, a form for ticket links. *New backend:* `host-github`, `mod-access`, `git.remote.set`, `terminal.find`, `terminal.where`, plug-in contract 1.6 (`delete_secret`).
     *Checked:* through the kernel and in the app against a server of our own that speaks as GitHub does, with real Git pushes, a stand-in for `gh`, and keys in memory. *Not verified:* a real GitHub sign-in, single sign-on, a real GitHub App, Enterprise Server, keys lent to a terminal with the real keychain, Windows, Linux.
     *Left:* a terminal that moves to a repository of another owner keeps its first key; a pull button for one repository; lists by GraphQL come with U4e.
@@ -1470,6 +1470,16 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Entry:** U5 done; mocks for the Kafka tool window.
 - **Scope:** §24.3 item 15.
 - **Exit:** Phase 7 exit criteria through the UI; the production colour and type-to-confirm are visible before any write.
+- **Status: built 2026-12-25** without mocks (D-128), beside the closing batches of U5 (ADR-0080, D-230 to D-234). For the product owner to try.
+  - *Clusters:* a Kafka window in the dock. Clusters are added, changed, renamed and removed for the open folder or for everywhere, with TLS and a company CA, a certificate of one's own, SASL PLAIN, SCRAM and OAuth, a schema registry, a colour and a mark for production. *Test the connection* works before saving and says in plain words what is wrong. Passwords go to the keychain and are never shown again. Writing is off until it is allowed.
+  - *Topics and messages:* topics with search, partitions, settings, making and deleting. Messages from the latest, the beginning, an offset, a time, or only new ones; filters by text, key, value, header, a field, or a regular expression; following; reading on; stopping at once. The value laid out with every digit, the key and the headers beside it; copy and export.
+  - *Sending:* key, value, headers, partition, format, placeholders, several at once; saved messages; a message that was read sent again; an export sent again.
+  - *Consumer groups:* state and members in words, how far behind each partition is; moving the place only after what changes was shown, and not while a member runs (it says why).
+  - *Streams and code:* a topology drawn from a service's output, a local address or pasted text, its topics open with a click; where topics are sent, read or named in Java, Kotlin and settings, opened at the line. The local broker is set up from a folder or a download with its checksum, started and stopped here.
+  - *Production:* its colour and the word stand over every part, and its name has to be typed before each write.
+  - *Found and fixed on the way:* a topic written in transactions was read until the time limit; passwords of clusters with capitals or of a folder could not be kept; a Kafka could not be downloaded, since Apache gives SHA-512 only; a name that Kotlin puts together was taken for a topic, and its `\${…}` was not read.
+  - *Checked:* through the kernel against the mock cluster of librdkafka, with the Phase 7 criteria (Avro through a company CA, production refuses without permission, the topology of a running Streams application); in Chromium against the same mock cluster with 6,000 messages, dark and light, wide and narrow; browser tests with a made-up daemon; before the merge in WebKit, where three faults of layout were found and fixed. *Not verified:* a real broker through this window (members and the list of groups come only from one; the mock has none), real SASL and OAuth, a real registry, the local broker from this window, Windows, Linux, release builds.
+  - *Left:* Protobuf messages are shown as base64; changing a topic's settings and adding partitions; deleting a group; a search over all topics; schemas as a list of their own; Kerberos (D-079); topics under the cursor in the editor.
 
 ### Phase U6b — Containers with nothing else to install: trial, then build (product owner, 2026-12-25)
 
@@ -1479,9 +1489,44 @@ The UI stage turns the built backend into the product, one phase at a time (§24
 - **Beside it:** the app built and tried on Windows for the first time, with a list of what fails.
 - **Exit:** a container of a service group starts on a machine that has no engine installed; memory and start time measured on both systems; nothing of it runs while no container does.
 
+### Phase U6c — Database and the last gaps to IntelliJ's paid version (product owner, 2026-12-25)
+
+A slim phase between containers and AI. The measure is JetBrains' own table of what its subscription adds (read 2026-12-25) and VS Code, held against §24.8. Four parts, each built, tried and closed by itself, in this order. Everything about code works in Java and in Kotlin.
+
+- **Entry:** U6b done.
+- **Lean rules of the phase:** no driver, server or JVM is bundled; nothing of it runs until it is opened; one connection for each database looked at, closed when idle; results come in pages with a limit; no new frontend dependency.
+
+**Part 1: the Database window.**
+  - *Connections:* found by themselves from what a service starts with (`run.env`: every value, its place, profiles and secrets, D-223), from `application.properties` and YAML, from environment variables, from Compose files and from containers that run; also written by hand. A running service offers *Open its database* with the address it really has, a random port of Testcontainers too. Passwords stay in the keychain or where the service has them and are never shown.
+  - *Browse:* schemas, tables, views, columns, keys and indexes, with search; the statement that makes a table; go to a table by name.
+  - *Query:* a pane with completion of tables and columns, run the statement at the cursor or the selection, stop it, history, saved queries beside the project's own `.sql` files, parameters asked, the plan of a query (`EXPLAIN`).
+  - *Result:* a virtual list with sort, filter, one row as a form, JSON laid out, follow a foreign key to its row, copy or export as CSV, JSON or `INSERT`.
+  - *Safety:* read only until writing is allowed for the connection, held by the database's own read-only transaction and not by reading the SQL alone. Changed cells become statements that are shown before they run, in one transaction. Production has its colour and its name is typed before a write, as with Kafka (D-080, D-232). Every write is in the ledger without its values.
+  - *To decide first, in an ADR with measurements:* one small helper JVM that uses the JDBC driver the project already has on its class path (every database the service can reach, also Oracle and DB2, no driver of ours; costs memory while open), or Rust clients for PostgreSQL and MySQL with that helper for the rest. Proposal: the helper first, with a memory cap and an idle stop, since it knows every database through one door.
+  - *Known limit:* a database in the memory of the service itself (H2 `mem:`) cannot be reached from outside. While the service is debugged the query can be run inside it; otherwise the window says so and offers the change of address that opens it.
+
+**Part 2: the database from the code.**
+  - On an entity, in the gutter and by right-click: *Show its rows* (with a limit), or choose its fields as columns and write conditions, order and limit with the names of the fields; the SQL is seen as it grows and opens in the query pane. Names of tables and columns follow the annotations and the naming strategy that the service has; relations lead to the other entity.
+  - On a repository method: *Run it.* Names Spring Data derives, native `@Query` and the JPQL we can translate; parameters are asked; what cannot be translated says why.
+  - SQL in strings and `.sql` files: tables and columns coloured, completed, checked against the connection.
+  - Entity against table: a missing column, another type or length, a missing index for a foreign key; a Flyway or Liquibase migration drafted from the difference; which migrations have run.
+  - While debugging: SQL that the service sends, with its values filled in, beside the request it belongs to, opened in the query pane with a click; many equal queries in one request are pointed out (N+1); whether a transaction is open at the stopped line.
+
+**Part 3: what hands miss in the editor** (the ○ of §24.8 that people use daily): several cursors and column selection; grow and shrink the selection; duplicate and delete a line, surround with; live templates and postfix completion; parameter names and inferred types in the line; quick definition; bookmarks and recent places; safe delete; pin a tab and open a closed one again; local history (ADR-0037).
+
+**Part 4: around the service.**
+  - `.http` files sent from the editor, with environments, through the HTTP client that is there; requests made from an OpenAPI file.
+  - Known holes in libraries (the open OSV database). Names and versions of libraries leave the computer for it, so it is off until the person or the organisation allows it.
+  - Kubernetes, small: with the person's own `kubectl` and context, pods, logs, describe, forward a port, attach the debugger. No changes to the cluster.
+  - Schemas for JSON and YAML (OpenAPI, workflows, Kubernetes), loaded only when such a file is open.
+
+- **Left out on purpose:** web frameworks, other languages, application servers, remote development, notebooks and drawing tools of the paid version. Each would cost size or start time for people who write Java and Kotlin services. Quarkus and Micronaut wait for someone who uses them; ticket systems stay in the later phases.
+- **Exit:** a service that runs from here shows its database in two clicks without typing an address or a password; the rows of an entity in one; a write to a production connection is impossible without its name typed; memory of the window idle and in use measured; typing p95 unchanged.
+
 ### Phase U7 — AI, MCP and ACP
 
-- **Entry:** U6 and U6b done; mocks for chat, permission questions, instructions view and the git agent's plan.
+- **Entry:** U6, U6b and U6c done; mocks for chat, permission questions, instructions view and the git agent's plan.
+- **First, the platforms (product owner, 2026-12-25):** as many as possible through one door, ACP. Its public registry lists 46 agents (read 2026-12-25), among them Claude, Codex, GitHub Copilot, Gemini, OpenCode and Junie, with version, licence, how each is got and started, and a checksum for some. A page *Agents* offers them: use the one that is installed already, or get it after a yes; each signs in by its own way with the person's own subscription and we never see the password; an organisation allows or refuses each. Several can be open at once, and one task can be given to two and their diffs compared. To check for each before building: its terms for use inside another tool, and what works in it (plans, models, modes, images, going on with an old chat). Agents that come as an npm package need the person's Node.js; none is bundled. The other way round, the MCP server lets Claude Code, Codex or VS Code use this IDE's tools from outside. Models on this computer (Ollama and what speaks the same API) for completion and chat without a subscription are looked at in the same ADR.
 - **Scope:** chat panel with streamed updates, tool calls, permission questions and diffs; inline completions; the instructions view; commit message drafts; the git agent; the MCP server (`daemon mcp`, allow-listed tools, ledger attribution) offered to ACP sessions; MCP client settings for servers the person or org adds; terminals for agents.
 - **Backend gaps:** live push of chat updates; the MCP server and client (new ADR); agent terminals.
 - **Exit:** Phase 6 exit criteria through the UI; an ACP agent uses the IDE's search and diagnostics tools through MCP and every call is in the ledger as `agent:<id>`; a write tool waits for the person's yes; typing p95 unchanged with completions in flight.
@@ -1505,7 +1550,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 ### Later phases (post-GA)
 
 - Kafka replay stubs (stand-ins for upstream services).
-- Thin Rust-native database client module.
+- ~~Thin Rust-native database client module.~~ Moved forward to U6c (D-235).
 - More languages (each as a language plugin: Tier 0 grammar + Tier 1 LSP definition).
 - Other git hosts (GitLab, Bitbucket, Azure DevOps) via catalog provider plugins.
 - Jira and other tracker integrations for commit rules and work notes.
@@ -1741,6 +1786,13 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-223 | A start value is shown with its whole chain of places. A folder shares values below the run setting, a group above it; a secret belongs to the layer that names it and is read only when it counts; `-D` options are properties (ADR-0071) | 1, 3, 6 |
 | D-224 | Running JVMs are listed from what the system tells (process list, open ports), never by asking them or trying a port; their arguments and variables are read in the daemon and never answered (ADR-0072) | 1, 3, 6 |
 | D-225 | Compose files are checked and completed from a table of our own (keys, kinds of values, explanations), checked against the schema of Compose; suggestions read the lines, not the parsed file (ADR-0073) | 1, 2, 3 |
+| D-230 | A read of Kafka has an id, stops when asked, tells where to go on, and following is a chain of such reads; no group is joined and no offset is kept (ADR-0080) | 1, 3 |
+| D-231 | A Kafka cluster belongs to a folder or to everywhere; it is tried before it is saved, and its passwords move and go with it (ADR-0080) | 1, 6 |
+| D-232 | The Kafka window asks before each write what D-080 wants, in the window and under the cluster's name; the daemon alone decides (ADR-0080) | 6 |
+| D-233 | Offsets of a group are moved only after the dry run was shown for the very same question (ADR-0080) | 6 |
+| D-234 | A Streams topology is drawn by our own layout, topics as boxes in place of sources and sinks (ADR-0080) | 1, 9 |
+| D-235 | The database window, the database from entity code and the last editor gaps come before AI, as U6c in four parts; the database client is no longer a phase after release | 1, 2, 7 |
+| D-236 | Of IntelliJ's paid version only what a Java or Kotlin service developer uses weekly is taken over; web, other languages, application servers and remote development are left out to stay small | 2, 5 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -1751,7 +1803,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 
 - Containers with nothing else to install, on macOS, Windows and Linux (§14.4) and first-class WSL2 (§14.5): explored after U5's container screens work with existing engines.
 - Kafka replay stubs for upstream services.
-- Thin database client (and how stubs handle services needing a database).
+- How stubs handle services needing a database (the database client itself is U6c).
 - Additional languages and git hosts.
 - A Gradle daemon kept as a supervised service, so test runs skip the JVM start (ADR-0018).
 - Kotest and Spock specs in test discovery.

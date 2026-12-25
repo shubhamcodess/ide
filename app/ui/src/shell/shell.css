@@ -344,7 +344,7 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  overflow: hidden; /* a panel never draws over its neighbour */
+  overflow: clip; /* a panel never draws over its neighbour, and a caret never scrolls it */
   display: flex;
   flex-direction: column;
   background: var(--c-canvas);
