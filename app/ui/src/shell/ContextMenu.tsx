@@ -17,13 +17,13 @@ import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 
 /** Keeps a menu inside the window; `side` is the item it opened from. */
-function place(el: HTMLElement, x: number, y: number, side?: DOMRect) {
+function place(el: HTMLElement, x: number, y: number, side?: DOMRect, above?: number) {
   const r = el.getBoundingClientRect();
   let left = x;
   if (left + r.width > window.innerWidth - 4)
     left = side ? Math.max(4, side.left - r.width) : window.innerWidth - r.width - 4;
-  const top =
-    y + r.height > window.innerHeight - 4 ? Math.max(4, window.innerHeight - r.height - 4) : y;
+  const low = above === undefined ? window.innerHeight - 4 : Math.max(above, r.height + 4);
+  const top = y + r.height > window.innerHeight - 4 ? Math.max(4, low - r.height) : y;
   el.style.left = `${Math.max(4, left)}px`;
   el.style.top = `${top}px`;
 }
@@ -35,6 +35,7 @@ function Panel(props: {
   side?: DOMRect;
   depth: number;
   width?: number;
+  above?: number;
   onBack?: () => void;
 }) {
   let el: HTMLDivElement | undefined;
@@ -45,7 +46,7 @@ function Panel(props: {
 
   createEffect(() => {
     if (!el) return;
-    place(el, props.x, props.y, props.side);
+    place(el, props.x, props.y, props.side, props.above);
     (
       el.querySelector<HTMLElement>(".menu-item[aria-checked=true]") ??
       el.querySelector<HTMLElement>(".menu-item:not(:disabled)")
@@ -161,7 +162,17 @@ function Panel(props: {
                     <Show when={item.icon}>{(name) => <Icon name={name()} size={15} />}</Show>
                   </span>
                 </Show>
-                <Show when={item.code} fallback={<span class="truncate grow">{item.label}</span>}>
+                <Show
+                  when={item.code}
+                  fallback={
+                    <span class="grow menu-words">
+                      <span class="truncate">{item.label}</span>
+                      <Show when={item.about}>
+                        <span class="menu-about">{item.about}</span>
+                      </Show>
+                    </span>
+                  }
+                >
                   {(code) => (
                     <span class="menu-code" role="img" aria-label={item.label}>
                       <For each={tokens(code())}>
@@ -231,7 +242,7 @@ export function ContextMenu() {
               closeContextMenu();
             }}
           />
-          <Panel items={m.items} x={m.x} y={m.y} depth={0} width={m.width} />
+          <Panel items={m.items} x={m.x} y={m.y} depth={0} width={m.width} above={m.above} />
         </>
       )}
     </Show>

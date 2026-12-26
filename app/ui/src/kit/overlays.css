@@ -88,6 +88,18 @@
   font-size: var(--fs-2);
   font-variant-numeric: tabular-nums;
 }
+.menu-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.menu-about {
+  max-width: 300px;
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  line-height: 1.4;
+  white-space: normal;
+}
 /* In a list to choose from, the names stand in one line whether chosen or not. */
 .menu-check {
   display: grid;

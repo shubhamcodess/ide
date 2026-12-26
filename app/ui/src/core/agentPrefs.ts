@@ -18,8 +18,8 @@ export interface AgentPrefs {
   tell_done: boolean;
   /** Its thinking is among the steps. */
   thinking: boolean;
-  /** Minutes a lane shows. */
-  span: number;
+  /** Across the window, the code is beside the conversation. */
+  code: boolean;
   /** What sends what one typed: Enter, or Enter with Command or Control. */
   send: "enter" | "mod";
 }
@@ -30,10 +30,9 @@ export const USUAL: AgentPrefs = {
   tell_asks: true,
   tell_done: true,
   thinking: true,
-  span: 60,
+  code: true,
   send: "enter",
 };
-export const SPANS = [15, 60, 240, 1440];
 
 const [prefs, setPrefs] = createSignal<AgentPrefs>(USUAL);
 export const agentPrefs = prefs;
@@ -45,7 +44,6 @@ export function agentPrefsFrom(read: (key: string) => unknown): AgentPrefs {
     const v = read(`ui.agents.${k}`);
     if (typeof v === typeof usual) out[k] = v;
   }
-  if (!SPANS.includes(out.span as number)) out.span = USUAL.span;
   if (out.send !== "mod") out.send = "enter";
   return out as unknown as AgentPrefs;
 }

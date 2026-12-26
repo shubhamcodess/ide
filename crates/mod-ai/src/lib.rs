@@ -33,6 +33,7 @@ pub mod kinds;
 mod module;
 mod peer;
 pub mod providers;
+pub mod reach;
 pub mod session;
 
 pub use module::{AiModule, COMMANDS};

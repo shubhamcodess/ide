@@ -15,11 +15,11 @@ import {
   stop,
   undo,
 } from "../core/agents";
-import { type Did, type Place, type Said, stateWord, stepOf } from "../core/agentText";
+import { type Did, noteText, type Place, type Said, stateWord, stepOf } from "../core/agentText";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { Words } from "../views/agentSteps";
-import { Question, WordsField } from "../views/agentTalk";
+import { Question, SendButton, TalkBox, WordsField } from "../views/agentTalk";
 import "../views/agents.css";
 
 export function AgentBar(props: {
@@ -143,11 +143,6 @@ export function AgentBox(props: {
           )}
         </Show>
         <span class="grow" />
-        <Show when={s()?.running}>
-          <button type="button" class="btn ghost sm" onClick={() => void stop(props.chat ?? "")}>
-            Stop
-          </button>
-        </Show>
         <Show when={props.chat}>
           <button
             type="button"
@@ -170,8 +165,11 @@ export function AgentBox(props: {
       </div>
       <Show when={asked()}>{(x) => <div class="agent-box-mine selectable">{x().text}</div>}</Show>
       <Show when={said()}>{(x) => <Words s={x()} whole={true} />}</Show>
-      <Show when={s()?.error}>{(x) => <p class="step-note bad">{x()}</p>}</Show>
-      <For each={s()?.asks ?? []}>{(q) => <Question q={q} />}</For>
+      <Show when={s()?.error}>{(x) => <p class="act-note bad">{x()}</p>}</Show>
+      <Show when={s()?.note}>{(n) => <p class="act-note bad">{noteText(n())}</p>}</Show>
+      <For each={s()?.asks ?? []}>
+        {(q) => <Question q={q} chat={props.chat ?? ""} agent={s()?.agent ?? ""} />}
+      </For>
       <Show when={files().length && !s()?.running}>
         <div class="agent-box-top">
           <span class="fg2 truncate">
@@ -187,38 +185,44 @@ export function AgentBox(props: {
           </button>
         </div>
       </Show>
-      <WordsField
-        ref={(el) => {
-          field = el;
-        }}
-        value={words()}
-        set={setWords}
-        send={() => void send()}
-        cancel={() => !words().trim() && !props.chat && props.shut()}
-        label={props.chat ? "Reply here" : "What to ask or change"}
-        place={props.chat ? "Reply here" : "Ask, or say what to change"}
-      />
-      <Show when={!props.chat}>
-        <div class="agent-foot">
-          <Select
-            label="Account"
-            class="agent-choice"
-            empty="No agent"
-            value={agent() || (accountFor(props.root ?? "")?.id ?? "")}
-            options={accountsFor(props.root ?? "").map((a) => ({ value: a.id, label: a.name }))}
-            onChange={setAgent}
-          />
-          <span class="grow" />
-          <button
-            type="button"
-            class="btn primary sm"
-            disabled={!words().trim() || busy()}
-            onClick={() => void send()}
-          >
-            Ask
-          </button>
-        </div>
-      </Show>
+      <TalkBox
+        foot={
+          <>
+            <Show when={!props.chat}>
+              <Select
+                quiet
+                label="Account"
+                empty="No agent"
+                value={agent() || (accountFor(props.root ?? "")?.id ?? "")}
+                options={accountsFor(props.root ?? "").map((a) => ({
+                  value: a.id,
+                  label: a.name,
+                }))}
+                onChange={setAgent}
+              />
+            </Show>
+            <span class="grow" />
+            <SendButton
+              label={s()?.running ? "Say it next" : props.chat ? "Send" : "Ask"}
+              off={!words().trim() || busy()}
+              send={() => void send()}
+              stop={s()?.running ? () => void stop(props.chat ?? "") : undefined}
+            />
+          </>
+        }
+      >
+        <WordsField
+          ref={(el) => {
+            field = el;
+          }}
+          value={words()}
+          set={setWords}
+          send={() => void send()}
+          cancel={() => !words().trim() && !props.chat && props.shut()}
+          label={props.chat ? "Reply here" : "What to ask or change"}
+          place={props.chat ? "Reply here" : "Ask, or say what to change"}
+        />
+      </TalkBox>
     </div>
   );
 }

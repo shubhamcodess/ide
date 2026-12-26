@@ -191,18 +191,19 @@ test("a session is begun, answered and looked at, also across the window", async
     ],
   });
   await openWith(page, daemon);
-  const lane = page.getByRole("option", { name: /Repair the total/ });
-  await expect(lane).toContainText("asks you");
-  await lane.click();
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  const row = page.getByRole("option", { name: /Repair the total/ });
+  await expect(row).toContainText("asks you");
+  await row.click();
   await page.getByRole("button", { name: "Allow once" }).click();
-  await expect(lane).toContainText("done");
+  await expect(page.locator(".agent-state")).toContainText("done");
   expect(daemon.of("ai.chat.answer")[0]).toMatchObject({ option: "yes" });
 
   await page.evaluate(async () =>
     (await import("/src/core/agents.ts" as string)).newSession(),
   );
-  await page.getByPlaceholder("What is to be done?").fill("Why is b forgotten?");
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByLabel("What a new session is to do").fill("Why is b forgotten?");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByText("It forgets b.")).toBeVisible();
   expect(daemon.of("ai.chat.start")[0]).toMatchObject({
     root: "/pretend/shop",
@@ -210,11 +211,36 @@ test("a session is begun, answered and looked at, also across the window", async
   });
 
   await page.evaluate(async () => (await import("/src/core/agentPrefs.ts" as string)).setWide(true));
-  const bar = page.getByRole("toolbar", { name: "Agents across the window" });
-  await expect(bar).toBeVisible();
+  const back = page.getByRole("button", { name: "Back to the editor" });
+  await expect(back).toBeVisible();
+  await expect(page.getByRole("option", { name: /Repair the total/ })).toBeVisible();
   await expect(page.getByText("It forgets b.")).toBeVisible();
-  await bar.getByRole("button", { name: "Back to the editor" }).click();
-  await expect(bar).toBeHidden();
+  await page.getByRole("button", { name: "Hide the code" }).click();
+  await expect(page.locator(".desk-main")).toBeHidden();
+  await page.getByRole("button", { name: "Show the code" }).click();
+  await expect(page.locator(".desk-main")).toBeVisible();
+  await back.click();
+  await expect(back).toBeHidden();
+});
+
+test("files and pictures go along with a question", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  await page.locator(".agent-talk input[type=file]").setInputFiles([
+    { name: "screen.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") },
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("b is forgotten") },
+  ]);
+  await expect(page.getByRole("img", { name: "screen.png" })).toBeVisible();
+  await page.getByLabel("What a new session is to do").fill("See this");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => daemon.of("ai.chat.start")[0])
+    .toMatchObject({
+      pieces: [{ title: "notes.txt", text: "b is forgotten" }],
+      pictures: [{ name: "screen.png", mime: "image/png", data: png }],
+    });
 });
 
 test("accounts and what is allowed are set in Settings", async ({ page }) => {
@@ -225,7 +251,6 @@ test("accounts and what is allowed are set in Settings", async ({ page }) => {
   );
   const accounts = page.getByRole("region", { name: "Accounts" });
   await expect(accounts).toContainText("Claude, company");
-  await accounts.getByRole("button", { name: "Who is signed in?" }).last().click();
   await expect(accounts).toContainText("Signed in as someone@example.com, team");
 
   await accounts.getByRole("button", { name: "Add an account" }).click();

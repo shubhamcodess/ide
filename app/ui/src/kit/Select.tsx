@@ -12,10 +12,12 @@ export interface Option {
   label: string;
   /** Quiet words at the right. */
   meta?: string;
+  /** Quiet words below: what it is good for. */
+  about?: string;
 }
 const below = (el: HTMLElement, items: MenuEntry[]) => {
   const r = el.getBoundingClientRect();
-  openContextMenu(r.left, r.bottom + 3, items, { width: r.width, back: el });
+  openContextMenu(r.left, r.bottom + 3, items, { width: r.width, above: r.top - 3, back: el });
 };
 
 export function Select(props: {
@@ -27,23 +29,29 @@ export function Select(props: {
   empty?: string;
   class?: string;
   id?: string;
+  /** Only its words, for a row of choices inside another box. */
+  quiet?: boolean;
+  /** Shown in place of the chosen words. */
+  face?: string;
 }) {
   const now = () => props.options.find((o) => o.value === props.value);
   const open = (el: HTMLElement) =>
-    below(
-      el,
-      props.options.map((o) => ({
+    below(el, [
+      ...(props.quiet ? [{ label: props.label, heading: true }] : []),
+      ...props.options.map((o) => ({
         label: o.label,
         meta: o.meta,
+        about: o.about,
         checked: o.value === props.value,
         run: () => props.onChange(o.value),
       })),
-    );
+    ]);
   return (
     <button
       type="button"
       id={props.id}
-      class={`select ${props.class ?? ""}`}
+      class={`${props.quiet ? "pick" : "select"} ${props.class ?? ""}`}
+      title={props.quiet ? props.label : undefined}
       aria-haspopup="menu"
       aria-label={`${props.label}: ${now()?.label ?? props.empty ?? ""}`}
       disabled={!props.options.length}
@@ -54,8 +62,8 @@ export function Select(props: {
         open(e.currentTarget);
       }}
     >
-      <span class="truncate grow">{now()?.label ?? props.empty ?? ""}</span>
-      <Show when={now()?.meta}>
+      <span class="truncate grow">{props.face ?? now()?.label ?? props.empty ?? ""}</span>
+      <Show when={!props.quiet && now()?.meta}>
         <span class="meta truncate">{now()?.meta}</span>
       </Show>
       <Icon name="chevron" size={12} />

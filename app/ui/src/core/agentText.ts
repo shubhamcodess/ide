@@ -16,6 +16,19 @@ export interface Place {
   to: number;
   quote: string;
 }
+/** A picture that goes along with a question, its bytes as base64. */
+export interface Picture {
+  name: string;
+  mime: string;
+  data: string;
+}
+/** Why a session is silent: its agent's server cannot be reached. */
+export interface Note {
+  host: string;
+  /** The settings file that sends the agent there. */
+  from: string | null;
+  why: "unknown_name" | "no_answer";
+}
 export interface Piece {
   title: string;
   text: string;
@@ -31,6 +44,8 @@ export interface Said extends Base {
   who: "person" | "agent" | "thought";
   text: string;
   pieces?: Piece[];
+  /** Names of the pictures that went along. */
+  pictures?: string[];
 }
 export interface Out {
   text?: string;
@@ -92,12 +107,14 @@ export interface Session {
   line: Span[];
   queue: string[];
   asks: Asked[];
+  note?: Note | null;
   rev: number;
 }
 
-/** The word at the end of a lane: what it does now, or how it ended. */
+/** What a session does now, or how it ended, in a word. */
 export function stateWord(s: Session): string {
   if (s.state === "works") {
+    if (s.note) return "cannot reach its server";
     const now = s.line.at(-1)?.[0];
     return (
       { read: "reading", edit: "editing", run: "running", test: "testing" }[now ?? ""] ?? "working"
@@ -115,62 +132,28 @@ export function stateWord(s: Session): string {
     }[s.state] ?? s.state
   );
 }
-export const KINDS: Record<string, string> = {
-  read: "Reads",
-  edit: "Edits",
-  run: "Runs",
-  test: "Tests",
-  ask: "Asks you",
-  say: "Thinks and writes",
-};
-
-export interface Bar {
-  kind: string;
-  /** Hundredths of the lane. */
-  left: number;
-  width: number;
-  from: number;
-  to: number;
-}
-/** Bars of a lane between two moments; each at least a sliver, so that nothing short is lost. */
-export function barsOf(line: readonly Span[], from: number, to: number): Bar[] {
-  const long = Math.max(1, to - from);
-  const out: Bar[] = [];
-  for (const [kind, a, b] of line) {
-    if (b < from || a > to) continue;
-    const left = (Math.max(0, a - from) / long) * 100;
-    const right = (Math.min(long, b - from) / long) * 100;
-    const width = Math.max(0.4, right - left);
-    out.push({ kind, left: Math.min(left, 100 - width), width, from: a, to: b });
-  }
-  return out;
-}
-
-/** Less than this is not worth a lane of its own width. */
-const LEAST = 3 * 60_000;
-/**
- * When the shared time begins: with the first thing one of them did in the last
- * `span` minutes, so that a short morning is not a speck at the right.
- */
-export function beginOf(list: readonly Session[], now: number, span: number): number {
-  const from = now - span * 60_000;
-  let first = now - Math.min(LEAST, span * 60_000);
-  for (const s of list)
-    for (const [, a, b] of s.line) if (b >= from) first = Math.min(first, Math.max(a, from));
-  return first;
-}
-/**
- * The time a lane shows: all lanes that did something since `from` have the same
- * one, so they can be compared; an older session has its own.
- */
-export function windowOf(
-  s: Session,
+const DAY = 86_400_000;
+/** The parts of the list: who needs the person, who works, and the rest by day. */
+export function groupsOf(
+  list: readonly Session[],
   now: number,
-  from: number,
-): { from: number; to: number; own: boolean } {
-  const last = s.line.at(-1)?.[2] ?? s.used;
-  if (s.running || last >= from) return { from, to: now, own: false };
-  return { from: s.line[0]?.[1] ?? s.created, to: Math.max(last, s.created + 1), own: true };
+): { title: string; list: Session[] }[] {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  const part = (s: Session) => {
+    if (s.state === "asks") return "Asks you";
+    if (s.running) return "At work";
+    if (s.used >= midnight) return "Today";
+    if (s.used >= midnight - DAY) return "Yesterday";
+    return s.used >= midnight - 6 * DAY ? "This week" : "Earlier";
+  };
+  const out = new Map<string, Session[]>();
+  for (const s of inOrder(list)) {
+    const title = part(s);
+    const have = out.get(title);
+    if (have) have.push(s);
+    else out.set(title, [s]);
+  }
+  return [...out].map(([title, list]) => ({ title, list }));
 }
 
 const RANK: Record<string, number> = { asks: 0, works: 1 };
@@ -228,10 +211,64 @@ export function stepOf(d: Did): { verb: string; about: string; code: boolean } {
   }
 }
 
+/** What a row of steps came to: "Read 3 files, ran 2 commands". */
+export function sumOf(steps: readonly Did[]): string {
+  const read = new Set<string>();
+  let looked = 0;
+  let ran = 0;
+  let other = 0;
+  for (const s of steps) {
+    if (s.tool === "read") read.add(s.files[0]?.path ?? s.title);
+    else if (s.tool === "search" || s.tool === "fetch") looked++;
+    else if (s.tool === "execute") ran++;
+    else other++;
+  }
+  const many = (n: number, one: string, more: string) => (n === 1 ? one : `${n} ${more}`);
+  const says = [
+    read.size && `read ${many(read.size, "a file", "files")}`,
+    looked && `searched ${looked === 1 ? "once" : `${looked} times`}`,
+    ran && `ran ${many(ran, "a command", "commands")}`,
+    other && `used ${many(other, "a tool", "tools")}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return says.charAt(0).toUpperCase() + says.slice(1);
+}
+
+/** What the agent asks to do, for the head of its question. */
+export const wantsTo = (tool: string | undefined): string =>
+  ({
+    read: "wants to read",
+    search: "wants to search",
+    fetch: "wants to open a web page",
+    edit: "wants to change a file",
+    delete: "wants to delete",
+    move: "wants to move",
+    execute: "wants to run a command",
+  })[tool ?? ""] ?? "asks";
+
+/** Why nothing comes, and what helps. */
+export function noteText(n: Note): string {
+  const where = n.from ? "" : " Is this computer online?";
+  const says =
+    n.why === "unknown_name"
+      ? `The address ${n.host} is not known here.`
+      : `${n.host} does not answer.`;
+  return `${says}${where}`;
+}
+
 /** The plan that counts is the last one. */
 export const planOf = (steps: readonly Step[]): Plan | undefined =>
   steps.findLast((s): s is Plan => s.kind === "plan");
 
+/** What a chooser shows: "Opus 5.6" rather than "Default (recommended)", "Effort" rather than "Default". */
+export function faceOf(c: Choice): string {
+  const v = valuesOf(c).find((x) => x.value === String(c.currentValue ?? ""));
+  const name = (v?.name ?? "").replace(/\s*\([^)]*\)$/, "");
+  if (name && !/^default$/i.test(name)) return name;
+  const says = v?.description?.trim() ?? "";
+  return says && says.length <= 24 ? says : c.name;
+}
 /** All values of a choice; some agents put them in groups. */
 export const valuesOf = (c: Choice): { value: string; name: string; description?: string }[] =>
   (c.options ?? []).flatMap((o) => (o.options ? o.options : [o])) as {

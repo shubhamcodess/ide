@@ -23,7 +23,9 @@ use plugin_sdk::{Attribution, ModuleContext, PluginError};
 use serde_json::{Value, json};
 
 use crate::files;
+use crate::kinds::Vendor;
 use crate::peer::{Command, Peer, fail, lock, millis};
+use crate::reach;
 use crate::session::{Finished, Say, Store};
 
 /// The ACP version spoken.
@@ -44,6 +46,11 @@ const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 const CARRY: usize = 40_000;
 /// Updates kept for a session whose answer is still on its way.
 const EARLY: usize = 200;
+/// Silent for so long, one looks whether the server can be reached, and again.
+const SILENT: Duration = Duration::from_secs(8);
+const AGAIN: Duration = Duration::from_secs(15);
+/// Pictures one can send at once.
+const PICTURES: usize = 8;
 /// ACP "authentication required".
 const AUTH_REQUIRED: i64 = -32000;
 
@@ -463,6 +470,9 @@ pub struct Agent {
     peer: Arc<Peer>,
     shared: Arc<Shared>,
     info: Value,
+    vendor: Vendor,
+    /// What it was started with beside our own environment.
+    env: std::collections::BTreeMap<String, String>,
 }
 
 impl std::fmt::Debug for Agent {
@@ -491,6 +501,7 @@ impl Agent {
     pub(crate) async fn start(
         ctx: &ModuleContext,
         id: &str,
+        vendor: Vendor,
         cmd: &Command,
         memory_bytes: Option<u64>,
         store: Arc<Store>,
@@ -551,7 +562,13 @@ impl Agent {
             )));
         }
         tracing::info!(agent = %id, pid = ?peer.pid, "ACP agent started");
-        Ok(Self { peer, shared, info })
+        Ok(Self {
+            peer,
+            shared,
+            info,
+            vendor,
+            env: cmd.env.clone(),
+        })
     }
 
     pub(crate) fn peer(&self) -> &Arc<Peer> {
@@ -726,8 +743,52 @@ impl Agent {
         Ok(())
     }
 
+    /// Looks, while a turn is silent, whether the vendor's server can be
+    /// reached, and says so in the session. Ends only with the turn.
+    async fn mind_silence(&self, chat: &str) {
+        let store = &self.shared.store;
+        let mut wait = SILENT;
+        loop {
+            tokio::time::sleep(wait).await;
+            let silent = store
+                .see(chat, |c| c.silent().map(|d| (d, c.about.root.clone())))
+                .flatten();
+            let Some((_, root)) = silent.filter(|(d, _)| *d >= SILENT) else {
+                wait = SILENT;
+                continue;
+            };
+            wait = AGAIN;
+            let Some(at) = reach::address(self.vendor, &self.env, Some(&root)) else {
+                continue;
+            };
+            let why = reach::trouble(&at).await;
+            let note = why.map(|w| json!({ "host": at.host, "from": at.from, "why": w }));
+            if store.see(chat, |c| c.note != note && c.silent().is_some()) == Some(true) {
+                store.with(chat, |c, _| c.note = note);
+            }
+        }
+    }
+
+    /// Whether the pictures can go along.
+    fn pictures(&self, say: &Say) -> Result<(), PluginError> {
+        if say.pictures.is_empty() {
+            return Ok(());
+        }
+        if !self.can("/promptCapabilities/image") {
+            return Err(fail("this agent does not take pictures"));
+        }
+        let known = |m: &str| matches!(m, "image/png" | "image/jpeg" | "image/gif" | "image/webp");
+        if say.pictures.len() > PICTURES || !say.pictures.iter().all(|p| known(&p.mime)) {
+            return Err(fail(format!(
+                "at most {PICTURES} pictures at once: PNG, JPEG, GIF or WebP"
+            )));
+        }
+        Ok(())
+    }
+
     /// Sends one turn and waits until the agent ends it.
     pub(crate) async fn prompt(&self, chat: &str, say: &Say) -> Result<Value, PluginError> {
+        self.pictures(say)?;
         let (session, mut blocks) = self
             .shared
             .store
@@ -759,17 +820,22 @@ impl Agent {
                 (c.about.session.clone().unwrap_or_default(), blocks)
             })
             .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?;
+        for p in &say.pictures {
+            blocks.push(json!({ "type": "image", "mimeType": p.mime, "data": p.data }));
+        }
         blocks.push(json!({ "type": "text", "text": say.text }));
         let _busy = self.peer.busy();
-        let r = self
-            .peer
-            .client
-            .request(
-                "session/prompt",
-                json!({ "sessionId": session, "prompt": blocks }),
-                TURN_TIMEOUT,
-            )
-            .await;
+        let turn = self.peer.client.request(
+            "session/prompt",
+            json!({ "sessionId": session, "prompt": blocks }),
+            TURN_TIMEOUT,
+        );
+        tokio::pin!(turn);
+        let r = tokio::select! {
+            r = &mut turn => r,
+            // It never ends by itself.
+            () = self.mind_silence(chat) => turn.await,
+        };
         match r {
             Ok(r) => Ok(r.get("stopReason").cloned().unwrap_or(Value::Null)),
             Err(LspError::Server { code, message }) if code == AUTH_REQUIRED => {

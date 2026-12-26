@@ -90,15 +90,19 @@ way a person would be, never as magic:
   - the state word in its trail (`editing`, `waiting for you`, `accepted`).
 - Its work is never celebrated: no "thinking…" shimmer, no typing dots, no progress glow.
   Progress is a step list and a counter.
-- **Sessions are lanes, not a list of chats** (ADR-0095). A lane is one row: title, what it did when
-  as flat bars on a shared time, and a word for how it stands. Colours of the bars: read is neutral,
-  edit is the agent's, run the accent, test green, a question the warning colour; the legend names them.
-- **Work is steps, not text.** One row for a step (verb, what it is about, how long), open for its
-  change or output. Many looks in a row fold into one. The whole record is one click away.
+- **A session is a conversation** (ADR-0096). The person's words: a box at the right, 10 px corners,
+  as wide as they are. The agent's words: plain text, 13 px at 1.62, nothing around them, code in a
+  frame with its language and *Copy*. A step: one 26 px line in the second text colour with the sign of
+  its kind; quiet ones in a row are one line. Only a change has a frame: its file, `+` and `−`.
+- **The list of sessions**: a sign (hollow: nothing to do; accent: something to look at; warning: it
+  asks; red: failed; ring: at work), the title, a quiet second line. Parts: *Asks you*, *At work*, then by day.
+- **The shelf** over the field holds the tasks (a ring for the one at work, a green check for done) and the
+  changed files. **The field** is one box: words, then a row with *add*, the choices as quiet words
+  (`Select quiet`), and one filled button that sends or stops.
 - **A question stands above the field** where one types, with the agent's own answers as buttons.
 - **Talk in the code** is the same card as a comment (`.talk-card`), below the lines it is about.
-- **Across the window** the lanes are at the top, the steps at the left and the real editor at the
-  right, under a bar with the way back (D-253).
+- **Across the window**: list, conversation and the real editor, each of full height; no strip on top.
+  The way back is the first thing in the head of the list (D-253).
 
 ## 4. Colour
 

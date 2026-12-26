@@ -2,25 +2,27 @@ import { ChangeSet, Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { agentPrefsFrom, USUAL } from "../core/agentPrefs";
 import {
-  barsOf,
-  beginOf,
+  type Choice,
   type Did,
+  faceOf,
   fits,
+  groupsOf,
   inOrder,
   joinSteps,
+  noteText,
   type Session,
   type Step,
   stateWord,
   stepOf,
-  windowOf,
+  sumOf,
 } from "../core/agentText";
 import { cutMiddle } from "../core/askAgent";
+import { fitInto } from "../core/attach";
 import { findQuote, ownEdit } from "../editor/agentCode";
 import { shownSteps } from "../views/agentSteps";
 import { counts } from "../views/agents";
 import { idFor, listOf } from "../views/agentsPage";
 
-const MIN = 60_000;
 const session = (more: Partial<Session>): Session => ({
   chat: "c1",
   agent: "claude",
@@ -85,36 +87,54 @@ describe("sessions", () => {
   });
 });
 
-describe("lanes", () => {
-  const now = 100 * MIN;
-  it("share a time that begins with the first thing in it", () => {
-    const a = session({ line: [["read", 90 * MIN, 91 * MIN]] });
-    const old = session({ line: [["read", 1 * MIN, 2 * MIN]] });
-    expect(beginOf([a, old], now, 60)).toBe(90 * MIN);
-    expect(beginOf([old], now, 60)).toBe(97 * MIN);
-    // What began before the time shown is cut.
-    expect(beginOf([session({ line: [["edit", 0, now]] })], now, 60)).toBe(40 * MIN);
+describe("the list", () => {
+  const now = new Date(2026, 5, 10, 12).getTime();
+  const H = 3_600_000;
+  it("has parts: who asks, who works, then by day", () => {
+    const list = [
+      session({ chat: "month", used: now - 30 * 24 * H }),
+      session({ chat: "today", used: now - H }),
+      session({ chat: "yesterday", used: now - 14 * H }),
+      session({ chat: "week", used: now - 70 * H }),
+      session({ chat: "works", state: "works", running: true, used: now }),
+      session({ chat: "asks", state: "asks", running: true, used: now }),
+    ];
+    expect(groupsOf(list, now).map((g) => [g.title, g.list.map((s) => s.chat)])).toEqual([
+      ["Asks you", ["asks"]],
+      ["At work", ["works"]],
+      ["Today", ["today"]],
+      ["Yesterday", ["yesterday"]],
+      ["This week", ["week"]],
+      ["Earlier", ["month"]],
+    ]);
   });
-  it("give an old session a time of its own", () => {
-    const old = session({ line: [["read", 1 * MIN, 2 * MIN]], used: 2 * MIN });
-    expect(windowOf(old, now, 90 * MIN)).toEqual({ from: MIN, to: 2 * MIN, own: true });
-    expect(windowOf(session({ running: true }), now, 90 * MIN).own).toBe(false);
-  });
-  it("lose nothing short and stay inside", () => {
-    const bars = barsOf(
-      [
-        ["read", 0, 10],
-        ["edit", 999, 1000],
-        ["test", 2000, 3000],
-      ],
-      0,
-      1000,
+  it("says that a server cannot be reached", () => {
+    const note = { host: "ai.example.test", from: "/home/me/settings.json", why: "unknown_name" };
+    const s = session({ state: "works", note: note as Session["note"] });
+    expect(stateWord(s)).toBe("cannot reach its server");
+    expect(noteText({ ...note, why: "no_answer", from: null })).toBe(
+      "ai.example.test does not answer. Is this computer online?",
     );
-    expect(bars.map((b) => b.kind)).toEqual(["read", "edit"]);
-    for (const b of bars) {
-      expect(b.width).toBeGreaterThanOrEqual(0.4);
-      expect(b.left + b.width).toBeLessThanOrEqual(100);
-    }
+  });
+});
+
+describe("a chooser", () => {
+  const choice = (name: string, currentValue: string, options: object[]) =>
+    ({ id: "x", name, type: "select", currentValue, options }) as unknown as Choice;
+  it("shows what counts, not that it is the usual", () => {
+    const usual = { value: "default", name: "Default (recommended)", description: "Opus 9" };
+    expect(faceOf(choice("Model", "default", [usual]))).toBe("Opus 9");
+    expect(faceOf(choice("Effort", "default", [{ value: "default", name: "Default" }]))).toBe(
+      "Effort",
+    );
+    expect(faceOf(choice("Mode", "plan", [{ value: "plan", name: "Plan" }]))).toBe("Plan");
+  });
+});
+
+describe("pictures", () => {
+  it("are made smaller, never larger, in the same shape", () => {
+    expect(fitInto(3136, 1000)).toEqual([1568, 500]);
+    expect(fitInto(100, 50)).toEqual([100, 50]);
   });
 });
 
@@ -134,8 +154,29 @@ describe("steps", () => {
   });
   it("fold many looks in a row, never an edit", () => {
     const steps: Step[] = [did(1, "read"), did(2, "read"), did(3, "search"), did(4, "edit")];
-    expect(shownSteps(steps, false, true).map((s) => s.kind)).toEqual(["looked", "did"]);
+    expect(shownSteps(steps, false, true).map((s) => s.kind)).toEqual(["row", "did"]);
     expect(shownSteps(steps, true, true)).toHaveLength(4);
+  });
+  it("are summed up in words", () => {
+    expect(sumOf([did(1, "read"), did(2, "read"), did(3, "search"), did(4, "execute")])).toBe(
+      "Read 2 files, searched once, ran a command",
+    );
+    expect(sumOf([did(1, "execute"), did(2, "execute")])).toBe("Ran 2 commands");
+  });
+  it("end with what one may copy or say again", () => {
+    const said = (n: number, who: "person" | "agent", text: string): Step =>
+      ({ kind: "said", n, at: n * 1000, rev: n, who, text }) as Step;
+    const steps = [
+      said(1, "person", "Repair it"),
+      said(2, "agent", "Done."),
+      { kind: "ended", n: 3, at: 5000, rev: 3, reason: "end_turn", error: null } as Step,
+    ];
+    expect(shownSteps(steps, false, true).at(-1)).toMatchObject({
+      kind: "end",
+      took: 4000,
+      words: "Done.",
+      asked: "Repair it",
+    });
   });
   it("count the lines of a change", () => {
     const f = { path: "a", file: "/a", before: "a\nb\n", after: "a\nc\nd\n", unreadable: false };

@@ -1216,10 +1216,6 @@ body.dragging {
 .app > .review-bar {
   grid-row: 3;
 }
-.app > .agents-over {
-  grid-row: 4;
-  min-width: 0;
-}
 .app > .workarea {
   grid-row: 5;
 }

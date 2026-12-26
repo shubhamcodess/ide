@@ -343,6 +343,29 @@ kbd {
   flex: none;
   color: var(--c-fg-3);
 }
+/* A choice that is only its words until one points at it. */
+.pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  height: var(--control-h);
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--c-fg-2);
+  font: inherit;
+  font-size: var(--fs-3);
+}
+.pick:hover:not(:disabled),
+.pick:focus-visible {
+  background: var(--glass-hover);
+  color: var(--c-fg);
+}
+.pick > .icon {
+  flex: none;
+}
 /* A text box that also knows good answers. */
 .combo {
   position: relative;

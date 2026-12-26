@@ -822,12 +822,12 @@ Two provider interfaces, so new AI tools plug in without redesign:
 
 Read files, search index, read ledger slice, git operations (proposed, then confirmed), run profiles (start/stop/logs), Kafka read operations. Every agent action is recorded in the ledger with `actor: agent:<id>`. Destructive actions always need user confirmation. These tools are offered through the IDE's MCP server, and servers the user or org adds are passed to ACP agents (§24.5, D-094).
 
-### 15.3a The agents' window (product owner, 2026-12-26, ADR-0093 to 0095)
+### 15.3a The agents' window (product owner, 2026-12-26, ADR-0093 to 0096)
 
-Not a chat beside the code. Built in U7a unless said otherwise:
+Built in U7a unless said otherwise:
 
-1. **Lanes.** Every session is a line over time: read, edit, run, test, asks you. Running and old ones stay, can be searched and gone on with.
-2. **Steps, not walls of text.** A step opens to its difference or output; the whole transcript is one click away.
+1. **Sessions.** A list: who asks, who works, the others by day. Running and old ones stay, can be searched and gone on with. (Lanes over time were tried and taken out, ADR-0096.)
+2. **One session is a conversation** that reads well: words, steps as single lines that open to their difference or output, tasks and changed files on a shelf over the field; files, pictures and commands go along. When an agent is silent because its server cannot be reached, it says so.
 3. **The code at the right, live**, in the real editor, with *Keep* and *Undo* for each block.
 4. **Talk in the file.** Select, press a key, ask there. The answer stays at that line.
 5. **The same from anywhere:** a failed test, a Kubernetes log, a Kafka message, a row of a database.
@@ -1591,6 +1591,7 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
   - *Checked:* through the kernel and in the window with a made-up ACP agent that plans, reads, edits, asks and tests, on a Java and a Kotlin file; on macOS only.
   - *Not checked:* the three real agents (each needs its download first); getting a program for real; Windows and Linux.
   - *Known:* a file that Git ignores and an agent writes with its own tools is not noticed; what somebody else changes in the folder during a turn counts as the agent's; each session works in the same checkout until U7e.
+  - **U7a made over 2026-12-26** after the product owner tried it (ADR-0096, D-267 to D-271): a list of sessions in place of lanes, the conversation, tasks, questions and the field drawn anew, pictures and files, the code at full height across the window, the reason when an agent is silent, accounts that show by themselves who is signed in. *Checked:* with the made-up agent in Java and Kotlin, light and dark; with the real Claude Code program against an address that does not exist (it says why after 9 s, *Stop* works). *Not checked:* an answer of a real model; Codex and Copilot; Windows and Linux. *Left:* choices of an agent that are only on or off (Claude's *Ultracode*) are not offered.
   - **U7b** our MCP server (`daemon mcp`: code, Git, run, debug, tests, Kafka, database, Kubernetes; about forty chosen tools, not all commands) and hooks.
   - **U7c** MCP servers from outside (Jira, Confluence, one's own) and the rules of an organisation; the instructions view.
   - **U7d** the agent as a participant in the editor in full (its cursor, following it), inline completions, commit messages, the Git agent, terminals for agents.
@@ -1890,6 +1891,11 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-264 | The swarm has no agent of ours: a chosen agent leads with more MCP tools, plain code coordinates, a worktree for each worker, the person agrees the plan and merges (U7e) | 1, 9 |
 | D-265 | Every feature of the AI layer comes with its setting, which an organisation can lock | 6 |
 | D-266 | Across the window is a mode of the layout, not a second window: the docks step aside, the editor stays the one that was open, and a panel that is asked for comes into view | 1, 9 |
+| D-267 | Sessions of agents are a list by need and day, one session is a conversation; the lanes of D-255 are taken out (ADR-0096) | 2, 9 |
+| D-268 | An agent that is silent for 8 s is looked after: if its server cannot be reached the session names the address and the file that sets it; the makers' settings files are read, never changed | 2, 6 |
+| D-269 | Across the window the code has the full height; the way back is in the head of the list, not in a strip on top | 1, 9 |
+| D-270 | Pictures go along with a question, made smaller in the window; only their names are kept | 1, 6 |
+| D-271 | Settings, Agents looks by itself who is signed in, on opening and during a sign-in | 2 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

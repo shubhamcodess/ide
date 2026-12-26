@@ -49,6 +49,17 @@ pub struct Piece {
     pub text: String,
 }
 
+/// A picture that goes along with a question. Only its name is kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture {
+    /// Its name.
+    pub name: String,
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub mime: String,
+    /// The bytes as base64.
+    pub data: String,
+}
+
 /// One thing that happened.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -62,6 +73,9 @@ pub enum What {
         /// What went along.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pieces: Vec<Piece>,
+        /// Names of the pictures that went along.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pictures: Vec<String>,
     },
     /// A tool the agent used.
     Did {
@@ -195,6 +209,8 @@ pub(crate) struct Say {
     pub(crate) text: String,
     #[serde(default)]
     pub(crate) pieces: Vec<Piece>,
+    #[serde(default)]
+    pub(crate) pictures: Vec<Picture>,
 }
 
 /// A session at work or at rest.
@@ -218,6 +234,8 @@ pub(crate) struct Chat {
     pub(crate) edits: u64,
     /// The person stopped the turn, perhaps before the agent was there.
     pub(crate) stop: bool,
+    /// Why it is silent: `{host, from, why}`. Not kept.
+    pub(crate) note: Option<Value>,
     /// A question of ours (a commit summary): no writes, not shown, not kept.
     pub(crate) read_only: bool,
     /// Files with changes when the turn began, by full path.
@@ -350,6 +368,7 @@ impl Chat {
             "line": a.line,
             "queue": self.queue.iter().map(|q| &q.text).collect::<Vec<_>>(),
             "asks": asks,
+            "note": self.note,
             "rev": self.rev,
         })
     }
@@ -387,6 +406,16 @@ impl Chat {
                     .collect(),
             )),
             _ => None,
+        })
+    }
+
+    /// How long nothing was heard of a turn, when that says something: a
+    /// tool at work and an open question are silent for a reason.
+    pub(crate) fn silent(&self) -> Option<std::time::Duration> {
+        let last = self.items.last()?;
+        let at_work = matches!(&last.what, What::Did { status, .. } if status == "pending" || status == "in_progress");
+        (self.running && !at_work && !self.asks()).then(|| {
+            std::time::Duration::from_millis(now().saturating_sub(last.until.unwrap_or(last.at)))
         })
     }
 
@@ -825,6 +854,9 @@ impl Store {
         let kind = update.get("sessionUpdate").and_then(Value::as_str)?;
         let done = self.with(id, |c, rev| {
             let t = now();
+            if !kind.ends_with("_update") || kind == "tool_call_update" {
+                c.note = None;
+            }
             let words = |who: &str, c: &mut Chat| {
                 let text = update
                     .pointer("/content/text")
@@ -855,6 +887,7 @@ impl Store {
                             who: who.to_owned(),
                             text: text.to_owned(),
                             pieces: Vec::new(),
+                            pictures: Vec::new(),
                         },
                         rev,
                     );
@@ -1024,6 +1057,7 @@ impl Store {
                     who: "person".to_owned(),
                     text: say.text.clone(),
                     pieces: say.pieces.clone(),
+                    pictures: say.pictures.iter().map(|p| p.name.clone()).collect(),
                 },
                 rev,
             );
@@ -1106,6 +1140,7 @@ impl Store {
         self.with(id, |c, rev| {
             c.running = false;
             c.stop = false;
+            c.note = None;
             c.about.working = false;
             c.muted = false;
             c.about.turns += 1;
@@ -1302,7 +1337,7 @@ mod tests {
             "x",
             &Say {
                 text: "Do it\nnow".into(),
-                pieces: vec![],
+                ..Say::default()
             },
         );
         s.heard(
@@ -1340,5 +1375,35 @@ mod tests {
         }
         assert!(c.about.line.len() <= MAX_LINE);
         assert_eq!(c.about.line.last().unwrap().2, 499);
+    }
+
+    #[test]
+    fn silence_counts_only_while_nothing_is_at_work() {
+        let mut c = Chat {
+            running: true,
+            ..Chat::default()
+        };
+        c.push(
+            What::Said {
+                who: "person".into(),
+                text: "hi".into(),
+                pieces: vec![],
+                pictures: vec![],
+            },
+            1,
+        );
+        c.items[0].at = now() - 9_000;
+        assert!(c.silent().unwrap() >= std::time::Duration::from_secs(9));
+        c.note = Some(json!({ "host": "a" }));
+        assert_eq!(c.brief()["note"]["host"], "a");
+        tool(
+            &mut c,
+            &json!({ "toolCallId": "1", "kind": "execute", "status": "in_progress" }),
+            2,
+            now(),
+        );
+        assert_eq!(c.silent(), None);
+        c.running = false;
+        assert_eq!(c.silent(), None);
     }
 }

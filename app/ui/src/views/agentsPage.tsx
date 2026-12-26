@@ -1,12 +1,13 @@
 /** Settings, Agents: the accounts, what an agent may do by itself, and how its window behaves. */
-import { createSignal, For, type JSX, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, type JSX, onCleanup, onMount, Show } from "solid-js";
 import { failed, text } from "../core/access";
-import { type AgentPrefs, agentPrefs, SPANS, saveAgentPref } from "../core/agentPrefs";
+import { type AgentPrefs, agentPrefs, saveAgentPref } from "../core/agentPrefs";
 import { type Account, accounts, loadAccounts, usual } from "../core/agents";
 import { askConfirm } from "../core/confirm";
 import { openView, uid } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
+import { tidy } from "../core/places";
 import { savePref } from "../core/prefs";
 import { call } from "../core/rpc";
 import { bytes } from "../core/units";
@@ -64,18 +65,13 @@ const WINDOW: [Flag, string, string][] = [
   ["tell_asks", "Say when an agent waits for an answer", ""],
   ["tell_done", "Say when an agent is done", ""],
 ];
-const SPAN_NAMES: Record<number, string> = {
-  15: "15 minutes",
-  60: "An hour",
-  240: "4 hours",
-  1440: "A day",
-};
-
 interface Signed {
   signed_in: boolean | null;
   as?: string;
   plan?: string;
   said?: string;
+  /** Where a settings file sends it, when that is not its maker's own address. */
+  address?: { host: string; from: string } | null;
 }
 interface Draft {
   /** The account that is changed; none for a new one. */
@@ -176,15 +172,49 @@ export function AgentsPage(props: {
     if (ok) props.again();
     return ok;
   };
-  const check = async (a: Account) => {
-    setWho({ ...who(), [a.id]: "asked" });
+  const ready = (a: Account) => a.allowed && !!a.program && (!a.needs_tool || !!a.tool);
+  const known = (a: Account): Signed | undefined => {
+    const w = who()[a.id];
+    return w === "asked" ? undefined : w;
+  };
+  /** Asks the program who is signed in; `quiet` leaves what is shown until it knows better. */
+  const check = async (a: Account, quiet = false): Promise<Signed> => {
+    if (!quiet || !who()[a.id]) setWho({ ...who(), [a.id]: "asked" });
     let r: Signed = { signed_in: null };
     try {
       r = await call<Signed>("ai.account.check", { agent: a.id }, 30_000);
     } catch (e) {
-      failed(e);
+      if (!quiet) failed(e);
     }
     setWho({ ...who(), [a.id]: r });
+    return r;
+  };
+  let gone = false;
+  onCleanup(() => {
+    gone = true;
+  });
+  const asked = new Set<string>();
+  createEffect(() => {
+    // Seen by itself: nobody should have to ask whether the sign-in worked.
+    for (const a of accounts() ?? [])
+      if (a.sign_in && ready(a) && !asked.has(a.id)) {
+        asked.add(a.id);
+        void check(a, true);
+      }
+  });
+  const [signing, setSigning] = createSignal<string[]>([]);
+  /** Looks until the sign-in in the terminal is done, for some minutes. */
+  const until = async (a: Account) => {
+    if (signing().includes(a.id)) return;
+    setSigning([...signing(), a.id]);
+    for (let i = 0; i < 100 && !gone; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      if (gone) return;
+      if (document.visibilityState !== "visible") continue;
+      const r = await check(a, true);
+      if (r.signed_in || r.signed_in === null) break;
+    }
+    setSigning(signing().filter((x) => x !== a.id));
   };
   const signIn = (a: Account) => {
     if (!a.sign_in) return;
@@ -201,6 +231,7 @@ export function AgentsPage(props: {
       kind: "info",
       text: `${a.vendor_title} asks you to sign in, in the terminal below. This app does not see your password.`,
     });
+    void until(a);
   };
   const get = async (a: Account) => {
     const o = a.offer;
@@ -315,9 +346,10 @@ export function AgentsPage(props: {
     if (!a.program) return { text: a.needs ? `Needs ${a.needs}` : "Its program was not found" };
     if (a.needs_tool && !a.tool) return { text: `Needs ${a.needs_tool} on this computer` };
     const w = who()[a.id];
-    if (w === "asked") return { text: "Asking" };
+    if (w === "asked") return { text: "Looking who is signed in" };
     if (w?.signed_in)
       return { text: `Signed in${w.as ? ` as ${w.as}` : ""}${w.plan ? `, ${w.plan}` : ""}` };
+    if (signing().includes(a.id)) return { text: "Waits for your sign-in in the terminal" };
     if (w?.signed_in === false) return { text: w.said || "Not signed in", bad: true };
     if (w) return { text: "It does not say who is signed in; it asks when it is used" };
     return { text: a.running ? "Runs" : "Ready" };
@@ -340,7 +372,7 @@ export function AgentsPage(props: {
         </p>
       </div>
       <Show when={wrong()}>
-        <p class="step-note bad">{wrong()}</p>
+        <p class="s-warn">{wrong()}</p>
       </Show>
       <Group
         title="Accounts"
@@ -366,10 +398,20 @@ export function AgentsPage(props: {
                   </Show>
                 </div>
                 <div class="meta">
+                  <Show when={known(a)?.signed_in}>
+                    <Icon name="check" size={12} class="agents-in" />{" "}
+                  </Show>
                   <span classList={{ "s-warn": !!says(a).bad }}>{says(a).text}</span>
                   <Show when={a.own_sign_in}>. A sign-in of its own</Show>
                   <Show when={a.only_in.length}>. Only in {a.only_in.join(", ")}</Show>
                 </div>
+                <Show when={known(a)?.address}>
+                  {(x) => (
+                    <div class="meta">
+                      Uses the server <span class="mono">{x().host}</span>, set in {tidy(x().from)}
+                    </div>
+                  )}
+                </Show>
               </div>
               <Show when={a.allowed && !a.program && a.offer}>
                 <button
@@ -381,15 +423,15 @@ export function AgentsPage(props: {
                   Get it…
                 </button>
               </Show>
-              <Show when={a.allowed && a.program && (!a.needs_tool || a.tool)}>
-                <Show when={a.sign_in}>
-                  <button type="button" class="btn ghost sm" onClick={() => void check(a)}>
-                    Who is signed in?
-                  </button>
-                  <button type="button" class="btn sm" onClick={() => signIn(a)}>
-                    Sign in…
-                  </button>
-                </Show>
+              <Show when={ready(a) && a.sign_in && known(a) && !known(a)?.signed_in}>
+                <button
+                  type="button"
+                  class="btn sm"
+                  classList={{ primary: known(a)?.signed_in === false }}
+                  onClick={() => signIn(a)}
+                >
+                  Sign in…
+                </button>
               </Show>
               <button
                 type="button"
@@ -411,6 +453,12 @@ export function AgentsPage(props: {
                         run: () => void save("ai.agent", a.id).then(load),
                       },
                       { label: "Change…", disabled: locked, run: () => edit(a) },
+                      ...(ready(a) && a.sign_in
+                        ? [
+                            { label: "Look who is signed in", run: () => void check(a) },
+                            { label: "Sign in as somebody else…", run: () => signIn(a) },
+                          ]
+                        : []),
                       ...(a.running
                         ? [
                             {
@@ -573,14 +621,6 @@ export function AgentsPage(props: {
             </Line>
           )}
         </For>
-        <Line title="Time a lane shows" says="" locked={props.locked("ui.agents.span")}>
-          <Select
-            label="Time a lane shows"
-            value={String(agentPrefs().span)}
-            options={SPANS.map((n) => ({ value: String(n), label: SPAN_NAMES[n] ?? `${n}` }))}
-            onChange={(v) => void saveAgentPref("span", Number(v))}
-          />
-        </Line>
         <Line title="What sends" says="" locked={props.locked("ui.agents.send")}>
           <Select
             label="What sends"

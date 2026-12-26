@@ -9,11 +9,12 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import { relative } from "../editor/navigate";
 import { activeFile, openQuietly } from "../editor/state";
 import { failed, text } from "./access";
-import { agentPrefs, USED, wide } from "./agentPrefs";
+import { agentPrefs, saveAgentPref, USED, wide } from "./agentPrefs";
 import {
   type Asked,
   inOrder,
   joinSteps,
+  type Picture,
   type Piece,
   type Place,
   type Session,
@@ -76,6 +77,8 @@ const [chosen, setChosen] = createSignal(localStorage.getItem("agents.chosen") ?
 /** Bumped to put the cursor where one talks to the session. */
 export const [talkTick, setTalkTick] = createSignal(0);
 export const [searchTick, setSearchTick] = createSignal(0);
+/** The list of sessions lies over the conversation. */
+export const [listOver, setListOver] = createSignal(false);
 
 export const session = (id: string): Session | undefined => state.chats[id];
 export const sessions = (): Session[] => inOrder(Object.values(state.chats));
@@ -254,6 +257,7 @@ export function openAt(id: string, path: string, line?: number | null, quiet = f
     return;
   }
   if (quiet) openQuietly(full);
+  else if (wide() && !agentPrefs().code) void saveAgentPref("code", true);
   void import("../editor/goto").then((g) => {
     if (line) g.goTo(at.root, at.path, line);
     else openView("editor", { props: at });
@@ -329,11 +333,12 @@ export async function undo(id: string, path?: string) {
 export interface Draft {
   text: string;
   pieces: Piece[];
+  pictures: Picture[];
   /** Where a new session works, and which account it gets. */
   root?: string;
   agent?: string;
 }
-const EMPTY: Draft = { text: "", pieces: [] };
+const EMPTY: Draft = { text: "", pieces: [], pictures: [] };
 const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
 export const draftOf = (id: string): Draft => drafts()[id] ?? EMPTY;
 export const setDraft = (id: string, d: Partial<Draft>) =>
@@ -347,6 +352,7 @@ export { chosen };
 export function select(id: string) {
   setChosen(id);
   localStorage.setItem("agents.chosen", id);
+  setListOver(false);
   wantSteps(id);
 }
 export function openAgents() {
@@ -363,6 +369,7 @@ export function newSession() {
 }
 export function searchSessions() {
   if (!wide()) openTool("agents");
+  setListOver(true);
   setSearchTick((n) => n + 1);
 }
 
@@ -373,6 +380,7 @@ export const folderHere = () => repoHere()?.root ?? ws()?.root ?? "";
 export async function start(q: {
   text: string;
   pieces?: Piece[];
+  pictures?: Picture[];
   root?: string;
   agent?: string;
   at?: Place;
@@ -403,6 +411,7 @@ export async function start(q: {
         at: q.at,
         text: q.text,
         pieces: q.pieces ?? [],
+        pictures: q.pictures ?? [],
       },
       60_000,
     );
@@ -417,9 +426,14 @@ export async function start(q: {
   }
 }
 /** Says something to a session; one that works takes it next. */
-export async function say(id: string, words: string, pieces: Piece[] = []): Promise<boolean> {
+export async function say(
+  id: string,
+  words: string,
+  pieces: Piece[] = [],
+  pictures: Picture[] = [],
+): Promise<boolean> {
   try {
-    await call("ai.chat.send", { chat: id, text: words, pieces, wait: false }, 30_000);
+    await call("ai.chat.send", { chat: id, text: words, pieces, pictures, wait: false }, 30_000);
     void turn();
     return true;
   } catch (e) {
@@ -434,7 +448,7 @@ export async function send(): Promise<boolean> {
   if (!d.text.trim()) return false;
   if (id) {
     clearDraft(id);
-    if (await say(id, d.text, d.pieces)) return true;
+    if (await say(id, d.text, d.pieces, d.pictures)) return true;
     setDraft(id, d);
     return false;
   }
@@ -447,9 +461,18 @@ export async function send(): Promise<boolean> {
 /** Stops the turn; what was still to be said comes back into the box. */
 export async function stop(id: string) {
   try {
-    const r = await call<{ waiting: { text: string }[] }>("ai.chat.cancel", { chat: id }, 30_000);
-    const back = r.waiting?.map((w) => w.text).join("\n\n");
-    if (back) setDraft(id, { text: [back, draftOf(id).text].filter(Boolean).join("\n\n") });
+    const r = await call<{ waiting: Draft[] }>("ai.chat.cancel", { chat: id }, 30_000);
+    const d = draftOf(id);
+    const back = [...(r.waiting ?? []), d];
+    if (back.length > 1)
+      setDraft(id, {
+        text: back
+          .map((w) => w.text)
+          .filter(Boolean)
+          .join("\n\n"),
+        pieces: back.flatMap((w) => w.pieces ?? []),
+        pictures: back.flatMap((w) => w.pictures ?? []),
+      });
   } catch (e) {
     failed(e);
   }

@@ -1,4 +1,8 @@
-/** The steps of one session: each a line that opens to its change or its output. */
+/**
+ * A session as a conversation (ADR-0096): what the person said, what the agent
+ * answered, and between them its steps, each a quiet line that opens to its
+ * change or its output.
+ */
 import {
   createEffect,
   createMemo,
@@ -6,13 +10,12 @@ import {
   For,
   Match,
   onCleanup,
-  onMount,
   Show,
   Switch,
 } from "solid-js";
 import { text } from "../core/access";
 import { agentPrefs } from "../core/agentPrefs";
-import { openAt } from "../core/agents";
+import { openAt, say } from "../core/agents";
 import {
   type Asked,
   type Did,
@@ -21,51 +24,77 @@ import {
   type Said,
   type Step,
   stepOf,
+  sumOf,
 } from "../core/agentText";
+import { openSettings } from "../core/commands";
 import { notify } from "../core/notify";
-import { openWeb } from "../core/os";
+import { copyToClipboard, openWeb } from "../core/os";
 import type { DiffHandle } from "../editor/diffKit";
-import { Icon } from "../kit/icons";
+import { diffLines } from "../editor/lineDiff";
+import { FileIcon } from "../kit/fileIcons";
+import { Icon, type IconName } from "../kit/icons";
 import { Markdown } from "../kit/Markdown";
 import { Rows } from "../kit/Rows";
+import { fileKind } from "./fileKinds";
 import "../kit/diff.css";
 
 const web = (url: string) =>
   void openWeb(url).catch((e) => notify({ kind: "error", text: text(e) }));
 
-/** Steps to draw: looking around in one row, and nothing that is said elsewhere. */
-export type Shown = Step | { kind: "looked"; n: number; steps: Did[] };
-/** Fewer in a row than this stand for themselves. */
-const FOLD = 3;
+/** The end of a turn: how long it took, what it said, and what went wrong. */
+export interface End {
+  kind: "end";
+  n: number;
+  reason: string;
+  error: string | null;
+  took: number;
+  /** The last words of the agent, to copy. */
+  words: string;
+  /** What the person had said, to say it again. */
+  asked: string;
+}
+/** Steps to draw: quiet ones in a row as one line, and nothing that is said elsewhere. */
+export type Shown = Step | { kind: "row"; n: number; steps: Did[] } | End;
+const LOUD = ["edit", "delete", "move"];
 export function shownSteps(steps: readonly Step[], whole: boolean, thinking: boolean): Shown[] {
   const out: Shown[] = [];
   let run: Did[] = [];
   const end = () => {
-    if (run.length >= FOLD && !whole) out.push({ kind: "looked", n: run[0]?.n ?? 0, steps: run });
+    if (run.length > 1 && !whole) out.push({ kind: "row", n: run[0]?.n ?? 0, steps: run });
     else out.push(...run);
     run = [];
   };
+  let asked: Said | undefined;
+  let words = "";
   for (const s of steps) {
-    if (
-      s.kind === "did" &&
-      ["read", "search", "fetch"].includes(s.tool) &&
-      s.status === "completed"
-    ) {
+    if (s.kind === "did" && !LOUD.includes(s.tool) && s.status === "completed") {
       run.push(s);
       continue;
     }
-    // The plan stands above the steps, an open question below them.
+    // The plan stands above the box one writes in, an open question there too.
     if (s.kind === "plan" || (s.kind === "asked" && !s.by)) continue;
-    if (s.kind === "said" && !s.text.trim()) continue;
-    if (s.kind === "said" && s.who === "thought" && !thinking && !whole) continue;
-    if (
-      s.kind === "ended" &&
-      !s.error &&
-      !["cancelled", "refusal", "max_tokens"].includes(s.reason)
-    )
-      continue;
+    // What a step was allowed with is told by the step itself.
+    if (s.kind === "asked" && s.by !== "cancelled" && !whole) continue;
+    if (s.kind === "said") {
+      if (!s.text.trim()) continue;
+      if (s.who === "thought" && !thinking && !whole) continue;
+      if (s.who === "person") {
+        asked = s;
+        words = "";
+      } else if (s.who === "agent") words = s.text;
+    }
     end();
-    out.push(s);
+    if (s.kind === "ended")
+      out.push({
+        kind: "end",
+        n: s.n,
+        reason: s.reason,
+        error: s.error,
+        took: asked ? s.at - asked.at : 0,
+        words,
+        asked: asked?.text ?? "",
+      });
+    else out.push(s);
   }
   end();
   return out;
@@ -83,7 +112,7 @@ export function Steps(props: {
   const [more, setMore] = createSignal(0);
   const all = createMemo(() => shownSteps(props.steps, props.whole, agentPrefs().thinking));
   const from = () => Math.max(0, all().length - MOST - more());
-  const last = () => all().findLast((s) => s.kind === "said" && s.who === "agent")?.n;
+  const last = () => all().at(-1)?.n;
   return (
     <>
       <Show when={from() > 0}>
@@ -95,33 +124,24 @@ export function Steps(props: {
         {(s) => (
           <Switch>
             <Match when={s().kind === "said" && (s() as Said)}>
-              {(x) => <Words s={x()} whole={props.whole || x().n === last()} />}
+              {(x) => <Words s={x()} whole={props.whole} live={props.live && x().n === last()} />}
             </Match>
             <Match when={s().kind === "did" && (s() as Did)}>
               {(x) => <Tool s={x()} chat={props.chat} live={props.live} open={props.whole} />}
             </Match>
-            <Match when={s().kind === "looked" && (s() as { steps: Did[] })}>
-              {(x) => <Looked steps={x().steps} chat={props.chat} />}
+            <Match when={s().kind === "row" && (s() as { steps: Did[] })}>
+              {(x) => <Row steps={x().steps} chat={props.chat} />}
             </Match>
             <Match when={s().kind === "asked" && (s() as Asked)}>
               {(x) => (
-                <p class="step-note">
+                <p class="act-note">
                   {x().by === "cancelled" ? "Not answered" : x().answer}
                   {x().by === "setting" ? " (by your settings)" : ""}: {x().title}
                 </p>
               )}
             </Match>
-            <Match when={s().kind === "ended" && (s() as { reason: string; error: string | null })}>
-              {(x) => (
-                <p class="step-note" classList={{ bad: !!x().error }}>
-                  {x().error ||
-                    {
-                      cancelled: "Stopped.",
-                      refusal: "The agent refused to go on.",
-                      max_tokens: "It came to the end of what it can hold.",
-                    }[x().reason]}
-                </p>
-              )}
+            <Match when={s().kind === "end" && (s() as End)}>
+              {(x) => <Foot e={x()} chat={props.chat} last={!props.live && x().n === last()} />}
             </Match>
           </Switch>
         )}
@@ -130,90 +150,199 @@ export function Steps(props: {
   );
 }
 
-/** Words, a few lines of them until one wants all. */
-export function Words(props: { s: Said; whole: boolean }) {
-  let box: HTMLDivElement | undefined;
-  const [open, setOpen] = createSignal(false);
-  const [long, setLong] = createSignal(false);
-  const thought = () => props.s.who === "thought";
-  const all = () => open() || (props.whole && !thought());
-  onMount(() => {
-    if (!box) return;
-    const watch = new ResizeObserver(() => box && setLong(box.scrollHeight > box.clientHeight + 4));
-    watch.observe(box);
-    if (box.firstElementChild) watch.observe(box.firstElementChild);
-    onCleanup(() => watch.disconnect());
-  });
+const WHY: Record<string, string> = {
+  cancelled: "Stopped",
+  refusal: "The agent refused to go on",
+  max_tokens: "It came to the end of what it can hold",
+  max_turn_requests: "It came to its limit of steps",
+};
+function Foot(props: { e: End; chat: string; last: boolean }) {
+  const [copied, setCopied] = createSignal(false);
+  const copy = () =>
+    void copyToClipboard(props.e.words).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1200);
+      },
+      (e) => notify({ kind: "error", text: text(e) }),
+    );
   return (
-    <div class={`step-words ${props.s.who}`}>
-      <div class="step-clip" classList={{ all: all() }} ref={box}>
-        <Show
-          when={props.s.who !== "person"}
-          fallback={<div class="step-mine selectable">{props.s.text}</div>}
-        >
-          <Markdown text={props.s.text} open={web} />
+    <Show
+      when={!props.e.error}
+      fallback={
+        <div class="agent-card trouble" role="alert">
+          <p class="agent-card-head">
+            <Icon name="error" size={15} />
+            <span class="strong">
+              {props.e.reason === "sign_in" ? "This account is not signed in" : "It did not work"}
+            </span>
+          </p>
+          <p class="agent-card-text selectable">{plainError(props.e.error ?? "")}</p>
+          <Show when={props.last}>
+            <div class="agent-card-foot">
+              <Show when={props.e.reason === "sign_in"}>
+                <button type="button" class="btn primary" onClick={() => openSettings("Agents")}>
+                  Sign in
+                </button>
+              </Show>
+              <Show when={props.e.asked}>
+                <button
+                  type="button"
+                  class="btn"
+                  onClick={() => void say(props.chat, props.e.asked)}
+                >
+                  <Icon name="reload" size={13} /> Try again
+                </button>
+              </Show>
+            </div>
+          </Show>
+        </div>
+      }
+    >
+      <div class="said-foot" classList={{ last: props.last }}>
+        <Show when={WHY[props.e.reason]}>
+          <span>{WHY[props.e.reason]}</span>
+        </Show>
+        <Show when={props.e.took >= 1000}>
+          <span class="num" title="How long it took">
+            {lasted(props.e.took)}
+          </span>
+        </Show>
+        <Show when={props.e.words}>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Copy the answer"
+            aria-label="Copy the answer"
+            onClick={copy}
+          >
+            <Icon name={copied() ? "check" : "copy"} size={13} />
+          </button>
         </Show>
       </div>
-      <For each={props.s.pieces ?? []}>{(p) => <PieceRow title={p.title} text={p.text} />}</For>
-      <Show when={long() || open()}>
+    </Show>
+  );
+}
+
+/** Words: the person's in a box at the right, the agent's as a text, its thinking folded. */
+export function Words(props: { s: Said; whole: boolean; live?: boolean }) {
+  return (
+    <Switch>
+      <Match when={props.s.who === "person"}>
+        <Mine s={props.s} />
+      </Match>
+      <Match when={props.s.who === "thought"}>
+        <Thought s={props.s} whole={props.whole} live={!!props.live} />
+      </Match>
+      <Match when={props.s.who === "agent"}>
+        <div class="said">
+          <Markdown text={props.s.text} open={web} code />
+        </div>
+      </Match>
+    </Switch>
+  );
+}
+
+/** The kind of the file a piece is of, or a plain sheet. */
+export function PieceIcon(props: { name: string }) {
+  const file = () => /^[^\s,]+\.\w+/.exec(props.name)?.[0];
+  return (
+    <Show when={file()} fallback={<Icon name="file" size={13} />}>
+      {(f) => <FileIcon kind={fileKind(f())} size={14} />}
+    </Show>
+  );
+}
+
+function Mine(props: { s: Said }) {
+  const [open, setOpen] = createSignal<string>();
+  const long = () => props.s.text.length > 1200 || props.s.text.split("\n").length > 14;
+  const [all, setAll] = createSignal(false);
+  return (
+    <div class="mine">
+      <Show when={props.s.pieces?.length || props.s.pictures?.length}>
+        <div class="mine-with">
+          <For each={props.s.pictures ?? []}>
+            {(p) => (
+              <span class="say-piece">
+                <Icon name="file" size={13} />
+                <span class="truncate">{p}</span>
+              </span>
+            )}
+          </For>
+          <For each={props.s.pieces ?? []}>
+            {(p) => (
+              <button
+                type="button"
+                class="say-piece"
+                aria-expanded={open() === p.title}
+                onClick={() => setOpen(open() === p.title ? undefined : p.title)}
+              >
+                <PieceIcon name={p.title} />
+                <span class="truncate">{p.title}</span>
+              </button>
+            )}
+          </For>
+        </div>
+        <Show when={props.s.pieces?.find((p) => p.title === open())}>
+          {(p) => <pre class="act-out selectable">{p().text}</pre>}
+        </Show>
+      </Show>
+      <div class="mine-text selectable" classList={{ cut: long() && !all() }}>
+        {props.s.text}
+      </div>
+      <Show when={long()}>
         <button
           type="button"
           class="step-more"
-          aria-expanded={open()}
-          onClick={() => setOpen(!open())}
+          aria-expanded={all()}
+          onClick={() => setAll(!all())}
         >
-          {open() ? "Less" : "More"}
+          {all() ? "Less" : "More"}
         </button>
       </Show>
     </div>
   );
 }
 
-function PieceRow(props: { title: string; text: string }) {
-  const [open, setOpen] = createSignal(false);
+function Thought(props: { s: Said; whole: boolean; live: boolean }) {
+  const [open, setOpen] = createSignal<boolean>();
+  const isOpen = () => open() ?? props.whole;
+  const took = () => (props.s.until ?? props.s.at) - props.s.at;
   return (
-    <div class="step">
+    <div class="act">
       <button
         type="button"
-        class="step-row"
-        aria-expanded={open()}
-        onClick={() => setOpen(!open())}
+        class="act-row"
+        aria-expanded={isOpen()}
+        onClick={() => setOpen(!isOpen())}
       >
-        <Icon name="chevron" size={12} class={open() ? "" : "turn-right"} />
-        <span class="truncate">{props.title}</span>
+        <Icon name="bulb" size={14} />
+        <span class="truncate">
+          {props.live ? "Thinking" : took() >= 1000 ? `Thought for ${lasted(took())}` : "Thought"}
+        </span>
+        <Icon name="chevron" size={12} class={isOpen() ? "act-turn" : "act-turn turn-right"} />
       </button>
-      <Show when={open()}>
-        <pre class="step-out selectable">{props.text}</pre>
+      <Show when={isOpen()}>
+        <div class="act-in thought">
+          <Markdown text={props.s.text} open={web} />
+        </div>
       </Show>
     </div>
   );
 }
 
-function Looked(props: { steps: Did[]; chat: string }) {
+/** Quiet steps one after the other, as one line. */
+function Row(props: { steps: Did[]; chat: string }) {
   const [open, setOpen] = createSignal(false);
-  const files = () =>
-    new Set(props.steps.flatMap((s) => (s.tool === "read" ? s.files.map((f) => f.path) : []))).size;
-  const searches = () => props.steps.filter((s) => s.tool !== "read").length;
-  const says = () =>
-    [
-      files() ? `Read ${files()} ${files() === 1 ? "file" : "files"}` : "",
-      searches() ? `${files() ? "searched" : "Searched"} ${searches()} times` : "",
-    ]
-      .filter(Boolean)
-      .join(", ") || `Looked around, ${props.steps.length} steps`;
   return (
-    <div class="step">
-      <button
-        type="button"
-        class="step-row"
-        aria-expanded={open()}
-        onClick={() => setOpen(!open())}
-      >
-        <Icon name="chevron" size={12} class={open() ? "" : "turn-right"} />
-        <span class="grow truncate">{says()}</span>
+    <div class="act">
+      <button type="button" class="act-row" aria-expanded={open()} onClick={() => setOpen(!open())}>
+        <Icon name="list" size={14} />
+        <span class="truncate">{sumOf(props.steps)}</span>
+        <Icon name="chevron" size={12} class={open() ? "act-turn" : "act-turn turn-right"} />
       </button>
       <Show when={open()}>
-        <div class="step-inner">
+        <div class="act-in">
           <Rows each={props.steps} by={(s) => String(s.n)}>
             {(s) => <Tool s={s()} chat={props.chat} live={false} open={false} />}
           </Rows>
@@ -223,76 +352,146 @@ function Looked(props: { steps: Did[]; chat: string }) {
   );
 }
 
+const SIGN: Record<string, IconName> = {
+  read: "file",
+  search: "search",
+  fetch: "outside",
+  edit: "edit",
+  delete: "trash",
+  move: "follow",
+  execute: "terminal",
+};
+/** Lines added and taken away by a step, as far as it told them. */
+function sizeOf(out: readonly Out[]): { added: number; removed: number } | undefined {
+  const told = out.filter((o) => o.path && (o.old != null || o.new != null));
+  if (!told.length) return;
+  const lines = (t: string | null | undefined) => (t ? t.replace(/\n$/, "").split("\n") : []);
+  let added = 0;
+  let removed = 0;
+  for (const o of told)
+    for (const e of diffLines(lines(o.old), lines(o.new))) {
+      removed += e.a[1] - e.a[0];
+      added += e.b[1] - e.b[0];
+    }
+  return { added, removed };
+}
+
+/** So many lines more and less; what is none is not told. */
+export function Size(props: { added: number; removed: number }) {
+  return (
+    <>
+      <Show when={props.added}>
+        <span class="n-add">+{props.added}</span>
+      </Show>
+      <Show when={props.removed}>
+        <span class="n-del">−{props.removed}</span>
+      </Show>
+    </>
+  );
+}
+
+const DOES: Record<string, string> = {
+  Read: "Reading",
+  Edited: "Editing",
+  Deleted: "Deleting",
+  Moved: "Moving",
+  Searched: "Searching",
+  Fetched: "Fetching",
+  Ran: "Running",
+};
+/** What a program said, without the words of the way it came. */
+export const plainError = (t: string) => {
+  const say = t.replace(/^the turn failed: /i, "").replace(/^server error -?\d+: /i, "");
+  return say.charAt(0).toUpperCase() + say.slice(1);
+};
+
 function Tool(props: { s: Did; chat: string; live: boolean; open: boolean }) {
   const s = () => props.s;
   const [open, setOpen] = createSignal<boolean>();
-  const isOpen = () => open() ?? (props.open && s().tool === "edit");
+  const loud = () => LOUD.includes(s().tool);
+  const isOpen = () => open() ?? (props.open && loud());
   const what = createMemo(() => stepOf(s()));
   const works = () => props.live && !["completed", "failed"].includes(s().status);
-  const first = () =>
-    s().files[0] ?? (diffs()[0]?.path ? { path: diffs()[0]?.path ?? "" } : undefined);
   const diffs = () => s().out.filter((o) => o.path);
   const texts = () => s().out.filter((o) => !o.path && o.text?.trim());
+  const first = () =>
+    s().files[0] ?? (diffs()[0]?.path ? { path: diffs()[0]?.path ?? "" } : undefined);
   const more = () => s().out.length > 0 || typeof s().input?.command === "string";
   const took = () => (s().until ? (s().until ?? 0) - s().at : 0);
+  const size = createMemo(() => (loud() ? sizeOf(s().out) : undefined));
+  const go = () => {
+    const f = first();
+    if (f) openAt(props.chat, f.path, "line" in f ? f.line : undefined);
+  };
   return (
-    <div class="step" classList={{ failed: s().status === "failed" }}>
-      <div class="step-line">
+    <div class="act" classList={{ loud: loud(), failed: s().status === "failed" }}>
+      <div class="act-line">
         <button
           type="button"
-          class="step-row"
+          class="act-row"
           aria-expanded={more() ? isOpen() : undefined}
           title={s().title}
-          onClick={() => {
-            const f = first();
-            if (more()) setOpen(!isOpen());
-            else if (f) openAt(props.chat, f.path, "line" in f ? f.line : undefined);
-          }}
+          onClick={() => (more() ? setOpen(!isOpen()) : go())}
         >
           <Show when={!works()} fallback={<span class="busy-ring" />}>
-            <Icon
-              name={s().status === "failed" ? "error" : "chevron"}
-              size={12}
-              class={isOpen() || s().status === "failed" ? "" : more() ? "turn-right" : "step-flat"}
-            />
+            <Show
+              when={loud() && first()}
+              fallback={
+                <Icon
+                  name={s().status === "failed" ? "error" : (SIGN[s().tool] ?? "evaluate")}
+                  size={14}
+                />
+              }
+            >
+              {(f) => <FileIcon kind={fileKind(f().path.split(/[\\/]/).pop() ?? "")} />}
+            </Show>
           </Show>
           <Show when={what().verb}>
-            <span class="step-verb">{what().verb}</span>
+            <span class="act-verb">
+              {works() ? (DOES[what().verb] ?? what().verb) : what().verb}
+            </span>
           </Show>
-          <span class="grow truncate" classList={{ mono: what().code }}>
+          <span class="truncate act-about" classList={{ mono: what().code && !loud() }}>
             {what().about}
           </span>
-          <Show when={took() >= 1000}>
+          <Show when={size()}>
+            {(n) => (
+              <span class="num act-size">
+                <Size {...n()} />
+              </span>
+            )}
+          </Show>
+          <Show when={took() >= 2000 && !loud()}>
             <span class="meta num">{lasted(took())}</span>
+          </Show>
+          <Show when={more()}>
+            <Icon name="chevron" size={12} class={isOpen() ? "act-turn" : "act-turn turn-right"} />
           </Show>
         </button>
         <Show when={first()}>
           {(f) => (
             <button
               type="button"
-              class="icon-btn step-go"
-              title="Open the file"
+              class="icon-btn act-go"
+              title="Show it in the editor"
               aria-label={`Open ${f().path.split(/[\\/]/).pop()}`}
-              onClick={() => {
-                const x = f();
-                openAt(props.chat, x.path, "line" in x ? x.line : undefined);
-              }}
+              onClick={go}
             >
-              <Icon name="outside" size={12} />
+              <Icon name="outside" size={13} />
             </button>
           )}
         </Show>
       </div>
       <Show when={isOpen()}>
-        <div class="step-inner">
+        <div class="act-in">
           <Show when={s().tool === "execute" && typeof s().input?.command === "string"}>
-            <pre class="step-out command selectable">{String(s().input?.command)}</pre>
+            <pre class="act-out command selectable">{String(s().input?.command)}</pre>
           </Show>
           <For each={diffs()}>
             {(d) => <Change d={d} line={s().files.find((f) => f.path === d.path)?.line ?? 1} />}
           </For>
           <For each={texts()}>
-            {(o) => <pre class="step-out selectable">{o.text?.replace(/\n+$/, "")}</pre>}
+            {(o) => <pre class="act-out selectable">{o.text?.replace(/\n+$/, "")}</pre>}
           </For>
         </div>
       </Show>
@@ -326,8 +525,8 @@ function Change(props: { d: Out; line: number }) {
     handle?.destroy();
   });
   return (
-    <Show when={said()} fallback={<p class="step-note">The change is too long to show here.</p>}>
-      <div class="diff-host step-diff" ref={host} />
+    <Show when={said()} fallback={<p class="act-note">The change is too long to show here.</p>}>
+      <div class="diff-host act-diff" ref={host} />
     </Show>
   );
 }

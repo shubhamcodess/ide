@@ -3,6 +3,7 @@
  * never becomes HTML by itself, tags in it go through a short list, and
  * nothing is asked from the web.
  */
+import { copyToClipboard } from "../../core/os";
 import { iconElement } from "../icons";
 import {
   attr,
@@ -195,7 +196,7 @@ export function copyButton(code: () => string): HTMLElement {
   b.type = "button";
   b.addEventListener("click", (e) => {
     e.stopPropagation();
-    void navigator.clipboard.writeText(code()).then(
+    void copyToClipboard(code()).then(
       () => {
         b.textContent = "Copied";
         setTimeout(() => {
@@ -295,7 +296,9 @@ function one(
       return el("hr");
     case "code": {
       const code = textOf(text, b).text;
-      return el("pre", "", ways.paint ? ways.paint(code, b.lang ?? "") : code);
+      const pre = el("pre", "", ways.paint ? ways.paint(code, b.lang ?? "") : code);
+      if (b.lang) pre.dataset.lang = b.lang;
+      return pre;
     }
     case "table":
       return el("div", "doc-table", drawTable(text, b, ways, refs));

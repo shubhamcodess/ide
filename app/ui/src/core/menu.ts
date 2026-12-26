@@ -15,6 +15,8 @@ export interface MenuItem {
   code?: string;
   /** Quiet text at the right, such as a file and line. */
   meta?: string;
+  /** A quiet second line: what this choice is good for. */
+  about?: string;
   /** A command id: shows its key, and runs it unless `run` says what to do. */
   command?: string;
   /** A key that is not in the keymap: the system's own, such as that of Copy. */
@@ -38,6 +40,8 @@ export const [contextMenu, setContextMenu] = createSignal<{
   items: MenuEntry[];
   /** At least this wide: a list under the box it belongs to. */
   width?: number;
+  /** Without room below, it ends here: over the box it belongs to. */
+  above?: number;
   /** Gets the keyboard back when the menu goes. */
   back?: HTMLElement;
 } | null>(null);
@@ -50,7 +54,7 @@ export function openContextMenu(
   x: number,
   y: number,
   items: MenuEntry[],
-  more?: { width?: number; back?: HTMLElement },
+  more?: { width?: number; above?: number; back?: HTMLElement },
 ) {
   setContextMenu({ x, y, items: cleanMenu(items), ...more });
 }

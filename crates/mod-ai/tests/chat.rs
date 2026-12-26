@@ -318,6 +318,23 @@ async fn unknown_agents_and_auth() {
         .await
         .contains("no agent `nobody`")
     );
+    // This one never said that it can see pictures.
+    let c = call(
+        &k,
+        "ai.chat.start",
+        json!({ "agent": "test", "root": repo }),
+    )
+    .await;
+    let picture = json!({ "name": "a.png", "mime": "image/png", "data": "iVBORw0KGgo=" });
+    assert!(
+        err(
+            &k,
+            "ai.chat.send",
+            json!({ "chat": c["chat"], "text": "see", "pictures": [picture] })
+        )
+        .await
+        .contains("does not take pictures")
+    );
     let a = call(
         &k,
         "ai.chat.authenticate",

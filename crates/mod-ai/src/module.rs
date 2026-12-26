@@ -18,7 +18,8 @@ use crate::instructions;
 use crate::kinds::{self, Vendor};
 use crate::peer::{fail, lock, millis};
 use crate::providers::{self, Kind, Provider};
-use crate::session::{About, Chat, Piece, Place, Say, Store, now, title_of};
+use crate::reach;
+use crate::session::{About, Chat, Picture, Piece, Place, Say, Store, now, title_of};
 
 /// Commands this module contributes.
 pub const COMMANDS: &[&str] = &[
@@ -212,6 +213,8 @@ struct ChatStart {
     text: Option<String>,
     #[serde(default)]
     pieces: Vec<Piece>,
+    #[serde(default)]
+    pictures: Vec<Picture>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -439,6 +442,7 @@ impl Inner {
             Agent::start(
                 ctx,
                 id,
+                provider.vendor,
                 &command,
                 Self::memory(ctx),
                 Arc::clone(&self.store),
@@ -741,12 +745,15 @@ impl Inner {
         let (Some(words), Some(tool)) = (p.vendor.signed(), p.tool(tools.as_deref())) else {
             return Ok(json!({ "signed_in": null }));
         };
+        let env = p.environment(ctx.data_dir("agents").as_deref(), &[&tool]);
+        // Set by a file, it also decides whose sign-in counts.
+        let address = reach::address(p.vendor, &env, None).filter(|a| a.from.is_some());
         let r = ctx
             .run_job(plugin_sdk::JobSpec {
                 name: format!("agent-who-{id}"),
                 args: words.iter().map(|w| (*w).to_owned()).collect(),
                 cwd: None,
-                env: p.environment(ctx.data_dir("agents").as_deref(), &[&tool]),
+                env,
                 program: tool,
                 timeout_ms: 20_000,
                 memory_bytes: Self::memory(ctx),
@@ -756,7 +763,9 @@ impl Inner {
         if r.timed_out {
             return Ok(json!({ "signed_in": null }));
         }
-        Ok(kinds::who(p.vendor, r.success(), &r.output))
+        let mut who = kinds::who(p.vendor, r.success(), &r.output);
+        who["address"] = json!(address);
+        Ok(who)
     }
 
     /// Gets an agent's program after the person said yes.
@@ -1048,7 +1057,7 @@ impl Inner {
         });
         let say = Say {
             text: commit::prompt(diff, ticket_title),
-            pieces: Vec::new(),
+            ..Say::default()
         };
         let answer = tokio::time::timeout(SUMMARY_TIMEOUT, async {
             agent.open(&chat).await?;
@@ -1254,6 +1263,7 @@ impl Module for AiModule {
                 let mut q: ChatStart = params(p)?;
                 let text = q.text.take().filter(|t| !t.trim().is_empty());
                 let pieces = std::mem::take(&mut q.pieces);
+                let pictures = std::mem::take(&mut q.pictures);
                 let started = inner.start_chat(ctx, q).await?;
                 let chat = started["chat"].as_str().unwrap_or_default().to_owned();
                 if let Some(text) = text {
@@ -1261,7 +1271,15 @@ impl Module for AiModule {
                         inner.store.forget(&chat);
                         return Err(e);
                     }
-                    inner.go(ctx, chat, Say { text, pieces });
+                    inner.go(
+                        ctx,
+                        chat,
+                        Say {
+                            text,
+                            pieces,
+                            pictures,
+                        },
+                    );
                 }
                 Ok(started)
             }
