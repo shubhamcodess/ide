@@ -21,9 +21,11 @@ import { loadMarks } from "./core/marks";
 import { loadPrefs } from "./core/prefs";
 import { connect, discover, noDaemon, status } from "./core/rpc";
 import { loadTrust } from "./core/trust";
+import { hearErrors } from "./core/windowErrors";
 import { applyTheme, loadAppearance } from "./kit/theme";
 
 applyTheme(loadAppearance());
+hearErrors();
 void discover().then((ep) => (ep ? connect(ep) : noDaemon()));
 // Preferences live in the daemon: reload them on every (re)connect.
 createRoot(() =>

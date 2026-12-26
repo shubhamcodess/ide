@@ -80,7 +80,8 @@ The agent is a participant, like a colleague in a shared editor (ADR-0032). It i
 way a person would be, never as magic:
 
 - It is named in text: `agent:copilot`, or the session title. No icon beyond the plain
-  *agent* glyph from the icon set (a simple head-and-shoulders outline shared with people).
+  *agent* glyph from the icon set (a prompt in a soft shape: a program that is told what to do; people keep
+  the head-and-shoulders outline).
 - It owns one semantic colour, `--c-agent`, used only for its marks:
   - its caret, with a square name tag (`agent`) like any collaborator's cursor;
   - its pending edits: a background tint on the lines and the line numbers in agent colour.

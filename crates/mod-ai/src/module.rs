@@ -426,15 +426,18 @@ impl Inner {
         let provider = Self::agent_provider(ctx, id)?;
         providers::check(ctx, id, provider.vendor)?;
         let _starting = self.agent_start.lock().await;
+        let agents = ctx.data_dir("agents");
+        let command = provider.start(agents.as_deref(), ctx.data_dir("toolchains").as_deref())?;
         let existing = lock(&self.agents).get(id).cloned();
         if let Some(a) = existing {
-            if a.peer().alive(ctx) {
+            // Its account was changed: the process still has the sign-in and
+            // the program of before. One at work is left to finish.
+            let same = *a.command() == command || a.peer().at_work();
+            if same && a.peer().alive(ctx) {
                 return Ok(a);
             }
             self.drop_agent(ctx, id).await;
         }
-        let agents = ctx.data_dir("agents");
-        let command = provider.start(agents.as_deref(), ctx.data_dir("toolchains").as_deref())?;
         if let Some((_, dir)) = provider.home(agents.as_deref()) {
             crate::session::own_dir(&dir).map_err(|e| fail(format!("{}: {e}", dir.display())))?;
         }

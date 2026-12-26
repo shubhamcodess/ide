@@ -66,6 +66,14 @@
   padding: 0 var(--sp-3);
   border-bottom: var(--line-w) solid var(--c-line);
 }
+.agents-list-top > h2 {
+  margin: 0;
+  font-size: var(--fs-3);
+  font-weight: var(--w-label);
+}
+.agents-view .sessions {
+  background: var(--c-canvas);
+}
 .agents-back {
   flex: 0 1 auto;
   min-width: 0;
@@ -74,15 +82,16 @@
 .sessions-head {
   display: flex;
   flex: none;
-  flex-direction: column;
   gap: var(--sp-3);
   padding: var(--sp-4) var(--sp-4) var(--sp-2);
 }
 .sessions-new {
-  width: 100%;
+  flex: none;
 }
 .sessions-find {
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: var(--sp-3);
   height: var(--control-h);
@@ -132,17 +141,17 @@
   position: relative;
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
-  gap: 1px var(--sp-2);
+  gap: 2px var(--sp-3);
   align-items: center;
-  padding: 5px var(--sp-3);
+  padding: 7px var(--sp-3);
   border-radius: var(--radius-control);
   line-height: 18px;
 }
 .session:hover {
-  background: var(--glass-hover);
+  background: color-mix(in oklab, var(--c-fg) 5%, transparent);
 }
 .session.on {
-  background: var(--glass);
+  background: color-mix(in oklab, var(--c-fg) 9%, transparent);
 }
 .session:focus-visible {
   outline: 1px solid var(--c-accent);
@@ -157,6 +166,9 @@
 .session-title {
   color: var(--c-fg);
 }
+.session.news .session-title {
+  font-weight: var(--w-label);
+}
 .session-time,
 .session-about {
   color: var(--c-fg-3);
@@ -166,10 +178,15 @@
 .session-about {
   grid-column: 2 / -1;
 }
-.session[data-state="asks"] .session-about {
+.session-about > span:not(:first-child)::before {
+  margin: 0 5px;
+  color: var(--c-line-strong);
+  content: "·";
+}
+.session[data-state="asks"] .session-state {
   color: var(--c-warn);
 }
-.session[data-state="failed"] .session-about {
+.session[data-state="failed"] .session-state {
   color: var(--c-danger);
 }
 .session-more {
@@ -607,6 +624,11 @@
 .act-out.command:has(+ .act-out) {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
+}
+.act-diff .cm-gutters {
+  border-right: 0;
+  background: transparent;
+  color: var(--c-fg-3);
 }
 .diff-host.act-diff {
   max-height: 340px;
@@ -1121,4 +1143,60 @@ button.say-piece:hover {
   color: var(--c-fg-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* ---- What agents did */
+.activity {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+}
+.activity-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.activity-body > .vlist {
+  min-width: 0;
+}
+.deed {
+  gap: var(--sp-3);
+  width: 100%;
+}
+.deed-at {
+  flex: none;
+  min-width: 68px;
+}
+.deed-verb {
+  flex: none;
+  min-width: 58px;
+  color: var(--c-fg-2);
+}
+.deed-about {
+  flex: 1;
+  min-width: 60px;
+}
+.deed-note {
+  flex: none;
+  max-width: 180px;
+}
+.deed-from {
+  flex: 0 1 180px;
+}
+.deed.bad > :is(.icon, .deed-note) {
+  color: var(--c-danger);
+}
+.activity-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-5) var(--sp-5);
+  overflow: auto;
+  background: var(--c-canvas);
+}
+.activity-detail-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 28px;
 }

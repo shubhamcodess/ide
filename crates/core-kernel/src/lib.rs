@@ -195,6 +195,9 @@ struct Services {
     /// Set once the plugin host exists, for module-to-module calls.
     host: std::sync::OnceLock<std::sync::Weak<PluginHost>>,
     supervisor: Supervisor,
+    /// Jobs by id: one of a name at a time, from its start until its output
+    /// is read, which the next run throws away.
+    jobs: Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     secrets: Arc<dyn SecretStore>,
     recorder: Recorder,
     settings: Arc<RwLock<Settings>>,
@@ -278,6 +281,16 @@ impl HostServices for Services {
         module_id: &str,
         spec: plugin_sdk::JobSpec,
     ) -> Result<plugin_sdk::JobResult, String> {
+        let turn = {
+            let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+            // Those nobody holds any more are done.
+            jobs.retain(|_, j| Arc::strong_count(j) > 1);
+            Arc::clone(jobs.entry(job_id(module_id, &spec.name)?).or_default())
+        };
+        let asked = std::time::Duration::from_millis(spec.timeout_ms.max(1));
+        let _turn = tokio::time::timeout(asked, turn.lock())
+            .await
+            .map_err(|_| format!("`{}` is still running for somebody else", spec.name))?;
         run_job(&self.supervisor, module_id, spec).await
     }
 
@@ -599,6 +612,7 @@ impl Kernel {
         let services = Arc::new(Services {
             host: std::sync::OnceLock::new(),
             supervisor: supervisor.clone(),
+            jobs: Mutex::default(),
             secrets: config.secrets,
             recorder: recorder.clone(),
             settings: Arc::clone(&settings),

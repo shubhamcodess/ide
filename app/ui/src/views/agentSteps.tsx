@@ -14,8 +14,9 @@ import {
   Switch,
 } from "solid-js";
 import { text } from "../core/access";
+import { signIn } from "../core/accounts";
 import { agentPrefs } from "../core/agentPrefs";
-import { openAt, say } from "../core/agents";
+import { nameOf, openAt, say, session } from "../core/agents";
 import {
   type Asked,
   type Did,
@@ -26,7 +27,6 @@ import {
   stepOf,
   sumOf,
 } from "../core/agentText";
-import { openSettings } from "../core/commands";
 import { notify } from "../core/notify";
 import { copyToClipboard, openWeb } from "../core/os";
 import type { DiffHandle } from "../editor/diffKit";
@@ -157,6 +157,7 @@ const WHY: Record<string, string> = {
   max_turn_requests: "It came to its limit of steps",
 };
 function Foot(props: { e: End; chat: string; last: boolean }) {
+  const agent = () => session(props.chat)?.agent ?? "";
   const [copied, setCopied] = createSignal(false);
   const copy = () =>
     void copyToClipboard(props.e.words).then(
@@ -174,14 +175,16 @@ function Foot(props: { e: End; chat: string; last: boolean }) {
           <p class="agent-card-head">
             <Icon name="error" size={15} />
             <span class="strong">
-              {props.e.reason === "sign_in" ? "This account is not signed in" : "It did not work"}
+              {props.e.reason === "sign_in"
+                ? `${nameOf(agent())} is not signed in`
+                : "It did not work"}
             </span>
           </p>
           <p class="agent-card-text selectable">{plainError(props.e.error ?? "")}</p>
           <Show when={props.last}>
             <div class="agent-card-foot">
               <Show when={props.e.reason === "sign_in"}>
-                <button type="button" class="btn primary" onClick={() => openSettings("Agents")}>
+                <button type="button" class="btn primary" onClick={() => void signIn(agent())}>
                   Sign in
                 </button>
               </Show>
@@ -352,7 +355,7 @@ function Row(props: { steps: Did[]; chat: string }) {
   );
 }
 
-const SIGN: Record<string, IconName> = {
+export const SIGN: Record<string, IconName> = {
   read: "file",
   search: "search",
   fetch: "outside",
@@ -413,7 +416,6 @@ function Tool(props: { s: Did; chat: string; live: boolean; open: boolean }) {
   const what = createMemo(() => stepOf(s()));
   const works = () => props.live && !["completed", "failed"].includes(s().status);
   const diffs = () => s().out.filter((o) => o.path);
-  const texts = () => s().out.filter((o) => !o.path && o.text?.trim());
   const first = () =>
     s().files[0] ?? (diffs()[0]?.path ? { path: diffs()[0]?.path ?? "" } : undefined);
   const more = () => s().out.length > 0 || typeof s().input?.command === "string";
@@ -484,18 +486,28 @@ function Tool(props: { s: Did; chat: string; live: boolean; open: boolean }) {
       </div>
       <Show when={isOpen()}>
         <div class="act-in">
-          <Show when={s().tool === "execute" && typeof s().input?.command === "string"}>
-            <pre class="act-out command selectable">{String(s().input?.command)}</pre>
-          </Show>
-          <For each={diffs()}>
-            {(d) => <Change d={d} line={s().files.find((f) => f.path === d.path)?.line ?? 1} />}
-          </For>
-          <For each={texts()}>
-            {(o) => <pre class="act-out selectable">{o.text?.replace(/\n+$/, "")}</pre>}
-          </For>
+          <Inside s={s()} />
         </div>
       </Show>
     </div>
+  );
+}
+
+/** What a step did in full: its command, its changes and what came out. */
+export function Inside(props: { s: Did }) {
+  const s = () => props.s;
+  return (
+    <>
+      <Show when={s().tool === "execute" && typeof s().input?.command === "string"}>
+        <pre class="act-out command selectable">{String(s().input?.command)}</pre>
+      </Show>
+      <For each={s().out.filter((o) => o.path)}>
+        {(d) => <Change d={d} line={s().files.find((f) => f.path === d.path)?.line ?? 1} />}
+      </For>
+      <For each={s().out.filter((o) => !o.path && o.text?.trim())}>
+        {(o) => <pre class="act-out selectable">{o.text?.replace(/\n+$/, "")}</pre>}
+      </For>
+    </>
   );
 }
 

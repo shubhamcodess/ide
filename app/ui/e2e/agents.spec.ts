@@ -28,6 +28,9 @@ class Daemon {
   chats: P[] = [];
   steps: Record<string, P[]> = {};
   changed = true;
+  /** The company's account is all there is, and one's own waits for a sign-in. */
+  only = false;
+  inside = false;
   settings: Record<string, unknown> = {};
   rev = 1;
   of = (command: string) => this.asked.filter(([c]) => c === command).map(([, p]) => p);
@@ -73,11 +76,22 @@ class Daemon {
         return {
           accounts: [
             account("claude", "Claude Code"),
-            account("claude-company", "Claude, company", { own_sign_in: true }),
+            ...(this.only
+              ? []
+              : [account("claude-company", "Claude, company", { own_sign_in: true })]),
+            ...Object.entries(
+              ((this.settings.ai as P)?.agents ?? {}) as Record<string, { name: string }>,
+            ).map(([id, a]) => account(id, a.name, { own_sign_in: true })),
           ],
           default: "claude",
         };
       case "ai.account.check":
+        if (this.only && p.agent === "claude")
+          return {
+            signed_in: true,
+            address: { host: "ai.company.example", from: "/home/me/.claude/settings.json" },
+          };
+        if (this.only && !this.inside) return { signed_in: false };
         return { signed_in: true, as: "someone@example.com", plan: "team" };
       case "ai.chat.watch": {
         for (let i = 0; i < 20 && Number(p.rev) >= this.rev; i++)
@@ -258,7 +272,7 @@ test("accounts and what is allowed are set in Settings", async ({ page }) => {
   await accounts.getByRole("textbox", { name: "Only in" }).fill("/pretend/own\nacme");
   await accounts.getByRole("button", { name: "Add", exact: true }).click();
   await expect
-    .poll(() => daemon.of("settings.set").find((p) => p.key === "ai.agents.claude-private")?.value)
+    .poll(() => daemon.of("settings.set").find((p) => p.key === "ai.agents.claude_private")?.value)
     .toEqual({
       kind: "claude",
       name: "Claude, private",
@@ -271,4 +285,64 @@ test("accounts and what is allowed are set in Settings", async ({ page }) => {
     .poll(() => daemon.of("settings.set").find((p) => p.key === "ai.allow")?.value)
     .toEqual(["edit"]);
   await expect(page.getByRole("switch", { name: "Edit files" })).toBeChecked();
+});
+
+test("one's own subscription goes beside the account of a company", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.only = true;
+  await openWith(page, daemon);
+  await page.evaluate(async () =>
+    (await import("/src/core/commands.ts" as string)).openSettings("Agents"),
+  );
+  const accounts = page.getByRole("region", { name: "Accounts" });
+  await expect(accounts).toContainText("ai.company.example");
+  await accounts.getByRole("button", { name: "Use my own" }).click();
+  await page.getByText("Another Claude Code account").click();
+  await expect(accounts).toContainText("Waits for your sign-in");
+  expect(daemon.of("settings.set").find((p) => p.key === "ai.agents.claude_personal")?.value).toEqual({
+    kind: "claude",
+    name: "Claude Code, personal",
+    own_sign_in: true,
+    only_in: [],
+  });
+  daemon.inside = true;
+  await expect(accounts).toContainText("Signed in as someone@example.com, team");
+  await expect(accounts).toContainText("ai.company.example");
+  await expect
+    .poll(() => daemon.of("settings.set").find((p) => p.key === "ai.agent")?.value)
+    .toBe("claude_personal");
+
+  // A changed name is saved, and the page says so.
+  await accounts.getByRole("button", { name: "More for Claude Code, personal" }).click();
+  await page.getByText("Change…").click();
+  await accounts.getByRole("textbox", { name: "Name" }).fill("Claude, mine");
+  await accounts.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Claude, mine is saved.")).toBeVisible();
+  await expect(accounts.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  await expect(accounts).toContainText("Claude, mine");
+});
+
+test("what agents did is listed at the bottom", async ({ page }) => {
+  const daemon = new Daemon();
+  const c = daemon.chat({});
+  const did = (n: number, more: P) => ({
+    ...{ kind: "did", n, at: n * 1000, until: n * 1000, rev: ++daemon.rev, call: `t${n}` },
+    ...{ title: "x", status: "completed", files: [], out: [], input: null },
+    ...more,
+  });
+  daemon.steps[c.chat] = [
+    did(1, { tool: "edit", files: [{ path: "/pretend/shop/Prices.java" }] }),
+    did(2, {
+      ...{ tool: "execute", status: "failed", input: { command: "mvn test" } },
+      out: [{ text: "Tests run: 1, Failures: 1" }],
+    }),
+  ];
+  await openWith(page, daemon);
+  await page.getByRole("button", { name: "Agent activity" }).first().click();
+  const list = page.getByRole("listbox", { name: "What the agents did" });
+  await expect(list.getByRole("option")).toHaveText([/Ran.*mvn test.*failed/, /Edited.*Prices/]);
+  await list.getByRole("option", { name: /mvn test/ }).click();
+  await expect(page.getByRole("complementary", { name: "Details" })).toContainText("Failures: 1");
+  await page.getByRole("button", { name: /^Changes 1/ }).click();
+  await expect(list.getByRole("option")).toHaveCount(1);
 });

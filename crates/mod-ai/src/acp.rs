@@ -471,8 +471,8 @@ pub struct Agent {
     shared: Arc<Shared>,
     info: Value,
     vendor: Vendor,
-    /// What it was started with beside our own environment.
-    env: std::collections::BTreeMap<String, String>,
+    /// What it was started with, beside our own environment.
+    command: Command,
 }
 
 impl std::fmt::Debug for Agent {
@@ -567,8 +567,12 @@ impl Agent {
             shared,
             info,
             vendor,
-            env: cmd.env.clone(),
+            command: cmd.clone(),
         })
+    }
+
+    pub(crate) fn command(&self) -> &Command {
+        &self.command
     }
 
     pub(crate) fn peer(&self) -> &Arc<Peer> {
@@ -758,7 +762,7 @@ impl Agent {
                 continue;
             };
             wait = AGAIN;
-            let Some(at) = reach::address(self.vendor, &self.env, Some(&root)) else {
+            let Some(at) = reach::address(self.vendor, &self.command.env, Some(&root)) else {
                 continue;
             };
             let why = reach::trouble(&at).await;

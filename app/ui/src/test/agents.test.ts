@@ -221,8 +221,8 @@ describe("settings of the agents", () => {
     expect(agentPrefsFrom((k) => stored[k])).toEqual({ ...USUAL, marks: false, send: "mod" });
   });
   it("name an account once", () => {
-    expect(idFor("Claude, company", [])).toBe("claude-company");
-    expect(idFor("Claude, company", ["claude-company"])).toBe("claude-company-2");
+    expect(idFor("Claude, company", [])).toBe("claude_company");
+    expect(idFor("Claude, company", ["claude_company"])).toBe("claude_company_2");
     expect(idFor("***", [])).toBe("agent");
   });
   it("read a list", () => expect(listOf(" /a \nacme, acme\n")).toEqual(["/a", "acme"]));

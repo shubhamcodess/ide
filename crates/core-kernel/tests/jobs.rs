@@ -39,16 +39,16 @@ impl Module for Builder {
                 program: PathBuf::from("/bin/sh"),
                 args: vec![
                     "-c".to_owned(),
-                    "echo in >> log; sleep 0.4; echo out >> log".to_owned(),
+                    "echo in >> log; sleep 0.4; echo out >> log; echo told $WHO".to_owned(),
                 ],
                 cwd: p["dir"].as_str().map(PathBuf::from),
-                env: std::collections::BTreeMap::new(),
+                env: [("WHO".to_owned(), p["who"].to_string())].into(),
                 timeout_ms: 20_000,
                 memory_bytes: None,
                 tail_lines: 5,
             })
             .await?;
-        Ok(json!(r.exit_code))
+        Ok(json!({ "code": r.exit_code, "output": r.output }))
     }
 }
 
@@ -60,18 +60,22 @@ async fn a_second_job_of_a_name_waits_for_the_first() {
     c.api_enabled = false;
     c.modules = vec![Arc::new(Builder)];
     let k = Kernel::start(c).await.unwrap();
-    let build = || {
+    let build = |who: u32| {
         let h = k.handle();
         let dir = t.path().to_path_buf();
         async move {
             h.plugins()
-                .invoke("builder.build", json!({ "dir": dir }))
+                .invoke("builder.build", json!({ "dir": dir, "who": who }))
                 .await
         }
     };
-    let (a, b, c) = tokio::join!(build(), build(), build());
-    for r in [a, b, c] {
-        assert_eq!(r.unwrap(), json!(0));
+    let (a, b, c) = tokio::join!(build(1), build(2), build(3));
+    for (r, who) in [a, b, c].into_iter().zip(1..) {
+        assert_eq!(
+            r.unwrap(),
+            json!({ "code": 0, "output": [format!("told {who}")] }),
+            "each has its own output"
+        );
     }
     let log = std::fs::read_to_string(t.path().join("log")).unwrap();
     assert_eq!(log, "in\nout\n".repeat(3), "one after the other");

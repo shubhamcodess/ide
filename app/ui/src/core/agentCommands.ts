@@ -55,6 +55,12 @@ export const agentCommands: Command[] = [
     run: () => void saveAgentPref("follow", !agentPrefs().follow),
   },
   {
+    id: "agents.activity",
+    title: "What the agents did",
+    category: AGENTS,
+    run: () => void import("./tools").then((t) => t.openTool("activity")),
+  },
+  {
     id: "agents.search",
     title: "Search the sessions of the agents",
     category: AGENTS,

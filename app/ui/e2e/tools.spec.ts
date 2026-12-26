@@ -62,5 +62,5 @@ test("a double click gives the window to a tab, and takes it back", async ({ pag
 
 test("the tools have their signs in the menu", async ({ page }) => {
   await page.getByRole("button", { name: "All tools" }).click();
-  await expect(page.locator(".menu-item .menu-icon svg")).toHaveCount(12);
+  await expect(page.locator(".menu-item .menu-icon svg")).toHaveCount(13);
 });

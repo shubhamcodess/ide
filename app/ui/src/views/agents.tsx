@@ -15,6 +15,7 @@ import {
   Show,
 } from "solid-js";
 import { failed } from "../core/access";
+import { chooseAccount } from "../core/accounts";
 import { agentPrefs, saveAgentPref, setWide, wide } from "../core/agentPrefs";
 import {
   accountFor,
@@ -167,10 +168,16 @@ function One() {
 function ListTop() {
   return (
     <div class="agents-list-top">
-      <button type="button" class="btn ghost agents-back" onClick={() => setListOver(false)}>
+      <button
+        type="button"
+        class="icon-btn"
+        title="Back to the conversation (Esc)"
+        aria-label="Back to the conversation"
+        onClick={() => setListOver(false)}
+      >
         <Icon name="chevron" size={14} class="turn-back" />
-        <span class="truncate">Back to the conversation</span>
       </button>
+      <h2 class="grow">Sessions</h2>
     </div>
   );
 }
@@ -426,6 +433,15 @@ function Now(props: { s: Session }) {
 const sentence = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 
 function Silent(props: { s: Session; note: Note }) {
+  /** The same question again, asked of another account. */
+  const other = async () => {
+    const mine = stepsOf(props.s.chat)?.findLast((x) => x.kind === "said" && x.who === "person");
+    const text = mine?.kind === "said" ? mine.text : undefined;
+    await stop(props.s.chat);
+    const a = accounts()?.find((x) => x.id === props.s.agent);
+    if (a) await chooseAccount(a.vendor, a.vendor_title, text);
+    else openSettings("Agents");
+  };
   return (
     <div class="agent-card trouble" role="alert">
       <p class="agent-card-head">
@@ -437,7 +453,7 @@ function Silent(props: { s: Session; note: Note }) {
         {(f) => (
           <p class="agent-card-text selectable">
             This address is set in <code>{tidy(f())}</code>, not by this program. Is the VPN of your
-            company on? If you want to work without it, add an account with a sign-in of its own.
+            company on? Or go on with an account of your own.
           </p>
         )}
       </Show>
@@ -446,8 +462,8 @@ function Silent(props: { s: Session; note: Note }) {
         <button type="button" class="btn" onClick={() => void stop(props.s.chat)}>
           Stop
         </button>
-        <button type="button" class="btn" onClick={() => openSettings("Agents")}>
-          Accounts…
+        <button type="button" class="btn" onClick={() => void other()}>
+          Use another account…
         </button>
       </div>
     </div>

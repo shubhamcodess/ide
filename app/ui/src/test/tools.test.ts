@@ -46,12 +46,12 @@ describe("tools in their groups", () => {
 
   it("are few icons, whatever there is", () => {
     expect(ids()).toEqual([
-      ...["project", "git", "run", "services", "log", "checks", "shell"],
+      ...["project", "git", "run", "services", "log", "activity", "checks", "shell"],
       ...["structure", "agents", "spring", "database", "request"],
     ]);
     loadTools({ off: ["containers", "kube", "kafka", "database", "request"], own: ["tests"] });
     expect(ids()).toEqual([
-      ...["project", "git", "run", "tests", "log", "checks", "shell"],
+      ...["project", "git", "run", "tests", "log", "activity", "checks", "shell"],
       ...["structure", "agents", "spring"],
     ]);
     expect(groupOf("tests")?.tools).toEqual(["tests"]);

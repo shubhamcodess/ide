@@ -37,6 +37,8 @@ const BELL =
   "M6.2 10.2a5.8 5.8 0 0 1 11.6 0c0 3 .7 4.6 1.6 5.7a1 1 0 0 1-.8 1.6H5.4a1 1 0 0 1-.8-1.6c.9-1.1 1.6-2.7 1.6-5.7z";
 const STEP_DOT = ring(12, 19, 1.9);
 
+const AGENT =
+  "M18.4 15.7A4.15 4.15 0 0 1 12 19.4A4.15 4.15 0 0 1 5.6 15.7A4.15 4.15 0 0 1 5.6 8.3A4.15 4.15 0 0 1 12 4.6A4.15 4.15 0 0 1 18.4 8.3A4.15 4.15 0 0 1 18.4 15.7z";
 const PATHS = {
   search: [`${ring(10.5, 10.5, 6.25)}M15.2 15.2L20 20`, ring(10.5, 10.5, 6.25)],
   clock: [`${DISC}M12 7.5V12l3 2`, DISC],
@@ -63,7 +65,9 @@ const PATHS = {
   file: [`${PAGE}${PAGE_FOLD}`, PAGE],
   folder: [FOLDER, FOLDER],
   terminal: [`${WINDOW}M7 9.3l2.8 2.7L7 14.7M12.5 15h4.5`, WINDOW],
-  agent: [PERSON, PERSON_SOFT],
+  /** A program that is told what to do: a prompt in a soft shape of its own. */
+  agent: [`${AGENT}M8.9 9.4l2.6 2.6-2.6 2.6M12.9 14.8h2.8`, AGENT],
+  activity: "M3 12.5h4l3-7.5 4.5 14 2.8-6.5H21",
   list: "M4 6.5h16M4 12h16M4 17.5h10",
   outline: [
     `${ring(5, 6.5, 1.5)}${ring(9, 12, 1.5)}${ring(9, 17.5, 1.5)}M9.5 6.5H20M13.5 12H20M13.5 17.5H20`,

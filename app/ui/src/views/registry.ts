@@ -219,6 +219,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     ],
     component: pick(() => import("./agents"), "Agents"),
   },
+  activity: {
+    title: "Agent activity",
+    icon: "activity",
+    home: "bottom",
+    singleton: true,
+    component: pick(() => import("./agentActivity"), "Activity"),
+  },
   kafka: {
     title: "Kafka",
     icon: "topics",

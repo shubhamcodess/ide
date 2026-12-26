@@ -632,15 +632,16 @@ fn launch(inner: Arc<Inner>, entry: Arc<Entry>) -> BoxFuture<Result<(), Supervis
             tracing::warn!(error = %e, "pid file not written; orphan cleanup may miss this process");
         }
         let mut pipes = None;
+        let mut pumps = Vec::new();
         if attached {
             if let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
                 pipes = Some(AttachedStdio { stdin, stdout });
             }
         } else if let Some(out) = child.stdout.take() {
-            pump(out, Stream::Stdout, Arc::clone(&entry));
+            pumps.push(pump(out, Stream::Stdout, Arc::clone(&entry)));
         }
         if let Some(err) = child.stderr.take() {
-            pump(err, Stream::Stderr, Arc::clone(&entry));
+            pumps.push(pump(err, Stream::Stderr, Arc::clone(&entry)));
         }
         let (kill_tx, kill_rx) = oneshot::channel();
         {
@@ -653,12 +654,12 @@ fn launch(inner: Arc<Inner>, entry: Arc<Entry>) -> BoxFuture<Result<(), Supervis
             rt.started = Some(Instant::now());
             set_state(&inner, &entry, &mut rt, ProcessState::Running, json!({}));
         }
-        tokio::spawn(monitor(inner, entry, child, kill_rx, pid));
+        tokio::spawn(monitor(inner, entry, child, kill_rx, pid, pumps));
         Ok(())
     })
 }
 
-fn pump<R>(reader: R, stream: Stream, entry: Arc<Entry>)
+fn pump<R>(reader: R, stream: Stream, entry: Arc<Entry>) -> tokio::task::JoinHandle<()>
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
@@ -677,8 +678,12 @@ where
                 }
             }
         }
-    });
+    })
 }
+
+/// How long the last lines of a program that ended may take to be read. Longer
+/// only when something it left behind still holds its output.
+const LAST_LINES: Duration = Duration::from_millis(500);
 
 async fn monitor(
     inner: Arc<Inner>,
@@ -686,6 +691,7 @@ async fn monitor(
     mut child: tokio::process::Child,
     kill_rx: oneshot::Receiver<()>,
     pid: u32,
+    pumps: Vec<tokio::task::JoinHandle<()>>,
 ) {
     let status = tokio::select! {
         status = child.wait() => status,
@@ -705,10 +711,18 @@ async fn monitor(
         }
     };
 
+    // The leader is gone; make sure nothing else from its tree survives.
+    sys::kill_group(pid, &mut entry.rt().platform);
+    // Whoever waits for the end reads the output next: it has to be whole.
+    let _ = tokio::time::timeout(LAST_LINES, async {
+        for p in pumps {
+            let _ = p.await;
+        }
+    })
+    .await;
+
     let restart_after = {
         let mut rt = entry.rt();
-        // The leader is gone; make sure nothing else from its tree survives.
-        sys::kill_group(pid, &mut rt.platform);
         rt.kill_tx = None;
         rt.last_exit = Some(exit);
         inner.registry.remove(&entry.spec.id);

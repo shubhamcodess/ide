@@ -117,7 +117,9 @@ impl Settings {
         merge(&mut self.defaults, defaults);
     }
 
-    /// Effective value of `key`.
+    /// Effective value of `key`. A table is joined over the layers as in
+    /// [`Settings::effective`]: an entry of the person does not hide those of
+    /// the organisation, and a locked entry stays what the policy says.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<Value> {
         if self.is_locked(key)
@@ -125,10 +127,22 @@ impl Settings {
         {
             return Some(v.clone());
         }
-        lookup(&self.user, key)
-            .or_else(|| lookup(&self.policy, key))
-            .or_else(|| lookup(&self.defaults, key))
-            .cloned()
+        let mut out: Option<Value> = None;
+        for layer in [&self.defaults, &self.policy, &self.user] {
+            if let Some(v) = lookup(layer, key) {
+                merge(out.get_or_insert(Value::Null), v.clone());
+            }
+        }
+        for locked in &self.locked {
+            if let Some(rest) = locked
+                .strip_prefix(key)
+                .and_then(|rest| rest.strip_prefix('.'))
+                && let Some(v) = lookup(&self.policy, locked)
+            {
+                insert(out.get_or_insert(Value::Null), rest, v.clone());
+            }
+        }
+        out
     }
 
     /// Effective value, deserialised.
@@ -327,6 +341,31 @@ mod tests {
 
     fn defaults() -> Value {
         json!({ "editor": { "keymap": "intellij", "tab_size": 4 }, "api": { "port": 0 } })
+    }
+
+    #[test]
+    fn tables_are_joined_and_a_locked_entry_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(POLICY_FILE),
+            "locked = [\"ai.agents.work\"]\n[settings.ai.agents.work]\nname = \"Work\"\n\
+             [settings.ai.agents.free]\nname = \"Free\"\nhost = \"a\"\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(USER_FILE),
+            "[ai.agents.work]\nname = \"Mine\"\n[ai.agents.free]\nname = \"Changed\"\n[ai.agents.own]\nname = \"Own\"\n",
+        )
+        .unwrap();
+        let s = Settings::load(dir.path(), defaults()).unwrap();
+        let all = json!({
+            "work": { "name": "Work" },
+            "free": { "name": "Changed", "host": "a" },
+            "own": { "name": "Own" },
+        });
+        assert_eq!(s.get("ai.agents"), Some(all.clone()));
+        assert_eq!(s.effective()["ai"]["agents"], all, "both views agree");
+        assert_eq!(s.get("ai.nothing"), None);
     }
 
     #[test]

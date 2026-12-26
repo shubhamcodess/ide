@@ -54,6 +54,13 @@ export const GROUPS: ToolGroup[] = [
     tools: ["log"],
   },
   {
+    id: "activity",
+    title: "Agent activity",
+    icon: "activity",
+    place: { side: "left", group: "bottom" },
+    tools: ["activity"],
+  },
+  {
     id: "checks",
     title: "Problems",
     icon: "alert",

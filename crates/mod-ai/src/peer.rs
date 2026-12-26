@@ -105,8 +105,13 @@ impl Peer {
         *lock(&self.last_used) = Instant::now();
     }
 
+    /// A turn is running.
+    pub(crate) fn at_work(&self) -> bool {
+        self.busy.load(std::sync::atomic::Ordering::Relaxed) > 0
+    }
+
     pub(crate) fn idle(&self) -> Duration {
-        if self.busy.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+        if self.at_work() {
             return Duration::ZERO;
         }
         lock(&self.last_used).elapsed()

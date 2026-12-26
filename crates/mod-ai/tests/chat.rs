@@ -495,6 +495,33 @@ async fn a_setting_answers_and_accounts_keep_to_their_place() {
     )
     .await;
     turn.await.unwrap().unwrap();
+    // Its account is changed: the next turn has a process of the new one.
+    let pid = || async {
+        let a = call(&k, "ai.agents", json!({})).await;
+        a["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["agent"] == "work")
+            .map(|a| a["pid"].clone())
+            .unwrap()
+    };
+    let before = pid().await;
+    call(&k, "ai.chat.send", json!({ "chat": chat, "text": "same" })).await;
+    assert_eq!(pid().await, before, "nothing changed, nothing starts again");
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .set_user("ai.agents.work.env", json!({ "WHO": "me" }))
+        .unwrap();
+    call(
+        &k,
+        "ai.chat.send",
+        json!({ "chat": chat, "text": "changed" }),
+    )
+    .await;
+    assert_ne!(pid().await, before);
     // Its process ends; the session goes on with the agent's own memory.
     call(&k, "ai.agent.stop", json!({ "agent": "work" })).await;
     let r = call(&k, "ai.chat.send", json!({ "chat": chat, "text": "hi" })).await;

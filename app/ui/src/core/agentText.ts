@@ -211,6 +211,69 @@ export function stepOf(d: Did): { verb: string; about: string; code: boolean } {
   }
 }
 
+export type Sort = "changes" | "commands" | "reading" | "questions";
+/** One thing an agent did, among those of all sessions. */
+export interface Deed {
+  id: string;
+  chat: string;
+  at: number;
+  sort: Sort;
+  bad: boolean;
+  /** At it now. */
+  live: boolean;
+  verb: string;
+  about: string;
+  code: boolean;
+  /** The words after it: how it was allowed, or how it went. */
+  note: string;
+  step: Did | Asked;
+}
+const SORT: Record<string, Sort> = {
+  edit: "changes",
+  delete: "changes",
+  move: "changes",
+  read: "reading",
+  search: "reading",
+  fetch: "reading",
+};
+/** What a session did, for the list of all that agents do. */
+export function deedsOf(chat: string, steps: readonly Step[], running: boolean): Deed[] {
+  return steps.flatMap((s): Deed[] => {
+    const base = { id: `${chat}:${s.n}`, chat, at: s.at };
+    if (s.kind === "did") {
+      const bad = s.status === "failed";
+      const live = running && !bad && s.status !== "completed";
+      const took = s.until ? s.until - s.at : 0;
+      return [
+        {
+          ...base,
+          ...stepOf(s),
+          sort: SORT[s.tool] ?? "commands",
+          bad,
+          live,
+          note: bad ? "failed" : took >= 1000 ? lasted(took) : "",
+          step: s,
+        },
+      ];
+    }
+    if (s.kind !== "asked") return [];
+    const by = { setting: "by your settings", cancelled: "not answered" }[s.by ?? ""];
+    return [
+      {
+        ...base,
+        sort: "questions",
+        bad: false,
+        live: running && !s.by,
+        verb: "Asked",
+        about: s.title,
+        code: false,
+        note: [s.by === "cancelled" ? "" : s.answer, by].filter(Boolean).join(", "),
+        step: s,
+      },
+    ];
+  });
+}
+
 /** What a row of steps came to: "Read 3 files, ran 2 commands". */
 export function sumOf(steps: readonly Did[]): string {
   const read = new Set<string>();

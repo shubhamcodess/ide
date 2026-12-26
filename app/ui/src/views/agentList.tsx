@@ -29,6 +29,7 @@ import {
 import { fits, groupsOf, type Session, stateWord } from "../core/agentText";
 import { ago } from "../core/estate";
 import { openContextMenu } from "../core/menu";
+import { say } from "../core/places";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
 
@@ -139,9 +140,6 @@ export function Sessions(props: { top?: JSX.Element }) {
     <section class="sessions" aria-label="Sessions" ref={box}>
       {props.top}
       <div class="sessions-head">
-        <button type="button" class="btn sessions-new" onClick={newSession}>
-          <Icon name="plus" size={14} /> New session
-        </button>
         <div class="sessions-find">
           <Icon name="search" size={13} />
           <input
@@ -172,6 +170,9 @@ export function Sessions(props: { top?: JSX.Element }) {
             </button>
           </Show>
         </div>
+        <button type="button" class="btn sessions-new" onClick={newSession}>
+          <Icon name="plus" size={13} /> New
+        </button>
       </div>
       <div class="sessions-list" role="listbox" aria-label="Sessions" tabIndex={-1}>
         <Rows
@@ -211,7 +212,7 @@ function Row(props: { s: Session; now: number; move: (e: KeyboardEvent) => void 
   return (
     <div
       class="session"
-      classList={{ on: on_() }}
+      classList={{ on: on_(), news: s().state === "asks" || s().files.length > 0 }}
       role="option"
       aria-selected={on_()}
       data-chat={s().chat}
@@ -234,9 +235,14 @@ function Row(props: { s: Session; now: number; move: (e: KeyboardEvent) => void 
       <span class="session-title truncate">{s().title || "New session"}</span>
       <span class="session-time num">{s().running ? "" : ago(s().used / 1000, props.now)}</span>
       <span class="session-about truncate">
-        {stateWord(s())}
-        {`, ${nameOf(s().agent)}`}
-        {isHere(s()) ? "" : `, ${lastOf(s().root)}`}
+        <span class="session-state">{stateWord(s())}</span>
+        <span>{nameOf(s().agent)}</span>
+        <Show when={s().files.length}>
+          <span>{say(s().files.length, "file")} changed</span>
+        </Show>
+        <Show when={!isHere(s())}>
+          <span>{lastOf(s().root)}</span>
+        </Show>
       </span>
       <button
         type="button"

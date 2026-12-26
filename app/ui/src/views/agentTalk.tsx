@@ -13,6 +13,8 @@ import {
   onMount,
   Show,
 } from "solid-js";
+import { who } from "../core/accounts";
+import { standing } from "../core/accountText";
 import { agentPrefs } from "../core/agentPrefs";
 import {
   type Account,
@@ -445,7 +447,7 @@ export function Talk(props: { s?: Session }) {
     const u = props.s?.usage;
     return u?.used && u.size ? Math.round((u.used / u.size) * 100) : null;
   };
-  const who = () => (props.s ? nameOf(props.s.agent) : agent()?.name);
+  const whom = () => (props.s ? nameOf(props.s.agent) : agent()?.name);
   return (
     <div class="agent-talk" ref={box}>
       <For each={props.s?.asks ?? []}>
@@ -580,7 +582,7 @@ export function Talk(props: { s?: Session }) {
                       options={accountsFor(root()).map((a) => ({
                         value: a.id,
                         label: a.name,
-                        about: a.own_sign_in ? "A sign-in of its own" : undefined,
+                        about: a.sign_in ? standing(a, who()[a.id]) : undefined,
                       }))}
                       onChange={(v) => setDraft("", { agent: v })}
                     />
@@ -639,8 +641,8 @@ export function Talk(props: { s?: Session }) {
               props.s?.running
                 ? "Say what comes next"
                 : props.s
-                  ? `Reply to ${who()}`
-                  : `Tell ${who() ?? "an agent"} what to do. @ names a file`
+                  ? `Reply to ${whom()}`
+                  : `Tell ${whom() ?? "an agent"} what to do. @ names a file`
             }
           />
         </TalkBox>
