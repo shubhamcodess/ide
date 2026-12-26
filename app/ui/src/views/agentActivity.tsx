@@ -8,6 +8,7 @@ import {
   createMemo,
   createSignal,
   For,
+  type JSX,
   lazy,
   onCleanup,
   onMount,
@@ -64,10 +65,8 @@ const open = (d: Deed) => {
   else openSession(d.chat);
 };
 
-/** What is shown: what agents did, the servers they use, what they are told. */
-const [part, setPart] = createSignal<"work" | "mcp" | "rules">("work");
-export const showPart = (p: ReturnType<typeof part>) => void setPart(p);
-const Servers = lazy(() => import("./mcp").then((m) => ({ default: m.McpServers })));
+/** What is shown: what agents did, or what they are told. */
+const [part, setPart] = createSignal<"work" | "rules">("work");
 const Rules = lazy(() => import("./agentRules").then((m) => ({ default: m.AgentRules })));
 
 function Parts() {
@@ -77,7 +76,6 @@ function Parts() {
         each={
           [
             ["work", "What they did"],
-            ["mcp", "MCP servers"],
             ["rules", "Instructions"],
           ] as const
         }
@@ -100,22 +98,20 @@ function Parts() {
 
 export function Activity() {
   return (
-    <Show when={part() !== "work"} fallback={<Work />}>
+    <Show when={part() !== "work"} fallback={<Work head={<Parts />} />}>
       <div class="activity">
         <div class="hier-head spring-head">
           <Parts />
         </div>
         <Suspense>
-          <Show when={part() === "mcp"} fallback={<Rules />}>
-            <Servers />
-          </Show>
+          <Rules />
         </Suspense>
       </div>
     </Show>
   );
 }
 
-function Work() {
+export function Work(props: { head?: JSX.Element }) {
   let list: HTMLDivElement | undefined;
   const [sort, setSort] = createSignal<Sort | "bad" | "">("");
   const [words, setWords] = createSignal("");
@@ -184,7 +180,7 @@ function Work() {
   return (
     <div class="activity">
       <div class="hier-head spring-head">
-        <Parts />
+        {props.head}
         <button
           type="button"
           class="find-toggle"

@@ -355,8 +355,11 @@ test("a session works in several projects, and says what is used", async ({ page
   await expect(page.getByRole("button", { name: "Projects: orders, prices" })).toBeVisible();
 
   // Nothing to choose in it, and Escape closes it all the same.
-  await page.getByRole("button", { name: "Instructions" }).click();
-  await expect(page.getByRole("menu")).toContainText("No instruction file yet");
+  await page.evaluate(async () => {
+    const { openContextMenu } = await import("/src/core/menu.ts" as string);
+    openContextMenu(200, 200, [{ label: "Nothing here", disabled: true }]);
+  });
+  await expect(page.getByRole("menu")).toContainText("Nothing here");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toBeHidden();
 
@@ -367,6 +370,14 @@ test("a session works in several projects, and says what is used", async ({ page
   await page.keyboard.press("Escape");
   await expect(plans).toBeHidden();
   await expect(page.locator(".plan-left")).toHaveAttribute("aria-label", /41 % of the 5-hour limit/);
+
+  // Each project of the session has its own instructions.
+  await page.getByRole("button", { name: "Instructions", exact: true }).click();
+  const rules = page.getByRole("region", { name: "Instructions" });
+  await expect(rules.getByRole("button", { name: "Project: orders" })).toBeVisible();
+  await rules.getByRole("button", { name: "Back to the session" }).click();
+  await expect(rules).toBeHidden();
+  await expect(page.getByRole("button", { name: "Projects: orders, prices" })).toBeVisible();
 });
 
 test("a session begins with the model chosen, and what was said can be taken back", async ({

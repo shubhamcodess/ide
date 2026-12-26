@@ -1,15 +1,17 @@
 /** What every agent here is told: the merged instructions, where each part comes from, and what is locked. */
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { folderHere } from "../core/agents";
+import { current, draftOf, folderHere } from "../core/agents";
+import { rootsOf } from "../core/agentText";
 import { ws } from "../core/layout";
 import { openWeb } from "../core/os";
-import { tidy } from "../core/places";
+import { lastPart, tidy } from "../core/places";
 import { call } from "../core/rpc";
 import { goTo } from "../editor/goto";
 import { relative } from "../editor/navigate";
 import { Icon } from "../kit/icons";
 import { loaded } from "../kit/loaded";
 import { Markdown } from "../kit/Markdown";
+import { Select } from "../kit/Select";
 
 type Level = "org" | "workspace" | "repo" | "session";
 interface Merged {
@@ -26,7 +28,16 @@ const FROM: Record<Level, string> = {
 
 export function AgentRules() {
   const [tick, setTick] = createSignal(0);
-  const place = createMemo(() => ({ repo: folderHere() || undefined, workspace: ws()?.root }));
+  /** A session over several projects, a new one too, is told what each of them says. */
+  const roots = createMemo(() => {
+    const s = current();
+    if (s) return rootsOf(s);
+    const d = draftOf("");
+    return [d.root ?? folderHere(), ...(d.also ?? [])].filter(Boolean);
+  });
+  const [root, setRoot] = createSignal("");
+  const repo = () => (roots().includes(root()) ? root() : roots()[0]);
+  const place = createMemo(() => ({ repo: repo(), workspace: ws()?.root }));
   const all = loaded(
     () => `${place().repo ?? ""}\n${place().workspace ?? ""}\n${tick()}`,
     () => call<Merged>("ai.instructions", place()),
@@ -44,6 +55,14 @@ export function AgentRules() {
           all projects here .ide/instructions.md. A heading of a nearer file goes before the same
           one of a farther file, unless it is locked.
         </p>
+        <Show when={roots().length > 1}>
+          <Select
+            label="Project"
+            value={repo() ?? ""}
+            options={roots().map((r) => ({ value: r, label: lastPart(r) }))}
+            onChange={setRoot}
+          />
+        </Show>
         <button type="button" class="btn sm" onClick={() => setTick(tick() + 1)}>
           Read again
         </button>

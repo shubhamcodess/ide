@@ -415,8 +415,19 @@ function show(list: string[], at: number) {
   localStorage.setItem(PANES, JSON.stringify(list));
   for (const id of list) wantSteps(id);
 }
+/** A page in place of the conversation; "" for none. */
+export type AgentPage = "" | "mcp" | "rules" | "work";
+const [page, setPage] = createSignal<AgentPage>("");
+
+export { page };
+export function openPage(p: AgentPage) {
+  setPage(p);
+  setListOver(false);
+  openTool("agents");
+}
 /** Looks at a session: where it is open, else in place of the one worked in. */
 export function select(id: string) {
+  setPage("");
   const at = panes().indexOf(id);
   if (at >= 0) setFront(at);
   else
@@ -431,6 +442,7 @@ export const goPane = (at: number) => {
 };
 /** A second one beside the one looked at; the one that was there makes way. */
 export function openBeside(id: string) {
+  setPage("");
   const mine = chosen();
   if (id !== mine) show([mine, id], 1);
   setListOver(false);
@@ -465,6 +477,7 @@ export function askBeside() {
   });
 }
 export function openAgents() {
+  setPage("");
   openTool("agents");
   setTalkTick((n) => n + 1);
 }

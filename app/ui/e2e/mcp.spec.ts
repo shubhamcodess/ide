@@ -140,9 +140,17 @@ test("a server of one agent is taken for all after its whole command was shown",
 
 test("what agents are told, where it comes from, and what is locked", async ({ page }) => {
   await openWith(page, new Daemon());
-  await page.getByRole("button", { name: "Instructions", exact: true }).click();
+  // Each is one click away at the top of the list, and in place of the session.
+  const list = page.getByRole("region", { name: "Sessions" });
+  await expect(list.getByRole("button", { name: "MCP servers" })).toHaveAttribute("aria-current", "page");
+  await list.getByRole("button", { name: "Instructions" }).click();
   const security = page.locator(".rules-part", { hasText: "Never print a token." });
   await expect(security).toContainText("Locked");
   await expect(security).toContainText("Your organisation");
   await expect(page.getByText(/Security of this project is not used/)).toBeVisible();
+  await list.getByRole("button", { name: "New session" }).click();
+  await expect(security).toBeHidden();
+  // The same servers from the edge of the window, below.
+  await page.locator(".dock").getByRole("button", { name: "MCP servers" }).click();
+  await expect(page.getByText("Add a server", { exact: true })).toBeVisible();
 });

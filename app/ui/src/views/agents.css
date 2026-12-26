@@ -120,8 +120,12 @@
   align-items: center;
   gap: var(--sp-1);
   height: var(--tabbar-h);
-  padding: 0 var(--sp-4);
+  padding: 0 var(--sp-4) 0 0;
   border-top: var(--line-w) solid var(--c-line);
+}
+.rail-foot > .rail-row {
+  flex: 1;
+  min-width: 0;
 }
 .rail-foot > .icon-btn.on {
   background: transparent;
@@ -1934,4 +1938,8 @@ button.say-piece:hover {
 }
 .agents-number {
   width: 84px;
+}
+.agent-page > :not(.agent-head) {
+  flex: 1;
+  min-height: 0;
 }

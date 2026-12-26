@@ -33,8 +33,6 @@ import "./toolsPage.css";
 import "./mcp.css";
 
 const [width, setWidth] = remembered("mcp.detail", 480);
-const [chosen, setChosen] = createSignal("");
-const [form, setForm] = createSignal<{ of?: Known } | null>(null);
 
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "medium" });
 const TODAY = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
@@ -85,7 +83,7 @@ function State(props: { k: Known }) {
   );
 }
 
-const menuOf = (k: Known): MenuEntry[] => [
+const menuOf = (k: Known, change: (k: Known) => void): MenuEntry[] => [
   { label: k.is === "on" ? "Connect again" : "Connect", run: () => void connect(k.server.name) },
   ...(k.is === "on"
     ? [{ label: "Disconnect", run: () => void quietly("mcp.close", { name: k.server.name }) }]
@@ -100,7 +98,7 @@ const menuOf = (k: Known): MenuEntry[] => [
     label: "Change it…",
     disabled: k.settings,
     reason: "It comes with the settings and is changed there",
-    run: () => setForm({ of: k }),
+    run: () => change(k),
   },
   {
     label: "Remove…",
@@ -112,6 +110,9 @@ const menuOf = (k: Known): MenuEntry[] => [
 ];
 
 export function McpServers() {
+  const [chosen, setChosen] = createSignal("");
+  const [form, setForm] = createSignal<{ of?: Known } | null>(null);
+  const change = (of: Known) => setForm({ of });
   onMount(() => {
     watchServers();
     void loadAccounts().catch(() => undefined);
@@ -134,95 +135,101 @@ export function McpServers() {
       keyed
       fallback={
         <div class="mcp">
-          <div class="mcp-list scroll">
-            <Show when={trouble()}>
-              <p class="view-empty s-danger">{trouble()}</p>
-            </Show>
-            <Show when={!enabled()}>
-              <p class="view-empty">MCP servers are switched off in Settings, Agents.</p>
-            </Show>
-            <Show when={servers()?.length === 0}>
-              <p class="view-empty">
-                No server yet. One that you add here is there for every agent, whether it is a
-                program, HTTP or SSE.
-              </p>
-            </Show>
-            <div role="listbox" aria-label="MCP servers">
-              <For each={servers() ?? []}>
-                {(k) => (
-                  <div
-                    role="option"
-                    tabIndex={0}
-                    aria-selected={chosen() === k.server.name}
-                    class="row box-row mcp-row"
-                    classList={{ on: chosen() === k.server.name, dim: !!k.server.off }}
-                    onClick={() => setChosen(k.server.name)}
-                    onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) return;
-                      const el = e.currentTarget;
-                      if (e.key === "Enter" || e.key === " ") setChosen(k.server.name);
-                      else if (e.key === "ArrowDown" || e.key === "ArrowUp")
-                        (
-                          (e.key === "ArrowDown"
-                            ? el.nextElementSibling
-                            : el.previousElementSibling) as HTMLElement | null
-                        )?.focus();
-                      else if ((e.key === "Delete" || e.key === "Backspace") && !k.settings)
-                        void remove(k);
-                      else return;
-                      e.preventDefault();
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      openContextMenu(e.clientX, e.clientY, menuOf(k));
-                    }}
-                  >
-                    <State k={k} />
-                    <span class="truncate mcp-name">{k.server.name}</span>
-                    <span class="meta mcp-kind">{WAY[k.server.type]}</span>
-                    <span class="meta mono truncate grow" title={whereOf(k.server)}>
-                      {whereOf(k.server)}
-                    </span>
-                    <span class="mcp-users">
-                      <For each={users(k)}>{(a) => <AgentMark agent={a} size={13} />}</For>
-                    </span>
-                    <span class="meta num mcp-num">{k.told ? many(k.told.tools, "tool") : ""}</span>
-                    <span class="meta num mcp-num">{k.calls.n ? many(k.calls.n, "call") : ""}</span>
-                    <Show when={k.settings}>
-                      <span title="It comes with the settings">
-                        <Icon name="lock" size={12} />
+          <div class="mcp-in">
+            <div class="mcp-list scroll">
+              <Show when={trouble()}>
+                <p class="view-empty s-danger">{trouble()}</p>
+              </Show>
+              <Show when={!enabled()}>
+                <p class="view-empty">MCP servers are switched off in Settings, Agents.</p>
+              </Show>
+              <Show when={servers()?.length === 0}>
+                <p class="view-empty">
+                  No server yet. One that you add here is there for every agent, whether it is a
+                  program, HTTP or SSE.
+                </p>
+              </Show>
+              <div role="listbox" aria-label="MCP servers">
+                <For each={servers() ?? []}>
+                  {(k) => (
+                    <div
+                      role="option"
+                      tabIndex={0}
+                      aria-selected={chosen() === k.server.name}
+                      class="row box-row mcp-row"
+                      classList={{ on: chosen() === k.server.name, dim: !!k.server.off }}
+                      onClick={() => setChosen(k.server.name)}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        const el = e.currentTarget;
+                        if (e.key === "Enter" || e.key === " ") setChosen(k.server.name);
+                        else if (e.key === "ArrowDown" || e.key === "ArrowUp")
+                          (
+                            (e.key === "ArrowDown"
+                              ? el.nextElementSibling
+                              : el.previousElementSibling) as HTMLElement | null
+                          )?.focus();
+                        else if ((e.key === "Delete" || e.key === "Backspace") && !k.settings)
+                          void remove(k);
+                        else return;
+                        e.preventDefault();
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        openContextMenu(e.clientX, e.clientY, menuOf(k, change));
+                      }}
+                    >
+                      <State k={k} />
+                      <span class="truncate mcp-name">{k.server.name}</span>
+                      <span class="meta mcp-kind">{WAY[k.server.type]}</span>
+                      <span class="meta mono truncate grow" title={whereOf(k.server)}>
+                        {whereOf(k.server)}
                       </span>
-                    </Show>
-                    <OnOff
-                      label={`${k.server.name} for agents`}
-                      on={!k.server.off && !k.refused}
-                      off={k.settings || !!k.refused}
-                      set={(on) => void quietly("mcp.set", { name: k.server.name, off: !on })}
-                    />
-                  </div>
-                )}
-              </For>
+                      <span class="mcp-users">
+                        <For each={users(k)}>{(a) => <AgentMark agent={a} size={13} />}</For>
+                      </span>
+                      <span class="meta num mcp-num">
+                        {k.told ? many(k.told.tools, "tool") : ""}
+                      </span>
+                      <span class="meta num mcp-num">
+                        {k.calls.n ? many(k.calls.n, "call") : ""}
+                      </span>
+                      <Show when={k.settings}>
+                        <span title="It comes with the settings">
+                          <Icon name="lock" size={12} />
+                        </span>
+                      </Show>
+                      <OnOff
+                        label={`${k.server.name} for agents`}
+                        on={!k.server.off && !k.refused}
+                        off={k.settings || !!k.refused}
+                        set={(on) => void quietly("mcp.set", { name: k.server.name, off: !on })}
+                      />
+                    </div>
+                  )}
+                </For>
+              </div>
+              <button type="button" class="row kafka-more" onClick={() => setForm({})}>
+                <Icon name="plus" size={13} />
+                Add a server
+              </button>
+              <Show when={found().length}>
+                <h3 class="mcp-head">Agents have these for themselves</h3>
+                <For each={found()}>{(f) => <Theirs f={f} done={setChosen} />}</For>
+              </Show>
             </div>
-            <button type="button" class="row kafka-more" onClick={() => setForm({})}>
-              <Icon name="plus" size={13} />
-              Add a server
-            </button>
-            <Show when={found().length}>
-              <h3 class="mcp-head">Agents have these for themselves</h3>
-              <For each={found()}>{(f) => <Theirs f={f} />}</For>
+            <Show when={one()?.server.name} keyed>
+              <Grip
+                label="Width of the details"
+                size={width()}
+                min={300}
+                max={900}
+                grows="left"
+                set={setWidth}
+              />
+              <Detail k={one() as Known} width={width()} change={change} />
             </Show>
           </div>
-          <Show when={one()?.server.name} keyed>
-            <Grip
-              label="Width of the details"
-              size={width()}
-              min={300}
-              max={900}
-              grows="left"
-              set={setWidth}
-            />
-            <Detail k={one() as Known} width={width()} />
-          </Show>
         </div>
       }
     >
@@ -240,7 +247,7 @@ export function McpServers() {
 }
 
 /** One that an agent has in its own settings; it can be taken for all. */
-function Theirs(props: { f: Found }) {
+function Theirs(props: { f: Found; done: (name: string) => void }) {
   const f = () => props.f;
   const no = () => f().why ?? f().refused ?? "";
   const [asked, setAsked] = createSignal(false);
@@ -255,7 +262,7 @@ function Theirs(props: { f: Found }) {
         roots: root ? [root] : [],
       });
       await refresh();
-      setChosen(r.server.name);
+      props.done(r.server.name);
       void connect(r.server.name);
     } catch (e) {
       notify({ kind: "error", text: saidOf(e) });
@@ -316,7 +323,7 @@ interface Tool {
 }
 type Tab = "tools" | "calls" | "log";
 
-function Detail(props: { k: Known; width: number }) {
+function Detail(props: { k: Known; width: number; change: (k: Known) => void }) {
   // The latest of it: the list may have lost it a moment ago.
   const k = createMemo<Known>(
     (was) => servers()?.find((x) => x.server.name === was.server.name) ?? was,
@@ -356,7 +363,7 @@ function Detail(props: { k: Known; width: number }) {
   return (
     <aside
       class="activity-detail mcp-detail"
-      style={{ width: `${props.width}px` }}
+      style={{ "--wide": `${props.width}px` }}
       aria-label={name()}
     >
       <div class="activity-detail-head">
@@ -398,7 +405,7 @@ function Detail(props: { k: Known; width: number }) {
           aria-haspopup="menu"
           onClick={(e) => {
             const b = e.currentTarget.getBoundingClientRect();
-            openContextMenu(b.right, b.bottom, menuOf(k()));
+            openContextMenu(b.right, b.bottom, menuOf(k(), props.change));
           }}
         >
           <Icon name="more" size={14} />

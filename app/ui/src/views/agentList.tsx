@@ -3,6 +3,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  For,
   type JSX,
   Match,
   on,
@@ -13,15 +14,13 @@ import {
 } from "solid-js";
 import { awake, saveAwake } from "../core/agentPrefs";
 import {
+  type AgentPage,
   by,
   chosen,
-  current,
   dense,
   details,
-  draftOf,
   endGroup,
   fold,
-  folderHere,
   groupsIn,
   inList,
   isHere,
@@ -32,6 +31,8 @@ import {
   newGroup,
   newSession,
   openBeside,
+  openPage,
+  page,
   panes,
   pin,
   pinned,
@@ -54,7 +55,6 @@ import {
   fits,
   type Group,
   projectsOf,
-  rootsOf,
   type Session,
   sayProjects,
   shortAgo,
@@ -62,16 +62,12 @@ import {
   titleOf,
   upIn,
 } from "../core/agentText";
-import { openSettings, runCommand } from "../core/commands";
+import { openSettings } from "../core/commands";
 import { dragFrom, dropTarget } from "../core/drag";
-import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
-import { say, tidy } from "../core/places";
+import { say } from "../core/places";
 import { locked } from "../core/prefs";
-import { call } from "../core/rpc";
-import { goTo } from "../editor/goto";
-import { relative } from "../editor/navigate";
-import { Icon } from "../kit/icons";
+import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { Rows } from "../kit/Rows";
 import { AgentMark } from "./agentMark";
@@ -362,8 +358,8 @@ export function Sessions(props: { top?: JSX.Element }) {
       <button
         type="button"
         class="rail-row"
-        classList={{ on: !chosen() }}
-        aria-current={!chosen() ? "page" : undefined}
+        classList={{ on: !chosen() && !page() }}
+        aria-current={!chosen() && !page() ? "page" : undefined}
         title="Begin one, and see all that are at work"
         onClick={newSession}
       >
@@ -427,6 +423,21 @@ export function Sessions(props: { top?: JSX.Element }) {
           <Icon name="filter" size={14} />
         </button>
       </div>
+      <For each={PAGES}>
+        {([id, label, icon, title]) => (
+          <button
+            type="button"
+            class="rail-row"
+            classList={{ on: page() === id }}
+            aria-current={page() === id ? "page" : undefined}
+            title={title}
+            onClick={() => openPage(id)}
+          >
+            <Icon name={icon} size={15} />
+            <span class="grow">{label}</span>
+          </button>
+        )}
+      </For>
       <div class="sessions-list" role="listbox" aria-label="Sessions" tabIndex={-1}>
         <Rows
           each={shown()}
@@ -450,95 +461,25 @@ export function Sessions(props: { top?: JSX.Element }) {
   );
 }
 
-const LEVEL: Record<string, string> = {
-  org: "of the organisation",
-  workspace: "of all projects here",
-  repo: "of the project",
-};
-/** What every agent here works with. */
+/** What belongs to all sessions. */
+const PAGES: [Exclude<AgentPage, "">, string, IconName, string][] = [
+  ["mcp", "MCP servers", "cable", "Servers and their tools, for every agent"],
+  ["rules", "Instructions", "page", "What every agent is told"],
+  ["work", "Activity", "activity", "What the agents did"],
+];
+/** Whose agents they are. */
 function Foot() {
-  const instructions = async (el: HTMLElement) => {
-    const s = current();
-    const d = draftOf("");
-    const first = d.root ?? folderHere();
-    const roots = s ? rootsOf(s) : [first, ...(d.also ?? [])];
-    const all = await Promise.all(
-      roots.map((repo) =>
-        call<{ sources: { level: string; path: string | null }[] }>("ai.instructions", {
-          repo: repo || undefined,
-          workspace: ws()?.root,
-        }).catch(() => ({ sources: [] })),
-      ),
-    );
-    const files = all
-      .flatMap((r) => r.sources)
-      .flatMap((x) => (x.path ? [{ ...x, path: x.path }] : []))
-      .filter((x, i, list) => list.findIndex((y) => y.path === x.path) === i);
-    const items: MenuEntry[] = files.map((f) => {
-      const at = relative(f.path);
-      return {
-        label: f.path.split(/[\\/]/).pop() ?? f.path,
-        about: `${tidy(f.path)}, ${LEVEL[f.level] ?? f.level}`,
-        disabled: !at,
-        reason: "It is not in the open folder",
-        run: () => at && goTo(at.root, at.path, 1),
-      };
-    });
-    const b = el.getBoundingClientRect();
-    openContextMenu(
-      b.left,
-      b.bottom,
-      [
-        { label: "Given to the agents of this session", heading: true },
-        ...(items.length
-          ? items
-          : [{ label: "No instruction file yet", disabled: true, reason: "AGENTS.md is one" }]),
-        "-",
-        {
-          label: "What they are told",
-          run: () =>
-            void Promise.all([import("./agentActivity"), import("../core/tools")]).then(
-              ([a, t]) => {
-                a.showPart("rules");
-                t.openTool("activity");
-              },
-            ),
-        },
-      ],
-      { above: b.top - 3, back: el },
-    );
-  };
   return (
     <div class="rail-foot">
       <button
         type="button"
-        class="icon-btn"
-        title="Accounts and rules"
-        aria-label="Accounts and rules"
+        class="rail-row"
+        title="Accounts and rules of the agents"
         onClick={() => openSettings("Agents")}
       >
         <Icon name="user" size={15} />
+        <span class="grow">Accounts</span>
       </button>
-      <button
-        type="button"
-        class="icon-btn"
-        title="Instructions given to the agents"
-        aria-label="Instructions given to the agents"
-        aria-haspopup="menu"
-        onClick={(e) => void instructions(e.currentTarget)}
-      >
-        <Icon name="page" size={15} />
-      </button>
-      <button
-        type="button"
-        class="icon-btn"
-        title="What they did"
-        aria-label="What they did"
-        onClick={() => runCommand("agents.activity")}
-      >
-        <Icon name="activity" size={15} />
-      </button>
-      <span class="grow" />
       <button
         type="button"
         class="icon-btn"
@@ -561,7 +502,7 @@ function Foot() {
 
 function Row(props: { line: Line; now: number; move: (e: KeyboardEvent) => void }) {
   const s = () => props.line.s;
-  const on_ = () => chosen() === s().chat;
+  const on_ = () => chosen() === s().chat && !page();
   const shut = () => isShut(kidsOf(s().chat));
   const plain = () => !s().running && s().state !== "asks";
   return (

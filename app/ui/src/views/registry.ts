@@ -219,6 +219,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(() => import("./agentActivity"), "Activity"),
   },
+  mcp: {
+    title: "MCP servers",
+    icon: "cable",
+    home: "bottom",
+    singleton: true,
+    component: pick(() => import("./mcp"), "McpServers"),
+  },
   kafka: {
     title: "Kafka",
     icon: "topics",

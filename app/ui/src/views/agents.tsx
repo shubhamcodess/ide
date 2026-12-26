@@ -9,11 +9,14 @@ import {
   createSignal,
   For,
   Index,
+  lazy,
   on,
   onCleanup,
   onMount,
   Show,
+  Suspense,
 } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { failed } from "../core/access";
 import { chooseAccount } from "../core/accounts";
 import { agentPrefs, saveAgentPref, workShown } from "../core/agentPrefs";
@@ -33,6 +36,8 @@ import {
   newSession,
   openAt,
   openBeside,
+  openPage,
+  page,
   panes,
   remove,
   rename,
@@ -198,36 +203,70 @@ function Panes(props: { beside: boolean; phone?: boolean }) {
       ref={box}
     >
       <Show when={!listOver() || railed()} fallback={<Sessions top={<ListTop />} />}>
-        <Index each={props.phone ? [chosen()] : panes()}>
-          {(id, i) => (
-            <>
-              <Show when={i === 1 && props.beside}>
-                <Grip
-                  label="Width of the first session"
-                  size={Math.round(px() * part())}
-                  min={HALF}
-                  max={Math.max(HALF, px() - HALF)}
-                  grows="right"
-                  set={(to) => px() && setPart(to / px())}
-                />
-              </Show>
-              <section
-                class="agent-one"
-                classList={{ quiet: two() && !props.phone && front() !== i }}
-                style={props.beside ? { "flex-grow": i === 0 ? part() : 1 - part() } : undefined}
-                aria-label={i === 0 ? "The session" : "The second session"}
-                onFocusIn={() => props.phone || goPane(i)}
-                onPointerDown={() => props.phone || goPane(i)}
-              >
-                <Show when={session(id())} fallback={<Begin at={i} first={i === 0} />}>
-                  {(s) => <Open s={s()} at={i} />}
+        <Show when={!page()} fallback={<Page />}>
+          <Index each={props.phone ? [chosen()] : panes()}>
+            {(id, i) => (
+              <>
+                <Show when={i === 1 && props.beside}>
+                  <Grip
+                    label="Width of the first session"
+                    size={Math.round(px() * part())}
+                    min={HALF}
+                    max={Math.max(HALF, px() - HALF)}
+                    grows="right"
+                    set={(to) => px() && setPart(to / px())}
+                  />
                 </Show>
-              </section>
-            </>
-          )}
-        </Index>
+                <section
+                  class="agent-one"
+                  classList={{ quiet: two() && !props.phone && front() !== i }}
+                  style={props.beside ? { "flex-grow": i === 0 ? part() : 1 - part() } : undefined}
+                  aria-label={i === 0 ? "The session" : "The second session"}
+                  onFocusIn={() => props.phone || goPane(i)}
+                  onPointerDown={() => props.phone || goPane(i)}
+                >
+                  <Show when={session(id())} fallback={<Begin at={i} first={i === 0} />}>
+                    {(s) => <Open s={s()} at={i} />}
+                  </Show>
+                </section>
+              </>
+            )}
+          </Index>
+        </Show>
       </Show>
     </div>
+  );
+}
+const PAGES = {
+  mcp: ["MCP servers", lazy(() => import("./mcp").then((m) => ({ default: m.McpServers })))],
+  rules: [
+    "Instructions",
+    lazy(() => import("./agentRules").then((m) => ({ default: m.AgentRules }))),
+  ],
+  work: ["Activity", lazy(() => import("./agentActivity").then((m) => ({ default: m.Work })))],
+} as const;
+/** What belongs to all sessions, in place of the one that is open. */
+function Page() {
+  const now = () => PAGES[page() || "mcp"];
+  return (
+    <section class="agent-one agent-page" aria-label={now()[0]}>
+      <header class="agent-head">
+        <ToList />
+        <h2 class="truncate grow">{now()[0]}</h2>
+        <button
+          type="button"
+          class="icon-btn"
+          title="Back to the session"
+          aria-label="Back to the session"
+          onClick={() => openPage("")}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      </header>
+      <Suspense>
+        <Dynamic component={now()[1]} />
+      </Suspense>
+    </section>
   );
 }
 function Begin(props: { at: number; first: boolean }) {

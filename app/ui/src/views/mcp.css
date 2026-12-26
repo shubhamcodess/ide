@@ -1,6 +1,8 @@
 .mcp {
+  container: mcp / inline-size;
   display: flex;
   flex: 1;
+  height: 100%;
   min-height: 0;
 }
 .mcp-list {
@@ -183,4 +185,40 @@
 }
 .mcp-ask p {
   margin: 0 0 var(--sp-2);
+}
+.mcp-detail {
+  width: var(--wide);
+}
+/* Beside the code there is no room for both: the details stand below. */
+.mcp-in {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+@container mcp (width < 760px) {
+  .mcp-in {
+    flex-direction: column;
+  }
+  .mcp-in > .gutter {
+    display: none;
+  }
+  .mcp-list {
+    flex: 0 1 auto;
+    min-height: 120px;
+  }
+  .mcp-detail {
+    flex: 1 1 55%;
+    width: auto;
+    border-top: var(--line-w) solid var(--c-line);
+  }
+  .mcp-kind,
+  .mcp-of,
+  .mcp-row .mcp-num:nth-last-of-type(2) {
+    display: none;
+  }
+}
+.mcp-detail .strong > .meta {
+  font-weight: 400;
+  color: var(--c-fg-3);
 }

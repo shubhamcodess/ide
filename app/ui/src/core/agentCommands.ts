@@ -123,11 +123,13 @@ export const agentCommands: Command[] = [
     id: "agents.mcp",
     title: "MCP servers for the agents",
     category: AGENTS,
-    run: () =>
-      void Promise.all([import("../views/agentActivity"), import("./tools")]).then(([a, t]) => {
-        a.showPart("mcp");
-        t.openTool("activity");
-      }),
+    run: () => void agents().then((a) => a.openPage("mcp")),
+  },
+  {
+    id: "agents.rules",
+    title: "Instructions given to the agents",
+    category: AGENTS,
+    run: () => void agents().then((a) => a.openPage("rules")),
   },
   {
     id: "agents.search",

@@ -62,6 +62,13 @@ export const GROUPS: ToolGroup[] = [
     tools: ["activity"],
   },
   {
+    id: "mcp",
+    title: "MCP servers",
+    icon: "cable",
+    place: { side: "left", group: "bottom" },
+    tools: ["mcp"],
+  },
+  {
     id: "checks",
     title: "Problems",
     icon: "alert",

@@ -375,6 +375,7 @@ export const MENUS: { label: string; rows: Row[] }[] = [
           "-",
           ["agents.activity", "What the agents did", F],
           ["agents.mcp", "MCP servers", F],
+          ["agents.rules", "Instructions", F],
           ["agents.search", "Search the sessions", F],
           ["agents.awake", "Keep the computer awake", F],
           ["agents.settings", "Settings of the agents"],
