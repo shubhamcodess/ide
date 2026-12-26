@@ -8,6 +8,7 @@ import { runCommand } from "../core/commands";
 import {
   activate,
   closeView,
+  fillWindow,
   moveView,
   pinView,
   reopenClosed,
@@ -141,6 +142,11 @@ export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[
       ],
     },
     {
+      label: "Fill the window",
+      command: "ui.full.toggle",
+      run: () => fillWindow(stack.id),
+    },
+    {
       label: "Open in Lens",
       run: () => {
         activate(id);
@@ -190,6 +196,11 @@ export function stackMenu(stack: StackNode, v: ViewInst): MenuEntry[] {
     "-",
     split("Split right", "row"),
     split("Split down", "col"),
+    {
+      label: "Fill the window",
+      command: "ui.full.toggle",
+      run: () => fillWindow(stack.id),
+    },
     {
       label: "Open in Lens",
       run: () => {

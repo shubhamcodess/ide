@@ -41,6 +41,7 @@ function Panel(props: {
   const [sub, setSub] = createSignal<{ i: number; items: MenuEntry[]; rect: DOMRect } | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
+  const signs = () => props.items.some((x) => x !== "-" && x.icon);
 
   createEffect(() => {
     if (!el) return;
@@ -153,6 +154,11 @@ function Panel(props: {
                     <Show when={item.checked}>
                       <Icon name="check" size={13} />
                     </Show>
+                  </span>
+                </Show>
+                <Show when={signs()}>
+                  <span class="menu-icon">
+                    <Show when={item.icon}>{(name) => <Icon name={name()} size={15} />}</Show>
                   </span>
                 </Show>
                 <Show when={item.code} fallback={<span class="truncate grow">{item.label}</span>}>

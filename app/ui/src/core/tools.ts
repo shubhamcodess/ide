@@ -30,7 +30,7 @@ export const GROUPS: ToolGroup[] = [
     title: "Git",
     icon: "branch",
     place: { side: "left", group: "top" },
-    tools: ["changes", "pulls", "log", "review"],
+    tools: ["changes", "pulls", "review"],
   },
   {
     id: "run",
@@ -40,11 +40,25 @@ export const GROUPS: ToolGroup[] = [
     tools: ["run", "debugger", "tests", "coverage", "performance"],
   },
   {
+    id: "services",
+    title: "Services",
+    icon: "services",
+    place: { side: "left", group: "bottom" },
+    tools: ["containers", "kube", "kafka"],
+  },
+  {
+    id: "log",
+    title: "Git log",
+    icon: "commit",
+    place: { side: "left", group: "bottom" },
+    tools: ["log"],
+  },
+  {
     id: "checks",
     title: "Problems",
     icon: "alert",
     place: { side: "left", group: "bottom" },
-    tools: ["problems", "todo", "holes", "references", "refactoring"],
+    tools: ["problems", "todo", "holes", "references", "hierarchy", "refactoring"],
   },
   {
     id: "shell",
@@ -54,18 +68,32 @@ export const GROUPS: ToolGroup[] = [
     tools: ["terminal"],
   },
   {
-    id: "code",
-    title: "Code",
+    id: "structure",
+    title: "Structure",
     icon: "outline",
     place: { side: "right", group: "top" },
-    tools: ["structure", "spring", "hierarchy"],
+    tools: ["structure"],
   },
   {
-    id: "services",
-    title: "Services",
-    icon: "services",
+    id: "spring",
+    title: "Spring",
+    icon: "bean",
     place: { side: "right", group: "bottom" },
-    tools: ["containers", "kube", "database", "kafka", "request"],
+    tools: ["spring"],
+  },
+  {
+    id: "database",
+    title: "Database",
+    icon: "database",
+    place: { side: "right", group: "bottom" },
+    tools: ["database"],
+  },
+  {
+    id: "request",
+    title: "HTTP requests",
+    icon: "send",
+    place: { side: "right", group: "bottom" },
+    tools: ["request"],
   },
 ];
 /** These show themselves when there is something in them. */
@@ -155,13 +183,15 @@ export function strip(): ToolGroup[] {
   });
 }
 
-/** The stack a tool opens in: the lower half of an edge opens in the tray. */
+/**
+ * The stack a tool opens in: the lower half of an edge opens in the tray, the
+ * upper half beside its icon. One group is one panel, never two.
+ */
 export function stackFor(type: string): string | undefined {
   const g = groupOf(type);
   if (!g) return undefined;
   const place = placeOf(g);
-  if (place.group === "bottom") return "bottom";
-  return VIEW_TYPES[type]?.home === "bottom" && g.id !== type ? "bottom" : place.side;
+  return place.group === "bottom" ? "bottom" : place.side;
 }
 placing.stack = stackFor;
 placing.together = (a, b) => groupOf(a)?.id === groupOf(b)?.id;

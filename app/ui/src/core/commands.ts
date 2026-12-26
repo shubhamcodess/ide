@@ -107,6 +107,7 @@ import { isMac, PRESET_NAMES, type PresetId, preset } from "./keymap";
 import { kubeCommands } from "./kubeCommands";
 import {
   closeWorkspace,
+  fillWindow,
   focusedView,
   moveView,
   openView,
@@ -1077,6 +1078,12 @@ export function commands(): Command[] {
       title: "Open folder…",
       category: "File",
       run: () => void openFolderCommand(),
+    },
+    {
+      id: "ui.full.toggle",
+      title: "Fill the window with this place, or share it again",
+      category: "View",
+      run: () => fillWindow(),
     },
     {
       id: "ui.lens.toggle",

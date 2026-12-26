@@ -1,42 +1,32 @@
 /*
- * The finish (docs/ui.md §5a): what is chosen lies on the surface like a piece of
- * tinted glass, with a fine edge and a little light from above; what floats lets
- * the window behind it through. Loaded last. High contrast has none of it.
+ * The finish (docs/ui.md §5a): what is chosen is a flat, calm tone between the
+ * accent and grey, as in a native program: no edge, no shine. What floats lets a
+ * little of the window behind it through. Loaded last.
  */
 :root {
-  --glass: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--c-accent) 27%, transparent),
-    color-mix(in oklab, var(--c-accent) 19%, transparent)
-  );
-  --glass-edge:
-    inset 0 0 0 1px color-mix(in oklab, var(--c-accent) 30%, transparent),
-    inset 0 1px 0 color-mix(in oklab, white 9%, transparent);
+  --chosen: color-mix(in oklab, var(--c-accent) 45%, var(--c-fg-3));
+  --glass: color-mix(in oklab, var(--chosen) 30%, transparent);
   --glass-hover: color-mix(in oklab, var(--c-fg) 7%, transparent);
-  --glass-behind: blur(22px) saturate(1.5);
+  --glass-behind: blur(22px) saturate(1.2);
   --row-in: 4px;
 }
 [data-mode="light"] {
-  --glass: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--c-accent) 13%, transparent),
-    color-mix(in oklab, var(--c-accent) 18%, transparent)
-  );
-  --glass-edge:
-    inset 0 0 0 1px color-mix(in oklab, var(--c-accent) 26%, transparent),
-    inset 0 1px 0 color-mix(in oklab, white 55%, transparent);
+  --glass: color-mix(in oklab, var(--chosen) 22%, transparent);
 }
 [data-mode="contrast"] {
   --glass: var(--c-accent-soft);
-  --glass-edge: inset 0 0 0 1px var(--c-accent);
   --glass-hover: var(--c-control-hover);
+}
+[data-mode="contrast"] :is(.dock-tool, .tab, .menu-item, .btn, .find-toggle, .se-tab).on {
+  outline: 1px solid var(--c-accent);
+  outline-offset: -1px;
 }
 
 /* Bar and strips */
 .topbar {
   background: linear-gradient(
     90deg,
-    color-mix(in oklab, var(--c-accent) 13%, var(--c-panel)),
+    color-mix(in oklab, var(--c-accent) 8%, var(--c-panel)),
     var(--c-panel) 460px
   );
 }
@@ -52,7 +42,7 @@
 .dock-tool {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: 6px;
   transition:
     background-color var(--dur) var(--ease),
     color var(--dur) var(--ease);
@@ -62,8 +52,7 @@
 }
 .dock-tool.on {
   background: var(--glass);
-  box-shadow: var(--glass-edge);
-  color: color-mix(in oklab, var(--c-accent) 72%, var(--c-fg));
+  color: var(--c-fg);
 }
 .dock-tool .icon-soft {
   fill-opacity: 0.1;
@@ -90,11 +79,12 @@
 }
 .tabbar .tab.on {
   background: var(--c-control);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-fg) 8%, transparent);
 }
 .stack.focused .tabbar .tab.on {
   background: var(--glass);
-  box-shadow: var(--glass-edge);
+}
+.stack.focused .tabbar .tab.on > .icon {
+  color: inherit;
 }
 
 /* Rows: inset and rounded without moving what stands in them */
@@ -116,10 +106,10 @@
 /* Where the keyboard is, the row is a stronger glass: a line around it would be cut. */
 :root:not([data-mode="contrast"]) .tree:focus-visible .row.at {
   outline: none;
-  background-color: color-mix(in oklab, var(--c-accent) 20%, transparent);
+  background-color: color-mix(in oklab, var(--chosen) 22%, transparent);
 }
 :root:not([data-mode="contrast"]) .tree:focus-visible .row.on.at {
-  background-color: color-mix(in oklab, var(--c-accent) 36%, transparent);
+  background-color: color-mix(in oklab, var(--chosen) 42%, transparent);
 }
 [data-mode="contrast"] .tree:focus-visible .row.at {
   clip-path: none;
@@ -138,7 +128,7 @@
   background: var(--glass);
 }
 .tree-row.on {
-  background-color: var(--c-accent-soft);
+  background-color: var(--glass);
 }
 :is(.se-row, .pl-row, .menu-item, .hc-fix, .sig-row).on,
 .menu-item:hover:not(:disabled),
@@ -147,7 +137,6 @@
 .hc-fix:focus-visible,
 .cm-host .cm-tooltip-autocomplete ul li[aria-selected] {
   background: var(--glass);
-  box-shadow: var(--glass-edge);
 }
 
 /* Buttons */
@@ -157,18 +146,11 @@
 .find-toggle.on {
   background: var(--glass);
   border-color: transparent;
-  box-shadow: var(--glass-edge);
+  color: var(--c-fg);
 }
 .btn.primary {
   border-color: transparent;
-  background: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--c-accent) 92%, white),
-    var(--c-accent)
-  );
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, white 22%, transparent),
-    0 1px 2px color-mix(in oklab, var(--c-shadow) 45%, transparent);
+  background: var(--c-accent);
 }
 .icon-btn:hover {
   background: var(--glass-hover);
@@ -180,13 +162,13 @@
   background: var(--c-control);
 }
 .segmented .btn {
-  height: calc(var(--control-h) - 4px);
+  height: calc(var(--control-h) - 2px);
   border-color: transparent;
   border-radius: var(--radius-control);
   background: transparent;
 }
 .segmented .btn.sm {
-  height: calc(var(--control-h-sm) - 4px);
+  height: calc(var(--control-h-sm) - 2px);
 }
 .segmented .btn + .btn {
   margin-left: 0;
@@ -195,26 +177,39 @@
   background: var(--glass-hover);
 }
 .segmented .btn.on {
-  background: var(--glass);
+  background: color-mix(in oklab, var(--chosen) 55%, transparent);
+}
+.find-toggle {
+  height: var(--control-h-sm);
+  border-radius: var(--radius-control);
 }
 
-/* The editor's own small bar is round: what lies in it is too. */
+/* The editor's own small bar */
+.etools {
+  border-radius: 6px;
+}
 .etools :is(button, .etool-build) {
-  border-radius: 10px;
+  border-radius: 4px;
 }
 
 /* What floats */
 @media not (prefers-reduced-transparency: reduce) {
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     [data-mode]:not([data-mode="contrast"]) :is(.menu.pop, .toast, .search-window) {
-      background: color-mix(in oklab, var(--c-overlay) 80%, transparent);
+      background: color-mix(in oklab, var(--c-overlay) 90%, transparent);
       -webkit-backdrop-filter: var(--glass-behind);
       backdrop-filter: var(--glass-behind);
     }
   }
 }
 :is(.menu.pop, .toast, .search-window) {
-  box-shadow:
-    var(--shadow-overlay),
-    inset 0 1px 0 color-mix(in oklab, white 7%, transparent);
+  box-shadow: var(--shadow-overlay);
+}
+
+.tabbar-actions .icon-btn {
+  width: 26px;
+}
+.etool-build.wanted {
+  background: var(--glass);
+  color: var(--c-fg);
 }

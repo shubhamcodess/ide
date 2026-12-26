@@ -1525,3 +1525,13 @@ body.dragging {
 .hint kbd {
   flex: none;
 }
+.menu-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  color: var(--c-fg-2);
+}
+.menu-item:is(.on, :focus-visible) .menu-icon {
+  color: var(--c-accent);
+}

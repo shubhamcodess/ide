@@ -541,7 +541,7 @@ function Add(props: { done: () => void }) {
                         {c.name}
                       </span>
                       <span class="meta mono truncate grow">{c.server}</span>
-                      <span class="meta">{saySignIn(c)}</span>
+                      <span class="meta kube-how">{saySignIn(c)}</span>
                     </label>
                     <Show when={picks[c.name]?.on && picks[c.name]}>
                       {(p) => (

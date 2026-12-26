@@ -9,6 +9,8 @@ import {
   canHide,
   closeTab,
   closeView,
+  filling,
+  fillWindow,
   focusStack,
   type LayoutNode,
   moveView,
@@ -18,6 +20,7 @@ import {
   type SplitNode,
   type StackNode,
   setLens,
+  shows,
   splitView,
   stackOf,
   stacks,
@@ -27,7 +30,16 @@ import {
 } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { holds, orgHere } from "../core/places";
-import { groupOf, moveGroup, openTool, placeOf, strip, toolsOf, wasFront } from "../core/tools";
+import {
+  groupOf,
+  isOpen,
+  moveGroup,
+  openTool,
+  placeOf,
+  strip,
+  toolsOf,
+  wasFront,
+} from "../core/tools";
 import { areaOfFile } from "../editor/areas";
 import { isLibrary } from "../editor/library";
 import { dirtyFiles, goneFiles } from "../editor/state";
@@ -85,7 +97,7 @@ function TabName(props: { view: ViewInst; ws: Workspace; stack: StackNode }) {
   };
   return (
     <>
-      <Show when={icon() === "file" && label()?.file} fallback={<Icon name={icon()} size={14} />}>
+      <Show when={icon() === "file" && label()?.file} fallback={<Icon name={icon()} size={15} />}>
         {(f) => <FileIcon kind={fileKind(f())} />}
       </Show>
       <Show when={label()} fallback={<span class="truncate">{viewTitle(props.view)}</span>}>
@@ -147,11 +159,10 @@ function spotAt(el: HTMLElement, at: Over, stack: StackNode): Spot {
   return { part: "all" };
 }
 
-export function visible(n: LayoutNode): boolean {
-  if (n.kind === "split") return n.children.some(visible);
+export function visible(n: LayoutNode, ws: Workspace): boolean {
+  if (n.kind === "split") return n.children.some((c) => visible(c, ws));
   // The centre is always there: empty, it shows what to do next.
-  if (n.id === "main") return !n.hidden;
-  return !n.hidden && n.views.length > 0;
+  return shows(ws, n) && (n.id === "main" || n.views.length > 0);
 }
 
 export function NodeView(props: { node: LayoutNode; ws: Workspace }): JSX.Element {
@@ -171,7 +182,7 @@ function SplitView(props: { split: SplitNode; ws: Workspace }) {
       .map((_, i) => i)
       .filter((i) => {
         const c = props.split.children[i];
-        return c !== undefined && visible(c);
+        return c !== undefined && visible(c, props.ws);
       });
   const flexOf = (i: number) => {
     const ids = shown();
@@ -232,12 +243,11 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
     const all = props.stack.views;
     return g ? all.filter((id) => groupOf(props.ws.views[id]?.type ?? "")?.id === g.id) : all;
   };
-  /** The group's tools that are not open in this panel. */
+  /** The group's tools that are not open; one that was moved elsewhere is not here. */
   const more = () => {
     const g = group();
     if (!g) return [];
-    const here = new Set(tabs().map((id) => props.ws.views[id]?.type));
-    return toolsOf(g).filter((t) => !here.has(t));
+    return toolsOf(g).filter((t) => !isOpen(t));
   };
   const takes = (el: HTMLElement) =>
     onCleanup(
@@ -295,7 +305,14 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
         )}
       </Show>
       <Show when={props.stack.views.length > 0} fallback={<EmptyCentre />}>
-        <header class="tabbar">
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: the same is a command with a key */}
+        <header
+          class="tabbar"
+          onDblClick={(e) => {
+            const on = (e.target as Element).closest("button");
+            if (!on || on.classList.contains("tool-tab")) fillWindow(props.stack.id);
+          }}
+        >
           <div
             class="tabs"
             role="tablist"
@@ -415,7 +432,7 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                   aria-label={VIEW_TYPES[type]?.title}
                   onClick={() => openTool(type)}
                 >
-                  <Icon name={VIEW_TYPES[type]?.icon ?? "file"} size={14} />
+                  <Icon name={VIEW_TYPES[type]?.icon ?? "file"} size={15} />
                   <span class="tool-tab-name">{VIEW_TYPES[type]?.title}</span>
                 </button>
               )}
@@ -431,7 +448,7 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                   title={a.label}
                   onClick={() => runCommand(a.command)}
                 >
-                  <Icon name={a.icon} size={15} />
+                  <Icon name={a.icon} size={16} />
                 </button>
               )}
             </For>
@@ -448,6 +465,17 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
             >
               <Icon name="more" size={16} />
             </button>
+            <Show when={filling(props.ws)}>
+              <button
+                type="button"
+                class="icon-btn"
+                aria-label="Share the window again"
+                title="Share the window again (double-click a tab)"
+                onClick={() => fillWindow(props.stack.id)}
+              >
+                <Icon name="shrink" size={16} />
+              </button>
+            </Show>
             <Show when={canHide(props.ws.layout, props.stack.id)}>
               <button
                 type="button"
@@ -456,7 +484,7 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                 title="Hide this panel (its icon at the side brings it back)"
                 onClick={() => toggleStack(props.stack.id)}
               >
-                <Icon name="minimize" size={15} />
+                <Icon name="minimize" size={16} />
               </button>
             </Show>
           </div>

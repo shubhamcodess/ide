@@ -159,6 +159,14 @@
   min-height: 30px;
   gap: var(--sp-3);
 }
+/* A long list below must not press it flat. */
+.kube-find {
+  flex: none;
+}
+.kube-how {
+  flex: none;
+  white-space: nowrap;
+}
 .kube-pick {
   display: flex;
   flex-wrap: wrap;

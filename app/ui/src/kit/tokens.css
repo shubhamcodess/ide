@@ -4,10 +4,10 @@
  */
 :root {
   /* Shape (docs/ui.md §5): square containers, 2 px controls. */
-  --radius: 8px;
-  --radius-control: 6px;
-  --radius-overlay: 10px;
-  --radius-item: 6px;
+  --radius: 6px;
+  --radius-control: 4px;
+  --radius-overlay: 8px;
+  --radius-item: 4px;
   --line-w: 1px;
   --shadow-overlay:
     0 0 0 0.5px var(--c-line-strong),
@@ -26,11 +26,11 @@
 
   /* Sizes (docs/ui.md §6). */
   --topbar-h: 40px;
-  --tabbar-h: calc(30px * var(--density));
+  --tabbar-h: calc(34px * var(--density));
   --statusbar-h: 24px;
   --row-h: calc(26px * var(--density));
-  --control-h: calc(26px * var(--density));
-  --control-h-sm: calc(22px * var(--density));
+  --control-h: calc(28px * var(--density));
+  --control-h-sm: calc(24px * var(--density));
   --chip-h: 18px;
   --scrollbar: 10px;
   --hit: 6px; /* invisible grab area around a 1 px resize line */

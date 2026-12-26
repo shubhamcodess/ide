@@ -20,6 +20,9 @@ An instrument, not a website. Five words decide every argument:
 - **Tools have a home** (D-249). An icon at the edge is a group, its tools are tabs. A new tool joins
   a group in `core/tools.ts`; it never gets an icon at the edge by itself. A new command gets its place
   in `core/menus.ts`, or its test fails.
+- **One group, one panel** (D-252). All tools of a group open in the same place; what is wide and what
+  is narrow are never one group.
+- **Double-click a tab** and its place has the window; again, and all is as before.
 - **Flush.** One grid. Panels meet on 1 px lines; nothing floats, nothing casts a shadow.
 - **Fast.** Nothing animates for show. State changes are instant or ≤ 120 ms colour fades.
 
@@ -30,7 +33,7 @@ the product owner's own list.
 
 **Decoration**
 - No sparkle, star, magic-wand, robot or "AI" glyphs anywhere, including for the agent.
-- No gradients (backgrounds, text, borders, brand mark, buttons, halos) but the two of the finish (§5a).
+- No gradients (backgrounds, text, borders, brand mark, buttons, halos) but the one of the top bar (§5a).
 - No glow, no coloured shadows, no soft spotlight or radial wash behind content.
 - No backdrop blur but behind what floats (§5a). Scrims are a flat colour.
 - No decorative grid, dot or stripe (hatch) backgrounds.
@@ -121,9 +124,9 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 
 ## 5. Shape, lines, elevation
 
-- Stacks and panels meet on lines and have no radius. `--radius` 8 px for boxes inside them.
-- `--radius-control` 6 px for buttons, inputs, tabs, chips, kbd; `--radius-item` 6 px for rows;
-  `--radius-overlay` 10 px for what floats. One token each, in `tokens.css` (product owner,
+- Stacks and panels meet on lines and have no radius. `--radius` 6 px for boxes inside them.
+- `--radius-control` 4 px for buttons, inputs, chips, kbd; `--radius-item` 4 px for rows and tabs;
+  `--radius-overlay` 8 px for what floats. One token each, in `tokens.css` (product owner,
   2026-12-26).
 - Lines are 1 px `line`; `line-strong` marks the edge of the focused stack and overlays.
 - Elevation is lightness (`canvas` < `panel` < `raised`), never shadow. The one exception:
@@ -133,12 +136,13 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 
 All of it is in `kit/finish.css`, loaded last; a view never makes its own.
 
-- **What is chosen is tinted glass** (`--glass`): the accent at about a quarter, a fine edge in the
-  accent, a hair of light on top. Rows, tabs, dock icons, segments and menu rows share it. What is
+- **What is chosen is one flat, calm tone** (`--glass`): grey with some of the accent, no edge, no
+  shine, its text in `fg` (toned down at the product owner's word the same day: it must feel like a
+  native program, not a web page). Rows, tabs, dock icons, segments and menu rows share it. What is
   pointed at gets `--glass-hover`, without an edge.
 - **Rows are inset** by `--row-in` and round; the list itself stays flush.
 - **What floats** lets the window behind it through a little and blurs it.
-- The top bar takes a breath of the accent at its left end. These are the only gradients.
+- The top bar takes a breath of the accent at its left end, the only gradient.
 - High contrast and *reduce transparency* have flat colours and lines instead.
 
 ## 6. Layout
@@ -183,7 +187,7 @@ Markdown files, comments of the code and text from servers (`kit/doc/doc.css`).
 - One inline SVG set (`app/ui/src/kit/icons.tsx`), 24-unit grid, **round ends and
   corners**, stroke by size, and a soft second tone of the same colour inside (`.icon-soft`) from
   14 px on (2026-12-26). Common shapes come from `kit/shapes.ts`. 14 px in rows, 16 px in toolbars,
-  18 px in the dock.
+  20 px in the dock.
 - An icon always sits next to a label, or has an `aria-label` and a tooltip.
 - Icons are `fg-3`; the active item's icon takes `accent`. No coloured icon backgrounds.
 - **Files and folders have icons of their own** (`kit/fileIcons.tsx`, the product owner's wish,

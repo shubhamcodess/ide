@@ -12,8 +12,10 @@ The look was called plain beside other IDEs.
 ## Decision
 
 1. **A group is one icon** and its tools are the tabs of its panel: Project and
-   Git (left, above), Run and test, Problems, Terminal (left, below: they open at
-   the bottom), Code (right, above), Services (right, below). A new tool joins a
+   Git (left, above); Run and test, Services (containers, Kubernetes, Kafka), Git
+   log, Problems, Terminal (left, below: they open at the bottom); Structure
+   (right, above); Spring, Database, HTTP requests (right, below). A group has one
+   panel: tools that need another place are another group. A new tool joins a
    group and needs no room at the edge.
 2. **Tools without content stay away** (usages, refactorings, coverage) until
    there is something in them. A group remembers which of its tools was in front.
@@ -30,9 +32,10 @@ The look was called plain beside other IDEs.
 6. **One icon set, redrawn**: 24 grid, round ends and corners, a soft second tone
    inside from 14 px on. No product logos, no icon font, no package.
 7. **The finish** is one style sheet loaded last (`kit/finish.css`): what is chosen
-   is tinted glass with a fine edge, rows are inset and round, what floats lets
+   is one flat, calm tone of grey and accent, rows are inset and round, what floats lets
    the window behind it through a little. High contrast and *reduce transparency*
-   have none of it. The bans on gradients, blur and corners in `docs/ui.md` make
+   have none of it. A place can have the window
+   to itself: a double click on its tab, again to share it. The bans on gradients, blur and corners in `docs/ui.md` make
    way for exactly this, and nowhere else.
 
 ## Consequences

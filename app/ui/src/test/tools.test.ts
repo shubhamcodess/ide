@@ -1,5 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { closeView, findStack, openFolder, openView, type Workspace, ws } from "../core/layout";
+import {
+  closeView,
+  fillWindow,
+  findStack,
+  openFolder,
+  openView,
+  shows,
+  stacks,
+  toggleStack,
+  type Workspace,
+  ws,
+} from "../core/layout";
 import {
   choiceFrom,
   frontOf,
@@ -34,9 +45,15 @@ describe("tools in their groups", () => {
   });
 
   it("are few icons, whatever there is", () => {
-    expect(ids()).toEqual(["project", "git", "run", "checks", "shell", "code", "services"]);
-    loadTools({ off: ["containers", "kube", "database", "kafka", "request"], own: ["tests"] });
-    expect(ids()).toEqual(["project", "git", "run", "tests", "checks", "shell", "code"]);
+    expect(ids()).toEqual([
+      ...["project", "git", "run", "services", "log", "checks", "shell"],
+      ...["structure", "spring", "database", "request"],
+    ]);
+    loadTools({ off: ["containers", "kube", "kafka", "database", "request"], own: ["tests"] });
+    expect(ids()).toEqual([
+      ...["project", "git", "run", "tests", "log", "checks", "shell"],
+      ...["structure", "spring"],
+    ]);
     expect(groupOf("tests")?.tools).toEqual(["tests"]);
     expect(toolsOf(group("run"))).not.toContain("tests");
   });
@@ -50,6 +67,7 @@ describe("tools in their groups", () => {
     loadTools({ places: { services: { side: "right", group: "top" }, git: { side: "up" } } });
     openView("kafka", { singleton: true, where: "bottom" });
     expect(typesIn(stackFor("kafka") ?? "")).toContain("kafka");
+    expect(GROUPS.flatMap((g) => new Set(g.tools.map(stackFor)).size)).toEqual(GROUPS.map(() => 1));
     // A place that is none is not taken.
     expect(stackFor("changes")).toBe("left");
   });
@@ -64,6 +82,40 @@ describe("tools in their groups", () => {
     closeView(run?.id ?? "");
     // The other one is of another group: it does not jump in.
     expect(findStack(here().layout, "bottom")?.hidden).toBe(true);
+  });
+
+  it("fill the window and give it back as it was", () => {
+    const seen = () =>
+      stacks(here().layout)
+        .filter((x) => x.views.length > 0 && shows(here(), x))
+        .map((x) => x.id);
+    openView("editor", { props: { root: "/pretend", path: "A.java" }, where: "main" });
+    openView("kube", { singleton: true });
+    openView("structure", { singleton: true });
+    const all = seen();
+    expect(all).toEqual(["left", "main", "right", "bottom"]);
+    // The centre: the panels go, and the same ones come back.
+    toggleStack("right");
+    fillWindow("main");
+    expect(seen()).toEqual(["main"]);
+    fillWindow("main");
+    expect(seen()).toEqual(["left", "main", "bottom"]);
+    // A panel covers everything until something else is asked for.
+    fillWindow("bottom");
+    expect(seen()).toEqual(["bottom"]);
+    openView("kafka", { singleton: true });
+    expect(seen()).toEqual(["bottom"]);
+    openView("editor", { props: { root: "/pretend", path: "B.kt" }, where: "main" });
+    expect(seen()).toEqual(["left", "main", "bottom"]);
+    // Put away while it fills the window, the window is not empty.
+    fillWindow("bottom");
+    toggleStack("bottom");
+    expect(seen()).toEqual(["left", "main"]);
+    toggleStack("bottom");
+    expect(seen()).toEqual(["left", "main", "bottom"]);
+    fillWindow("bottom");
+    toggleStack("left");
+    expect(seen()).toEqual(["left", "main", "bottom"]);
   });
 
   it("read only what makes sense of what is stored", () => {

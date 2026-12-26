@@ -58,6 +58,10 @@ export interface Workspace {
   layout: LayoutNode;
   focus: string; // stack id
   lens: boolean;
+  /** The panel that fills the window for now (`fillWindow`). */
+  full?: string;
+  /** The panels that went so that the centre fills the window. */
+  away?: string[];
   /** Folder on disk this workspace is opened on (absent for the samples). */
   root?: string;
   /** The daemon's workspace it shows (repositories from the catalog); none for a plain folder. */
@@ -155,6 +159,46 @@ export function areaOf(n: LayoutNode, id: string): StackNode[] {
 export const canHide = (n: LayoutNode, id: string) =>
   areaOf(n, id).some((s) => ["left", "right", "bottom"].includes(s.id));
 
+/** The stacks that have the window to themselves; none when all share it. */
+export function filling(w: Workspace): StackNode[] | undefined {
+  if (!w.full) return undefined;
+  const area = areaOf(w.layout, w.full).filter((s) => !s.hidden && s.views.length > 0);
+  return area.length ? area : undefined;
+}
+/** Whether a stack can be seen: not put away, and no other fills the window. */
+export function shows(w: Workspace, s: StackNode): boolean {
+  if (s.hidden) return false;
+  const full = filling(w);
+  return !full || full.some((x) => x.id === s.id);
+}
+/** Something in this stack is to be seen: another one gives the window back. */
+function show(w: Workspace, id: string) {
+  if (w.full && !areaOf(w.layout, w.full).some((s) => s.id === id)) w.full = undefined;
+}
+
+/**
+ * Gives the window to one place, or shares it again: a panel covers all the
+ * rest, the centre sends the panels away and brings the same ones back.
+ */
+export function fillWindow(id = ws()?.focus ?? "main") {
+  update((w) => {
+    if (canHide(w.layout, id)) {
+      const same = filling(w)?.some((s) => s.id === id);
+      w.full = same ? undefined : id;
+      w.focus = id;
+      return;
+    }
+    const sides = stacks(w.layout).filter((s) => canHide(w.layout, s.id));
+    const open = sides.filter((s) => !s.hidden && s.views.length > 0);
+    if (open.length) {
+      w.away = open.map((s) => s.id);
+      for (const s of open) s.hidden = true;
+    } else for (const s of sides) if (w.away?.includes(s.id)) s.hidden = false;
+    w.full = undefined;
+    w.focus = id;
+  });
+}
+
 /** Told by core/tools.ts, which knows the groups: where a tool opens, and which share a panel. */
 export const placing: {
   stack: (type: string) => string | undefined;
@@ -197,6 +241,7 @@ export function activate(viewId: string) {
     if (!s) return;
     s.active = viewId;
     for (const x of areaOf(w.layout, s.id)) x.hidden = false;
+    show(w, s.id);
     w.focus = s.id;
   });
 }
@@ -224,6 +269,7 @@ export function moveView(viewId: string, toStack: string, index?: number) {
     ];
     to.active = viewId;
     to.hidden = false;
+    show(w, to.id);
     w.focus = to.id;
     w.layout = prune(w.layout);
   });
@@ -308,6 +354,7 @@ export function closeView(viewId: string) {
       if (next) from.active = next;
       else {
         from.hidden = true;
+        w.full = undefined;
         if (w.focus === from.id) w.focus = "main";
       }
     }
@@ -357,6 +404,7 @@ export function openView(
     to.views.push(id);
     to.active = id;
     to.hidden = false;
+    show(d, to.id);
     d.focus = to.id;
   });
 }
@@ -385,7 +433,8 @@ export function splitView(viewId: string, dir: "row" | "col") {
 export function toggleStack(id: string) {
   update((w) => {
     const area = areaOf(w.layout, id);
-    const hide = area.some((s) => !s.hidden && s.views.length > 0);
+    const hide = area.some((s) => shows(w, s) && s.views.length > 0);
+    w.full = undefined;
     for (const s of area) s.hidden = hide;
     if (hide && area.some((s) => s.id === w.focus)) w.focus = "main";
   });
@@ -493,6 +542,7 @@ export function resetLayout() {
     w.layout = defaultArrangement(side, rest);
     w.focus = "main";
     w.lens = false;
+    w.full = undefined;
   });
 }
 

@@ -1556,7 +1556,7 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
   - **Keys of such files built 2026-12-26** (ADR-0090, D-248). For the product owner to try. *Built:* suggestions, help on a key, misspelt keys, wrong values and missing keys in Kubernetes manifests, GitHub workflows and OpenAPI, in YAML and JSON. *Left:* schema files of one's own; custom resources are left alone.
 
 **Before U7: order and finish (product owner, 2026-12-26).**
-  - **Built 2026-12-26** (ADR-0091, D-249 to D-251). For the product owner to try. *Built:* tools in seven groups at both edges with *Settings › Tools*; menus File to Help, native on macOS, a button elsewhere; the icon set redrawn; tinted selection, inset rows, light blur behind what floats.
+  - **Built 2026-12-26** (ADR-0091, D-249 to D-251). For the product owner to try. *Built:* tools in groups at both edges with *Settings › Tools*; menus File to Help, native on macOS, a button elsewhere; the icon set redrawn; a calm selection, inset rows, light blur behind what floats; a double click on a tab fills the window.
   - *Checked:* tests that every tool has one home and every command one place in the menus; browser tests of groups and menus; looked at in dark and light. *Left:* not checked on Windows and Linux; the first JavaScript stays over its 250 KB budget.
 
 - **Left out on purpose:** web frameworks, other languages, application servers, remote development, notebooks and drawing tools of the paid version. Each would cost size or start time for people who write Java and Kotlin services. Quarkus and Micronaut wait for someone who uses them; ticket systems stay in the later phases.
@@ -1844,9 +1844,10 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-246 | A cluster is watched only while somebody looks; values of secrets and of the environment stay there until one is asked for (ADR-0088) | 1, 2, 3 |
 | D-247 | Known holes of libraries come from the open OSV database, by names and versions of the resolved class path; off until the person or the organisation allows it, with an own copy possible (ADR-0089) | 1, 2, 3 |
 | D-248 | Keys of Kubernetes manifests, GitHub workflows and OpenAPI are short lists of our own, known by content; no JSON Schema is fetched (ADR-0090) | 1, 2, 3 |
-| D-249 | Tools live in seven groups; a group is one icon at an edge, its tools are the tabs of its panel; the person switches tools off, gives one its own icon or moves a group (ADR-0091) | 2, 4 |
+| D-249 | Tools live in groups; a group is one icon at an edge, its tools are the tabs of its panel; the person switches tools off, gives one its own icon or moves a group (ADR-0091) | 2, 4 |
 | D-250 | Every command has one place in one description of the menus; macOS gets its native bar from it, elsewhere a button in the top bar; keys belong to the page first (ADR-0091) | 2, 4 |
-| D-251 | One redrawn icon set with a soft second tone, and one finish sheet: tinted glass for what is chosen, inset round rows, slight blur behind what floats; none of it in high contrast (ADR-0091) | 2, 4 |
+| D-251 | One redrawn icon set with a soft second tone, and one finish sheet: a calm tone for what is chosen, inset round rows, slight blur behind what floats; none of it in high contrast (ADR-0091) | 2, 4 |
+| D-252 | A group is one panel; Services, Spring, Database, HTTP requests and the Git log have icons of their own; a double click on a tab gives its place the window; the finish is flat and calm, corners 4 to 8 px (ADR-0091, after the product owner tried it) | 2, 4 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

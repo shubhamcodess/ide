@@ -12,6 +12,7 @@ import {
   canHide,
   type DockPlace,
   moveView,
+  shows,
   stackOf,
   toggleStack,
   type ViewInst,
@@ -38,6 +39,7 @@ import { Icon } from "../kit/icons";
 import { problemCount } from "../views/problems";
 import { VIEW_TYPES } from "../views/registry";
 
+const icon = (type: string) => VIEW_TYPES[type]?.icon ?? "file";
 const title = (type: string) => VIEW_TYPES[type]?.title ?? type;
 
 /** What an icon says of its tools: a number, or a dot. */
@@ -61,11 +63,13 @@ export const PLACES: [string, DockPlace][] = [
 export const allTools = (): MenuEntry[] => [
   ...GROUPS.map((g) =>
     g.tools.length === 1
-      ? { label: g.title, run: () => openTool(g.tools[0] ?? "") }
+      ? { label: g.title, icon: g.icon, run: () => openTool(g.tools[0] ?? "") }
       : {
           label: g.title,
+          icon: g.icon,
           items: g.tools.map((t) => ({
             label: title(t),
+            icon: icon(t),
             command: t === "terminal" ? undefined : `ui.open.${t}`,
             run: () => openTool(t),
           })),
@@ -80,7 +84,7 @@ function Tool(props: { group: ToolGroup; ws: Workspace }) {
     Object.values(props.ws.views).filter((v) => groupOf(v.type)?.id === props.group.id);
   const inFront = (v: ViewInst) => {
     const s = stackOf(props.ws.layout, v.id);
-    return Boolean(s && !s.hidden && s.active === v.id && canHide(props.ws.layout, s.id));
+    return Boolean(s && shows(props.ws, s) && s.active === v.id && canHide(props.ws.layout, s.id));
   };
   const front = () => views().find(inFront);
   const click = () => {
@@ -100,7 +104,7 @@ function Tool(props: { group: ToolGroup; ws: Workspace }) {
     const list = toolsOf(props.group);
     openContextMenu(e.clientX, e.clientY, [
       { label: props.group.title, heading: true },
-      ...list.map((t): MenuEntry => ({ label: title(t), run: () => openTool(t) })),
+      ...list.map((t): MenuEntry => ({ label: title(t), icon: icon(t), run: () => openTool(t) })),
       "-",
       {
         label: "Move to",
@@ -151,7 +155,7 @@ function Tool(props: { group: ToolGroup; ws: Workspace }) {
       onClick={click}
       onContextMenu={menu}
     >
-      <Icon name={props.group.icon} size={18} />
+      <Icon name={props.group.icon} size={20} />
       <Show when={badge(props.group)}>
         {(b) => (
           <span class="dock-badge" classList={{ dot: b() === "•" }}>
@@ -204,7 +208,7 @@ export function Dock(props: { side: "left" | "right"; ws: Workspace }) {
                 openContextMenu(box.right + 4, box.top, allTools());
               }}
             >
-              <Icon name="more" size={18} />
+              <Icon name="more" size={20} />
             </button>
           </Show>
         </div>

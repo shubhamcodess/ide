@@ -131,6 +131,7 @@ export const MENUS: { label: string; rows: Row[] }[] = [
       ["ui.stack.left.toggle", "Left panel", F],
       ["ui.stack.right.toggle", "Right panel", F],
       ["ui.stack.bottom.toggle", "Lower panel", F],
+      ["ui.full.toggle", "Fill the window", F],
       ["ui.lens.toggle", "Lens", F],
       "-",
       {
