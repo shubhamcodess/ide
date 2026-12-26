@@ -110,9 +110,51 @@ class Daemon {
           also: p.also ?? [],
         });
         this.steps[c.chat] = [
-          { kind: "said", who: "person", n: 1, at: 1, until: 1, rev: ++this.rev, text: p.text },
+          {
+            ...{ kind: "said", who: "person", n: 1, at: 1, until: 1, rev: ++this.rev },
+            ...{ text: p.text, pieces: p.pieces, pictures: [] },
+          },
           { kind: "said", who: "agent", n: 2, at: 2, until: 2, rev: ++this.rev, text: "It forgets **b**." },
+          {
+            ...{ kind: "ended", n: 3, at: 3, until: 3, rev: ++this.rev },
+            ...{ reason: "end_turn", error: null },
+          },
         ];
+        return { chat: c.chat };
+      }
+      case "ai.options":
+        return {
+          options: [
+            {
+              ...{ id: "model", name: "Model", category: "model", type: "select" },
+              currentValue: (p.want as P)?.model ?? "fast",
+              options: [
+                { value: "fast", name: "Fast" },
+                { value: "deep", name: "Deep" },
+              ],
+            },
+          ],
+          commands: [{ name: "review", description: "Reads what changed" }],
+          fresh: true,
+        };
+      case "ai.chat.back":
+        return { files: ["/pretend/shop/Prices.java"] };
+      case "ai.chat.rewind": {
+        const id = String(p.chat);
+        const said = this.steps[id]?.find((s) => s.n === p.n);
+        this.steps[id] = (this.steps[id] ?? []).filter((s) => Number(s.n) < Number(p.n));
+        this.tell(id, {});
+        return {
+          said: { text: said?.text, pieces: said?.pieces ?? [], pictures: [] },
+          files: [],
+        };
+      }
+      case "ai.chat.branch": {
+        const c = this.chat({ title: "A second way" });
+        this.steps[c.chat] = (this.steps[String(p.chat)] ?? []).map((s) => ({
+          ...s,
+          rev: ++this.rev,
+        }));
         return { chat: c.chat };
       }
       case "ai.usage":
@@ -297,6 +339,79 @@ test("a session works in several projects, and says what is used", async ({ page
   await page.keyboard.press("Escape");
   await expect(plans).toBeHidden();
   await expect(page.locator(".plan-left")).toContainText("41 %");
+});
+
+test("a session begins with the model chosen, and what was said can be taken back", async ({
+  page,
+}) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  await page.locator(".agent-talk").getByRole("button", { name: /Fast/ }).click();
+  await page.getByText("Deep", { exact: true }).click();
+  await page.evaluate(async () => {
+    const { addPieces } = await import("/src/core/agents.ts" as string);
+    const at = { kind: "lines", path: "/pretend/shop/Prices.java", from: 2, to: 4 };
+    addPieces([{ title: "Prices.java 2–4", text: "return a;", at }]);
+  });
+  const chip = page.locator(".agent-talk .say-piece", { hasText: "Prices.java 2–4" });
+  await expect(chip).toBeVisible();
+  await page.getByLabel("What a new session is to do").fill("Why is b forgotten?");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("It forgets b.")).toBeVisible();
+  expect(daemon.of("ai.chat.start")[0]).toMatchObject({
+    options: { model: "deep" },
+    pieces: [{ title: "Prices.java 2–4", at: { kind: "lines", from: 2, to: 4 } }],
+  });
+  // It goes along as a chip, not as a path in the words.
+  const mine = page.locator(".mine");
+  await expect(mine.locator(".say-piece")).toContainText("Prices.java 2–4");
+
+  // A part of the answer goes into the box.
+  await page.getByText("It forgets b.").click({ clickCount: 3 });
+  await page.getByRole("button", { name: "Add to chat" }).click();
+  await expect(page.locator(".agent-talk .say-piece", { hasText: "It forgets" })).toBeVisible();
+
+  await page.getByRole("button", { name: /^Go on from here/ }).click();
+  await expect(page.locator(".agent-head")).toContainText("A second way");
+
+  // Back to before the words: asked first, as a file changed since.
+  await mine.hover();
+  await page.getByRole("button", { name: "Go back to before these words" }).click();
+  await expect(page.locator(".picker, [role=dialog]").first()).toContainText("put the file back");
+  await page.keyboard.press("Escape");
+  await expect(mine).toHaveCount(1);
+  expect(daemon.of("ai.chat.rewind")).toHaveLength(0);
+  await mine.hover();
+  await page.getByRole("button", { name: "Go back to before these words" }).click();
+  await page.getByRole("option", { name: /leave the file as now/ }).click();
+  await expect(mine).toHaveCount(0);
+  expect(daemon.of("ai.chat.rewind")[0]).toMatchObject({ n: 1, files: false });
+  await expect(page.locator(".agent-talk .agent-field")).toHaveValue("Why is b forgotten?");
+});
+
+test("sessions by agent, a tab for each account, and a computer kept awake", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.chat({ title: "One of the company", agent: "claude-company" });
+  daemon.chat({ title: "One of mine" });
+  await openWith(page, daemon);
+  await page.getByRole("button", { name: "How the list is put together" }).click();
+  await page.getByRole("menuitemradio", { name: /agent/i }).or(page.getByText("By agent")).first().click();
+  const company = page.getByRole("group", { name: "Claude, company" });
+  await expect(company).toContainText("One of the company");
+  await company.locator(".sessions-group").click();
+  await expect(page.getByRole("option", { name: /One of the company/ })).toBeHidden();
+  await expect(page.getByRole("option", { name: /One of mine/ })).toBeVisible();
+
+  await page.getByRole("button", { name: "Keep the computer awake while an agent works" }).click();
+  await expect
+    .poll(() => daemon.of("settings.set").find((p) => p.key === "ai.sessions.awake")?.value)
+    .toBe(false);
+
+  await page.locator(".plan-left").click();
+  const plans = page.getByRole("dialog", { name: "What is used of your plans" });
+  await plans.getByRole("tab", { name: /Claude, company/ }).click();
+  await expect(plans.getByRole("region", { name: "Claude, company" })).toContainText("41 %");
+  await expect(plans.getByRole("region")).toHaveCount(1);
 });
 
 test("files and pictures go along with a question", async ({ page }) => {

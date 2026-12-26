@@ -3,7 +3,9 @@ import { activeSurface } from "../editor/state";
 import {
   agentPrefs,
   agentsOpen,
+  awake,
   saveAgentPref,
+  saveAwake,
   showAgents,
   showWork,
   workShown,
@@ -12,6 +14,7 @@ import type { Command } from "./commands";
 import { notify } from "./notify";
 
 const agents = () => import("./agents");
+const pieces = () => import("./agentPieces");
 const AGENTS = "Agents";
 export const agentCommands: Command[] = [
   {
@@ -64,6 +67,30 @@ export const agentCommands: Command[] = [
             : "Talking beside the code is switched off in Settings, Agents.",
         });
     },
+  },
+  {
+    id: "agents.addFile",
+    title: "Add the file to the agent’s chat",
+    category: AGENTS,
+    run: () => void pieces().then((p) => p.addHere("file")),
+  },
+  {
+    id: "agents.addLines",
+    title: "Add the selected lines to the agent’s chat",
+    category: AGENTS,
+    run: () => void pieces().then((p) => p.addHere("lines")),
+  },
+  {
+    id: "agents.addMethod",
+    title: "Add the method to the agent’s chat",
+    category: AGENTS,
+    run: () => void pieces().then((p) => p.addHere("method")),
+  },
+  {
+    id: "agents.awake",
+    title: "Keep the computer awake while an agent works, or not",
+    category: AGENTS,
+    run: () => void saveAwake(!awake()),
   },
   {
     id: "agents.nextChange",

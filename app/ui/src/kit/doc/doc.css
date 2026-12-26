@@ -19,6 +19,7 @@
   color: var(--c-fg);
   overflow-wrap: anywhere;
   user-select: text;
+  -webkit-user-select: text;
 }
 .doc > :first-child,
 .doc blockquote > :first-child {
@@ -529,6 +530,7 @@
   font-family: var(--font-ui);
   font-size: var(--fs-2);
   user-select: none;
+  -webkit-user-select: none;
 }
 .cm-host .cm-page .pg-front {
   background: var(--doc-wash);

@@ -1,5 +1,5 @@
-//! Platform glue. All `unsafe` in this crate lives in `unix.rs` (one
-//! `pre_exec` hook) and is documented there (rule 18.1).
+//! Platform glue. All `unsafe` in this crate lives in `unix.rs` (two
+//! `pre_exec` hooks) and is documented there (rule 18.1).
 
 #[cfg(unix)]
 mod unix;

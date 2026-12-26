@@ -60,6 +60,7 @@ import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
 import { Sessions, StateSign } from "./agentList";
+import { PickedBar } from "./agentPicked";
 import { Fresh } from "./agentStart";
 import { Size, Steps } from "./agentSteps";
 import { Talk } from "./agentTalk";
@@ -216,6 +217,7 @@ function ToList() {
 
 function Open(props: { s: Session }) {
   let list: HTMLDivElement | undefined;
+  const [box, setBox] = createSignal<HTMLElement>();
   const s = () => props.s;
   const [whole, setWhole] = createSignal(false);
   /** The list follows its end until one scrolls up. */
@@ -234,9 +236,24 @@ function Open(props: { s: Session }) {
       },
     ),
   );
+  /** What one says is in sight, wherever one was. */
+  createEffect(
+    on(
+      () => steps()?.findLast((x) => x.kind === "said" && x.who === "person")?.n,
+      (n, was) => {
+        if (n === undefined || was === undefined || n <= was) return;
+        setEnd(true);
+        requestAnimationFrame(toEnd);
+      },
+    ),
+  );
   onMount(() => {
     if (!list) return;
-    const watch = new ResizeObserver(() => end() && toEnd());
+    const watch = new ResizeObserver(() => {
+      // Steps can go away: then there may be nothing to scroll to.
+      if (list && list.scrollHeight - list.clientHeight < 24) setEnd(true);
+      if (end()) toEnd();
+    });
     watch.observe(list);
     for (const x of list.children) watch.observe(x);
     onCleanup(() => watch.disconnect());
@@ -308,7 +325,10 @@ function Open(props: { s: Session }) {
       <div class="agent-scroll">
         <div
           class="agent-steps"
-          ref={list}
+          ref={(el) => {
+            list = el;
+            setBox(el);
+          }}
           onScroll={(e) => {
             const el = e.currentTarget;
             setEnd(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
@@ -321,6 +341,7 @@ function Open(props: { s: Session }) {
             </Show>
           </div>
         </div>
+        <Show when={box()}>{(b) => <PickedBar host={b()} />}</Show>
         <Show when={!end()}>
           <button
             type="button"
@@ -332,7 +353,7 @@ function Open(props: { s: Session }) {
               toEnd();
             }}
           >
-            <Icon name="down" size={16} />
+            <Icon name="down" size={14} />
           </button>
         </Show>
       </div>
@@ -377,6 +398,14 @@ function Now(props: { s: Session }) {
               {lasted(took())}
             </span>
           </Show>
+          <button
+            type="button"
+            class="btn ghost sm"
+            title="Stop what it does now (Esc in an empty box)"
+            onClick={() => void stop(props.s.chat)}
+          >
+            Stop
+          </button>
         </p>
       }
     >

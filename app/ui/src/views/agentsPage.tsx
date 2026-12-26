@@ -16,7 +16,7 @@ import {
   who,
 } from "../core/accounts";
 import { type Signed, signedAs } from "../core/accountText";
-import { type AgentPrefs, agentPrefs, saveAgentPref } from "../core/agentPrefs";
+import { type AgentPrefs, agentPrefs, awake, saveAgentPref, saveAwake } from "../core/agentPrefs";
 import { type Account, accounts, loadAccounts, sessions, usual, watching } from "../core/agents";
 import { askConfirm } from "../core/confirm";
 import { ago } from "../core/estate";
@@ -630,6 +630,18 @@ export function AgentsPage(props: {
             on={props.read("ai.sessions.keep") !== false}
             off={props.locked("ai.sessions.keep")}
             set={(on) => void save("ai.sessions.keep", on)}
+          />
+        </Line>
+        <Line
+          title="Keep the computer awake"
+          says="While an agent works. Not while it waits for you, and the screen may go dark."
+          locked={props.locked("ai.sessions.awake")}
+        >
+          <OnOff
+            label="Keep the computer awake"
+            on={awake()}
+            off={props.locked("ai.sessions.awake")}
+            set={(on) => void saveAwake(on)}
           />
         </Line>
         <For each={NUMBERS}>

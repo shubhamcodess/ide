@@ -648,3 +648,249 @@ async fn a_session_works_in_several_folders_and_plans_are_told() {
     );
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn going_back_takes_words_and_files_with_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let log = policy(&base, 0, "");
+    let repo = repo(&base, "svc");
+    write(&repo, "Order.java", "old old old\n");
+    write(&repo, "Price.kt", "old\n");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "x"]);
+    let k = start(&base).await;
+    let java = repo.join("Order.java");
+    let read = |f: &str| std::fs::read_to_string(repo.join(f)).unwrap();
+    let c = call(
+        &k,
+        "ai.chat.start",
+        json!({ "agent": "test", "root": repo }),
+    )
+    .await;
+    let chat = c["chat"].as_str().unwrap().to_owned();
+    let edit = |f: &Path| format!("edit {}", f.display());
+    let send = |text: String, more: Value| {
+        let mut q = json!({ "chat": chat, "text": text });
+        q.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        q
+    };
+    call(&k, "ai.chat.send", send(edit(&java), json!({}))).await;
+    assert_eq!(read("Order.java"), "new old old\n");
+    // What the person keeps is no change any more, and still known to the turn.
+    call(&k, "ai.chat.keep", json!({ "chat": chat })).await;
+    let with = json!({
+        "pieces": [
+            { "title": "Price.kt", "at": { "kind": "file", "path": repo.join("Price.kt") } },
+            { "title": "total", "text": "fun total()", "at": { "kind": "method", "path": repo.join("Price.kt"), "from": 3, "to": 4 } },
+        ],
+    });
+    call(&k, "ai.chat.send", send(edit(&java), with)).await;
+    call(
+        &k,
+        "ai.chat.send",
+        send(edit(&repo.join("Price.kt")), json!({})),
+    )
+    .await;
+    assert_eq!(
+        (read("Order.java"), read("Price.kt")),
+        ("new new old\n".into(), "new\n".into())
+    );
+    // A whole file goes by its place, a part with its code.
+    let prompt = received(&log)
+        .iter()
+        .filter(|m| m["method"] == "session/prompt")
+        .nth(1)
+        .unwrap()["params"]["prompt"]
+        .clone();
+    assert_eq!(prompt[0]["type"], "resource_link");
+    assert!(prompt[0]["uri"].as_str().unwrap().ends_with("/Price.kt"));
+    assert!(
+        prompt[1]["text"].as_str().unwrap().contains("lines 3 to 4"),
+        "{prompt}"
+    );
+
+    let said: Vec<u64> = steps(&k, &chat).await["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["who"] == "person")
+        .map(|i| i["n"].as_u64().unwrap())
+        .collect();
+    let second = said[1];
+    let mut files = call(&k, "ai.chat.back", json!({ "chat": chat, "n": second })).await["files"]
+        .as_array()
+        .unwrap()
+        .clone();
+    files.sort_by_key(ToString::to_string);
+    assert_eq!(files, [json!("Order.java"), json!("Price.kt")]);
+    let r = call(
+        &k,
+        "ai.chat.rewind",
+        json!({ "chat": chat, "n": second, "files": true }),
+    )
+    .await;
+    assert_eq!(r["said"]["text"], json!(edit(&java)));
+    assert_eq!(r["said"]["pieces"][0]["at"]["kind"], "file");
+    // To how they were then, not to how they were before the session.
+    assert_eq!(
+        (read("Order.java"), read("Price.kt")),
+        ("new old old\n".into(), "old\n".into())
+    );
+    let u = steps(&k, &chat).await;
+    assert_eq!(u["anew"][0], json!(chat));
+    assert_eq!(u["chats"][0]["turns"], 1);
+    assert!(
+        u["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["n"].as_u64() < Some(second))
+    );
+    let gone = err(&k, "ai.chat.rewind", json!({ "chat": chat, "n": said[2] })).await;
+    assert!(gone.contains("not in the session"), "{gone}");
+    k.shutdown().await.unwrap();
+
+    // Kept so, and the agent, which cannot go back itself, is told the past.
+    let k = start(&base).await;
+    call(&k, "ai.chat.send", json!({ "chat": chat, "text": "hello" })).await;
+    let last = received(&log)
+        .into_iter()
+        .rfind(|m| m["method"] == "session/prompt")
+        .unwrap()["params"]["prompt"]
+        .to_string();
+    assert!(
+        last.contains("said in this session before") && !last.contains("Price.kt"),
+        "{last}"
+    );
+    // From the start: nothing was said before, and its name is free again.
+    call(
+        &k,
+        "ai.chat.rewind",
+        json!({ "chat": chat, "n": said[0], "files": true }),
+    )
+    .await;
+    assert_eq!(read("Order.java"), "old old old\n");
+    let picture = json!({ "pictures": [] });
+    call(&k, "ai.chat.send", send("anew".into(), picture)).await;
+    let u = steps(&k, &chat).await;
+    assert_eq!(u["chats"][0]["title"], "anew");
+    let last = received(&log)
+        .into_iter()
+        .rfind(|m| m["method"] == "session/prompt")
+        .unwrap()["params"]["prompt"]
+        .to_string();
+    assert!(!last.contains("said in this session before"), "{last}");
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_can_goes_back_itself_and_tells_its_choices_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let log = policy(&base, 0, "");
+    let file = base.join("home/settings/policy.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("\"acp\"]", "\"acp\", \"resume\"]")).unwrap();
+    let repo = repo(&base, "svc");
+    let k = start(&base).await;
+    let asked = |method: &str| -> Vec<Value> {
+        let all = received(&log).into_iter();
+        all.filter(|m| m["method"] == method)
+            .map(|m| m["params"].clone())
+            .collect()
+    };
+
+    // Before a session: nothing starts unless it is asked for.
+    let of =
+        |ask: bool, want: Value| json!({ "agent": "test", "root": repo, "ask": ask, "want": want });
+    assert_eq!(
+        call(&k, "ai.options", of(false, json!({}))).await,
+        Value::Null
+    );
+    let o = call(&k, "ai.options", of(true, json!({ "model": "big" }))).await;
+    assert_eq!(o["options"][0]["currentValue"], "big");
+    assert_eq!(o["commands"][0]["name"], "plan");
+    assert_eq!(asked("session/close").len(), 1);
+    let o = call(&k, "ai.options", of(false, json!({}))).await;
+    assert_eq!(
+        (o["fresh"].clone(), o["options"][0]["name"].clone()),
+        (json!(false), json!("Model"))
+    );
+    call(&k, "ai.options", of(true, json!({ "model": "big" }))).await;
+    assert_eq!(asked("session/new").len(), 1, "it is known");
+
+    let c = call(
+        &k,
+        "ai.chat.start",
+        json!({ "agent": "test", "root": repo, "options": { "model": "big" } }),
+    )
+    .await;
+    let chat = c["chat"].as_str().unwrap().to_owned();
+    for text in ["first", "second", "third"] {
+        call(&k, "ai.chat.send", json!({ "chat": chat, "text": text })).await;
+    }
+    let person = |u: &Value| -> Vec<u64> {
+        let l = u["items"].as_array().unwrap().iter();
+        l.filter(|i| i["who"] == "person")
+            .map(|i| i["n"].as_u64().unwrap())
+            .collect()
+    };
+    let said = person(&steps(&k, &chat).await);
+
+    // Another session from the first answer on: both go on by themselves.
+    let b = call(
+        &k,
+        "ai.chat.branch",
+        json!({ "chat": chat, "n": said[0] + 1 }),
+    )
+    .await;
+    let other = b["chat"].as_str().unwrap().to_owned();
+    assert_eq!(person(&steps(&k, &other).await), [said[0]]);
+    call(
+        &k,
+        "ai.chat.send",
+        json!({ "chat": other, "text": "elsewhere" }),
+    )
+    .await;
+    let fork = asked("session/fork");
+    assert_eq!(fork[0]["cursorId"], "before:second");
+
+    call(&k, "ai.chat.rewind", json!({ "chat": chat, "n": said[2] })).await;
+    call(
+        &k,
+        "ai.chat.send",
+        json!({ "chat": chat, "text": "third again" }),
+    )
+    .await;
+    let fork = asked("session/fork");
+    assert_eq!(fork[1]["cursorId"], "before:third");
+    let last = asked("session/prompt").pop().unwrap()["prompt"].to_string();
+    assert!(!last.contains("said in this session before"), "{last}");
+    assert_eq!(person(&steps(&k, &chat).await).len(), 3);
+
+    // Its end is a place as well.
+    let n = said[2] + 20;
+    call(&k, "ai.chat.branch", json!({ "chat": chat, "n": n })).await;
+
+    // Awake while one works, not after.
+    if cfg!(target_os = "macos") {
+        let q = json!({ "chat": chat, "text": "wait", "wait": false });
+        call(&k, "ai.chat.send", q).await;
+        let awake = |is: bool| {
+            let k = &k;
+            wait_for("the computer to be held", move || async move {
+                (call(k, "ai.agents", json!({})).await["awake"] == is).then_some(())
+            })
+        };
+        awake(true).await;
+        call(&k, "ai.chat.cancel", json!({ "chat": chat })).await;
+        call(&k, "ai.configure", json!({ "idle_ms": 60_000 })).await;
+        state(&k, &chat, "stopped").await;
+        call(&k, "ai.configure", json!({ "idle_ms": 60_000 })).await;
+        awake(false).await;
+    }
+    k.shutdown().await.unwrap();
+}

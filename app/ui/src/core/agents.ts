@@ -9,9 +9,11 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import { relative } from "../editor/navigate";
 import { activeFile, openQuietly } from "../editor/state";
 import { failed, text } from "./access";
+import { wantOf } from "./agentOffers";
 import { agentPrefs, nowUsed, workShown } from "./agentPrefs";
 import {
   type Asked,
+  type By,
   groupsOf,
   inOrder,
   joinSteps,
@@ -22,6 +24,7 @@ import {
   rootsOf,
   type Session,
   type Step,
+  withPieces,
 } from "./agentText";
 import { askConfirm } from "./confirm";
 import { openView, ws } from "./layout";
@@ -134,6 +137,8 @@ interface News {
   chats: Session[];
   gone: string[];
   items: Record<string, Step[]>;
+  /** Sessions whose steps are told anew: some were taken away. */
+  anew?: string[];
   whole: boolean;
 }
 
@@ -159,9 +164,11 @@ function take(n: News, first: boolean) {
   for (const [id, more] of Object.entries(n.items)) {
     known[id] = Math.max(known[id] ?? 0, n.rev);
     const was = state.steps[id];
-    if (was && !more.length) continue;
-    setState("steps", id, reconcile(joinSteps(was ?? [], more), { key: "n", merge: true }));
-    if (was) follow(id, more);
+    const anew = n.anew?.includes(id);
+    if (was && !more.length && !anew) continue;
+    const now = anew ? more : joinSteps(was ?? [], more);
+    setState("steps", id, reconcile(now, { key: "n", merge: true }));
+    if (was && !anew) follow(id, more);
   }
   if (chosen() && !first && !state.chats[chosen()] && n.whole) select("");
   for (const t of told) t();
@@ -328,13 +335,16 @@ export async function undo(id: string, path?: string) {
   try {
     for (const f of files)
       await call("ai.chat.undo", { chat: id, path: f.path, text: f.after ?? undefined }, 30_000);
-    await readChanges(id);
-    const { lookAgain } = await import("./disk");
-    const c = state.chats[id];
-    for (const r of new Set([ws()?.root ?? "", ...(c ? rootsOf(c) : [])])) if (r) lookAgain(r);
+    await filesWentBack(id);
   } catch (e) {
     failed(e);
   }
+}
+async function filesWentBack(id: string) {
+  await readChanges(id);
+  const { lookAgain } = await import("./disk");
+  const c = state.chats[id];
+  for (const r of new Set([ws()?.root ?? "", ...(c ? rootsOf(c) : [])])) if (r) lookAgain(r);
 }
 
 // --- talking ----------------------------------------------------------------------
@@ -394,15 +404,42 @@ const listFrom = (raw: string | null): string[] => {
     return [];
   }
 };
-const [by, setByNow] = createSignal<"day" | "project">(
-  localStorage.getItem(BY) === "project" ? "project" : "day",
+const [by, setByNow] = createSignal<By>(
+  (["project", "agent"] as const).find((x) => x === localStorage.getItem(BY)) ?? "day",
 );
 const [pinned, setPinned] = createSignal(listFrom(localStorage.getItem(PINNED)));
 
 export { by, pinned };
-export function setBy(v: "day" | "project") {
+export function setBy(v: By) {
   setByNow(v);
   localStorage.setItem(BY, v);
+}
+const SHUT = "agents.groups.shut";
+const DETAILS = "agents.details";
+function shutOnes(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(SHUT) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+/** Groups of the list that are folded, by how it is put together. */
+const [shut, setShut] = createSignal(shutOnes());
+export const isShut = (title: string) => shut().includes(`${by()} ${title}`);
+export function fold(title: string, on: boolean) {
+  const key = `${by()} ${title}`;
+  const next = [...shut().filter((x) => x !== key), ...(on ? [key] : [])].slice(-200);
+  setShut(next);
+  localStorage.setItem(SHUT, JSON.stringify(next));
+}
+/** Project, agent and state under every title. */
+const [details, setDetailsNow] = createSignal(localStorage.getItem(DETAILS) === "on");
+
+export { details };
+export function setDetails(on: boolean) {
+  setDetailsNow(on);
+  localStorage.setItem(DETAILS, on ? "on" : "off");
 }
 export function pin(id: string, on: boolean) {
   setPinned((l) => (on ? [...l, id] : l.filter((x) => x !== id)).filter((x) => state.chats[x]));
@@ -410,7 +447,7 @@ export function pin(id: string, on: boolean) {
 }
 /** The sessions of the open folder, as the list shows them. */
 export const inList = (list: readonly Session[], now = Date.now()) =>
-  groupsOf(list, now, by(), pinned());
+  groupsOf(list, now, by(), pinned(), nameOf);
 /** The next session of the list, or the one before. */
 export function step(way: 1 | -1) {
   look();
@@ -462,6 +499,7 @@ export async function start(q: {
         text: q.text,
         pieces: q.pieces ?? [],
         pictures: q.pictures ?? [],
+        options: wantOf(agent),
       },
       60_000,
     );
@@ -508,6 +546,115 @@ export async function send(): Promise<boolean> {
   select(made);
   return true;
 }
+// --- going back --------------------------------------------------------------------
+
+/** Waits until the session is quiet; one at work is stopped first. */
+async function quiet(id: string): Promise<boolean> {
+  if (state.chats[id]?.running) await stop(id);
+  for (let i = 0; i < 80 && state.chats[id]?.running; i++)
+    await new Promise((r) => setTimeout(r, 100));
+  return !state.chats[id]?.running;
+}
+/** What goes away is asked first, and whether the files go back as well. */
+function askBack(files: string[], action: string): Promise<boolean | null> {
+  const many = files.length === 1 ? "the file" : `the ${files.length} files`;
+  const named = files.slice(0, 4).join(", ") + (files.length > 4 ? ", …" : "");
+  return new Promise((answered) =>
+    openPicker({
+      title: `${action}? What was said after these words goes away`,
+      placeholder: files.length ? "What about the files it changed" : action,
+      items: () => [
+        ...(files.length
+          ? [
+              {
+                id: "back",
+                label: `${action}, and put ${many} back`,
+                description: named,
+                run: () => answered(true),
+              },
+              {
+                id: "leave",
+                label: `${action}, and leave ${many} as now`,
+                run: () => answered(false),
+              },
+            ]
+          : [{ id: "go", label: action, run: () => answered(false) }]),
+        { id: "no", label: "Cancel", run: () => answered(null) },
+      ],
+      onCancel: () => answered(null),
+    }),
+  );
+}
+/**
+ * Takes words of the person and all that came of them out of a session, and
+ * answers with what was said; null when the person thought better of it.
+ */
+async function goBack(id: string, n: number, action: string, sure = false): Promise<Draft | null> {
+  try {
+    if (!(await quiet(id))) {
+      notify({ kind: "error", text: "The agent did not stop yet. Try again in a moment." });
+      return null;
+    }
+    const { files } = await call<{ files: string[] }>("ai.chat.back", { chat: id, n }, 30_000);
+    // The last words again, with no file changed: only an answer goes, and a new one comes.
+    const later = stepsOf(id)?.some((x) => x.kind === "said" && x.who === "person" && x.n > n);
+    const back = files.length || later || !sure ? await askBack(files, action) : false;
+    if (back === null) return null;
+    const q = { chat: id, n, files: back };
+    const r = await call<{ said: Draft; files: string[] }>("ai.chat.rewind", q, 60_000);
+    // The steps of now, before anything new is said.
+    const news = await call<News>("ai.chat.watch", { rev: 0, after: { [id]: 0 } }, 20_000);
+    take({ ...news, gone: [], whole: false, anew: [id] }, true);
+    if (r.files.length) await filesWentBack(id);
+    return r.said;
+  } catch (e) {
+    failed(e);
+    return null;
+  }
+}
+/** The conversation is as before these words, and they are in the box again. */
+export async function rewindTo(id: string, n: number) {
+  const said = await goBack(id, n, "Go back");
+  if (!said) return;
+  const d = draftOf(id);
+  setDraft(id, {
+    text: [said.text, d.text].filter(Boolean).join("\n\n"),
+    pieces: withPieces(said.pieces, d.pieces),
+    pictures: [...said.pictures, ...d.pictures],
+  });
+  setTalkTick((t) => t + 1);
+}
+/** Says the same again, or something else in its place. */
+export async function sayAgain(id: string, n: number, now?: Pick<Draft, "text" | "pieces">) {
+  const said = await goBack(id, n, now ? "Say it anew" : "Try again", true);
+  if (!said) return false;
+  return say(id, now?.text ?? said.text, now?.pieces ?? said.pieces, said.pictures);
+}
+/** Another session with all that was said up to here. */
+export async function branch(id: string, n: number) {
+  try {
+    const r = await call<{ chat: string }>("ai.chat.branch", { chat: id, n }, 30_000);
+    void turn();
+    const news = await call<News>("ai.chat.watch", { rev: 0, after: { [r.chat]: 0 } }, 20_000);
+    take({ ...news, gone: [], whole: false }, true);
+    openSession(r.chat);
+    notify({ kind: "success", text: "This is a session of its own now. The other one stays." });
+  } catch (e) {
+    failed(e);
+  }
+}
+const shots = new Map<string, Promise<Picture | null>>();
+/** A picture that was sent. */
+export function pictureOf(id: string, file: string): Promise<Picture | null> {
+  const key = `${id}/${file}`;
+  const have = shots.get(key);
+  if (have) return have;
+  const p = call<Picture | null>("ai.chat.picture", { chat: id, file }, 30_000).catch(() => null);
+  if (shots.size > 40) shots.delete([...shots.keys()][0] ?? "");
+  shots.set(key, p);
+  return p;
+}
+
 /** Stops the turn; what was still to be said comes back into the box. */
 export async function stop(id: string) {
   try {
@@ -576,15 +723,25 @@ export async function remove(s: Session) {
 export const transcript = async (id: string): Promise<{ title: string; text: string }> =>
   call("ai.chat.transcript", { chat: id }, 30_000);
 
+/** One that is looked at in this window is asked; else it is a new session. */
+const asked = () => {
+  const now = current();
+  return now && seen() && isHere(now) ? now.chat : "";
+};
+/** Puts things into the box one writes in. */
+export function addPieces(list: Piece[]) {
+  const id = asked();
+  setDraft(id, { pieces: withPieces(draftOf(id).pieces, list) });
+  select(id);
+  openAgents();
+}
 /** From anywhere: a log, a failed test, a row. The person writes the question. */
 export function askAgent(q: { piece: Piece; text?: string; root?: string }) {
-  const now = current();
-  // One that is looked at in this window is asked; else it is a new session.
-  const id = now && seen() && isHere(now) ? now.chat : "";
+  const id = asked();
   const d = draftOf(id);
   setDraft(id, {
     text: d.text || (q.text ?? ""),
-    pieces: [...d.pieces.filter((p) => p.text !== q.piece.text), q.piece],
+    pieces: withPieces(d.pieces, [q.piece]),
     ...(id ? {} : { root: q.root || d.root }),
   });
   select(id);

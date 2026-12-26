@@ -324,3 +324,30 @@ async fn attached_process_talks_over_stdio_and_logs_stderr() {
     };
     assert!(sup.start_attached(bad).await.is_err());
 }
+
+/// Services that start while other threads run short programs must not hold
+/// the pipes of those: their readers would wait until the service ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_holds_no_pipe_of_others() {
+    let (_dir, sup, _) = setup();
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let readers: Vec<_> = (0..4)
+        .map(|_| {
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::process::Command::new("true").output().unwrap();
+                }
+            })
+        })
+        .collect();
+    for i in 0..40 {
+        sup.start(sh(&format!("svc.{i}"), "sleep 30"))
+            .await
+            .unwrap();
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    let all_read = eventually(|| readers.iter().all(std::thread::JoinHandle::is_finished)).await;
+    sup.stop_all().await;
+    assert!(all_read, "a reader waits for a service");
+}

@@ -142,11 +142,13 @@ fn within(roots: &[PathBuf], path: &Path) -> bool {
 
 /// Finds what was changed since [`begin`].
 pub(crate) async fn look(ctx: &ModuleContext, store: &Store, chat: &str) {
-    let Some((heads, dirty, known, roots)) = store.see(chat, |c| {
+    // Done with: known to the session and marked in this turn.
+    let Some((heads, dirty, done, roots)) = store.see(chat, |c| {
+        let files = c.about.files.keys();
         (
             c.heads.clone(),
             c.dirty.clone(),
-            c.about.files.keys().cloned().collect::<Vec<_>>(),
+            files.filter(|f| c.marked(f)).cloned().collect::<Vec<_>>(),
             c.about.roots(),
         )
     }) else {
@@ -160,12 +162,12 @@ pub(crate) async fn look(ctx: &ModuleContext, store: &Store, chat: &str) {
         let now: Vec<(PathBuf, bool)> = seen
             .files
             .into_iter()
-            .filter(|(p, _)| within(&roots, p) && !known.contains(p))
+            .filter(|(p, _)| within(&roots, p) && !done.contains(p))
             .collect();
         // What had changes before and has none now was changed as well.
         let back = dirty
             .keys()
-            .filter(|p| p.starts_with(repo) && !known.contains(p))
+            .filter(|p| p.starts_with(repo) && !done.contains(p))
             .filter(|p| !now.iter().any(|(n, _)| n == *p))
             .map(|p| (p.clone(), false));
         for (path, new) in now.iter().cloned().chain(back.collect::<Vec<_>>()) {
@@ -192,6 +194,7 @@ pub(crate) async fn look(ctx: &ModuleContext, store: &Store, chat: &str) {
         }
     }
     for (path, before) in found {
+        store.mark(chat, &path, before.as_deref());
         store.remember(chat, &path, before.as_deref(), false);
     }
     tidy(store, chat);
@@ -242,6 +245,7 @@ pub(crate) fn told(store: &Store, chat: &str, diffs: &[Value]) {
             }
             _ => continue,
         };
+        store.mark(chat, &path, before.as_deref());
         store.remember(chat, &path, before.as_deref(), false);
     }
 }
@@ -332,16 +336,46 @@ pub(crate) fn undo(
                 f.display()
             )));
         }
-        let put = match &before {
-            Some(text) => crate::acp::write_atomic(&f, text),
-            // Local history still has it.
-            None if f.exists() => std::fs::remove_file(&f).map_err(|e| e.to_string()),
-            None => Ok(()),
-        };
-        put.map_err(|e| fail(format!("{}: {e}", f.display())))?;
+        put(&f, before.as_deref())?;
         store.settle(chat, &f, before);
         done.push(f);
     }
     store.save(chat);
     Ok(done)
+}
+
+/// The files that a turn since the words `n` changed and that differ now from
+/// what they were before them, with their text of then.
+pub(crate) fn since(store: &Store, chat: &str, n: u64) -> Vec<(PathBuf, Option<String>)> {
+    store
+        .stood(chat, n)
+        .into_iter()
+        .filter(|(p, _)| !odd(p))
+        .filter_map(|(p, b)| {
+            let then = store.text(chat, &b)?;
+            (then != text_of(&p)).then_some((p, then))
+        })
+        .collect()
+}
+
+/// Puts the files of [`since`] back. Local history has what they were.
+pub(crate) fn back(store: &Store, chat: &str, n: u64) -> Result<Vec<PathBuf>, PluginError> {
+    let mut done = Vec::new();
+    for (f, then) in since(store, chat, n) {
+        put(&f, then.as_deref())?;
+        done.push(f);
+    }
+    tidy(store, chat);
+    store.with(chat, |c, _| c.edits += 1);
+    Ok(done)
+}
+
+fn put(f: &Path, text: Option<&str>) -> Result<(), PluginError> {
+    match text {
+        Some(text) => crate::acp::write_atomic(f, text),
+        // Local history still has it.
+        None if f.exists() => std::fs::remove_file(f).map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+    .map_err(|e| fail(format!("{}: {e}", f.display())))
 }

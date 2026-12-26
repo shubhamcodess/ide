@@ -112,7 +112,23 @@ export function editorMenu(
       : []),
     ...review,
     ...(own && agentPrefs().talk
-      ? [{ label: "Ask an agent about the lines", command: "agents.here" } as const, "-" as const]
+      ? [
+          { label: "Ask an agent about the lines", command: "agents.here" } as const,
+          {
+            label: "Add to the agent’s chat",
+            items: [
+              {
+                label: "The selected lines",
+                command: "agents.addLines",
+                disabled: !text,
+                reason: "Select some lines first",
+              },
+              { label: "This method", command: "agents.addMethod" },
+              { label: "The file", command: "agents.addFile" },
+            ],
+          },
+          "-" as const,
+        ]
       : []),
     ...(data.length ? [...data, "-" as const] : []),
     ...(coded ? forCode : kind),

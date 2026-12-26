@@ -16,7 +16,8 @@
 //! A prompt containing `edit <file>` changes `old` to `new` in that file with
 //! a tool of its own and tells the difference; `slow` pauses for a moment.
 //! With the argument `resume` it takes several folders, tells what is used of
-//! a plan, and goes on with sessions it never saw.
+//! a plan, goes on with sessions it never saw, and names a place to begin
+//! again before each prompt that does not contain `first`.
 //! A prompt containing `wait` keeps the turn open until `session/cancel`.
 
 #![allow(clippy::print_stdout, clippy::unwrap_used, clippy::expect_used)]
@@ -219,7 +220,7 @@ fn acp() {
                         "loadSession": false,
                         "quota": std::env::args().any(|a| a == "resume").then(|| json!({})),
                         "sessionCapabilities": if std::env::args().any(|a| a == "resume") {
-                            json!({"resume": {}, "additionalDirectories": {}, "close": {}})
+                            json!({"resume": {}, "additionalDirectories": {}, "close": {}, "fork": {}})
                         } else {
                             json!({})
                         },
@@ -250,6 +251,15 @@ fn acp() {
                 {"meterId":"five_hour","label":"5-hour limit","usedPercent":40}]}]})),
             ),
             "session/close" => send_line(&out, &reply(json!({}))),
+            "session/fork" => {
+                sessions += 1;
+                send_line(
+                    &out,
+                    &reply(
+                        json!({"sessionId": format!("sess-{sessions}"), "configOptions": model("small")}),
+                    ),
+                );
+            }
             "session/resume" => send_line(&out, &reply(json!({"configOptions": model("small")}))),
             "session/set_config_option" => {
                 let to = msg["params"]["value"].as_str().unwrap();
@@ -293,8 +303,11 @@ fn acp() {
                     update(
                         json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"thinking"}}),
                     );
-                    let cwd = std::env::current_dir().unwrap();
-                    let _ = cwd;
+                    if std::env::args().any(|a| a == "resume") && !text.contains("first") {
+                        update(
+                            json!({"sessionUpdate":"cursor_update","cursorId":format!("before:{text}"),"capabilities":{"fork":{}}}),
+                        );
+                    }
                     if text.contains("write") {
                         let root = text.split_whitespace().last().unwrap().to_owned();
                         let call = json!({"toolCallId":"t1","title":"Write out.txt","kind":"edit","status":"pending"});

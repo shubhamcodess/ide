@@ -16,12 +16,13 @@ import {
 import { text } from "../core/access";
 import { signIn } from "../core/accounts";
 import { agentPrefs } from "../core/agentPrefs";
-import { nameOf, openAt, say, session } from "../core/agents";
+import { branch, nameOf, openAt, rewindTo, sayAgain, session } from "../core/agents";
 import {
   type Asked,
   type Did,
   lasted,
   type Out,
+  type Piece,
   type Said,
   type Step,
   stepOf,
@@ -31,10 +32,13 @@ import { notify } from "../core/notify";
 import { copyToClipboard, openWeb } from "../core/os";
 import type { DiffHandle } from "../editor/diffKit";
 import { diffLines } from "../editor/lineDiff";
+import { activeSurface } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon, type IconName } from "../kit/icons";
 import { Markdown } from "../kit/Markdown";
 import { Rows } from "../kit/Rows";
+import { SendButton, TalkBox, WordsField } from "./agentTalk";
+import { PersonWords, PieceChip, SentPicture } from "./agentWith";
 import { fileKind } from "./fileKinds";
 import "../kit/diff.css";
 
@@ -51,7 +55,7 @@ export interface End {
   /** The last words of the agent, to copy. */
   words: string;
   /** What the person had said, to say it again. */
-  asked: string;
+  asked?: Said;
 }
 /** Steps to draw: quiet ones in a row as one line, and nothing that is said elsewhere. */
 export type Shown = Step | { kind: "row"; n: number; steps: Did[] } | End;
@@ -76,7 +80,7 @@ export function shownSteps(steps: readonly Step[], whole: boolean, thinking: boo
     // What a step was allowed with is told by the step itself.
     if (s.kind === "asked" && s.by !== "cancelled" && !whole) continue;
     if (s.kind === "said") {
-      if (!s.text.trim()) continue;
+      if (!s.text.trim() && !s.pieces?.length && !s.pictures?.length) continue;
       if (s.who === "thought" && !thinking && !whole) continue;
       if (s.who === "person") {
         asked = s;
@@ -92,7 +96,7 @@ export function shownSteps(steps: readonly Step[], whole: boolean, thinking: boo
         error: s.error,
         took: asked ? s.at - asked.at : 0,
         words,
-        asked: asked?.text ?? "",
+        asked,
       });
     else out.push(s);
   }
@@ -124,7 +128,14 @@ export function Steps(props: {
         {(s) => (
           <Switch>
             <Match when={s().kind === "said" && (s() as Said)}>
-              {(x) => <Words s={x()} whole={props.whole} live={props.live && x().n === last()} />}
+              {(x) => (
+                <Words
+                  s={x()}
+                  chat={props.chat}
+                  whole={props.whole}
+                  live={props.live && x().n === last()}
+                />
+              )}
             </Match>
             <Match when={s().kind === "did" && (s() as Did)}>
               {(x) => <Tool s={x()} chat={props.chat} live={props.live} open={props.whole} />}
@@ -158,15 +169,6 @@ const WHY: Record<string, string> = {
 };
 function Foot(props: { e: End; chat: string; last: boolean }) {
   const agent = () => session(props.chat)?.agent ?? "";
-  const [copied, setCopied] = createSignal(false);
-  const copy = () =>
-    void copyToClipboard(props.e.words).then(
-      () => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1200);
-      },
-      (e) => notify({ kind: "error", text: text(e) }),
-    );
   return (
     <Show
       when={!props.e.error}
@@ -192,7 +194,7 @@ function Foot(props: { e: End; chat: string; last: boolean }) {
                 <button
                   type="button"
                   class="btn"
-                  onClick={() => void say(props.chat, props.e.asked)}
+                  onClick={() => void sayAgain(props.chat, props.e.asked?.n ?? 0)}
                 >
                   <Icon name="reload" size={13} /> Try again
                 </button>
@@ -212,97 +214,223 @@ function Foot(props: { e: End; chat: string; last: boolean }) {
           </span>
         </Show>
         <Show when={props.e.words}>
-          <button
-            type="button"
-            class="icon-btn"
-            title="Copy the answer"
-            aria-label="Copy the answer"
-            onClick={copy}
-          >
-            <Icon name={copied() ? "check" : "copy"} size={13} />
-          </button>
+          <CopyButton words={props.e.words} what="Copy the answer" />
+        </Show>
+        <Show when={props.e.asked}>
+          {(q) => (
+            <>
+              <button
+                type="button"
+                class="icon-btn"
+                title="Let it answer again"
+                aria-label="Let it answer again"
+                onClick={() => void sayAgain(props.chat, q().n)}
+              >
+                <Icon name="reload" size={13} />
+              </button>
+              <button
+                type="button"
+                class="icon-btn"
+                title="Go on from here in a session of its own"
+                aria-label="Go on from here in a session of its own"
+                onClick={() => void branch(props.chat, props.e.n)}
+              >
+                <Icon name="branch" size={13} />
+              </button>
+            </>
+          )}
         </Show>
       </div>
     </Show>
   );
 }
 
+function CopyButton(props: { words: string; what: string }) {
+  const [copied, setCopied] = createSignal(false);
+  const copy = () =>
+    void copyToClipboard(props.words).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1200);
+      },
+      (e) => notify({ kind: "error", text: text(e) }),
+    );
+  return (
+    <button
+      type="button"
+      class="icon-btn"
+      title={props.what}
+      aria-label={props.what}
+      onClick={copy}
+    >
+      <Icon name={copied() ? "check" : "copy"} size={13} />
+    </button>
+  );
+}
+
+/** Puts code of an answer where the cursor is, in place of what is chosen. */
+const putInEditor = (code: string) => {
+  const s = activeSurface();
+  if (!s) return notify({ kind: "info", text: "Open a file and put the cursor in it first." });
+  s.applyEdits([{ range: s.selection(), text: code }]);
+  s.focus();
+};
+
 /** Words: the person's in a box at the right, the agent's as a text, its thinking folded. */
-export function Words(props: { s: Said; whole: boolean; live?: boolean }) {
+export function Words(props: { s: Said; chat: string; whole: boolean; live?: boolean }) {
   return (
     <Switch>
       <Match when={props.s.who === "person"}>
-        <Mine s={props.s} />
+        <Mine s={props.s} chat={props.chat} />
       </Match>
       <Match when={props.s.who === "thought"}>
         <Thought s={props.s} whole={props.whole} live={!!props.live} />
       </Match>
       <Match when={props.s.who === "agent"}>
         <div class="said">
-          <Markdown text={props.s.text} open={web} code />
+          <Markdown
+            text={props.s.text}
+            open={web}
+            file={(path, line) => openAt(props.chat, path, line)}
+            put={putInEditor}
+            code
+          />
         </div>
       </Match>
     </Switch>
   );
 }
 
-/** The kind of the file a piece is of, or a plain sheet. */
-export function PieceIcon(props: { name: string }) {
-  const file = () => /^[^\s,]+\.\w+/.exec(props.name)?.[0];
+/** What the person said, with what went along; it can be said anew or taken back. */
+function Mine(props: { s: Said; chat: string }) {
+  const [open, setOpen] = createSignal<Piece>();
+  const [all, setAll] = createSignal(false);
+  const [edit, setEdit] = createSignal(false);
+  const long = () => props.s.text.length > 1200 || props.s.text.split("\n").length > 14;
   return (
-    <Show when={file()} fallback={<Icon name="file" size={13} />}>
-      {(f) => <FileIcon kind={fileKind(f())} size={14} />}
+    <Show
+      when={!edit()}
+      fallback={<Anew s={props.s} chat={props.chat} shut={() => setEdit(false)} />}
+    >
+      <div class="mine">
+        <Show when={props.s.pieces?.length || props.s.pictures?.length}>
+          <div class="mine-with">
+            <For each={props.s.pictures ?? []}>
+              {(p) => <SentPicture chat={props.chat} shot={p} />}
+            </For>
+            <For each={props.s.pieces ?? []}>
+              {(p) => (
+                <PieceChip
+                  p={p}
+                  open={open() === p}
+                  press={() => setOpen(open() === p ? undefined : p)}
+                />
+              )}
+            </For>
+          </div>
+          <Show when={open()}>{(p) => <pre class="act-out selectable">{p().text}</pre>}</Show>
+        </Show>
+        <Show when={props.s.text.trim()}>
+          <div class="mine-text">
+            <div class="mine-words selectable" classList={{ cut: long() && !all() }}>
+              <PersonWords text={props.s.text} chat={props.chat} />
+            </div>
+          </div>
+        </Show>
+        <div class="mine-foot">
+          <Show when={long()}>
+            <button
+              type="button"
+              class="step-more"
+              aria-expanded={all()}
+              onClick={() => setAll(!all())}
+            >
+              {all() ? "Less" : "More"}
+            </button>
+          </Show>
+          <span class="mine-acts">
+            <span class="num" title={new Date(props.s.at).toLocaleString()}>
+              {new Date(props.s.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            </span>
+            <CopyButton words={props.s.text} what="Copy your words" />
+            <button
+              type="button"
+              class="icon-btn"
+              title="Change your words and say them again"
+              aria-label="Change your words and say them again"
+              onClick={() => setEdit(true)}
+            >
+              <Icon name="edit" size={13} />
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              title="Go back to before these words"
+              aria-label="Go back to before these words"
+              onClick={() => void rewindTo(props.chat, props.s.n)}
+            >
+              <Icon name="back" size={13} />
+            </button>
+          </span>
+        </div>
+      </div>
     </Show>
   );
 }
-
-function Mine(props: { s: Said }) {
-  const [open, setOpen] = createSignal<string>();
-  const long = () => props.s.text.length > 1200 || props.s.text.split("\n").length > 14;
-  const [all, setAll] = createSignal(false);
+/** The words in a box of their own; nothing is lost before they are sent. */
+function Anew(props: { s: Said; chat: string; shut: () => void }) {
+  const [words, setWords] = createSignal(props.s.text);
+  const [pieces, setPieces] = createSignal(props.s.pieces ?? []);
+  const [busy, setBusy] = createSignal(false);
+  const off = () => busy() || !(words().trim() || pieces().length);
+  const send = async () => {
+    if (off()) return;
+    setBusy(true);
+    const ok = await sayAgain(props.chat, props.s.n, { text: words().trim(), pieces: pieces() });
+    setBusy(false);
+    if (ok) props.shut();
+  };
   return (
-    <div class="mine">
-      <Show when={props.s.pieces?.length || props.s.pictures?.length}>
-        <div class="mine-with">
-          <For each={props.s.pictures ?? []}>
-            {(p) => (
-              <span class="say-piece">
-                <Icon name="file" size={13} />
-                <span class="truncate">{p}</span>
-              </span>
-            )}
-          </For>
-          <For each={props.s.pieces ?? []}>
-            {(p) => (
-              <button
-                type="button"
-                class="say-piece"
-                aria-expanded={open() === p.title}
-                onClick={() => setOpen(open() === p.title ? undefined : p.title)}
-              >
-                <PieceIcon name={p.title} />
-                <span class="truncate">{p.title}</span>
-              </button>
-            )}
-          </For>
-        </div>
-        <Show when={props.s.pieces?.find((p) => p.title === open())}>
-          {(p) => <pre class="act-out selectable">{p().text}</pre>}
-        </Show>
-      </Show>
-      <div class="mine-text selectable" classList={{ cut: long() && !all() }}>
-        {props.s.text}
-      </div>
-      <Show when={long()}>
-        <button
-          type="button"
-          class="step-more"
-          aria-expanded={all()}
-          onClick={() => setAll(!all())}
-        >
-          {all() ? "Less" : "More"}
-        </button>
-      </Show>
+    <div class="mine anew">
+      <TalkBox
+        top={
+          <Show when={pieces().length || props.s.pictures?.length}>
+            <div class="say-with">
+              <For each={props.s.pictures ?? []}>
+                {(p) => <SentPicture chat={props.chat} shot={p} />}
+              </For>
+              <For each={pieces()}>
+                {(p) => <PieceChip p={p} drop={() => setPieces(pieces().filter((x) => x !== p))} />}
+              </For>
+            </div>
+          </Show>
+        }
+        foot={
+          <>
+            <span class="meta truncate anew-says">What came after goes away</span>
+            <span class="grow" />
+            <button type="button" class="btn ghost sm" onClick={props.shut}>
+              Cancel
+            </button>
+            <SendButton label="Say it anew" off={off()} send={() => void send()} />
+          </>
+        }
+      >
+        <WordsField
+          ref={(el) =>
+            requestAnimationFrame(() => {
+              el.focus({ preventScroll: true });
+              el.setSelectionRange(el.value.length, el.value.length);
+            })
+          }
+          value={words()}
+          set={setWords}
+          send={() => void send()}
+          cancel={props.shut}
+          label="Your words"
+          place="Your words"
+        />
+      </TalkBox>
     </div>
   );
 }

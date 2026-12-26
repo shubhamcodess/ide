@@ -108,8 +108,13 @@ way a person would be, never as magic:
 - **The start** stands in the middle: one line, the box, the line of quiet words, then the live sessions as
   cards of one height. A card has one primary button at most, and only when it asks.
 - **The box holds words**, files and *send*. What is chosen stands in the line below it.
+- **Things in a conversation are chips** (ADR-0099): 24 px, the icon of their kind, the name, lines in the
+  second colour; a click opens them. One that is only offered has a dashed edge and a plus. No path stands
+  in the words.
+- **What can be done with words** stands below them as icon buttons: the person's appear on hover or focus,
+  those of the last answer stay. A selection in the conversation brings a small bar with *Add to chat* and *Copy*.
 - **How much is used** is a thin bar in the status line and a ring below the box: accent, from 80 % warning,
-  red when it is gone, always with its number in words on a click. No figure when the program tells none.
+  red when it is gone, always with its number in words on a click, one tab for each account. No figure when the program tells none.
 
 ## 4. Colour
 

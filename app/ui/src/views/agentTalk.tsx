@@ -8,13 +8,23 @@ import {
   createSignal,
   For,
   type JSX,
+  Match,
   on,
   onCleanup,
   onMount,
   Show,
+  Switch,
 } from "solid-js";
-import { who } from "../core/accounts";
+import { signIn, who } from "../core/accounts";
 import { standing } from "../core/accountText";
+import { isAsking, offerOf, readOffer, refused, wantIt } from "../core/agentOffers";
+import {
+  chosenLines,
+  droppedPieces,
+  filePiece,
+  methodHere,
+  symbolPiece,
+} from "../core/agentPieces";
 import { agentPrefs } from "../core/agentPrefs";
 import {
   type Account,
@@ -40,11 +50,15 @@ import {
   type Choice,
   type Did,
   faceOf,
+  lastPart,
+  linesOf,
+  type Piece,
   rootsOf,
   type Session,
   sayProjects,
   valuesOf,
   wantsTo,
+  withPieces,
 } from "../core/agentText";
 import { readFiles } from "../core/attach";
 import { openSettings } from "../core/commands";
@@ -56,12 +70,12 @@ import { pickFolder } from "../core/os";
 import { openPicker } from "../core/palette";
 import { here } from "../core/places";
 import { call } from "../core/rpc";
-import { activeSurface } from "../editor/state";
+import { cursor } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Popover } from "../kit/Popover";
 import { Select } from "../kit/Select";
-import { PieceIcon } from "./agentSteps";
+import { PieceChip } from "./agentWith";
 import { fileKind } from "./fileKinds";
 
 /** What the agent wants to do, and the answers it takes. */
@@ -121,6 +135,8 @@ export function WordsField(props: {
   place: string;
   label: string;
   cancel?: () => void;
+  /** Escape in an empty box. */
+  stop?: () => void;
   slash?: () => void;
   /** After an @ that begins a word: which file. */
   name?: () => void;
@@ -185,6 +201,7 @@ export function WordsField(props: {
         } else if (e.key === "Escape") {
           e.preventDefault();
           if (props.cancel) props.cancel();
+          else if (props.stop && !field.value.trim()) props.stop();
           else field.blur();
         }
       }}
@@ -212,7 +229,7 @@ export function Choices(props: { list: Choice[]; change: (id: string, value: unk
             label: v.name,
             about: v.description ?? undefined,
           }))}
-          onChange={(v) => props.change(c.id, v)}
+          onChange={(v) => props.change(c.id, c.type === "boolean" ? v === "true" : v)}
         />
       )}
     </For>
@@ -278,7 +295,7 @@ export function SendButton(props: {
   );
 }
 
-const lastOf = (path: string) => path.split(/[\\/]/).pop() ?? path;
+const lastOf = lastPart;
 
 export function Talk(props: { s?: Session }) {
   let field: HTMLTextAreaElement | undefined;
@@ -309,10 +326,25 @@ export function Talk(props: { s?: Session }) {
     setSending(false);
     field?.focus();
   };
-  const attach = (title: string, text: string) =>
-    setDraft(id(), {
-      pieces: [...draft().pieces.filter((p) => p.title !== title), { title, text }],
-    });
+  const attach = (list: Piece[]) => {
+    setDraft(id(), { pieces: withPieces(draft().pieces, list) });
+    focus();
+  };
+  /** Before there is a session: what the account offers, asked once one is about to begin. */
+  const [warm, setWarm] = createSignal(false);
+  const offer = () => (props.s ? undefined : offerOf(agent()?.id ?? "", root()));
+  createEffect(
+    on(
+      () => (props.s ? "" : `${agent()?.id ?? ""}\n${root()}\n${warm()}`),
+      (now) => {
+        const [a = "", r = "", is] = now.split("\n");
+        if (!a || !r) return;
+        void readOffer(a, r, false).then(() => {
+          if (is === "true" && !offerOf(a, r)?.fresh) void readOffer(a, r, true);
+        });
+      },
+    ),
+  );
   /** Puts words where the cursor is. */
   const say = (more: string) => {
     const t = draft().text;
@@ -342,13 +374,16 @@ export function Talk(props: { s?: Session }) {
     if (!box) return;
     onCleanup(
       dropTarget(box, {
-        hint: (d) => (d.all && d.all.length > 1 ? `Name ${d.all.length} files` : `Name ${d.name}`),
-        drop: (d) => say((d.all?.length ? d.all : [d.path]).map(below).join(" ")),
+        views: true,
+        hint: (d) => (d.all && d.all.length > 1 ? `Add ${d.all.length} files` : `Add ${d.name}`),
+        drop: (d) =>
+          void droppedPieces(d.all?.length ? d.all : [d.path], d.dir).then(attach, () => undefined),
       }),
     );
   });
+  const known = () => props.s?.commands ?? offer()?.commands ?? [];
   const commands = () => {
-    const list = props.s?.commands ?? [];
+    const list = known();
     if (!list.length) return say("/");
     openPicker({
       title: "Commands of the agent",
@@ -366,94 +401,138 @@ export function Talk(props: { s?: Session }) {
       onCancel: focus,
     });
   };
+  /** Files, and what is declared in them; each goes along by its place. */
   const nameFile = () => {
-    const [found, setFound] = createSignal<string[]>([]);
-    const known = fileHere();
+    interface Symbol {
+      name: string;
+      kind: string;
+      container: string;
+      detail: string;
+      locations: { root: string; path: string; line: number }[];
+    }
+    const [found, setFound] = createSignal<{ files: string[]; symbols: Symbol[] }>({
+      files: [],
+      symbols: [],
+    });
+    const f = fileHere();
     let asked = "\0";
     const ask = (q: string) => {
       if (q === asked) return;
       asked = q;
-      call<{ files: { root: string; path: string }[] }>("search.files", {
-        query: q,
-        limit: 60,
-        roots: roots(),
-      }).then(
-        (r) => q === asked && setFound(r.files.map((f) => below(`${f.root}/${f.path}`))),
-        () => q === asked && setFound([]),
-      );
+      const of = { query: q, roots: roots() };
+      void Promise.all([
+        call<{ files: { root: string; path: string }[] }>("search.files", { ...of, limit: 40 })
+          .then((r) => r.files.map((x) => `${x.root}/${x.path}`))
+          .catch(() => []),
+        call<{ symbols: Symbol[] }>("search.symbols", { ...of, limit: 30 })
+          .then((r) => r.symbols)
+          .catch(() => []),
+      ]).then(([files, symbols]) => q === asked && setFound({ files, symbols }));
     };
+    const row = (path: string) => ({
+      id: path,
+      label: lastOf(path),
+      description: below(path).split("/").slice(0, -1).join("/"),
+      file: lastOf(path),
+      group: "Files",
+      run: () => attach([filePiece(path)]),
+    });
     openPicker({
-      title: "Name a file",
-      placeholder: "Name of a file, or a part of its path",
+      title: "Add to the chat",
+      placeholder: "Name of a file, a class or a method",
       asTyped: true,
       items: (q) => {
-        if (q.trim()) ask(q.trim());
-        const list = q.trim() ? found() : known ? [below(`${known.root}/${known.path}`)] : [];
-        return list.map((f) => ({
-          id: f,
-          label: lastOf(f),
-          description: f.split("/").slice(0, -1).join("/"),
-          file: lastOf(f),
-          run: () => say(`@${f}`),
-        }));
+        const words = q.trim();
+        if (!words) return f ? [row(`${f.root}/${f.path}`)] : [];
+        ask(words);
+        return [
+          ...found().files.map(row),
+          ...found().symbols.flatMap((s, i) => {
+            const at = s.locations[0];
+            if (!at) return [];
+            return {
+              id: `symbol${i}`,
+              label: `${s.name}${s.detail}`,
+              description: [s.container, lastOf(at.path)].filter(Boolean).join(", "),
+              icon: "markup" as const,
+              group: "Classes and methods",
+              run: () =>
+                void symbolPiece(at, s.name).then(
+                  (p) => attach([p]),
+                  () => attach([filePiece(`${at.root}/${at.path}`)]),
+                ),
+            };
+          }),
+        ];
       },
       onCancel: focus,
     });
   };
-  const code = () => {
-    const s = activeSurface();
-    const f = fileHere();
-    const at = s?.selection();
-    const text = s?.selectedText() ?? "";
-    if (f && at && text)
-      attach(
-        `${lastOf(f.path)}, lines ${at.start.line + 1} to ${at.end.line + 1}`,
-        `// ${below(`${f.root}/${f.path}`)}\n${text}`,
-      );
-    focus();
-  };
   const add = (e: MouseEvent & { currentTarget: HTMLElement }) => {
     const r = e.currentTarget.getBoundingClientRect();
+    const f = fileHere();
+    const lines = chosenLines();
+    const method = methodHere();
+    const put = (p?: Piece) => () => p && attach([p]);
     openContextMenu(
       r.left,
       r.bottom + 3,
       [
-        { label: "Picture or file…", icon: "file", run: () => input?.click() },
-        { label: "File of the project…", icon: "search", keys: "@", run: nameFile },
-        {
-          label: "The selected code",
-          icon: "markup",
-          disabled: !fileHere() || !activeSurface()?.selectedText(),
-          reason: "Select some code first",
-          run: code,
-        },
+        { label: "Picture or file…", icon: "attach", run: () => input?.click() },
+        { label: "File, class or method…", icon: "search", keys: "@", run: nameFile },
         {
           label: "Command of the agent…",
           icon: "command",
           keys: "/",
-          disabled: !props.s?.commands.length,
+          disabled: !known().length,
           reason: "The agent told of none yet",
           run: commands,
+        },
+        "-",
+        { label: "From the editor", heading: true },
+        {
+          label: "The selected lines",
+          icon: "markup",
+          disabled: !lines,
+          reason: "Select some lines first",
+          run: put(lines),
+        },
+        {
+          label: method ? `The method ${method.title}` : "The method at the cursor",
+          icon: "evaluate",
+          disabled: !method,
+          reason: "The cursor is not in a method",
+          run: put(method),
+        },
+        {
+          label: f ? `The file ${lastOf(f.path)}` : "The open file",
+          icon: "file",
+          disabled: !f,
+          reason: "No file is open",
+          run: put(f ? filePiece(`${f.root}/${f.path}`) : undefined),
         },
       ],
       { above: r.top - 3, back: e.currentTarget },
     );
   };
-  /** The open file, offered until it is named. */
-  const offered = () => {
+  /** The lines chosen in the editor, else the open file, offered until they go along. */
+  const offered = createMemo(() => {
     const f = fileHere();
+    cursor();
     if (!f) return;
-    const path = below(`${f.root}/${f.path}`);
-    const far = !roots().some((r) => f.root === r || `${f.root}/${f.path}`.startsWith(`${r}/`));
-    return far || draft().text.includes(path) ? undefined : path;
-  };
+    const path = `${f.root}/${f.path}`;
+    if (!roots().some((r) => f.root === r || path.startsWith(`${r}/`))) return;
+    const p = chosenLines() ?? filePiece(path);
+    const had = draft().pieces;
+    return withPieces(had, [p]).length === had.length ? undefined : p;
+  });
   const setRoots = (list: string[]) => {
     if (props.s) void setFolders(props.s.chat, list.slice(1));
     else setDraft("", { root: list[0], also: list.slice(1) });
   };
   const whom = () => (props.s ? nameOf(props.s.agent) : agent()?.name);
   return (
-    <div class="agent-talk" ref={box}>
+    <div class="agent-talk" ref={box} onFocusIn={() => setWarm(true)}>
       <For each={props.s?.asks ?? []}>
         {(q) => <Question q={q} chat={id()} agent={props.s?.agent ?? ""} />}
       </For>
@@ -529,33 +608,26 @@ export function Talk(props: { s?: Session }) {
                 </For>
                 <For each={draft().pieces}>
                   {(p) => (
-                    <span class="say-piece" title={p.text.slice(0, 1500)}>
-                      <PieceIcon name={p.title} />
-                      <span class="truncate">{p.title}</span>
-                      <button
-                        type="button"
-                        title="Leave it out"
-                        aria-label={`Leave out ${p.title}`}
-                        onClick={() =>
-                          setDraft(id(), { pieces: draft().pieces.filter((x) => x !== p) })
-                        }
-                      >
-                        <Icon name="close" size={10} />
-                      </button>
-                    </span>
+                    <PieceChip
+                      p={p}
+                      drop={() => setDraft(id(), { pieces: draft().pieces.filter((x) => x !== p) })}
+                    />
                   )}
                 </For>
                 <Show when={offered()}>
-                  {(f) => (
+                  {(p) => (
                     <button
                       type="button"
                       class="say-piece offer"
-                      title={`Name the open file: ${f()}`}
-                      onClick={() => say(`@${f()}`)}
+                      title={
+                        linesOf(p()) ? "Add the selected lines" : `Add the open file: ${p().title}`
+                      }
+                      onClick={() => attach([p()])}
                     >
                       <Icon name="plus" size={12} />
-                      <FileIcon kind={fileKind(lastOf(f()))} />
-                      <span class="truncate">{lastOf(f())}</span>
+                      <FileIcon kind={fileKind(p().title)} />
+                      <span class="truncate">{p().title}</span>
+                      <Show when={linesOf(p())}>{(l) => <span class="meta num">{l()}</span>}</Show>
                     </button>
                   )}
                 </Show>
@@ -591,7 +663,8 @@ export function Talk(props: { s?: Session }) {
             value={draft().text}
             set={(text) => setDraft(id(), { text })}
             send={() => void go()}
-            slash={props.s?.commands.length ? commands : undefined}
+            slash={known().length ? commands : undefined}
+            stop={props.s?.running ? () => void stop(id()) : undefined}
             name={nameFile}
             files={(list) => void take(list)}
             label={props.s ? "Tell this session" : "What a new session is to do"}
@@ -611,18 +684,35 @@ export function Talk(props: { s?: Session }) {
           <Show
             when={props.s}
             fallback={
-              <Select
-                quiet
-                label="Account"
-                empty="No agent"
-                value={agent()?.id ?? ""}
-                options={accountsFor(...roots()).map((a) => ({
-                  value: a.id,
-                  label: a.name,
-                  about: a.sign_in ? standing(a, who()[a.id]) : undefined,
-                }))}
-                onChange={(v) => setDraft("", { agent: v })}
-              />
+              <>
+                <Select
+                  quiet
+                  label="Account"
+                  empty="No agent"
+                  value={agent()?.id ?? ""}
+                  options={accountsFor(...roots()).map((a) => ({
+                    value: a.id,
+                    label: a.name,
+                    about: a.sign_in ? standing(a, who()[a.id]) : undefined,
+                  }))}
+                  onChange={(v) => {
+                    setDraft("", { agent: v });
+                    setWarm(true);
+                  }}
+                />
+                <Show when={agent()}>
+                  {(a) => (
+                    <Before
+                      agent={a().id}
+                      root={root()}
+                      ask={() => {
+                        setWarm(true);
+                        void readOffer(a().id, root(), true);
+                      }}
+                    />
+                  )}
+                </Show>
+              </>
             }
           >
             {(s) => (
@@ -649,6 +739,45 @@ export function Talk(props: { s?: Session }) {
         }}
       />
     </div>
+  );
+}
+
+/** The choices of a session that is not there yet. */
+function Before(props: { agent: string; root: string; ask: () => void }) {
+  const offer = () => offerOf(props.agent, props.root);
+  const why = () => refused()[props.agent];
+  return (
+    <>
+      <Choices
+        list={offer()?.options ?? []}
+        change={(id, value) => {
+          const c = offer()?.options.find((x) => x.id === id);
+          if (c) wantIt(props.agent, props.root, c, value);
+        }}
+      />
+      <Switch>
+        <Match when={isAsking(props.agent)}>
+          <span class="say-asking" role="status" aria-label="Asks what it offers">
+            <span class="busy-ring" aria-hidden="true" />
+          </span>
+        </Match>
+        <Match when={why()?.startsWith("Not signed in")}>
+          <button type="button" class="pick" onClick={() => void signIn(props.agent)}>
+            Sign in
+          </button>
+        </Match>
+        <Match when={why() || !offer()}>
+          <button
+            type="button"
+            class="pick"
+            title={why() || "Ask the agent what it offers"}
+            onClick={props.ask}
+          >
+            {why() ? "Its choices are not known" : "Model and mode"}
+          </button>
+        </Match>
+      </Switch>
+    </>
   );
 }
 

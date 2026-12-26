@@ -9,14 +9,18 @@ import {
   onMount,
   Show,
 } from "solid-js";
+import { awake, saveAwake } from "../core/agentPrefs";
 import {
   by,
   chosen,
   current,
+  details,
   draftOf,
+  fold,
   folderHere,
   inList,
   isHere,
+  isShut,
   loadAccounts,
   nameOf,
   newSession,
@@ -28,17 +32,26 @@ import {
   select,
   sessions,
   setBy,
+  setDetails,
   setListOver,
   stop,
   trouble,
   watching,
 } from "../core/agents";
-import { fits, projectsOf, rootsOf, type Session, sayProjects, stateWord } from "../core/agentText";
+import {
+  fits,
+  projectsOf,
+  rootsOf,
+  type Session,
+  sayProjects,
+  shortAgo,
+  stateWord,
+} from "../core/agentText";
 import { openSettings, runCommand } from "../core/commands";
-import { ago } from "../core/estate";
 import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { say, tidy } from "../core/places";
+import { locked } from "../core/prefs";
 import { call } from "../core/rpc";
 import { goTo } from "../editor/goto";
 import { relative } from "../editor/navigate";
@@ -127,17 +140,19 @@ export function Sessions(props: { top?: JSX.Element }) {
     );
   });
   const groups = createMemo(() => inList(list(), now()));
+  /** While one searches, nothing is folded. */
+  const closed = (title: string) => !query().trim() && isShut(title);
   /** In the order they are drawn. */
-  const drawn = createMemo(() => groups().flatMap((g) => g.list));
+  const drawn = createMemo(() => groups().flatMap((g) => (closed(g.title) ? [] : g.list)));
   const shown = createMemo(() => {
     let left = most();
     return groups()
       .map((g) => {
-        const part = g.list.slice(0, Math.max(0, left));
+        const part = closed(g.title) ? [] : g.list.slice(0, Math.max(0, left));
         left -= part.length;
-        return { title: g.title, list: part };
+        return { title: g.title, count: g.list.length, open: !closed(g.title), list: part };
       })
-      .filter((g) => g.list.length);
+      .filter((g) => g.list.length || !g.open);
   });
   const elsewhere = () => sessions().some((s) => !isHere(s));
   const keys = (e: KeyboardEvent) => {
@@ -187,6 +202,7 @@ export function Sessions(props: { top?: JSX.Element }) {
         <button
           type="button"
           class="icon-btn"
+          classList={{ on: everywhere() }}
           title="How the list is put together"
           aria-label="How the list is put together"
           aria-haspopup="menu"
@@ -196,9 +212,16 @@ export function Sessions(props: { top?: JSX.Element }) {
               r.left,
               r.bottom + 3,
               [
+                { label: "Put together", heading: true },
                 { label: "By day", checked: by() === "day", run: () => setBy("day") },
                 { label: "By project", checked: by() === "project", run: () => setBy("project") },
+                { label: "By agent", checked: by() === "agent", run: () => setBy("agent") },
                 "-",
+                {
+                  label: "Details under the title",
+                  checked: details(),
+                  run: () => setDetails(!details()),
+                },
                 {
                   label: "Sessions of other folders as well",
                   checked: everywhere(),
@@ -227,18 +250,26 @@ export function Sessions(props: { top?: JSX.Element }) {
           {(g) => (
             // biome-ignore lint/a11y/useSemanticElements: a fieldset cannot be inside a list box
             <div role="group" aria-label={g().title}>
-              <div class="sessions-day" aria-hidden="true">
-                {g().title}
-              </div>
+              <button
+                type="button"
+                class="sessions-group"
+                aria-expanded={g().open}
+                tabIndex={-1}
+                onClick={() => fold(g().title, g().open)}
+              >
+                <Icon name="chevron" size={12} class={g().open ? "" : "turn-right"} />
+                <span class="truncate">{g().title}</span>
+                <span class="num">{g().count}</span>
+              </button>
               <Rows each={g().list} by={(s) => s.chat}>
                 {(s) => <Row s={s()} now={now()} move={keys} />}
               </Rows>
             </div>
           )}
         </Rows>
-        <Show when={list().length > most()}>
+        <Show when={drawn().length > most()}>
           <button type="button" class="btn ghost sm" onClick={() => setMost(most() + 100)}>
-            {list().length - most()} older ones
+            {drawn().length - most()} older ones
           </button>
         </Show>
       </div>
@@ -296,22 +327,50 @@ function Foot() {
   };
   return (
     <div class="rail-foot">
-      <button type="button" class="rail-row" onClick={() => openSettings("Agents")}>
+      <button
+        type="button"
+        class="icon-btn"
+        title="Accounts and rules"
+        aria-label="Accounts and rules"
+        onClick={() => openSettings("Agents")}
+      >
         <Icon name="user" size={15} />
-        <span class="grow">Accounts and rules</span>
       </button>
       <button
         type="button"
-        class="rail-row"
+        class="icon-btn"
+        title="Instructions given to the agents"
+        aria-label="Instructions given to the agents"
         aria-haspopup="menu"
         onClick={(e) => void instructions(e.currentTarget)}
       >
         <Icon name="page" size={15} />
-        <span class="grow">Instructions</span>
       </button>
-      <button type="button" class="rail-row" onClick={() => runCommand("agents.activity")}>
+      <button
+        type="button"
+        class="icon-btn"
+        title="What they did"
+        aria-label="What they did"
+        onClick={() => runCommand("agents.activity")}
+      >
         <Icon name="activity" size={15} />
-        <span class="grow">What they did</span>
+      </button>
+      <span class="grow" />
+      <button
+        type="button"
+        class="icon-btn"
+        classList={{ on: awake() }}
+        aria-pressed={awake()}
+        disabled={locked().includes("ai.sessions.awake")}
+        title={
+          awake()
+            ? "The computer stays awake while an agent works. Press to let it sleep."
+            : "Keep the computer awake while an agent works"
+        }
+        aria-label="Keep the computer awake while an agent works"
+        onClick={() => void saveAwake(!awake())}
+      >
+        <Icon name="awake" size={15} />
       </button>
     </div>
   );
@@ -323,13 +382,18 @@ function Row(props: { s: Session; now: number; move: (e: KeyboardEvent) => void 
   return (
     <div
       class="session"
-      classList={{ on: on_(), news: s().state === "asks" || s().files.length > 0 }}
+      classList={{ on: on_(), tall: details(), news: s().state === "asks" || s().files.length > 0 }}
       role="option"
       aria-selected={on_()}
       data-chat={s().chat}
       data-state={s().state}
       tabIndex={on_() ? 0 : -1}
-      title={s().error ?? projectsOf(s()).join(", ")}
+      title={
+        s().error ??
+        [s().title, `${sayProjects(projectsOf(s()))}, ${nameOf(s().agent)}`, stateWord(s())].join(
+          "\n",
+        )
+      }
       onClick={() => select(s().chat)}
       onKeyDown={(e) => {
         if (e.key === "Enter") select(s().chat);
@@ -344,15 +408,19 @@ function Row(props: { s: Session; now: number; move: (e: KeyboardEvent) => void 
         <StateSign s={s()} />
       </span>
       <span class="session-title truncate">{s().title || "New session"}</span>
-      <span class="session-time num">{s().running ? "" : ago(s().used / 1000, props.now)}</span>
-      <span class="session-about truncate">
-        <span class="session-state">{stateWord(s())}</span>
-        <span>{sayProjects(projectsOf(s()))}</span>
-        <span>{nameOf(s().agent)}</span>
-        <Show when={s().files.length}>
-          <span>{say(s().files.length, "file")} changed</span>
-        </Show>
+      <span class="session-time num">
+        {s().state === "asks" ? "asks you" : s().running ? "" : shortAgo(s().used, props.now)}
       </span>
+      <Show when={details()}>
+        <span class="session-about truncate">
+          <span class="session-state">{stateWord(s())}</span>
+          <span>{sayProjects(projectsOf(s()))}</span>
+          <span>{nameOf(s().agent)}</span>
+          <Show when={s().files.length}>
+            <span>{say(s().files.length, "file")} changed</span>
+          </Show>
+        </span>
+      </Show>
       <button
         type="button"
         class="icon-btn session-more"

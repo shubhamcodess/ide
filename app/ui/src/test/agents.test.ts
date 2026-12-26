@@ -3,27 +3,34 @@ import { describe, expect, it } from "vitest";
 import { agentPrefsFrom, USUAL } from "../core/agentPrefs";
 import {
   type Choice,
+  cutWords,
   type Did,
   faceOf,
   fits,
   groupsOf,
   inOrder,
   joinSteps,
+  linesOf,
   noteText,
+  type Piece,
   pathIn,
   projectsOf,
   type Session,
   type Step,
   sayProjects,
+  shortAgo,
   shownPath,
   stateWord,
   stepOf,
   sumOf,
+  valuesOf,
+  withPieces,
 } from "../core/agentText";
 import { anewAt, tightest } from "../core/agentUsage";
 import { cutMiddle } from "../core/askAgent";
 import { fitInto } from "../core/attach";
 import { findQuote, ownEdit } from "../editor/agentCode";
+import { fileIn } from "../kit/Markdown";
 import { shownSteps } from "../views/agentSteps";
 import { counts } from "../views/agents";
 import { idFor, listOf } from "../views/agentsPage";
@@ -130,6 +137,29 @@ describe("the list", () => {
       ["prices", ["b"]],
     ]);
   });
+  it("goes by agent, under the name of the account", () => {
+    const now = Date.now();
+    const list = [
+      session({ chat: "a", agent: "claude", used: now }),
+      session({ chat: "b", agent: "copilot", used: now - 1 }),
+      session({ chat: "c", agent: "claude", used: now - 2 }),
+    ];
+    const groups = groupsOf(list, now, "agent", [], (id) => id.toUpperCase());
+    expect(groups.map((g) => [g.title, g.list.length])).toEqual([
+      ["CLAUDE", 2],
+      ["COPILOT", 1],
+    ]);
+  });
+  it("tells how old one is in few letters", () => {
+    const now = Date.now();
+    const M = 60_000;
+    expect([0, 12, 61, 60 * 30].map((m) => shortAgo(now - m * M, now))).toEqual([
+      "now",
+      "12 min",
+      "1 h",
+      "1 d",
+    ]);
+  });
   it("names its projects in few words, and files elsewhere whole", () => {
     const many = session({ also: ["/work/prices", "/work/web"] });
     expect(sayProjects(projectsOf(many))).toBe("shop and 2 more");
@@ -157,9 +187,63 @@ describe("a chooser", () => {
     const usual = { value: "default", name: "Default (recommended)", description: "Opus 9" };
     expect(faceOf(choice("Model", "default", [usual]))).toBe("Opus 9");
     expect(faceOf(choice("Effort", "default", [{ value: "default", name: "Default" }]))).toBe(
-      "Effort",
+      "Effort: default",
     );
+    expect(faceOf(choice("Effort", "", [{ value: "low", name: "Low" }]))).toBe("Effort: default");
+    const on = { id: "web", name: "Web", type: "boolean", currentValue: true } as Choice;
+    expect(faceOf(on)).toBe("Web: on");
+    expect(valuesOf(on)).toHaveLength(2);
     expect(faceOf(choice("Mode", "plan", [{ value: "plan", name: "Plan" }]))).toBe("Plan");
+  });
+});
+
+describe("words of a person", () => {
+  it("are drawn as what they are", () => {
+    expect(cutWords("/review see @src/Stock.kt, `add` and https://a.test/x.")).toEqual([
+      { kind: "command", text: "/review" },
+      { kind: "text", text: " see " },
+      { kind: "file", text: "src/Stock.kt" },
+      { kind: "text", text: ", " },
+      { kind: "code", text: "add" },
+      { kind: "text", text: " and " },
+      { kind: "link", text: "https://a.test/x" },
+      { kind: "text", text: "." },
+    ]);
+  });
+  it("keep code in blocks, and an address of mail as it is", () => {
+    const words = "Why?\n```java\nint a;\nint b;\n```\nme@a.test and /usr/bin";
+    expect(cutWords(words)).toEqual([
+      { kind: "text", text: "Why?" },
+      { kind: "block", text: "int a;\nint b;" },
+      { kind: "text", text: "me@a.test and /usr/bin" },
+    ]);
+  });
+});
+
+describe("what goes along", () => {
+  const lines = (from: number, to: number, text = "x"): Piece => ({
+    title: "Stock.kt",
+    text,
+    at: { kind: "lines", path: "/work/Stock.kt", from, to },
+  });
+  it("goes once, the newer version of it", () => {
+    const file: Piece = {
+      title: "Stock.kt",
+      text: "",
+      at: { kind: "file", path: "/work/Stock.kt" },
+    };
+    const had = withPieces([file], [lines(1, 3), lines(5, 5)]);
+    expect(had).toHaveLength(3);
+    expect(withPieces(had, [lines(1, 3, "newer")]).map((p) => p.text)).toEqual(["", "x", "newer"]);
+  });
+  it("is told with its lines", () => {
+    expect([linesOf(lines(12, 20)), linesOf(lines(5, 5))]).toEqual(["12–20", "5"]);
+  });
+  it("is found in the code of an answer", () => {
+    expect(fileIn("src/shop/Prices.java:12")).toEqual({ path: "src/shop/Prices.java", line: 12 });
+    expect(fileIn("Stock.kt#L4-L9")).toEqual({ path: "Stock.kt", line: 4 });
+    expect(fileIn("Prices.total")).toBeNull();
+    expect(fileIn("https://a.test/a.html")).toBeNull();
   });
 });
 
@@ -207,7 +291,7 @@ describe("steps", () => {
       kind: "end",
       took: 4000,
       words: "Done.",
-      asked: "Repair it",
+      asked: { n: 1, text: "Repair it" },
     });
   });
   it("count the lines of a change", () => {

@@ -43,6 +43,7 @@ pub const COMMANDS: &[&str] = &[
     "ai.account.get",
     "ai.account.forget",
     "ai.usage",
+    "ai.options",
     "ai.chat.authenticate",
     "ai.chat.start",
     "ai.chat.send",
@@ -54,6 +55,10 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.changes",
     "ai.chat.keep",
     "ai.chat.undo",
+    "ai.chat.back",
+    "ai.chat.rewind",
+    "ai.chat.branch",
+    "ai.chat.picture",
     "ai.chat.transcript",
     "ai.chat.questions",
     "ai.chat.answer",
@@ -84,6 +89,10 @@ const KEEP: &str = "ai.sessions.keep";
 /// Setting: sessions that may work at the same time.
 const AT_ONCE: &str = "ai.sessions.at_once";
 const DEFAULT_AT_ONCE: u64 = 4;
+/// Setting: the computer does not fall asleep while an agent works.
+const AWAKE: &str = "ai.sessions.awake";
+/// The supervised program that sees to it.
+const AWAKE_SERVICE: &str = "stay-awake";
 /// Setting: the account for a new session.
 const DEFAULT_AGENT: &str = "ai.agent";
 /// Largest download of an agent.
@@ -92,6 +101,11 @@ const MAX_AGENT_BYTES: u64 = 400 * 1024 * 1024;
 const NPM_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Folders of one session, the first one included.
 const FOLDERS: usize = 12;
+/// What agents offer, kept for the next start.
+const OFFERS: &str = "offers.json";
+const MOST_OFFERS: usize = 60;
+/// It is asked again after a day.
+const OFFER_FRESH: u64 = 24 * 60 * 60 * 1000;
 /// What an account said of its plan holds for so long.
 const USAGE_FRESH: Duration = Duration::from_secs(15);
 /// A commit summary is a short question.
@@ -104,6 +118,10 @@ struct Inner {
     agent_start: tokio::sync::Mutex<()>,
     store: Arc<Store>,
     getting: tokio::sync::Mutex<()>,
+    /// Choices and commands of a new session, by account, folder and model.
+    offers: Mutex<Option<std::collections::BTreeMap<String, Value>>>,
+    /// Kept while the computer is held awake.
+    awake: tokio::sync::Mutex<Option<plugin_sdk::ServiceIo>>,
     /// What each account said of its plan, and when.
     used: Mutex<HashMap<String, (Instant, Value)>>,
     asking: tokio::sync::Mutex<()>,
@@ -134,6 +152,8 @@ impl Default for AiModule {
                 agent_start: tokio::sync::Mutex::new(()),
                 store: Arc::default(),
                 getting: tokio::sync::Mutex::new(()),
+                offers: Mutex::new(None),
+                awake: tokio::sync::Mutex::new(None),
                 used: Mutex::new(HashMap::new()),
                 asking: tokio::sync::Mutex::new(()),
                 plans: Plans::default(),
@@ -272,6 +292,33 @@ struct SetOption {
 struct Folders {
     chat: String,
     also: Vec<PathBuf>,
+}
+
+/// Words of the person in a session, by the number of their step.
+#[derive(Debug, Deserialize)]
+struct StepRef {
+    chat: String,
+    n: u64,
+    /// The files go back as well.
+    #[serde(default)]
+    files: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct PictureRef {
+    chat: String,
+    file: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct OptionsOf {
+    agent: String,
+    root: PathBuf,
+    #[serde(default)]
+    want: std::collections::BTreeMap<String, Value>,
+    /// The program may be started to find out.
+    #[serde(default)]
+    ask: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -617,6 +664,168 @@ impl Inner {
         Ok(v)
     }
 
+    // --- before a session ----------------------------------------------------
+
+    fn offers<T>(
+        &self,
+        ctx: &ModuleContext,
+        f: impl FnOnce(&mut std::collections::BTreeMap<String, Value>) -> T,
+    ) -> T {
+        let mut slot = lock(&self.offers);
+        let all = slot.get_or_insert_with(|| {
+            ctx.data_dir("agents")
+                .and_then(|d| std::fs::read(d.join(OFFERS)).ok())
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default()
+        });
+        f(all)
+    }
+
+    fn offer_key(agent: &str, root: &Path, model: Option<&Value>) -> String {
+        let model = model.and_then(Value::as_str).unwrap_or_default();
+        format!("{agent}\n{}\n{model}", root.display())
+    }
+
+    fn learn(
+        &self,
+        ctx: &ModuleContext,
+        key: String,
+        options: &[Value],
+        commands: &[Value],
+    ) -> Value {
+        let v = json!({ "at": now(), "options": options, "commands": commands });
+        let bytes = self.offers(ctx, |all| {
+            all.insert(key, v.clone());
+            while all.len() > MOST_OFFERS {
+                let old = all
+                    .iter()
+                    .min_by_key(|(_, v)| v["at"].as_u64())
+                    .map(|(k, _)| k.clone());
+                match old {
+                    Some(k) => all.remove(&k),
+                    None => break,
+                };
+            }
+            serde_json::to_vec(all).unwrap_or_default()
+        });
+        if let Some(d) = ctx.data_dir("agents")
+            && let Err(e) =
+                crate::session::own_dir(&d).and_then(|()| std::fs::write(d.join(OFFERS), bytes))
+        {
+            tracing::debug!(error = %e, "what agents offer was not kept");
+        }
+        v
+    }
+
+    /// What a new session with an account offers: its models, modes and
+    /// commands. From what is known, or, with `ask`, from the agent itself.
+    async fn options_of(&self, ctx: &ModuleContext, q: OptionsOf) -> Result<Value, PluginError> {
+        let provider = Self::agent_provider(ctx, &q.agent)?;
+        providers::check(ctx, &q.agent, provider.vendor)?;
+        let root = canonical(&q.root)?;
+        let mut want = provider.options.clone();
+        want.extend(q.want);
+        let key = Self::offer_key(&q.agent, &root, want.get("model"));
+        let dress = |mut v: Value, exact: bool| {
+            if let Some(list) = v["options"].as_array_mut() {
+                for (id, value) in &want {
+                    acp::choose_known(list, id, value);
+                }
+            }
+            v["fresh"] = json!(
+                exact
+                    && v["at"]
+                        .as_u64()
+                        .is_some_and(|t| now().saturating_sub(t) < OFFER_FRESH)
+            );
+            v
+        };
+        if !q.ask {
+            // Of another folder or model is better than nothing.
+            let like = format!("{}\n", q.agent);
+            return Ok(self.offers(ctx, |all| {
+                if let Some(v) = all.get(&key) {
+                    return dress(v.clone(), true);
+                }
+                let mut near: Vec<_> = all.iter().filter(|(k, _)| k.starts_with(&like)).collect();
+                near.sort_by_key(|(_, v)| v["at"].as_u64());
+                near.last()
+                    .map_or(Value::Null, |(_, v)| dress((*v).clone(), false))
+            }));
+        }
+        Self::check_place(ctx, &provider, &root).await?;
+        let _one = self.asking.lock().await;
+        let known = self.offers(ctx, |all| all.get(&key).cloned());
+        if let Some(v) = known.map(|v| dress(v, true)).filter(|v| v["fresh"] == true) {
+            return Ok(v);
+        }
+        let agent = self.agent(ctx, &q.agent).await?;
+        let (options, commands) = agent.offer(&root, &want).await?;
+        Ok(dress(self.learn(ctx, key, &options, &commands), true))
+    }
+
+    /// Keeps the computer awake while an agent works, and only then. One that
+    /// waits for the person does not count.
+    async fn stay_awake(&self) {
+        let Some(ctx) = self.ctx.get() else { return };
+        let wanted = self.store.at_work() && ctx.setting(AWAKE) != Some(Value::Bool(false));
+        let mut held = self.awake.lock().await;
+        if held.is_some() && !ctx.service_alive(AWAKE_SERVICE) {
+            *held = None;
+        }
+        if wanted == held.is_some() {
+            return;
+        }
+        if !wanted {
+            *held = None;
+            let _ = ctx.stop_service(AWAKE_SERVICE, 0).await;
+            return;
+        }
+        let Some((program, args)) = awake_command() else {
+            return;
+        };
+        let spec = plugin_sdk::ServiceSpec {
+            name: AWAKE_SERVICE.to_owned(),
+            program: program.into(),
+            args,
+            cwd: None,
+            env: std::collections::BTreeMap::new(),
+            memory_bytes: None,
+            log_lines: 10,
+        };
+        match ctx.spawn_service(spec).await {
+            Ok(io) => *held = Some(io),
+            Err(e) => tracing::info!(error = %e, "the computer cannot be kept awake"),
+        }
+    }
+
+    /// Goes back to before words of the person: they and all after them
+    /// leave the session, and the files too when `files` says so.
+    async fn rewind(&self, ctx: &ModuleContext, q: StepRef) -> Result<Value, PluginError> {
+        self.store.load(&q.chat);
+        if self.store.need(&q.chat, |c| c.running)? {
+            return Err(fail("it works; stop it first"));
+        }
+        let files = if q.files {
+            files::back(&self.store, &q.chat, q.n)?
+        } else {
+            Vec::new()
+        };
+        let said = self.store.rewind(&q.chat, q.n)?;
+        if let Some(a) = self.chat_agent(&q.chat)? {
+            a.leave(&q.chat);
+        }
+        if !files.is_empty() {
+            ctx.record(
+                "ai.agent.undone",
+                None,
+                json!({ "chat": q.chat, "files": files }),
+            )
+            .await?;
+        }
+        Ok(json!({ "said": said, "files": files }))
+    }
+
     async fn start_chat(&self, ctx: &ModuleContext, q: ChatStart) -> Result<Value, PluginError> {
         let id = q
             .agent
@@ -723,7 +932,9 @@ impl Inner {
     /// One turn of a session that was taken with [`Self::take`].
     async fn turn(&self, ctx: &ModuleContext, chat: &str, say: &Say) -> Result<Value, PluginError> {
         self.store.said(chat, say);
+        self.wake.notify_one();
         let done = self.talk(ctx, chat, say).await;
+        let _look = Look(&self.wake);
         // It may have been deleted meanwhile.
         let (reply, tools) = self.store.see(chat, Chat::answer).unwrap_or_default();
         match done {
@@ -777,6 +988,17 @@ impl Inner {
         }
         let stop = agent.prompt(chat, say).await;
         agent.looked(chat).await;
+        let offered = self.store.see(chat, |c| {
+            let model = c.about.want.get("model");
+            (
+                Self::offer_key(&id, &c.about.root, model),
+                c.about.options.clone(),
+                c.about.commands.clone(),
+            )
+        });
+        if let Some((key, options, commands)) = offered.filter(|(_, o, _)| !o.is_empty()) {
+            self.learn(ctx, key, &options, &commands);
+        }
         Ok((Some(agent), stop?))
     }
 
@@ -1201,12 +1423,46 @@ impl Inner {
     }
 }
 
+/// Holds the system awake, not the screen, and ends with this program.
+fn awake_command() -> Option<(String, Vec<String>)> {
+    if cfg!(target_os = "macos") {
+        let me = std::process::id().to_string();
+        return Some((
+            "/usr/bin/caffeinate".to_owned(),
+            vec!["-i".to_owned(), "-w".to_owned(), me],
+        ));
+    }
+    cfg!(target_os = "linux").then(|| {
+        let words = [
+            "--what=idle",
+            "--mode=block",
+            "--why=An agent works",
+            "sleep",
+            "infinity",
+        ];
+        (
+            "systemd-inhibit".to_owned(),
+            words.map(str::to_owned).to_vec(),
+        )
+    })
+}
+
+/// Lets the reaper look again once a turn is told to be over.
+struct Look<'a>(&'a tokio::sync::Notify);
+
+impl Drop for Look<'_> {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
 fn spawn_reaper(inner: &Arc<Inner>) -> tokio::task::JoinHandle<()> {
     let weak: Weak<Inner> = Arc::downgrade(inner);
     tokio::spawn(async move {
         loop {
             let Some(inner) = weak.upgrade() else { return };
             inner.stop_idle().await;
+            inner.stay_awake().await;
             let tick = (inner.idle() / 4).clamp(Duration::from_millis(50), Duration::from_secs(30));
             tokio::select! {
                 () = tokio::time::sleep(tick) => {}
@@ -1359,7 +1615,8 @@ impl Module for AiModule {
                     .values()
                     .map(|a| a.status(ctx))
                     .collect();
-                Ok(json!({ "agents": list }))
+                let awake = inner.awake.lock().await.is_some();
+                Ok(json!({ "agents": list, "awake": awake }))
             }
             "ai.agent.stop" => {
                 let q: AgentParams = params(p)?;
@@ -1391,6 +1648,34 @@ impl Module for AiModule {
             "ai.usage" => {
                 let q: UsageOf = params(p)?;
                 inner.usage(ctx, q).await
+            }
+            "ai.options" => {
+                let q: OptionsOf = params(p)?;
+                inner.options_of(ctx, q).await
+            }
+            "ai.chat.back" => {
+                let q: StepRef = params(p)?;
+                let root = inner.store.need(&q.chat, |c| c.about.root.clone())?;
+                let list: Vec<String> = files::since(&inner.store, &q.chat, q.n)
+                    .iter()
+                    .map(|(f, _)| crate::session::below(&root, f))
+                    .collect();
+                Ok(json!({ "files": list }))
+            }
+            "ai.chat.rewind" => {
+                let q: StepRef = params(p)?;
+                inner.rewind(ctx, q).await
+            }
+            "ai.chat.branch" => {
+                let q: StepRef = params(p)?;
+                Ok(json!({ "chat": inner.store.branch(&q.chat, q.n)? }))
+            }
+            "ai.chat.picture" => {
+                let q: PictureRef = params(p)?;
+                inner.store.load(&q.chat);
+                let shot = inner.store.shot(&q.chat, &q.file);
+                let picture = shot.and_then(|s| inner.store.picture(&q.chat, &s));
+                serde_json::to_value(picture).map_err(|e| fail(e.to_string()))
             }
             "ai.chat.start" => {
                 let mut q: ChatStart = params(p)?;

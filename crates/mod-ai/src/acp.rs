@@ -26,7 +26,7 @@ use crate::files;
 use crate::kinds::Vendor;
 use crate::peer::{Command, Peer, fail, lock, millis};
 use crate::reach;
-use crate::session::{Finished, Say, Store};
+use crate::session::{Finished, INSIDE, PAST, Piece, RULES, Say, Spot, Store, WHERE};
 
 /// The ACP version spoken.
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -348,8 +348,9 @@ impl Shared {
         };
         let created = !path.exists();
         if !files::odd(&path) {
-            self.store
-                .remember(&chat, &path, files::text_of(&path).as_deref(), false);
+            let before = files::text_of(&path);
+            self.store.mark(&chat, &path, before.as_deref());
+            self.store.remember(&chat, &path, before.as_deref(), false);
         }
         let answer = write_atomic(&path, &content).map_err(|e| bad(&e));
         if answer.is_ok() {
@@ -544,7 +545,7 @@ impl Agent {
             "clientCapabilities": {
                 "fs": { "readTextFile": true, "writeTextFile": true },
                 "terminal": false,
-                "session": { "configOptions": { "boolean": {} } },
+                "session": { "configOptions": { "boolean": {} }, "cursors": {} },
             },
             "clientInfo": { "name": core_product::DISPLAY_NAME, "version": core_product::VERSION },
         });
@@ -652,8 +653,69 @@ impl Agent {
     /// Its folders are others now: it is opened again before the next turn.
     pub(crate) fn reopen(&self, chat: &str) {
         if self.takes_folders() {
-            lock(&self.shared.by_session).retain(|_, c| c != chat);
+            self.leave(chat);
         }
+    }
+
+    /// Its session is not the agent's any more; the next turn opens another.
+    pub(crate) fn leave(&self, chat: &str) {
+        lock(&self.shared.by_session).retain(|_, c| c != chat);
+    }
+
+    /// The choices and commands of a new session in `root`, with `want`
+    /// chosen, before there is one: nothing is said in the one it opens.
+    pub(crate) async fn offer(
+        &self,
+        root: &Path,
+        want: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(Vec<Value>, Vec<Value>), PluginError> {
+        let _busy = self.peer.busy();
+        let ask = json!({ "cwd": root, "mcpServers": [] });
+        let r = match self
+            .peer
+            .client
+            .request("session/new", ask, REQUEST_TIMEOUT)
+            .await
+        {
+            Ok(r) => r,
+            Err(LspError::Server { code, message }) if code == AUTH_REQUIRED => {
+                return Err(self.sign_in(&message));
+            }
+            Err(e) => return Err(rpc("the agent did not say what it offers", e)),
+        };
+        let id = r["sessionId"].as_str().unwrap_or_default().to_owned();
+        let mut options = offered(&r).unwrap_or_default();
+        for (key, value) in in_order(want) {
+            match self.put(&id, &options, key, value).await {
+                Ok(Some(o)) => options = o,
+                Ok(None) => choose(&mut options, key, value),
+                Err(e) => tracing::info!(error = %e, option = %key, "a choice is not offered"),
+            }
+        }
+        let mut commands = Vec::new();
+        // They are told by themselves, a moment later.
+        for _ in 0..15 {
+            let told = lock(&self.shared.early).iter().rev().find_map(|p| {
+                (p["sessionId"] == id
+                    && p["update"]["sessionUpdate"] == "available_commands_update")
+                    .then(|| p["update"]["availableCommands"].as_array().cloned())
+                    .flatten()
+            });
+            if let Some(l) = told {
+                commands = l;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if self.can("/sessionCapabilities/close") {
+            let _ = self
+                .peer
+                .client
+                .request("session/close", json!({ "sessionId": id }), REQUEST_TIMEOUT)
+                .await;
+        }
+        lock(&self.shared.early).retain(|p| p["sessionId"] != id);
+        Ok((options, commands))
     }
 
     /// How much of the account's plan is used, as the agent tells it. None
@@ -703,8 +765,39 @@ impl Agent {
             return Ok(());
         }
         let store = &self.shared.store;
-        let known = store.need(chat, |c| c.about.session.clone())?;
+        let (known, fork) =
+            store.need(chat, |c| (c.about.session.clone(), c.about.fork.clone()))?;
         let place = self.place(chat)?;
+        if let Some(from) = fork.filter(|_| self.can("/sessionCapabilities/fork")) {
+            let mut ask = place.clone();
+            ask["sessionId"] = json!(from.session);
+            if let Some(cursor) = from.id {
+                ask["cursorId"] = json!(cursor);
+            }
+            match self
+                .peer
+                .client
+                .request("session/fork", ask, REQUEST_TIMEOUT)
+                .await
+            {
+                Ok(r) if r["sessionId"].is_string() => {
+                    let session = r["sessionId"].as_str().unwrap_or_default().to_owned();
+                    store.with(chat, |c, _| {
+                        c.about.session = Some(session.clone());
+                        c.about.fork = None;
+                    });
+                    self.shared.join(&session, chat);
+                    return self.options(chat, &r).await;
+                }
+                Ok(_) => {}
+                Err(LspError::Server { code, message }) if code == AUTH_REQUIRED => {
+                    return Err(self.sign_in(&message));
+                }
+                Err(e) => {
+                    tracing::info!(error = %e, "an agent cannot go back; it is told what was said");
+                }
+            }
+        }
         if let Some(session) = known {
             let resume = self.can("/sessionCapabilities/resume");
             if resume || self.can("/loadSession") {
@@ -752,6 +845,7 @@ impl Agent {
             .to_owned();
         store.with(chat, |c, _| {
             c.about.session = Some(session.clone());
+            c.about.fork = None;
             c.about.instructed = false;
             c.about.told.clear();
             c.carry = (c.about.turns > 0).then(|| c.transcript(CARRY));
@@ -769,9 +863,9 @@ impl Agent {
             }
             c.about.want.clone()
         });
-        for (id, value) in want.unwrap_or_default() {
+        for (id, value) in in_order(&want.unwrap_or_default()) {
             // A model that is gone is no reason not to work.
-            if let Err(e) = self.set(chat, &id, &value).await {
+            if let Err(e) = self.set(chat, id, value).await {
                 tracing::info!(error = %e, option = %id, "an agent did not take a choice");
             }
         }
@@ -781,20 +875,34 @@ impl Agent {
     /// Sets one choice, by the id or the category of its option.
     pub(crate) async fn set(&self, chat: &str, id: &str, value: &Value) -> Result<(), PluginError> {
         let store = &self.shared.store;
-        let (session, option) = store.need(chat, |c| {
-            let o = c
-                .about
-                .options
-                .iter()
-                .find(|o| o["id"] == id)
-                .or_else(|| c.about.options.iter().find(|o| o["category"] == id));
-            (c.about.session.clone(), o.cloned())
-        })?;
-        let option = option.ok_or_else(|| fail(format!("this agent has no choice `{id}`")))?;
-        if &option["currentValue"] == value {
-            return Ok(());
-        }
+        let (session, options) =
+            store.need(chat, |c| (c.about.session.clone(), c.about.options.clone()))?;
         let session = session.ok_or_else(|| fail("this session is not open"))?;
+        let now = self.put(&session, &options, id, value).await?;
+        store.with(chat, |c, _| match now {
+            Some(o) => c.about.options = o,
+            None => choose(&mut c.about.options, id, value),
+        });
+        Ok(())
+    }
+
+    /// Tells the agent of a choice; answers with what it offers now, if it
+    /// says so.
+    async fn put(
+        &self,
+        session: &str,
+        options: &[Value],
+        id: &str,
+        value: &Value,
+    ) -> Result<Option<Vec<Value>>, PluginError> {
+        let option = options
+            .iter()
+            .find(|o| o["id"] == id)
+            .or_else(|| options.iter().find(|o| o["category"] == id))
+            .ok_or_else(|| fail(format!("this agent has no choice `{id}`")))?;
+        if &option["currentValue"] == value {
+            return Ok(None);
+        }
         let old = option.get("via").is_some();
         let (method, ask) = if old {
             (
@@ -814,11 +922,7 @@ impl Agent {
             .request(method, ask, REQUEST_TIMEOUT)
             .await
             .map_err(|e| rpc("the agent did not take the choice", e))?;
-        store.with(chat, |c, _| match offered(&r) {
-            Some(o) if !old => c.about.options = o,
-            _ => choose(&mut c.about.options, id, value),
-        });
-        Ok(())
+        Ok(offered(&r).filter(|_| !old))
     }
 
     /// Looks, while a turn is silent, whether the vendor's server can be
@@ -874,10 +978,10 @@ impl Agent {
                 let mut blocks = Vec::new();
                 let mut add = |text: String| blocks.push(json!({ "type": "text", "text": text }));
                 if !c.about.instructed && !c.instructions.trim().is_empty() {
-                    add(format!("Instructions for this session (from the user's organisation, workspace and repository; follow them):\n\n{}", c.instructions));
+                    add(format!("{RULES} (from the user's organisation, workspace and repository; follow them):\n\n{}", c.instructions));
                 }
                 if let Some(past) = c.carry.take() {
-                    add(format!("What was said in this session before, for you to go on from:\n\n{past}"));
+                    add(format!("{PAST}, for you to go on from:\n\n{past}"));
                 }
                 if let (false, Some(at)) = (c.about.instructed, &c.about.at) {
                     let lines = if at.from == at.to {
@@ -886,7 +990,7 @@ impl Agent {
                         format!("lines {} to {}", at.from, at.to)
                     };
                     add(format!(
-                        "The person asks from inside the file `{}`, {lines}, and reads the answer there in a small box: answer briefly. The code:\n\n{}",
+                        "{INSIDE} `{}`, {lines}, and reads the answer there in a small box: answer briefly. The code:\n\n{}",
                         at.path,
                         fenced(&at.quote)
                     ));
@@ -900,13 +1004,13 @@ impl Agent {
                         .map(|r| format!("- {}", r.display()))
                         .collect();
                     add(format!(
-                        "This session works in these folders, not only in the first:\n\n{}",
+                        "{WHERE}, not only in the first:\n\n{}",
                         list.join("\n")
                     ));
                     c.about.told = c.about.also.clone();
                 }
                 for p in &say.pieces {
-                    add(format!("{}:\n\n{}", p.title, fenced(&p.text)));
+                    blocks.push(piece(p));
                 }
                 (c.about.session.clone().unwrap_or_default(), blocks)
             })
@@ -1068,6 +1172,36 @@ impl Agent {
     }
 }
 
+/// Choices in the order to make them: another model may offer other efforts.
+fn in_order(
+    want: &std::collections::BTreeMap<String, Value>,
+) -> impl Iterator<Item = (&String, &Value)> {
+    let model = |k: &&String| k.as_str() == "model";
+    let first = want.iter().filter(move |(k, _)| model(k));
+    first.chain(want.iter().filter(move |(k, _)| !model(k)))
+}
+
+/// What goes along, as the protocol has it: a file or a folder by its place,
+/// for the agent to read, everything else with its text.
+fn piece(p: &Piece) -> Value {
+    let at = p.at.as_ref().filter(|a| !a.path.is_empty());
+    if let Some(a) = at.filter(|_| p.text.is_empty()) {
+        let uri = core_lsp::path_to_uri(Path::new(&a.path));
+        return json!({ "type": "resource_link", "uri": uri, "name": p.title });
+    }
+    let title = match at {
+        Some(Spot {
+            path,
+            from: Some(from),
+            to: Some(to),
+            ..
+        }) => format!("{} (`{path}`, lines {from} to {to})", p.title),
+        Some(a) => format!("{} (`{}`)", p.title, a.path),
+        None => p.title.clone(),
+    };
+    json!({ "type": "text", "text": format!("{title}:\n\n{}", fenced(&p.text)) })
+}
+
 /// A block of code that no text inside can end.
 fn fenced(text: &str) -> String {
     let longest = text
@@ -1107,6 +1241,25 @@ fn offered(answer: &Value) -> Option<Vec<Value>> {
 pub(crate) fn choose(options: &mut [Value], id: &str, value: &Value) {
     for o in options {
         if o["id"] == id || o["category"] == id {
+            o["currentValue"] = value.clone();
+        }
+    }
+}
+
+/// [`choose`], unless the choice does not have this value.
+pub(crate) fn choose_known(options: &mut [Value], id: &str, value: &Value) {
+    let there = |o: &Value| -> bool {
+        o["options"].as_array().is_none_or(|l| {
+            l.iter().any(|v| {
+                &v["value"] == value
+                    || v["options"]
+                        .as_array()
+                        .is_some_and(|g| g.iter().any(|x| &x["value"] == value))
+            })
+        })
+    };
+    for o in options {
+        if (o["id"] == id || o["category"] == id) && there(o) {
             o["currentValue"] = value.clone();
         }
     }

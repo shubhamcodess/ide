@@ -22,10 +22,10 @@ import {
   type Said,
   type Session,
   sayProjects,
+  shortAgo,
   stateWord,
   stepOf,
 } from "../core/agentText";
-import { ago } from "../core/estate";
 import { say } from "../core/places";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
@@ -209,7 +209,7 @@ function Recent() {
               </span>
               <span class="grow truncate">{s.title || "New session"}</span>
               <span class="meta truncate">{sayProjects(projectsOf(s))}</span>
-              <span class="meta num">{ago(s.used / 1000)}</span>
+              <span class="meta num">{shortAgo(s.used)}</span>
             </button>
           )}
         </For>

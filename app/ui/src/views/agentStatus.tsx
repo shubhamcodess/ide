@@ -141,10 +141,10 @@ function Left(props: { now: number }) {
             <Popover
               label="What is used of your plans"
               at={button}
-              width={320}
+              width={400}
               close={() => setOpen(false)}
             >
-              <For each={list()}>{(x) => <Plan a={x} u={used()[x.id]} now={props.now} />}</For>
+              <Plans list={list()} first={a().id} now={props.now} />
             </Popover>
           </Show>
         </>
@@ -161,6 +161,65 @@ function Bar(props: { percent: number }) {
   );
 }
 
+/** One account at a time, each behind its tab. */
+function Plans(props: { list: Account[]; first: string; now: number }) {
+  const [at, setAt] = createSignal(props.first);
+  const now = () => props.list.find((a) => a.id === at()) ?? props.list[0];
+  const step = (e: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const i = props.list.findIndex((a) => a.id === now()?.id);
+    const next = props.list[(i + by + props.list.length) % props.list.length];
+    if (!next) return;
+    setAt(next.id);
+    e.currentTarget.querySelector<HTMLElement>(`[data-account="${next.id}"]`)?.focus();
+  };
+  return (
+    <>
+      <Show when={props.list.length > 1}>
+        <div
+          class="plan-tabs"
+          ref={(el) =>
+            requestAnimationFrame(() =>
+              el.querySelector("[aria-selected=true]")?.scrollIntoView({ inline: "nearest" }),
+            )
+          }
+          role="tablist"
+          aria-label="Accounts"
+          tabIndex={-1}
+          onKeyDown={step}
+        >
+          <For each={props.list}>
+            {(a) => {
+              const most = () => tightest(used()[a.id], props.now)?.percent;
+              return (
+                <button
+                  type="button"
+                  role="tab"
+                  data-account={a.id}
+                  aria-selected={a.id === now()?.id}
+                  tabIndex={a.id === now()?.id ? 0 : -1}
+                  title={a.name}
+                  onClick={() => setAt(a.id)}
+                >
+                  <span class="truncate">{shortName(a)}</span>
+                  <Show when={most() !== undefined && most() !== null}>
+                    <span class={`num plan-most ${levelOf(most() ?? 0)}`}>
+                      {Math.round(most() ?? 0)} %
+                    </span>
+                  </Show>
+                </button>
+              );
+            }}
+          </For>
+        </div>
+      </Show>
+      <Show when={now()}>{(a) => <Plan a={a()} u={used()[a().id]} now={props.now} />}</Show>
+    </>
+  );
+}
+
 function Plan(props: { a: Account; u?: Usage; now: number }) {
   const meters = () => (props.u?.pools ?? []).flatMap((p) => p.meters);
   const busy = () => asking().includes(props.a.id);
@@ -168,9 +227,19 @@ function Plan(props: { a: Account; u?: Usage; now: number }) {
     <section class="plan" aria-label={props.a.name}>
       <header>
         <span class="strong grow truncate">{props.a.name}</span>
-        <Show when={busy()} fallback={<Read u={props.u} now={props.now} />}>
+        <Show when={busy() && !meters().length} fallback={<Read u={props.u} now={props.now} />}>
           <span class="busy-ring" role="status" aria-label="Asking" />
         </Show>
+        <button
+          type="button"
+          class="icon-btn"
+          title="Read it again"
+          aria-label="Read it again"
+          disabled={busy()}
+          onClick={() => void readUsage(props.a.id, true)}
+        >
+          <Icon name="reload" size={13} />
+        </button>
       </header>
       <For each={meters()}>{(m) => <Line m={m} now={props.now} />}</For>
       <Show when={!meters().length && !busy()}>

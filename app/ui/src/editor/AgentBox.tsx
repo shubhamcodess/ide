@@ -164,7 +164,7 @@ export function AgentBox(props: {
         </button>
       </div>
       <Show when={asked()}>{(x) => <div class="agent-box-mine selectable">{x().text}</div>}</Show>
-      <Show when={said()}>{(x) => <Words s={x()} whole={true} />}</Show>
+      <Show when={said()}>{(x) => <Words s={x()} chat={props.chat ?? ""} whole={true} />}</Show>
       <Show when={s()?.error}>{(x) => <p class="act-note bad">{x()}</p>}</Show>
       <Show when={s()?.note}>{(n) => <p class="act-note bad">{noteText(n())}</p>}</Show>
       <For each={s()?.asks ?? []}>

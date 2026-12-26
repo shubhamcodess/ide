@@ -10,11 +10,41 @@ pub(crate) struct PlatformHandle;
 
 pub(crate) const FREEZE_SUPPORTED: bool = true;
 
+/// Descriptors looked at beyond the standard ones.
+const MOST_OPEN: u64 = 65_536;
+
+/// Marks everything but stdin, stdout and stderr to be closed by `exec`.
+///
+/// macOS cannot make a pipe that is closed on `exec` in one step. A process
+/// started by another thread in between gets a copy, and whoever reads that
+/// pipe waits until this one ends: for a service, for ever.
+#[allow(unsafe_code)]
+fn keep_to_itself(most: i32) {
+    use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+    for fd in 3..most {
+        // SAFETY: the number is only given to `fcntl`, which answers
+        // `EBADF` when nothing is open there.
+        let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
+        let _ = fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC));
+    }
+}
+
 /// Puts the child in its own process group (so the whole tree can be
 /// signalled at once) and applies limits before `exec`.
 #[allow(unsafe_code)]
 pub(crate) fn configure(cmd: &mut tokio::process::Command, spec: &ProcessSpec) {
     cmd.process_group(0);
+    let open = rlimit::Resource::NOFILE.get_soft().unwrap_or(MOST_OPEN);
+    let most = i32::try_from(open.min(MOST_OPEN)).unwrap_or(i32::MAX);
+    // SAFETY: `pre_exec` runs in the forked child before `exec`. The closure
+    // only calls `fcntl`, which is async-signal-safe, does not allocate and
+    // touches no shared state.
+    unsafe {
+        cmd.pre_exec(move || {
+            keep_to_itself(most);
+            Ok(())
+        });
+    }
     #[cfg(target_os = "linux")]
     if let Some(bytes) = spec.limits.memory_bytes {
         // SAFETY: `pre_exec` runs in the forked child before `exec`. The

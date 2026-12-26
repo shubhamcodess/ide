@@ -546,6 +546,8 @@ fn query_json(
     Ok(out)
 }
 
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 impl Kernel {
     /// Starts every core service.
     ///
@@ -561,8 +563,14 @@ impl Kernel {
             .write(true)
             .open(&lock_path)
             .map_err(io(&lock_path))?;
-        if lock.try_lock().is_err() {
-            return Err(KernelError::AlreadyRunning(paths.root.clone()));
+        // One that just ended may hold it for a moment more: a program it was
+        // starting has a copy until that begins to run.
+        let asked = std::time::Instant::now();
+        while lock.try_lock().is_err() {
+            if asked.elapsed() > LOCK_WAIT {
+                return Err(KernelError::AlreadyRunning(paths.root.clone()));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
 
         let settings = Settings::load(&paths.settings, default_settings())?;

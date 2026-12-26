@@ -12,6 +12,8 @@ export interface Dragged {
   path: string;
   dir: boolean;
   name: string;
+  /** The full path of the file a view shows, for a target that takes views as files. */
+  file?: string;
   /** Every full path that goes along, when several are chosen. */
   all?: string[];
 }
@@ -23,6 +25,8 @@ export interface Over {
 }
 interface Target {
   kind?: Dragged["kind"];
+  /** A view that shows a file is taken as that file. */
+  views?: boolean;
   /** What letting go would do, or null when it does not take this. */
   hint: (d: Dragged, under: Element, at: Over) => string | null;
   drop: (d: Dragged, under: Element, at: Over) => void;
@@ -54,11 +58,19 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
   let into: Target | null = null;
   const at = (x: number, y: number) => {
     const under = document.elementFromPoint(x, y);
-    for (const [el, t] of targets)
-      if (under && el.contains(under) && (t.kind ?? "file") === (what.kind ?? "file"))
+    for (const [el, t] of targets) {
+      if (!under || !el.contains(under)) continue;
+      if ((t.kind ?? "file") === (what.kind ?? "file"))
         return { el, t, under, place: { d: what, under, x, y } };
+      if (t.views && what.file) {
+        const d: Dragged = { path: what.file, dir: false, name: what.name };
+        return { el, t, under, place: { d, under, x, y } };
+      }
+    }
     return null;
   };
+  // WebKit would choose the words the pointer passes on its way.
+  const still = (s: Event) => s.preventDefault();
   const mark = (el: Element | null) => {
     if (over === el) return;
     over?.classList.remove("drop-here");
@@ -70,7 +82,7 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
     if (!on) document.body.classList.add("dragging");
     on = true;
     const hit = at(m.clientX, m.clientY);
-    const hint = hit?.t.hint(what, hit.under, hit.place) ?? null;
+    const hint = hit?.t.hint(hit.place.d, hit.under, hit.place) ?? null;
     mark(hint && hit && !hit.t.over ? hit.el : null);
     if (into !== (hit?.t ?? null)) into?.over?.(null);
     into = hit?.t ?? null;
@@ -83,6 +95,7 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
     into = null;
     setDragLabel(null);
     document.body.classList.remove("dragging");
+    document.removeEventListener("selectstart", still);
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", end);
@@ -101,7 +114,8 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
       setTimeout(() => window.removeEventListener("click", swallow, true));
     }
     end();
-    if (hit?.t.hint(what, hit.under, hit.place)) hit.t.drop(what, hit.under, hit.place);
+    if (hit?.t.hint(hit.place.d, hit.under, hit.place))
+      hit.t.drop(hit.place.d, hit.under, hit.place);
   };
   const key = (k: KeyboardEvent) => {
     if (k.key !== "Escape" || !on) return;
@@ -109,6 +123,7 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
     k.stopPropagation();
     end();
   };
+  document.addEventListener("selectstart", still);
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
   window.addEventListener("pointercancel", end);

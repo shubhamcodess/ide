@@ -45,11 +45,77 @@ pub(crate) fn now() -> u64 {
 pub struct Piece {
     /// What it is, for example `Orders.java, lines 10 to 20`.
     pub title: String,
-    /// Its text.
+    /// Its text. Empty for a whole file or a folder: the agent reads it.
+    #[serde(default)]
     pub text: String,
+    /// Where it is from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Spot>,
 }
 
-/// A picture that goes along with a question. Only its name is kept.
+/// Where a piece is from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spot {
+    /// `file`, `folder`, `lines`, `method` or `answer`.
+    pub kind: String,
+    /// Full path; empty for a part of an answer.
+    #[serde(default)]
+    pub path: String,
+    /// First line, from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<u32>,
+    /// Last line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<u32>,
+}
+
+/// A picture that was sent, kept beside the steps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "ShotKept")]
+pub struct Shot {
+    /// Its name.
+    pub name: String,
+    /// Its media type.
+    pub mime: String,
+    /// The file it is kept in; empty when it is not.
+    pub file: String,
+}
+
+/// Before ADR-0099 only the name was kept.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ShotKept {
+    Name(String),
+    Whole {
+        name: String,
+        mime: String,
+        file: String,
+    },
+}
+
+impl From<ShotKept> for Shot {
+    fn from(k: ShotKept) -> Self {
+        match k {
+            ShotKept::Name(name) => Self {
+                name,
+                mime: String::new(),
+                file: String::new(),
+            },
+            ShotKept::Whole { name, mime, file } => Self { name, mime, file },
+        }
+    }
+}
+
+/// A place in the agent's own session just before something was said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cursor {
+    /// The agent's session.
+    pub session: String,
+    /// The agent's name for the place; none for its end.
+    pub id: Option<String>,
+}
+
+/// A picture that goes along with a question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Picture {
     /// Its name.
@@ -73,9 +139,12 @@ pub enum What {
         /// What went along.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pieces: Vec<Piece>,
-        /// Names of the pictures that went along.
+        /// Pictures that went along.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pictures: Vec<String>,
+        pictures: Vec<Shot>,
+        /// Where the agent can begin again before these words.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<Cursor>,
     },
     /// A tool the agent used.
     Did {
@@ -143,6 +212,12 @@ pub struct Item {
     pub what: What,
 }
 
+impl Item {
+    fn of_person(&self) -> bool {
+        matches!(&self.what, What::Said { who, .. } if who == "person")
+    }
+}
+
 /// Lines of a file that a session is about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
@@ -189,8 +264,13 @@ pub(crate) struct About {
     pub(crate) at: Option<Place>,
     /// The agent's own id, to go on with it.
     pub(crate) session: Option<String>,
+    /// It goes on from here, in a session of the agent that is not made yet.
+    pub(crate) fork: Option<Cursor>,
     pub(crate) turns: u64,
     pub(crate) files: BTreeMap<PathBuf, Before>,
+    /// What each file was as a turn began, by the number of the words that
+    /// began it.
+    pub(crate) marks: BTreeMap<u64, BTreeMap<PathBuf, Before>>,
     /// Choices the agent offers: model, mode, …
     pub(crate) options: Vec<Value>,
     pub(crate) commands: Vec<Value>,
@@ -240,6 +320,9 @@ pub(crate) struct Chat {
     pub(crate) rev: u64,
     /// Steps up to this revision are written.
     pub(crate) written: u64,
+    /// Steps were taken away: the file is written anew, and windows get all.
+    pub(crate) anew: bool,
+    pub(crate) cut: u64,
     pub(crate) running: bool,
     pub(crate) queue: Vec<Say>,
     pub(crate) instructions: String,
@@ -341,6 +424,18 @@ impl Chat {
         });
         let last = self.items.len() - 1;
         &mut self.items[last]
+    }
+
+    /// The number of the words that began the last turn.
+    fn turn(&self) -> Option<u64> {
+        self.items.iter().rev().find(|i| i.of_person()).map(|i| i.n)
+    }
+
+    /// Whether the last turn has a mark of this file.
+    pub(crate) fn marked(&self, path: &Path) -> bool {
+        self.turn()
+            .and_then(|n| self.about.marks.get(&n))
+            .is_some_and(|m| m.contains_key(path))
     }
 
     fn brief(&self) -> Value {
@@ -558,6 +653,20 @@ fn input_of(update: &Value) -> Option<Value> {
     Some(v)
 }
 
+/// How texts of ours begin that go before the person's words. An agent that
+/// names a session by its first words must not name it by these.
+pub(crate) const RULES: &str = "Instructions for this session";
+pub(crate) const PAST: &str = "What was said in this session before";
+pub(crate) const INSIDE: &str = "The person asks from inside the file";
+pub(crate) const WHERE: &str = "This session works in these folders";
+
+fn ours_in(title: &str) -> bool {
+    let t = title.trim_start_matches(|c: char| !c.is_alphanumeric());
+    [RULES, PAST, INSIDE, WHERE]
+        .iter()
+        .any(|o| t.starts_with(&o[..o.len().min(24)]))
+}
+
 /// The first line of what was asked, as a title.
 pub(crate) fn title_of(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty());
@@ -636,6 +745,17 @@ fn put_own(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// A title from the first words of the person in a kept session.
+fn first_words(at: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(at.join("steps.jsonl")).ok()?;
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Item>(l).ok())
+        .find_map(|i| match i.what {
+            What::Said { who, text, .. } if who == "person" => Some(title_of(&text)),
+            _ => None,
+        })
+}
+
 fn ours(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
@@ -673,6 +793,9 @@ impl Store {
             if std::mem::take(&mut about.working) {
                 about.ended = Some("cancelled".to_owned());
                 about.error = Some("The program was closed while it worked.".to_owned());
+            }
+            if ours_in(&about.title) && !about.named {
+                about.title = first_words(&at).unwrap_or_default();
             }
             all.entry(about.id.clone()).or_insert_with(|| Chat {
                 rev: self.rev.fetch_add(1, Ordering::Relaxed) + 1,
@@ -775,17 +898,22 @@ impl Store {
         let done = (|| -> std::io::Result<()> {
             own_dir(&at)?;
             let mut lines = String::new();
-            for i in c.items.iter().filter(|i| i.rev > c.written) {
+            for i in c.items.iter().filter(|i| c.anew || i.rev > c.written) {
                 lines.push_str(&serde_json::to_string(i)?);
                 lines.push('\n');
             }
-            if !lines.is_empty() {
+            if c.anew {
+                put_own(&at.join("steps.jsonl"), lines.as_bytes())?;
+            } else if !lines.is_empty() {
                 own_file(&at.join("steps.jsonl"), true)?.write_all(lines.as_bytes())?;
             }
             put_own(&at.join("about.json"), &serde_json::to_vec(&c.about)?)
         })();
         match done {
-            Ok(()) => c.written = self.rev.load(Ordering::Relaxed),
+            Ok(()) => {
+                c.written = self.rev.load(Ordering::Relaxed);
+                c.anew = false;
+            }
             Err(e) => tracing::warn!(error = %e, "a session with an agent was not written"),
         }
     }
@@ -807,14 +935,19 @@ impl Store {
     /// What was before in a file of a session.
     pub(crate) fn before(&self, id: &str, path: &Path) -> Option<Option<String>> {
         let b = self.see(id, |c| c.about.files.get(path).cloned())??;
-        let Some(name) = b.text else {
+        self.text(id, &b)
+    }
+
+    /// A text that was kept; none when it is gone.
+    pub(crate) fn text(&self, id: &str, b: &Before) -> Option<Option<String>> {
+        let Some(name) = &b.text else {
             return Some(None);
         };
-        self.see(id, |c| c.dirty.get(&kept_at(&name)).cloned())
+        self.see(id, |c| c.dirty.get(&kept_at(name)).cloned())
             .flatten()
             .or_else(|| {
                 self.place(id)
-                    .and_then(|at| std::fs::read_to_string(at.join("before").join(&name)).ok())
+                    .and_then(|at| std::fs::read_to_string(at.join("before").join(name)).ok())
                     .map(Some)
             })
     }
@@ -827,29 +960,198 @@ impl Store {
                 return;
             }
             let old = c.about.files.get(path).and_then(|b| b.text.clone());
-            let name = text.map(|t| {
-                c.about.texts += 1;
-                let name = format!("{}", c.about.texts);
-                let kept = at.as_ref().is_some_and(|at| {
-                    let dir = at.join("before");
-                    own_dir(&dir)
-                        .and_then(|()| put_own(&dir.join(&name), t.as_bytes()))
-                        .is_ok()
-                });
-                if !kept {
-                    // Nothing is written: it lives as long as the session does.
-                    c.dirty.insert(kept_at(&name), Some(t.to_owned()));
-                }
-                name
-            });
+            let before = keep_text(c, at.as_deref(), text);
             c.edits += 1;
+            c.about.files.insert(path.to_path_buf(), before);
+            drop_text(at.as_deref(), old.as_ref());
+        });
+    }
+
+    /// Remembers what a file was as the turn began: the first look at it in
+    /// a turn counts.
+    pub(crate) fn mark(&self, id: &str, path: &Path, text: Option<&str>) {
+        let at = self.place(id);
+        self.with(id, |c, _| {
+            let Some(n) = c.turn().filter(|_| !c.read_only && !c.marked(path)) else {
+                return;
+            };
+            let before = keep_text(c, at.as_deref(), text);
             c.about
-                .files
-                .insert(path.to_path_buf(), Before { text: name });
-            if let (Some(old), Some(at)) = (old, &at) {
-                let _ = std::fs::remove_file(at.join("before").join(old));
+                .marks
+                .entry(n)
+                .or_default()
+                .insert(path.to_path_buf(), before);
+        });
+    }
+
+    /// What every file was before the words `n` that a turn since then changed.
+    pub(crate) fn stood(&self, id: &str, n: u64) -> BTreeMap<PathBuf, Before> {
+        let mut out = BTreeMap::new();
+        self.see(id, |c| {
+            for (path, b) in c.about.marks.range(n..).flat_map(|(_, m)| m) {
+                out.entry(path.clone()).or_insert_with(|| b.clone());
             }
         });
+        out
+    }
+
+    /// Takes away the words `n` and all that came of them. Answers with what
+    /// was said, to say it again.
+    pub(crate) fn rewind(&self, id: &str, n: u64) -> Result<Say, PluginError> {
+        let at = self.place(id);
+        let (said, shots) = self
+            .with(id, |c, rev| {
+                if c.running {
+                    return Err(fail("it works; stop it first"));
+                }
+                let from = c
+                    .items
+                    .iter()
+                    .position(|i| i.n == n && i.of_person())
+                    .ok_or_else(|| fail("those words are not in the session any more"))?;
+                let gone = c.items.split_off(from);
+                let begun = gone.first().map_or(0, |i| i.at);
+                for (_, m) in c.about.marks.split_off(&n) {
+                    for b in m.values() {
+                        drop_text(at.as_deref(), b.text.as_ref());
+                    }
+                }
+                let a = &mut c.about;
+                a.line.retain(|l| l.1 < begun);
+                a.usage = Value::Null;
+                a.error = None;
+                a.session = None;
+                a.fork = None;
+                a.turns = 0;
+                a.ended = None;
+                for i in &c.items {
+                    if let What::Ended { reason, .. } = &i.what {
+                        a.turns += 1;
+                        a.ended = Some(reason.clone());
+                    }
+                }
+                if c.items.is_empty() && !a.named {
+                    a.title.clear();
+                }
+                c.anew = true;
+                c.cut = rev;
+                let Some(What::Said {
+                    text,
+                    pieces,
+                    pictures,
+                    cursor,
+                    ..
+                }) = gone.into_iter().next().map(|i| i.what)
+                else {
+                    return Err(fail("those words are not in the session any more"));
+                };
+                if !c.items.is_empty() {
+                    c.about.fork = cursor;
+                }
+                Ok((
+                    Say {
+                        text,
+                        pieces,
+                        pictures: Vec::new(),
+                    },
+                    pictures,
+                ))
+            })
+            .ok_or_else(|| fail(format!("unknown chat `{id}`")))??;
+        self.save(id);
+        let pictures = shots.iter().filter_map(|s| self.picture(id, s)).collect();
+        Ok(Say { pictures, ..said })
+    }
+
+    /// A picture that was sent, with its bytes.
+    pub(crate) fn picture(&self, id: &str, shot: &Shot) -> Option<Picture> {
+        if shot.file.is_empty() || !ours(&shot.file) {
+            return None;
+        }
+        let at = self.place(id)?.join("pictures").join(&shot.file);
+        Some(Picture {
+            name: shot.name.clone(),
+            mime: shot.mime.clone(),
+            data: std::fs::read_to_string(at).ok()?,
+        })
+    }
+
+    /// Finds a picture by the file it is kept in.
+    pub(crate) fn shot(&self, id: &str, file: &str) -> Option<Shot> {
+        self.see(id, |c| {
+            c.items.iter().find_map(|i| match &i.what {
+                What::Said { pictures, .. } => pictures.iter().find(|s| s.file == file).cloned(),
+                _ => None,
+            })
+        })
+        .flatten()
+    }
+
+    /// Another session with all that was said up to the turn that has the
+    /// step `n`; both go on by themselves from there.
+    pub(crate) fn branch(&self, id: &str, n: u64) -> Result<String, PluginError> {
+        self.load(id);
+        let name = self.name("chat");
+        let made = self.need(id, |c| {
+            let next = c
+                .items
+                .iter()
+                .find(|i| i.n > n && i.of_person())
+                .map(|i| (i.n, i.what.clone()));
+            if c.running && next.is_none() {
+                return Err(fail("this turn is not done yet"));
+            }
+            let a = &c.about;
+            let fork = match &next {
+                Some((_, What::Said { cursor, .. })) => cursor.clone(),
+                _ => a
+                    .session
+                    .clone()
+                    .map(|session| Cursor { session, id: None })
+                    .or_else(|| a.fork.clone()),
+            };
+            let until = next.map_or(u64::MAX, |(n, _)| n);
+            let items: Vec<Item> = c.items.iter().filter(|i| i.n < until).cloned().collect();
+            let mut ends = items.iter().filter_map(|i| match &i.what {
+                What::Ended { reason, .. } => Some(reason.clone()),
+                _ => None,
+            });
+            Ok(Chat {
+                about: About {
+                    id: name.clone(),
+                    agent: a.agent.clone(),
+                    root: a.root.clone(),
+                    also: a.also.clone(),
+                    told: a.told.clone(),
+                    workspace: a.workspace.clone(),
+                    title: a.title.clone(),
+                    named: a.named,
+                    created: now(),
+                    used: now(),
+                    fork,
+                    turns: ends.clone().count() as u64,
+                    ended: ends.next_back(),
+                    options: a.options.clone(),
+                    commands: a.commands.clone(),
+                    instructed: a.instructed,
+                    want: a.want.clone(),
+                    ..About::default()
+                },
+                items,
+                anew: true,
+                ..Chat::default()
+            })
+        })??;
+        if let (Some(from), Some(to)) = (self.place(id), self.place(&name)) {
+            let pictures = from.join("pictures");
+            if pictures.is_dir() && own_dir(&to).is_ok() && own_dir(&to.join("pictures")).is_ok() {
+                for e in std::fs::read_dir(pictures).into_iter().flatten().flatten() {
+                    let _ = std::fs::copy(e.path(), to.join("pictures").join(e.file_name()));
+                }
+            }
+        }
+        self.add(made);
+        Ok(name)
     }
 
     /// The person is done with a file.
@@ -906,6 +1208,7 @@ impl Store {
                             text: text.to_owned(),
                             pieces: Vec::new(),
                             pictures: Vec::new(),
+                            cursor: None,
                         },
                         rev,
                     );
@@ -946,12 +1249,31 @@ impl Store {
                     if let Some(t) = update.get("title").and_then(Value::as_str)
                         && !c.about.named
                         && !t.trim().is_empty()
+                        && !ours_in(t)
                     {
                         c.about.title = title_of(t);
                     }
                     None
                 }
                 _ if c.muted => None,
+                "cursor_update" => {
+                    let id = update.get("cursorId").and_then(Value::as_str);
+                    let session = c.about.session.clone();
+                    if let (Some(id), Some(session)) = (id, session)
+                        && let Some(Item {
+                            what: What::Said { cursor, .. },
+                            rev: r,
+                            ..
+                        }) = c.items.iter_mut().rev().find(|i| i.of_person())
+                    {
+                        *cursor = Some(Cursor {
+                            session,
+                            id: Some(id.to_owned()),
+                        });
+                        *r = rev;
+                    }
+                    None
+                }
                 "agent_message_chunk" => {
                     words("agent", c);
                     None
@@ -1028,12 +1350,19 @@ impl Store {
             .filter(|c| !c.read_only && c.rev > from)
             .map(Chat::brief)
             .collect();
+        // Those of which all steps are told, not only the new ones.
+        let mut anew: Vec<&String> = Vec::new();
         let items: BTreeMap<&String, Vec<&Item>> = after
             .iter()
             .filter_map(|(id, after)| {
-                let after = if *after > at { 0 } else { *after };
-                let list = all.get(id)?.items.iter().filter(|i| i.rev > after);
-                Some((id, list.collect()))
+                let c = all.get(id)?;
+                let after = if *after > at || *after < c.cut {
+                    anew.push(id);
+                    0
+                } else {
+                    *after
+                };
+                Some((id, c.items.iter().filter(|i| i.rev > after).collect()))
             })
             .collect();
         let gone: Vec<String> = lock(&self.gone)
@@ -1041,7 +1370,7 @@ impl Store {
             .filter(|(r, _)| *r > from)
             .map(|(_, id)| id.clone())
             .collect();
-        json!({ "rev": at, "chats": chats, "gone": gone, "items": items, "whole": from == 0 })
+        json!({ "rev": at, "chats": chats, "gone": gone, "items": items, "anew": anew, "whole": from == 0 })
     }
 
     pub(crate) fn list(&self) -> Vec<Value> {
@@ -1054,6 +1383,11 @@ impl Store {
         out
     }
 
+    /// Whether one works and does not wait for the person.
+    pub(crate) fn at_work(&self) -> bool {
+        lock(&self.all).values().any(|c| c.running && !c.asks())
+    }
+
     pub(crate) fn running(&self) -> usize {
         lock(&self.all).values().filter(|c| c.running).count()
     }
@@ -1062,6 +1396,7 @@ impl Store {
 
     /// What the person said, as a step.
     pub(crate) fn said(&self, id: &str, say: &Say) {
+        let at = self.place(id);
         self.with(id, |c, rev| {
             c.about.used = now();
             c.about.working = true;
@@ -1070,12 +1405,33 @@ impl Store {
             if c.about.title.is_empty() {
                 c.about.title = title_of(&say.text);
             }
+            let shots = say
+                .pictures
+                .iter()
+                .map(|p| {
+                    c.about.texts += 1;
+                    let name = c.about.texts.to_string();
+                    let kept = at.as_ref().filter(|_| !c.read_only).is_some_and(|at| {
+                        let dir = at.join("pictures");
+                        own_dir(at)
+                            .and_then(|()| own_dir(&dir))
+                            .and_then(|()| put_own(&dir.join(&name), p.data.as_bytes()))
+                            .is_ok()
+                    });
+                    Shot {
+                        name: p.name.clone(),
+                        mime: p.mime.clone(),
+                        file: if kept { name } else { String::new() },
+                    }
+                })
+                .collect();
             let i = c.push(
                 What::Said {
                     who: "person".to_owned(),
                     text: say.text.clone(),
                     pieces: say.pieces.clone(),
-                    pictures: say.pictures.iter().map(|p| p.name.clone()).collect(),
+                    pictures: shots,
+                    cursor: None,
                 },
                 rev,
             );
@@ -1180,6 +1536,32 @@ impl Store {
             i.until = Some(i.at);
         });
         self.save(id);
+    }
+}
+
+/// Keeps a text of before, in a file of the session or with it in memory.
+fn keep_text(c: &mut Chat, at: Option<&Path>, text: Option<&str>) -> Before {
+    let name = text.map(|t| {
+        c.about.texts += 1;
+        let name = c.about.texts.to_string();
+        let kept = at.is_some_and(|at| {
+            let dir = at.join("before");
+            own_dir(&dir)
+                .and_then(|()| put_own(&dir.join(&name), t.as_bytes()))
+                .is_ok()
+        });
+        if !kept {
+            // Nothing is written: it lives as long as the session does.
+            c.dirty.insert(kept_at(&name), Some(t.to_owned()));
+        }
+        name
+    });
+    Before { text: name }
+}
+
+fn drop_text(at: Option<&Path>, name: Option<&String>) {
+    if let (Some(at), Some(name)) = (at, name) {
+        let _ = std::fs::remove_file(at.join("before").join(name));
     }
 }
 
@@ -1396,6 +1778,18 @@ mod tests {
     }
 
     #[test]
+    fn our_own_words_are_no_title_and_old_pictures_are_read() {
+        assert!(ours_in("The person asks from inside the file `Prices…"));
+        assert!(ours_in("**Instructions for this session** (from"));
+        assert!(!ours_in("Repair the prices"));
+        let s: Shot = serde_json::from_value(json!("a.png")).unwrap();
+        assert_eq!((s.name.as_str(), s.file.as_str()), ("a.png", ""));
+        let s: Shot =
+            serde_json::from_value(json!({"name":"b","mime":"image/png","file":"3"})).unwrap();
+        assert_eq!(s.file, "3");
+    }
+
+    #[test]
     fn silence_counts_only_while_nothing_is_at_work() {
         let mut c = Chat {
             running: true,
@@ -1407,6 +1801,7 @@ mod tests {
                 text: "hi".into(),
                 pieces: vec![],
                 pictures: vec![],
+                cursor: None,
             },
             1,
         );

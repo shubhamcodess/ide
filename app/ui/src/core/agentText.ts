@@ -29,9 +29,25 @@ export interface Note {
   from: string | null;
   why: "unknown_name" | "no_answer";
 }
+/** Where something that goes along is from. */
+export interface Spot {
+  kind: "file" | "folder" | "lines" | "method" | "answer";
+  /** Full path; none for a part of an answer. */
+  path?: string;
+  from?: number | null;
+  to?: number | null;
+}
 export interface Piece {
   title: string;
+  /** Empty for a whole file or a folder: the agent reads it itself. */
   text: string;
+  at?: Spot | null;
+}
+/** A picture that was sent, kept by the daemon under a name; "" when it is not. */
+export interface Shot {
+  name: string;
+  mime: string;
+  file: string;
 }
 interface Base {
   n: number;
@@ -44,8 +60,7 @@ export interface Said extends Base {
   who: "person" | "agent" | "thought";
   text: string;
   pieces?: Piece[];
-  /** Names of the pictures that went along. */
-  pictures?: string[];
+  pictures?: Shot[];
 }
 export interface Out {
   text?: string;
@@ -134,7 +149,64 @@ export function stateWord(s: Session): string {
     }[s.state] ?? s.state
   );
 }
-const nameAt = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+export const lastPart = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+const nameAt = lastPart;
+
+const samePiece = (a: Piece, b: Piece) =>
+  a.at?.kind === b.at?.kind &&
+  a.at?.path === b.at?.path &&
+  a.at?.from === b.at?.from &&
+  a.at?.to === b.at?.to &&
+  (!!a.at?.path || a.text === b.text);
+/** One thing goes along once; the newer version of it. */
+export const withPieces = (had: readonly Piece[], more: readonly Piece[]): Piece[] => [
+  ...had.filter((p) => !more.some((m) => samePiece(p, m))),
+  ...more,
+];
+/** "12" or "12–20", for the end of a name. */
+export function linesOf(p: Piece): string {
+  const { from, to } = p.at ?? {};
+  if (!from) return "";
+  return to && to !== from ? `${from}–${to}` : `${from}`;
+}
+
+/** The words of a person in parts, each drawn as what it is. */
+export interface Word {
+  kind: "text" | "code" | "block" | "command" | "file" | "link";
+  text: string;
+}
+const PART = /`([^`\n]+)`|(https?:\/\/[^\s<>"'`)\]]+)|(?<=^|\s)@([\w.\-\\/]*\w)/g;
+export function cutWords(text: string): Word[] {
+  const out: Word[] = [];
+  const add = (kind: Word["kind"], t: string) => t && out.push({ kind, text: t });
+  const plain = (t: string) => {
+    let at = 0;
+    for (const m of t.matchAll(PART)) {
+      add("text", t.slice(at, m.index));
+      if (m[1]) add("code", m[1]);
+      else if (m[2]) {
+        const url = m[2].replace(/[.,;:!?]+$/, "");
+        add("link", url);
+        at = m.index + url.length;
+        continue;
+      } else add("file", m[3] ?? "");
+      at = m.index + m[0].length;
+    }
+    add("text", t.slice(at));
+  };
+  const command = /^\/[\w:.-]+(?=\s|$)/.exec(text)?.[0] ?? "";
+  add("command", command);
+  let rest = text.slice(command.length);
+  for (;;) {
+    const m = /(^|\n)```[^\n]*\n([\s\S]*?)(?:\n```[ \t]*(?:\n|$)|$)/.exec(rest);
+    if (!m) break;
+    plain(rest.slice(0, m.index));
+    add("block", m[2] ?? "");
+    rest = rest.slice(m.index + m[0].length);
+  }
+  plain(rest);
+  return out;
+}
 /** Every folder it works in, the first one first. */
 export const rootsOf = (s: Pick<Session, "root" | "also">) => [s.root, ...(s.also ?? [])];
 export const projectsOf = (s: Pick<Session, "root" | "also">) => rootsOf(s).map(nameAt);
@@ -157,13 +229,15 @@ export function shownPath(s: Pick<Session, "root" | "also">, file: string): stri
 const DAY = 86_400_000;
 /**
  * The parts of the list: who needs the person, who works, those that were
- * pinned, and the rest by day or by project.
+ * pinned, and the rest by day, by project or by agent.
  */
+export type By = "day" | "project" | "agent";
 export function groupsOf(
   list: readonly Session[],
   now: number,
-  by: "day" | "project" = "day",
+  by: By = "day",
   pinned: readonly string[] = [],
+  agentName: (id: string) => string = (id) => id,
 ): { title: string; list: Session[] }[] {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   const part = (s: Session) => {
@@ -171,6 +245,7 @@ export function groupsOf(
     if (s.running) return "At work";
     if (pinned.includes(s.chat)) return "Pinned";
     if (by === "project") return nameAt(s.root);
+    if (by === "agent") return agentName(s.agent);
     if (s.used >= midnight) return "Today";
     if (s.used >= midnight - DAY) return "Yesterday";
     return s.used >= midnight - 6 * DAY ? "This week" : "Earlier";
@@ -357,21 +432,37 @@ export function noteText(n: Note): string {
 export const planOf = (steps: readonly Step[]): Plan | undefined =>
   steps.findLast((s): s is Plan => s.kind === "plan");
 
-/** What a chooser shows: "Opus 5.6" rather than "Default (recommended)", "Effort" rather than "Default". */
+/** What a chooser shows: "Opus 5.6" rather than "Default (recommended)", "Effort: default" rather than "Default". */
 export function faceOf(c: Choice): string {
+  if (c.type === "boolean") return `${c.name}: ${c.currentValue === true ? "on" : "off"}`;
   const v = valuesOf(c).find((x) => x.value === String(c.currentValue ?? ""));
   const name = (v?.name ?? "").replace(/\s*\([^)]*\)$/, "");
   if (name && !/^default$/i.test(name)) return name;
   const says = v?.description?.trim() ?? "";
-  return says && says.length <= 24 ? says : c.name;
+  if (says && says.length <= 24) return says;
+  return `${c.name}: ${name.toLowerCase() || "default"}`;
+}
+/** How long ago, as short as a list needs it: "now", "12 min", "3 h", "2 d", "4 Dec". */
+export function shortAgo(at: number, now = Date.now()): string {
+  const min = Math.max(0, now - at) / 60_000;
+  if (min < 1) return "now";
+  if (min < 60) return `${Math.floor(min)} min`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)} h`;
+  if (min < 7 * 24 * 60) return `${Math.floor(min / 1440)} d`;
+  return new Date(at).toLocaleDateString([], { day: "numeric", month: "short" });
 }
 /** All values of a choice; some agents put them in groups. */
 export const valuesOf = (c: Choice): { value: string; name: string; description?: string }[] =>
-  (c.options ?? []).flatMap((o) => (o.options ? o.options : [o])) as {
-    value: string;
-    name: string;
-    description?: string;
-  }[];
+  c.type === "boolean"
+    ? [
+        { value: "true", name: "On" },
+        { value: "false", name: "Off" },
+      ]
+    : ((c.options ?? []).flatMap((o) => (o.options ? o.options : [o])) as {
+        value: string;
+        name: string;
+        description?: string;
+      }[]);
 
 /** Steps by their number, the newer version of each. */
 export function joinSteps(was: readonly Step[], more: readonly Step[]): Step[] {

@@ -373,6 +373,7 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                             path: id,
                             dir: false,
                             name: viewTitle(view()),
+                            file: fileOfView(view()) || undefined,
                           });
                         }}
                         onClick={() => activate(id)}

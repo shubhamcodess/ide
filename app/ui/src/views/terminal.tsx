@@ -268,6 +268,7 @@ export function TerminalView(props: ViewProps) {
     // A folder dropped here moves the shell there; a file is typed as its path.
     onCleanup(
       dropTarget(host, {
+        views: true,
         hint: (d) => (!id ? null : d.dir ? `Go to ${d.name}` : `Type the path of ${d.name}`),
         drop: (d) => {
           if (d.all && d.all.length > 1) {

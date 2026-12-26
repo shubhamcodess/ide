@@ -584,6 +584,7 @@
   white-space: normal;
   cursor: default;
   user-select: none;
+  -webkit-user-select: none;
 }
 .cm-issue-note[hidden] {
   display: none;
@@ -2639,6 +2640,7 @@
 .log-from {
   padding-right: 2ch;
   user-select: none;
+  -webkit-user-select: none;
 }
 .box-about,
 .box-clean {
@@ -4385,6 +4387,7 @@ button.sv-place:hover {
   padding: var(--sp-4) var(--sp-5) var(--sp-3);
   overflow-wrap: anywhere;
   user-select: text;
+  -webkit-user-select: text;
 }
 .log-text {
   margin-top: var(--sp-2);
@@ -4410,6 +4413,7 @@ button.sv-place:hover {
   margin: 0;
   overflow-wrap: anywhere;
   user-select: text;
+  -webkit-user-select: text;
 }
 .log-mail {
   color: var(--c-fg-3);
@@ -4728,6 +4732,7 @@ button.log-ref:hover {
   font-family: var(--font-ui);
   font-size: var(--fs-2);
   user-select: none;
+  -webkit-user-select: none;
 }
 .cf-row.open {
   background: var(--c-warn-soft);
@@ -5449,6 +5454,7 @@ button.log-ref:hover {
   border-radius: var(--radius-control);
   overflow-x: auto;
   user-select: text;
+  -webkit-user-select: text;
 }
 .talk-line {
   padding: 0 var(--sp-3);
@@ -5488,6 +5494,7 @@ button.log-ref:hover {
   max-height: 260px;
   overflow: auto;
   user-select: text;
+  -webkit-user-select: text;
   overflow-wrap: anywhere;
 }
 .talk-plan pre {
@@ -5565,6 +5572,7 @@ button.log-ref:hover {
   overflow-wrap: anywhere;
   font: var(--fs-3) / 1.5 var(--font-ui);
   user-select: text;
+  -webkit-user-select: text;
 }
 .daily-layout {
   height: auto;

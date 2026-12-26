@@ -37,6 +37,18 @@ export const USUAL: AgentPrefs = {
 const [prefs, setPrefs] = createSignal<AgentPrefs>(USUAL);
 export const agentPrefs = prefs;
 
+const [awake, setAwake] = createSignal(true);
+
+/** The computer does not fall asleep while an agent works; the daemon sees to it. */
+export { awake };
+
+const AWAKE = "ai.sessions.awake";
+export async function saveAwake(on: boolean) {
+  setAwake(on);
+  const { savePref } = await import("./prefs");
+  if (!(await savePref(AWAKE, on))) setAwake(!on);
+}
+
 /** What is stored, as far as it makes sense. */
 export function agentPrefsFrom(read: (key: string) => unknown): AgentPrefs {
   const out = { ...USUAL } as Record<string, unknown>;
@@ -49,6 +61,7 @@ export function agentPrefsFrom(read: (key: string) => unknown): AgentPrefs {
 }
 export const loadAgentPrefs = (read: (key: string) => unknown) => {
   setPrefs(agentPrefsFrom(read));
+  setAwake(read(AWAKE) !== false);
   // Sessions of before may have left changes to look at, or still be at work.
   if (localStorage.getItem(USED))
     setTimeout(() => void import("./agents").then((a) => a.look()), 1500);
