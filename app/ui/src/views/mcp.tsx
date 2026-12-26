@@ -28,6 +28,7 @@ import { Icon } from "../kit/icons";
 import { AgentMark } from "./agentMark";
 import { OnOff } from "./agentParts";
 import { McpForm } from "./mcpForm";
+import "./agents.css";
 import "./kafka.css";
 import "./toolsPage.css";
 import "./mcp.css";
@@ -141,7 +142,7 @@ export function McpServers() {
                 <p class="view-empty s-danger">{trouble()}</p>
               </Show>
               <Show when={!enabled()}>
-                <p class="view-empty">MCP servers are switched off in Settings, Agents.</p>
+                <p class="view-empty">MCP servers are switched off in Settings, MCP servers.</p>
               </Show>
               <Show when={servers()?.length === 0}>
                 <p class="view-empty">

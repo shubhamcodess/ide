@@ -247,6 +247,29 @@ export function given(f: Form, was?: Server) {
   };
 }
 
+/** What came of trying a server that is not kept. */
+export interface Tried {
+  is: "on" | "failed" | "sign_in";
+  why: string;
+  told?: Known["told"];
+  names?: string[];
+}
+/** Meets the server of a form once; nothing of it is kept, and no agent gets it. */
+export async function tryOut(f: Form, was?: Server): Promise<Tried> {
+  try {
+    return await call<Tried>("mcp.try", { server: given(f, was), was: was?.name }, 150_000);
+  } catch (e) {
+    return { is: "failed", why: saidOf(e) };
+  }
+}
+export function sayTried(t: Tried): string {
+  if (t.is === "failed") return t.why || "It does not answer.";
+  if (t.is === "sign_in")
+    return "It answers and wants a sign-in. You can sign in once it is added.";
+  const n = t.told?.tools ?? 0;
+  return n ? `It works and has ${n} ${n === 1 ? "tool" : "tools"}.` : "It works, but has no tools.";
+}
+
 export const WAY: Record<Kind, string> = { stdio: "Program", http: "HTTP", sse: "SSE" };
 /** How a server is doing, in a word. */
 export function doing(k: Known): string {

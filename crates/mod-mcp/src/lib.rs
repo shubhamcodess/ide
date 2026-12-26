@@ -33,6 +33,7 @@ pub const COMMANDS: &[&str] = &[
     "mcp.list",
     "mcp.read",
     "mcp.save",
+    "mcp.try",
     "mcp.set",
     "mcp.remove",
     "mcp.open",
@@ -156,6 +157,23 @@ impl McpModule {
         }
         let _ = ctx.emit("mcp.state", json!({ "name": s.name }));
         Ok(json!({ "server": s }))
+    }
+
+    /// Tries what stands in a form, with the values that are kept already.
+    async fn try_out(&self, ctx: &ModuleContext, given: Given, was: Option<String>) -> R<Value> {
+        let had = match &was {
+            Some(w) => own(ctx, w).await?.values(ctx)?,
+            None => Values::new(),
+        };
+        let (mut s, values) = server::take(given, &had, server::plain(ctx))?;
+        server::may(ctx, &s).map_err(|e| fail(format!("`{}` cannot be used: {e}", s.name)))?;
+        // A sign-in stands under the name that it has now.
+        s.name = was.unwrap_or(s.name);
+        let k = Known {
+            server: s,
+            values: Some(values),
+        };
+        Ok(self.hub.try_out(ctx, &k).await)
     }
 
     async fn list(&self, ctx: &ModuleContext) -> R<Value> {
@@ -404,7 +422,7 @@ impl Module for McpModule {
                 let p: P = params(p)?;
                 Ok(json!({ "servers": line::read(&p.text).map_err(fail)? }))
             }
-            "mcp.save" => {
+            "mcp.save" | "mcp.try" => {
                 #[derive(Deserialize)]
                 struct P {
                     server: Given,
@@ -412,7 +430,11 @@ impl Module for McpModule {
                     was: Option<String>,
                 }
                 let p: P = params(p)?;
-                self.keep(ctx, p.server, p.was).await
+                if command == "mcp.try" {
+                    self.try_out(ctx, p.server, p.was).await
+                } else {
+                    self.keep(ctx, p.server, p.was).await
+                }
             }
             "mcp.set" => self.set(ctx, p).await,
             "mcp.remove" => self.remove(ctx, &params::<Named>(p)?.name).await,

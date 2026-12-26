@@ -94,6 +94,8 @@ pub(crate) struct Hub {
     links: Mutex<Vec<Link>>,
     signing: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
     reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// So many were tried: each has a process name of its own.
+    tries: AtomicUsize,
 }
 
 fn low(name: &str) -> String {
@@ -129,6 +131,15 @@ fn token_of(ctx: &ModuleContext, s: &Server) -> Option<Token> {
 fn keep_token(ctx: &ModuleContext, name: &str, t: &Token) -> R<()> {
     let text = serde_json::to_string(t).map_err(|e| fail(e.to_string()))?;
     ctx.set_secret(&Server::token_key(name), Secret::new(text))
+}
+
+/// What a server said of itself, for the page.
+fn said(t: &Told) -> Value {
+    json!({
+        "version": t.version, "title": t.info["title"].as_str().or_else(|| t.info["name"].as_str()),
+        "its_version": t.info["version"], "tools": t.tools.len(), "prompts": t.prompts.len(),
+        "resources": t.resources.len() + t.templates.len(), "instructions": t.instructions,
+    })
 }
 
 /// Refuses in the words of the protocol.
@@ -249,6 +260,11 @@ impl Hub {
             programs::find(&command)
                 .ok_or_else(|| gone(format!("there is no program `{command}` on this computer")))?
         };
+        if program.is_absolute() && !program.exists() {
+            return Err(gone(format!(
+                "there is no program `{command}` on this computer"
+            )));
+        }
         // `npx` looks for the `node` beside it.
         env.entry("PATH".to_owned())
             .or_insert_with(|| programs::path_with(&[&program]));
@@ -367,8 +383,6 @@ impl Hub {
         who: Option<&Who>,
     ) -> Result<Arc<Running>, Trouble> {
         let s = &k.server;
-        let gone = |e: plugin_sdk::PluginError| Trouble::Gone(e.to_string());
-        let values = k.values(ctx).map_err(gone)?;
         let old = self.told(ctx, s).is_some_and(|t| t.is_old());
         let service: String = format!("mcp-{key}")
             .chars()
@@ -380,18 +394,46 @@ impl Hub {
                 }
             })
             .collect();
+        let (client, pid) = self.meet(ctx, k, &service, who, old).await?;
+        self.learn(ctx, &s.name, &client.told);
+        let r = Arc::new(Running {
+            server: s.name.clone(),
+            client,
+            service: (s.kind == Kind::Stdio).then_some(service),
+            pid,
+            since: Instant::now(),
+            last: Mutex::new(Instant::now()),
+            busy: AtomicUsize::new(0),
+        });
+        lock(&self.running).insert(key.to_owned(), Arc::clone(&r));
+        self.reap(ctx);
+        Ok(r)
+    }
+
+    /// Meets a server once, whether it is kept or not. A program that was
+    /// started and did not answer is ended here.
+    async fn meet(
+        &self,
+        ctx: &ModuleContext,
+        k: &Known,
+        service: &str,
+        who: Option<&Who>,
+        old: bool,
+    ) -> Result<(Client, Option<u32>), Trouble> {
+        let s = &k.server;
+        let values = k.values(ctx).map_err(|e| Trouble::Gone(e.to_string()))?;
         let mut pid = None;
         let met = if s.kind == Kind::Stdio {
             let mut old = old;
             loop {
-                let (way, p) = Self::start_program(ctx, k, &service, who, &values).await?;
+                let (way, p) = Self::start_program(ctx, k, service, who, &values).await?;
                 pid = p;
                 let met = Client::meet(way, s.mark(), old).await;
                 if met.is_ok() {
                     break met;
                 }
-                let words = last_words(ctx, &service, &values);
-                let _ = ctx.stop_service(&service, 2_000).await;
+                let words = last_words(ctx, service, &values);
+                let _ = ctx.stop_service(service, 2_000).await;
                 match met {
                     // Some older ones end at a question they do not know.
                     Err(Trouble::Gone(_)) if !old => old = true,
@@ -425,19 +467,27 @@ impl Hub {
             },
             e => e,
         })?;
-        self.learn(ctx, &s.name, &client.told);
-        let r = Arc::new(Running {
-            server: s.name.clone(),
-            client,
-            service: (s.kind == Kind::Stdio).then_some(service),
-            pid,
-            since: Instant::now(),
-            last: Mutex::new(Instant::now()),
-            busy: AtomicUsize::new(0),
-        });
-        lock(&self.running).insert(key.to_owned(), Arc::clone(&r));
-        self.reap(ctx);
-        Ok(r)
+        Ok((client, pid))
+    }
+
+    /// Tries a server that is not kept: it is met, asked what it offers and
+    /// let go. No agent gets it and nothing of it is remembered.
+    pub(crate) async fn try_out(&self, ctx: &ModuleContext, k: &Known) -> Value {
+        let service = format!("mcp-try-{}", self.tries.fetch_add(1, Ordering::Relaxed));
+        let r = self.meet(ctx, k, &service, None, false).await;
+        let v = match &r {
+            Ok((client, _)) => json!({ "is": "on", "why": "", "told": said(&client.told),
+                "names": client.told.tools.iter().filter_map(|t| t["name"].as_str()).collect::<Vec<_>>() }),
+            Err(Trouble::SignIn(_)) => json!({ "is": "sign_in", "why": "" }),
+            Err(e) => json!({ "is": "failed", "why": e.to_string() }),
+        };
+        if let Ok((client, _)) = r {
+            client.close();
+            if k.server.kind == Kind::Stdio {
+                let _ = ctx.stop_service(&service, 3_000).await;
+            }
+        }
+        v
     }
 
     /// A new token for an old one; none when the person has to sign in again.
@@ -822,13 +872,7 @@ impl Hub {
             .filter(|l| l.server.eq_ignore_ascii_case(&s.name))
             .map(|l| json!({ "chat": l.chat, "agent": l.agent }))
             .collect();
-        let told = self.told(ctx, s).map(|t| {
-            json!({
-                "version": t.version, "title": t.info["title"].as_str().or_else(|| t.info["name"].as_str()),
-                "its_version": t.info["version"], "tools": t.tools.len(), "prompts": t.prompts.len(),
-                "resources": t.resources.len() + t.templates.len(), "instructions": t.instructions,
-            })
-        });
+        let told = self.told(ctx, s).map(|t| said(&t));
         json!({
             "is": is, "why": state.why, "runs": runs, "links": links, "told": told,
             "signing": lock(&self.signing).contains_key(&low(&s.name)),

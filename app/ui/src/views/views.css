@@ -5515,7 +5515,8 @@ button.log-ref:hover {
   padding: var(--sp-2) 0 var(--sp-3);
 }
 
-.prefs-main[hidden] {
+.prefs-main[hidden],
+.prefs-list[hidden] {
   display: none;
 }
 .prefs > .keymap {

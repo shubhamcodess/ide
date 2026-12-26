@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { doing, formOf, given, type Known, lacks, lineOf, type Server, wordsOf } from "../core/mcp";
+import {
+  doing,
+  formOf,
+  given,
+  type Known,
+  lacks,
+  lineOf,
+  type Server,
+  sayTried,
+  type Tried,
+  wordsOf,
+} from "../core/mcp";
 
 describe("MCP servers", () => {
   it("cut a command as a shell does, and write it the same way back", () => {
@@ -53,5 +64,13 @@ describe("MCP servers", () => {
     expect(k("on")).toBe("Running");
     expect(k("on", { refused: "not on the list" })).toBe("Not allowed");
     expect(k("failed", { server: { off: true } })).toBe("Off");
+  });
+
+  it("say what came of a test", () => {
+    const told = { tools: 1 } as Tried["told"];
+    expect(sayTried({ is: "on", why: "", told })).toBe("It works and has 1 tool.");
+    expect(sayTried({ is: "on", why: "" })).toContain("no tools");
+    expect(sayTried({ is: "sign_in", why: "" })).toContain("sign in once it is added");
+    expect(sayTried({ is: "failed", why: "Nobody answers" })).toBe("Nobody answers");
   });
 });

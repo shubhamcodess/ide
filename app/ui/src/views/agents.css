@@ -1927,15 +1927,6 @@ button.say-piece:hover {
   font-size: var(--fs-3);
   font-weight: 600;
 }
-.agents-lines {
-  display: block;
-  height: auto;
-  min-height: 48px;
-  padding: var(--sp-2) var(--sp-4);
-  width: calc(100% - 2 * var(--sp-4));
-  margin: 0 var(--sp-4) var(--sp-3);
-  resize: vertical;
-}
 .agents-number {
   width: 84px;
 }

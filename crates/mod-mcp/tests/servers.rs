@@ -238,6 +238,43 @@ async fn one_for_each_session_and_a_new_name() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn one_is_tried_before_it_is_kept() {
+    let t = Trial::start("[settings.mcp]\ndenied = [\"bad*\"]\n").await;
+    let one = |name: &str, args: Value| json!({ "server": { "name": name, "command": SERVER, "args": args, "env": { "MADE_UP": "made-up-value" } } });
+    for era in ["old", "new"] {
+        let v = t.call("mcp.try", one(era, json!([era]))).await;
+        assert_eq!(v["is"], "on", "{v}");
+        assert_eq!(v["told"]["tools"], 3);
+        assert_eq!(v["names"][0], "echo");
+    }
+    let nothing = json!({ "name": "none", "command": "/no/such/program" });
+    let v = t.call("mcp.try", json!({ "server": nothing })).await;
+    assert_eq!(v["is"], "failed");
+    assert!(
+        v["why"].as_str().unwrap().contains("there is no program"),
+        "{v}"
+    );
+    assert!(
+        t.ask("mcp.try", one("bad", json!(["new"])))
+            .await
+            .unwrap_err()
+            .contains("refused")
+    );
+    // Nothing of it stays: no server, no value, no process.
+    assert_eq!(t.call("mcp.list", json!({})).await["servers"], json!([]));
+    assert!(t.secrets.get("mcp/new").unwrap().is_none());
+    assert!(!t.on_disk().contains("made-up-value"));
+
+    // One that is changed is tried with the value that is kept, and what runs goes on.
+    t.save(one("kept", json!(["new"]))["server"].clone()).await;
+    let before = t.echo("kept").await;
+    let again = json!({ "was": "kept", "server": { "name": "other", "command": SERVER, "args": ["new"], "env": { "MADE_UP": null } } });
+    assert_eq!(t.call("mcp.try", again).await["is"], "on");
+    assert_eq!(t.echo("kept").await, before);
+    assert_eq!(t.one("kept").await["server"]["name"], "kept");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_organisation_decides() {
     let line = SERVER.replace('\\', "\\\\");
     let t = Trial::start(&format!(
@@ -547,6 +584,8 @@ async fn one_signs_in_and_stays_signed_in() {
         }
     });
     let t = Trial::start("").await;
+    let web = json!({ "server": { "name": "web", "url": format!("{}/mcp", s.url) } });
+    assert_eq!(t.call("mcp.try", web).await["is"], "sign_in");
     t.save(json!({ "name": "web", "url": format!("{}/mcp", s.url) }))
         .await;
     let v = t

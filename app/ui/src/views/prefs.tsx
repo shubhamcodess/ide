@@ -72,6 +72,7 @@ import {
   SEEDS,
   saveAppearance,
 } from "../kit/theme";
+import { McpPage } from "./agentMcp";
 import { AgentsPage } from "./agentsPage";
 import { KeysPage } from "./keys";
 import { TemplatesPage } from "./templatesPage";
@@ -140,6 +141,7 @@ const SECTIONS = [
   "Appearance",
   "Tools",
   "Agents",
+  "MCP servers",
   "Editor",
   "Templates",
   "Keymap",
@@ -661,8 +663,9 @@ export function Settings() {
     );
   });
 
+  const mcp = () => section() === "MCP servers" && !query();
   const ownPage = () =>
-    !query() && ["Accounts", "Agents", "Templates", "Tools"].includes(section());
+    !query() && ["Accounts", "Agents", "MCP servers", "Templates", "Tools"].includes(section());
   const rows = createMemo(() => {
     const q = query().trim().toLowerCase();
     const all = [...known, ...advanced()];
@@ -703,7 +706,10 @@ export function Settings() {
             onInput={(e) => setQuery(e.currentTarget.value)}
           />
         </div>
-        <div class="prefs-list scroll">
+        <Show when={mcp()}>
+          <McpPage locked={isLocked} read={effective} again={() => void refetch()} />
+        </Show>
+        <div class="prefs-list scroll" hidden={mcp()}>
           <Show when={section() === "Accounts" && !query()}>
             <KeysPage />
           </Show>

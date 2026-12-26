@@ -29,7 +29,6 @@ import { VendorMark } from "../kit/agentMarks";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { AgentHooks } from "./agentHooks";
-import { AgentMcp } from "./agentMcp";
 import { Group, Line, OnOff } from "./agentParts";
 import { AgentTools } from "./agentTools";
 import "./toolsPage.css";
@@ -572,7 +571,6 @@ export function AgentsPage(props: {
       </Group>
 
       <AgentTools read={props.read} locked={props.locked} save={save} />
-      <AgentMcp read={props.read} locked={props.locked} save={save} />
       <AgentHooks read={props.read} locked={props.locked} save={save} />
 
       <Group title="Window and editor">

@@ -1,9 +1,13 @@
-/** Settings, Agents: MCP servers of others, and what may be one. */
-import { createSignal, Show } from "solid-js";
-import { runCommand } from "../core/commands";
+/** Settings, MCP servers: all of them, and what is set for all. */
+import { createSignal, For, lazy, Show, Suspense } from "solid-js";
+import { savePref } from "../core/prefs";
 import { Group, Line, OnOff } from "./agentParts";
 import type { PageParts } from "./agentTools";
+import "./toolsPage.css";
+import "./agentsPage.css";
+import "./mcp.css";
 
+const Servers = lazy(() => import("./mcp").then((m) => ({ default: m.McpServers })));
 const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
 
 /** One pattern a line; kept when the field is left. */
@@ -45,18 +49,63 @@ const NUMBERS: [string, number, string, string][] = [
   ["mcp.memory_mb", 2048, "Most memory of a program", "Megabytes, with all that it starts."],
 ];
 
-export function AgentMcp(props: PageParts) {
+/** The same page as at the agents, and beside it what is set for all servers. */
+export function McpPage(props: Omit<PageParts, "save"> & { again: () => void }) {
+  const [part, setPart] = createSignal<"servers" | "rules">("servers");
+  const save = async (key: string, value: unknown) => {
+    const ok = await savePref(key, value);
+    if (ok) props.again();
+    return ok;
+  };
+  return (
+    <div class="mcp-page">
+      <div class="mcp-page-head">
+        <div class="segmented">
+          <For
+            each={
+              [
+                ["servers", "Servers"],
+                ["rules", "Limits"],
+              ] as const
+            }
+          >
+            {([id, label]) => (
+              <button
+                type="button"
+                class="btn sm"
+                classList={{ on: part() === id }}
+                aria-pressed={part() === id}
+                onClick={() => setPart(id)}
+              >
+                {label}
+              </button>
+            )}
+          </For>
+        </div>
+      </div>
+      <Show
+        when={part() === "rules"}
+        fallback={
+          <Suspense>
+            <Servers />
+          </Suspense>
+        }
+      >
+        <div class="scroll grow">
+          <div class="tools-page">
+            <Limits read={props.read} locked={props.locked} save={save} />
+          </div>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+function Limits(props: PageParts) {
   const on = () => props.read("mcp.enabled") !== false;
   const limited = () => Array.isArray(props.read("mcp.allowed"));
   return (
-    <Group
-      title="MCP servers"
-      end={
-        <button type="button" class="btn sm" onClick={() => runCommand("agents.mcp")}>
-          Open the list
-        </button>
-      }
-    >
+    <Group title="For all servers">
       <Line
         title="Agents may use MCP servers"
         says="Those of the list: each is added once and is there for every agent."

@@ -840,7 +840,7 @@ Built in U7a unless said otherwise:
 12. **The list is put in order by the person:** own groups inside a project, branches below the session they came from, two sessions side by side (ADR-0100).
 13. **What an agent makes can be seen and used:** a path in an answer opens the file, a picture is shown, a command has *Run* in a terminal of the app, and the agent reads that terminal when it was lent (ADR-0103).
 14. **Long conversations:** beside a wide one stands a mark for each message of the person; pointing at it tells what was said and how the answer begins, a click goes there. It keeps to its end while an agent works, and to the line one reads once one went up.
-15. **MCP servers in one place (U7c):** added once, there for every agent, with their state, who uses them and what for (ADR-0104).
+15. **MCP servers in one place (U7c):** added once, there for every agent, with their state, who uses them and what for (ADR-0104); tried before they are added, one or several at once (D-308).
 
 **Everything can be set** (*Settings › Agents*), everything can be locked by an organisation. A new feature of this layer comes with its setting.
 
@@ -1953,6 +1953,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-305 | Settings files of the agents are only read; a server is taken over after its whole command was shown | 6 |
 | D-306 | Servers and instructions are pages of *Agent activity*, not tools of their own | 6 |
 | D-307 | *In place of D-306, after the product owner tried it:* what belongs to all sessions stands as rows at the top of the sessions, under *New session* and *Search*: MCP servers, Instructions, Activity, later Profiles. Each opens in the middle, in place of the session; MCP servers have an icon at the edge of the window as well | 6 |
+| D-308 | An MCP server can be tried from its form before it is kept: it is met once, says its tools or why not, and nothing of it stays. A text with several servers is looked over as a list, tried and added together. MCP servers are a page of Settings of their own, with the same list and what is set for all | 6 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

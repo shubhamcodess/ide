@@ -31,12 +31,21 @@ class Daemon {
         return { enabled: true, servers: this.servers };
       case "mcp.found":
         return { found: this.found };
+      case "mcp.try": {
+        const s = p.server as { name: string; url?: string };
+        if (/broken/.test(s.url ?? "")) return { is: "failed", why: "Nobody answers at mcp.example.com" };
+        return { is: "on", why: "", told: TOLD, names: ["get_ticket", "delete_ticket"] };
+      }
       case "mcp.read":
+        if (String(p.text).startsWith("{"))
+          return {
+            servers: Object.entries(JSON.parse(String(p.text)).mcpServers).map(([name, s]) => ({ name, type: (s as P).url ? "http" : "stdio", ...(s as P) })),
+          };
         if (!String(p.text).startsWith("claude mcp add")) throw new Error("This is no server.");
         return { servers: [{ name: "tickets", type: "http", url: "https://mcp.example.com/mcp", headers: { "X-Key": "made-up" } }] };
       case "mcp.save": {
         const s = p.server as { name: string; headers?: object };
-        this.servers = [known({ ...s, headers: Object.keys(s.headers ?? {}) })];
+        this.servers = [...this.servers.filter((k) => k.server.name !== s.name), known({ ...s, headers: Object.keys(s.headers ?? {}) })];
         return { server: s };
       }
       case "mcp.open":
@@ -98,6 +107,14 @@ test("a line of a terminal adds a server; its tools, history and changes", async
   await expect(page.getByText("This is no server.")).toBeVisible();
   await paste.fill("claude mcp add --transport http tickets https://mcp.example.com/mcp");
   await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("tickets");
+  // It is tried first; what came of it counts for this form only.
+  await page.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(page.getByText("It works and has 2 tools.")).toBeVisible();
+  await page.getByLabel("Address", { exact: true }).fill("https://mcp.example.com/broken");
+  await expect(page.getByText("It works and has 2 tools.")).toBeHidden();
+  await page.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Nobody answers");
+  await page.getByLabel("Address", { exact: true }).fill("https://mcp.example.com/mcp");
   expect(daemon.of("mcp.save")).toHaveLength(0);
   await page.getByRole("button", { name: "Add this server" }).click();
   await expect(page.getByRole("option", { name: /Connected\s*tickets/ })).toContainText("2 tools");
@@ -153,4 +170,46 @@ test("what agents are told, where it comes from, and what is locked", async ({ p
   // The same servers from the edge of the window, below.
   await page.locator(".dock").getByRole("button", { name: "MCP servers" }).click();
   await expect(page.getByText("Add a server", { exact: true })).toBeVisible();
+});
+
+test("several servers of one JSON are looked over, tried and added together, in Settings too", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.servers = [known({ name: "wiki", type: "http", url: "https://wiki.example.com/mcp" })];
+  await openWith(page, daemon);
+  await page.evaluate(async () => (await import("/src/core/commands.ts" as string)).openSettings("MCP servers"));
+  const settings = page.locator(".mcp-page");
+  await settings.getByText("Add a server", { exact: true }).click();
+  const args = ["-y", "a-server", "--folder", "/a/very/long/place/".repeat(8)];
+  await settings.getByLabel(/Paste a command/).fill(
+    JSON.stringify({
+      mcpServers: {
+        files: { command: "npx", args, env: { FILES_KEY: "made-up" } },
+        wiki: { url: "https://other.example.com/mcp" },
+        old: { url: "https://mcp.example.com/broken" },
+      },
+    }),
+  );
+  const list = settings.getByRole("list", { name: "Servers of this text" });
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await expect(list).toContainText(args.join(" "));
+  await expect(list).toContainText("Is given FILES_KEY");
+  // A name that is taken holds all of them back until it is another one.
+  await expect(list).toContainText("There is one with this name already");
+  await expect(settings.getByRole("button", { name: "Add 2 servers" })).toBeDisabled();
+  await list.getByLabel("Name of server 2").fill("wiki2");
+  await settings.getByRole("button", { name: "Test all" }).click();
+  await expect(list.getByText("It works and has 2 tools.")).toHaveCount(2);
+  await expect(list.getByRole("alert")).toContainText("Nobody answers");
+  await list.getByRole("checkbox", { name: "Add old" }).uncheck();
+  expect(daemon.of("mcp.save")).toHaveLength(0);
+  await settings.getByRole("button", { name: "Add 2 servers" }).click();
+  await expect(settings.getByRole("option")).toHaveCount(3);
+  expect(daemon.of("mcp.save")).toMatchObject([
+    { server: { name: "files", command: "npx", args, env: { FILES_KEY: "made-up" } } },
+    { server: { name: "wiki2", url: "https://other.example.com/mcp" } },
+  ]);
+  // What is set for all of them stands beside the list.
+  await settings.getByRole("button", { name: "Limits" }).click();
+  await expect(settings.getByRole("switch", { name: "Agents may use MCP servers" })).toBeVisible();
+  await expect(settings.getByRole("option")).toHaveCount(0);
 });

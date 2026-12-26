@@ -196,7 +196,7 @@
   min-width: 0;
   min-height: 0;
 }
-@container mcp (width < 760px) {
+@container mcp (width < 960px) {
   .mcp-in {
     flex-direction: column;
   }
@@ -221,4 +221,65 @@
 .mcp-detail .strong > .meta {
   font-weight: 400;
   color: var(--c-fg-3);
+}
+.mcp-tried > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.mcp-tried.on > p:first-child {
+  color: var(--c-ok);
+}
+.mcp-tried.sign_in > p:first-child {
+  color: var(--c-warn);
+}
+.mcp-tried.failed > p:first-child {
+  color: var(--c-danger);
+}
+.mcp-foot,
+.mcp-foot > div {
+  display: contents;
+}
+.mcp-many {
+  margin: var(--sp-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.mcp-many > li {
+  padding: var(--sp-4) 0;
+  border-top: var(--line-w) solid var(--c-line);
+}
+.mcp-many p {
+  margin: var(--sp-2) 0 0;
+}
+.mcp-many .mcp-said {
+  padding: 0;
+}
+.mcp-one {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.mcp-one > .input {
+  flex: 0 1 220px;
+}
+/* The page of Settings: the servers, or what is set for all of them. */
+.mcp-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.mcp-page-head {
+  display: flex;
+  flex: none;
+  padding: var(--sp-4) var(--sp-5);
+}
+.agents-lines {
+  display: block;
+  height: auto;
+  min-height: 48px;
+  padding: var(--sp-2) var(--sp-4);
+  width: calc(100% - 2 * var(--sp-4));
+  margin: 0 var(--sp-4) var(--sp-3);
+  resize: vertical;
 }
