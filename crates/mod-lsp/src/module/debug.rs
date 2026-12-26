@@ -56,6 +56,15 @@ const STEP_OVER: &[&str] = &[
     "*$$*",
 ];
 
+/// The classes with a `main`, each with its project.
+const MAIN_CLASSES: &str = "vscode.java.resolveMainClass";
+/// How old a session of the Kotlin debugger is before it is asked for values,
+/// and how long ago its first stack came. Found by trying: half a second was
+/// enough, a tenth was not.
+const WARM_UP: Duration = Duration::from_millis(1500);
+const SETTLE: Duration = Duration::from_millis(1500);
+/// Requests that work out values.
+const READS: &[&str] = &["scopes", "variables", "evaluate", "setVariable"];
 /// Changes the settings of the Java debugger inside JDT LS.
 const DEBUG_SETTINGS: &str = "vscode.java.updateDebugSettings";
 
@@ -82,6 +91,10 @@ struct Session {
     /// The newest event when we last resumed a thread. java-debug sends no
     /// `continued` event for our own resumes, so stops up to here are over.
     resumed: AtomicU64,
+    /// Held while values are worked out ([`READS`]).
+    reads: tokio::sync::Mutex<()>,
+    /// When the first stack came.
+    seen: std::sync::OnceLock<Instant>,
 }
 
 impl Session {
@@ -92,7 +105,7 @@ impl Session {
             "language": self.lang,
             "host": self.host,
             "port": self.port,
-            "state": if self.dap.is_closed() { "ended" } else { "attached" },
+            "state": if self.dap.is_over() { "ended" } else { "attached" },
             "uptime_ms": millis(self.started.elapsed()),
             "breakpoint_files": lock(&self.breakpoints).len(),
             "last_event": self.dap.last_event(),
@@ -100,10 +113,25 @@ impl Session {
     }
 
     async fn request(&self, command: &str, args: Value) -> Result<Value, PluginError> {
-        self.dap
-            .request(command, args, DAP_TIMEOUT)
-            .await
-            .map_err(fail)
+        // The Kotlin debugger never answers when it is asked for values right
+        // after it attached, nor while it evaluates; a window and an agent may
+        // both ask.
+        let _one = if self.lang == Language::Kotlin && READS.contains(&command) {
+            let one = self.reads.lock().await;
+            tokio::time::sleep(WARM_UP.saturating_sub(self.started.elapsed())).await;
+            // The first stack takes a cold server seconds.
+            if let Some(seen) = self.seen.get() {
+                tokio::time::sleep(SETTLE.saturating_sub(seen.elapsed())).await;
+            }
+            Some(one)
+        } else {
+            None
+        };
+        let r = self.dap.request(command, args, DAP_TIMEOUT).await;
+        if command == "stackTrace" && r.is_ok() {
+            let _ = self.seen.set(Instant::now());
+        }
+        r.map_err(fail)
     }
 
     /// The thread to act on: the one given, else the one that stopped last.
@@ -124,7 +152,12 @@ impl Session {
         )
     }
 
-    async fn set_breakpoints(&self, path: &Path, bps: &[Breakpoint]) -> Result<Value, PluginError> {
+    async fn set_breakpoints(
+        &self,
+        path: &Path,
+        bps: &[Breakpoint],
+        beside: Beside,
+    ) -> Result<Value, PluginError> {
         let path = file(path)?;
         let mut wanted: Vec<Value> = bps.iter().map(Breakpoint::to_dap).collect();
         // The debuggers hold a breakpoint on the head of a method and never stop there.
@@ -134,6 +167,10 @@ impl Session {
             for (b, v) in bps.iter().zip(&mut wanted) {
                 v["line"] = json!(body_line(&lines, b.line));
             }
+        }
+        if beside != Beside::Instead {
+            let held = lock(&self.breakpoints).get(&path).cloned();
+            wanted = joined(held.as_ref(), wanted, beside);
         }
         let body = self
             .request(
@@ -154,13 +191,26 @@ impl Session {
             }
         }
         let mut held = lock(&self.breakpoints);
-        if bps.is_empty() {
+        if wanted.is_empty() {
             held.remove(&path);
         } else {
             held.insert(path.clone(), json!(wanted));
         }
         Ok(json!({ "path": path, "breakpoints": result }))
     }
+}
+
+/// What becomes of the breakpoints that a file has already.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Beside {
+    /// The new ones stand in their place.
+    #[default]
+    Instead,
+    /// They stay, and the new ones are added.
+    Added,
+    /// They stay, but for those given.
+    Removed,
 }
 
 /// Whether a line of Java or Kotlin starts a method.
@@ -346,6 +396,8 @@ struct BreakpointParams {
     path: PathBuf,
     #[serde(default)]
     breakpoints: Vec<Breakpoint>,
+    #[serde(default)]
+    beside: Beside,
 }
 
 #[derive(Debug, Deserialize)]
@@ -639,7 +691,7 @@ impl Inner {
                 let b: BreakpointParams = params(p)?;
                 self.debug
                     .get(&b.session)?
-                    .set_breakpoints(&b.path, &b.breakpoints)
+                    .set_breakpoints(&b.path, &b.breakpoints, b.beside)
                     .await
             }
             "debug.exception_breakpoints" => {
@@ -855,6 +907,19 @@ impl Inner {
         }
     }
 
+    /// The project that has the programs, when there is one only. Without its
+    /// name the Java debugger looks for the class it stands in and gives up
+    /// when that shares its file with another.
+    async fn only_project(&self, server: &Server) -> Option<String> {
+        let ask = json!({ "command": MAIN_CLASSES, "arguments": [] });
+        let ask = self.request(server, "workspace/executeCommand", ask);
+        let v = tokio::time::timeout(Duration::from_secs(5), ask)
+            .await
+            .ok()?
+            .ok()?;
+        only_name(&v)
+    }
+
     /// The Kotlin server for `root`, whose debugger is part of it.
     async fn kotlin_debug_server(&self, root: &Path) -> Result<Arc<Server>, PluginError> {
         let server = self
@@ -956,6 +1021,11 @@ impl Inner {
         .await
         .map_err(fail)?;
         let timeout = a.timeout_ms.unwrap_or(ATTACH_TIMEOUT_MS);
+        let project = if lang == Language::Java {
+            self.only_project(&server).await
+        } else {
+            None
+        };
         // An adapter may answer only after `configurationDone`.
         let mut attaching = tokio::spawn({
             let dap = Arc::clone(&dap);
@@ -970,6 +1040,9 @@ impl Inner {
             });
             let mut args = args;
             if lang == Language::Java {
+                if let Some(p) = project {
+                    args["projectName"] = json!(p);
+                }
                 args["stepFilters"] = json!({
                     "classNameFilters": STEP_OVER,
                     "skipSynthetics": true,
@@ -1020,10 +1093,16 @@ impl Inner {
             started: Instant::now(),
             breakpoints: Mutex::new(BTreeMap::new()),
             resumed: AtomicU64::new(0),
+            reads: tokio::sync::Mutex::new(()),
+            seen: std::sync::OnceLock::new(),
         });
         let mut set = Vec::new();
         for f in &a.breakpoints {
-            set.push(session.set_breakpoints(&f.path, &f.breakpoints).await?);
+            set.push(
+                session
+                    .set_breakpoints(&f.path, &f.breakpoints, Beside::Instead)
+                    .await?,
+            );
         }
         if !exceptions.is_empty() {
             session
@@ -1034,7 +1113,19 @@ impl Inner {
         if !answered {
             attached(attaching.await)?;
         }
-        lock(&self.debug.map).insert(id.clone(), Arc::clone(&session));
+        {
+            let mut map = lock(&self.debug.map);
+            // Those that nobody looks at any more, once their program is gone.
+            map.retain(|_, s| !s.dap.is_over());
+            map.insert(id.clone(), Arc::clone(&session));
+        }
+        // Windows show it, whoever began it.
+        if let Some(ctx) = self.ctx.get() {
+            let _ = ctx.emit(
+                "lsp.debugging",
+                json!({ "session": id, "root": session.root, "port": a.port }),
+            );
+        }
         Ok(json!({
             "session": id,
             "root": session.root,
@@ -1046,6 +1137,33 @@ impl Inner {
             "attach_ms": millis(t0.elapsed()),
         }))
     }
+}
+
+/// The one project that all these main classes are of.
+fn only_name(classes: &Value) -> Option<String> {
+    let mut names = classes
+        .as_array()?
+        .iter()
+        .map(|c| c["projectName"].as_str().unwrap_or_default());
+    let first = names.next().filter(|n| !n.is_empty())?;
+    names.all(|n| n == first).then(|| first.to_owned())
+}
+
+/// The breakpoints of a file once some were added or taken away. The new ones
+/// come first, as they are told of by their place.
+fn joined(held: Option<&Value>, new: Vec<Value>, beside: Beside) -> Vec<Value> {
+    let held = held.and_then(Value::as_array).cloned().unwrap_or_default();
+    let others: Vec<Value> = held
+        .into_iter()
+        .filter(|h| !new.iter().any(|n| n["line"] == h["line"]))
+        .collect();
+    let mut all = if beside == Beside::Added {
+        new
+    } else {
+        Vec::new()
+    };
+    all.extend(others);
+    all
 }
 
 async fn first_thread(s: &Session) -> Result<i64, PluginError> {
@@ -1242,5 +1360,30 @@ mod tests {
         assert_eq!(choose_thread(&main), Some(3));
         assert_eq!(choose_thread(&pool[..1]), Some(1));
         assert_eq!(choose_thread(&[]), None);
+    }
+
+    #[test]
+    fn one_project_or_none() {
+        let c = |p: &str| json!({ "mainClass": "a.B", "projectName": p });
+        assert_eq!(only_name(&json!([c("x"), c("x")])).as_deref(), Some("x"));
+        assert_eq!(only_name(&json!([c("x"), c("y")])), None);
+        assert_eq!(only_name(&json!([c("")])), None);
+        assert_eq!(only_name(&json!([])), None);
+        assert_eq!(only_name(&Value::Null), None);
+    }
+
+    #[test]
+    fn breakpoints_beside_others() {
+        let held = json!([{ "line": 3 }, { "line": 8, "condition": "n > 1" }]);
+        let new = || vec![json!({ "line": 8 })];
+        assert_eq!(
+            joined(Some(&held), new(), Beside::Added),
+            [json!({ "line": 8 }), json!({ "line": 3 })]
+        );
+        assert_eq!(
+            joined(Some(&held), new(), Beside::Removed),
+            [json!({ "line": 3 })]
+        );
+        assert_eq!(joined(None, new(), Beside::Added), new());
     }
 }

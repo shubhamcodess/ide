@@ -77,6 +77,8 @@ export interface Did extends Base {
   files: { path: string; line?: number | null }[];
   out: Out[];
   input?: Record<string, unknown> | null;
+  /** The tool of this app that it used; the title says what for. */
+  ours?: string;
 }
 export interface Plan extends Base {
   kind: "plan";
@@ -90,6 +92,8 @@ export interface Asked extends Base {
   options: { optionId: string; name: string; kind?: string }[];
   answer: string | null;
   by: string | null;
+  /** About a tool of this app. */
+  ours?: boolean;
 }
 export interface Ended extends Base {
   kind: "ended";
@@ -349,6 +353,7 @@ export function stepOf(d: Did): { verb: string; about: string; code: boolean } {
   const more = new Set([...d.files.map((f) => f.path), ...d.out.flatMap((o) => o.path ?? [])]).size;
   const files = name ? (more > 1 ? `${name} and ${more - 1} more` : name) : "";
   const title = d.title.replace(/^`(.*)`$/s, "$1");
+  if (d.ours) return { verb: "", about: title.split("\n")[0] ?? "", code: false };
   switch (d.tool) {
     case "read":
       return { verb: "Read", about: files || title, code: !!files };
@@ -419,7 +424,9 @@ export function deedsOf(chat: string, steps: readonly Step[], running: boolean):
       ];
     }
     if (s.kind !== "asked") return [];
-    const by = { setting: "by your settings", cancelled: "not answered" }[s.by ?? ""];
+    const by = { setting: "by your settings", rule: "by a rule", cancelled: "not answered" }[
+      s.by ?? ""
+    ];
     return [
       {
         ...base,
@@ -442,8 +449,10 @@ export function sumOf(steps: readonly Did[]): string {
   let looked = 0;
   let ran = 0;
   let other = 0;
+  let ours = 0;
   for (const s of steps) {
-    if (s.tool === "read") read.add(s.files[0]?.path ?? s.title);
+    if (s.ours) ours++;
+    else if (s.tool === "read") read.add(s.files[0]?.path ?? s.title);
     else if (s.tool === "search" || s.tool === "fetch") looked++;
     else if (s.tool === "execute") ran++;
     else other++;
@@ -453,6 +462,7 @@ export function sumOf(steps: readonly Did[]): string {
     read.size && `read ${many(read.size, "a file", "files")}`,
     looked && `searched ${looked === 1 ? "once" : `${looked} times`}`,
     ran && `ran ${many(ran, "a command", "commands")}`,
+    ours && `used ${many(ours, "a tool of this app", "tools of this app")}`,
     other && `used ${many(other, "a tool", "tools")}`,
   ]
     .filter(Boolean)

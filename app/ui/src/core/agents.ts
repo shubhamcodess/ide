@@ -9,6 +9,7 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import { relative } from "../editor/navigate";
 import { activeFile, openQuietly } from "../editor/state";
 import { failed, text } from "./access";
+import { splitPath, whatIsAt, wholePath } from "./agentFiles";
 import { wantOf } from "./agentOffers";
 import { agentPrefs, nowUsed, workShown } from "./agentPrefs";
 import {
@@ -18,6 +19,7 @@ import {
   groupsOf,
   inOrder,
   joinSteps,
+  lastPart,
   type Picture,
   type Piece,
   type Place,
@@ -34,6 +36,7 @@ import {
 import { askConfirm } from "./confirm";
 import { openView, ws } from "./layout";
 import { notify } from "./notify";
+import { inShell, openFile, showFile } from "./os";
 import { openPicker } from "./palette";
 import { call } from "./rpc";
 import { repoHere } from "./running";
@@ -282,12 +285,12 @@ function follow(id: string, more: readonly Step[]) {
   went = at;
   openAt(id, path, line, true);
 }
-/** Opens a file a session speaks of; in full, or below its folder. */
+/** Opens a file a session speaks of, wherever it is; in full, or below its folder. */
 export function openAt(id: string, path: string, line?: number | null, quiet = false) {
-  const full = pathIn({ root: state.chats[id]?.root ?? "" }, path);
+  const full = wholePath(state.chats[id]?.root ?? "", path);
   const at = relative(full);
   if (!at) {
-    if (!quiet) notify({ kind: "info", text: "That file is not in the open folder." });
+    if (!quiet) void openOutside(full, line);
     return;
   }
   if (quiet) openQuietly(full);
@@ -295,6 +298,24 @@ export function openAt(id: string, path: string, line?: number | null, quiet = f
     if (line) g.goTo(at.root, at.path, line);
     else openView("editor", { props: at });
   });
+}
+
+/** A file of no open folder: here when it is text or a picture, else in its own app. */
+async function openOutside(full: string, line?: number | null) {
+  try {
+    const [here] = await whatIsAt([full]);
+    if (!here) return void notify({ kind: "info", text: `${lastPart(full)} is not there.` });
+    if (here.dir) return void (await showFile(full));
+    const app = /\.(pdf|xlsx?|docx?|pptx?)$/i.test(full);
+    if (app && inShell()) return void (await openFile(full));
+    if (/\.(mp4|mov|webm|mp3|wav|zip)$/i.test(full) && inShell())
+      return void (await showFile(full));
+    const at = splitPath(full);
+    if (line) (await import("../editor/goto")).goTo(at.root, at.path, line);
+    else openView("editor", { props: at });
+  } catch (e) {
+    failed(e);
+  }
 }
 
 // --- changes ----------------------------------------------------------------------

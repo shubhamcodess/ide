@@ -103,7 +103,8 @@ export function Question(props: { q: Asked; chat: string; agent: string }) {
       <p class="agent-card-head">
         <AgentMark agent={props.agent} size={15} />
         <span>
-          <span class="strong">{nameOf(props.agent)}</span> {wantsTo(step()?.tool)}
+          <span class="strong">{nameOf(props.agent)}</span>{" "}
+          {props.q.ours ? "wants to use this app" : wantsTo(step()?.tool)}
         </span>
       </p>
       <pre class="agent-ask-what selectable">{what()}</pre>

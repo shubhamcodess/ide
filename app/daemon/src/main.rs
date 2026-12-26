@@ -4,9 +4,13 @@
 //! ```text
 //! daemon [--home <dir>] [--port <n>] [--no-api] [--memory-secrets]
 //! daemon credential <key> <settings dir> get     (git asks, in a lent terminal)
+//! daemon [--home <dir>] mcp [--session <id>]     (an agent, for the tools of the IDE)
+//! daemon [--home <dir>] hook --session <id>      (an agent, before it does something)
 //! ```
 //! Log level comes from the `<PREFIX>_LOG` environment variable
 //! (for example `IDE_LOG=debug`), the prefix being the product's.
+
+mod bridge;
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -204,6 +208,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         None => {}
+    }
+    if let Some(code) = bridge::asked() {
+        return code;
     }
     let args = match parse_args() {
         Ok(a) => a,

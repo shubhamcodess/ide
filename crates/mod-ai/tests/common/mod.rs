@@ -56,7 +56,12 @@ pub async fn start(base: &Path) -> Kernel {
     let (git, mut projectors) = mod_git::GitModule::bundle();
     let (editor, more) = mod_editor::EditorModule::bundle();
     projectors.extend(more);
-    c.modules = vec![git, editor, mod_ai::AiModule::bundle()];
+    c.modules = vec![
+        git,
+        editor,
+        mod_terminal::TerminalModule::bundle(),
+        mod_ai::AiModule::bundle(),
+    ];
     c.projectors = projectors;
     Kernel::start(c).await.unwrap()
 }

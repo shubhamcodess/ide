@@ -11,6 +11,9 @@
 //! - **Accounts** of agents ([`kinds`]) are found, got and signed in with the
 //!   vendor's own programs (ADR-0093). **Sessions** ([`session`]) are kept in
 //!   files, told live, and know what every file was before (ADR-0094).
+//! - **Tools of the IDE** are lent to agents over MCP (`tools`, `serve`,
+//!   `does`, ADR-0101), and **hooks** act on what agents do (`hooks`,
+//!   ADR-0102).
 //! - **Instruction files** are layered org → workspace → repository →
 //!   session, with org sections that cannot be overridden
 //!   ([`instructions`]).
@@ -26,15 +29,19 @@
 pub mod acp;
 pub mod commit;
 pub mod copilot;
+mod does;
 mod files;
 pub mod git_agent;
+mod hooks;
 pub mod instructions;
 pub mod kinds;
 mod module;
 mod peer;
 pub mod providers;
 pub mod reach;
+mod serve;
 pub mod session;
+mod tools;
 pub mod usage;
 
 pub use module::{AiModule, COMMANDS};

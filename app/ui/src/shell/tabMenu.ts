@@ -4,6 +4,7 @@
  * Built to grow: file items come from the tree's menu where they exist.
  */
 
+import { lent, used } from "../core/agentPrefs";
 import { runCommand } from "../core/commands";
 import {
   activate,
@@ -50,6 +51,36 @@ async function copy(text: string) {
   } catch {
     notify({ kind: "error", text: "Copying is not allowed here." });
   }
+}
+
+/** Lets the session one looks at read a terminal. */
+function lendItems(term: number): MenuEntry[] {
+  if (!used()) return [];
+  const go = async (on: boolean) => {
+    const [{ chosen, session }, { lend }, { notify }] = await Promise.all([
+      import("../core/agents"),
+      import("../core/agentRuns"),
+      import("../core/notify"),
+    ]);
+    const s = session(chosen());
+    if (!s) return notify({ kind: "info", text: "Open a session with an agent first." });
+    try {
+      await lend(s.chat, term, on);
+      notify({
+        kind: "success",
+        text: on ? `"${s.title}" can read this terminal.` : `"${s.title}" reads it no more.`,
+      });
+    } catch (e) {
+      notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  const on = Object.values(lent()).some((of) => of.includes(term));
+  return [
+    on
+      ? { label: "Agent does not read it any more", run: () => void go(false) }
+      : { label: "Let the agent session read it", run: () => void go(true) },
+    "-",
+  ];
 }
 
 export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[] {
@@ -106,6 +137,7 @@ export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[
       run: () => void reopenClosed(),
     },
     "-",
+    ...(view?.type === "terminal" && view.props?.term ? lendItems(Number(view.props.term)) : []),
     ...(f
       ? ([
           {

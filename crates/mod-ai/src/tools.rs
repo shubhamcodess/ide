@@ -1,0 +1,1190 @@
+//! The tools of the IDE that agents get over MCP (ADR-0101): their names,
+//! words, parameters and what each needs of the person. What they do is in
+//! `does`, who may use them when in `serve`.
+
+use serde_json::{Map, Value, json};
+
+/// What a tool needs of the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Need {
+    /// Nothing: it reads the code, or what the IDE knows of the project.
+    Free,
+    /// It reads a connected system.
+    Look,
+    /// It starts or changes something.
+    Act,
+    /// It cannot be taken back, or changes production: asked each time.
+    Always,
+}
+
+/// Tools that are switched together, by `ai.tools.<key>`.
+#[derive(Debug)]
+pub(crate) struct Group {
+    pub(crate) key: &'static str,
+    pub(crate) title: &'static str,
+    pub(crate) about: &'static str,
+}
+
+const fn group(key: &'static str, title: &'static str, about: &'static str) -> Group {
+    Group { key, title, about }
+}
+
+/// All groups, in the order of Settings.
+pub(crate) const GROUPS: &[Group] = &[
+    group(
+        "code",
+        "Code",
+        "Search, symbols, usages and problems, from the index and the language servers",
+    ),
+    group("git", "Git", "Status, changes and history; commit and push"),
+    group("pulls", "Pull requests", "Read them with your sign-in"),
+    group(
+        "run",
+        "Run",
+        "Start and stop your applications, read their logs",
+    ),
+    group(
+        "debug",
+        "Debugger",
+        "Look at a stopped program, step, evaluate",
+    ),
+    group(
+        "test",
+        "Tests and build",
+        "Find and run tests, read the build",
+    ),
+    group(
+        "spring",
+        "Spring",
+        "Beans, endpoints, profiles, properties and entities",
+    ),
+    group(
+        "terminal",
+        "Terminals",
+        "Read the terminals you lent to a session; type a command in one",
+    ),
+    group("requests", "Requests", "Send HTTP requests"),
+    group("kafka", "Kafka", "Topics, groups and messages; send one"),
+    group(
+        "containers",
+        "Containers",
+        "State and logs; start, stop and restart",
+    ),
+    group("database", "Databases", "Tables and queries; change rows"),
+    group(
+        "kubernetes",
+        "Kubernetes",
+        "Workloads, events, logs and settings of your clusters, only to read",
+    ),
+    group("history", "History", "What was done in the IDE, by whom"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Text,
+    Number,
+    Yes,
+    /// A list of texts.
+    List,
+    /// Names with texts.
+    Names,
+}
+
+/// A parameter.
+#[derive(Debug)]
+pub(crate) struct Arg {
+    pub(crate) name: &'static str,
+    pub(crate) kind: Kind,
+    pub(crate) must: bool,
+    pub(crate) about: &'static str,
+    /// The only values it can have.
+    pub(crate) one_of: &'static [&'static str],
+}
+
+/// A tool.
+#[derive(Debug)]
+pub(crate) struct Tool {
+    pub(crate) name: &'static str,
+    pub(crate) group: &'static str,
+    pub(crate) need: Need,
+    /// Short, as the person reads it: "Search text".
+    pub(crate) title: &'static str,
+    /// For the agent.
+    pub(crate) about: &'static str,
+    pub(crate) args: &'static [Arg],
+    /// The parameter that names the connection it goes to.
+    pub(crate) at: &'static str,
+}
+
+const fn must(name: &'static str, about: &'static str) -> Arg {
+    arg(name, Kind::Text, true, about, &[])
+}
+const fn may(name: &'static str, about: &'static str) -> Arg {
+    arg(name, Kind::Text, false, about, &[])
+}
+const fn number(name: &'static str, about: &'static str) -> Arg {
+    arg(name, Kind::Number, false, about, &[])
+}
+const fn yes(name: &'static str, about: &'static str) -> Arg {
+    arg(name, Kind::Yes, false, about, &[])
+}
+const fn list(name: &'static str, about: &'static str) -> Arg {
+    arg(name, Kind::List, false, about, &[])
+}
+const fn pick(
+    name: &'static str,
+    must: bool,
+    about: &'static str,
+    one_of: &'static [&'static str],
+) -> Arg {
+    arg(name, Kind::Text, must, about, one_of)
+}
+const fn arg(
+    name: &'static str,
+    kind: Kind,
+    must: bool,
+    about: &'static str,
+    one_of: &'static [&'static str],
+) -> Arg {
+    Arg {
+        name,
+        kind,
+        must,
+        about,
+        one_of,
+    }
+}
+const PROJECT: Arg = may(
+    "project",
+    "Folder of the project, by name or path. Default: the first of the session",
+);
+const LIMIT: Arg = number("limit", "Most entries");
+const FILE: Arg = must("file", "Path in the project, or absolute");
+const CLUSTER: Arg = must("cluster", "Name of the connection");
+const NAMESPACE: Arg = may("namespace", "Default: the one of the connection; * for all");
+const DATABASE: Arg = must("database", "Name of the connection, from `databases`");
+
+const fn tool(
+    name: &'static str,
+    group: &'static str,
+    need: Need,
+    title: &'static str,
+    about: &'static str,
+    args: &'static [Arg],
+) -> Tool {
+    Tool {
+        name,
+        group,
+        need,
+        title,
+        about,
+        args,
+        at: "",
+    }
+}
+const fn on(at: &'static str, mut t: Tool) -> Tool {
+    t.at = at;
+    t
+}
+
+use Need::{Act, Always, Free, Look};
+
+/// All tools.
+pub(crate) const TOOLS: &[Tool] = &[
+    // --- code
+    tool(
+        "projects",
+        "code",
+        Free,
+        "List projects",
+        "The project folders of this session, with build tool, branch and modules. Start here when there are several.",
+        &[],
+    ),
+    tool(
+        "search_text",
+        "code",
+        Free,
+        "Search text",
+        "Search the text of all files of the session's projects in the index: much faster than grep, ignores build output.",
+        &[
+            must("text", "What to look for"),
+            yes("regex", "`text` is a regular expression"),
+            yes("case", "Upper and lower case differ"),
+            yes("word", "Whole words only"),
+            list("files", "Only files like these: src/**/*.java"),
+            LIMIT,
+        ],
+    ),
+    tool(
+        "find_files",
+        "code",
+        Free,
+        "Find files",
+        "Find files by a part of their name or path, also by the first letters of its words.",
+        &[must("name", "Part of the name"), LIMIT],
+    ),
+    tool(
+        "find_symbol",
+        "code",
+        Free,
+        "Find symbols",
+        "Find classes, methods, functions and fields by name, in all languages of the projects.",
+        &[must("name", "Name or a part of it"), LIMIT],
+    ),
+    tool(
+        "outline",
+        "code",
+        Free,
+        "Outline of a file",
+        "Classes, methods and fields of a file with their lines, without its text.",
+        &[FILE, PROJECT],
+    ),
+    tool(
+        "symbol",
+        "code",
+        Free,
+        "Look up a symbol",
+        "Ask the language server (Java, Kotlin) about a name in a line: where it is defined, every use, what implements it, who calls it, or its type and documentation. Exact, unlike a text search.",
+        &[
+            FILE,
+            arg("line", Kind::Number, true, "Line, from 1", &[]),
+            must("name", "The name as it stands in that line"),
+            pick(
+                "what",
+                true,
+                "What to find out",
+                &["definition", "uses", "implementations", "callers", "about"],
+            ),
+            PROJECT,
+            LIMIT,
+        ],
+    ),
+    tool(
+        "problems",
+        "code",
+        Free,
+        "Problems of a file",
+        "Errors and warnings of the compiler in a file, as the editor shows them. Use it after a change: no build is needed.",
+        &[FILE, PROJECT],
+    ),
+    // --- git
+    tool(
+        "git_status",
+        "git",
+        Free,
+        "Git status",
+        "Branch, ahead and behind, and the changed files.",
+        &[PROJECT],
+    ),
+    tool(
+        "git_diff",
+        "git",
+        Free,
+        "Git changes",
+        "What changed: uncommitted, staged, or between two revisions.",
+        &[
+            may("file", "Only this file"),
+            yes("staged", "What is staged"),
+            may("from", "Revision to compare from"),
+            may("to", "Revision to compare to"),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "git_log",
+        "git",
+        Free,
+        "Git history",
+        "Commits, newest first.",
+        &[
+            may("file", "Only commits that changed this file"),
+            may("text", "In the message"),
+            may("changed", "Commits that added or removed this text"),
+            may("author", "Name or address"),
+            may("since", "Date, such as 2026-01-31"),
+            may("rev", "From this branch or commit"),
+            LIMIT,
+            PROJECT,
+        ],
+    ),
+    tool(
+        "git_show",
+        "git",
+        Free,
+        "Show a commit",
+        "A commit with its message and changes.",
+        &[must("commit", "Commit, branch or tag"), PROJECT],
+    ),
+    tool(
+        "git_blame",
+        "git",
+        Free,
+        "Who changed lines",
+        "Commit, author and date of each line of a file.",
+        &[
+            FILE,
+            number("from", "First line"),
+            number("to", "Last line"),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "git_commit",
+        "git",
+        Act,
+        "Commit",
+        "Commit changes with the person's own identity and the rules of the project for messages.",
+        &[
+            must("message", "The message"),
+            list("files", "Files to commit; default: what is staged"),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "git_push",
+        "git",
+        Always,
+        "Push",
+        "Push the current branch to its remote. Never by force.",
+        &[PROJECT],
+    ),
+    // --- pull requests
+    tool(
+        "pull_requests",
+        "pulls",
+        Look,
+        "Read pull requests",
+        "Open pull requests of a project; with `number`, one with its text, checks and comments.",
+        &[number("number", "Only this one, in full"), PROJECT],
+    ),
+    // --- run
+    tool(
+        "runs",
+        "run",
+        Free,
+        "List runs",
+        "The run settings of the projects (applications, their main class) and which of them run, with port and state.",
+        &[],
+    ),
+    tool(
+        "run_start",
+        "run",
+        Act,
+        "Start",
+        "Start an application by the name of its run setting and wait until it is ready. Builds what it needs.",
+        &[
+            must("name", "Name from `runs`"),
+            yes("debug", "With the debugger"),
+        ],
+    ),
+    tool(
+        "run_stop",
+        "run",
+        Act,
+        "Stop",
+        "Stop an application that runs.",
+        &[must("name", "Name from `runs`")],
+    ),
+    tool(
+        "terminals",
+        "terminal",
+        Free,
+        "List terminals",
+        "Terminals the person lent to this session: number, title and whether something runs in it.",
+        &[],
+    ),
+    tool(
+        "terminal_read",
+        "terminal",
+        Free,
+        "Read a terminal",
+        "The newest output of a terminal the person lent to this session, as plain text.",
+        &[
+            number(
+                "terminal",
+                "Number from `terminals`; not needed when there is one",
+            ),
+            number(
+                "wait_seconds",
+                "Wait up to this long, at most 120, for what runs in it to end",
+            ),
+            LIMIT,
+        ],
+    ),
+    tool(
+        "terminal_run",
+        "terminal",
+        Always,
+        "Type a command",
+        "Types a command into a terminal the person lent to this session, with Enter, and answers with its output. The person sees it there. Use your own shell for everything they need not see.",
+        &[
+            must("command", "The command"),
+            number(
+                "terminal",
+                "Number from `terminals`; not needed when there is one",
+            ),
+            number(
+                "wait_seconds",
+                "Wait up to this long, at most 120, for its end. Default: 30",
+            ),
+        ],
+    ),
+    tool(
+        "run_logs",
+        "run",
+        Free,
+        "Read logs",
+        "Newest log lines of an application that was started in the IDE.",
+        &[
+            must("name", "Name from `runs`"),
+            may("text", "Only lines with this text"),
+            pick(
+                "level",
+                false,
+                "Only this level and worse",
+                &["error", "warn", "info", "debug"],
+            ),
+            LIMIT,
+        ],
+    ),
+    tool(
+        "run_actuator",
+        "run",
+        Look,
+        "Ask a running application",
+        "What a running Spring Boot application says of itself over Actuator.",
+        &[
+            must("name", "Name from `runs`"),
+            pick(
+                "part",
+                true,
+                "Which part",
+                &[
+                    "health",
+                    "info",
+                    "metrics",
+                    "mappings",
+                    "beans",
+                    "conditions",
+                    "loggers",
+                    "scheduledtasks",
+                    "flyway",
+                    "liquibase",
+                ],
+            ),
+            may("text", "Only entries with this text"),
+        ],
+    ),
+    // --- debugger
+    tool(
+        "debug_state",
+        "debug",
+        Look,
+        "Look into the debugger",
+        "Debug sessions; for the thread that is stopped the stack and the variables of its first frame.",
+        &[
+            may("session", "Default: the only one"),
+            number("frame", "Variables of this frame of the stack, from 0"),
+        ],
+    ),
+    tool(
+        "debug_break",
+        "debug",
+        Act,
+        "Set a breakpoint",
+        "Add a breakpoint to a running debug session, beside those of the person. Start the application with run_start and debug first.",
+        &[
+            FILE,
+            arg("line", Kind::Number, true, "Line, from 1", &[]),
+            may("condition", "Stop only when this is true"),
+            may("log", "Do not stop, log this: total is {total}"),
+            yes("remove", "Take the breakpoint away"),
+            may("session", "Default: the only one"),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "debug_step",
+        "debug",
+        Act,
+        "Step",
+        "Move the stopped program on, then tell where it stopped next.",
+        &[
+            pick(
+                "how",
+                true,
+                "How far",
+                &["continue", "over", "into", "out", "pause"],
+            ),
+            may("session", "Default: the only one"),
+        ],
+    ),
+    tool(
+        "debug_evaluate",
+        "debug",
+        Act,
+        "Evaluate",
+        "Evaluate an expression in the first frame of the stopped thread.",
+        &[
+            must("expression", "Java or Kotlin, as in the code there"),
+            may("session", "Default: the only one"),
+        ],
+    ),
+    // --- tests and build
+    tool(
+        "tests",
+        "test",
+        Free,
+        "List tests",
+        "Test classes and methods of a project (JUnit, Kotest, TestNG).",
+        &[
+            may("file", "Only of this file"),
+            may("text", "Only with this in the name"),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "test_run",
+        "test",
+        Act,
+        "Run tests",
+        "Run tests with the project's build tool and wait for the result: only the failures are told in full. The person sees them in the test view.",
+        &[
+            list(
+                "tests",
+                "com.shop.PriceTest or com.shop.PriceTest#rounds; default: all",
+            ),
+            may("module", "Module of the build they are in"),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "build",
+        "test",
+        Free,
+        "Read the build",
+        "Modules, dependencies and source folders of a Maven or Gradle project.",
+        &[
+            may("module", "Only this module"),
+            may("text", "Only dependencies with this in the name"),
+            PROJECT,
+        ],
+    ),
+    // --- spring
+    tool(
+        "spring",
+        "spring",
+        Free,
+        "Read the Spring application",
+        "What a Spring application is made of, read from its code: beans, endpoints and clients, profiles and configuration files.",
+        &[
+            pick(
+                "part",
+                false,
+                "Default: a summary",
+                &["summary", "beans", "endpoints", "configs"],
+            ),
+            may("text", "Only entries with this text"),
+            LIMIT,
+            PROJECT,
+        ],
+    ),
+    tool(
+        "spring_values",
+        "spring",
+        Free,
+        "Read properties",
+        "Configuration properties in application.yml and .properties files, per profile. Secrets are left out.",
+        &[may("key", "Only keys with this text"), PROJECT],
+    ),
+    tool(
+        "spring_problems",
+        "spring",
+        Free,
+        "Problems of Spring",
+        "Missing or doubled beans, properties without a value, wrong mappings.",
+        &[PROJECT],
+    ),
+    tool(
+        "spring_callers",
+        "spring",
+        Free,
+        "Who calls an endpoint",
+        "Where an HTTP endpoint is served and called, across all projects of the session.",
+        &[
+            must("method", "GET, POST, …"),
+            must("path", "Path, such as /orders/{id}"),
+        ],
+    ),
+    tool(
+        "spring_entities",
+        "spring",
+        Free,
+        "List entities",
+        "JPA entities with their tables.",
+        &[PROJECT],
+    ),
+    // --- requests
+    tool(
+        "requests",
+        "requests",
+        Free,
+        "List requests",
+        "HTTP requests that the person kept, and the names of the environments. Secrets are left out.",
+        &[PROJECT],
+    ),
+    on(
+        "url",
+        tool(
+            "request_send",
+            "requests",
+            Look,
+            "Send a request",
+            "Send an HTTP request and get status, headers and body. For an application that runs in the IDE give `run` and only the path as url.",
+            &[
+                pick(
+                    "method",
+                    false,
+                    "Default: GET",
+                    &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+                ),
+                must("url", "Address, or a path with `run`"),
+                may("run", "Name of a running application, from `runs`"),
+                arg("headers", Kind::Names, false, "Headers", &[]),
+                may("body", "Body, as text or JSON"),
+                may("environment", "Fills {{names}} from this environment"),
+                PROJECT,
+            ],
+        ),
+    ),
+    // --- kafka
+    tool(
+        "kafka_clusters",
+        "kafka",
+        Free,
+        "List Kafka clusters",
+        "The Kafka connections of the person, by name.",
+        &[],
+    ),
+    on(
+        "cluster",
+        tool(
+            "kafka_topics",
+            "kafka",
+            Look,
+            "Read Kafka topics",
+            "Topics of a cluster; with `topic`, one with partitions, offsets and settings.",
+            &[
+                CLUSTER,
+                may("topic", "Only this one, in full"),
+                may("text", "Only topics with this in the name"),
+            ],
+        ),
+    ),
+    on(
+        "cluster",
+        tool(
+            "kafka_groups",
+            "kafka",
+            Look,
+            "Read consumer groups",
+            "Consumer groups of a cluster; with `group`, its lag for each partition.",
+            &[CLUSTER, may("group", "Only this one, with its lag")],
+        ),
+    ),
+    on(
+        "cluster",
+        tool(
+            "kafka_messages",
+            "kafka",
+            Look,
+            "Read messages",
+            "Read messages of a topic without moving any group. Decodes JSON, Avro and Protobuf with the schema registry.",
+            &[
+                CLUSTER,
+                must("topic", "Topic"),
+                pick("from", false, "Default: latest", &["latest", "beginning"]),
+                may("text", "Only with this in key, value or headers"),
+                may("key", "Only with this key"),
+                number("limit", "Most messages. Default: 10"),
+            ],
+        ),
+    ),
+    on(
+        "cluster",
+        tool(
+            "kafka_send",
+            "kafka",
+            Act,
+            "Send a message",
+            "Send one message to a topic. The connection must allow writing.",
+            &[
+                CLUSTER,
+                must("topic", "Topic"),
+                may("key", "Key"),
+                must("value", "Value, as text or JSON"),
+                arg("headers", Kind::Names, false, "Headers", &[]),
+            ],
+        ),
+    ),
+    tool(
+        "kafka_links",
+        "kafka",
+        Free,
+        "Who uses topics",
+        "Which code of the session's projects sends to and listens on which topic.",
+        &[may("topic", "Only this topic")],
+    ),
+    // --- containers
+    tool(
+        "containers",
+        "containers",
+        Look,
+        "Read containers",
+        "Containers on this computer with image, state and ports; with `name`, one in full.",
+        &[
+            may("name", "Only this one, in full"),
+            yes("all", "Also those that do not run"),
+        ],
+    ),
+    tool(
+        "container_logs",
+        "containers",
+        Look,
+        "Read container logs",
+        "Newest log lines of a container.",
+        &[
+            must("name", "Name or id"),
+            may("text", "Only lines with this text"),
+            number("limit", "Most lines. Default: 200"),
+        ],
+    ),
+    tool(
+        "container_do",
+        "containers",
+        Act,
+        "Change a container",
+        "Start, stop or restart a container.",
+        &[
+            must("name", "Name or id"),
+            pick("do", true, "What", &["start", "stop", "restart"]),
+        ],
+    ),
+    // --- databases
+    tool(
+        "databases",
+        "database",
+        Free,
+        "List databases",
+        "The database connections of the person and of the projects, by name.",
+        &[],
+    ),
+    on(
+        "database",
+        tool(
+            "database_tables",
+            "database",
+            Look,
+            "Read tables",
+            "Tables of a database; with `table`, its columns, keys and indexes.",
+            &[
+                DATABASE,
+                may("table", "Only this one, in full; schema.table"),
+                may("text", "Only tables with this in the name"),
+            ],
+        ),
+    ),
+    on(
+        "database",
+        tool(
+            "database_query",
+            "database",
+            Look,
+            "Query a database",
+            "Run one query that only reads. Give a limit in the SQL where it matters.",
+            &[
+                DATABASE,
+                must("sql", "One statement: select, with, explain, show"),
+                number("limit", "Most rows. Default: 50"),
+            ],
+        ),
+    ),
+    on(
+        "database",
+        tool(
+            "database_change",
+            "database",
+            Always,
+            "Change a database",
+            "Run statements that change data or tables, in one transaction. The connection must allow writing.",
+            &[
+                DATABASE,
+                arg("sql", Kind::List, true, "The statements, in order", &[]),
+            ],
+        ),
+    ),
+    // --- kubernetes
+    tool(
+        "kube_clusters",
+        "kubernetes",
+        Free,
+        "List clusters",
+        "The Kubernetes connections of the person. Give the name of one to the other kube tools.",
+        &[],
+    ),
+    on(
+        "cluster",
+        tool(
+            "kube_overview",
+            "kubernetes",
+            Look,
+            "Read workloads",
+            "Workloads and pods of a cluster: state, image, restarts and why a pod does not run. Start here when something is broken.",
+            &[
+                CLUSTER,
+                NAMESPACE,
+                may("text", "Only with this in the name"),
+                yes("namespaces", "Only list the namespaces"),
+            ],
+        ),
+    ),
+    on(
+        "cluster",
+        tool(
+            "kube_things",
+            "kubernetes",
+            Look,
+            "Read what is in a cluster",
+            "Events, network (services, ingresses, policies), config (names of config maps and secrets) or limits (quotas, autoscalers).",
+            &[
+                CLUSTER,
+                NAMESPACE,
+                pick(
+                    "part",
+                    true,
+                    "Which",
+                    &["events", "network", "config", "limits"],
+                ),
+                may("text", "Only with this text"),
+                LIMIT,
+            ],
+        ),
+    ),
+    on(
+        "cluster",
+        tool(
+            "kube_describe",
+            "kubernetes",
+            Look,
+            "Describe a thing",
+            "One thing of a cluster: as `describe` or `yaml`, the `data` of a config map, or the `network` or `limits` around a pod or workload. Values of secrets are never shown.",
+            &[
+                CLUSTER,
+                NAMESPACE,
+                must("kind", "Pod, Deployment, Service, ConfigMap, …"),
+                must("name", "Its name"),
+                pick(
+                    "what",
+                    false,
+                    "Default: describe",
+                    &["describe", "yaml", "data", "network", "limits"],
+                ),
+            ],
+        ),
+    ),
+    on(
+        "cluster",
+        tool(
+            "kube_logs",
+            "kubernetes",
+            Look,
+            "Read pod logs",
+            "Newest log lines of a pod, or of all pods that a selector fits.",
+            &[
+                CLUSTER,
+                NAMESPACE,
+                may("pod", "Pod"),
+                may("selector", "Labels instead: app=shop"),
+                may("container", "Container of the pod"),
+                yes("previous", "Of the container before it was started again"),
+                may("text", "Only lines with this text"),
+                number("limit", "Newest lines to look at. Default: 200"),
+            ],
+        ),
+    ),
+    // --- history
+    tool(
+        "history",
+        "history",
+        Free,
+        "Read the history",
+        "What was done in the IDE: runs, commits, sent messages, changes of agents and notes, newest first.",
+        &[
+            may("ticket", "Only of this ticket"),
+            may("since", "Date, such as 2026-01-31"),
+            LIMIT,
+        ],
+    ),
+];
+
+/// A tool by its name.
+pub(crate) fn find(name: &str) -> Option<&'static Tool> {
+    TOOLS.iter().find(|t| t.name == name)
+}
+
+impl Tool {
+    /// Its parameters as JSON Schema.
+    fn schema(&self) -> Value {
+        let mut all = Map::new();
+        for a in self.args {
+            let mut p = match a.kind {
+                Kind::Text => json!({ "type": "string" }),
+                Kind::Number => json!({ "type": "integer", "minimum": 0 }),
+                Kind::Yes => json!({ "type": "boolean" }),
+                Kind::List => json!({ "type": "array", "items": { "type": "string" } }),
+                Kind::Names => {
+                    json!({ "type": "object", "additionalProperties": { "type": "string" } })
+                }
+            };
+            p["description"] = json!(a.about);
+            if !a.one_of.is_empty() {
+                p["enum"] = json!(a.one_of);
+            }
+            all.insert(a.name.to_owned(), p);
+        }
+        let must: Vec<&str> = self
+            .args
+            .iter()
+            .filter(|a| a.must)
+            .map(|a| a.name)
+            .collect();
+        json!({ "type": "object", "properties": all, "required": must, "additionalProperties": false })
+    }
+
+    /// The tool as MCP tells it.
+    pub(crate) fn told(&self) -> Value {
+        json!({
+            "name": self.name,
+            "title": self.title,
+            "description": self.about,
+            "inputSchema": self.schema(),
+            "annotations": {
+                "title": self.title,
+                "readOnlyHint": self.need <= Need::Look,
+                "destructiveHint": self.need == Need::Always,
+                "openWorldHint": self.need != Need::Free,
+            },
+        })
+    }
+
+    /// Checks what an agent gave; a number written as text is taken as one.
+    pub(crate) fn take(&self, given: Value) -> Result<Map<String, Value>, String> {
+        let mut given = match given {
+            Value::Object(m) => m,
+            Value::Null => Map::new(),
+            _ => return Err("the arguments are not an object".to_owned()),
+        };
+        let mut out = Map::new();
+        for a in self.args {
+            let v = given.remove(a.name).unwrap_or(Value::Null);
+            let v = match (a.kind, v) {
+                (_, Value::Null) => Value::Null,
+                (Kind::Text, Value::String(s)) if s.trim().is_empty() => Value::Null,
+                (Kind::Text, v @ Value::String(_)) => v,
+                (Kind::Text, v @ (Value::Number(_) | Value::Bool(_))) => json!(v.to_string()),
+                // A body or a value given as JSON and not as its text.
+                (Kind::Text, v) if matches!(a.name, "body" | "value") => json!(v.to_string()),
+                (Kind::Number, v) => {
+                    let n = v
+                        .as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()));
+                    json!(n.ok_or_else(|| format!("`{}` is a whole number", a.name))?)
+                }
+                (Kind::Yes, v @ Value::Bool(_)) => v,
+                (Kind::Yes, Value::String(s)) if s == "true" || s == "false" => {
+                    json!(s == "true")
+                }
+                (Kind::List, Value::String(s)) => json!([s]),
+                (Kind::List, Value::Array(l)) if l.iter().all(Value::is_string) => json!(l),
+                (Kind::Names, Value::Object(m)) => Value::Object(
+                    m.into_iter()
+                        .map(|(k, v)| match v {
+                            Value::String(_) => (k, v),
+                            v => (k, json!(v.to_string())),
+                        })
+                        .collect(),
+                ),
+                _ => return Err(format!("`{}` has the wrong form", a.name)),
+            };
+            if v.is_null() {
+                if a.must {
+                    return Err(format!("`{}` is missing: {}", a.name, a.about));
+                }
+                continue;
+            }
+            if !a.one_of.is_empty() && !a.one_of.iter().any(|o| v == *o) {
+                return Err(format!("`{}` is one of: {}", a.name, a.one_of.join(", ")));
+            }
+            out.insert(a.name.to_owned(), v);
+        }
+        if let Some(k) = given.keys().next() {
+            let known: Vec<&str> = self.args.iter().map(|a| a.name).collect();
+            return Err(format!(
+                "`{k}` is not known here; there is: {}",
+                known.join(", ")
+            ));
+        }
+        Ok(out)
+    }
+
+    /// What a call is about, in one line: "Read messages: orders".
+    pub(crate) fn says(&self, args: &Map<String, Value>) -> String {
+        const SHOWN: &[&str] = &[
+            "do",
+            "how",
+            "method",
+            "name",
+            "kind",
+            "text",
+            "topic",
+            "group",
+            "table",
+            "pod",
+            "selector",
+            "file",
+            "tests",
+            "path",
+            "url",
+            "part",
+            "expression",
+            "commit",
+            "number",
+        ];
+        let word = |k: &&str| -> Option<String> {
+            let known = self.args.iter().any(|a| a.name == *k);
+            match args.get(*k).filter(|_| known)? {
+                Value::String(s) => Some(crate::session::title_of(s)),
+                Value::Number(n) => Some(n.to_string()),
+                Value::Array(l) => {
+                    let first = l.first()?.as_str()?.to_owned();
+                    Some(match l.len() {
+                        1 => first,
+                        n => format!("{first} and {} more", n - 1),
+                    })
+                }
+                _ => None,
+            }
+        };
+        let about: Vec<String> = SHOWN.iter().filter_map(word).collect();
+        let at = args
+            .get(self.at)
+            .and_then(Value::as_str)
+            .filter(|_| !matches!(self.at, "" | "url"));
+        let mut s = self.title.to_owned();
+        if !about.is_empty() {
+            s = format!("{s}: {}", about.join(" "));
+        }
+        if let Some(at) = at {
+            s = format!("{s} ({at})");
+        }
+        s
+    }
+
+    /// The whole of what will be done, where one line does not say it.
+    pub(crate) fn whole(&self, args: &Map<String, Value>) -> Option<String> {
+        let text = |k: &str| args.get(k).and_then(Value::as_str);
+        let key = match self.name {
+            "database_query" => "sql",
+            "database_change" => {
+                let l: Vec<&str> = args
+                    .get("sql")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                return Some(l.join(";\n"));
+            }
+            "git_commit" => "message",
+            "kafka_send" => "value",
+            "request_send" => "body",
+            "debug_evaluate" => "expression",
+            _ => return None,
+        };
+        text(key).map(str::to_owned)
+    }
+
+    /// Its kind of step, as ACP names them, for the list of what was done.
+    pub(crate) fn step(&self) -> &'static str {
+        match (self.need, self.group) {
+            (Need::Free, "code") => "search",
+            (Need::Free | Need::Look, _) => "read",
+            _ => "execute",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_is_whole() {
+        let mut names = std::collections::HashSet::new();
+        for t in TOOLS {
+            assert!(names.insert(t.name), "{} twice", t.name);
+            assert!(GROUPS.iter().any(|g| g.key == t.group), "{}", t.group);
+            assert!(t.at.is_empty() || t.args.iter().any(|a| a.name == t.at));
+            assert!(t.name.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+            assert_eq!(t.told()["inputSchema"]["type"], "object");
+        }
+        for g in GROUPS {
+            assert!(TOOLS.iter().any(|t| t.group == g.key), "{} is empty", g.key);
+        }
+        // What an agent has to carry around stays small.
+        let size: usize = TOOLS.iter().map(|t| t.told().to_string().len()).sum();
+        assert!(size < 40_000, "{size}");
+    }
+
+    #[test]
+    fn arguments_are_checked() {
+        let t = find("kafka_messages").unwrap();
+        let ok = json!({ "cluster": "a", "topic": "t", "limit": "5", "text": "" });
+        let got = t.take(ok).unwrap();
+        assert_eq!(got["limit"], 5);
+        assert!(!got.contains_key("text"));
+        assert!(
+            t.take(json!({ "cluster": "a" }))
+                .unwrap_err()
+                .contains("topic")
+        );
+        let odd = json!({ "cluster": "a", "topic": "t", "from": "monday" });
+        assert!(t.take(odd).unwrap_err().contains("latest, beginning"));
+        let odd = json!({ "cluster": "a", "topic": "t", "offset": 3 });
+        assert!(t.take(odd).unwrap_err().contains("`offset` is not known"));
+        let body = find("request_send").unwrap();
+        let got = body
+            .take(json!({ "url": "http://a", "body": { "n": 1 } }))
+            .unwrap();
+        assert_eq!(got["body"], "{\"n\":1}");
+    }
+
+    #[test]
+    fn a_call_is_told_in_a_line() {
+        let says = |n: &str, v: Value| {
+            let t = find(n).unwrap();
+            t.says(&t.take(v).unwrap())
+        };
+        assert_eq!(
+            says(
+                "kafka_messages",
+                json!({ "cluster": "Shop", "topic": "orders" })
+            ),
+            "Read messages: orders (Shop)"
+        );
+        assert_eq!(
+            says("container_do", json!({ "name": "db", "do": "stop" })),
+            "Change a container: stop db"
+        );
+        assert_eq!(says("projects", Value::Null), "List projects");
+    }
+}

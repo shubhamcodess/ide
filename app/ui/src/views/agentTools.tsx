@@ -1,0 +1,151 @@
+/** Settings, Agents: which tools of the app agents get, and what is asked first. */
+import { createResource, createSignal, For, Show } from "solid-js";
+import { call } from "../core/rpc";
+import { Icon } from "../kit/icons";
+import { Select } from "../kit/Select";
+import { Group, Line, OnOff } from "./agentParts";
+
+type Need = "free" | "look" | "act" | "always";
+interface Tool {
+  name: string;
+  title: string;
+  about: string;
+  need: Need;
+}
+export interface Tools {
+  key: string;
+  title: string;
+  about: string;
+  mode: string;
+  tools: Tool[];
+}
+export interface PageParts {
+  read: (key: string) => unknown;
+  locked: (key: string) => boolean;
+  save: (key: string, value: unknown) => Promise<boolean>;
+}
+
+/** What one can choose for a group: only what makes a difference there. */
+export function choicesOf(tools: Pick<Tool, "need">[]) {
+  const has = (n: Need) => tools.some((t) => t.need === n);
+  const asks = has("look") || has("act") || has("always");
+  return [
+    { value: "off", label: "Off" },
+    { value: "ask", label: asks ? "Ask" : "On" },
+    ...(has("look") && (has("act") || has("always"))
+      ? [{ value: "look", label: "Look freely, ask to change" }]
+      : has("look")
+        ? [{ value: "look", label: "Allow" }]
+        : []),
+    ...(has("act") ? [{ value: "allow", label: "Allow" }] : []),
+  ];
+}
+/** Whether a tool asks first, as its group is set. */
+export function asksFor(need: Need, mode: string): string {
+  if (mode === "off") return "Off";
+  if (need === "always") return "Always asks";
+  if (need === "free" || mode === "allow" || (need === "look" && mode === "look"))
+    return "Does not ask";
+  return need === "look" ? "Asks once a session" : "Asks";
+}
+
+export function AgentTools(props: PageParts) {
+  // Without an answer the rest of the page stays.
+  const [groups] = createResource(() =>
+    call<{ groups: Tools[] }>("ai.tools", {}).then(
+      (r) => r.groups,
+      () => [],
+    ),
+  );
+  const [open, setOpen] = createSignal("");
+  const on = () => props.read("ai.tools.enabled") !== false;
+  const mode = (g: Tools) => {
+    const set = props.read(`ai.tools.${g.key}`);
+    const all = choicesOf(g.tools).map((c) => c.value);
+    const now = typeof set === "string" ? set : "ask";
+    if (all.includes(now)) return now;
+    // A choice that means the same here as the nearest one.
+    return now === "allow" ? (all.at(-1) ?? "ask") : now === "look" ? "ask" : "off";
+  };
+  return (
+    <Group title="Tools of this app for agents">
+      <Line
+        title="Agents may use this app's tools"
+        says="Search, run, debug, databases, clusters: in place of commands in a terminal. Passwords are never shown to them, and each use is written down."
+        locked={props.locked("ai.tools.enabled")}
+      >
+        <OnOff
+          label="Agents may use this app's tools"
+          on={on()}
+          off={props.locked("ai.tools.enabled")}
+          set={(v) => void props.save("ai.tools.enabled", v)}
+        />
+      </Line>
+      <Show when={on()}>
+        <For each={groups()}>
+          {(g) => (
+            <>
+              <Line title={g.title} says={g.about} locked={props.locked(`ai.tools.${g.key}`)}>
+                <button
+                  type="button"
+                  class="link agents-more"
+                  aria-expanded={open() === g.key}
+                  aria-label={`Tools of ${g.title}`}
+                  onClick={() => setOpen(open() === g.key ? "" : g.key)}
+                >
+                  {g.tools.length} {g.tools.length === 1 ? "tool" : "tools"}
+                  <Icon name="chevron" size={12} class={open() === g.key ? "" : "turn-right"} />
+                </button>
+                <Show
+                  when={!props.locked(`ai.tools.${g.key}`)}
+                  fallback={
+                    <span class="meta">
+                      {choicesOf(g.tools).find((c) => c.value === mode(g))?.label}
+                    </span>
+                  }
+                >
+                  <Select
+                    label={`${g.title} for agents`}
+                    value={mode(g)}
+                    options={choicesOf(g.tools)}
+                    onChange={(v) => void props.save(`ai.tools.${g.key}`, v)}
+                  />
+                </Show>
+              </Line>
+              <Show when={open() === g.key}>
+                <ul class="agents-tools" aria-label={`Tools of ${g.title}`}>
+                  <For each={g.tools}>
+                    {(t) => (
+                      <li>
+                        <span class="grow" title={t.about}>
+                          {t.title}
+                        </span>
+                        <code>{t.name}</code>
+                        <span class="meta agents-need">{asksFor(t.need, mode(g))}</span>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
+            </>
+          )}
+        </For>
+        <p class="meta agents-note">
+          What changes something in production is always asked, whatever is chosen here.
+        </p>
+        <Line
+          title="Agents that run outside this app"
+          says="A program that starts this app's MCP server by itself, such as an agent in your own terminal."
+          locked={props.locked("ai.tools.outside")}
+        >
+          <OnOff
+            label="Agents that run outside this app"
+            on={props.read("ai.tools.outside") === true}
+            off={props.locked("ai.tools.outside")}
+            set={(v) => void props.save("ai.tools.outside", v)}
+          />
+        </Line>
+      </Show>
+    </Group>
+  );
+}

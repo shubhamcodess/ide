@@ -230,3 +230,53 @@ async fn a_folder_moves_a_waiting_shell_but_not_a_running_program() {
     call(&k, "terminal.close", json!({ "id": id })).await;
     k.shutdown().await.unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_is_typed_and_its_output_read_when_it_ends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    // The own shell of whoever runs the test, as the window opens it.
+    let open = call(
+        &k,
+        "terminal.open",
+        json!({ "cwd": tmp.path(), "cols": 200 }),
+    )
+    .await;
+    let id = open["id"].as_u64().unwrap();
+    call(&k, "terminal.said", json!({ "id": id, "wait_ms": 10000 })).await;
+    let r = call(
+        &k,
+        "terminal.run",
+        json!({ "id": id, "text": "echo one\nsleep 1; echo t$((1+1))o\u{3}\n" }),
+    )
+    .await;
+    let busy = k
+        .handle()
+        .plugins()
+        .invoke("terminal.run", json!({ "id": id, "text": " \n" }))
+        .await;
+    assert!(busy.unwrap_err().to_string().contains("no command"));
+    let said = call(
+        &k,
+        "terminal.said",
+        json!({ "id": id, "from": r["from"], "wait_ms": 20000 }),
+    )
+    .await;
+    let text = said["text"].as_str().unwrap();
+    assert!(text.lines().any(|l| l == "one"), "{text:?}");
+    assert!(text.lines().any(|l| l == "t2o"), "{text:?}");
+    assert_eq!(said["busy"], false);
+    call(&k, "terminal.run", json!({ "id": id, "text": "sleep 30" })).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let busy = k
+        .handle()
+        .plugins()
+        .invoke("terminal.run", json!({ "id": id, "text": "ls" }))
+        .await;
+    assert!(
+        busy.unwrap_err()
+            .to_string()
+            .contains("something else runs")
+    );
+}

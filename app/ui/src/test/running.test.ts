@@ -139,6 +139,8 @@ describe("the debugger's words", () => {
       text: "Item[a]",
       kind: "",
     });
+    // Spring stands in front of the class: its zeros say nothing.
+    expect(sayValue({ value: "com.live.Shop$$SpringCGLIB$$0@44" }).type).toBe("Shop proxy@44");
     expect(sayValue({ value: '"tea"' }).kind).toBe("string");
     expect(sayValue({ value: "-2.5" }).kind).toBe("number");
     expect(sayValue({ value: "null" }).kind).toBe("word");

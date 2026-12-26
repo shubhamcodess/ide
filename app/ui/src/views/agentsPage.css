@@ -41,3 +41,44 @@
   vertical-align: -2px;
   color: var(--c-ok);
 }
+.agents-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.agents-note {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+}
+.agents-tools {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-4) var(--sp-3) calc(var(--sp-4) * 2);
+  list-style: none;
+}
+.agents-tools li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-4);
+  min-height: 24px;
+}
+.agents-tools code {
+  color: var(--c-fg-2);
+}
+.agents-need {
+  width: 150px;
+}
+.agents-form textarea {
+  height: auto;
+  min-height: 64px;
+  padding-block: var(--sp-2);
+  resize: vertical;
+}
+.agents-form p.meta {
+  margin: var(--sp-2) 0 0;
+}
+.agents-form textarea:not(.mono) {
+  font-family: inherit;
+}
+.agents-form .select {
+  min-width: 260px;
+}

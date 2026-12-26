@@ -277,6 +277,24 @@ pub(crate) fn read(root: &Path, rel: &str) -> R<FileText> {
     })
 }
 
+/// What stands at whole paths: size and time of change, null where there is
+/// nothing. Nothing is read.
+pub(crate) fn here(paths: &[std::path::PathBuf]) -> Value {
+    const MOST: usize = 200;
+    let one = |p: &std::path::PathBuf| {
+        let m = p.is_absolute().then(|| std::fs::metadata(p).ok()).flatten();
+        m.map_or(Value::Null, |m| {
+            let at = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            json!({ "size": m.len(), "dir": m.is_dir(), "modified": at })
+        })
+    };
+    json!(paths.iter().take(MOST).map(one).collect::<Vec<_>>())
+}
+
 /// A picture as a `data:` address, for pages that show it; null where the
 /// file is no picture or a very large one.
 pub(crate) fn picture(root: &Path, rel: &str) -> R<serde_json::Value> {

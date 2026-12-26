@@ -85,6 +85,15 @@ async fn pictures_of_a_document_come_as_data() {
     let got = call(&k, "file.picture", at("a.PNG")).await;
     assert_eq!(got["data"], "data:image/png;base64,YWJj");
     // Not a way to read other files.
+    let here = call(
+        &k,
+        "file.here",
+        json!({ "paths": [repo.join("a.PNG"), repo, repo.join("no.png"), "a.PNG"] }),
+    )
+    .await;
+    assert!(here[0]["size"].as_u64() > Some(0) && here[0]["modified"].is_u64());
+    assert_eq!(here[1]["dir"], true);
+    assert!(here[2].is_null() && here[3].is_null(), "{here}");
     let text = call(&k, "file.picture", at("notes.txt")).await;
     assert!(text["data"].is_null());
 }

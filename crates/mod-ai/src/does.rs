@@ -1,0 +1,2184 @@
+//! What each tool of the IDE does (ADR-0101): the commands of the modules it
+//! asks, and the short answer an agent gets.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use plugin_sdk::{Attribution, ModuleContext};
+use serde_json::{Map, Value, json};
+
+use crate::acp::inside;
+
+/// Most characters of an answer.
+const MOST: usize = 40_000;
+/// What a language server may take that has to start first.
+const SERVER_WAIT_MS: u64 = 60_000;
+/// How long an application may take to its port once it runs.
+const PORT_WAIT: Duration = Duration::from_secs(90);
+/// Last lines that say why an application ended.
+const LAST_LINES: usize = 15;
+/// How long a program that was told to go on may take to its next stop.
+const STEP_WAIT_MS: u64 = 15_000;
+const TESTS_AT_MOST: Duration = Duration::from_secs(60 * 60);
+
+const NONE_LENT: &str = "No terminal is lent to this session. The person lends one by running a command of yours in it, or from the menu of a terminal.";
+
+type R<T> = Result<T, String>;
+
+/// One call of a tool.
+pub(crate) struct Do<'a> {
+    pub(crate) ctx: &'a ModuleContext,
+    pub(crate) who: Attribution,
+    /// The folders of the session.
+    pub(crate) roots: Vec<PathBuf>,
+    pub(crate) args: Map<String, Value>,
+    /// The terminals the person lent to the session.
+    pub(crate) terminals: Vec<u64>,
+}
+
+/// A connection: how its module names it, its name, and whether it is
+/// production.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct At {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) production: bool,
+}
+
+fn s<'v>(v: &'v Value, k: &str) -> &'v str {
+    v[k].as_str().unwrap_or_default()
+}
+
+fn rows<'v>(v: &'v Value, k: &str) -> &'v [Value] {
+    v[k].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn has(v: &Value, text: &str) -> bool {
+    text.is_empty() || v.to_string().to_lowercase().contains(&text.to_lowercase())
+}
+
+/// Leaves out what says nothing, and what only a screen needs.
+pub(crate) fn tidy(v: Value) -> Value {
+    const DULL: &[&str] = &["elapsed_ms", "color", "fingerprint", "rev", "seq"];
+    match v {
+        Value::Object(m) => Value::Object(
+            m.into_iter()
+                .filter(|(k, _)| !DULL.contains(&k.as_str()))
+                .map(|(k, v)| (k, tidy(v)))
+                .filter(|(_, v)| match v {
+                    Value::Null => false,
+                    Value::String(s) => !s.is_empty(),
+                    Value::Array(a) => !a.is_empty(),
+                    Value::Object(o) => !o.is_empty(),
+                    _ => true,
+                })
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.into_iter().map(tidy).collect()),
+        v => v,
+    }
+}
+
+/// Cuts an answer that is too long and says so.
+pub(crate) fn short(mut text: String) -> String {
+    if text.len() <= MOST {
+        return text;
+    }
+    let all = text.len();
+    let mut end = MOST;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    let _ = write!(
+        text,
+        "\n[cut here: {} more characters; ask for less, with a name, a text or a limit]",
+        all - end
+    );
+    text
+}
+
+/// The first entries of a list, and how many there are besides.
+fn few(list: Vec<Value>, most: usize) -> (Vec<Value>, usize) {
+    let more = list.len().saturating_sub(most);
+    (list.into_iter().take(most).collect(), more)
+}
+
+fn and_more(out: &mut String, more: usize) {
+    if more > 0 {
+        let _ = writeln!(out, "[and {more} more]");
+    }
+}
+
+/// Changes as the text that everybody knows.
+fn patch(files: &[Value]) -> String {
+    let mut out = String::new();
+    for f in files {
+        let path = s(f, "path");
+        let old = f["old_path"].as_str().unwrap_or(path);
+        let _ = writeln!(out, "--- {old}\n+++ {path}");
+        if f["binary"] == true {
+            out.push_str("(binary)\n");
+        }
+        for h in rows(f, "hunks") {
+            let _ = writeln!(
+                out,
+                "@@ -{},{} +{},{} @@ {}",
+                h["old_start"],
+                h["old_lines"],
+                h["new_start"],
+                h["new_lines"],
+                s(h, "section")
+            );
+            for l in rows(h, "lines") {
+                let _ = writeln!(out, "{}{}", s(l, "kind"), s(l, "text"));
+            }
+        }
+    }
+    out
+}
+
+fn outline(items: &[Value], depth: usize, out: &mut String) {
+    for i in items {
+        let line = i["selection"]["start"]["line"].as_u64().unwrap_or(0) + 1;
+        let _ = writeln!(
+            out,
+            "{:indent$}{line}: {} {}{}",
+            "",
+            s(i, "kind"),
+            s(i, "name"),
+            s(i, "detail"),
+            indent = depth * 2
+        );
+        outline(rows(i, "children"), depth + 1, out);
+    }
+}
+
+/// The column of a whole word in a line, in UTF-16 units.
+fn column(line: &str, name: &str) -> Option<usize> {
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    line.match_indices(name)
+        .find(|(at, _)| !line[..*at].ends_with(part) && !line[at + name.len()..].starts_with(part))
+        .map(|(at, _)| line[..at].encode_utf16().count())
+}
+
+fn severity(v: &Value) -> &'static str {
+    match v.as_u64() {
+        Some(1) => "error",
+        Some(2) => "warning",
+        _ => "note",
+    }
+}
+
+impl Do<'_> {
+    pub(crate) fn text(&self, k: &str) -> &str {
+        self.args.get(k).and_then(Value::as_str).unwrap_or_default()
+    }
+
+    fn given(&self, k: &str) -> Option<&Value> {
+        self.args.get(k)
+    }
+
+    fn yes(&self, k: &str) -> bool {
+        self.args.get(k) == Some(&Value::Bool(true))
+    }
+
+    fn number(&self, k: &str) -> Option<u64> {
+        self.args.get(k).and_then(Value::as_u64)
+    }
+
+    fn limit(&self, usual: usize) -> usize {
+        self.number("limit")
+            .and_then(|n| usize::try_from(n).ok())
+            .map_or(usual, |n| n.clamp(1, 1_000))
+    }
+
+    async fn ask(&self, command: &str, params: Value) -> R<Value> {
+        self.ctx
+            .invoke_as(&self.who, command, params)
+            .await
+            .map_err(|e| match e {
+                plugin_sdk::PluginError::Failed(m) => m,
+                e => e.to_string(),
+            })
+    }
+
+    /// The project that is meant.
+    fn root(&self) -> R<PathBuf> {
+        let first = self.roots.first().ok_or("this session has no folder")?;
+        let want = self.text("project");
+        if want.is_empty() {
+            return Ok(first.clone());
+        }
+        let is = |r: &&PathBuf| r.as_path() == Path::new(want) || name_of(r) == want;
+        if let Some(r) = self.roots.iter().find(is) {
+            return Ok(r.clone());
+        }
+        // A folder below one of them counts too, such as a service of many.
+        for r in &self.roots {
+            if let Ok(p) = inside(r, &r.join(want), true)
+                && p.is_dir()
+            {
+                return Ok(p);
+            }
+        }
+        let names: Vec<String> = self.roots.iter().map(|r| name_of(r)).collect();
+        Err(format!(
+            "this session has no project `{want}`; there is: {}",
+            names.join(", ")
+        ))
+    }
+
+    /// A file inside the folders of the session: its project, its path there
+    /// and the whole path.
+    fn file(&self) -> R<(PathBuf, String, PathBuf)> {
+        let given = Path::new(self.text("file"));
+        let mut tries = vec![self.root()?];
+        if self.text("project").is_empty() {
+            tries.clone_from(&self.roots);
+        }
+        let mut why = String::new();
+        for root in tries {
+            let whole = if given.is_absolute() {
+                given.to_path_buf()
+            } else {
+                root.join(given)
+            };
+            match inside(&root, &whole, true) {
+                Ok(p) => {
+                    let rel = p.strip_prefix(&root).unwrap_or(&p);
+                    let rel = rel.to_string_lossy().replace('\\', "/");
+                    return Ok((root, rel, p));
+                }
+                Err(e) => why = e,
+            }
+        }
+        Err(why)
+    }
+
+    /// A path as it is told: below its project, with the project's name when
+    /// there are several.
+    fn shown(&self, path: &str) -> String {
+        for r in &self.roots {
+            if let Ok(p) = Path::new(path).strip_prefix(r) {
+                let p = p.to_string_lossy();
+                return if self.roots.len() > 1 {
+                    format!("{}/{p}", name_of(r))
+                } else {
+                    p.into_owned()
+                };
+            }
+        }
+        path.to_owned()
+    }
+
+    fn joined(&self, v: &Value) -> String {
+        self.shown(&Path::new(s(v, "root")).join(s(v, "path")).to_string_lossy())
+    }
+
+    fn told(v: Value) -> String {
+        short(tidy(v).to_string())
+    }
+
+    /// Places of a language server with the text of their lines.
+    fn places(&self, list: &[Value]) -> String {
+        let mut read: std::collections::HashMap<&str, Vec<String>> =
+            std::collections::HashMap::new();
+        let mut out = String::new();
+        let (list, more) = few(list.to_vec(), self.limit(100));
+        for l in &list {
+            let line = l["range"]["start"]["line"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
+            let Some(path) = l["path"].as_str() else {
+                let uri = s(l, "uri");
+                let _ = writeln!(
+                    out,
+                    "in a library: {}",
+                    uri.split(['?', '=']).next().unwrap_or(uri)
+                );
+                continue;
+            };
+            let lines = read.entry(path).or_insert_with(|| {
+                std::fs::read_to_string(path)
+                    .map(|t| t.lines().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            });
+            let text = lines.get(line).map_or("", |t| t.trim());
+            let _ = writeln!(out, "{}:{}: {text}", self.shown(path), line + 1);
+        }
+        and_more(&mut out, more);
+        if out.is_empty() {
+            "Nothing found.".clone_into(&mut out);
+        }
+        out
+    }
+
+    /// The connection that a tool is told to use, if it names one.
+    pub(crate) async fn at(&self, group: &str) -> R<Option<At>> {
+        let (list, key, id) = match group {
+            "kubernetes" => (self.clusters().await?, "cluster", "name"),
+            "kafka" => (
+                rows(
+                    &self.ask("kafka.cluster.list", json!({})).await?,
+                    "clusters",
+                )
+                .to_vec(),
+                "cluster",
+                "name",
+            ),
+            "database" => (self.databases().await?, "database", "id"),
+            _ => return Ok(None),
+        };
+        let want = self.text(key);
+        if want.is_empty() {
+            return Ok(None);
+        }
+        let same = |v: &&Value| s(v, "name").eq_ignore_ascii_case(want) || s(v, id) == want;
+        let Some(c) = list.iter().find(same) else {
+            let names: Vec<&str> = list.iter().map(|c| s(c, "name")).collect();
+            return Err(format!(
+                "there is no connection `{want}`; there is: {}",
+                if names.is_empty() {
+                    "none yet, the person has to add one".to_owned()
+                } else {
+                    names.join(", ")
+                }
+            ));
+        };
+        Ok(Some(At {
+            id: s(c, id).to_owned(),
+            name: s(c, "name").to_owned(),
+            production: c["production"] == true,
+        }))
+    }
+
+    async fn clusters(&self) -> R<Vec<Value>> {
+        Ok(rows(&self.ask("kube.list", json!({})).await?, "connections").to_vec())
+    }
+
+    async fn databases(&self) -> R<Vec<Value>> {
+        let v = self.ask("db.list", json!({ "roots": self.roots })).await?;
+        Ok(rows(&v, "connections").to_vec())
+    }
+
+    // --- code ----------------------------------------------------------------
+
+    async fn projects(&self) -> R<String> {
+        let mut out = Vec::new();
+        for r in &self.roots {
+            let (git, build) = tokio::join!(
+                self.ask("git.status", json!({ "root": r })),
+                self.ask("build.model", json!({ "path": r }))
+            );
+            let build = build.unwrap_or_default();
+            let modules: Vec<&Value> = rows(&build, "modules").iter().map(|m| &m["name"]).collect();
+            out.push(json!({
+                "project": name_of(r),
+                "folder": r,
+                "branch": git.ok().map(|g| g["branch"].clone()),
+                "build": build["tool"],
+                "build_files": build["build_files"],
+                "modules": modules,
+            }));
+        }
+        Ok(Self::told(json!(out)))
+    }
+
+    async fn search_text(&self) -> R<String> {
+        let v = self
+            .ask(
+                "search.text",
+                json!({
+                    "pattern": self.text("text"),
+                    "literal": !self.yes("regex"),
+                    "case_sensitive": self.yes("case"),
+                    "whole_word": self.yes("word"),
+                    "include": self.given("files").cloned().unwrap_or(json!([])),
+                    "max_results": self.limit(200),
+                    "max_per_file": 40,
+                    "roots": self.roots,
+                }),
+            )
+            .await?;
+        let mut out = String::new();
+        for f in rows(&v, "files") {
+            let path = self.joined(f);
+            let mut last = None;
+            for m in rows(f, "matches") {
+                let line = m["line"].as_u64().unwrap_or(0) + 1;
+                if last.replace(line) == Some(line) {
+                    continue;
+                }
+                let text: String = s(m, "text").trim().chars().take(300).collect();
+                let _ = writeln!(out, "{path}:{line}: {text}");
+            }
+        }
+        if out.is_empty() {
+            return Ok("Nothing found.".to_owned());
+        }
+        if v["truncated"] == true {
+            out.push_str("[there is more; narrow it with `files` or a longer text]\n");
+        }
+        Ok(short(out))
+    }
+
+    async fn named(&self, command: &str) -> R<Value> {
+        self.ask(
+            command,
+            json!({ "query": self.text("name"), "limit": self.limit(50), "roots": self.roots }),
+        )
+        .await
+    }
+
+    async fn outline(&self) -> R<String> {
+        let (root, path, _) = self.file()?;
+        let v = self
+            .ask("doc.open", json!({ "root": root, "path": path }))
+            .await?;
+        let _ = self.ask("doc.close", json!({ "id": v["id"] })).await;
+        let mut out = String::new();
+        outline(rows(&v, "outline"), 0, &mut out);
+        if out.is_empty() {
+            "No outline for this kind of file.".clone_into(&mut out);
+        }
+        Ok(short(out))
+    }
+
+    async fn symbol(&self) -> R<String> {
+        let (_, _, path) = self.file()?;
+        let line = self.number("line").unwrap_or(1).max(1) - 1;
+        let name = self.text("name");
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let at = usize::try_from(line)
+            .ok()
+            .and_then(|n| text.lines().nth(n))
+            .and_then(|l| column(l, name));
+        let Some(col) = at else {
+            let near = text
+                .lines()
+                .enumerate()
+                .filter(|(_, l)| column(l, name).is_some())
+                .min_by_key(|(n, _)| n.abs_diff(usize::try_from(line).unwrap_or(0)))
+                .map(|(n, _)| n + 1);
+            return Err(match near {
+                Some(n) => format!("`{name}` is not in line {}; it is in line {n}", line + 1),
+                None => format!("`{name}` is not in this file"),
+            });
+        };
+        let ask = json!({ "path": path, "line": line, "character": col });
+        match self.text("what") {
+            "about" => {
+                let v = self.ask("lsp.hover", ask).await?;
+                Ok(match s(&v, "text") {
+                    "" => "Nothing is known about it.".to_owned(),
+                    t => short(t.to_owned()),
+                })
+            }
+            "callers" => {
+                let v = self.ask("lsp.call_hierarchy", ask).await?;
+                let mut out = String::new();
+                for c in rows(&v, "results") {
+                    let i = &c["item"];
+                    let line = i["selection"]["start"]["line"].as_u64().unwrap_or(0) + 1;
+                    let _ = writeln!(
+                        out,
+                        "{}:{line}: {} {}",
+                        self.shown(s(i, "path")),
+                        s(i, "detail"),
+                        s(i, "name")
+                    );
+                }
+                if out.is_empty() {
+                    "Nobody calls it in the code that is known.".clone_into(&mut out);
+                }
+                Ok(short(out))
+            }
+            what => {
+                let command = match what {
+                    "definition" => "lsp.definition",
+                    "implementations" => "lsp.implementation",
+                    _ => "lsp.references",
+                };
+                let v = self.ask(command, ask).await?;
+                Ok(short(self.places(rows(&v, "locations"))))
+            }
+        }
+    }
+
+    async fn problems(&self) -> R<String> {
+        let (_, _, path) = self.file()?;
+        let v = self
+            .ask(
+                "lsp.diagnostics",
+                json!({ "path": path, "wait_ms": SERVER_WAIT_MS }),
+            )
+            .await?;
+        let mut out = String::new();
+        for d in rows(&v, "diagnostics") {
+            let line = d["range"]["start"]["line"].as_u64().unwrap_or(0) + 1;
+            let _ = writeln!(
+                out,
+                "{line}: {}: {}",
+                severity(&d["severity"]),
+                s(d, "message")
+            );
+        }
+        if v["current"] == false {
+            out.push_str("[the language server is not done with the newest text]\n");
+        }
+        if out.is_empty() {
+            "No problems.".clone_into(&mut out);
+        }
+        Ok(short(out))
+    }
+
+    // --- git -----------------------------------------------------------------
+
+    async fn git_diff(&self) -> R<String> {
+        let (from, to) = (self.given("from"), self.given("to"));
+        let path = if self.text("file").is_empty() {
+            None
+        } else {
+            // One that was deleted is no longer there.
+            Some(match self.file() {
+                Ok((_, rel, _)) => rel,
+                Err(_) => self.text("file").to_owned(),
+            })
+        };
+        let v = self
+            .ask(
+                "git.diff",
+                json!({ "root": self.root()?, "path": path, "staged": self.yes("staged"), "from": from, "to": to }),
+            )
+            .await?;
+        let text = patch(rows(&v, "files"));
+        Ok(if text.is_empty() {
+            "No changes.".to_owned()
+        } else {
+            short(text)
+        })
+    }
+
+    async fn git_log(&self) -> R<String> {
+        let path = if self.text("file").is_empty() {
+            None
+        } else {
+            Some(self.file()?.1)
+        };
+        let v = self
+            .ask(
+                "git.log",
+                json!({
+                    "root": self.root()?, "path": path, "limit": self.limit(30),
+                    "grep": self.given("text"), "changed": self.given("changed"),
+                    "author": self.given("author"), "since": self.given("since"),
+                    "rev": self.given("rev"),
+                }),
+            )
+            .await?;
+        let mut out = String::new();
+        for c in rows(&v, "commits") {
+            let sha: String = s(c, "sha").chars().take(10).collect();
+            let refs: Vec<&str> = rows(c, "refs").iter().filter_map(Value::as_str).collect();
+            let _ = write!(
+                out,
+                "{sha} {} {}: {}",
+                s(c, "date"),
+                s(c, "author"),
+                s(c, "subject")
+            );
+            if !refs.is_empty() {
+                let _ = write!(out, " ({})", refs.join(", "));
+            }
+            out.push('\n');
+        }
+        if out.is_empty() {
+            "No commits.".clone_into(&mut out);
+        }
+        Ok(short(out))
+    }
+
+    async fn git_show(&self) -> R<String> {
+        let v = self
+            .ask(
+                "git.show",
+                json!({ "root": self.root()?, "rev": self.text("commit") }),
+            )
+            .await?;
+        let c = &v["commit"];
+        Ok(short(format!(
+            "{} {} {}\n{}\n\n{}",
+            s(c, "sha"),
+            s(c, "date"),
+            s(c, "author"),
+            s(&v, "message"),
+            patch(rows(&v, "files"))
+        )))
+    }
+
+    async fn git_blame(&self) -> R<String> {
+        let (root, rel, path) = self.file()?;
+        let v = self
+            .ask("git.blame", json!({ "root": root, "path": rel }))
+            .await?;
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        let (from, to) = (
+            self.number("from").unwrap_or(1),
+            self.number("to").unwrap_or(u64::MAX),
+        );
+        let mut out = String::new();
+        let mut last = "";
+        for l in rows(&v, "lines") {
+            let n = l["line"].as_u64().unwrap_or(0);
+            if n < from || n > to {
+                continue;
+            }
+            let sha = s(l, "sha");
+            let c = &v["commits"][sha];
+            if sha != last {
+                last = sha;
+                let day = c["time"].as_i64().unwrap_or(0) / 86_400;
+                let head: String = sha.chars().take(10).collect();
+                let _ = writeln!(
+                    out,
+                    "# {head} {} {}: {}",
+                    date(day),
+                    s(c, "author"),
+                    s(c, "summary")
+                );
+            }
+            let at = usize::try_from(n.saturating_sub(1)).unwrap_or(usize::MAX);
+            let _ = writeln!(out, "{n}: {}", lines.get(at).unwrap_or(&""));
+        }
+        Ok(short(out))
+    }
+
+    /// What a command answers that wants the person themself.
+    fn refused(v: &Value) -> R<()> {
+        if let Some(b) = v["protected"].as_str() {
+            return Err(format!(
+                "the branch `{b}` is protected: make another branch, or the person does it"
+            ));
+        }
+        if v["confirm_required"] == true || v["blocked"].is_string() {
+            return Err(format!("not done: {}", tidy(v.clone())));
+        }
+        Ok(())
+    }
+
+    async fn git_commit(&self) -> R<String> {
+        let root = self.root()?;
+        if let Some(files) = self.given("files") {
+            let v = self
+                .ask("git.stage", json!({ "root": root, "paths": files }))
+                .await?;
+            Self::refused(&v)?;
+        }
+        let v = self
+            .ask(
+                "git.commit",
+                json!({ "root": root, "message": self.text("message") }),
+            )
+            .await?;
+        Self::refused(&v)?;
+        Ok(Self::told(v))
+    }
+
+    async fn pulls(&self) -> R<String> {
+        let root = self.root()?;
+        let Some(number) = self.number("number") else {
+            let v = self.ask("pulls.list", json!({ "roots": [root] })).await?;
+            return Ok(Self::told(v["repos"].clone()));
+        };
+        let one = json!({ "root": root, "number": number });
+        let (page, threads) = tokio::join!(
+            self.ask("pulls.get", one.clone()),
+            self.ask("pulls.threads", one)
+        );
+        let page = page?;
+        if page["pull"].is_null() {
+            return Err(s(&page["problem"], "message").to_owned());
+        }
+        Ok(Self::told(json!({
+            "pull": page["pull"],
+            "problem": page["problem"],
+            "threads": threads.ok().map(|t| t["threads"].clone()),
+        })))
+    }
+
+    // --- run and debug -------------------------------------------------------
+
+    /// Run settings of the projects of this session.
+    async fn profiles(&self) -> R<Vec<Value>> {
+        let v = self.ask("run.profile.list", json!({})).await?;
+        let mine = |p: &&Value| {
+            let root = Path::new(s(p, "root"));
+            self.roots
+                .iter()
+                .any(|r| root.starts_with(r) || r.starts_with(root) && root.is_absolute())
+        };
+        Ok(rows(&v, "profiles").iter().filter(mine).cloned().collect())
+    }
+
+    async fn running(&self) -> R<Vec<Value>> {
+        let (mine, all) = tokio::join!(self.profiles(), self.ask("run.list", json!({})));
+        let mine = mine?;
+        let all = all?;
+        Ok(rows(&all, "runs")
+            .iter()
+            .filter(|r| mine.iter().any(|p| p["run"] == r["run"]))
+            .cloned()
+            .collect())
+    }
+
+    async fn profile(&self, name: &str) -> R<Value> {
+        let all = self.profiles().await?;
+        if let Some(p) = all.iter().find(|p| p["run"] == name || p["name"] == name) {
+            return Ok(p.clone());
+        }
+        let names: Vec<&str> = all.iter().map(|p| s(p, "name")).collect();
+        if names.is_empty() {
+            return Err("the projects of this session have no run settings yet; the person adds one in the IDE".to_owned());
+        }
+        Err(format!(
+            "there is no run setting `{name}` in the projects of this session; there is: {}",
+            names.join(", ")
+        ))
+    }
+
+    async fn runs(&self) -> R<String> {
+        let (profiles, live) = tokio::join!(self.profiles(), self.running());
+        let live = live?;
+        let list: Vec<Value> = profiles?
+            .iter()
+            .map(|p| {
+                let run = live.iter().find(|r| r["run"] == p["run"]);
+                let run = run.cloned().unwrap_or_default();
+                json!({
+                    "name": p["name"], "project": self.shown(s(p, "root")), "kind": p["kind"],
+                    "main": p["main"], "module": p["module"], "status": p["status"],
+                    "ports": run["ports"], "debug_port": run["debug_port"],
+                    "uptime_ms": run["uptime_ms"], "ready_ms": run["ready_ms"],
+                    "exit": run["exit"], "memory_mb": run["rss_mb"],
+                })
+            })
+            .collect();
+        Ok(if list.is_empty() {
+            "No run settings in these projects yet.".to_owned()
+        } else {
+            Self::told(json!(list))
+        })
+    }
+
+    async fn run_start(&self) -> R<String> {
+        let p = self.profile(self.text("name")).await?;
+        let v = self
+            .ask(
+                "run.start",
+                json!({ "name": p["name"], "ws": p["ws"], "debug": self.yes("debug"), "wait": true }),
+            )
+            .await?;
+        let (live, came) = (self.lives(&p).await?, v["already_running"] == true);
+        let mut out = json!({
+            "name": p["name"], "status": live["status"], "ports": live["ports"],
+            "ready_ms": live["ready_ms"], "already_running": came, "exit": live["exit"],
+        });
+        if !matches!(s(&live, "status"), "running" | "starting") {
+            let logs = self.last_lines(&p).await?;
+            return Err(short(format!("it ended: {}\n{logs}", tidy(out))));
+        }
+        if self.yes("debug") {
+            out["debugger"] = match self.attach(&p, &live).await {
+                Ok(session) => json!(session),
+                Err(e) => json!(format!("not attached: {e}")),
+            };
+        }
+        Ok(Self::told(out))
+    }
+
+    /// A run once it has its port, or has ended; some never have one.
+    async fn lives(&self, p: &Value) -> R<Value> {
+        let began = Instant::now();
+        loop {
+            let v = self.ask("run.list", json!({})).await?;
+            let run = rows(&v, "runs").iter().find(|r| r["run"] == p["run"]);
+            let run = run.cloned().unwrap_or_default();
+            let open = run["ports"].as_object().is_some_and(|m| !m.is_empty());
+            let alive = matches!(s(&run, "status"), "running" | "starting");
+            // Whether it is to have one, only frameworks of the web tell.
+            let web = s(p, "kind") == "spring_boot";
+            let most = if web {
+                PORT_WAIT
+            } else {
+                Duration::from_secs(3)
+            };
+            if open || !alive || began.elapsed() > most {
+                return Ok(run);
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+    }
+
+    async fn last_lines(&self, p: &Value) -> R<String> {
+        let v = self
+            .ask(
+                "run.logs",
+                json!({ "run": p["run"], "name": p["name"], "ws": p["ws"], "limit": LAST_LINES * 10 }),
+            )
+            .await?;
+        // A long trace says why at its causes, not at its end.
+        let lines: Vec<&str> = rows(&v, "lines").iter().map(|l| s(l, "text")).collect();
+        let tail = lines.len().saturating_sub(LAST_LINES);
+        let telling = |l: &str| {
+            ["Caused by", "ERROR", "Exception", "Description:", "Action:"]
+                .iter()
+                .any(|w| l.contains(w))
+                && !l.trim_start().starts_with("at ")
+        };
+        let kept: Vec<&str> = lines
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| *i >= tail || telling(l))
+            .map(|(_, l)| *l)
+            .collect();
+        Ok(kept.join("\n"))
+    }
+
+    /// Attaches the debugger to a run, unless one is attached.
+    async fn attach(&self, p: &Value, live: &Value) -> R<String> {
+        let port = &live["debug_port"];
+        if !port.is_number() {
+            return Err("it runs without the debugger; stop it first".to_owned());
+        }
+        let all = self.sessions().await?;
+        let there = all
+            .iter()
+            .find(|d| &d["port"] == port && d["state"] == "attached");
+        if let Some(d) = there {
+            return Ok(s(d, "session").to_owned());
+        }
+        let v = self
+            .ask("debug.attach", json!({ "root": p["root"], "port": port }))
+            .await?;
+        Ok(s(&v, "session").to_owned())
+    }
+
+    /// The lent terminals that are still there.
+    async fn lent(&self) -> R<Vec<Value>> {
+        let v = self.ask("terminal.list", json!({})).await?;
+        let lent = |t: &&Value| {
+            t["id"]
+                .as_u64()
+                .is_some_and(|n| self.terminals.contains(&n))
+        };
+        Ok(rows(&v, "terminals").iter().filter(lent).cloned().collect())
+    }
+
+    async fn terminals(&self) -> R<String> {
+        let list: Vec<Value> = self
+            .lent()
+            .await?
+            .iter()
+            .map(|t| {
+                json!({
+                    "terminal": t["id"], "title": t["title"], "folder": self.shown(s(t, "cwd")),
+                    "runs_something": t["busy"], "ended": !t["running"].as_bool().unwrap_or(true),
+                })
+            })
+            .collect();
+        Ok(if list.is_empty() {
+            NONE_LENT.to_owned()
+        } else {
+            Self::told(json!(list))
+        })
+    }
+
+    /// The terminal that is meant: only ever a lent one.
+    async fn terminal(&self) -> R<u64> {
+        let ids: Vec<u64> = self
+            .lent()
+            .await?
+            .iter()
+            .filter_map(|t| t["id"].as_u64())
+            .collect();
+        match (
+            self.args.get("terminal").and_then(Value::as_u64),
+            ids.as_slice(),
+        ) {
+            (_, []) => Err(NONE_LENT.to_owned()),
+            (Some(n), _) if ids.contains(&n) => Ok(n),
+            (Some(n), _) => Err(format!("terminal {n} is not lent to this session")),
+            (None, [one]) => Ok(*one),
+            (None, _) => Err("several terminals are lent: say which, see `terminals`".to_owned()),
+        }
+    }
+
+    async fn terminal_said(&self, id: u64, from: u64, usual: u64) -> R<String> {
+        let wait = self.args.get("wait_seconds").and_then(Value::as_u64);
+        let wait = wait.unwrap_or(usual).min(120) * 1000;
+        let v = self
+            .ask(
+                "terminal.said",
+                json!({ "id": id, "from": from, "wait_ms": wait }),
+            )
+            .await?;
+        let mut out = s(&v, "text").trim_end().to_owned();
+        if v["ended"] == true {
+            out.push_str("\n[the terminal has ended]");
+        } else if v["busy"] == true {
+            out.push_str("\n[still running]");
+        }
+        Ok(tail(out))
+    }
+
+    async fn terminal_read(&self) -> R<String> {
+        let all = self.terminal_said(self.terminal().await?, 0, 0).await?;
+        let lines: Vec<&str> = all.lines().collect();
+        let from = lines.len().saturating_sub(self.limit(300));
+        Ok(lines.get(from..).unwrap_or_default().join("\n"))
+    }
+
+    async fn terminal_run(&self) -> R<String> {
+        let id = self.terminal().await?;
+        let v = json!({ "id": id, "text": self.text("command") });
+        let v = self.ask("terminal.run", v).await?;
+        self.terminal_said(id, v["from"].as_u64().unwrap_or(0), 30)
+            .await
+    }
+
+    async fn run_logs(&self) -> R<String> {
+        let p = self.profile(self.text("name")).await?;
+        let v = self
+            .ask(
+                "run.logs",
+                json!({
+                    "run": p["run"], "name": p["name"], "ws": p["ws"], "level": self.given("level"),
+                    "query": self.given("text"), "limit": self.limit(200),
+                }),
+            )
+            .await?;
+        let mut out = String::new();
+        for l in rows(&v, "lines") {
+            let _ = writeln!(out, "{}", s(l, "text"));
+        }
+        if out.is_empty() {
+            out = format!("No lines. It is {}.", s(&v, "status"));
+        }
+        Ok(tail(out))
+    }
+
+    async fn actuator(&self) -> R<String> {
+        let p = self.profile(self.text("name")).await?;
+        let v = self
+            .ask(
+                "run.actuator",
+                json!({ "run": p["run"], "part": self.text("part") }),
+            )
+            .await?;
+        if v["has"] == false {
+            return Err("it has no actuator (spring-boot-starter-actuator)".to_owned());
+        }
+        if v["status"] == 404 {
+            return Err("its actuator does not show this part; management.endpoints.web.exposure.include names those shown".to_owned());
+        }
+        let text = self.text("text");
+        if text.is_empty() {
+            return Ok(Self::told(v));
+        }
+        let mut out = Vec::new();
+        sift(&v, text, &mut out);
+        Ok(Self::told(json!(out)))
+    }
+
+    async fn sessions(&self) -> R<Vec<Value>> {
+        let v = self.ask("debug.sessions", json!({})).await?;
+        let mine = |d: &&Value| {
+            let root = Path::new(s(d, "root"));
+            self.roots
+                .iter()
+                .any(|r| root.starts_with(r) || r.starts_with(root))
+        };
+        Ok(rows(&v, "sessions").iter().filter(mine).cloned().collect())
+    }
+
+    async fn session(&self) -> R<Value> {
+        let all = self.sessions().await?;
+        let want = self.text("session");
+        let fits: Vec<&Value> = all
+            .iter()
+            .filter(|d| {
+                if want.is_empty() {
+                    d["state"] == "attached"
+                } else {
+                    d["session"] == want
+                }
+            })
+            .collect();
+        match fits.as_slice() {
+            [one] => Ok((*one).clone()),
+            [] => Err("nothing is debugged; start an application with run_start and `debug`, or let the person do it".to_owned()),
+            many => {
+                let ids: Vec<&str> = many.iter().map(|d| s(d, "session")).collect();
+                Err(format!("which session? There is: {}", ids.join(", ")))
+            }
+        }
+    }
+
+    async fn stopped(&self, d: &Value) -> R<String> {
+        let id = &d["session"];
+        let Ok(stack) = self
+            .ask("debug.stack", json!({ "session": id, "levels": 40 }))
+            .await
+        else {
+            return Ok(format!("{}: runs, no thread is stopped.", s(d, "session")));
+        };
+        let mut out = format!(
+            "{}: thread {} is stopped.\n",
+            s(d, "session"),
+            stack["thread"]
+        );
+        let frames = rows(&stack, "frames");
+        // Libraries between the lines of the project say little: their number does.
+        let mut skipped = 0_usize;
+        for (n, f) in frames.iter().enumerate() {
+            let path = f["path"].as_str().or_else(|| f["source"].as_str());
+            let path = path.unwrap_or_default();
+            let ours = self.roots.iter().any(|r| Path::new(path).starts_with(r));
+            if n > 0 && !ours {
+                skipped += 1;
+                continue;
+            }
+            if skipped > 0 {
+                let _ = writeln!(out, "   ({skipped} of libraries)");
+                skipped = 0;
+            }
+            let at = if ours {
+                format!("{}:{}", self.shown(path), f["line"])
+            } else {
+                "in a library".to_owned()
+            };
+            let _ = writeln!(out, "#{n} {} {at}", s(f, "name"));
+        }
+        if skipped > 0 {
+            let _ = writeln!(out, "   ({skipped} of libraries)");
+        }
+        let want = usize::try_from(self.number("frame").unwrap_or(0)).unwrap_or(0);
+        let Some(frame) = frames.get(want) else {
+            return Ok(out);
+        };
+        let scopes = self
+            .ask(
+                "debug.scopes",
+                json!({ "session": id, "frame": frame["id"] }),
+            )
+            .await?;
+        for sc in rows(&scopes, "scopes") {
+            if sc["expensive"] == true {
+                continue;
+            }
+            let v = self
+                .ask(
+                    "debug.variables",
+                    json!({ "session": id, "reference": sc["reference"], "count": 100 }),
+                )
+                .await?;
+            let _ = writeln!(out, "{} of #{want}:", s(sc, "name"));
+            for x in rows(&v, "variables") {
+                let value: String = s(x, "value").chars().take(500).collect();
+                let _ = writeln!(out, "  {}: {} = {value}", s(x, "name"), s(x, "type"));
+            }
+        }
+        Ok(short(out))
+    }
+
+    async fn debug_state(&self) -> R<String> {
+        let all = self.sessions().await?;
+        if all.len() > 1 && self.text("session").is_empty() {
+            return Ok(Self::told(json!(all)));
+        }
+        let d = self.session().await?;
+        self.stopped(&d).await
+    }
+
+    async fn debug_break(&self) -> R<String> {
+        let d = self.session().await?;
+        let (_, _, path) = self.file()?;
+        let gone = self.yes("remove");
+        let v = self
+            .ask(
+                "debug.breakpoints",
+                json!({
+                    "session": d["session"], "path": path,
+                    "beside": if gone { "removed" } else { "added" },
+                    "breakpoints": [{
+                        "line": self.number("line"), "condition": self.given("condition"),
+                        "log_message": self.given("log"),
+                    }],
+                }),
+            )
+            .await?;
+        if gone {
+            return Ok("The breakpoint is gone.".to_owned());
+        }
+        Ok(Self::told(
+            rows(&v, "breakpoints").first().cloned().unwrap_or_default(),
+        ))
+    }
+
+    async fn debug_step(&self) -> R<String> {
+        let d = self.session().await?;
+        let how = self.text("how");
+        let command = match how {
+            "over" => "debug.next",
+            "into" => "debug.step_in",
+            "out" => "debug.step_out",
+            "pause" => "debug.pause",
+            _ => "debug.continue",
+        };
+        let v = self
+            .ask(command, json!({ "session": d["session"] }))
+            .await?;
+        let e = self
+            .ask(
+                "debug.events",
+                json!({
+                    "session": d["session"], "after": v["after"], "wait_ms": STEP_WAIT_MS,
+                    "types": ["stopped", "terminated", "exited"],
+                }),
+            )
+            .await?;
+        if e["ended"] == true
+            || rows(&e, "events")
+                .iter()
+                .any(|x| x["event"] == "terminated")
+        {
+            return Ok("The program has ended.".to_owned());
+        }
+        if rows(&e, "events").is_empty() {
+            return Ok("It runs and has not stopped again yet; ask debug_state later.".to_owned());
+        }
+        self.stopped(&d).await
+    }
+
+    async fn debug_evaluate(&self) -> R<String> {
+        let d = self.session().await?;
+        let v = self
+            .ask(
+                "debug.evaluate",
+                json!({ "session": d["session"], "expression": self.text("expression") }),
+            )
+            .await?;
+        let what = match s(&v, "type") {
+            "" => String::new(),
+            t => format!("{t} = "),
+        };
+        let mut out = format!("{what}{}\n", s(&v, "result"));
+        if v["reference"].as_i64().unwrap_or(0) > 0 {
+            let inner = self
+                .ask(
+                    "debug.variables",
+                    json!({ "session": d["session"], "reference": v["reference"], "count": 100 }),
+                )
+                .await
+                .unwrap_or_default();
+            for x in rows(&inner, "variables") {
+                let _ = writeln!(out, "  {}: {}", s(x, "name"), s(x, "value"));
+            }
+        }
+        Ok(short(out))
+    }
+
+    // --- tests and build -----------------------------------------------------
+
+    async fn tests(&self) -> R<String> {
+        let (root, file) = if self.text("file").is_empty() {
+            (self.root()?, None)
+        } else {
+            let (root, _, path) = self.file()?;
+            (root, Some(path))
+        };
+        let v = self
+            .ask("test.discover", json!({ "path": root, "file": file }))
+            .await?;
+        let text = self.text("text");
+        let mut out = String::new();
+        for m in rows(&v, "modules") {
+            for c in rows(m, "classes").iter().filter(|c| has(c, text)) {
+                let names: Vec<&str> = rows(c, "methods").iter().map(|t| s(t, "name")).collect();
+                let _ = writeln!(
+                    out,
+                    "{} ({}, {}): {}",
+                    s(c, "id"),
+                    s(m, "module"),
+                    s(c, "file"),
+                    names.join(", ")
+                );
+            }
+        }
+        if out.is_empty() {
+            "No tests found.".clone_into(&mut out);
+        }
+        Ok(short(out))
+    }
+
+    async fn test_run(&self) -> R<String> {
+        let module = self.given("module");
+        let tests: Vec<Value> = self
+            .given("tests")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|t| {
+                let (class, method) = t.split_once('#').map_or((t, None), |(c, m)| (c, Some(m)));
+                json!({ "module": module, "class": class, "method": method })
+            })
+            .collect();
+        let tests = if tests.is_empty() && module.is_some() {
+            vec![json!({ "module": module })]
+        } else {
+            tests
+        };
+        let started = self
+            .ask("test.run", json!({ "path": self.root()?, "tests": tests }))
+            .await?;
+        let id = &started["id"];
+        let began = Instant::now();
+        let v = loop {
+            let v = self
+                .ask("test.status", json!({ "id": id, "wait_ms": 20_000 }))
+                .await?;
+            if v["state"] != "running" {
+                break v;
+            }
+            if began.elapsed() > TESTS_AT_MOST {
+                let _ = self.ask("test.stop", json!({ "id": id })).await;
+                return Err("the tests took longer than an hour and were stopped".to_owned());
+            }
+        };
+        let bad: Vec<Value> = rows(&v, "results")
+            .iter()
+            .filter(|r| matches!(s(r, "outcome"), "failed" | "error" | "errored"))
+            .map(|r| {
+                json!({
+                    "test": format!("{}#{}", s(r, "class"), s(r, "name")),
+                    "message": r["message"], "exception": r["exception"], "trace": r["trace"],
+                })
+            })
+            .collect();
+        let total = v["counts"]["total"].as_u64().unwrap_or(0);
+        let mut out = tidy(json!({
+            "state": v["state"], "counts": v["counts"], "exit_code": v["exit_code"], "failed": bad,
+        }));
+        // No test and no success: the build itself said why.
+        if total == 0 || (bad.is_empty() && v["exit_code"].as_i64().unwrap_or(0) != 0) {
+            let lines = rows(&v, "output");
+            let from = lines.len().saturating_sub(60);
+            let text: Vec<&str> = lines[from..].iter().filter_map(Value::as_str).collect();
+            out["output"] = json!(text.join("\n"));
+        }
+        Ok(short(out.to_string()))
+    }
+
+    async fn build(&self) -> R<String> {
+        let v = self
+            .ask("build.model", json!({ "path": self.root()? }))
+            .await?;
+        let (module, text) = (self.text("module"), self.text("text"));
+        let modules: Vec<Value> = rows(&v, "modules")
+            .iter()
+            .filter(|m| module.is_empty() || s(m, "name") == module)
+            .map(|m| {
+                let deps: Vec<String> = rows(m, "dependencies")
+                    .iter()
+                    .filter(|d| has(d, text))
+                    .map(|d| {
+                        let mut t = format!("{}:{}", s(d, "group"), s(d, "artifact"));
+                        for k in ["version", "scope"] {
+                            if !s(d, k).is_empty() {
+                                let _ = write!(t, ":{}", s(d, k));
+                            }
+                        }
+                        t
+                    })
+                    .collect();
+                let sources: Vec<&str> = rows(m, "sources").iter().map(|x| s(x, "path")).collect();
+                json!({
+                    "name": m["name"], "dir": m["dir"], "coords": m["coords"], "depends_on": m["depends_on"],
+                    "dependencies": deps, "sources": sources,
+                })
+            })
+            .collect();
+        Ok(Self::told(
+            json!({ "tool": v["tool"], "build_files": v["build_files"], "modules": modules }),
+        ))
+    }
+
+    // --- spring --------------------------------------------------------------
+
+    async fn spring(&self) -> R<String> {
+        let v = self
+            .ask("spring.model", json!({ "root": self.root()? }))
+            .await?;
+        let (part, text) = (self.text("part"), self.text("text"));
+        let mut out = String::new();
+        for p in rows(&v, "projects") {
+            if part.is_empty() || part == "summary" {
+                let mut kinds: std::collections::BTreeMap<&str, usize> =
+                    std::collections::BTreeMap::new();
+                for b in rows(p, "beans") {
+                    *kinds.entry(s(b, "kind")).or_default() += 1;
+                }
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    tidy(json!({
+                        "boot": p["boot"], "dir": p["dir"], "modules": p["modules"],
+                        "profiles": p["profiles"], "beans": kinds,
+                        "endpoints": rows(p, "endpoints").len(), "configs": p["configs"],
+                    }))
+                );
+                continue;
+            }
+            let all = rows(p, part).iter().filter(|x| has(x, text)).cloned();
+            let (list, more) = few(all.collect(), self.limit(200));
+            for x in &list {
+                let at = &x["place"];
+                let at = if at.is_object() {
+                    format!(
+                        "{}:{}",
+                        self.joined(at),
+                        at["line"].as_u64().unwrap_or(0) + 1
+                    )
+                } else {
+                    String::new()
+                };
+                let line = match part {
+                    "beans" => format!("{} {} {} {at}", s(x, "kind"), s(x, "name"), s(x, "type")),
+                    "endpoints" => format!(
+                        "{} {} {} {} {at}",
+                        s(x, "kind"),
+                        s(x, "method"),
+                        s(x, "path"),
+                        s(x, "handler")
+                    ),
+                    _ => tidy(x.clone()).to_string(),
+                };
+                let profiles: Vec<&str> = rows(x, "profiles")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                out.push_str(&line);
+                if part == "beans" && !profiles.is_empty() {
+                    let _ = write!(out, " only in: {}", profiles.join(", "));
+                }
+                out.push('\n');
+            }
+            and_more(&mut out, more);
+        }
+        if out.is_empty() {
+            "Nothing of Spring found.".clone_into(&mut out);
+        }
+        Ok(short(out))
+    }
+
+    async fn spring_values(&self) -> R<String> {
+        let v = self
+            .ask("spring.values", json!({ "root": self.root()? }))
+            .await?;
+        let key = self.text("key").to_lowercase();
+        let mut out = String::new();
+        for f in rows(&v, "files") {
+            let mut head = false;
+            for e in rows(f, "entries") {
+                if !s(e, "key").to_lowercase().contains(&key) {
+                    continue;
+                }
+                if !head {
+                    head = true;
+                    let _ = writeln!(out, "# {}", s(f, "path"));
+                }
+                let value = if e["hidden"] == true {
+                    "(hidden)"
+                } else {
+                    s(e, "value")
+                };
+                let line = e["line"].as_u64().unwrap_or(0) + 1;
+                let _ = writeln!(out, "{line}: {} = {value}", s(e, "key"));
+            }
+        }
+        if out.is_empty() {
+            "No such properties.".clone_into(&mut out);
+        }
+        Ok(short(out))
+    }
+
+    // --- requests ------------------------------------------------------------
+
+    async fn requests(&self) -> R<String> {
+        let mut out = Vec::new();
+        // They are kept with the project or with a folder over it.
+        let root = self.root()?;
+        for place in root.ancestors() {
+            let v = self.ask("requests.list", json!({ "place": place })).await?;
+            for r in rows(&v, "kept") {
+                out.push(json!({
+                    "name": r["name"], "group": r["group"], "method": r["method"], "url": r["url"],
+                    "run": r["run"], "headers": rows(r, "headers").iter().map(|h| &h["name"]).collect::<Vec<_>>(),
+                    "body": r["body"]["text"],
+                }));
+            }
+            for e in rows(&v, "envs") {
+                let vars: Vec<&Value> = rows(e, "vars").iter().map(|x| &x["name"]).collect();
+                out.push(json!({ "environment": e["name"], "names": vars }));
+            }
+        }
+        Ok(if out.is_empty() {
+            "No requests are kept here.".to_owned()
+        } else {
+            Self::told(json!(out))
+        })
+    }
+
+    /// The address a request goes to first, for the question.
+    pub(crate) async fn base(&self) -> R<String> {
+        let run = self.text("run");
+        if run.is_empty() {
+            return Ok(String::new());
+        }
+        if self.text("url").contains("://") || self.text("url").starts_with("{{") {
+            return Err("with `run` the url is only a path".to_owned());
+        }
+        let p = self.profile(run).await?;
+        let live = self.running().await?;
+        let port = live
+            .iter()
+            .find(|r| r["run"] == p["run"])
+            .and_then(|r| r["ports"].as_object())
+            .and_then(|m| m.get("http").or_else(|| m.values().next()))
+            .and_then(Value::as_u64)
+            .filter(|p| *p > 0);
+        port.map(|n| format!("http://127.0.0.1:{n}"))
+            .ok_or_else(|| format!("`{run}` does not run, or has no port; start it with run_start"))
+    }
+
+    async fn request_send(&self) -> R<String> {
+        let base = self.base().await?;
+        let mut environment = String::new();
+        if !self.text("environment").is_empty() {
+            let root = self.root()?;
+            for place in root.ancestors() {
+                let v = self.ask("requests.list", json!({ "place": place })).await?;
+                let same = |e: &&Value| s(e, "name") == self.text("environment");
+                if let Some(e) = rows(&v, "envs").iter().find(same) {
+                    s(e, "id").clone_into(&mut environment);
+                    break;
+                }
+            }
+            if environment.is_empty() {
+                return Err("there is no environment of this name".to_owned());
+            }
+        }
+        let body = self.text("body");
+        let kind = match serde_json::from_str::<Value>(body) {
+            Ok(Value::Object(_) | Value::Array(_)) => "json",
+            _ if body.is_empty() => "none",
+            _ => "text",
+        };
+        let headers: Vec<Value> = self
+            .given("headers")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| json!({ "name": k, "value": v }))
+            .collect();
+        let method = match self.text("method") {
+            "" => "GET",
+            m => m,
+        };
+        let v = self
+            .ask(
+                "requests.send",
+                json!({
+                    "request": {
+                        "method": method, "url": self.text("url"), "run": self.text("run"),
+                        "headers": headers, "body": { "kind": kind, "text": body },
+                        "place": self.root()?,
+                        // A read that was allowed for one host does not go on to another.
+                        "follow": false,
+                    },
+                    "base": base,
+                    "env": environment,
+                }),
+            )
+            .await?;
+        let mut out = format!("{} {} in {} ms\n", v["status"], s(&v, "reason"), v["ms"]);
+        for h in rows(&v, "headers") {
+            let name = h[0].as_str().unwrap_or_default();
+            let value = if name.eq_ignore_ascii_case("set-cookie") {
+                "(hidden)"
+            } else {
+                h[1].as_str().unwrap_or_default()
+            };
+            let _ = writeln!(out, "{name}: {value}");
+        }
+        out.push('\n');
+        if v["binary"] == true {
+            let _ = write!(out, "({} bytes that are no text)", v["bytes"]);
+        } else {
+            out.push_str(s(&v, "body"));
+        }
+        Ok(short(out))
+    }
+
+    // --- connected systems ---------------------------------------------------
+
+    async fn kafka(&self, name: &str, at: Option<&At>, yes: bool) -> R<String> {
+        let cluster = at.map(|a| a.name.as_str()).unwrap_or_default();
+        let with = |mut v: Value| {
+            v["cluster"] = json!(cluster);
+            v
+        };
+        match name {
+            "kafka_topics" => {
+                let topic = self.text("topic");
+                if !topic.is_empty() {
+                    let v = with(json!({ "topic": topic }));
+                    return Ok(Self::told(self.ask("kafka.topic.describe", v).await?));
+                }
+                let v = with(json!({ "query": self.given("text"), "counts": true }));
+                Ok(Self::told(self.ask("kafka.topics", v).await?))
+            }
+            "kafka_groups" => {
+                let group = self.text("group");
+                let v = if group.is_empty() {
+                    self.ask("kafka.groups", with(json!({}))).await?
+                } else {
+                    self.ask("kafka.group.lag", with(json!({ "group": group })))
+                        .await?
+                };
+                Ok(Self::told(v))
+            }
+            "kafka_messages" => {
+                let from = match self.text("from") {
+                    "" => "latest",
+                    f => f,
+                };
+                let v = with(json!({
+                    "topic": self.text("topic"), "from": from,
+                    "limit": self.limit(10).min(200), "wait_ms": 8_000,
+                    "filter": { "text": self.given("text"), "key": self.given("key") },
+                }));
+                Ok(Self::told(self.ask("kafka.consume", v).await?))
+            }
+            _ => {
+                let headers = self.given("headers").cloned().unwrap_or(json!({}));
+                let v = with(json!({
+                    "topic": self.text("topic"), "key": self.given("key"), "value": self.text("value"),
+                    "headers": headers,
+                    // The person said yes to this message on this cluster.
+                    "confirm": yes.then_some(cluster),
+                }));
+                Ok(Self::told(self.ask("kafka.produce", v).await?))
+            }
+        }
+    }
+
+    async fn container_logs(&self) -> R<String> {
+        let v = self
+            .ask(
+                "containers.logs",
+                json!({
+                    "container": self.text("name"), "tail": self.limit(200), "grep": self.given("text"),
+                }),
+            )
+            .await?;
+        let lines: Vec<String> = rows(&v, "lines")
+            .iter()
+            .map(|l| {
+                l.as_str()
+                    .or_else(|| l["text"].as_str())
+                    .or_else(|| l["line"].as_str())
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect();
+        Ok(if lines.is_empty() {
+            "No lines.".to_owned()
+        } else {
+            tail(lines.join("\n"))
+        })
+    }
+
+    async fn database(&self, name: &str, at: Option<&At>, yes: bool) -> R<String> {
+        let id = at.map(|a| a.id.as_str()).unwrap_or_default();
+        let query = format!("agent-{}", self.who.corr.as_deref().unwrap_or("tool"));
+        match name {
+            "database_tables" => {
+                let table = self.text("table");
+                let v = self.ask("db.tables", json!({ "id": id })).await?;
+                let text = if table.is_empty() {
+                    self.text("text")
+                } else {
+                    table.rsplit('.').next().unwrap_or(table)
+                };
+                let fits: Vec<Value> = rows(&v, "tables")
+                    .iter()
+                    .filter(|t| s(t, "name").to_lowercase().contains(&text.to_lowercase()))
+                    .cloned()
+                    .collect();
+                if table.is_empty() {
+                    let (list, more) = few(fits, 300);
+                    return Ok(Self::told(json!({ "tables": list, "more": more })));
+                }
+                let schema = table.rsplit_once('.').map(|(x, _)| x);
+                let one = fits.iter().find(|t| {
+                    s(t, "name").eq_ignore_ascii_case(text)
+                        && schema.is_none_or(|x| s(t, "schema").eq_ignore_ascii_case(x))
+                });
+                let Some(t) = one else {
+                    return Err(format!("there is no table `{table}`"));
+                };
+                let v = self
+                    .ask(
+                        "db.table",
+                        json!({ "id": id, "schema": t["schema"], "table": t["name"] }),
+                    )
+                    .await?;
+                Ok(match s(&v, "create") {
+                    "" => Self::told(v),
+                    sql => short(sql.to_owned()),
+                })
+            }
+            "database_query" => {
+                let v = self
+                    .ask(
+                        "db.query",
+                        json!({
+                            "id": id, "query": query, "sql": self.text("sql"),
+                            "limit": self.limit(50),
+                        }),
+                    )
+                    .await?;
+                Ok(table(&v))
+            }
+            _ => {
+                let v = self
+                    .ask(
+                        "db.write",
+                        json!({
+                            "id": id, "query": query, "statements": self.given("sql"),
+                            "confirm": yes.then(|| at.map(|a| a.name.clone())),
+                        }),
+                    )
+                    .await?;
+                Ok(Self::told(v))
+            }
+        }
+    }
+
+    async fn kube(&self, name: &str, at: Option<&At>) -> R<String> {
+        let with = |mut v: Value| {
+            v["connection"] = json!(at.map(|a| a.name.as_str()));
+            if let Some(n) = self.given("namespace") {
+                v["namespace"] = n.clone();
+            }
+            v
+        };
+        let text = self.text("text");
+        match name {
+            "kube_overview" if self.yes("namespaces") => {
+                let v = self.ask("kube.namespaces", with(json!({}))).await?;
+                Ok(Self::told(v))
+            }
+            "kube_overview" => {
+                let mut v = self.ask("kube.overview", with(json!({}))).await?;
+                if let Some(e) = v["error"].as_str().filter(|e| !e.is_empty()) {
+                    return Err(e.to_owned());
+                }
+                for k in ["work", "pods"] {
+                    let mut list = rows(&v, k).to_vec();
+                    list.retain(|x| text.is_empty() || s(x, "name").contains(text));
+                    for x in &mut list {
+                        if let Some(o) = x.as_object_mut() {
+                            for dull in ["id", "uid", "ip", "created"] {
+                                o.remove(dull);
+                            }
+                        }
+                    }
+                    v[k] = json!(list);
+                }
+                Ok(Self::told(v))
+            }
+            "kube_things" => {
+                let part = self.text("part");
+                let v = self
+                    .ask("kube.things", with(json!({ "part": part })))
+                    .await?;
+                let all = rows(&v, "things").iter().filter(|x| has(x, text)).cloned();
+                let (mut list, more) = few(all.collect(), self.limit(100));
+                for x in &mut list {
+                    if let Some(o) = x.as_object_mut() {
+                        o.remove("id");
+                        if part == "events" {
+                            for dull in ["created", "name", "kind"] {
+                                o.remove(dull);
+                            }
+                        }
+                    }
+                }
+                Ok(Self::told(
+                    json!({ "notes": v["notes"], part: list, "more": (more > 0).then_some(more) }),
+                ))
+            }
+            "kube_describe" => {
+                let (kind, thing) = (self.text("kind"), self.text("name"));
+                let of = json!({ "kind": kind, "name": thing });
+                // Not in any spelling: the value of a secret stays with the person.
+                let secret = kind.to_lowercase().contains("secret");
+                match self.text("what") {
+                    what @ ("network" | "limits") => {
+                        let mut v = with(of);
+                        v["what"] = json!(what);
+                        Ok(Self::told(self.ask("kube.around", v).await?))
+                    }
+                    "data" | "yaml" if secret => {
+                        Err("the values of a secret are not shown to agents".to_owned())
+                    }
+                    "data" => Ok(Self::told(self.ask("kube.data", with(of)).await?)),
+                    what => {
+                        let mut v = with(of);
+                        v["what"] = json!(if what == "yaml" { "yaml" } else { "describe" });
+                        let v = self.ask("kube.text", v).await?;
+                        Ok(short(s(&v, "text").to_owned()))
+                    }
+                }
+            }
+            _ => self.kube_logs(with).await,
+        }
+    }
+
+    async fn kube_logs(&self, with: impl Fn(Value) -> Value) -> R<String> {
+        if self.text("pod").is_empty() == self.text("selector").is_empty() {
+            return Err("give either `pod` or `selector`".to_owned());
+        }
+        let v = self
+            .ask(
+                "kube.log.open",
+                with(json!({
+                    "pod": self.given("pod"), "selector": self.given("selector"),
+                    "container": self.given("container"), "previous": self.yes("previous"),
+                    "tail": self.limit(200),
+                })),
+            )
+            .await?;
+        let (id, began) = (v["id"].clone(), Instant::now());
+        let (mut after, mut quiet, mut lines) = (json!(0), 0, Vec::new());
+        // It goes on for ever: what is there already comes at once.
+        let why = loop {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let r = match self
+                .ask("kube.log.read", json!({ "id": id, "after": after }))
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => break e,
+            };
+            let new = rows(&r, "lines");
+            quiet = if new.is_empty() { quiet + 1 } else { 0 };
+            lines.extend(new.iter().cloned());
+            after = r["at"].clone();
+            if r["ended"] == true || r["gone"] == true {
+                break s(&r, "why").to_owned();
+            }
+            let waited = began.elapsed();
+            if !lines.is_empty() && quiet >= 2
+                || lines.len() >= self.limit(200)
+                || waited > Duration::from_secs(8)
+            {
+                break String::new();
+            }
+        };
+        let _ = self.ask("kube.log.close", json!({ "id": id })).await;
+        let text = self.text("text").to_lowercase();
+        let several = !self.text("selector").is_empty();
+        let mut out = String::new();
+        for l in &lines {
+            if !s(l, "line").to_lowercase().contains(&text) {
+                continue;
+            }
+            if several {
+                let _ = write!(out, "[{}] ", s(l, "pod"));
+            }
+            let _ = writeln!(out, "{} {}", s(l, "stamp"), s(l, "line"));
+        }
+        if out.is_empty() {
+            return if why.is_empty() {
+                Ok("No lines.".to_owned())
+            } else {
+                Err(why)
+            };
+        }
+        Ok(tail(out))
+    }
+
+    /// Does what a tool is for. `yes`: the person allowed exactly this.
+    pub(crate) async fn run(&self, name: &str, at: Option<&At>, yes: bool) -> R<String> {
+        match name {
+            "projects" => self.projects().await,
+            "search_text" => self.search_text().await,
+            "find_files" => {
+                let v = self.named("search.files").await?;
+                let l: Vec<String> = rows(&v, "files").iter().map(|f| self.joined(f)).collect();
+                Ok(lines_or(&l, "No such file."))
+            }
+            "find_symbol" => {
+                let v = self.named("search.symbols").await?;
+                let mut l = Vec::new();
+                for x in rows(&v, "symbols") {
+                    for p in rows(x, "locations") {
+                        l.push(format!(
+                            "{} {}{} {}:{}",
+                            s(x, "kind"),
+                            s(x, "fqn"),
+                            s(x, "detail"),
+                            self.joined(p),
+                            p["line"].as_u64().unwrap_or(0) + 1
+                        ));
+                    }
+                }
+                Ok(lines_or(&l, "No such symbol."))
+            }
+            "outline" => self.outline().await,
+            "symbol" => self.symbol().await,
+            "problems" => self.problems().await,
+            "git_status" => {
+                let v = self
+                    .ask("git.status", json!({ "root": self.root()? }))
+                    .await?;
+                Ok(Self::told(v))
+            }
+            "git_diff" => self.git_diff().await,
+            "git_log" => self.git_log().await,
+            "git_show" => self.git_show().await,
+            "git_blame" => self.git_blame().await,
+            "git_commit" => self.git_commit().await,
+            "git_push" => {
+                let v = self
+                    .ask("git.push", json!({ "root": self.root()? }))
+                    .await?;
+                Self::refused(&v)?;
+                Ok(Self::told(v))
+            }
+            "pull_requests" => self.pulls().await,
+            "runs" => self.runs().await,
+            "run_start" => self.run_start().await,
+            "run_stop" => {
+                let p = self.profile(self.text("name")).await?;
+                let v = json!({ "run": p["run"], "name": p["name"], "ws": p["ws"] });
+                Ok(Self::told(self.ask("run.stop", v).await?))
+            }
+            "terminals" => self.terminals().await,
+            "terminal_read" => self.terminal_read().await,
+            "terminal_run" => self.terminal_run().await,
+            "run_logs" => self.run_logs().await,
+            "run_actuator" => self.actuator().await,
+            "debug_state" => self.debug_state().await,
+            "debug_break" => self.debug_break().await,
+            "debug_step" => self.debug_step().await,
+            "debug_evaluate" => self.debug_evaluate().await,
+            "tests" => self.tests().await,
+            "test_run" => self.test_run().await,
+            "build" => self.build().await,
+            "spring" => self.spring().await,
+            "spring_values" => self.spring_values().await,
+            "spring_problems" => {
+                let v = self
+                    .ask("spring.problems", json!({ "root": self.root()? }))
+                    .await?;
+                let l = rows(&v, "files").to_vec();
+                Ok(if l.is_empty() {
+                    "No problems.".to_owned()
+                } else {
+                    Self::told(json!(l))
+                })
+            }
+            "spring_callers" => {
+                let mut places = Vec::new();
+                for kind in ["server", "client"] {
+                    let v = self
+                        .ask(
+                            "spring.across",
+                            json!({ "roots": self.roots, "endpoint": {
+                                "method": self.text("method").to_uppercase(),
+                                "path": self.text("path"), "kind": kind,
+                            }}),
+                        )
+                        .await?;
+                    // It answers with the other side of the one that was asked for.
+                    let side = if kind == "server" { "called" } else { "served" };
+                    for p in rows(&v, "places") {
+                        let line = p["line"].as_u64().unwrap_or(0) + 1;
+                        places.push(format!(
+                            "{side}: {}:{line} {} {}",
+                            self.joined(p),
+                            s(p, "label"),
+                            s(p, "detail")
+                        ));
+                    }
+                }
+                Ok(lines_or(
+                    &places,
+                    "Nobody serves or calls it in these projects.",
+                ))
+            }
+            "spring_entities" => {
+                let v = self
+                    .ask("spring.entities", json!({ "root": self.root()? }))
+                    .await?;
+                let l: Vec<String> = rows(&v, "entities")
+                    .iter()
+                    .map(|e| {
+                        let line = e["line"].as_u64().unwrap_or(0) + 1;
+                        format!(
+                            "{} = table {} {}:{line}",
+                            s(e, "name"),
+                            s(e, "table"),
+                            self.joined(e)
+                        )
+                    })
+                    .collect();
+                Ok(lines_or(&l, "No entities."))
+            }
+            "requests" => self.requests().await,
+            "request_send" => self.request_send().await,
+            "kafka_clusters" => {
+                let v = self.ask("kafka.cluster.list", json!({})).await?;
+                Ok(connections(rows(&v, "clusters"), &["bootstrap", "writes"]))
+            }
+            "kafka_links" => {
+                let v = self
+                    .ask(
+                        "kafka.links",
+                        json!({ "roots": self.roots, "topic": self.given("topic") }),
+                    )
+                    .await?;
+                Ok(Self::told(v))
+            }
+            "kafka_topics" | "kafka_groups" | "kafka_messages" | "kafka_send" => {
+                self.kafka(name, at, yes).await
+            }
+            "containers" => {
+                let one = self.text("name");
+                let v = if one.is_empty() {
+                    let v = json!({ "everything": true, "all": self.yes("all") });
+                    self.ask("containers.list", v).await?
+                } else {
+                    self.ask("containers.inspect", json!({ "container": one }))
+                        .await?
+                };
+                Ok(Self::told(v))
+            }
+            "container_logs" => self.container_logs().await,
+            "container_do" => {
+                let command = format!("containers.{}", self.text("do"));
+                let v = json!({ "container": self.text("name") });
+                Ok(Self::told(self.ask(&command, v).await?))
+            }
+            "databases" => Ok(connections(
+                &self.databases().await?,
+                &["engine_name", "writes", "running"],
+            )),
+            "database_tables" | "database_query" | "database_change" => {
+                self.database(name, at, yes).await
+            }
+            "kube_clusters" => Ok(connections(
+                &self.clusters().await?,
+                &["namespace", "usual_namespace", "missing"],
+            )),
+            "kube_overview" | "kube_things" | "kube_describe" | "kube_logs" => {
+                self.kube(name, at).await
+            }
+            "history" => {
+                let v = self
+                    .ask(
+                        "history.timeline",
+                        json!({
+                            "ticket": self.given("ticket"), "since": self.given("since"),
+                            "limit": self.limit(50),
+                        }),
+                    )
+                    .await?;
+                Ok(Self::told(v))
+            }
+            other => Err(format!("there is no tool `{other}`")),
+        }
+    }
+}
+
+fn name_of(p: &Path) -> String {
+    p.file_name()
+        .map_or_else(|| p.to_string_lossy(), |n| n.to_string_lossy())
+        .into_owned()
+}
+
+fn lines_or(l: &[String], none: &str) -> String {
+    if l.is_empty() {
+        none.to_owned()
+    } else {
+        short(l.join("\n"))
+    }
+}
+
+/// The end of a log: what came last says most.
+fn tail(text: String) -> String {
+    if text.len() <= MOST {
+        return text;
+    }
+    let mut from = text.len() - MOST;
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    format!("[older lines are left out]\n{}", &text[from..])
+}
+
+/// Connections by name, without addresses and names of users.
+fn connections(list: &[Value], also: &[&str]) -> String {
+    if list.is_empty() {
+        return "None yet; the person adds one in the IDE.".to_owned();
+    }
+    let list: Vec<Value> = list
+        .iter()
+        .map(|c| {
+            let mut v = json!({ "name": c["name"], "production": c["production"] });
+            for k in also {
+                v[*k] = c[*k].clone();
+            }
+            v
+        })
+        .collect();
+    Do::told(json!(list))
+}
+
+/// The parts of an answer that hold a text, the smallest that are whole.
+fn sift(v: &Value, text: &str, out: &mut Vec<Value>) {
+    if out.len() >= 100 || !has(v, text) {
+        return;
+    }
+    let small = v.to_string().len() < 1_500;
+    match v {
+        Value::Object(m) if !small => {
+            for (k, x) in m {
+                if k.to_lowercase().contains(&text.to_lowercase()) {
+                    out.push(json!({ k: x }));
+                } else {
+                    sift(x, text, out);
+                }
+            }
+        }
+        Value::Array(a) if !small => a.iter().for_each(|x| sift(x, text, out)),
+        v => out.push(v.clone()),
+    }
+}
+
+/// Rows of a query as a table with tabs.
+fn table(v: &Value) -> String {
+    let names: Vec<&str> = rows(v, "columns")
+        .iter()
+        .map(|c| c.as_str().unwrap_or_else(|| s(c, "name")))
+        .collect();
+    let cell = |c: &Value| match c {
+        Value::Null => "null".to_owned(),
+        Value::String(t) => t.replace(['\n', '\t'], " "),
+        v => v.to_string(),
+    };
+    let mut out = format!("{}\n", names.join("\t"));
+    let list = rows(v, "rows");
+    for r in list {
+        let cells: Vec<String> = r.as_array().into_iter().flatten().map(cell).collect();
+        let _ = writeln!(out, "{}", cells.join("\t"));
+    }
+    let _ = write!(
+        out,
+        "[{} rows{}]",
+        list.len(),
+        if v["more"] == true {
+            ", there are more"
+        } else {
+            ""
+        }
+    );
+    short(out)
+}
+
+/// `2026-12-26` of a number of days since 1970.
+fn date(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answers_are_short() {
+        let v = tidy(
+            json!({ "a": null, "b": "", "c": [], "d": { "e": {} }, "f": false, "g": 0, "elapsed_ms": 4 }),
+        );
+        assert_eq!(v, json!({ "f": false, "g": 0 }));
+        let long = short("ä".repeat(MOST));
+        assert!(long.len() < MOST + 200 && long.contains("[cut here"));
+        assert!(tail("x\n".repeat(MOST)).starts_with("[older"));
+        assert_eq!(date(0), "1970-01-01");
+        assert_eq!(date(20_813), "2026-12-26");
+    }
+
+    #[test]
+    fn a_name_is_found_as_a_whole() {
+        assert_eq!(column("val order = orders.find(order)", "orders"), Some(12));
+        assert_eq!(column("reorder(order)", "order"), Some(8));
+        assert_eq!(column("\"ä𝒳\" + total", "total"), Some(8));
+        assert_eq!(column("totals", "total"), None);
+    }
+
+    #[test]
+    fn changes_are_a_patch() {
+        let f = json!([{ "path": "a.txt", "hunks": [{ "old_start": 1, "old_lines": 1, "new_start": 1, "new_lines": 1,
+            "section": "", "lines": [{ "kind": "-", "text": "x" }, { "kind": "+", "text": "y" }] }] }]);
+        assert_eq!(
+            patch(f.as_array().unwrap()),
+            "--- a.txt\n+++ a.txt\n@@ -1,1 +1,1 @@ \n-x\n+y\n"
+        );
+    }
+
+    #[test]
+    fn a_big_answer_is_sifted() {
+        let filler = "x".repeat(2_000);
+        let v = json!({ "contexts": { "app": { "beans": { "orderStore": { "type": "S" }, "other": { "type": filler } } } } });
+        let mut out = Vec::new();
+        sift(&v, "orderstore", &mut out);
+        assert_eq!(out, [json!({ "orderStore": { "type": "S" } })]);
+    }
+
+    #[test]
+    fn rows_are_a_table() {
+        let v = json!({ "columns": [{ "name": "id" }, { "name": "n" }], "rows": [[1, null], [2, "a\nb"]], "more": true });
+        assert_eq!(
+            table(&v),
+            "id\tn\n1\tnull\n2\ta b\n[2 rows, there are more]"
+        );
+    }
+}

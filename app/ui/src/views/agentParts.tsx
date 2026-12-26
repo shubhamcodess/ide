@@ -1,0 +1,70 @@
+/** Rows and groups of the pages about agents. */
+import { type JSX, Show } from "solid-js";
+import { Icon } from "../kit/icons";
+
+export function OnOff(props: {
+  label: string;
+  on: boolean;
+  off?: boolean;
+  set: (on: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      class="switch"
+      role="switch"
+      aria-checked={props.on}
+      aria-label={props.label}
+      disabled={props.off}
+      onClick={() => props.set(!props.on)}
+    />
+  );
+}
+export function Group(props: { title: string; end?: JSX.Element; children: JSX.Element }) {
+  return (
+    <section class="tools-group" aria-label={props.title}>
+      <header>
+        <h3 class="grow">{props.title}</h3>
+        {props.end}
+      </header>
+      {props.children}
+    </section>
+  );
+}
+export function Line(props: {
+  title: string;
+  says: string;
+  locked?: boolean;
+  children: JSX.Element;
+}) {
+  return (
+    <div class="tools-row agents-line">
+      <div class="grow">
+        <div>{props.title}</div>
+        <Show when={props.says}>
+          <div class="meta">{props.says}</div>
+        </Show>
+      </div>
+      <Show when={props.locked}>
+        <span class="pref-lock" title="Set by your organisation">
+          <Icon name="lock" size={12} /> Set by your organisation
+        </span>
+      </Show>
+      {props.children}
+    </div>
+  );
+}
+/** A row of a form: what it is, and where one says it. */
+export function Row(props: { label: string; says?: JSX.Element; children: JSX.Element }) {
+  return (
+    <div class="signin-row">
+      <span class="fg2 signin-label">{props.label}</span>
+      <div class="grow">
+        {props.children}
+        <Show when={props.says}>
+          <p class="meta">{props.says}</p>
+        </Show>
+      </div>
+    </div>
+  );
+}

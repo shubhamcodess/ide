@@ -751,6 +751,60 @@
   max-height: 60vh;
   object-fit: contain;
 }
+/* Files a turn left to look at */
+.made {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  margin: 0 0 var(--sp-4);
+  padding: 0;
+  list-style: none;
+}
+.made-file {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius);
+  background: var(--c-panel);
+}
+.made-pic {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-bottom: var(--line-w) solid var(--c-line);
+  background: var(--c-canvas);
+}
+.made-pic > img {
+  display: block;
+  max-width: min(100%, 420px);
+  max-height: 260px;
+  margin: 0 auto;
+}
+.made-row {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding-right: 2px;
+}
+.made-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  border: 0;
+  background: none;
+  color: var(--c-fg);
+  font: inherit;
+  font-size: var(--fs-2);
+}
+.made-name:hover {
+  background: var(--c-control-hover);
+}
 /* Over words one has chosen */
 .picked-bar {
   position: fixed;
@@ -823,6 +877,36 @@
 .md-block-acts {
   display: flex;
   gap: var(--sp-2);
+}
+.md-held {
+  display: contents;
+}
+.md-run {
+  display: inline-flex;
+  align-items: center;
+}
+.md-run > .doc-copy:first-child {
+  color: var(--c-accent);
+}
+.md-run > .doc-copy:disabled {
+  color: var(--c-fg-3);
+}
+.md-run-more {
+  display: inline-flex;
+  padding: 0 2px;
+}
+.md-ran {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 32px;
+  padding: 0 var(--sp-3) 0 var(--sp-5);
+  border-top: var(--line-w) solid var(--c-line);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+}
+.md-ran.none {
+  display: none;
 }
 .md-block-head > span:first-child {
   text-transform: capitalize;

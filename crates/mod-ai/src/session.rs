@@ -165,6 +165,9 @@ pub enum What {
         /// What it was asked with.
         #[serde(default)]
         input: Value,
+        /// The tool of the IDE that it is, if it is one.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        ours: String,
     },
     /// The agent's list of what it means to do; the last one counts.
     Plan {
@@ -183,8 +186,11 @@ pub enum What {
         options: Vec<Value>,
         /// The chosen option's name, once answered.
         answer: Option<String>,
-        /// `person`, `setting` or `cancelled`.
+        /// `person`, `setting`, `rule` or `cancelled`.
         by: Option<String>,
+        /// About a tool of the IDE.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ours: bool,
     },
     /// A turn came to its end.
     Ended {
@@ -508,6 +514,22 @@ impl Chat {
         (text, tools)
     }
 
+    /// The command of a step, if it has one.
+    pub(crate) fn command(&self, id: &str) -> Option<String> {
+        self.items.iter().rev().find_map(|i| match &i.what {
+            What::Did { call, input, .. } if call == id => {
+                input["command"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        })
+    }
+
+    /// The words of the person that this turn is about.
+    pub(crate) fn asked_last(&self) -> u64 {
+        let last = self.items.iter().rev().find(|i| i.of_person());
+        last.map_or(0, |i| i.n)
+    }
+
     /// The kind and the files of a step.
     pub(crate) fn step(&self, id: &str) -> Option<(String, Vec<PathBuf>)> {
         self.items.iter().rev().find_map(|i| match &i.what {
@@ -618,6 +640,8 @@ fn outputs(update: &Value) -> Option<Vec<Value>> {
                 "aggregated_output",
                 "stdout",
                 "content",
+                // Why it was refused.
+                "message",
             ]
             .iter()
             .find_map(|k| raw.get(*k).and_then(Value::as_str))
@@ -742,7 +766,7 @@ fn own_file(path: &Path, append: bool) -> std::io::Result<std::fs::File> {
     o.open(path)
 }
 
-fn put_own(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn put_own(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("new");
     own_file(&tmp, false)?.write_all(bytes)?;
     std::fs::rename(&tmp, path)
@@ -859,6 +883,17 @@ impl Store {
     pub(crate) fn need<T>(&self, id: &str, f: impl FnOnce(&Chat) -> T) -> Result<T, PluginError> {
         self.see(id, f)
             .ok_or_else(|| fail(format!("unknown chat `{id}`")))
+    }
+
+    /// A session by our id for it, or by the agent's own.
+    pub(crate) fn known(&self, id: &str) -> Option<String> {
+        let all = lock(&self.all);
+        if all.contains_key(id) {
+            return Some(id.to_owned());
+        }
+        all.iter()
+            .find(|(_, c)| c.about.session.as_deref() == Some(id))
+            .map(|(k, _)| k.clone())
     }
 
     /// Reads the steps of an old session when they are first needed.
@@ -1482,6 +1517,7 @@ impl Store {
                     options: options.to_vec(),
                     answer: by.map(|(a, _)| a.to_owned()),
                     by: by.map(|(_, b)| b.to_owned()),
+                    ours: call["ours"] == true,
                 },
                 rev,
             );
@@ -1613,6 +1649,7 @@ fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
                 files: Vec::new(),
                 out: Vec::new(),
                 input: Value::Null,
+                ours: String::new(),
             },
             rev,
         );
@@ -1627,12 +1664,20 @@ fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
         files,
         out,
         input,
+        ours,
         ..
     } = &mut item.what
     else {
         return None;
     };
     let text = |k: &str| u.get(k).and_then(Value::as_str);
+    let named = u
+        .pointer("/_meta/claudeCode/toolName")
+        .and_then(Value::as_str)
+        .or_else(|| text("title"));
+    if let Some(t) = named.and_then(crate::serve::ours) {
+        t.name.clone_into(ours);
+    }
     if let Some(x) = text("title") {
         *title = cut(x, 2_000);
     }
@@ -1649,6 +1694,12 @@ fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
     }
     if let Some(i) = input_of(u) {
         *input = i;
+    }
+    // A tool of ours is told in our words, whatever the agent calls it.
+    if let Some(t) = crate::tools::find(ours) {
+        let args = input.as_object().cloned().unwrap_or_default();
+        *title = t.says(&args);
+        t.step().clone_into(tool);
     }
     let was = status.clone();
     if let Some(s) = text("status") {

@@ -1,5 +1,6 @@
 /** Text from a server, laid out. Only elements made here: nothing in the text becomes HTML by itself. */
-import { createEffect } from "solid-js";
+import { createEffect, type JSX } from "solid-js";
+import { insert } from "solid-js/web";
 import { lineTokens } from "../editor/hoverText";
 import { copyButton, drawText, el } from "./doc/draw";
 
@@ -19,23 +20,32 @@ const painted = (code: string, lang: string): Node => {
   return out;
 };
 /** A block of code with its language and a way to copy it. */
-function framed(pre: HTMLPreElement, put?: (code: string) => void) {
+function holding(what: JSX.Element): HTMLElement {
+  const at = el("span", "md-held");
+  insert(at, what);
+  return at;
+}
+type Acts = (code: string, lang: string) => { head: JSX.Element; foot: JSX.Element } | undefined;
+function framed(pre: HTMLPreElement, put?: (code: string) => void, acts?: Acts) {
   const code = pre.textContent ?? "";
+  const more = acts?.(code, pre.dataset.lang ?? "");
   const box = el("div", "md-block");
   pre.replaceWith(box);
   box.append(
     el(
       "div",
       "md-block-head",
-      el("span", "", pre.dataset.lang || "Text"),
+      el("span", "", pre.dataset.lang || (more ? "Command" : "Text")),
       el(
         "span",
         "md-block-acts",
+        ...(more ? [holding(more.head)] : []),
         ...(put ? [putButton(() => put(code))] : []),
         copyButton(() => code),
       ),
     ),
     pre,
+    ...(more ? [holding(more.foot)] : []),
   );
 }
 
@@ -48,9 +58,11 @@ function putButton(run: () => void) {
 }
 /** "src/Prices.java:12" and "Prices.kt#L12": a file and maybe a line. */
 const FILE =
-  /^(?!\w+:\/\/)((?:[\w.@~-]*[\\/])*[\w.@-]+\.(?:java|kts?|groovy|gradle|scala|xml|ya?ml|json|properties|toml|sql|md|txt|html?|s?css|[cm]?[jt]sx?|py|rs|go|rb|php|cs|swift|sh|proto|http|env|conf|csv|vue|svelte))(?:(?::|#L)(\d+))?(?:[-:]\S*)?$/i;
+  /^(?!\w+:\/\/)((?:[\w.@~-]*[\\/])*[\w.@-]+\.(?:java|kts?|groovy|gradle|scala|xml|ya?ml|json|properties|toml|sql|md|txt|html?|s?css|[cm]?[jt]sx?|py|rs|go|rb|php|cs|swift|sh|proto|http|env|conf|csv|tsv|log|vue|svelte|png|gif|webp|svg|jpe?g|avif|pdf|docx?|xlsx?|pptx?))(?:(?::|#L)(\d+))?(?:[-:]\S*)?$/i;
+/** A whole path may hold spaces, and name a file of any kind. */
+const WHOLE = /^((?:~|[A-Za-z]:)?[\\/](?:[^\\/:*?"<>|]+[\\/])+[^\\/:*?"<>|]+\.\w{1,8})(?::(\d+))?$/;
 export function fileIn(words: string): { path: string; line?: number } | null {
-  const m = FILE.exec(words.trim());
+  const m = FILE.exec(words.trim()) ?? WHOLE.exec(words.trim());
   return m?.[1] ? { path: m[1], line: m[2] ? Number(m[2]) : undefined } : null;
 }
 
@@ -61,6 +73,10 @@ export function Markdown(props: {
   code?: boolean;
   /** Names of files open them. */
   file?: (path: string, line?: number) => void;
+  /** Pictures on this computer, as data. */
+  picture?: (path: string) => Promise<string | null>;
+  /** What else can be done with a block of code, over and below it. */
+  acts?: Acts;
   /** A block of code can be put into the editor. */
   put?: (code: string) => void;
 }) {
@@ -72,9 +88,11 @@ export function Markdown(props: {
         const f = fileIn(decodeURI(url));
         if (f) props.file?.(f.path, f.line);
       },
+      picture: props.picture,
       paint: props.code ? painted : undefined,
     });
-    if (props.code) for (const pre of page.querySelectorAll("pre")) framed(pre, props.put);
+    if (props.code)
+      for (const pre of page.querySelectorAll("pre")) framed(pre, props.put, props.acts);
     if (props.file)
       for (const c of page.querySelectorAll<HTMLElement>("code:not(pre code)")) {
         const f = c.closest("a") ? null : fileIn(c.textContent ?? "");

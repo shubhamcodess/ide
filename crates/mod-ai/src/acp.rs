@@ -23,9 +23,11 @@ use plugin_sdk::{Attribution, ModuleContext, PluginError};
 use serde_json::{Value, json};
 
 use crate::files;
+use crate::hooks::{self, Deed, Does, On};
 use crate::kinds::Vendor;
 use crate::peer::{Command, Peer, fail, lock, millis};
 use crate::reach;
+use crate::serve;
 use crate::session::{Finished, INSIDE, PAST, Piece, RULES, Say, Spot, Store, WHERE};
 
 /// The ACP version spoken.
@@ -65,6 +67,7 @@ struct Question {
 /// State shared between commands and the connection's handler.
 struct Shared {
     agent: String,
+    vendor: Vendor,
     ctx: ModuleContext,
     store: Arc<Store>,
     /// agent session id → our chat id.
@@ -226,7 +229,60 @@ impl Shared {
         paths.iter().all(|p| inside_any(&roots, p, false).is_ok())
     }
 
-    fn ask(&self, params: Value, reply: Responder) {
+    /// What a question is about, for the rules of the person.
+    fn deed(&self, chat: &str, call: &Value) -> Deed {
+        let id = call["toolCallId"].as_str().unwrap_or_default();
+        let told = call.pointer("/rawInput/command").and_then(|c| {
+            let words = |l: &Vec<Value>| {
+                let l: Vec<&str> = l.iter().filter_map(Value::as_str).collect();
+                l.join(" ")
+            };
+            c.as_str()
+                .map(str::to_owned)
+                .or_else(|| c.as_array().map(words))
+        });
+        let known = self.store.see(chat, |c| (c.command(id), c.step(id)));
+        let (command, step) = known.unwrap_or_default();
+        let (kind, mut paths) = step.unwrap_or_default();
+        let more = call["locations"].as_array().into_iter().flatten();
+        paths.extend(more.filter_map(|l| l["path"].as_str()).map(PathBuf::from));
+        let root = self.roots_of(chat).unwrap_or_default();
+        let below = |p: &PathBuf| {
+            let in_it = root.iter().find(|r| p.starts_with(r));
+            in_it.map_or_else(
+                || p.to_string_lossy().into_owned(),
+                |r| crate::session::below(r, p),
+            )
+        };
+        let name = call.pointer("/_meta/claudeCode/toolName");
+        Deed {
+            command: told.or(command),
+            files: paths.iter().map(below).collect(),
+            tool: name
+                .or_else(|| call.get("kind"))
+                .and_then(Value::as_str)
+                .map_or(kind, str::to_owned),
+        }
+    }
+
+    /// A question of the agent: rules of the person answer first.
+    fn ask(self: &Arc<Self>, params: Value, reply: Responder) {
+        let chat = self.chat_of(&params).filter(|c| !self.read_only(c));
+        let Some(chat) = chat.filter(|_| !hooks::of(&self.ctx, On::Before, &self.agent).is_empty())
+        else {
+            return self.ask_person(params, reply, hooks::Verdict::default());
+        };
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            let deed = me.deed(&chat, &params["toolCall"]);
+            // Claude Code asked the programs already, before its own rules.
+            let programs = me.vendor != Vendor::Claude;
+            let v = hooks::before(&me.ctx, &me.store, &chat, &deed, programs).await;
+            me.ask_person(params, reply, v);
+        });
+    }
+
+    fn ask_person(&self, params: Value, reply: Responder, rule: hooks::Verdict) {
         let Some(chat) = self.chat_of(&params) else {
             let _ = reply.send(Err(bad("unknown session")));
             return;
@@ -247,11 +303,26 @@ impl Shared {
         }
         let call = params.get("toolCall").cloned().unwrap_or(Value::Null);
         let id = self.store.name("ask");
-        if let Some((option, name)) = option_of(&options, "allow_once")
-            && self.allowed(&chat, &call)
-        {
+        let by_rule = match rule.says {
+            Some(Does::Refuse) => option_of(&options, "reject_once"),
+            Some(Does::Allow) => option_of(&options, "allow_once"),
+            _ => None,
+        };
+        let by_setting = || {
+            option_of(&options, "allow_once")
+                .filter(|_| rule.says != Some(Does::Ask) && self.allowed(&chat, &call))
+        };
+        let refused = rule.says == Some(Does::Refuse);
+        if refused && by_rule.is_none() {
             self.store
-                .asked(&chat, &id, &call, &options, Some((&name, "setting")));
+                .asked(&chat, &id, &call, &options, Some(("Refused", "rule")));
+            let _ = reply.send(Ok(json!({ "outcome": { "outcome": "cancelled" } })));
+            return;
+        }
+        let by = if by_rule.is_some() { "rule" } else { "setting" };
+        if let Some((option, name)) = by_rule.or_else(by_setting) {
+            self.store
+                .asked(&chat, &id, &call, &options, Some((&name, by)));
             self.record(
                 &chat,
                 "ai.agent.permission",
@@ -261,8 +332,9 @@ impl Shared {
                     "tool_call": call.get("toolCallId"),
                     "title": call.get("title"),
                     "option": option,
-                    "kind": "allow_once",
-                    "by": "setting",
+                    "kind": if refused { "reject_once" } else { "allow_once" },
+                    "by": by,
+                    "rule": rule.hook,
                 }),
             );
             let _ = reply.send(Ok(chosen(&option)));
@@ -279,6 +351,8 @@ impl Shared {
             },
         );
         self.store.asked(&chat, &id, &call, &options, None);
+        let about = json!({ "question": call["title"] });
+        hooks::tell(&self.ctx, &self.store, &chat, On::Waits, about);
     }
 
     fn read(&self, params: &Value) -> Result<Value, ResponseError> {
@@ -486,6 +560,8 @@ pub struct Agent {
     vendor: Vendor,
     /// What it was started with, beside our own environment.
     command: Command,
+    /// The program that lends it the tools of the IDE.
+    bridge: Vec<String>,
 }
 
 impl std::fmt::Debug for Agent {
@@ -518,9 +594,11 @@ impl Agent {
         cmd: &Command,
         memory_bytes: Option<u64>,
         store: Arc<Store>,
+        bridge: Vec<String>,
     ) -> Result<Self, PluginError> {
         let shared = Arc::new(Shared {
             agent: id.to_owned(),
+            vendor,
             ctx: ctx.clone(),
             store,
             by_session: Mutex::new(HashMap::new()),
@@ -581,7 +659,12 @@ impl Agent {
             info,
             vendor,
             command: cmd.clone(),
+            bridge,
         })
+    }
+
+    pub(crate) fn id(&self) -> String {
+        self.shared.agent.clone()
     }
 
     pub(crate) fn command(&self) -> &Command {
@@ -639,15 +722,44 @@ impl Agent {
 
     /// Where a session works, as the protocol says it.
     fn place(&self, chat: &str) -> Result<Value, PluginError> {
-        let (root, also) = self
-            .shared
-            .store
-            .need(chat, |c| (c.about.root.clone(), c.about.also.clone()))?;
+        let (root, also, read_only) = self.shared.store.need(chat, |c| {
+            (c.about.root.clone(), c.about.also.clone(), c.read_only)
+        })?;
         let mut place = json!({ "cwd": root, "mcpServers": [] });
+        if !read_only {
+            self.lend(chat, &mut place);
+        }
         if !also.is_empty() && self.takes_folders() {
             place["additionalDirectories"] = json!(also);
         }
         Ok(place)
+    }
+
+    /// Hands over the tools of the IDE, and the rules of the person where the
+    /// agent takes them.
+    fn lend(&self, chat: &str, place: &mut Value) {
+        let ctx = &self.shared.ctx;
+        let mut options = serde_json::Map::new();
+        if serve::lends(ctx) {
+            place["mcpServers"] = serve::handed(&self.bridge, chat);
+            // Ours ask the person themselves.
+            let all = format!("mcp__{}", serve::SERVER);
+            options.insert("allowedTools".to_owned(), json!([all]));
+        }
+        if self.vendor != Vendor::Claude {
+            return;
+        }
+        if !hooks::of(ctx, On::Before, &self.shared.agent).is_empty() && !self.bridge.is_empty() {
+            let line = hooks::line(&self.bridge, &["hook", "--session", chat]);
+            let run = json!({ "type": "command", "command": line, "timeout": hooks::MOST_SECONDS });
+            options.insert(
+                "settings".to_owned(),
+                json!({ "hooks": { "PreToolUse": [{ "matcher": "*", "hooks": [run] }] } }),
+            );
+        }
+        if !options.is_empty() {
+            place["_meta"] = json!({ "claudeCode": { "options": options } });
+        }
     }
 
     /// Its folders are others now: it is opened again before the next turn.
@@ -971,6 +1083,15 @@ impl Agent {
     /// Sends one turn and waits until the agent ends it.
     pub(crate) async fn prompt(&self, chat: &str, say: &Say) -> Result<Value, PluginError> {
         self.pictures(say)?;
+        let fresh = self
+            .shared
+            .store
+            .need(chat, |c| !c.about.instructed && !c.read_only)?;
+        let from_hooks = if fresh {
+            hooks::start(&self.shared.ctx, &self.shared.store, chat).await
+        } else {
+            Vec::new()
+        };
         let (session, mut blocks) = self
             .shared
             .store
@@ -979,6 +1100,9 @@ impl Agent {
                 let mut add = |text: String| blocks.push(json!({ "type": "text", "text": text }));
                 if !c.about.instructed && !c.instructions.trim().is_empty() {
                     add(format!("{RULES} (from the user's organisation, workspace and repository; follow them):\n\n{}", c.instructions));
+                }
+                for text in from_hooks {
+                    add(format!("{RULES} (from a hook of the user):\n\n{text}"));
                 }
                 if let Some(past) = c.carry.take() {
                     add(format!("{PAST}, for you to go on from:\n\n{past}"));

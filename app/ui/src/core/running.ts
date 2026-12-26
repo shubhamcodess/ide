@@ -346,7 +346,7 @@ let hearing = false;
 export async function refreshRuns() {
   if (!hearing) {
     hearing = true;
-    void subscribe(["run."], () => void refreshRuns()).catch(() => {
+    void subscribe(["run.", "lsp.debugging"], () => void refreshRuns()).catch(() => {
       hearing = false;
     });
   }
@@ -361,6 +361,9 @@ export async function refreshRuns() {
   setConfigs(p.profiles);
   setRuns(r.runs);
   setGovernor(r.governor ?? null);
+  const debugged = r.runs.filter((x) => x.debug_port && alive(x));
+  if (debugged.length)
+    void import("../editor/debug").then((d) => d.adopt(r.runs)).catch(() => undefined);
   setGroups((was) => settle(was, g));
   // What a group does right now, said at the service it is about.
   const now: Record<string, string> = {};

@@ -1,5 +1,5 @@
 /** Settings, Agents: the accounts, what an agent may do by itself, and how its window behaves. */
-import { createSignal, For, type JSX, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { failed, text } from "../core/access";
 import {
   chooseAccount,
@@ -28,6 +28,9 @@ import { call } from "../core/rpc";
 import { VendorMark } from "../kit/agentMarks";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
+import { AgentHooks } from "./agentHooks";
+import { Group, Line, OnOff } from "./agentParts";
+import { AgentTools } from "./agentTools";
 import "./toolsPage.css";
 import "./agentsPage.css";
 
@@ -81,6 +84,16 @@ const WINDOW: [Flag, string, string][] = [
     "Show what is used of a plan",
     "In the status line, as the account's own program tells it.",
   ],
+  [
+    "run",
+    "Run commands of an answer",
+    "A click runs them in a terminal of this app. That session can read this terminal then.",
+  ],
+  [
+    "output",
+    "Give the output back by itself",
+    "When a command you ran from an answer ends, the agent gets its output and goes on.",
+  ],
   ["tell_asks", "Say when an agent waits for an answer", ""],
   ["tell_done", "Say when an agent is done", ""],
 ];
@@ -114,49 +127,6 @@ export const listOf = (t: string) => [
       .filter(Boolean),
   ),
 ];
-
-function OnOff(props: { label: string; on: boolean; off?: boolean; set: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      class="switch"
-      role="switch"
-      aria-checked={props.on}
-      aria-label={props.label}
-      disabled={props.off}
-      onClick={() => props.set(!props.on)}
-    />
-  );
-}
-function Group(props: { title: string; end?: JSX.Element; children: JSX.Element }) {
-  return (
-    <section class="tools-group" aria-label={props.title}>
-      <header>
-        <h3 class="grow">{props.title}</h3>
-        {props.end}
-      </header>
-      {props.children}
-    </section>
-  );
-}
-function Line(props: { title: string; says: string; locked?: boolean; children: JSX.Element }) {
-  return (
-    <div class="tools-row agents-line">
-      <div class="grow">
-        <div>{props.title}</div>
-        <Show when={props.says}>
-          <div class="meta">{props.says}</div>
-        </Show>
-      </div>
-      <Show when={props.locked}>
-        <span class="pref-lock" title="Set by your organisation">
-          <Icon name="lock" size={12} /> Set by your organisation
-        </span>
-      </Show>
-      {props.children}
-    </div>
-  );
-}
 
 export function AgentsPage(props: {
   locked: (key: string) => boolean;
@@ -594,6 +564,9 @@ export function AgentsPage(props: {
           )}
         </For>
       </Group>
+
+      <AgentTools read={props.read} locked={props.locked} save={save} />
+      <AgentHooks read={props.read} locked={props.locked} save={save} />
 
       <Group title="Window and editor">
         <For each={WINDOW}>

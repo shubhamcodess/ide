@@ -20,6 +20,10 @@ export interface AgentPrefs {
   thinking: boolean;
   /** What is used of an account's plan is in the status line. */
   usage: boolean;
+  /** Commands of an answer can be run in a terminal. */
+  run: boolean;
+  /** What came out goes back to the agent by itself. */
+  output: boolean;
   /** What sends what one typed: Enter, or Enter with Command or Control. */
   send: "enter" | "mod";
 }
@@ -31,6 +35,8 @@ export const USUAL: AgentPrefs = {
   tell_done: true,
   thinking: true,
   usage: true,
+  run: true,
+  output: false,
   send: "enter",
 };
 
@@ -81,6 +87,9 @@ export function nowUsed() {
   localStorage.setItem(USED, "1");
   setUsed(true);
 }
+
+/** Terminals that sessions may read, by session, as last heard. */
+export const [lent, setLent] = createSignal<Record<string, number[]>>({});
 
 // --- their place in the window -----------------------------------------------------
 

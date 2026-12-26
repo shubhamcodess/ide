@@ -41,6 +41,8 @@ struct Shared {
     events: Mutex<Events>,
     notify: Notify,
     closed: AtomicBool,
+    /// The program is gone; some adapters stay after it.
+    over: AtomicBool,
 }
 
 type Writer = Box<dyn AsyncWrite + Send + Unpin>;
@@ -84,6 +86,7 @@ impl Dap {
             events: Mutex::new(Events::default()),
             notify: Notify::new(),
             closed: AtomicBool::new(false),
+            over: AtomicBool::new(false),
         });
         let dap = Self {
             writer: tokio::sync::Mutex::new(Box::new(writer)),
@@ -98,6 +101,12 @@ impl Dap {
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.shared.closed.load(Ordering::SeqCst)
+    }
+
+    /// Whether the program is gone, or the adapter.
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        self.is_closed() || self.shared.over.load(Ordering::SeqCst)
     }
 
     async fn send(&self, msg: &Value) -> Result<(), String> {
@@ -200,6 +209,9 @@ async fn read_loop<R: tokio::io::AsyncRead + Unpin>(mut reader: BufReader<R>, sh
                 }
             }
             Some("event") => {
+                if matches!(msg["event"].as_str(), Some("terminated" | "exited")) {
+                    shared.over.store(true, Ordering::SeqCst);
+                }
                 {
                     let mut ev = lock(&shared.events);
                     ev.next += 1;
@@ -288,6 +300,15 @@ mod tests {
                 .unwrap_err()
                 .contains("x cannot be resolved")
         );
+
+        // The program ends; the adapter stays.
+        assert!(!dap.is_over());
+        let gone = json!({ "seq": 4, "type": "event", "event": "terminated" });
+        adapter.write_all(&core_lsp::frame(&gone)).await.unwrap();
+        dap.wait_for(1, &["terminated"], Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert!(dap.is_over() && !dap.is_closed());
 
         drop(adapter);
         tokio::time::sleep(Duration::from_millis(50)).await;

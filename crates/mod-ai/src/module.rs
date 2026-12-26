@@ -14,11 +14,13 @@ use crate::commit;
 use crate::copilot::{self, CompleteParams};
 use crate::files;
 use crate::git_agent::{Goal, Plans};
+use crate::hooks::{self, On};
 use crate::instructions;
 use crate::kinds::{self, Vendor};
 use crate::peer::{fail, lock, millis};
 use crate::providers::{self, Kind, Provider};
 use crate::reach;
+use crate::serve::{self, Asks};
 use crate::session::{About, Chat, Picture, Piece, Place, Say, Store, now, title_of};
 use crate::usage;
 
@@ -44,6 +46,12 @@ pub const COMMANDS: &[&str] = &[
     "ai.account.forget",
     "ai.usage",
     "ai.options",
+    "ai.tools",
+    "ai.tools.list",
+    "ai.tools.call",
+    "ai.terminal.lend",
+    "ai.terminal.lent",
+    "ai.hook",
     "ai.chat.authenticate",
     "ai.chat.start",
     "ai.chat.send",
@@ -127,6 +135,10 @@ struct Inner {
     used: Mutex<HashMap<String, (Instant, Value)>>,
     asking: tokio::sync::Mutex<()>,
     plans: Plans,
+    /// Questions about tools of the IDE.
+    asks: Asks,
+    /// The program that lends them, where it is another than this one.
+    bridge: Mutex<Option<Vec<String>>>,
     idle_override: Mutex<Option<Duration>>,
     reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
     wake: tokio::sync::Notify,
@@ -158,6 +170,8 @@ impl Default for AiModule {
                 used: Mutex::new(HashMap::new()),
                 asking: tokio::sync::Mutex::new(()),
                 plans: Plans::default(),
+                asks: Asks::default(),
+                bridge: Mutex::new(None),
                 idle_override: Mutex::new(None),
                 reaper: Mutex::new(None),
                 wake: tokio::sync::Notify::new(),
@@ -372,6 +386,18 @@ struct Get {
     confirm: bool,
 }
 
+/// What an agent is about to do, as its own program tells it.
+#[derive(Debug, Deserialize)]
+struct Before {
+    session: String,
+    #[serde(default)]
+    command: Option<String>,
+    #[serde(default)]
+    files: Vec<PathBuf>,
+    #[serde(default)]
+    tool: String,
+}
+
 #[derive(Debug, Default, Deserialize)]
 struct Questions {
     #[serde(default)]
@@ -410,6 +436,9 @@ struct PlanRef {
 struct Configure {
     #[serde(default)]
     idle_ms: Option<u64>,
+    /// The command that speaks MCP for the tools of the IDE.
+    #[serde(default)]
+    bridge: Option<Vec<String>>,
 }
 
 impl Inner {
@@ -512,7 +541,13 @@ impl Inner {
         providers::check(ctx, id, provider.vendor)?;
         let _starting = self.agent_start.lock().await;
         let agents = ctx.data_dir("agents");
-        let command = provider.start(agents.as_deref(), ctx.data_dir("toolchains").as_deref())?;
+        let mut command =
+            provider.start(agents.as_deref(), ctx.data_dir("toolchains").as_deref())?;
+        let bridge = lock(&self.bridge).clone();
+        let bridge = bridge.unwrap_or_else(|| serve::bridge(ctx));
+        if provider.vendor == Vendor::Copilot && provider.command.is_none() {
+            command.args.extend(hooks::plugin(ctx, id, &bridge)?);
+        }
         let existing = lock(&self.agents).get(id).cloned();
         if let Some(a) = existing {
             // Its account was changed: the process still has the sign-in and
@@ -534,6 +569,7 @@ impl Inner {
                 &command,
                 Self::memory(ctx),
                 Arc::clone(&self.store),
+                bridge,
             )
             .await?,
         );
@@ -942,6 +978,7 @@ impl Inner {
         self.store.said(chat, say);
         self.wake.notify_one();
         let done = self.talk(ctx, chat, say).await;
+        self.asks.end(&self.store, chat);
         let _look = Look(&self.wake);
         // It may have been deleted meanwhile.
         let (reply, tools) = self.store.see(chat, Chat::answer).unwrap_or_default();
@@ -952,6 +989,7 @@ impl Inner {
                 if let Some(a) = agent {
                     a.turn_done(chat, &stop, tools);
                 }
+                self.over(ctx, chat);
                 Ok(json!({ "chat": chat, "stop_reason": stop, "reply": reply }))
             }
             Err(e) => {
@@ -968,9 +1006,72 @@ impl Inner {
                     ("failed", Some(text))
                 };
                 self.store.ended(chat, reason, text);
+                self.over(ctx, chat);
                 Err(e)
             }
         }
+    }
+
+    /// Tells the hooks that a turn is over.
+    fn over(&self, ctx: &ModuleContext, chat: &str) {
+        let Some((agent, n, ended, error)) = self.store.see(chat, |c| {
+            let a = &c.about;
+            (
+                a.agent.clone(),
+                c.asked_last(),
+                a.ended.clone(),
+                a.error.clone(),
+            )
+        }) else {
+            return;
+        };
+        if hooks::of(ctx, On::End, &agent).is_empty() {
+            return;
+        }
+        let changed = files::since(&self.store, chat, n);
+        let changed: Vec<PathBuf> = changed.into_iter().map(|(f, _)| f).collect();
+        let more = json!({ "ended": ended, "error": error, "files": changed });
+        hooks::tell(ctx, &self.store, chat, On::End, more);
+    }
+
+    /// Hooks for changed files; what they find goes back to the agent, a few
+    /// times at most.
+    async fn mended(
+        &self,
+        ctx: &ModuleContext,
+        agent: &Agent,
+        chat: &str,
+        mut stop: Value,
+    ) -> Result<Value, PluginError> {
+        if hooks::of(ctx, On::Edit, &agent.id()).is_empty() {
+            return Ok(stop);
+        }
+        for round in 0..=hooks::ROUNDS {
+            let n = self.store.see(chat, Chat::asked_last).unwrap_or(0);
+            let changed: Vec<PathBuf> = files::since(&self.store, chat, n)
+                .into_iter()
+                .map(|(f, _)| f)
+                .collect();
+            let halted = self.store.see(chat, |c| c.stop) != Some(false);
+            if stop != "end_turn" || halted || changed.is_empty() {
+                break;
+            }
+            let Some(text) = hooks::edited(ctx, &self.store, chat, &changed).await else {
+                agent.looked(chat).await;
+                break;
+            };
+            agent.looked(chat).await;
+            if round == hooks::ROUNDS || self.store.see(chat, |c| c.stop) != Some(false) {
+                break;
+            }
+            let say = Say {
+                text,
+                ..Say::default()
+            };
+            stop = agent.prompt(chat, &say).await?;
+            agent.looked(chat).await;
+        }
+        Ok(stop)
     }
 
     async fn talk(
@@ -996,6 +1097,10 @@ impl Inner {
         }
         let stop = agent.prompt(chat, say).await;
         agent.looked(chat).await;
+        let stop = match stop {
+            Ok(s) => self.mended(ctx, &agent, chat, s).await,
+            e => e,
+        };
         let offered = self.store.see(chat, |c| {
             let model = c.about.want.get("model");
             (
@@ -1043,6 +1148,7 @@ impl Inner {
                 std::mem::take(&mut c.queue)
             })
             .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?;
+        self.asks.end(&self.store, chat);
         if let Some(a) = self.chat_agent(chat)? {
             a.cancel(chat)?;
         }
@@ -1513,7 +1619,26 @@ impl Module for AiModule {
                     "toolchains:write",
                 ]),
                 process: true,
-                commands: strings(&["git.*"]),
+                // The tools of the IDE for agents (ADR-0101) ask all of these.
+                commands: strings(&[
+                    "git.*",
+                    "pulls.*",
+                    "search.*",
+                    "doc.*",
+                    "lsp.*",
+                    "debug.*",
+                    "build.*",
+                    "test.*",
+                    "spring.*",
+                    "run.*",
+                    "requests.*",
+                    "kafka.*",
+                    "containers.*",
+                    "db.*",
+                    "kube.*",
+                    "history.*",
+                    "terminal.*",
+                ]),
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
@@ -1525,6 +1650,8 @@ impl Module for AiModule {
                     "ai.agent.undone",
                     "ai.agent.got",
                     "ai.chat.turn",
+                    "ai.tool.called",
+                    "ai.hook.ran",
                     "ai.plan.*",
                 ]),
             },
@@ -1564,6 +1691,9 @@ impl Module for AiModule {
                 if let Some(ms) = c.idle_ms {
                     *lock(&inner.idle_override) = Some(Duration::from_millis(ms));
                     inner.wake.notify_one();
+                }
+                if c.bridge.is_some() {
+                    *lock(&inner.bridge) = c.bridge;
                 }
                 Ok(json!({ "idle_ms": millis(inner.idle()) }))
             }
@@ -1639,6 +1769,46 @@ impl Module for AiModule {
                     .await?
                     .authenticate(&method)
                     .await
+            }
+            "ai.tools" => Ok(serve::groups(ctx)),
+            "ai.tools.list" => Ok(serve::list(ctx, &inner.store, &params(p)?)),
+            "ai.terminal.lend" => {
+                let l: serve::Lend = params(p)?;
+                if inner.store.see(&l.chat, |_| ()).is_none() {
+                    return Err(fail(format!("no session `{}`", l.chat)));
+                }
+                inner.asks.lend(&l);
+                Ok(inner.asks.all_lent())
+            }
+            "ai.terminal.lent" => Ok(inner.asks.all_lent()),
+            "ai.tools.call" => Ok(serve::call(ctx, &inner.store, &inner.asks, params(p)?).await),
+            "ai.hook" => {
+                let mut q: Before = params(p)?;
+                if let Some(ours) = inner.store.known(&q.session) {
+                    q.session = ours;
+                }
+                let deed = hooks::Deed {
+                    command: q.command,
+                    files: inner
+                        .store
+                        .need(&q.session, |c| c.about.roots())?
+                        .first()
+                        .map(|r| {
+                            q.files
+                                .iter()
+                                .map(|f| crate::session::below(r, f))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    tool: q.tool,
+                };
+                let v = hooks::before(ctx, &inner.store, &q.session, &deed, true).await;
+                let says = v.says.map(|d| match d {
+                    hooks::Does::Refuse => "refuse",
+                    hooks::Does::Allow => "allow",
+                    _ => "ask",
+                });
+                Ok(json!({ "says": says, "why": v.refusal() }))
             }
             "ai.accounts" => Ok(inner.accounts(ctx)),
             "ai.account.check" => {
@@ -1821,11 +1991,15 @@ impl Module for AiModule {
                 let list: Vec<Value> = agents
                     .iter()
                     .flat_map(|a| a.questions(q.chat.as_deref()))
+                    .chain(inner.asks.list(q.chat.as_deref()))
                     .collect();
                 Ok(json!({ "questions": list }))
             }
             "ai.chat.answer" => {
                 let q: Answer = params(p)?;
+                if inner.asks.has(&q.id) {
+                    return inner.asks.answer(ctx, &inner.store, &q.id, &q.option).await;
+                }
                 let agent = lock(&inner.agents)
                     .values()
                     .find(|a| a.has_question(&q.id))
@@ -1842,6 +2016,7 @@ impl Module for AiModule {
                 if let Ok(Some(a)) = inner.chat_agent(&q.chat) {
                     a.end(&q.chat);
                 }
+                inner.asks.forget(&inner.store, &q.chat);
                 // With its transcript, for good.
                 Ok(json!({ "ended": inner.store.forget(&q.chat) }))
             }

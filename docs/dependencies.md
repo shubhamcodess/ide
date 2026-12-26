@@ -17,8 +17,8 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | semver | plugin API compatibility | MIT/Apache-2.0 |
 | async-trait | object-safe async `Module` trait | MIT/Apache-2.0 |
 | getrandom | API session token, made-up values in requests | MIT/Apache-2.0 |
-| tokio-tungstenite | local WebSocket API | MIT |
-| futures-util | stream/sink helpers for the WebSocket API | MIT/Apache-2.0 |
+| tokio-tungstenite | local WebSocket API; `daemon mcp` and `daemon hook` speak to the running daemon with it | MIT |
+| futures-util | stream/sink helpers for the WebSocket API, in the server and in the bridge | MIT/Apache-2.0 |
 | keyring | OS keychain access | MIT/Apache-2.0 |
 | security-framework | macOS keychain without its dialogs (ADR-0061); keyring brings it already | MIT/Apache-2.0 |
 | ring 0.17 | signs the short-lived token of a GitHub App (RS256) in `host-github`; a picture beside a document as data in `mod-editor`; already in the build through rustls | Apache-2.0 AND ISC |

@@ -1666,6 +1666,7 @@ impl Module for LspModule {
                     "lsp.preparing",
                     "lsp.stopped",
                     "lsp.build_changed",
+                    "lsp.debugging",
                     "lsp.kotlin_unseen",
                 ]),
             },

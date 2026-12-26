@@ -175,7 +175,12 @@ impl Provider {
         }
         let args = match &self.command {
             Some(c) => c.args.clone(),
-            None if self.vendor == Vendor::Copilot => vec!["--acp".into(), "--stdio".into()],
+            None if self.vendor == Vendor::Copilot => vec![
+                "--acp".into(),
+                "--stdio".into(),
+                // Our tools ask the person themselves (ADR-0101).
+                format!("--allow-tool={}", crate::serve::SERVER),
+            ],
             None => Vec::new(),
         };
         Ok(Command {

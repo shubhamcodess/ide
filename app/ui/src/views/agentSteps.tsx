@@ -15,6 +15,7 @@ import {
 } from "solid-js";
 import { text } from "../core/access";
 import { signIn } from "../core/accounts";
+import { pictureAt, whatIsAt, wholePath } from "../core/agentFiles";
 import { agentPrefs } from "../core/agentPrefs";
 import { branch, nameOf, openAt, rewindTo, sayAgain, session } from "../core/agents";
 import {
@@ -37,6 +38,8 @@ import { FileIcon } from "../kit/fileIcons";
 import { Icon, type IconName } from "../kit/icons";
 import { Markdown } from "../kit/Markdown";
 import { Rows } from "../kit/Rows";
+import { MadeFiles } from "./agentMade";
+import { runActs } from "./agentRun";
 import { SendButton, TalkBox, WordsField } from "./agentTalk";
 import { PersonWords, PieceChip, SentPicture } from "./agentWith";
 import { fileKind } from "./fileKinds";
@@ -56,6 +59,8 @@ export interface End {
   words: string;
   /** What the person had said, to say it again. */
   asked?: Said;
+  /** All it said and touched in the turn, for the files it left. */
+  turn: { since: number; words: string; did: string[] };
 }
 /** Steps to draw: quiet ones in a row as one line, and nothing that is said elsewhere. */
 export type Shown = Step | { kind: "row"; n: number; steps: Did[] } | End;
@@ -70,7 +75,13 @@ export function shownSteps(steps: readonly Step[], whole: boolean, thinking: boo
   };
   let asked: Said | undefined;
   let words = "";
+  let turn: End["turn"] = { since: 0, words: "", did: [] };
   for (const s of steps) {
+    if (s.kind === "did") {
+      const told = s.input?.command;
+      if (typeof told === "string") turn.did.push(told);
+      if (LOUD.includes(s.tool)) turn.did.push(...s.out.map((o) => o.path ?? ""));
+    }
     if (s.kind === "did" && !LOUD.includes(s.tool) && s.status === "completed") {
       run.push(s);
       continue;
@@ -85,7 +96,11 @@ export function shownSteps(steps: readonly Step[], whole: boolean, thinking: boo
       if (s.who === "person") {
         asked = s;
         words = "";
-      } else if (s.who === "agent") words = s.text;
+        turn = { since: s.at, words: "", did: [] };
+      } else if (s.who === "agent") {
+        words = s.text;
+        turn.words += `${s.text}\n`;
+      }
     }
     end();
     if (s.kind === "ended")
@@ -97,6 +112,7 @@ export function shownSteps(steps: readonly Step[], whole: boolean, thinking: boo
         took: asked ? s.at - asked.at : 0,
         words,
         asked,
+        turn,
       });
     else out.push(s);
   }
@@ -147,7 +163,12 @@ export function Steps(props: {
               {(x) => (
                 <p class="act-note">
                   {x().by === "cancelled" ? "Not answered" : x().answer}
-                  {x().by === "setting" ? " (by your settings)" : ""}: {x().title}
+                  {x().by === "setting"
+                    ? " (by your settings)"
+                    : x().by === "rule"
+                      ? " (by a rule)"
+                      : ""}
+                  : {x().title}
                 </p>
               )}
             </Match>
@@ -204,6 +225,7 @@ function Foot(props: { e: End; chat: string; last: boolean }) {
         </div>
       }
     >
+      <MadeFiles chat={props.chat} turn={props.e.turn} />
       <div class="said-foot" classList={{ last: props.last }}>
         <Show when={WHY[props.e.reason]}>
           <span>{WHY[props.e.reason]}</span>
@@ -276,6 +298,13 @@ const putInEditor = (code: string) => {
   s.focus();
 };
 
+/** A picture that an answer shows by its path. */
+async function pictureOn(chat: string, path: string) {
+  const full = wholePath(session(chat)?.root ?? "", decodeURI(path));
+  const [at] = await whatIsAt([full]);
+  return at ? pictureAt(full, at.modified) : null;
+}
+
 /** Words: the person's in a box at the right, the agent's as a text, its thinking folded. */
 export function Words(props: { s: Said; chat: string; whole: boolean; live?: boolean }) {
   return (
@@ -292,6 +321,8 @@ export function Words(props: { s: Said; chat: string; whole: boolean; live?: boo
             text={props.s.text}
             open={web}
             file={(path, line) => openAt(props.chat, path, line)}
+            picture={(p) => pictureOn(props.chat, p)}
+            acts={(code, lang) => runActs(props.chat, props.s.n, code, lang)}
             put={putInEditor}
             code
           />

@@ -1,0 +1,607 @@
+//! Lends the tools of the IDE to agents (ADR-0101): which there are for whom,
+//! what is asked of the person first, and what is written down.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use plugin_sdk::calls::{self, Frame};
+use plugin_sdk::{Attribution, ModuleContext, PluginError};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use tokio::sync::oneshot;
+
+use crate::does::{At, Do};
+use crate::hooks::{self, Deed, Does, On};
+use crate::peer::{fail, lock, millis};
+use crate::session::Store;
+use crate::tools::{self, Need, Tool};
+
+/// The name of our server, as agents see it.
+pub(crate) const SERVER: &str = "workbench";
+/// Setting: agents get tools of the IDE at all.
+const ENABLED: &str = "ai.tools.enabled";
+/// Setting: agents that the IDE did not start get some, too.
+const OUTSIDE: &str = "ai.tools.outside";
+const GROUP: &str = "ai.tools.";
+
+/// What the person lets a group do unasked, in `ai.tools.<group>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Off,
+    Ask,
+    Look,
+    Allow,
+}
+
+impl Mode {
+    fn of(ctx: &ModuleContext, group: &str) -> Self {
+        match ctx.setting(&format!("{GROUP}{group}")) {
+            None => Self::Ask,
+            Some(v) => match v.as_str() {
+                Some("ask") => Self::Ask,
+                Some("look") => Self::Look,
+                Some("allow") => Self::Allow,
+                // A word nobody knows does not open anything.
+                _ => Self::Off,
+            },
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Ask => "ask",
+            Self::Look => "look",
+            Self::Allow => "allow",
+        }
+    }
+
+    /// Whether nobody has to be asked.
+    fn lets(self, need: Need) -> bool {
+        match need {
+            Need::Free => self != Self::Off,
+            Need::Look => matches!(self, Self::Look | Self::Allow),
+            Need::Act => self == Self::Allow,
+            Need::Always => false,
+        }
+    }
+}
+
+/// A question of ours that waits.
+struct Ask {
+    chat: String,
+    agent: String,
+    call: Value,
+    options: Vec<Value>,
+    reply: oneshot::Sender<String>,
+}
+
+/// Questions about tools, and what was allowed for a session.
+#[derive(Default)]
+pub(crate) struct Asks {
+    waiting: Mutex<BTreeMap<String, Ask>>,
+    /// Session and what for.
+    kept: Mutex<HashSet<(String, String)>>,
+    /// Terminals that the person lets a session read, while the daemon runs.
+    terminals: Mutex<BTreeMap<String, BTreeSet<u64>>>,
+}
+
+impl Asks {
+    pub(crate) fn list(&self, chat: Option<&str>) -> Vec<Value> {
+        lock(&self.waiting)
+            .iter()
+            .filter(|(_, q)| chat.is_none_or(|c| q.chat == c))
+            .map(|(id, q)| {
+                json!({
+                    "id": id, "chat": q.chat, "agent": q.agent,
+                    "tool_call": q.call, "options": q.options,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn has(&self, id: &str) -> bool {
+        lock(&self.waiting).contains_key(id)
+    }
+
+    /// The person's answer.
+    pub(crate) async fn answer(
+        &self,
+        ctx: &ModuleContext,
+        store: &Store,
+        id: &str,
+        option: &str,
+    ) -> Result<Value, PluginError> {
+        let (q, picked) = {
+            let mut all = lock(&self.waiting);
+            let gone = || fail(format!("no question `{id}` is waiting"));
+            let q = all.get(id).ok_or_else(gone)?;
+            let picked = q.options.iter().find(|o| o["optionId"] == option);
+            let picked = picked
+                .cloned()
+                .ok_or_else(|| fail(format!("`{option}` is not one of this question's options")))?;
+            (all.remove(id).ok_or_else(gone)?, picked)
+        };
+        store.answered(&q.chat, id, picked["name"].as_str(), "person");
+        let data = json!({
+            "chat": q.chat, "agent": q.agent, "title": q.call["title"],
+            "option": option, "kind": picked["kind"], "by": "person",
+        });
+        // Written down before it is done.
+        ctx.record("ai.agent.permission", None, data.clone())
+            .await?;
+        q.reply
+            .send(option.to_owned())
+            .map_err(|_| fail("the agent does not wait for this any more"))?;
+        Ok(data)
+    }
+
+    /// The turn is over: nobody waits any more.
+    pub(crate) fn end(&self, store: &Store, chat: &str) {
+        let ids: Vec<String> = {
+            let mut all = lock(&self.waiting);
+            let ids: Vec<String> = all
+                .iter()
+                .filter(|(_, q)| q.chat == chat)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                all.remove(id);
+            }
+            ids
+        };
+        for id in ids {
+            store.answered(chat, &id, None, "cancelled");
+        }
+    }
+
+    /// The session is gone, and what it was allowed.
+    pub(crate) fn forget(&self, store: &Store, chat: &str) {
+        self.end(store, chat);
+        lock(&self.kept).retain(|(c, _)| c != chat);
+        lock(&self.terminals).remove(chat);
+    }
+
+    /// Lends a terminal to a session, or takes it back.
+    pub(crate) fn lend(&self, l: &Lend) {
+        let mut all = lock(&self.terminals);
+        let of = all.entry(l.chat.clone()).or_default();
+        if l.on {
+            of.insert(l.terminal);
+        } else {
+            of.remove(&l.terminal);
+        }
+        all.retain(|_, of| !of.is_empty());
+    }
+
+    fn lent(&self, chat: &str) -> Vec<u64> {
+        let all = lock(&self.terminals);
+        all.get(chat)
+            .map_or_else(Vec::new, |t| t.iter().copied().collect())
+    }
+
+    /// Which sessions read which terminals.
+    pub(crate) fn all_lent(&self) -> Value {
+        json!(*lock(&self.terminals))
+    }
+}
+
+/// A terminal that a session may read.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Lend {
+    pub(crate) chat: String,
+    terminal: u64,
+    #[serde(default = "yes")]
+    on: bool,
+}
+fn yes() -> bool {
+    true
+}
+
+/// Who speaks: a session of ours, or somebody in a folder.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct Speaker {
+    #[serde(default)]
+    session: Option<String>,
+    #[serde(default)]
+    folder: Option<PathBuf>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct Call {
+    #[serde(flatten)]
+    who: Speaker,
+    name: String,
+    #[serde(default)]
+    arguments: Value,
+    /// How the agent names this step.
+    #[serde(default)]
+    step: Option<String>,
+}
+
+struct Who {
+    chat: Option<String>,
+    agent: String,
+    roots: Vec<PathBuf>,
+}
+
+fn on(ctx: &ModuleContext, key: &str, usual: bool) -> bool {
+    ctx.setting(key).and_then(|v| v.as_bool()).unwrap_or(usual)
+}
+
+fn who(ctx: &ModuleContext, store: &Store, s: &Speaker) -> Result<Who, String> {
+    if !on(ctx, ENABLED, true) {
+        return Err("the tools of the IDE are switched off".to_owned());
+    }
+    if let Some(chat) = &s.session {
+        return store
+            .see(chat, |c| {
+                (!c.read_only).then(|| Who {
+                    chat: Some(chat.clone()),
+                    agent: c.about.agent.clone(),
+                    roots: c.about.roots(),
+                })
+            })
+            .flatten()
+            .ok_or_else(|| "this session is not known to the IDE any more".to_owned());
+    }
+    if !on(ctx, OUTSIDE, false) {
+        return Err("tools of the IDE for agents outside of it are switched off; the person can switch them on in Settings, Agents".to_owned());
+    }
+    let folder = s.folder.as_deref().and_then(|f| f.canonicalize().ok());
+    let folder = folder.map(|f| PathBuf::from(core_lsp::strip_verbatim(&f.to_string_lossy())));
+    Ok(Who {
+        chat: None,
+        agent: "outside".to_owned(),
+        // The whole disk is no project.
+        roots: folder
+            .filter(|f| f.parent().is_some())
+            .into_iter()
+            .collect(),
+    })
+}
+
+/// Whether anything is lent at all.
+pub(crate) fn lends(ctx: &ModuleContext) -> bool {
+    on(ctx, ENABLED, true)
+        && tools::GROUPS
+            .iter()
+            .any(|g| Mode::of(ctx, g.key) != Mode::Off)
+}
+
+/// The tools for one who asks, as MCP tells them.
+pub(crate) fn list(ctx: &ModuleContext, store: &Store, s: &Speaker) -> Value {
+    let Ok(w) = who(ctx, store, s) else {
+        return json!({ "tools": [] });
+    };
+    let there = |t: &&Tool| {
+        let mode = Mode::of(ctx, t.group);
+        // Without a session there is nobody to ask.
+        mode != Mode::Off && (w.chat.is_some() || mode.lets(t.need))
+    };
+    let list: Vec<Value> = tools::TOOLS.iter().filter(there).map(Tool::told).collect();
+    json!({ "tools": list })
+}
+
+/// All groups with their tools and what is set, for Settings.
+pub(crate) fn groups(ctx: &ModuleContext) -> Value {
+    let list: Vec<Value> = tools::GROUPS
+        .iter()
+        .map(|g| {
+            let of: Vec<Value> = tools::TOOLS
+                .iter()
+                .filter(|t| t.group == g.key)
+                .map(|t| {
+                    let need = match t.need {
+                        Need::Free => "free",
+                        Need::Look => "look",
+                        Need::Act => "act",
+                        Need::Always => "always",
+                    };
+                    json!({ "name": t.name, "title": t.title, "about": t.about, "need": need })
+                })
+                .collect();
+            json!({
+                "key": g.key, "title": g.title, "about": g.about,
+                "mode": Mode::of(ctx, g.key).word(), "tools": of,
+            })
+        })
+        .collect();
+    json!({ "groups": list })
+}
+
+/// The host of an address, with its port.
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let rest = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    rest.rsplit_once('@').map_or(rest, |(_, h)| h)
+}
+
+fn is_look(method: &str) -> bool {
+    matches!(method, "" | "GET" | "HEAD" | "OPTIONS")
+}
+
+/// What stands on the record of a call besides who and which.
+#[derive(Default)]
+struct Note {
+    says: String,
+    at: String,
+    by: &'static str,
+}
+
+struct Lent<'a> {
+    ctx: &'a ModuleContext,
+    store: &'a Arc<Store>,
+    asks: &'a Asks,
+    who: &'a Who,
+}
+
+impl Lent<'_> {
+    /// Asks the person. `true` when they allow it.
+    async fn ask(
+        &self,
+        tool: &Tool,
+        args: &Map<String, Value>,
+        step: Option<&str>,
+        title: &str,
+        keep: Option<(String, String)>,
+    ) -> Result<bool, String> {
+        let nobody = || {
+            Err(format!(
+                "`{}` needs a yes of the person, and there is nobody to ask here",
+                tool.name
+            ))
+        };
+        let Some(chat) = &self.who.chat else {
+            return nobody();
+        };
+        if self.store.see(chat, |c| c.running) != Some(true) {
+            return nobody();
+        }
+        let option = |id: &str, name: &str| json!({ "optionId": id, "name": name, "kind": id });
+        let mut options = vec![option("allow_once", "Allow once")];
+        if keep.is_some() {
+            options.push(option("allow_always", "Allow for this session"));
+        }
+        options.push(option("reject_once", "Refuse"));
+        let call = json!({
+            "toolCallId": step, "title": title, "kind": tool.step(), "rawInput": args, "ours": true,
+        });
+        let id = self.store.name("ask");
+        let (reply, answer) = oneshot::channel();
+        lock(&self.asks.waiting).insert(
+            id.clone(),
+            Ask {
+                chat: chat.clone(),
+                agent: self.who.agent.clone(),
+                call: call.clone(),
+                options: options.clone(),
+                reply,
+            },
+        );
+        self.store.asked(chat, &id, &call, &options, None);
+        hooks::tell(
+            self.ctx,
+            self.store,
+            chat,
+            On::Waits,
+            json!({ "question": title }),
+        );
+        match answer.await.as_deref() {
+            Ok("allow_once") => Ok(true),
+            Ok("allow_always") => {
+                if let Some(k) = keep {
+                    lock(&self.asks.kept).insert(k);
+                }
+                Ok(true)
+            }
+            Ok(_) => Ok(false),
+            Err(_) => Err("the question was withdrawn".to_owned()),
+        }
+    }
+
+    async fn go(&self, q: Call, note: &mut Note) -> Result<String, String> {
+        let tool = tools::find(&q.name).ok_or_else(|| format!("there is no tool `{}`", q.name))?;
+        let mode = Mode::of(self.ctx, tool.group);
+        if mode == Mode::Off {
+            return Err(format!("the person has switched off `{}`", tool.group));
+        }
+        if self.who.roots.is_empty() {
+            return Err("there is no folder to work in".to_owned());
+        }
+        let args = tool.take(q.arguments)?;
+        note.says = tool.says(&args);
+        let mut attribution = Attribution::new(&self.who.agent, self.who.chat.as_deref());
+        if !attribution.is_valid() {
+            attribution.agent = "outside".to_owned();
+        }
+        let work = Do {
+            ctx: self.ctx,
+            who: attribution,
+            roots: self.who.roots.clone(),
+            args: args.clone(),
+            terminals: self
+                .who
+                .chat
+                .as_deref()
+                .map_or_else(Vec::new, |c| self.asks.lent(c)),
+        };
+        let at = work.at(tool.group).await?;
+        let mut need = tool.need;
+        note.at = at.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+        if tool.name == "request_send" {
+            let base = work.base().await?;
+            let url = work.text("url");
+            host(if base.is_empty() { url } else { &base }).clone_into(&mut note.at);
+            if !is_look(work.text("method")) {
+                need = Need::Act;
+            }
+        }
+        // What changes production is asked each time.
+        if need == Need::Act && at.as_ref().is_some_and(|a: &At| a.production) {
+            need = Need::Always;
+        }
+        let deed = Deed {
+            tool: tool.name.to_owned(),
+            ..Deed::default()
+        };
+        let rules = match &self.who.chat {
+            Some(chat) => hooks::before(self.ctx, self.store, chat, &deed, true).await,
+            None => hooks::rule(&hooks::of(self.ctx, On::Before, "outside"), &deed),
+        };
+        if rules.says == Some(Does::Refuse) {
+            note.by = "rule";
+            return Err(rules.refusal());
+        }
+        // A look is allowed for a connection, an act for itself.
+        let what = match need {
+            Need::Look => format!("look {} {}", tool.group, note.at),
+            _ => format!("act {} {}", tool.name, note.at),
+        };
+        let keep = self.who.chat.clone().map(|c| (c, what));
+        let kept = keep
+            .as_ref()
+            .is_some_and(|k| lock(&self.asks.kept).contains(k));
+        let mut asked = false;
+        if rules.says != Some(Does::Ask) && mode.lets(need) {
+            note.by = if need == Need::Free { "" } else { "setting" };
+        } else if need != Need::Always && rules.says == Some(Does::Allow) {
+            note.by = "rule";
+        } else if need != Need::Always && rules.says != Some(Does::Ask) && kept {
+            note.by = "earlier";
+        } else {
+            note.by = "person";
+            let mut title = note.says.clone();
+            if tool.name == "request_send" {
+                title = format!("{title}\n{}", host_line(&note.at));
+            }
+            if let Some(at) = at.as_ref().filter(|a| a.production) {
+                title = format!("{title}\n{} is production", at.name);
+            }
+            if let Some(whole) = tool.whole(&args) {
+                title = format!("{title}\n\n{whole}");
+            }
+            let keep = keep.filter(|_| need != Need::Always && rules.says != Some(Does::Ask));
+            if !self
+                .ask(tool, &args, q.step.as_deref(), &title, keep)
+                .await?
+            {
+                return Err("The person refused this. Do not try it in another way; go on without it or ask them what they want.".to_owned());
+            }
+            asked = true;
+        }
+        work.run(tool.name, at.as_ref(), asked).await
+    }
+}
+
+fn host_line(at: &str) -> String {
+    format!("to {at}")
+}
+
+/// Does what an agent asks for. A failure is told to the agent, not thrown.
+pub(crate) async fn call(ctx: &ModuleContext, store: &Arc<Store>, asks: &Asks, q: Call) -> Value {
+    let told = |text: String, failed: bool| json!({ "text": text, "failed": failed });
+    let who = match who(ctx, store, &q.who) {
+        Ok(w) => w,
+        Err(e) => return told(e, true),
+    };
+    let (name, began) = (q.name.clone(), Instant::now());
+    let mut note = Note::default();
+    let lent = Lent {
+        ctx,
+        store,
+        asks,
+        who: &who,
+    };
+    let r = lent.go(q, &mut note).await;
+    let agent = Attribution::new(&who.agent, who.chat.as_deref());
+    let data = json!({
+        "chat": who.chat, "tool": name, "about": note.says, "at": note.at, "allowed_by": note.by,
+        "failed": r.is_err(), "ms": millis(began.elapsed()),
+    });
+    let frame = Frame {
+        attribution: Some(agent),
+        depth: 0,
+    };
+    if let Err(e) = calls::scope(frame, ctx.record("ai.tool.called", None, data)).await {
+        tracing::warn!(error = %e, "could not record a tool");
+    }
+    match r {
+        Ok(t) => told(t, false),
+        Err(e) => told(e, true),
+    }
+}
+
+/// Our server for a session, as ACP hands it over.
+pub(crate) fn handed(bridge: &[String], chat: &str) -> Value {
+    let Some((program, args)) = bridge.split_first() else {
+        return json!([]);
+    };
+    let mut args = args.to_vec();
+    args.extend(["mcp", "--session", chat].map(str::to_owned));
+    json!([{ "name": SERVER, "command": program, "args": args, "env": [] }])
+}
+
+/// The program that speaks MCP for us, and how it finds this daemon.
+pub(crate) fn bridge(ctx: &ModuleContext) -> Vec<String> {
+    let Ok(me) = std::env::current_exe() else {
+        return Vec::new();
+    };
+    if me.file_stem().is_none_or(|n| n != "daemon") {
+        return Vec::new();
+    }
+    let mut out = vec![me.to_string_lossy().into_owned()];
+    // Settings lie in the home of this daemon.
+    if let Some(home) = ctx.data_dir("settings").as_deref().and_then(Path::parent) {
+        out.extend(["--home".to_owned(), home.to_string_lossy().into_owned()]);
+    }
+    out
+}
+
+/// The tool of ours that an agent's own name for it means.
+pub(crate) fn ours(name: &str) -> Option<&'static Tool> {
+    let at = name.find(SERVER)?;
+    // `mcp__workbench__runs`, `workbench-runs`, `workbench/runs`, `runs (workbench MCP Server)`.
+    let rest = name[at + SERVER.len()..].trim_start_matches(['_', '-', '/', '.', ':', ' ']);
+    let word = |s: &str| -> String {
+        s.chars()
+            .take_while(|c| c.is_ascii_lowercase() || *c == '_')
+            .collect()
+    };
+    tools::find(&word(rest)).or_else(|| tools::find(&word(name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_lets_no_more_than_it_says() {
+        use Need::{Act, Always, Free, Look};
+        let of = |m: Mode| [Free, Look, Act, Always].map(|n| m.lets(n));
+        assert_eq!(of(Mode::Off), [false; 4]);
+        assert_eq!(of(Mode::Ask), [true, false, false, false]);
+        assert_eq!(of(Mode::Look), [true, true, false, false]);
+        assert_eq!(of(Mode::Allow), [true, true, true, false]);
+    }
+
+    #[test]
+    fn hosts_and_names() {
+        assert_eq!(
+            host("https://me:x@shop.example:8443/a?b"),
+            "shop.example:8443"
+        );
+        assert_eq!(host("localhost:80"), "localhost:80");
+        for n in [
+            "mcp__workbench__kafka_send",
+            "workbench-kafka_send",
+            "kafka_send (workbench MCP Server)",
+        ] {
+            assert_eq!(ours(n).unwrap().name, "kafka_send");
+        }
+        assert!(ours("mcp__other__kafka_send").is_none());
+        assert!(ours("open the workbench").is_none());
+    }
+}

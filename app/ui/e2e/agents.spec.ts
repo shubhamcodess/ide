@@ -4,6 +4,8 @@ import { expect, type Page, test } from "@playwright/test";
 type P = Record<string, unknown>;
 const JAVA = ["class Prices {", "  int total(int a, int b) {", "    return a;", "  }", "}", ""];
 const NOW = JAVA.with(2, "    return a + b;");
+const DOT =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const account = (id: string, name: string, more: object = {}) => ({
   id,
   vendor: "claude",
@@ -28,6 +30,7 @@ class Daemon {
   chats: P[] = [];
   steps: Record<string, P[]> = {};
   changed = true;
+  says = "It forgets **b**.";
   /** The company's account is all there is, and one's own waits for a sign-in. */
   only = false;
   inside = false;
@@ -114,7 +117,7 @@ class Daemon {
             ...{ kind: "said", who: "person", n: 1, at: 1, until: 1, rev: ++this.rev },
             ...{ text: p.text, pieces: p.pieces, pictures: [] },
           },
-          { kind: "said", who: "agent", n: 2, at: 2, until: 2, rev: ++this.rev, text: "It forgets **b**." },
+          { kind: "said", who: "agent", n: 2, at: 2, until: 2, rev: ++this.rev, text: this.says },
           {
             ...{ kind: "ended", n: 3, at: 3, until: 3, rev: ++this.rev },
             ...{ reason: "end_turn", error: null },
@@ -122,6 +125,28 @@ class Daemon {
         ];
         return { chat: c.chat };
       }
+      case "file.here":
+        return (p.paths as string[]).map((x) =>
+          x.endsWith("logo.png") ? { size: 70, dir: false, modified: Date.now() } : null,
+        );
+      case "file.picture":
+        return { data: DOT };
+      case "terminal.list":
+        return { terminals: [] };
+      case "terminal.open":
+        return { id: 7 };
+      case "terminal.run":
+        return { id: 7, from: 12 };
+      case "terminal.said":
+        return { text: "$ ls\npom.xml", busy: false, ended: false };
+      case "terminal.read":
+        await new Promise((r) => setTimeout(r, 500));
+        return { data: "", next: 0, dropped: false, running: true, exit_code: null };
+      case "terminal.resize":
+      case "ai.chat.send":
+        return {};
+      case "ai.terminal.lend":
+        return { [String(p.chat)]: [p.terminal] };
       case "ai.options":
         return {
           options: [
@@ -580,4 +605,33 @@ test("what agents did is listed at the bottom", async ({ page }) => {
   await expect(page.getByRole("complementary", { name: "Details" })).toContainText("Failures: 1");
   await page.getByRole("button", { name: /^Changes 1/ }).click();
   await expect(list.getByRole("option")).toHaveCount(1);
+});
+
+test("a picture an agent made is shown, and a command of its answer runs", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.says = "Saved as `/elsewhere/my art/logo.png`.\n\n```bash\nls\n```\n\n```java\nint a;\n```";
+  await openWith(page, daemon);
+  await page.getByLabel("What a new session is to do").fill("Draw it");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  const made = page.getByRole("list", { name: "Files of this turn" });
+  await expect(made.getByRole("img", { name: "logo.png" })).toBeVisible();
+  await made.getByRole("button", { name: "Open logo.png" }).click();
+  await expect(page.locator(".picture-file img")).toBeVisible();
+  expect(daemon.of("file.picture")[0]).toEqual({ root: "/elsewhere/my art", path: "logo.png" });
+
+  // Only the command has it, not the code.
+  const run = page.locator(".md-run").getByRole("button", { name: "Run", exact: true });
+  await expect(run).toHaveCount(1);
+  expect(daemon.of("terminal.run")).toHaveLength(0);
+  await run.click();
+  await expect(page.getByText("Ended in")).toBeVisible();
+  expect(daemon.of("terminal.run")[0]).toEqual({ id: 7, text: "ls" });
+  expect(daemon.of("ai.terminal.lend")[0]).toMatchObject({ terminal: 7, on: true });
+  // Its output goes only on a click.
+  expect(daemon.of("ai.chat.send")).toHaveLength(0);
+  await page.getByRole("button", { name: "Give Claude Code the output" }).click();
+  await expect(page.getByText("Claude Code has the output")).toBeVisible();
+  expect(daemon.of("ai.chat.send")[0]).toMatchObject({
+    pieces: [{ title: "Output of ls", text: "$ ls\npom.xml" }],
+  });
 });

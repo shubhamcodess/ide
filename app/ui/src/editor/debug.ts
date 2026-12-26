@@ -155,13 +155,19 @@ const many = (t: string) =>
   t.replace(/^\s*size\s*=\s*(\d+)\s*$/, (_, n) => `${n} ${n === "1" ? "element" : "elements"}`);
 /** Classes without their packages, in what an object says of itself. */
 const brief = (t: string) => t.replace(/(?<![\w."/:-])(?:[a-z_]\w*\.)+(?=[A-Z])/g, "");
+/** What Spring, Hibernate and Mockito put before a class at run time. */
+const PROXY =
+  /\$+(?:\w*SpringCGLIB|\w*ByCGLIB|HibernateProxy|ByteBuddy|MockitoMock)(?:\$[^@]*)?(?=@|$)/;
 /** A value as it is shown: what it is, quietly, then what it says. */
 export function sayValue(v: { value: string; type?: string | null }): {
   type: string;
   text: string;
   kind: "" | "string" | "number" | "word";
 } {
-  const plain = (t: string) => t.replace(/^.*[.$]/, "");
+  const plain = (t: string) => {
+    const real = t.replace(PROXY, "");
+    return real.replace(/^.*[.$](?=[^@])/, "").replace(/(?=@|$)/, real === t ? "" : " proxy");
+  };
   const m = NAMED.exec(v.value);
   if (m) {
     const words = m[3] ?? "";
@@ -321,21 +327,21 @@ const tell = (file: string) => {
   return telling;
 };
 async function tellNow(file: string) {
-  await Promise.all(
-    living().map(async (s) => {
-      try {
-        const sent = linesOf(file);
-        const r = await call<{ breakpoints: Told[] }>("debug.breakpoints", {
-          session: s.id,
-          path: file,
-          breakpoints: sent,
-        });
-        edit(s.id, (x) => took(x, file, sent, r.breakpoints));
-      } catch {
-        // The session is ending, or the file belongs to another application.
-      }
-    }),
-  );
+  await Promise.all(living().map((s) => tellOne(s.id, file)));
+}
+async function tellOne(session: string, file: string, beside?: "added") {
+  try {
+    const sent = linesOf(file);
+    const r = await call<{ breakpoints: Told[] }>("debug.breakpoints", {
+      session,
+      path: file,
+      breakpoints: sent,
+      beside,
+    });
+    edit(session, (x) => took(x, file, sent, r.breakpoints));
+  } catch {
+    // The session is ending, or the file belongs to another application.
+  }
 }
 
 export function setFileBreakpoints(file: string, list: Breakpoint[], quiet = false) {
@@ -435,22 +441,36 @@ interface Attached {
   breakpoints: { path: string; breakpoints: Told[] }[];
 }
 
-export async function attach(a: Attach): Promise<string> {
-  const files = Object.keys(breakpoints).filter((f) => linesOf(f).length);
-  const sent = files.map((path) => ({ path, breakpoints: linesOf(path) }));
-  const e = exceptions();
-  const r = await call<Attached>(
-    "debug.attach",
-    {
-      root: a.root,
-      port: a.port,
-      timeout_ms: a.timeout,
-      breakpoints: sent,
-      // With names of classes they are told just after, in one request.
-      exceptions: muted() || e.classes.length ? [] : filtersOf(e),
-    },
-    180_000,
+/** Ports that are being attached to right now. */
+const attaching = new Set<number>();
+
+/** Shows sessions that somebody else began: an agent with the debugger's tools. */
+export async function adopt(runs: { run: string; name: string; debug_port?: number | null }[]) {
+  const r = await call<{ sessions: (Attached & { port: number; state: string })[] }>(
+    "debug.sessions",
+    {},
   );
+  for (const d of r.sessions) {
+    if (d.state !== "attached" || sessions[d.session] || attaching.has(d.port)) continue;
+    const run = runs.find((x) => x.debug_port === d.port);
+    if (!run) continue;
+    enter(d, { name: run.name, root: d.root, port: d.port, run: run.run });
+    // The breakpoints of the person count there too, beside those it has.
+    for (const f of Object.keys(breakpoints).filter((f) => linesOf(f).length))
+      void tellOne(d.session, f, "added");
+  }
+}
+
+export async function attach(a: Attach): Promise<string> {
+  attaching.add(a.port);
+  try {
+    return await attachTo(a);
+  } finally {
+    attaching.delete(a.port);
+  }
+}
+
+function enter(r: Pick<Attached, "session" | "language">, a: Attach) {
   setSessions(r.session, {
     id: r.session,
     name: a.name,
@@ -472,13 +492,32 @@ export async function attach(a: Attach): Promise<string> {
     held: {},
     ids: {},
   });
+  setShown(r.session);
+  openView("debugger", { singleton: true, where: "bottom" });
+  void listen(r.session);
+}
+
+async function attachTo(a: Attach): Promise<string> {
+  const files = Object.keys(breakpoints).filter((f) => linesOf(f).length);
+  const sent = files.map((path) => ({ path, breakpoints: linesOf(path) }));
+  const e = exceptions();
+  const r = await call<Attached>(
+    "debug.attach",
+    {
+      root: a.root,
+      port: a.port,
+      timeout_ms: a.timeout,
+      breakpoints: sent,
+      // With names of classes they are told just after, in one request.
+      exceptions: muted() || e.classes.length ? [] : filtersOf(e),
+    },
+    180_000,
+  );
+  enter(r, a);
   edit(r.session, (s) => {
     for (const [i, f] of r.breakpoints.entries())
       took(s, sent[i]?.path ?? f.path, sent[i]?.breakpoints ?? [], f.breakpoints);
   });
-  setShown(r.session);
-  openView("debugger", { singleton: true, where: "bottom" });
-  void listen(r.session);
   const s = sessions[r.session];
   if (s && e.classes.length) await tellExceptions(s).catch(() => undefined);
   return r.session;

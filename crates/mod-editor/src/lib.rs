@@ -58,6 +58,7 @@ pub const COMMANDS: &[&str] = &[
     "file.list",
     "file.changed",
     "file.picture",
+    "file.here",
     "file.info",
     "file.set",
     "doc.open",
@@ -159,6 +160,12 @@ where
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| fail(e.to_string()))?
+}
+
+/// Whole paths, such as an agent names them.
+#[derive(Debug, Deserialize)]
+struct Here {
+    paths: Vec<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -502,6 +509,10 @@ impl EditorModule {
             "file.picture" => {
                 let At { root, path } = params(p)?;
                 blocking(move || files::picture(&root, &path)).await
+            }
+            "file.here" => {
+                let Here { paths } = params(p)?;
+                blocking(move || Ok(files::here(&paths))).await
             }
             "file.info" => {
                 let At { root, path } = params(p)?;

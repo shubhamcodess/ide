@@ -1,0 +1,445 @@
+//! What agents start of ours (ADR-0101, ADR-0102): a small program that
+//! speaks MCP on its stdin and stdout, or answers a hook, and passes both to
+//! the daemon that runs already.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use core_settings::Paths;
+use futures_util::{SinkExt as _, StreamExt as _};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::tungstenite::Message;
+
+/// Versions of MCP that are spoken; the last is the newest.
+const VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+/// How often one hears that a call goes on.
+const SIGN_OF_LIFE: Duration = Duration::from_secs(10);
+/// How long the daemon may take to be there.
+const CONNECT: Duration = Duration::from_secs(10);
+const INSTRUCTIONS: &str = "The tools of the IDE that the user works in. Prefer them to shell commands where both would do: \
+search_text, find_symbol and symbol answer from an index and the compiler, problems tells errors of a file without a build, \
+run_start, run_logs and test_run use the user's own run settings and show them what happens, and connections to clusters, \
+databases and Kafka are used by their name, without passwords. Some calls wait for the user's yes.";
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How this program was started, if as a bridge.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Asked {
+    hook: bool,
+    home: Option<PathBuf>,
+    session: Option<String>,
+}
+
+fn parse(args: impl Iterator<Item = String>) -> Option<Result<Asked, String>> {
+    let mut out = Asked::default();
+    let mut what = None;
+    let mut args = args;
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--home" => out.home = args.next().map(Into::into),
+            "--session" if what.is_some() => out.session = args.next(),
+            "mcp" | "hook" if what.is_none() => what = Some(a),
+            _ if what.is_none() => return None,
+            other => return Some(Err(format!("unknown argument `{other}`"))),
+        }
+    }
+    out.hook = what? == "hook";
+    Some(Ok(out))
+}
+
+/// Does what an agent wants of us; none when nobody asks.
+pub(crate) fn asked() -> Option<ExitCode> {
+    let done = parse(std::env::args().skip(1))?.and_then(|a| {
+        let paths = match &a.home {
+            Some(h) => Paths::under(h.clone()),
+            None => Paths::resolve().map_err(|e| e.to_string())?,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let line = Arc::new(Line::new(paths.run.join("api.json")));
+        runtime.block_on(async {
+            if a.hook {
+                hook(&line, a.session).await
+            } else {
+                mcp(line, a.session).await
+            }
+        })
+    });
+    Some(match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    })
+}
+
+type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+
+/// An open connection to the daemon.
+struct Open {
+    send: mpsc::UnboundedSender<Message>,
+    waiting: Waiting,
+}
+
+/// The way to the daemon: opened when first needed, and again when the daemon
+/// was started anew.
+struct Line {
+    file: PathBuf,
+    open: tokio::sync::Mutex<Option<Arc<Open>>>,
+    next: AtomicU64,
+}
+
+impl Line {
+    fn new(file: PathBuf) -> Self {
+        Self {
+            file,
+            open: tokio::sync::Mutex::new(None),
+            next: AtomicU64::new(1),
+        }
+    }
+
+    async fn connect(&self) -> Result<Arc<Open>, String> {
+        let gone = || "the IDE does not run".to_owned();
+        let text = tokio::fs::read(&self.file).await.map_err(|_| gone())?;
+        let at: Value = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
+        let url = at["url"].as_str().ok_or_else(gone)?;
+        let (ws, _) = tokio::time::timeout(CONNECT, tokio_tungstenite::connect_async(url))
+            .await
+            .map_err(|_| gone())?
+            .map_err(|_| gone())?;
+        let (mut out, mut back) = ws.split();
+        let (send, mut to_send) = mpsc::unbounded_channel::<Message>();
+        let waiting: Waiting = Arc::default();
+        tokio::spawn(async move {
+            while let Some(m) = to_send.recv().await {
+                if out.send(m).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let answers = Arc::clone(&waiting);
+        tokio::spawn(async move {
+            while let Some(Ok(m)) = back.next().await {
+                let Ok(text) = m.to_text() else { continue };
+                let Ok(mut v) = serde_json::from_str::<Value>(text) else {
+                    continue;
+                };
+                let Some(id) = v["id"].as_u64() else { continue };
+                if let Some(reply) = lock(&answers).remove(&id) {
+                    let r = match v["error"]["message"].as_str() {
+                        Some(e) => Err(e.to_owned()),
+                        None => Ok(v["result"].take()),
+                    };
+                    let _ = reply.send(r);
+                }
+            }
+            // Those that still wait hear that it is gone.
+            lock(&answers).clear();
+        });
+        let open = Arc::new(Open { send, waiting });
+        self.ask(
+            &open,
+            "session.authenticate",
+            json!({ "token": at["token"] }),
+        )
+        .await?;
+        Ok(open)
+    }
+
+    async fn ask(&self, open: &Open, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (reply, answer) = oneshot::channel();
+        lock(&open.waiting).insert(id, reply);
+        let m = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        let gone = "the connection to the IDE was lost";
+        open.send
+            .send(Message::text(m.to_string()))
+            .map_err(|_| gone.to_owned())?;
+        answer.await.map_err(|_| gone.to_owned())?
+    }
+
+    /// Runs a command of the IDE.
+    async fn invoke(&self, command: &str, params: Value) -> Result<Value, String> {
+        let open = {
+            let mut slot = self.open.lock().await;
+            match slot.as_ref().filter(|o| !o.send.is_closed()) {
+                Some(o) => Arc::clone(o),
+                None => {
+                    let o = self.connect().await?;
+                    *slot = Some(Arc::clone(&o));
+                    o
+                }
+            }
+        };
+        let ask = json!({ "command": command, "params": params });
+        self.ask(&open, "plugin.invoke", ask).await
+    }
+}
+
+// ------------------------------------------------------------------------ MCP
+
+/// Writes one message a line.
+type Out = mpsc::UnboundedSender<Value>;
+
+async fn mcp(line: Arc<Line>, session: Option<String>) -> Result<(), String> {
+    let folder = std::env::current_dir().ok();
+    let who = json!({ "session": session, "folder": folder });
+    let (out, mut to_write) = mpsc::unbounded_channel::<Value>();
+    let writer = tokio::spawn(async move {
+        let mut stdout = tokio::io::stdout();
+        while let Some(v) = to_write.recv().await {
+            let mut text = v.to_string();
+            text.push('\n');
+            if stdout.write_all(text.as_bytes()).await.is_err() || stdout.flush().await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+    let mut works: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
+    while let Some(text) = lines.next_line().await.map_err(|e| e.to_string())? {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let Ok(m) = serde_json::from_str::<Value>(&text) else {
+            let _ = out.send(refuse(&Value::Null, -32700, "this is not JSON"));
+            continue;
+        };
+        works.retain(|_, w| !w.is_finished());
+        let method = m["method"].as_str().unwrap_or_default().to_owned();
+        if m.get("id").is_none() {
+            if method == "notifications/cancelled"
+                && let Some(w) = works.remove(&m["params"]["requestId"].to_string())
+            {
+                w.abort();
+            }
+            continue;
+        }
+        if method.is_empty() {
+            continue; // An answer; nothing was asked.
+        }
+        let id = m["id"].to_string();
+        let work = answer(Arc::clone(&line), who.clone(), m, method, out.clone());
+        works.insert(id, tokio::spawn(work));
+    }
+    // The agent closed the line: nobody reads any more.
+    for w in works.into_values() {
+        w.abort();
+    }
+    drop(out);
+    let _ = tokio::time::timeout(Duration::from_secs(1), writer).await;
+    Ok(())
+}
+
+fn refuse(id: &Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// The version to speak with a client that asks for one.
+fn version(asked: &str) -> &'static str {
+    let same = VERSIONS.iter().find(|v| **v == asked);
+    same.or(VERSIONS.last()).copied().unwrap_or_default()
+}
+
+async fn answer(line: Arc<Line>, who: Value, m: Value, method: String, out: Out) {
+    let (id, params) = (&m["id"], &m["params"]);
+    let r = match method.as_str() {
+        "initialize" => Ok(json!({
+            "protocolVersion": version(params["protocolVersion"].as_str().unwrap_or_default()),
+            "capabilities": { "tools": {} },
+            "serverInfo": { "name": "workbench", "title": core_product::DISPLAY_NAME, "version": core_product::VERSION },
+            "instructions": INSTRUCTIONS,
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => line.invoke("ai.tools.list", who).await,
+        "tools/call" => call(&line, who, params, &out).await,
+        _ => {
+            let _ = out.send(refuse(id, -32601, &format!("`{method}` is not offered")));
+            return;
+        }
+    };
+    let _ = out.send(match r {
+        Ok(v) => json!({ "jsonrpc": "2.0", "id": id, "result": v }),
+        Err(e) => refuse(id, -32603, &e),
+    });
+}
+
+async fn call(line: &Line, mut who: Value, params: &Value, out: &Out) -> Result<Value, String> {
+    let told = |text: &str, failed: bool| json!({ "content": [{ "type": "text", "text": text }], "isError": failed });
+    who["name"] = params["name"].clone();
+    who["arguments"] = params["arguments"].clone();
+    // Claude Code says which step of its session this is.
+    who["step"] = params["_meta"]["claudecode/toolUseId"].clone();
+    let work = line.invoke("ai.tools.call", who);
+    tokio::pin!(work);
+    let token = &params["_meta"]["progressToken"];
+    let mut n = 0_u64;
+    loop {
+        tokio::select! {
+            r = &mut work => return Ok(match r {
+                Ok(v) => told(v["text"].as_str().unwrap_or_default(), v["failed"] == true),
+                Err(e) => told(&e, true),
+            }),
+            () = tokio::time::sleep(SIGN_OF_LIFE) => {
+                n += 1;
+                if !token.is_null() {
+                    let _ = out.send(json!({
+                        "jsonrpc": "2.0", "method": "notifications/progress",
+                        "params": { "progressToken": token, "progress": n, "message": "working, or waiting for the user" },
+                    }));
+                }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------- hook
+
+/// Which agent asks: each has its own words for the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Maker {
+    Claude,
+    Copilot,
+}
+
+/// What an agent is about to do, in our words; none for what we ask
+/// ourselves.
+fn deed(told: &Value) -> Option<(Maker, Value)> {
+    let maker = if told["toolName"].is_string() {
+        Maker::Copilot
+    } else {
+        Maker::Claude
+    };
+    let (tool, input) = match maker {
+        Maker::Claude => (&told["tool_name"], &told["tool_input"]),
+        Maker::Copilot => (&told["toolName"], &told["toolArgs"]),
+    };
+    let tool = tool.as_str().unwrap_or_default();
+    if tool.starts_with("mcp__workbench__") || tool.starts_with("workbench-") {
+        return None;
+    }
+    // Copilot has them as a text, or as they are.
+    let read = input.as_str().and_then(|t| serde_json::from_str(t).ok());
+    let input: &Value = read.as_ref().unwrap_or(input);
+    let files: Vec<&str> = ["file_path", "notebook_path", "path"]
+        .iter()
+        .filter_map(|k| input[*k].as_str())
+        .collect();
+    let ask = json!({
+        "session": told["sessionId"], "command": input["command"].as_str(),
+        "files": files, "tool": tool,
+    });
+    Some((maker, ask))
+}
+
+/// The answer in the words of the agent.
+fn verdict(maker: Maker, says: &str, why: &str) -> Value {
+    let word = if says == "refuse" { "deny" } else { says };
+    let why = if says == "refuse" { why } else { "" };
+    let mut v = json!({ "permissionDecision": word, "permissionDecisionReason": why });
+    if maker == Maker::Claude {
+        v["hookEventName"] = json!("PreToolUse");
+        return json!({ "hookSpecificOutput": v });
+    }
+    v
+}
+
+/// Answers an agent before it does something.
+async fn hook(line: &Line, session: Option<String>) -> Result<(), String> {
+    let mut text = String::new();
+    tokio::io::stdin()
+        .read_to_string(&mut text)
+        .await
+        .map_err(|e| e.to_string())?;
+    let told: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let Some((maker, mut ask)) = deed(&told) else {
+        return Ok(());
+    };
+    if let Some(s) = session {
+        ask["session"] = json!(s);
+    }
+    let (says, why) = match line.invoke("ai.hook", ask).await {
+        Ok(v) => match v["says"].as_str() {
+            None => return Ok(()),
+            Some(s) => (
+                s.to_owned(),
+                v["why"].as_str().unwrap_or_default().to_owned(),
+            ),
+        },
+        // The rules cannot be asked: then the person is.
+        Err(e) => ("ask".to_owned(), e),
+    };
+    let v = verdict(maker, &says, &why);
+    let mut out = tokio::io::stdout();
+    out.write_all(v.to_string().as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    out.flush().await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn only_a_bridge_when_asked() {
+        let p = |s: &str| parse(s.split_whitespace().map(str::to_owned));
+        assert!(p("").is_none());
+        assert!(p("--home /a").is_none());
+        assert!(p("--port 1 mcp").is_none());
+        let a = p("--home /a mcp --session chat-1").unwrap().unwrap();
+        assert_eq!(a.home, Some("/a".into()));
+        assert_eq!(a.session.as_deref(), Some("chat-1"));
+        assert!(!a.hook);
+        assert!(p("hook --session x").unwrap().unwrap().hook);
+        assert!(p("mcp --what").unwrap().is_err());
+    }
+
+    #[test]
+    fn known_versions_are_kept() {
+        assert_eq!(version("2025-03-26"), "2025-03-26");
+        assert_eq!(version("2099-01-01"), "2025-11-25");
+    }
+
+    #[test]
+    fn our_own_tools_are_not_asked_twice() {
+        assert!(deed(&json!({ "tool_name": "mcp__workbench__runs" })).is_none());
+        assert!(deed(&json!({ "toolName": "workbench-runs" })).is_none());
+        let told = json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } });
+        let (maker, d) = deed(&told).unwrap();
+        assert_eq!(maker, Maker::Claude);
+        assert_eq!(d["command"], "ls");
+        assert_eq!(d["tool"], "Bash");
+    }
+
+    #[test]
+    fn each_agent_is_answered_in_its_words() {
+        for args in [json!({ "path": "/a/b" }), json!("{\"path\":\"/a/b\"}")] {
+            let told = json!({ "sessionId": "s", "toolName": "edit", "toolArgs": args });
+            let (maker, d) = deed(&told).unwrap();
+            assert_eq!(maker, Maker::Copilot);
+            assert_eq!(d["files"], json!(["/a/b"]));
+            assert_eq!(d["session"], "s");
+        }
+        assert_eq!(
+            verdict(Maker::Copilot, "refuse", "no"),
+            json!({ "permissionDecision": "deny", "permissionDecisionReason": "no" })
+        );
+        let v = verdict(Maker::Claude, "allow", "x");
+        assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "allow");
+        assert_eq!(v["hookSpecificOutput"]["permissionDecisionReason"], "");
+    }
+}

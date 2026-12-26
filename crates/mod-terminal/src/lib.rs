@@ -10,12 +10,16 @@
 //! title?}`, `terminal.write {id, data}`, `terminal.resize {id, cols,
 //! rows}`, `terminal.read {id, since, wait_ms?}`, `terminal.list`,
 //! `terminal.close {id}`, `terminal.go {id, path}` (moves a waiting shell to a
-//! folder; types the quoted path where something else is running).
+//! folder; types the quoted path where something else is running),
+//! `terminal.run {id, text}` (a command, typed into a shell that waits, with
+//! Enter; answers with the offset its output starts at) and `terminal.said
+//! {id, from?, wait_ms?}` (output as plain text, once the shell waits again).
 //!
 //! Closing a terminal (or the daemon) ends the shell and its children:
 //! the pseudo-terminal hang-up reaches the whole session.
 
 mod buffer;
+mod plain;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
@@ -40,11 +44,15 @@ pub const COMMANDS: &[&str] = &[
     "terminal.go",
     "terminal.find",
     "terminal.where",
+    "terminal.run",
+    "terminal.said",
 ];
 
 const BUFFER: usize = 1024 * 1024;
 const MAX_READ: usize = 256 * 1024;
 const MAX_WAIT: Duration = Duration::from_secs(10);
+/// Longest wait for a command to end.
+const MOST_WAIT: Duration = Duration::from_secs(120);
 /// Most terminals open at once.
 const MAX_TERMINALS: usize = 64;
 
@@ -111,6 +119,23 @@ struct ReadParams {
     id: u64,
     #[serde(default)]
     since: u64,
+    #[serde(default)]
+    wait_ms: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct RunParams {
+    id: u64,
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SaidParams {
+    id: u64,
+    /// From this offset on; all that is kept when not given.
+    #[serde(default)]
+    from: u64,
+    /// How long to wait for the shell to take commands again.
     #[serde(default)]
     wait_ms: u64,
 }
@@ -243,6 +268,7 @@ impl Term {
             "program": self.program,
             "pid": self.pid,
             "running": exit.is_none(),
+            "busy": exit.is_none() && self.busy(),
             "exit_code": exit.flatten(),
             "end": self.shared.out.lock().unwrap_or_else(PoisonError::into_inner).end(),
         })
@@ -266,6 +292,28 @@ impl Term {
         {
             false
         }
+    }
+
+    /// Whether something runs in it. Not known on Windows: then no.
+    fn busy(&self) -> bool {
+        cfg!(unix) && !self.waits()
+    }
+
+    fn output(&self, from: u64) -> buffer::Chunk {
+        let out = self
+            .shared
+            .out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        out.read(from, BUFFER)
+    }
+
+    fn ended(&self) -> bool {
+        self.shared
+            .exit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
     }
 
     fn type_in(&self, data: &str) -> R<()> {
@@ -467,6 +515,66 @@ impl TerminalModule {
         }
     }
 
+    /// Types a command and Enter. Several lines go as one paste where the
+    /// shell takes one, so that a line that fails does not lose the others.
+    async fn run(&self, p: RunParams) -> R<Value> {
+        let t = self.get(p.id)?;
+        let text = plain::typed(&p.text);
+        if text.trim().is_empty() {
+            return Err(fail("there is no command"));
+        }
+        if t.ended() {
+            return Err(fail("this terminal has ended"));
+        }
+        if t.busy() {
+            return Err(fail(format!("something else runs in \"{}\"", t.title)));
+        }
+        let several = text.contains(['\n', '\t']);
+        let mut paste = false;
+        if several {
+            // A shell that has just started says a moment later what it takes.
+            for _ in 0..20 {
+                paste = plain::takes_paste(&t.output(0).text);
+                if paste {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        let from = t
+            .shared
+            .out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .end();
+        if paste {
+            t.type_in(&format!("\u{1b}[200~{text}\u{1b}[201~\r"))?;
+        } else {
+            t.type_in(&format!(
+                "{}\r",
+                text.replace('\t', "    ").replace('\n', "\r")
+            ))?;
+        }
+        Ok(json!({ "id": p.id, "from": from, "title": t.title }))
+    }
+
+    async fn said(&self, p: SaidParams) -> R<Value> {
+        const LOOK: Duration = Duration::from_millis(150);
+        let t = self.get(p.id)?;
+        let until = tokio::time::Instant::now() + Duration::from_millis(p.wait_ms).min(MOST_WAIT);
+        // A command starts a moment after Enter, and a list of them has gaps.
+        let mut quiet = 0;
+        while p.wait_ms > 0 && quiet < 4 && !t.ended() && tokio::time::Instant::now() < until {
+            tokio::time::sleep(LOOK).await;
+            quiet = if t.waits() { quiet + 1 } else { 0 };
+        }
+        let chunk = t.output(p.from);
+        Ok(json!({
+            "text": plain::plain(&chunk.text), "next": chunk.next, "dropped": chunk.dropped,
+            "busy": !t.ended() && t.busy(), "ended": t.ended(), "title": t.title,
+        }))
+    }
+
     fn close_all(&self) {
         let all: Vec<Arc<Term>> = self
             .terms
@@ -588,6 +696,8 @@ impl Module for TerminalModule {
                     .map_err(|e| fail(e.to_string()))?;
                 Ok(json!({ "cols": r.cols, "rows": r.rows }))
             }
+            "terminal.run" => self.run(params(p)?).await,
+            "terminal.said" => self.said(params(p)?).await,
             "terminal.read" => self.read(params(p)?).await,
             "terminal.list" => {
                 let terms = self.terms.lock().unwrap_or_else(PoisonError::into_inner);
