@@ -12,9 +12,8 @@
 //! GitHub Copilot chat is the official Copilot CLI in ACP mode
 //! (`copilot --acp --stdio`); other agents are added in `ai.agents`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,41 +22,30 @@ use plugin_sdk::calls::{self, Frame};
 use plugin_sdk::{Attribution, ModuleContext, PluginError};
 use serde_json::{Value, json};
 
+use crate::files;
 use crate::peer::{Command, Peer, fail, lock, millis};
-use crate::providers::Provider;
+use crate::session::{Finished, Say, Store};
 
 /// The ACP version spoken.
 pub const PROTOCOL_VERSION: u64 = 1;
+/// Setting: kinds of steps allowed without a question, for once each time.
+pub const ALLOW: &str = "ai.allow";
+/// How an error begins when the person has to sign in first.
+pub(crate) const SIGN_IN: &str = "Not signed in";
 const INIT_TIMEOUT: Duration = Duration::from_secs(60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// A turn may run tools for a long time.
-const TURN_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+const TURN_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
 /// Interactive sign-in through the agent.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-/// Updates kept per chat; older ones are dropped and counted.
-const UPDATES_KEPT: usize = 5_000;
 /// Largest file the agent may read or write through us.
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
+/// What was said before, given to an agent that forgot it.
+const CARRY: usize = 40_000;
+/// Updates kept for a session whose answer is still on its way.
+const EARLY: usize = 200;
 /// ACP "authentication required".
 const AUTH_REQUIRED: i64 = -32000;
-
-/// A chat as we track it.
-#[derive(Debug)]
-pub(crate) struct Chat {
-    agent: String,
-    /// The agent's own session id.
-    session: String,
-    root: PathBuf,
-    instructions: String,
-    instructions_sent: bool,
-    updates: Vec<Value>,
-    dropped: usize,
-    running: bool,
-    turns: u64,
-    /// No writes and no tool permissions (a one-off question, such as a
-    /// commit summary): questions are declined at once.
-    read_only: bool,
-}
 
 /// A permission question waiting for the user.
 struct Question {
@@ -71,11 +59,34 @@ struct Question {
 struct Shared {
     agent: String,
     ctx: ModuleContext,
-    chats: Arc<Mutex<HashMap<String, Chat>>>,
+    store: Arc<Store>,
     /// agent session id → our chat id.
     by_session: Mutex<HashMap<String, String>>,
+    /// Told of sessions that we do not know yet.
+    early: Mutex<Vec<Value>>,
     questions: Mutex<HashMap<String, Question>>,
-    next: AtomicU64,
+    /// Chats whose files will be looked at in a moment.
+    looking: Mutex<HashSet<String>>,
+    look: tokio::sync::Mutex<()>,
+}
+
+/// The option of one kind.
+fn option_of(options: &[Value], kind: &str) -> Option<(String, String)> {
+    options.iter().find_map(|o| {
+        let text = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_owned);
+        (text("kind")? == kind)
+            .then(|| Some((text("optionId")?, text("name").unwrap_or_default())))
+            .flatten()
+    })
+}
+
+/// The name of a kind of step in [`ALLOW`].
+fn allow_name(tool: &str) -> &str {
+    match tool {
+        "read" | "search" => "read",
+        "delete" | "move" => "delete",
+        t => t,
+    }
 }
 
 impl Shared {
@@ -85,7 +96,11 @@ impl Shared {
     }
 
     fn root_of(&self, chat: &str) -> Option<PathBuf> {
-        lock(&self.chats).get(chat).map(|c| c.root.clone())
+        self.store.see(chat, |c| c.about.root.clone())
+    }
+
+    fn read_only(&self, chat: &str) -> bool {
+        self.store.see(chat, |c| c.read_only).unwrap_or(true)
     }
 
     /// Records an event as this agent, for this chat.
@@ -102,50 +117,111 @@ impl Shared {
         }));
     }
 
-    fn update(&self, params: &Value) {
-        let Some(chat) = self.chat_of(params) else {
+    fn update(self: &Arc<Self>, params: Value) {
+        let Some(chat) = self.chat_of(&params) else {
+            let mut early = lock(&self.early);
+            if early.len() < EARLY {
+                early.push(params);
+            }
             return;
         };
-        let update = params.get("update").cloned().unwrap_or(Value::Null);
-        let finished_tool = update.get("sessionUpdate").and_then(Value::as_str)
-            == Some("tool_call_update")
-            && matches!(
-                update.get("status").and_then(Value::as_str),
-                Some("completed" | "failed")
-            );
-        {
-            let mut chats = lock(&self.chats);
-            let Some(c) = chats.get_mut(&chat) else {
-                return;
-            };
-            c.updates.push(update.clone());
-            if c.updates.len() > UPDATES_KEPT {
-                let extra = c.updates.len() - UPDATES_KEPT;
-                c.updates.drain(..extra);
-                c.dropped += extra;
+        let Some(done) = params
+            .get("update")
+            .and_then(|u| self.store.heard(&chat, u))
+        else {
+            return;
+        };
+        if self.read_only(&chat) {
+            return;
+        }
+        self.record(
+            &chat,
+            "ai.agent.tool",
+            json!({
+                "chat": chat,
+                "tool_call": done.call,
+                "title": done.title,
+                "kind": done.tool,
+                "status": done.status,
+            }),
+        );
+        self.look_soon(chat, done);
+    }
+
+    /// Looks at the files after a step that may have written.
+    fn look_soon(self: &Arc<Self>, chat: String, done: Finished) {
+        if matches!(done.tool.as_str(), "read" | "search" | "fetch" | "think") {
+            return;
+        }
+        files::told(&self.store, &chat, &done.told);
+        if !lock(&self.looking).insert(chat.clone()) {
+            return;
+        }
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            let _one = me.look.lock().await;
+            lock(&me.looking).remove(&chat);
+            files::look(&me.ctx, &me.store, &chat).await;
+        });
+    }
+
+    /// Joins the agent's session with ours.
+    fn join(self: &Arc<Self>, session: &str, chat: &str) {
+        lock(&self.by_session).insert(session.to_owned(), chat.to_owned());
+        let (mine, others): (Vec<Value>, Vec<Value>) = std::mem::take(&mut *lock(&self.early))
+            .into_iter()
+            .partition(|p| p.get("sessionId").and_then(Value::as_str) == Some(session));
+        lock(&self.early).extend(others);
+        for p in mine {
+            self.update(p);
+        }
+    }
+
+    /// Whether a setting answers for the person: only for this kind of step,
+    /// and for files only inside the session's folder.
+    fn allowed(&self, chat: &str, call: &Value) -> bool {
+        let known = call
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .and_then(|id| self.store.see(chat, |c| c.step(id)).flatten());
+        let kind = call.get("kind").and_then(Value::as_str);
+        let (tool, paths) = match (kind, known) {
+            (Some(k), known) => {
+                let mut paths = known.map(|k| k.1).unwrap_or_default();
+                paths.extend(
+                    call.get("locations")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|l| l.get("path").and_then(Value::as_str))
+                        .map(PathBuf::from),
+                );
+                (k.to_owned(), paths)
             }
+            (None, Some(k)) => k,
+            (None, None) => return false,
+        };
+        let name = allow_name(&tool);
+        let listed = self
+            .ctx
+            .setting(ALLOW)
+            .and_then(|v| {
+                v.as_array()
+                    .map(|a| a.iter().any(|x| x.as_str() == Some(name)))
+            })
+            .unwrap_or(false);
+        let Some(root) = self.root_of(chat).filter(|_| listed) else {
+            return false;
+        };
+        if matches!(name, "edit" | "delete") && paths.is_empty() {
+            return false;
         }
-        if finished_tool {
-            self.record(
-                &chat,
-                "ai.agent.tool",
-                json!({
-                    "chat": chat,
-                    "tool_call": update.get("toolCallId"),
-                    "title": update.get("title"),
-                    "kind": update.get("kind"),
-                    "status": update.get("status"),
-                }),
-            );
-        }
+        paths.iter().all(|p| inside(&root, p, false).is_ok())
     }
 
     fn ask(&self, params: Value, reply: Responder) {
         let Some(chat) = self.chat_of(&params) else {
-            let _ = reply.send(Err(ResponseError {
-                code: -32602,
-                message: "unknown session".into(),
-            }));
+            let _ = reply.send(Err(bad("unknown session")));
             return;
         };
         let options = params
@@ -153,29 +229,49 @@ impl Shared {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        if lock(&self.chats).get(&chat).is_some_and(|c| c.read_only) {
-            let reject = options.iter().find_map(|o| {
-                (o.get("kind").and_then(Value::as_str) == Some("reject_once"))
-                    .then(|| o.get("optionId").cloned())
-                    .flatten()
-            });
-            let outcome = match reject {
-                Some(id) => json!({ "outcome": { "outcome": "selected", "optionId": id } }),
+        let chosen = |id: &str| json!({ "outcome": { "outcome": "selected", "optionId": id } });
+        if self.read_only(&chat) {
+            let outcome = match option_of(&options, "reject_once") {
+                Some((id, _)) => chosen(&id),
                 None => json!({ "outcome": { "outcome": "cancelled" } }),
             };
             let _ = reply.send(Ok(outcome));
             return;
         }
-        let id = format!("q{}", self.next.fetch_add(1, Ordering::Relaxed));
+        let call = params.get("toolCall").cloned().unwrap_or(Value::Null);
+        let id = self.store.name("ask");
+        if let Some((option, name)) = option_of(&options, "allow_once")
+            && self.allowed(&chat, &call)
+        {
+            self.store
+                .asked(&chat, &id, &call, &options, Some((&name, "setting")));
+            self.record(
+                &chat,
+                "ai.agent.permission",
+                json!({
+                    "chat": chat,
+                    "agent": self.agent,
+                    "tool_call": call.get("toolCallId"),
+                    "title": call.get("title"),
+                    "option": option,
+                    "kind": "allow_once",
+                    "by": "setting",
+                }),
+            );
+            let _ = reply.send(Ok(chosen(&option)));
+            return;
+        }
+        // First the question can be answered, then it is seen.
         lock(&self.questions).insert(
-            id,
+            id.clone(),
             Question {
-                chat,
-                tool_call: params.get("toolCall").cloned().unwrap_or(Value::Null),
-                options,
+                chat: chat.clone(),
+                tool_call: call.clone(),
+                options: options.clone(),
                 reply,
             },
         );
+        self.store.asked(&chat, &id, &call, &options, None);
     }
 
     fn read(&self, params: &Value) -> Result<Value, ResponseError> {
@@ -217,7 +313,7 @@ impl Shared {
             let _ = reply.send(Err(bad("unknown session")));
             return;
         };
-        if lock(&self.chats).get(&chat).is_some_and(|c| c.read_only) {
+        if self.read_only(&chat) {
             let _ = reply.send(Err(bad("this chat may not write files")));
             return;
         }
@@ -244,6 +340,10 @@ impl Shared {
             }
         };
         let created = !path.exists();
+        if !files::odd(&path) {
+            self.store
+                .remember(&chat, &path, files::text_of(&path).as_deref(), false);
+        }
         let answer = write_atomic(&path, &content).map_err(|e| bad(&e));
         if answer.is_ok() {
             self.record(
@@ -268,7 +368,7 @@ fn bad(message: &str) -> ResponseError {
     }
 }
 
-fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -333,7 +433,7 @@ struct AgentHandler(Arc<Shared>);
 impl Handler for AgentHandler {
     fn notification(&self, method: &str, params: Value) {
         if method == "session/update" {
-            self.0.update(&params);
+            self.0.update(params);
         }
     }
 
@@ -377,15 +477,6 @@ fn rpc(what: &str, e: LspError) -> PluginError {
     fail(format!("{what}: {e}"))
 }
 
-/// Where a chat is and which agent holds it.
-#[derive(Debug, Clone)]
-pub struct ChatRef {
-    /// Our id.
-    pub chat: String,
-    /// The agent's id.
-    pub agent: String,
-}
-
 impl Agent {
     /// The service name for an agent.
     #[must_use]
@@ -399,23 +490,25 @@ impl Agent {
     /// Missing program, failed handshake or an unsupported protocol version.
     pub(crate) async fn start(
         ctx: &ModuleContext,
-        provider: &Provider,
+        id: &str,
+        cmd: &Command,
         memory_bytes: Option<u64>,
-        chats: Arc<Mutex<HashMap<String, Chat>>>,
+        store: Arc<Store>,
     ) -> Result<Self, PluginError> {
         let shared = Arc::new(Shared {
-            agent: provider.id.clone(),
+            agent: id.to_owned(),
             ctx: ctx.clone(),
-            chats,
+            store,
             by_session: Mutex::new(HashMap::new()),
+            early: Mutex::new(Vec::new()),
             questions: Mutex::new(HashMap::new()),
-            next: AtomicU64::new(1),
+            looking: Mutex::new(HashSet::new()),
+            look: tokio::sync::Mutex::new(()),
         });
-        let cmd: &Command = &provider.command;
         let peer = Arc::new(
             Peer::start(
                 ctx,
-                &Self::service(&provider.id),
+                &Self::service(id),
                 cmd,
                 memory_bytes,
                 Framing::NewlineDelimited,
@@ -428,6 +521,7 @@ impl Agent {
             "clientCapabilities": {
                 "fs": { "readTextFile": true, "writeTextFile": true },
                 "terminal": false,
+                "session": { "configOptions": { "boolean": {} } },
             },
             "clientInfo": { "name": core_product::DISPLAY_NAME, "version": core_product::VERSION },
         });
@@ -438,7 +532,7 @@ impl Agent {
                 peer.stop(ctx, false).await;
                 return Err(fail(format!(
                     "agent `{}` did not start: {e}{}",
-                    provider.id,
+                    id,
                     if logs.is_empty() {
                         String::new()
                     } else {
@@ -452,11 +546,11 @@ impl Agent {
             peer.stop(ctx, false).await;
             return Err(fail(format!(
                 "agent `{}` speaks ACP version {}; this client speaks {PROTOCOL_VERSION}",
-                provider.id,
+                id,
                 version.map_or_else(|| "unknown".to_owned(), |v| v.to_string()),
             )));
         }
-        tracing::info!(agent = %provider.id, pid = ?peer.pid, "ACP agent started");
+        tracing::info!(agent = %id, pid = ?peer.pid, "ACP agent started");
         Ok(Self { peer, shared, info })
     }
 
@@ -488,15 +582,59 @@ impl Agent {
             .map_err(|e| rpc("sign-in failed", e))
     }
 
-    /// Opens a chat in `root` (canonical). `instructions` are sent ahead of
-    /// the first turn.
-    pub(crate) async fn new_chat(
-        &self,
-        root: &Path,
-        instructions: String,
-        read_only: bool,
-    ) -> Result<String, PluginError> {
+    fn can(&self, pointer: &str) -> bool {
+        self.info
+            .pointer("/agentCapabilities")
+            .and_then(|c| c.pointer(pointer))
+            .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
+    }
+
+    fn sign_in(&self, message: &str) -> PluginError {
+        fail(format!("{SIGN_IN} ({}): {message}", self.shared.agent))
+    }
+
+    /// Whether this process knows the session.
+    pub(crate) fn holds(&self, chat: &str) -> bool {
+        lock(&self.shared.by_session).values().any(|c| c == chat)
+    }
+
+    /// Makes the agent know a session of ours: goes on with its own one, or
+    /// opens a new one with what was said before.
+    pub(crate) async fn open(&self, chat: &str) -> Result<(), PluginError> {
         self.peer.touch();
+        if self.holds(chat) {
+            return Ok(());
+        }
+        let store = &self.shared.store;
+        let (root, known) =
+            store.need(chat, |c| (c.about.root.clone(), c.about.session.clone()))?;
+        if let Some(session) = known {
+            let resume = self.can("/sessionCapabilities/resume");
+            if resume || self.can("/loadSession") {
+                let method = if resume {
+                    "session/resume"
+                } else {
+                    "session/load"
+                };
+                store.with(chat, |c, _| c.muted = true);
+                self.shared.join(&session, chat);
+                let ask = json!({ "sessionId": session, "cwd": root, "mcpServers": [] });
+                let r = self.peer.client.request(method, ask, REQUEST_TIMEOUT).await;
+                store.with(chat, |c, _| c.muted = false);
+                match r {
+                    Ok(r) => return self.options(chat, &r).await,
+                    Err(e) => {
+                        lock(&self.shared.by_session).remove(&session);
+                        if let LspError::Server { code, message } = &e
+                            && *code == AUTH_REQUIRED
+                        {
+                            return Err(self.sign_in(message));
+                        }
+                        tracing::info!(error = %e, "an agent forgot a session; it begins anew");
+                    }
+                }
+            }
+        }
         let r = self
             .peer
             .client
@@ -509,21 +647,7 @@ impl Agent {
         let r = match r {
             Ok(r) => r,
             Err(LspError::Server { code, message }) if code == AUTH_REQUIRED => {
-                let methods: Vec<String> = self
-                    .info
-                    .get("authMethods")
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                return Err(fail(format!(
-                    "agent `{}` needs sign-in ({message}); sign in with ai.chat.authenticate using one of: {}",
-                    self.shared.agent,
-                    methods.join(", ")
-                )));
+                return Err(self.sign_in(&message));
             }
             Err(e) => return Err(rpc("the agent did not open a chat", e)),
         };
@@ -532,54 +656,110 @@ impl Agent {
             .and_then(Value::as_str)
             .ok_or_else(|| fail("the agent opened a chat without a session id"))?
             .to_owned();
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis());
-        let chat = format!(
-            "chat-{stamp}-{}",
-            self.shared.next.fetch_add(1, Ordering::Relaxed)
-        );
-        lock(&self.shared.chats).insert(
-            chat.clone(),
-            Chat {
-                agent: self.shared.agent.clone(),
-                session: session.clone(),
-                root: root.to_path_buf(),
-                instructions,
-                instructions_sent: false,
-                updates: Vec::new(),
-                dropped: 0,
-                running: false,
-                turns: 0,
-                read_only,
-            },
-        );
-        lock(&self.shared.by_session).insert(session, chat.clone());
-        Ok(chat)
+        store.with(chat, |c, _| {
+            c.about.session = Some(session.clone());
+            c.about.instructed = false;
+            c.carry = (c.about.turns > 0).then(|| c.transcript(CARRY));
+        });
+        self.shared.join(&session, chat);
+        self.options(chat, &r).await
+    }
+
+    /// Takes the choices an agent offers and sets those the person made.
+    async fn options(&self, chat: &str, answer: &Value) -> Result<(), PluginError> {
+        let offered = offered(answer);
+        let want = self.shared.store.with(chat, |c, _| {
+            if let Some(o) = offered {
+                c.about.options = o;
+            }
+            c.about.want.clone()
+        });
+        for (id, value) in want.unwrap_or_default() {
+            // A model that is gone is no reason not to work.
+            if let Err(e) = self.set(chat, &id, &value).await {
+                tracing::info!(error = %e, option = %id, "an agent did not take a choice");
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets one choice, by the id or the category of its option.
+    pub(crate) async fn set(&self, chat: &str, id: &str, value: &Value) -> Result<(), PluginError> {
+        let store = &self.shared.store;
+        let (session, option) = store.need(chat, |c| {
+            let o = c
+                .about
+                .options
+                .iter()
+                .find(|o| o["id"] == id)
+                .or_else(|| c.about.options.iter().find(|o| o["category"] == id));
+            (c.about.session.clone(), o.cloned())
+        })?;
+        let option = option.ok_or_else(|| fail(format!("this agent has no choice `{id}`")))?;
+        if &option["currentValue"] == value {
+            return Ok(());
+        }
+        let session = session.ok_or_else(|| fail("this session is not open"))?;
+        let old = option.get("via").is_some();
+        let (method, ask) = if old {
+            (
+                "session/set_mode",
+                json!({ "sessionId": session, "modeId": value }),
+            )
+        } else {
+            let mut ask = json!({ "sessionId": session, "configId": option["id"], "value": value });
+            if value.is_boolean() {
+                ask["type"] = json!("boolean");
+            }
+            ("session/set_config_option", ask)
+        };
+        let r = self
+            .peer
+            .client
+            .request(method, ask, REQUEST_TIMEOUT)
+            .await
+            .map_err(|e| rpc("the agent did not take the choice", e))?;
+        store.with(chat, |c, _| match offered(&r) {
+            Some(o) if !old => c.about.options = o,
+            _ => choose(&mut c.about.options, id, value),
+        });
+        Ok(())
     }
 
     /// Sends one turn and waits until the agent ends it.
-    pub(crate) async fn prompt(&self, chat: &str, text: &str) -> Result<Value, PluginError> {
-        let (session, mut blocks, from) = {
-            let mut chats = lock(&self.shared.chats);
-            let c = chats
-                .get_mut(chat)
-                .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?;
-            if c.running {
-                return Err(fail("this chat is still answering; wait or cancel it"));
-            }
-            c.running = true;
-            let mut blocks = Vec::new();
-            if !c.instructions_sent && !c.instructions.trim().is_empty() {
-                blocks.push(json!({
-                    "type": "text",
-                    "text": format!("Instructions for this session (from the user's organisation, workspace and repository; follow them):\n\n{}", c.instructions),
-                }));
-            }
-            c.instructions_sent = true;
-            (c.session.clone(), blocks, c.dropped + c.updates.len())
-        };
-        blocks.push(json!({ "type": "text", "text": text }));
+    pub(crate) async fn prompt(&self, chat: &str, say: &Say) -> Result<Value, PluginError> {
+        let (session, mut blocks) = self
+            .shared
+            .store
+            .with(chat, |c, _| {
+                let mut blocks = Vec::new();
+                let mut add = |text: String| blocks.push(json!({ "type": "text", "text": text }));
+                if !c.about.instructed && !c.instructions.trim().is_empty() {
+                    add(format!("Instructions for this session (from the user's organisation, workspace and repository; follow them):\n\n{}", c.instructions));
+                }
+                if let Some(past) = c.carry.take() {
+                    add(format!("What was said in this session before, for you to go on from:\n\n{past}"));
+                }
+                if let (false, Some(at)) = (c.about.instructed, &c.about.at) {
+                    let lines = if at.from == at.to {
+                        format!("line {}", at.from)
+                    } else {
+                        format!("lines {} to {}", at.from, at.to)
+                    };
+                    add(format!(
+                        "The person asks from inside the file `{}`, {lines}, and reads the answer there in a small box: answer briefly. The code:\n\n{}",
+                        at.path,
+                        fenced(&at.quote)
+                    ));
+                }
+                c.about.instructed = true;
+                for p in &say.pieces {
+                    add(format!("{}:\n\n{}", p.title, fenced(&p.text)));
+                }
+                (c.about.session.clone().unwrap_or_default(), blocks)
+            })
+            .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?;
+        blocks.push(json!({ "type": "text", "text": say.text }));
         let _busy = self.peer.busy();
         let r = self
             .peer
@@ -590,68 +770,53 @@ impl Agent {
                 TURN_TIMEOUT,
             )
             .await;
-        let (reply, to, tools) = {
-            let mut chats = lock(&self.shared.chats);
-            match chats.get_mut(chat) {
-                Some(c) => {
-                    c.running = false;
-                    c.turns += 1;
-                    let skip = from.saturating_sub(c.dropped);
-                    let mut reply = String::new();
-                    let mut tools = 0_u64;
-                    for u in c.updates.iter().skip(skip) {
-                        match u.get("sessionUpdate").and_then(Value::as_str) {
-                            Some("agent_message_chunk") => {
-                                if let Some(t) = u.pointer("/content/text").and_then(Value::as_str)
-                                {
-                                    reply.push_str(t);
-                                }
-                            }
-                            Some("tool_call") => tools += 1,
-                            _ => {}
-                        }
-                    }
-                    (reply, c.dropped + c.updates.len(), tools)
-                }
-                None => (String::new(), from, 0),
+        match r {
+            Ok(r) => Ok(r.get("stopReason").cloned().unwrap_or(Value::Null)),
+            Err(LspError::Server { code, message }) if code == AUTH_REQUIRED => {
+                Err(self.sign_in(&message))
             }
-        };
-        let r = r.map_err(|e| rpc("the turn failed", e))?;
-        let stop = r.get("stopReason").cloned().unwrap_or(Value::Null);
+            Err(e) => Err(rpc("the turn failed", e)),
+        }
+    }
+
+    /// Records a turn as the agent's.
+    pub(crate) fn turn_done(&self, chat: &str, stop: &Value, tools: u64) {
         self.shared.record(
             chat,
             "ai.chat.turn",
             json!({ "chat": chat, "stop_reason": stop, "tool_calls": tools }),
         );
-        Ok(json!({
-            "chat": chat,
-            "stop_reason": stop,
-            "reply": reply,
-            "updates_from": from,
-            "updates_to": to,
-        }))
+    }
+
+    /// Waits for a look at the files that is under way.
+    pub(crate) async fn looked(&self, chat: &str) {
+        let _one = self.shared.look.lock().await;
+        files::look(&self.shared.ctx, &self.shared.store, chat).await;
     }
 
     /// Cancels the running turn and every question it is waiting on.
     pub(crate) fn cancel(&self, chat: &str) -> Result<(), PluginError> {
-        let session = lock(&self.shared.chats)
-            .get(chat)
-            .map(|c| c.session.clone())
-            .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?;
-        let waiting: Vec<Question> = {
+        let session = self.shared.store.need(chat, |c| c.about.session.clone())?;
+        let waiting: Vec<(String, Question)> = {
             let mut q = lock(&self.shared.questions);
             let ids: Vec<String> = q
                 .iter()
                 .filter(|(_, v)| v.chat == chat)
                 .map(|(k, _)| k.clone())
                 .collect();
-            ids.into_iter().filter_map(|k| q.remove(&k)).collect()
+            ids.into_iter()
+                .filter_map(|k| q.remove(&k).map(|v| (k, v)))
+                .collect()
         };
-        for q in waiting {
+        for (id, q) in waiting {
+            self.shared.store.answered(chat, &id, None, "cancelled");
             let _ = q
                 .reply
                 .send(Ok(json!({ "outcome": { "outcome": "cancelled" } })));
         }
+        let Some(session) = session.filter(|_| self.holds(chat)) else {
+            return Ok(());
+        };
         self.peer
             .client
             .notify("session/cancel", json!({ "sessionId": session }))
@@ -702,11 +867,11 @@ impl Agent {
                 .remove(id)
                 .ok_or_else(|| fail(format!("no question `{id}` is waiting")))?
         };
-        let kind = q
+        let picked = q
             .options
             .iter()
             .find(|o| o.get("optionId").and_then(Value::as_str) == Some(option))
-            .and_then(|o| o.get("kind").cloned())
+            .cloned()
             .unwrap_or(Value::Null);
         let data = json!({
             "chat": q.chat,
@@ -714,8 +879,12 @@ impl Agent {
             "tool_call": q.tool_call.get("toolCallId"),
             "title": q.tool_call.get("title"),
             "option": option,
-            "kind": kind,
+            "kind": picked["kind"],
+            "by": "person",
         });
+        self.shared
+            .store
+            .answered(&q.chat, id, picked["name"].as_str(), "person");
         q.reply
             .send(Ok(
                 json!({ "outcome": { "outcome": "selected", "optionId": option } }),
@@ -730,86 +899,79 @@ impl Agent {
     }
 
     /// Forgets a chat (ACP v1 has no close; a running turn is cancelled).
-    pub(crate) fn end(&self, chat: &str) -> bool {
-        let running = lock(&self.shared.chats)
-            .get(chat)
-            .is_some_and(|c| c.running);
-        if running {
-            let _ = self.cancel(chat);
-        }
-        let Some(c) = lock(&self.shared.chats).remove(chat) else {
-            return false;
-        };
-        lock(&self.shared.by_session).remove(&c.session);
-        true
+    pub(crate) fn end(&self, chat: &str) {
+        let _ = self.cancel(chat);
+        lock(&self.shared.by_session).retain(|_, c| c != chat);
     }
 
-    /// Forgets every chat of this agent (it stopped).
-    pub(crate) fn forget_all(&self) {
-        let sessions: Vec<String> = lock(&self.shared.by_session)
-            .drain()
-            .map(|(_, c)| c)
-            .collect();
-        let mut chats = lock(&self.shared.chats);
-        for c in sessions {
-            chats.remove(&c);
-        }
+    /// The process is gone: nobody waits for an answer. The sessions stay.
+    pub(crate) fn gone(&self) {
+        lock(&self.shared.by_session).clear();
         lock(&self.shared.questions).clear();
     }
 }
 
-/// Updates of a chat from index `after` on (indices count dropped ones).
-pub(crate) fn updates(
-    chats: &Mutex<HashMap<String, Chat>>,
-    chat: &str,
-    after: usize,
-) -> Result<Value, PluginError> {
-    let chats = lock(chats);
-    let c = chats
-        .get(chat)
-        .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?;
-    let skip = after.saturating_sub(c.dropped);
-    let list: Vec<&Value> = c.updates.iter().skip(skip).collect();
-    Ok(json!({
-        "chat": chat,
-        "agent": c.agent,
-        "from": c.dropped + skip,
-        "next": c.dropped + c.updates.len(),
-        "dropped": after < c.dropped,
-        "running": c.running,
-        "updates": list,
-    }))
+/// A block of code that no text inside can end.
+fn fenced(text: &str) -> String {
+    let longest = text
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0)
+        .max(2);
+    let fence = "`".repeat(longest + 1);
+    format!("{fence}\n{}\n{fence}", text.trim_end_matches('\n'))
 }
 
-/// A summary of every chat.
-pub(crate) fn list(chats: &Mutex<HashMap<String, Chat>>) -> Vec<Value> {
-    let mut out: Vec<Value> = lock(chats)
+/// The choices in an agent's answer; the older `modes` in the same shape.
+fn offered(answer: &Value) -> Option<Vec<Value>> {
+    if let Some(o) = answer.get("configOptions").and_then(Value::as_array) {
+        return Some(o.clone());
+    }
+    let modes = answer.get("modes").filter(|m| !m.is_null())?;
+    let list: Vec<Value> = modes
+        .get("availableModes")?
+        .as_array()?
         .iter()
-        .map(|(id, c)| {
-            json!({
-                "chat": id,
-                "agent": c.agent,
-                "root": c.root,
-                "turns": c.turns,
-                "running": c.running,
-            })
-        })
+        .map(|m| json!({ "value": m["id"], "name": m["name"], "description": m["description"] }))
         .collect();
-    out.sort_by(|a, b| a["chat"].as_str().cmp(&b["chat"].as_str()));
-    out
+    Some(vec![json!({
+        "id": "mode",
+        "name": "Mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": modes["currentModeId"],
+        "options": list,
+        "via": "mode",
+    })])
 }
 
-/// Which agent holds a chat.
-pub(crate) fn agent_of(chats: &Mutex<HashMap<String, Chat>>, chat: &str) -> Option<String> {
-    lock(chats).get(chat).map(|c| c.agent.clone())
+/// Marks a choice as made.
+pub(crate) fn choose(options: &mut [Value], id: &str, value: &Value) {
+    for o in options {
+        if o["id"] == id || o["category"] == id {
+            o["currentValue"] = value.clone();
+        }
+    }
 }
-
-/// The chat table shared by every agent.
-pub(crate) type Chats = Arc<Mutex<HashMap<String, Chat>>>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_cannot_leave_its_block() {
+        assert_eq!(fenced("a\n"), "```\na\n```");
+        assert!(fenced("x\n````\ny").starts_with("`````\n"));
+    }
+
+    #[test]
+    fn older_modes_are_choices() {
+        let o = offered(&json!({"modes":{"currentModeId":"ask","availableModes":[{"id":"ask","name":"Ask"},{"id":"code","name":"Code"}]}})).unwrap();
+        assert_eq!(o[0]["currentValue"], "ask");
+        assert_eq!(o[0]["options"][1]["value"], "code");
+        assert!(offered(&json!({})).is_none());
+    }
 
     #[test]
     fn paths_stay_inside_the_chat_folder() {

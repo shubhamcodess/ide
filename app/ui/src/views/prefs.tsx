@@ -72,6 +72,7 @@ import {
   SEEDS,
   saveAppearance,
 } from "../kit/theme";
+import { AgentsPage } from "./agentsPage";
 import { KeysPage } from "./keys";
 import { TemplatesPage } from "./templatesPage";
 import { ToolsPage } from "./toolsPage";
@@ -138,6 +139,7 @@ interface Row {
 const SECTIONS = [
   "Appearance",
   "Tools",
+  "Agents",
   "Editor",
   "Templates",
   "Keymap",
@@ -659,7 +661,8 @@ export function Settings() {
     );
   });
 
-  const ownPage = () => !query() && ["Accounts", "Templates", "Tools"].includes(section());
+  const ownPage = () =>
+    !query() && ["Accounts", "Agents", "Templates", "Tools"].includes(section());
   const rows = createMemo(() => {
     const q = query().trim().toLowerCase();
     const all = [...known, ...advanced()];
@@ -706,6 +709,9 @@ export function Settings() {
           </Show>
           <Show when={section() === "Tools" && !query()}>
             <ToolsPage locked={isLocked("ui.tools")} />
+          </Show>
+          <Show when={section() === "Agents" && !query()}>
+            <AgentsPage locked={isLocked} read={effective} again={() => void refetch()} />
           </Show>
           <Show when={section() === "Templates" && !query()}>
             <TemplatesPage locked={isLocked("editor.templates")} />

@@ -5,6 +5,7 @@
  */
 
 import type { EditorView } from "@codemirror/view";
+import { agentPrefs } from "../core/agentPrefs";
 import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
 import { copyToClipboard, readClipboard } from "../core/os";
@@ -110,6 +111,9 @@ export function editorMenu(
       ? [{ label: "Evaluate…", command: "debug.evaluate" } as const, "-" as const]
       : []),
     ...review,
+    ...(own && agentPrefs().talk
+      ? [{ label: "Ask an agent about the lines", command: "agents.here" } as const, "-" as const]
+      : []),
     ...(data.length ? [...data, "-" as const] : []),
     ...(coded ? forCode : kind),
     "-",

@@ -228,6 +228,14 @@ async fn api_requires_token_and_records_through_ledger() {
         .await
         .unwrap();
     assert_eq!(next(&mut ws).await["result"]["value"], "vscode");
+    ws.send(call(9, "settings.reset", json!({"key": "editor.keymap"})))
+        .await
+        .unwrap();
+    assert!(next(&mut ws).await.get("result").is_some());
+    ws.send(call(10, "settings.get", json!({"key": "editor.keymap"})))
+        .await
+        .unwrap();
+    assert_ne!(next(&mut ws).await["result"]["value"], "vscode");
 
     drop(ws);
     let path = kernel.endpoint_path();

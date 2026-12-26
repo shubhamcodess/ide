@@ -41,6 +41,7 @@ const ABOUT: Record<string, string> = {
   spring: "Endpoints, beans and settings of Spring applications",
   hierarchy: "Who calls, who inherits; comes by itself",
   containers: "Containers, images and volumes",
+  agents: "Coding agents: what each did when, its steps, and talking to it",
   kube: "Workloads, pods and logs of a cluster",
   database: "Tables, queries and diagrams",
   kafka: "Topics, messages and consumers",

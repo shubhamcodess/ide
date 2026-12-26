@@ -1,5 +1,6 @@
 /** What a table and a query show alike: the grid, one row as a form, a line below, reading out. */
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { askEntry } from "../core/askAgent";
 import { type Cell, type Column, type Conn, infos, many, place, plainly } from "../core/db";
 import { saveAll } from "../core/dbOut";
 import { MOST, type Reader } from "../core/dbRead";
@@ -307,6 +308,12 @@ export function readingOut(
       disabled: none,
       items: forms((f, end) => save(f, end)),
     },
+    ...askEntry(row ? "Ask an agent about the row" : "Ask an agent about the rows", () => ({
+      piece: {
+        title: `${row ? "A row" : many(Math.min(200, q.rows().length), "row")} of ${q.name}`,
+        text: as("json", row ? [row] : q.rows().slice(0, 200)),
+      },
+    })),
   ];
 }
 

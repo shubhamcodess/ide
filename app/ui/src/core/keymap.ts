@@ -31,6 +31,7 @@ const b = (key: string, command: string, when?: string): Binding => ({ key, comm
 function shared(prevStack = true): Binding[] {
   const out = [b("f6", "ui.focus.nextStack")];
   if (prevStack) out.push(b("shift+f6", "ui.focus.prevStack"));
+  out.push(b(isMac ? "ctrl+meta+i" : "ctrl+alt+i", "agents.open"));
   for (let i = 1; i <= 9; i++) out.push(b(`mod+alt+${i}`, `workspace.switch.${i}`));
   return out;
 }
@@ -64,6 +65,7 @@ function inCode(id: PresetId, mac: boolean): Binding[] {
     c("mod+alt+arrowup", "edit.cursorAbove"),
     c("mod+alt+arrowdown", "edit.cursorBelow"),
     c("mod+/", "edit.comment"),
+    c(id === "vscode" ? "mod+i" : "ctrl+\\", "agents.here"),
   ];
   if (id === "vscode")
     return [

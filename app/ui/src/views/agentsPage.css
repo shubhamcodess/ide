@@ -1,0 +1,39 @@
+/* Settings, Agents */
+.agents-line {
+  min-height: 42px;
+  padding-block: var(--sp-2);
+}
+.agents-line > .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agents-line > :not(.grow) {
+  flex: none;
+}
+.agents-line .select {
+  width: 200px;
+}
+.agents-line .meta {
+  color: var(--c-fg-2);
+}
+.agents-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+}
+.agents-number {
+  width: 80px;
+  text-align: right;
+}
+.agents-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.agents-form-end {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+}

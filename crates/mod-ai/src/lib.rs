@@ -8,6 +8,9 @@
 //! - **Agents** speak the Agent Client Protocol ([`acp`]); GitHub Copilot
 //!   chat is the official Copilot CLI in its ACP mode, and users can add any
 //!   other ACP agent they have signed in to.
+//! - **Accounts** of agents ([`kinds`]) are found, got and signed in with the
+//!   vendor's own programs (ADR-0093). **Sessions** ([`session`]) are kept in
+//!   files, told live, and know what every file was before (ADR-0094).
 //! - **Instruction files** are layered org → workspace → repository →
 //!   session, with org sections that cannot be overridden
 //!   ([`instructions`]).
@@ -23,10 +26,13 @@
 pub mod acp;
 pub mod commit;
 pub mod copilot;
+mod files;
 pub mod git_agent;
 pub mod instructions;
+pub mod kinds;
 mod module;
 mod peer;
 pub mod providers;
+pub mod session;
 
 pub use module::{AiModule, COMMANDS};

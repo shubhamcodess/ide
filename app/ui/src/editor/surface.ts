@@ -162,6 +162,10 @@ export interface EditorSurface {
   savedText(): string;
   /** Writes a comment about the selected lines; false where that is not possible. */
   comment(suggest: boolean): boolean;
+  /** Opens a box to ask an agent about the selected lines; false where that is not possible. */
+  ask(): boolean;
+  /** Goes to the next lines an agent changed; false when there are none. */
+  nextAgentChange(): boolean;
   /** The main selection's text ("" when empty). */
   selectedText(): string;
   /** Soft-wrap long lines, or scroll sideways. */
@@ -625,6 +629,7 @@ export async function openSurface(
   const httpSlot = new Compartment();
   const stickySlot = new Compartment();
   const talkSlot = new Compartment();
+  const agentSlot = new Compartment();
   const completionSlot = new Compartment();
   /** Completion loads as its own chunk after the file shows; the index answers until the server is ready. */
   const enableCompletion = async () => {
@@ -813,6 +818,7 @@ export async function openSurface(
         runs ? [debugMarks(file), runGutter, coverMarks(file), hotLines(file)] : [],
         who?.extension ?? [],
         talkSlot.of([]),
+        agentSlot.of([]),
         highlightActiveLineGutter(),
         highlightSpecialChars(),
         history(),
@@ -977,6 +983,12 @@ export async function openSurface(
     await goToDeclaration(lsp, { line: line.number - 1, col: at - line.from }, point);
   };
   let closed = false;
+  /** Lines of an agent, and talking to one beside the code (agentCode.ts). */
+  let agent: import("./agentCode").AgentCode | null = null;
+  /** After a change by a button: saved, unless the person has unsaved text of their own. */
+  const saveClean = async (was: string) => {
+    if (saved.toString() === was) await saveNow().catch(failed);
+  };
   if (mayHttp || mayApi)
     void (async () => {
       const make = mayHttp
@@ -1103,6 +1115,13 @@ export async function openSurface(
   changes?.attach(view);
   // A review copy: comments beside its lines.
   if (!isLibrary(root))
+    void import("./agentCode").then((m) => {
+      if (closed) return;
+      agent = new m.AgentCode(view, { root, path }, saveClean);
+      view.dispatch({ effects: agentSlot.reconfigure(agent.extension) });
+      agent.start();
+    });
+  if (!isLibrary(root))
     void editorTalk(root, path, () => view).then((more) => {
       if (more && view.dom.isConnected) view.dispatch({ effects: talkSlot.reconfigure(more) });
     });
@@ -1195,6 +1214,8 @@ export async function openSurface(
     file,
     text: () => view.state.doc.toString(),
     comment: (suggest) => commentHere(view, suggest),
+    ask: () => agent?.ask() ?? false,
+    nextAgentChange: () => agent?.next() ?? false,
     setText(text, history = true) {
       // Replace only what differs, so the cursor and scroll stay where they are.
       const cur = view.state.doc.toString();
@@ -1371,6 +1392,7 @@ export async function openSurface(
       dropBuild();
       dropGit();
       changes?.destroy();
+      agent?.destroy();
       who?.destroy();
       arrows?.destroy();
       uses?.destroy();

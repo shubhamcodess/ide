@@ -11,6 +11,7 @@ import {
   Suspense,
 } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { wide } from "./core/agentPrefs";
 import { type PageId, page, runCommand, setPage } from "./core/commands";
 import { focusEditor } from "./core/focus";
 import { defineContext, pendingChord, resolveKeyDown, resolveKeyUp } from "./core/keymap";
@@ -39,6 +40,9 @@ import { Welcome } from "./views/welcome";
 const PHONE = "(max-width: 760px)";
 
 const ReviewBar = lazy(async () => ({ default: (await import("./views/reviewBar")).ReviewBar }));
+const agentsWindow = () => import("./views/agents");
+const AgentsTop = lazy(async () => ({ default: (await agentsWindow()).AgentsTop }));
+const AgentsSide = lazy(async () => ({ default: (await agentsWindow()).AgentsSide }));
 const SettingsPage = lazy(async () => ({ default: (await import("./views/prefs")).Settings }));
 
 const PAGES: Record<PageId, { title: string; view: Component }> = {
@@ -56,6 +60,13 @@ const PAGES: Record<PageId, { title: string; view: Component }> = {
     view: lazy(async () => ({ default: (await import("./views/start")).Start })),
   },
 };
+
+/** The steps of an agent, in place of the panels at the left. */
+const Beside = () => (
+  <Suspense>
+    <AgentsSide />
+  </Suspense>
+);
 
 /** A view as a full page while no folder is open. */
 function Page() {
@@ -206,18 +217,27 @@ export default function App() {
       <Show when={reviewOf(ws()?.root)}>
         <ReviewBar />
       </Show>
+      <Show when={wide() && ws() && !phone()}>
+        <Suspense>
+          <AgentsTop />
+        </Suspense>
+      </Show>
       <main class="workarea">
         <Show when={ws()} fallback={page() ? <Page /> : <Welcome />}>
           {(w) => (
             <Show when={!phone()} fallback={<PhoneShell ws={w()} />}>
               <div class="desk">
-                <Dock side="left" ws={w()} />
+                <Show when={!wide()} fallback={<Beside />}>
+                  <Dock side="left" ws={w()} />
+                </Show>
                 <div class="desk-main">
                   <Show when={!w().lens} fallback={<LensView ws={w()} />}>
                     <NodeView node={w().layout} ws={w()} />
                   </Show>
                 </div>
-                <Dock side="right" ws={w()} />
+                <Show when={!wide()}>
+                  <Dock side="right" ws={w()} />
+                </Show>
               </div>
             </Show>
           )}

@@ -1,0 +1,249 @@
+import { expect, type Page, test } from "@playwright/test";
+
+/** An agent that is made up: no program runs and nobody is signed in. */
+type P = Record<string, unknown>;
+const JAVA = ["class Prices {", "  int total(int a, int b) {", "    return a;", "  }", "}", ""];
+const NOW = JAVA.with(2, "    return a + b;");
+const account = (id: string, name: string, more: object = {}) => ({
+  id,
+  vendor: "claude",
+  vendor_title: "Claude Code",
+  name,
+  own_sign_in: false,
+  only_in: [],
+  options: {},
+  allowed: true,
+  program: "/bin/agent",
+  needs: "claude-agent-acp",
+  tool: "/bin/claude",
+  needs_tool: "claude",
+  offer: null,
+  sign_in: { run: "claude auth login", env: {} },
+  running: false,
+  ...more,
+});
+
+class Daemon {
+  asked: [string, P][] = [];
+  chats: P[] = [];
+  steps: Record<string, P[]> = {};
+  changed = true;
+  settings: Record<string, unknown> = {};
+  rev = 1;
+  of = (command: string) => this.asked.filter(([c]) => c === command).map(([, p]) => p);
+  chat(more: P) {
+    const t = Date.now();
+    const c = {
+      chat: `c${this.chats.length + 1}`,
+      agent: "claude",
+      root: "/pretend/shop",
+      title: "Repair the total",
+      created: t - 60_000,
+      used: t,
+      parent: null,
+      at: null,
+      turns: 1,
+      running: false,
+      state: "done",
+      ended: null,
+      error: null,
+      files: [],
+      edits: 0,
+      want: {},
+      options: [],
+      commands: [],
+      usage: null,
+      line: [["edit", t - 50_000, t - 40_000]],
+      queue: [],
+      asks: [],
+      rev: ++this.rev,
+      ...more,
+    };
+    this.chats.push(c);
+    return c;
+  }
+  tell(chat: string, more: P) {
+    const c = this.chats.find((x) => x.chat === chat);
+    if (c) Object.assign(c, more, { rev: ++this.rev });
+  }
+  async answer(command: string, p: P): Promise<object> {
+    this.asked.push([command, p]);
+    switch (command) {
+      case "ai.accounts":
+        return {
+          accounts: [
+            account("claude", "Claude Code"),
+            account("claude-company", "Claude, company", { own_sign_in: true }),
+          ],
+          default: "claude",
+        };
+      case "ai.account.check":
+        return { signed_in: true, as: "someone@example.com", plan: "team" };
+      case "ai.chat.watch": {
+        for (let i = 0; i < 20 && Number(p.rev) >= this.rev; i++)
+          await new Promise((r) => setTimeout(r, 50));
+        const items: Record<string, P[]> = {};
+        for (const [id, after] of Object.entries((p.after ?? {}) as Record<string, number>))
+          items[id] = (this.steps[id] ?? []).filter((s) => Number(s.rev) > after);
+        return { rev: this.rev, chats: this.chats, gone: [], items, whole: true };
+      }
+      case "ai.chat.start": {
+        const c = this.chat({
+          title: String(p.text ?? "").slice(0, 40),
+          at: p.at ?? null,
+          agent: p.agent ?? "claude",
+        });
+        this.steps[c.chat] = [
+          { kind: "said", who: "person", n: 1, at: 1, until: 1, rev: ++this.rev, text: p.text },
+          { kind: "said", who: "agent", n: 2, at: 2, until: 2, rev: ++this.rev, text: "It forgets **b**." },
+        ];
+        return { chat: c.chat };
+      }
+      case "ai.chat.answer":
+        this.tell("c1", { asks: [], state: "done", running: false });
+        return {};
+      case "ai.chat.changes":
+        return {
+          files:
+            this.changed && p.chat === "c1"
+              ? [
+                  {
+                    path: "Prices.java",
+                    file: "/pretend/shop/Prices.java",
+                    before: JAVA.join("\n"),
+                    after: NOW.join("\n"),
+                    unreadable: false,
+                  },
+                ]
+              : [],
+        };
+      case "ai.chat.keep":
+        this.changed = false;
+        this.tell(String(p.chat), { files: [] });
+        return {};
+      case "settings.get":
+        return { effective: this.settings, locked: [] };
+      case "settings.set": {
+        let at = this.settings;
+        const keys = String(p.key).split(".");
+        for (const k of keys.slice(0, -1)) at = (at[k] ??= {}) as Record<string, unknown>;
+        at[keys.at(-1) as string] = p.value;
+        return { ok: true };
+      }
+      case "fs.read":
+        return { text: NOW.join("\n"), encoding: "UTF-8", bom: false, version: "1", stamp: "1" };
+      default:
+        throw new Error("not in this test");
+    }
+  }
+}
+
+async function openWith(page: Page, daemon: Daemon) {
+  await page.route("**/__daemon", (r) =>
+    r.fulfill({ json: { url: "ws://127.0.0.1:9/pretend", token: "x" } }),
+  );
+  await page.routeWebSocket(/pretend/, (ws) => {
+    ws.onMessage(async (text) => {
+      const m = JSON.parse(String(text));
+      const command = String(m.params?.command ?? m.method);
+      const p = (m.params?.params ?? m.params ?? {}) as P;
+      const reply = /^(session|events)\./.test(command)
+        ? { result: {} }
+        : await daemon.answer(command, p).then(
+            (result) => ({ result }),
+            (e: Error) => ({ error: { code: -32000, message: e.message } }),
+          );
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...reply }));
+    });
+  });
+  await page.goto("/");
+  await expect(page.locator(".statusbar")).toBeVisible();
+  await page.evaluate(async () => {
+    const { openFolder } = await import("/src/core/layout.ts" as string);
+    openFolder("/pretend/shop");
+    const { openAgents } = await import("/src/core/agents.ts" as string);
+    openAgents();
+  });
+}
+
+test("a session is begun, answered and looked at, also across the window", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.chat({
+    state: "asks",
+    running: true,
+    asks: [
+      {
+        kind: "asked",
+        n: 3,
+        at: 3,
+        until: null,
+        rev: 3,
+        id: "q1",
+        call: "t1",
+        title: "mvn test",
+        options: [
+          { optionId: "yes", name: "Allow once", kind: "allow_once" },
+          { optionId: "no", name: "Reject", kind: "reject_once" },
+        ],
+        answer: null,
+        by: null,
+      },
+    ],
+  });
+  await openWith(page, daemon);
+  const lane = page.getByRole("option", { name: /Repair the total/ });
+  await expect(lane).toContainText("asks you");
+  await lane.click();
+  await page.getByRole("button", { name: "Allow once" }).click();
+  await expect(lane).toContainText("done");
+  expect(daemon.of("ai.chat.answer")[0]).toMatchObject({ option: "yes" });
+
+  await page.evaluate(async () =>
+    (await import("/src/core/agents.ts" as string)).newSession(),
+  );
+  await page.getByPlaceholder("What is to be done?").fill("Why is b forgotten?");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByText("It forgets b.")).toBeVisible();
+  expect(daemon.of("ai.chat.start")[0]).toMatchObject({
+    root: "/pretend/shop",
+    text: "Why is b forgotten?",
+  });
+
+  await page.evaluate(async () => (await import("/src/core/agentPrefs.ts" as string)).setWide(true));
+  const bar = page.getByRole("toolbar", { name: "Agents across the window" });
+  await expect(bar).toBeVisible();
+  await expect(page.getByText("It forgets b.")).toBeVisible();
+  await bar.getByRole("button", { name: "Back to the editor" }).click();
+  await expect(bar).toBeHidden();
+});
+
+test("accounts and what is allowed are set in Settings", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  await page.evaluate(async () =>
+    (await import("/src/core/commands.ts" as string)).openSettings("Agents"),
+  );
+  const accounts = page.getByRole("region", { name: "Accounts" });
+  await expect(accounts).toContainText("Claude, company");
+  await accounts.getByRole("button", { name: "Who is signed in?" }).last().click();
+  await expect(accounts).toContainText("Signed in as someone@example.com, team");
+
+  await accounts.getByRole("button", { name: "Add an account" }).click();
+  await accounts.getByRole("textbox", { name: "Name" }).fill("Claude, private");
+  await accounts.getByRole("textbox", { name: "Only in" }).fill("/pretend/own\nacme");
+  await accounts.getByRole("button", { name: "Add", exact: true }).click();
+  await expect
+    .poll(() => daemon.of("settings.set").find((p) => p.key === "ai.agents.claude-private")?.value)
+    .toEqual({
+      kind: "claude",
+      name: "Claude, private",
+      own_sign_in: true,
+      only_in: ["/pretend/own", "acme"],
+    });
+
+  await page.getByRole("switch", { name: "Edit files" }).click();
+  await expect
+    .poll(() => daemon.of("settings.set").find((p) => p.key === "ai.allow")?.value)
+    .toEqual(["edit"]);
+  await expect(page.getByRole("switch", { name: "Edit files" })).toBeChecked();
+});

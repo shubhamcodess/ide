@@ -204,6 +204,21 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     ],
     component: pick(() => import("./kube"), "Kube"),
   },
+  agents: {
+    title: "Agents",
+    icon: "agent",
+    home: "right",
+    singleton: true,
+    actions: [
+      { icon: "plus", label: "New session", command: "agents.new" },
+      { icon: "expand", label: "Agents across the window", command: "agents.wide" },
+    ],
+    more: [
+      { label: "Search the sessions", command: "agents.search" },
+      { label: "Settings of the agents", command: "agents.settings" },
+    ],
+    component: pick(() => import("./agents"), "Agents"),
+  },
   kafka: {
     title: "Kafka",
     icon: "topics",

@@ -9,6 +9,7 @@ import {
   onCleanup,
   Show,
 } from "solid-js";
+import { askEntry } from "../core/askAgent";
 import { pretty } from "../core/httpText";
 import { type Cluster, count, many, message, plainly, sayTime, setPart } from "../core/kafka";
 import {
@@ -155,6 +156,9 @@ export function Messages(props: { c: Cluster; topic: string; partitions: number 
         void r.read();
       },
     },
+    ...askEntry("Ask an agent about it", () => ({
+      piece: { title: `Message ${m.offset} of ${props.topic}`, text: asJson([m]) },
+    })),
     "-",
     {
       label: "Send it again, changed…",

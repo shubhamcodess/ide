@@ -85,11 +85,20 @@ way a person would be, never as magic:
   - its caret, with a square name tag (`agent`) like any collaborator's cursor;
   - its pending edits: a background tint on the lines and the line numbers in agent colour.
     No stripe, no border;
-  - the proposal bar above a pending hunk: a plain row with a 1 px agent-coloured top and
-    bottom line, text, and Accept / Reject buttons;
+  - the bar above a pending block: a plain row of 26 px with a 1 px agent-coloured top and
+    bottom line, its name, the lines from before on a click, and *Undo* / *Keep*;
   - the state word in its trail (`editing`, `waiting for you`, `accepted`).
 - Its work is never celebrated: no "thinking…" shimmer, no typing dots, no progress glow.
   Progress is a step list and a counter.
+- **Sessions are lanes, not a list of chats** (ADR-0095). A lane is one row: title, what it did when
+  as flat bars on a shared time, and a word for how it stands. Colours of the bars: read is neutral,
+  edit is the agent's, run the accent, test green, a question the warning colour; the legend names them.
+- **Work is steps, not text.** One row for a step (verb, what it is about, how long), open for its
+  change or output. Many looks in a row fold into one. The whole record is one click away.
+- **A question stands above the field** where one types, with the agent's own answers as buttons.
+- **Talk in the code** is the same card as a comment (`.talk-card`), below the lines it is about.
+- **Across the window** the lanes are at the top, the steps at the left and the real editor at the
+  right, under a bar with the way back (D-253).
 
 ## 4. Colour
 

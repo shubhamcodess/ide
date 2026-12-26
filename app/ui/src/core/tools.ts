@@ -75,6 +75,13 @@ export const GROUPS: ToolGroup[] = [
     tools: ["structure"],
   },
   {
+    id: "agents",
+    title: "Agents",
+    icon: "agent",
+    place: { side: "right", group: "top" },
+    tools: ["agents"],
+  },
+  {
     id: "spring",
     title: "Spring",
     icon: "bean",

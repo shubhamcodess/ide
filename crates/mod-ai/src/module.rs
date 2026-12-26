@@ -9,13 +9,16 @@ use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::acp::{self, Agent, Chats};
+use crate::acp::{self, Agent};
 use crate::commit;
 use crate::copilot::{self, CompleteParams};
+use crate::files;
 use crate::git_agent::{Goal, Plans};
 use crate::instructions;
+use crate::kinds::{self, Vendor};
 use crate::peer::{fail, lock, millis};
 use crate::providers::{self, Kind, Provider};
+use crate::session::{About, Chat, Piece, Place, Say, Store, now, title_of};
 
 /// Commands this module contributes.
 pub const COMMANDS: &[&str] = &[
@@ -33,10 +36,21 @@ pub const COMMANDS: &[&str] = &[
     "ai.complete.close",
     "ai.agents",
     "ai.agent.stop",
+    "ai.accounts",
+    "ai.account.check",
+    "ai.account.get",
+    "ai.account.forget",
     "ai.chat.authenticate",
     "ai.chat.start",
     "ai.chat.send",
-    "ai.chat.updates",
+    "ai.chat.watch",
+    "ai.chat.option",
+    "ai.chat.rename",
+    "ai.chat.unqueue",
+    "ai.chat.changes",
+    "ai.chat.keep",
+    "ai.chat.undo",
+    "ai.chat.transcript",
     "ai.chat.questions",
     "ai.chat.answer",
     "ai.chat.cancel",
@@ -58,6 +72,20 @@ pub const COMMANDS: &[&str] = &[
 const DEFAULT_IDLE: Duration = Duration::from_secs(15 * 60);
 const ECONOMY_IDLE: Duration = Duration::from_secs(5 * 60);
 const DEFAULT_MEMORY_MB: u64 = 1536;
+/// Setting: days that sessions are kept; 0 for ever.
+const KEEP_DAYS: &str = "ai.sessions.days";
+const DEFAULT_DAYS: u64 = 90;
+/// Setting: write sessions to files at all.
+const KEEP: &str = "ai.sessions.keep";
+/// Setting: sessions that may work at the same time.
+const AT_ONCE: &str = "ai.sessions.at_once";
+const DEFAULT_AT_ONCE: u64 = 4;
+/// Setting: the account for a new session.
+const DEFAULT_AGENT: &str = "ai.agent";
+/// Largest download of an agent.
+const MAX_AGENT_BYTES: u64 = 400 * 1024 * 1024;
+/// What `npm` may take to get an adapter.
+const NPM_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// A commit summary is a short question.
 const SUMMARY_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -66,7 +94,8 @@ struct Inner {
     copilot: tokio::sync::Mutex<Option<Arc<copilot::Server>>>,
     agents: Mutex<HashMap<String, Arc<Agent>>>,
     agent_start: tokio::sync::Mutex<()>,
-    chats: Chats,
+    store: Arc<Store>,
+    getting: tokio::sync::Mutex<()>,
     plans: Plans,
     idle_override: Mutex<Option<Duration>>,
     reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -92,7 +121,8 @@ impl Default for AiModule {
                 copilot: tokio::sync::Mutex::new(None),
                 agents: Mutex::new(HashMap::new()),
                 agent_start: tokio::sync::Mutex::new(()),
-                chats: Arc::new(Mutex::new(HashMap::new())),
+                store: Arc::default(),
+                getting: tokio::sync::Mutex::new(()),
                 plans: Plans::default(),
                 idle_override: Mutex::new(None),
                 reaper: Mutex::new(None),
@@ -165,19 +195,93 @@ struct ChatStart {
     /// Session-layer instructions.
     #[serde(default)]
     instructions: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    /// The session that starts this one.
+    #[serde(default)]
+    parent: Option<String>,
+    /// The lines it is about.
+    #[serde(default)]
+    at: Option<Place>,
+    /// Choices, by id or category.
+    #[serde(default)]
+    options: std::collections::BTreeMap<String, Value>,
+    /// The first words. With them the call returns at once and everything
+    /// else, errors too, is told by `ai.chat.watch`.
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    pieces: Vec<Piece>,
 }
 
 #[derive(Debug, Deserialize)]
 struct ChatSend {
     chat: String,
-    text: String,
+    #[serde(flatten)]
+    say: Say,
+    /// Wait for the end of the turn and answer with the reply (the default).
+    /// Without, a session that works takes it as the next thing to do.
+    #[serde(default = "yes")]
+    wait: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]
 struct ChatRef {
     chat: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Watch {
     #[serde(default)]
-    after: Option<usize>,
+    rev: u64,
+    /// Sessions whose steps are wanted, each since a revision.
+    #[serde(default)]
+    after: std::collections::BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetOption {
+    chat: String,
+    id: String,
+    value: Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct Rename {
+    chat: String,
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Unqueue {
+    chat: String,
+    index: usize,
+}
+
+/// A file of a session, or all of them.
+#[derive(Debug, Deserialize)]
+struct FileRef {
+    chat: String,
+    #[serde(default)]
+    path: Option<String>,
+    /// Keep: the text that later changes are measured against. Undo: the
+    /// text the person saw.
+    #[serde(default)]
+    text: Option<String>,
+    /// The person's own typing, not a decision about the agent's lines.
+    #[serde(default)]
+    own: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct Get {
+    agent: String,
+    #[serde(default)]
+    confirm: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -277,7 +381,7 @@ impl Inner {
 
     /// The running Copilot server, started on first use.
     async fn copilot(&self, ctx: &ModuleContext) -> Result<Arc<copilot::Server>, PluginError> {
-        providers::check(ctx, providers::COPILOT)?;
+        providers::check(ctx, providers::COPILOT, Vendor::Copilot)?;
         let mut slot = self.copilot.lock().await;
         if let Some(s) = slot.as_ref() {
             if s.peer().alive(ctx) {
@@ -299,7 +403,15 @@ impl Inner {
                 .and_then(|v| v.as_str().map(str::to_owned)),
         };
         let server = Arc::new(
-            copilot::Server::start(ctx, &provider.command, Self::memory(ctx), &config).await?,
+            copilot::Server::start(
+                ctx,
+                &provider
+                    .command
+                    .ok_or_else(|| fail("Copilot has no command"))?,
+                Self::memory(ctx),
+                &config,
+            )
+            .await?,
         );
         *slot = Some(Arc::clone(&server));
         self.wake.notify_one();
@@ -308,43 +420,474 @@ impl Inner {
 
     /// The running agent, started on first use.
     async fn agent(&self, ctx: &ModuleContext, id: &str) -> Result<Arc<Agent>, PluginError> {
-        providers::check(ctx, id)?;
+        let provider = Self::agent_provider(ctx, id)?;
+        providers::check(ctx, id, provider.vendor)?;
         let _starting = self.agent_start.lock().await;
         let existing = lock(&self.agents).get(id).cloned();
         if let Some(a) = existing {
             if a.peer().alive(ctx) {
                 return Ok(a);
             }
-            self.drop_agent(ctx, id, false).await;
+            self.drop_agent(ctx, id).await;
         }
-        let provider = Self::agent_provider(ctx, id)?;
+        let agents = ctx.data_dir("agents");
+        let command = provider.start(agents.as_deref(), ctx.data_dir("toolchains").as_deref())?;
+        if let Some((_, dir)) = provider.home(agents.as_deref()) {
+            crate::session::own_dir(&dir).map_err(|e| fail(format!("{}: {e}", dir.display())))?;
+        }
         let agent = Arc::new(
-            Agent::start(ctx, &provider, Self::memory(ctx), Arc::clone(&self.chats)).await?,
+            Agent::start(
+                ctx,
+                id,
+                &command,
+                Self::memory(ctx),
+                Arc::clone(&self.store),
+            )
+            .await?,
         );
         lock(&self.agents).insert(id.to_owned(), Arc::clone(&agent));
         self.wake.notify_one();
         Ok(agent)
     }
 
-    async fn drop_agent(&self, ctx: &ModuleContext, id: &str, polite: bool) -> bool {
+    async fn drop_agent(&self, ctx: &ModuleContext, id: &str) -> bool {
         let Some(a) = lock(&self.agents).remove(id) else {
             return false;
         };
-        a.forget_all();
+        a.gone();
         // ACP has no shutdown request; closing the pipes and the process
         // tree is the way out.
-        let _ = polite;
         a.peer().stop(ctx, false).await;
         true
     }
 
-    fn chat_agent(&self, chat: &str) -> Result<Arc<Agent>, PluginError> {
-        let id = acp::agent_of(&self.chats, chat)
+    /// The process that holds a session, if it runs.
+    fn chat_agent(&self, chat: &str) -> Result<Option<Arc<Agent>>, PluginError> {
+        let id = self.store.need(chat, |c| c.about.agent.clone())?;
+        Ok(lock(&self.agents).get(&id).cloned())
+    }
+
+    /// Refuses an account outside of the places it is meant for.
+    async fn check_place(
+        ctx: &ModuleContext,
+        provider: &Provider,
+        root: &Path,
+    ) -> Result<(), PluginError> {
+        if provider.only_in.is_empty() {
+            return Ok(());
+        }
+        let web = ctx.invoke("git.web", json!({ "root": root })).await.ok();
+        let owner = web
+            .as_ref()
+            .and_then(|w| w["repo"].as_str())
+            .and_then(|r| r.split('/').next());
+        if providers::fits(&provider.only_in, root, owner) {
+            return Ok(());
+        }
+        Err(fail(format!(
+            "{} is only for {}",
+            provider.name,
+            provider.only_in.join(", ")
+        )))
+    }
+
+    async fn start_chat(&self, ctx: &ModuleContext, q: ChatStart) -> Result<Value, PluginError> {
+        let id = q
+            .agent
+            .or_else(|| {
+                ctx.setting(DEFAULT_AGENT)
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| providers::COPILOT.to_owned());
+        let provider = Self::agent_provider(ctx, &id)?;
+        providers::check(ctx, &id, provider.vendor)?;
+        let root = canonical(&q.root)?;
+        Self::check_place(ctx, &provider, &root).await?;
+        if let Some(p) = &q.parent {
+            self.store.need(p, |_| ())?;
+        }
+        let merged = self.instructions(
+            ctx,
+            &InstructionParams {
+                repo: Some(root.clone()),
+                workspace: q.workspace.clone(),
+                session: q.instructions,
+            },
+        );
+        let mut want = provider.options.clone();
+        want.extend(q.options);
+        let chat = self.store.name("chat");
+        let named = q.title.as_deref().is_some_and(|t| !t.trim().is_empty());
+        self.store.add(Chat {
+            about: About {
+                id: chat.clone(),
+                agent: id.clone(),
+                root: root.clone(),
+                workspace: q.workspace,
+                title: q.title.map(|t| title_of(&t)).unwrap_or_default(),
+                named,
+                created: now(),
+                used: now(),
+                parent: q.parent,
+                at: q.at,
+                want,
+                ..About::default()
+            },
+            instructions: merged.text(),
+            ..Chat::default()
+        });
+        Ok(json!({
+            "chat": chat,
+            "agent": id,
+            "root": root,
+            "instructions_refused": merged.refused,
+        }))
+    }
+
+    /// Takes a session for a turn; an old one is made ready first.
+    fn take(&self, ctx: &ModuleContext, chat: &str) -> Result<(), PluginError> {
+        let most = ctx
+            .setting(AT_ONCE)
+            .and_then(|v| v.as_u64())
+            .filter(|n| *n > 0)
+            .unwrap_or(DEFAULT_AT_ONCE);
+        self.store.load(chat);
+        let place = self.store.need(chat, |c| {
+            c.instructions
+                .is_empty()
+                .then(|| (c.about.root.clone(), c.about.workspace.clone()))
+        })?;
+        let text = place.map(|(root, workspace)| {
+            self.instructions(
+                ctx,
+                &InstructionParams {
+                    repo: Some(root),
+                    workspace,
+                    session: None,
+                },
+            )
+            .text()
+        });
+        let working = self.store.running();
+        self.store
+            .with(chat, |c, _| {
+                if c.running {
+                    return Err(fail("this chat is still answering; wait or cancel it"));
+                }
+                if working as u64 >= most && !c.read_only {
+                    return Err(fail(format!(
+                        "{working} sessions work already; more at once is a setting"
+                    )));
+                }
+                c.running = true;
+                c.stop = false;
+                if let Some(t) = text {
+                    c.instructions = t;
+                }
+                Ok(())
+            })
+            .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?
+    }
+
+    /// One turn of a session that was taken with [`Self::take`].
+    async fn turn(&self, ctx: &ModuleContext, chat: &str, say: &Say) -> Result<Value, PluginError> {
+        self.store.said(chat, say);
+        let done = self.talk(ctx, chat, say).await;
+        // It may have been deleted meanwhile.
+        let (reply, tools) = self.store.see(chat, Chat::answer).unwrap_or_default();
+        match done {
+            Ok((agent, stop)) => {
+                self.store
+                    .ended(chat, stop.as_str().unwrap_or("end_turn"), None);
+                if let Some(a) = agent {
+                    a.turn_done(chat, &stop, tools);
+                }
+                Ok(json!({ "chat": chat, "stop_reason": stop, "reply": reply }))
+            }
+            Err(e) => {
+                let text = match &e {
+                    PluginError::Failed(m) => m.clone(),
+                    other => other.to_string(),
+                };
+                let stopped = self.store.see(chat, |c| c.stop) == Some(true);
+                let (reason, text) = if stopped {
+                    ("cancelled", None)
+                } else if text.starts_with(acp::SIGN_IN) {
+                    ("sign_in", Some(text))
+                } else {
+                    ("failed", Some(text))
+                };
+                self.store.ended(chat, reason, text);
+                Err(e)
+            }
+        }
+    }
+
+    async fn talk(
+        &self,
+        ctx: &ModuleContext,
+        chat: &str,
+        say: &Say,
+    ) -> Result<(Option<Arc<Agent>>, Value), PluginError> {
+        let (id, root) = self
+            .store
+            .need(chat, |c| (c.about.agent.clone(), c.about.root.clone()))?;
+        Self::check_place(ctx, &Self::agent_provider(ctx, &id)?, &root).await?;
+        let agent = self.agent(ctx, &id).await?;
+        // From here on the idle clock does not stop it.
+        let _busy = agent.peer().busy();
+        agent.open(chat).await?;
+        files::begin(ctx, &self.store, chat, &root).await;
+        if self.store.see(chat, |c| c.stop) == Some(true) {
+            return Ok((None, json!("cancelled")));
+        }
+        let stop = agent.prompt(chat, say).await;
+        agent.looked(chat).await;
+        Ok((Some(agent), stop?))
+    }
+
+    /// Turns that nobody waits for: this one and those that queue behind it.
+    fn go(self: &Arc<Self>, ctx: &ModuleContext, chat: String, say: Say) {
+        let (me, ctx) = (Arc::clone(self), ctx.clone());
+        tokio::spawn(async move {
+            let mut next = Some(say);
+            while let Some(say) = next.take() {
+                if let Err(e) = me.turn(&ctx, &chat, &say).await {
+                    tracing::info!(error = %e, "a turn of an agent failed");
+                    return;
+                }
+                next = me
+                    .store
+                    .with(&chat, |c, _| {
+                        let halted = c.about.ended.as_deref() != Some("end_turn");
+                        if c.running || halted || c.queue.is_empty() {
+                            return None;
+                        }
+                        c.running = true;
+                        Some(c.queue.remove(0))
+                    })
+                    .flatten();
+            }
+        });
+    }
+
+    fn cancel(&self, chat: &str) -> Result<Value, PluginError> {
+        let back: Vec<Say> = self
+            .store
+            .with(chat, |c, _| {
+                c.stop = c.running;
+                std::mem::take(&mut c.queue)
+            })
             .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?;
-        lock(&self.agents)
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| fail(format!("the agent of chat `{chat}` has stopped")))
+        if let Some(a) = self.chat_agent(chat)? {
+            a.cancel(chat)?;
+        }
+        // What waited is given back, not lost and not sent.
+        Ok(json!({ "cancelled": true, "waiting": back }))
+    }
+
+    // --- accounts ------------------------------------------------------------
+
+    fn accounts(&self, ctx: &ModuleContext) -> Value {
+        let policy = ctx.setting(providers::ALLOWED);
+        let (agents, tools) = (ctx.data_dir("agents"), ctx.data_dir("toolchains"));
+        let running = lock(&self.agents).clone();
+        let list: Vec<Value> = providers::agents(|k| ctx.setting(k))
+            .iter()
+            .map(|p| {
+                let program = p.program(tools.as_deref());
+                let tool = p.tool(tools.as_deref());
+                let programs: Vec<&Path> =
+                    program.iter().chain(&tool).map(PathBuf::as_path).collect();
+                let run = tool
+                    .as_deref()
+                    .map(|t| format!("{} {}", kinds::in_shell(t), p.vendor.sign_in()));
+                let live = running.get(&p.id);
+                json!({
+                    "id": p.id,
+                    "vendor": p.vendor,
+                    "vendor_title": p.vendor.title(),
+                    "name": p.name,
+                    "own_sign_in": p.own_sign_in,
+                    "only_in": p.only_in,
+                    "options": p.options,
+                    "allowed": providers::allowed(policy.clone(), &p.id, p.vendor),
+                    "program": program,
+                    "needs": p.vendor.speaks(),
+                    "tool": tool,
+                    "needs_tool": p.vendor.tool(),
+                    "offer": p.command.is_none().then(|| p.vendor.offer(
+                        std::env::consts::OS,
+                        std::env::consts::ARCH,
+                    )).flatten(),
+                    "sign_in": run.map(|run| json!({
+                        "run": run,
+                        "env": p.environment(agents.as_deref(), &programs),
+                    })),
+                    "running": live.is_some_and(|a| a.peer().alive(ctx)),
+                    "methods": live.map(|a| a.status(ctx)["auth_methods"].clone()),
+                })
+            })
+            .collect();
+        json!({ "accounts": list, "default": ctx.setting(DEFAULT_AGENT) })
+    }
+
+    /// Asks the vendor's program who is signed in.
+    async fn check_account(&self, ctx: &ModuleContext, id: &str) -> Result<Value, PluginError> {
+        let p = Self::agent_provider(ctx, id)?;
+        providers::check(ctx, id, p.vendor)?;
+        let tools = ctx.data_dir("toolchains");
+        let (Some(words), Some(tool)) = (p.vendor.signed(), p.tool(tools.as_deref())) else {
+            return Ok(json!({ "signed_in": null }));
+        };
+        let r = ctx
+            .run_job(plugin_sdk::JobSpec {
+                name: format!("agent-who-{id}"),
+                args: words.iter().map(|w| (*w).to_owned()).collect(),
+                cwd: None,
+                env: p.environment(ctx.data_dir("agents").as_deref(), &[&tool]),
+                program: tool,
+                timeout_ms: 20_000,
+                memory_bytes: Self::memory(ctx),
+                tail_lines: 60,
+            })
+            .await?;
+        if r.timed_out {
+            return Ok(json!({ "signed_in": null }));
+        }
+        Ok(kinds::who(p.vendor, r.success(), &r.output))
+    }
+
+    /// Gets an agent's program after the person said yes.
+    async fn get_agent(&self, ctx: &ModuleContext, q: &Get) -> Result<Value, PluginError> {
+        let p = Self::agent_provider(ctx, &q.agent)?;
+        providers::check(ctx, &q.agent, p.vendor)?;
+        let offer = p
+            .vendor
+            .offer(std::env::consts::OS, std::env::consts::ARCH)
+            .ok_or_else(|| fail(format!("{} cannot be got for this system", p.name)))?;
+        if !q.confirm {
+            return Ok(json!({ "got": false, "offer": offer }));
+        }
+        let _one = self.getting.lock().await;
+        let tc = ctx
+            .data_dir("toolchains")
+            .ok_or_else(|| fail("there is no folder for programs"))?;
+        let dest = kinds::dest(&tc, p.vendor, offer.version);
+        if kinds::got(&tc, p.vendor).is_some() {
+            return Ok(json!({ "got": true, "offer": offer }));
+        }
+        if offer.sha256.is_empty() {
+            self.get_by_npm(ctx, &offer.file, &dest).await?;
+        } else {
+            let format = core_fetch::Format::of(&offer.file)
+                .ok_or_else(|| fail(format!("{} is no archive", offer.file)))?;
+            let archive = tc.join(".downloads").join(&offer.file);
+            let allow = mod_toolchains::network_allow(ctx, &offer.url);
+            let (url, sha, to) = (offer.url.clone(), offer.sha256, dest.clone());
+            mod_toolchains::blocking(move || {
+                let r = core_fetch::Fetcher::new(&mod_toolchains::user_agent())
+                    .download(&url, &archive, sha, MAX_AGENT_BYTES, &allow)
+                    .and_then(|_| {
+                        core_fetch::install(&archive, format, &to, core_fetch::Limits::default())
+                    });
+                let _ = std::fs::remove_file(&archive);
+                r
+            })
+            .await?;
+        }
+        if kinds::got(&tc, p.vendor).is_none() {
+            let _ = std::fs::remove_dir_all(&dest);
+            return Err(fail(format!(
+                "{} did not contain the program; nothing was installed",
+                offer.file
+            )));
+        }
+        ctx.record(
+            "ai.agent.got",
+            None,
+            json!({ "vendor": p.vendor, "version": offer.version, "file": offer.file, "sha256": offer.sha256 }),
+        )
+        .await?;
+        Ok(json!({ "got": true, "offer": offer }))
+    }
+
+    async fn get_by_npm(
+        &self,
+        ctx: &ModuleContext,
+        package: &str,
+        dest: &Path,
+    ) -> Result<(), PluginError> {
+        let npm = kinds::find("npm").ok_or_else(|| {
+            fail("npm is needed to get this and is not on this computer; install Node.js first")
+        })?;
+        // A Codex that is here already is used; it is large.
+        let mut own = false;
+        if let Some(codex) = kinds::find("codex") {
+            let r = ctx
+                .run_job(plugin_sdk::JobSpec {
+                    name: "agent-version".to_owned(),
+                    args: vec!["--version".to_owned()],
+                    cwd: None,
+                    env: [("PATH".to_owned(), kinds::path_with(&[&codex]))].into(),
+                    program: codex,
+                    timeout_ms: 20_000,
+                    memory_bytes: None,
+                    tail_lines: 20,
+                })
+                .await?;
+            own = r.success()
+                && kinds::version(&r.output.join("\n")).is_some_and(|v| v >= kinds::CODEX_AT_LEAST);
+        }
+        std::fs::create_dir_all(dest).map_err(|e| fail(format!("{}: {e}", dest.display())))?;
+        let mut args: Vec<String> = ["install", "--prefix"].map(str::to_owned).into();
+        args.push(dest.to_string_lossy().into_owned());
+        args.extend(
+            ["--ignore-scripts", "--no-audit", "--no-fund", "--no-save"].map(str::to_owned),
+        );
+        if own {
+            args.push("--omit=optional".to_owned());
+        }
+        args.push(package.to_owned());
+        let r = ctx
+            .run_job(plugin_sdk::JobSpec {
+                name: "agent-get".to_owned(),
+                args,
+                cwd: Some(dest.to_path_buf()),
+                env: [("PATH".to_owned(), kinds::path_with(&[&npm]))].into(),
+                program: npm,
+                timeout_ms: millis(NPM_TIMEOUT),
+                memory_bytes: None,
+                tail_lines: 30,
+            })
+            .await?;
+        if r.success() {
+            return Ok(());
+        }
+        let _ = std::fs::remove_dir_all(dest);
+        Err(fail(format!(
+            "npm could not get {package}:\n{}",
+            r.output.join("\n")
+        )))
+    }
+
+    /// Deletes the sign-in of an account that has its own.
+    async fn forget_account(&self, ctx: &ModuleContext, id: &str) -> Result<Value, PluginError> {
+        if !providers::valid_id(id) {
+            return Err(fail(format!("`{id}` is no account")));
+        }
+        self.drop_agent(ctx, id).await;
+        let dir = ctx
+            .data_dir("agents")
+            .ok_or_else(|| fail("there is no folder for accounts"))?
+            .join("accounts")
+            .join(id);
+        let there = dir.exists();
+        if there {
+            std::fs::remove_dir_all(&dir).map_err(|e| fail(format!("{}: {e}", dir.display())))?;
+        }
+        Ok(json!({ "forgotten": there }))
     }
 
     async fn stop_idle(&self) {
@@ -366,7 +909,7 @@ impl Inner {
             .collect();
         for id in idle {
             tracing::info!(agent = %id, "stopping an idle agent");
-            self.drop_agent(ctx, &id, true).await;
+            self.drop_agent(ctx, &id).await;
         }
     }
 
@@ -377,7 +920,7 @@ impl Inner {
         }
         let ids: Vec<String> = lock(&self.agents).keys().cloned().collect();
         for id in ids {
-            self.drop_agent(ctx, &id, true).await;
+            self.drop_agent(ctx, &id).await;
         }
     }
 
@@ -395,7 +938,7 @@ impl Inner {
         let out: Vec<Value> = list
             .iter()
             .map(|p| {
-                let mut v = p.describe(providers::allowed(policy.clone(), &p.id));
+                let mut v = p.describe(providers::allowed(policy.clone(), &p.id, p.vendor));
                 v["running"] = json!(match p.kind {
                     Kind::Completion => running_copilot,
                     Kind::Agent => agents.get(&p.id).is_some_and(|a| a.peer().alive(ctx)),
@@ -490,18 +1033,33 @@ impl Inner {
                 ..InstructionParams::default()
             },
         );
-        let chat = agent.new_chat(&root, merged.text(), true).await?;
-        let answer = tokio::time::timeout(
-            SUMMARY_TIMEOUT,
-            agent.prompt(&chat, &commit::prompt(diff, ticket_title)),
-        )
+        let chat = self.store.name("chat");
+        self.store.add(Chat {
+            about: About {
+                id: chat.clone(),
+                agent: agent_id.to_owned(),
+                root,
+                ..About::default()
+            },
+            instructions: merged.text(),
+            read_only: true,
+            running: true,
+            ..Chat::default()
+        });
+        let say = Say {
+            text: commit::prompt(diff, ticket_title),
+            pieces: Vec::new(),
+        };
+        let answer = tokio::time::timeout(SUMMARY_TIMEOUT, async {
+            agent.open(&chat).await?;
+            agent.prompt(&chat, &say).await
+        })
         .await;
-        if answer.is_err() {
-            let _ = agent.cancel(&chat);
-        }
+        let reply = self.store.see(&chat, Chat::answer).unwrap_or_default().0;
         agent.end(&chat);
-        let answer = answer.map_err(|_| fail("no answer in time"))??;
-        Ok(answer["reply"].as_str().and_then(commit::clean_summary))
+        self.store.forget(&chat);
+        answer.map_err(|_| fail("no answer in time"))??;
+        Ok(commit::clean_summary(&reply))
     }
 }
 
@@ -542,11 +1100,16 @@ impl Module for AiModule {
                 on: strings(&["command:ai.*"]),
             },
             permissions: plugin_sdk::Permissions {
-                // The language server and agents reach their own services;
-                // this module itself makes no network calls.
-                network: Vec::new(),
+                // The language server and agents reach their own services.
+                // Only to get an agent's program, after a yes.
+                network: strings(&["github.com:443", "*.githubusercontent.com:443"]),
                 secrets: Vec::new(),
-                fs: strings(&["worktrees:write", "settings:read"]),
+                fs: strings(&[
+                    "worktrees:write",
+                    "settings:read",
+                    "agents:write",
+                    "toolchains:write",
+                ]),
                 process: true,
                 commands: strings(&["git.*"]),
             },
@@ -556,6 +1119,9 @@ impl Module for AiModule {
                     "ai.agent.wrote",
                     "ai.agent.tool",
                     "ai.agent.permission",
+                    "ai.agent.kept",
+                    "ai.agent.undone",
+                    "ai.agent.got",
                     "ai.chat.turn",
                     "ai.plan.*",
                 ]),
@@ -566,6 +1132,14 @@ impl Module for AiModule {
     async fn activate(&self, ctx: &ModuleContext) -> Result<(), PluginError> {
         ctx.check_process()?;
         let _ = self.inner.ctx.set(ctx.clone());
+        if ctx.setting(KEEP) != Some(Value::Bool(false))
+            && let Some(dir) = ctx.data_dir("agents")
+        {
+            let days = ctx.setting(KEEP_DAYS).and_then(|v| v.as_u64());
+            self.inner
+                .store
+                .begin(dir.join("sessions"), days.unwrap_or(DEFAULT_DAYS));
+        }
         let mut reaper = lock(&self.inner.reaper);
         if reaper.is_none() {
             *reaper = Some(spawn_reaper(&self.inner));
@@ -607,7 +1181,7 @@ impl Module for AiModule {
                     Some(s) => s.status(ctx),
                     None => json!({
                         "running": false,
-                        "allowed": providers::allowed(ctx.setting(providers::ALLOWED), providers::COPILOT),
+                        "allowed": providers::allowed(ctx.setting(providers::ALLOWED), providers::COPILOT, Vendor::Copilot),
                     }),
                 })
             }
@@ -651,7 +1225,7 @@ impl Module for AiModule {
             }
             "ai.agent.stop" => {
                 let q: AgentParams = params(p)?;
-                let stopped = inner.drop_agent(ctx, &q.agent, true).await;
+                let stopped = inner.drop_agent(ctx, &q.agent).await;
                 Ok(json!({ "stopped": stopped }))
             }
             "ai.chat.authenticate" => {
@@ -663,34 +1237,123 @@ impl Module for AiModule {
                     .authenticate(&method)
                     .await
             }
+            "ai.accounts" => Ok(inner.accounts(ctx)),
+            "ai.account.check" => {
+                let q: AgentParams = params(p)?;
+                inner.check_account(ctx, &q.agent).await
+            }
+            "ai.account.get" => {
+                let q: Get = params(p)?;
+                inner.get_agent(ctx, &q).await
+            }
+            "ai.account.forget" => {
+                let q: AgentParams = params(p)?;
+                inner.forget_account(ctx, &q.agent).await
+            }
             "ai.chat.start" => {
-                let q: ChatStart = params(p)?;
-                let id = q.agent.unwrap_or_else(|| providers::COPILOT.to_owned());
-                let root = canonical(&q.root)?;
-                let merged = inner.instructions(
-                    ctx,
-                    &InstructionParams {
-                        repo: Some(root.clone()),
-                        workspace: q.workspace,
-                        session: q.instructions,
-                    },
-                );
-                let agent = inner.agent(ctx, &id).await?;
-                let chat = agent.new_chat(&root, merged.text(), false).await?;
-                Ok(json!({
-                    "chat": chat,
-                    "agent": id,
-                    "root": root,
-                    "instructions_refused": merged.refused,
-                }))
+                let mut q: ChatStart = params(p)?;
+                let text = q.text.take().filter(|t| !t.trim().is_empty());
+                let pieces = std::mem::take(&mut q.pieces);
+                let started = inner.start_chat(ctx, q).await?;
+                let chat = started["chat"].as_str().unwrap_or_default().to_owned();
+                if let Some(text) = text {
+                    if let Err(e) = inner.take(ctx, &chat) {
+                        inner.store.forget(&chat);
+                        return Err(e);
+                    }
+                    inner.go(ctx, chat, Say { text, pieces });
+                }
+                Ok(started)
             }
             "ai.chat.send" => {
                 let q: ChatSend = params(p)?;
-                inner.chat_agent(&q.chat)?.prompt(&q.chat, &q.text).await
+                if !q.wait {
+                    let waits = inner
+                        .store
+                        .with(&q.chat, |c, _| {
+                            if c.running {
+                                c.queue.push(q.say.clone());
+                            }
+                            c.running
+                        })
+                        .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
+                    if !waits {
+                        inner.take(ctx, &q.chat)?;
+                        inner.go(ctx, q.chat, q.say);
+                    }
+                    return Ok(json!({ "queued": waits }));
+                }
+                inner.take(ctx, &q.chat)?;
+                inner.turn(ctx, &q.chat, &q.say).await
             }
-            "ai.chat.updates" => {
+            "ai.chat.watch" => {
+                let q: Watch = params(p)?;
+                Ok(inner.store.watch(q.rev, &q.after).await)
+            }
+            "ai.chat.option" => {
+                let q: SetOption = params(p)?;
+                let agent = inner.chat_agent(&q.chat)?.filter(|a| a.holds(&q.chat));
+                if let Some(a) = agent {
+                    a.set(&q.chat, &q.id, &q.value).await?;
+                }
+                inner.store.with(&q.chat, |c, _| {
+                    acp::choose(&mut c.about.options, &q.id, &q.value);
+                    c.about.want.insert(q.id.clone(), q.value.clone());
+                });
+                inner.store.save(&q.chat);
+                Ok(json!({ "ok": true }))
+            }
+            "ai.chat.rename" => {
+                let q: Rename = params(p)?;
+                let title = title_of(&q.title);
+                inner
+                    .store
+                    .with(&q.chat, |c, _| {
+                        c.about.title.clone_from(&title);
+                        c.about.named = true;
+                    })
+                    .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
+                inner.store.save(&q.chat);
+                Ok(json!({ "title": title }))
+            }
+            "ai.chat.unqueue" => {
+                let q: Unqueue = params(p)?;
+                let say = inner.store.with(&q.chat, |c, _| {
+                    (q.index < c.queue.len()).then(|| c.queue.remove(q.index))
+                });
+                Ok(json!({ "said": say.flatten() }))
+            }
+            "ai.chat.changes" => {
                 let q: ChatRef = params(p)?;
-                acp::updates(&inner.chats, &q.chat, q.after.unwrap_or(0))
+                files::changes(&inner.store, &q.chat)
+            }
+            "ai.chat.keep" | "ai.chat.undo" => {
+                let q: FileRef = params(p)?;
+                let (path, text) = (q.path.as_deref(), q.text.as_deref());
+                let (event, done) = if command == "ai.chat.keep" {
+                    (
+                        "ai.agent.kept",
+                        files::keep(&inner.store, &q.chat, path, text)?,
+                    )
+                } else {
+                    (
+                        "ai.agent.undone",
+                        files::undo(&inner.store, &q.chat, path, text)?,
+                    )
+                };
+                if !q.own {
+                    ctx.record(event, None, json!({ "chat": q.chat, "files": done }))
+                        .await?;
+                }
+                Ok(json!({ "files": done }))
+            }
+            "ai.chat.transcript" => {
+                let q: ChatRef = params(p)?;
+                inner.store.load(&q.chat);
+                inner.store.need(
+                    &q.chat,
+                    |c| json!({ "title": c.about.title, "text": c.transcript(usize::MAX) }),
+                )
             }
             "ai.chat.questions" => {
                 let q: Questions = params(p)?;
@@ -712,18 +1375,17 @@ impl Module for AiModule {
             }
             "ai.chat.cancel" => {
                 let q: ChatRef = params(p)?;
-                inner.chat_agent(&q.chat)?.cancel(&q.chat)?;
-                Ok(json!({ "cancelled": true }))
+                inner.cancel(&q.chat)
             }
             "ai.chat.end" => {
                 let q: ChatRef = params(p)?;
-                let ended = inner
-                    .chat_agent(&q.chat)
-                    .map(|a| a.end(&q.chat))
-                    .unwrap_or(false);
-                Ok(json!({ "ended": ended }))
+                if let Ok(Some(a)) = inner.chat_agent(&q.chat) {
+                    a.end(&q.chat);
+                }
+                // With its transcript, for good.
+                Ok(json!({ "ended": inner.store.forget(&q.chat) }))
             }
-            "ai.chat.list" => Ok(json!({ "chats": acp::list(&inner.chats) })),
+            "ai.chat.list" => Ok(json!({ "chats": inner.store.list() })),
             "ai.commit.draft" => {
                 let d: Draft = params(p)?;
                 inner.draft(ctx, d).await

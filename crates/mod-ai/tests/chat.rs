@@ -83,16 +83,35 @@ async fn locked_org_rules_survive_repository_files() {
     assert_eq!(r["reply"], "[instructed] echo: hello");
     let r = call(&k, "ai.chat.send", json!({ "chat": chat, "text": "again" })).await;
     assert_eq!(r["reply"], "echo: again", "instructions go once");
-    let u = call(&k, "ai.chat.updates", json!({ "chat": chat })).await;
-    assert_eq!(u["updates"][0]["sessionUpdate"], "agent_thought_chunk");
-    let later = call(
-        &k,
-        "ai.chat.updates",
-        json!({ "chat": chat, "after": u["next"] }),
-    )
-    .await;
-    assert!(later["updates"].as_array().unwrap().is_empty());
+    let u = steps(&k, &chat).await;
+    assert_eq!(u["items"][0]["who"], "person");
+    assert_eq!(u["items"][1]["who"], "thought");
+    assert_eq!(u["chats"][0]["title"], "hello");
+    assert_eq!(u["chats"][0]["state"], "done");
+    // Told before the session was known to us.
+    assert_eq!(u["chats"][0]["commands"][0]["name"], "plan");
     k.shutdown().await.unwrap();
+}
+
+/// Everything of a chat.
+async fn steps(k: &core_kernel::Kernel, chat: &str) -> Value {
+    let mut u = call(k, "ai.chat.watch", json!({ "after": { chat: 0 } })).await;
+    u["items"] = u["items"][chat].take();
+    u
+}
+
+/// Waits until a chat is in a state.
+async fn state(k: &core_kernel::Kernel, chat: &str, state: &str) -> Value {
+    wait_for(state, || async move {
+        let u = steps(k, chat).await;
+        let c = u["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["chat"] == chat)?;
+        (c["state"] == state).then(|| u.clone())
+    })
+    .await
 }
 
 async fn question(k: &core_kernel::Kernel, chat: &str) -> Value {
@@ -164,13 +183,30 @@ async fn permissions_files_and_ledger() {
     // The second write, outside the folder, was refused (the tool call
     // completes only if it was).
     assert!(!Path::new("/etc/agent-escape.txt").exists());
-    let u = call(&k, "ai.chat.updates", json!({ "chat": chat })).await;
-    let done = u["updates"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|x| x["sessionUpdate"] == "tool_call_update" && x["status"] == "completed");
-    assert!(done, "{u}");
+    let u = steps(&k, &chat).await;
+    let items = u["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|x| x["kind"] == "did" && x["status"] == "completed"),
+        "{u}"
+    );
+    let asked = items.iter().find(|x| x["kind"] == "asked").unwrap();
+    assert_eq!(
+        (&asked["answer"], &asked["by"]),
+        (&json!("Allow"), &json!("person"))
+    );
+    assert_eq!(u["chats"][0]["files"], json!(["out.txt"]));
+    // Undone: the file was not there before.
+    let undo = json!({ "chat": chat, "path": "out.txt", "text": "something else" });
+    assert!(
+        err(&k, "ai.chat.undo", undo)
+            .await
+            .contains("changed meanwhile")
+    );
+    call(&k, "ai.chat.undo", json!({ "chat": chat })).await;
+    assert!(!repo.join("out.txt").exists());
+    assert_eq!(steps(&k, &chat).await["chats"][0]["files"], json!([]));
 
     // Reads are served with line and limit.
     let root = repo.to_string_lossy();
@@ -186,7 +222,6 @@ async fn permissions_files_and_ledger() {
     );
 
     // A rejected write leaves nothing behind.
-    std::fs::remove_file(repo.join("out.txt")).unwrap();
     let handle = k.handle();
     let (c2, root) = (chat.clone(), repo.to_string_lossy().into_owned());
     let turn = tokio::spawn(async move {
@@ -219,15 +254,7 @@ async fn permissions_files_and_ledger() {
             .await
             .unwrap()
     });
-    wait_for("the turn to start", || {
-        let chat = chat.clone();
-        let k = &k;
-        async move {
-            let u = call(k, "ai.chat.updates", json!({ "chat": chat })).await;
-            (u["running"] == true).then_some(())
-        }
-    })
-    .await;
+    state(&k, &chat, "works").await;
     call(&k, "ai.chat.cancel", json!({ "chat": chat })).await;
     assert_eq!(turn.await.unwrap()["stop_reason"], "cancelled");
 
@@ -300,5 +327,167 @@ async fn unknown_agents_and_auth() {
     assert!(a.is_object());
     let agents = call(&k, "ai.agents", json!({})).await;
     assert_eq!(agents["agents"][0]["auth_methods"][0]["id"], "test-login");
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_live_on_with_their_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let log = policy(&base, 0, "");
+    let repo = repo(&base, "svc");
+    write(&repo, "Clean.java", "a old b\n");
+    write(&repo, "Dirty.kt", "c old d\n");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "x"]);
+    write(&repo, "Dirty.kt", "mine\nc old d\n");
+    let k = start(&base).await;
+
+    // The first words come along; the answer is at once.
+    let start_it = json!({
+        "agent": "test", "root": repo, "options": { "model": "big" },
+        "text": format!("slow edit {}", repo.join("Dirty.kt").display()),
+        "at": { "path": "Dirty.kt", "from": 2, "to": 2, "quote": "c old d" },
+        "pieces": [{ "title": "A log", "text": "boom" }],
+    });
+    let chat = call(&k, "ai.chat.start", start_it).await["chat"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    state(&k, &chat, "works").await;
+    let next = format!("edit {}", repo.join("Clean.java").display());
+    let r = call(
+        &k,
+        "ai.chat.send",
+        json!({ "chat": chat, "text": next, "wait": false }),
+    )
+    .await;
+    assert_eq!(r["queued"], true);
+    let u = wait_for("both turns", || async {
+        let u = steps(&k, &chat).await;
+        (u["chats"][0]["turns"] == 2).then_some(u)
+    })
+    .await;
+    assert_eq!(u["chats"][0]["options"][0]["currentValue"], "big");
+    let said = received(&log);
+    let first = said
+        .iter()
+        .find(|m| m["method"] == "session/prompt")
+        .unwrap();
+    let words = first["params"]["prompt"].to_string();
+    assert!(words.contains("line 2") && words.contains("A log") && words.contains("boom"));
+
+    // What each file was: the person's own changes are not the agent's.
+    let c = call(&k, "ai.chat.changes", json!({ "chat": chat })).await;
+    let of = |p: &str| {
+        c["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == p)
+            .cloned()
+            .unwrap_or_else(|| panic!("{p}: {c}"))
+    };
+    assert_eq!(of("Dirty.kt")["before"], "mine\nc old d\n");
+    assert_eq!(of("Clean.java")["before"], "a old b\n");
+    assert_eq!(of("Clean.java")["after"], "a new b\n");
+    k.shutdown().await.unwrap();
+
+    // Another run: it is still there and goes on.
+    let k = start(&base).await;
+    let list = call(&k, "ai.chat.list", json!({})).await;
+    assert_eq!(list["chats"][0]["chat"], chat.as_str());
+    assert_eq!(list["chats"][0]["running"], false);
+    let r = call(&k, "ai.chat.send", json!({ "chat": chat, "text": "hello" })).await;
+    assert_eq!(r["reply"], "echo: hello");
+    let last = received(&log);
+    let last = last
+        .iter()
+        .rfind(|m| m["method"] == "session/prompt")
+        .unwrap();
+    assert!(
+        last["params"]["prompt"]
+            .to_string()
+            .contains("said in this session before"),
+        "{last}"
+    );
+    call(
+        &k,
+        "ai.chat.undo",
+        json!({ "chat": chat, "path": "Dirty.kt" }),
+    )
+    .await;
+    assert_eq!(
+        std::fs::read_to_string(repo.join("Dirty.kt")).unwrap(),
+        "mine\nc old d\n"
+    );
+    call(&k, "ai.chat.keep", json!({ "chat": chat })).await;
+    let c = call(&k, "ai.chat.changes", json!({ "chat": chat })).await;
+    assert_eq!(c["files"], json!([]));
+    assert_eq!(
+        std::fs::read_to_string(repo.join("Clean.java")).unwrap(),
+        "a new b\n"
+    );
+    let kept = base.join("home/agents/sessions").join(&chat);
+    assert!(kept.is_dir());
+    call(&k, "ai.chat.end", json!({ "chat": chat })).await;
+    assert!(!kept.exists());
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_answers_and_accounts_keep_to_their_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    policy(&base, 0, "");
+    let file = base.join("home/settings/policy.toml");
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str(&format!(
+        "\n[settings.ai.agents.work]\ncommand = [{}, \"acp\", \"resume\"]\nonly_in = [\"acme\"]\n",
+        serde_json::to_string(SERVER).unwrap()
+    ));
+    std::fs::write(
+        &file,
+        text.replacen(
+            "[settings.ai.copilot]",
+            "[settings.ai]\nallow = [\"edit\"]\n\n[settings.ai.copilot]",
+            1,
+        ),
+    )
+    .unwrap();
+    let repo = repo(&base, "svc");
+    let k = start(&base).await;
+    let begin = |agent: &str| json!({ "agent": agent, "root": repo });
+    let refused = err(&k, "ai.chat.start", begin("work")).await;
+    assert!(refused.contains("only for acme"), "{refused}");
+    git(
+        &repo,
+        &["remote", "add", "origin", "https://github.com/acme/svc.git"],
+    );
+    let c = call(&k, "ai.chat.start", begin("work")).await;
+    let chat = c["chat"].as_str().unwrap();
+    // The stand-in names no file for its write, so the person is asked.
+    let handle = k.handle();
+    let ask = json!({ "chat": chat, "text": format!("write {}", repo.display()) });
+    let turn = tokio::spawn(async move { handle.plugins().invoke("ai.chat.send", ask).await });
+    let q = question(&k, chat).await;
+    call(
+        &k,
+        "ai.chat.answer",
+        json!({ "id": q["id"], "option": "no" }),
+    )
+    .await;
+    turn.await.unwrap().unwrap();
+    // Its process ends; the session goes on with the agent's own memory.
+    call(&k, "ai.agent.stop", json!({ "agent": "work" })).await;
+    let r = call(&k, "ai.chat.send", json!({ "chat": chat, "text": "hi" })).await;
+    assert_eq!(r["reply"], "echo: hi");
+    let a = call(&k, "ai.accounts", json!({})).await;
+    let work = a["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "work");
+    assert_eq!(work.unwrap()["running"], true);
     k.shutdown().await.unwrap();
 }

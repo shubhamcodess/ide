@@ -2,7 +2,7 @@
 .app {
   height: 100%;
   display: grid;
-  grid-template-rows: var(--topbar-h) auto auto minmax(0, 1fr) var(--statusbar-h);
+  grid-template-rows: var(--topbar-h) auto auto auto minmax(0, 1fr) var(--statusbar-h);
   background: var(--c-canvas);
 }
 .scrim {
@@ -824,7 +824,7 @@ body.dragging {
   color: var(--c-accent);
 }
 .app.phone {
-  grid-template-rows: var(--topbar-h) auto minmax(0, 1fr);
+  grid-template-rows: var(--topbar-h) auto auto auto minmax(0, 1fr);
 }
 .app.phone .statusbar,
 .app.phone .ctx {
@@ -1216,11 +1216,15 @@ body.dragging {
 .app > .review-bar {
   grid-row: 3;
 }
-.app > .workarea {
+.app > .agents-over {
   grid-row: 4;
+  min-width: 0;
+}
+.app > .workarea {
+  grid-row: 5;
 }
 .app > .statusbar {
-  grid-row: 5;
+  grid-row: 6;
 }
 /* The trust question, under the top bar until answered */
 .trust-bar {

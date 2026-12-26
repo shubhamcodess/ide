@@ -5,6 +5,7 @@
  * that warn or fail when one asks for them.
  */
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { askEntry } from "../core/askAgent";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { fileManager, inShell, openWeb, saveText, showFile } from "../core/os";
@@ -470,6 +471,19 @@ export function createOutput(
       ...(line && factsOf(line).json
         ? [{ label: opened().has(n) ? "Hide the JSON" : "Show the JSON", run: () => toggle(n) }]
         : []),
+      ...askEntry(
+        many.length || words ? "Ask an agent about the selection" : "Ask an agent about it",
+        () => {
+          const said = many.length ? many : entry;
+          return {
+            root: root(),
+            piece: {
+              title: `Log${opts.name ? ` of ${opts.name()}` : ""}`,
+              text: words || said.map((l) => plain(l.text)).join("\n"),
+            },
+          };
+        },
+      ),
       ...(opts.clear ? ["-" as const, { label: "Clear", run: opts.clear }] : []),
     ];
     openContextMenu(e.clientX, e.clientY, items);

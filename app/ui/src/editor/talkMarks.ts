@@ -12,11 +12,11 @@ import {
   GutterMarker,
   gutter,
   ViewPlugin,
-  WidgetType,
 } from "@codemirror/view";
 import { createEffect, createRoot, untrack } from "solid-js";
 import { render } from "solid-js/web";
 import { type PrFile, type Row, type Side, type Spot, seek, setSeek } from "../core/talk";
+import { InlineBox } from "./inlineBox";
 import { TalkBox } from "./TalkBox";
 
 export interface TalkOpts {
@@ -28,49 +28,11 @@ export interface TalkOpts {
   add: (at: Spot, quote: string, suggest: boolean) => void;
 }
 
-class Box extends WidgetType {
-  constructor(
-    readonly row: Row,
-    readonly opts: TalkOpts,
-  ) {
-    super();
-  }
-  // The content follows the state by itself; only another box is another widget.
-  override eq(o: Box) {
-    return o.row.key === this.row.key && o.opts === this.opts;
-  }
-  override get estimatedHeight() {
-    return 96;
-  }
-  override toDOM(view: EditorView) {
-    const dom = document.createElement("div");
-    dom.className = "talk-box";
-    const file = untrack(this.opts.file);
-    const stop = file ? render(() => TalkBox({ file, id: this.row.key }), dom) : () => {};
-    // A box that grows while it is written in moves the code below it.
-    const watch = new ResizeObserver(() => {
-      // As wide as what is seen, not as the longest line; it stays put when that is scrolled.
-      const side = view.dom.querySelector<HTMLElement>(".cm-gutters")?.offsetWidth ?? 0;
-      dom.style.left = `${side}px`;
-      dom.style.width = `${Math.max(0, view.scrollDOM.clientWidth - side)}px`;
-      view.requestMeasure();
-    });
-    watch.observe(dom);
-    watch.observe(view.scrollDOM);
-    ends.set(dom, () => {
-      watch.disconnect();
-      stop();
-    });
-    return dom;
-  }
-  override destroy(dom: HTMLElement) {
-    ends.get(dom)?.();
-  }
-  override ignoreEvent() {
-    return true;
-  }
-}
-const ends = new WeakMap<HTMLElement, () => void>();
+const box = (row: Row, opts: TalkOpts) =>
+  new InlineBox(row.key, opts, (dom) => {
+    const file = untrack(opts.file);
+    return file ? render(() => TalkBox({ file, id: row.key }), dom) : () => {};
+  });
 
 const setBoxes = StateEffect.define<DecorationSet>();
 const boxes = StateField.define<DecorationSet>({
@@ -215,7 +177,7 @@ export function talkMarks(opts: TalkOpts): Extension {
               if (row.spot.to < 1 || row.spot.to > doc.lines) continue;
               const pos = doc.line(row.spot.to).to;
               set.push(
-                Decoration.widget({ widget: new Box(row, opts), block: true, side: 1 }).range(pos),
+                Decoration.widget({ widget: box(row, opts), block: true, side: 1 }).range(pos),
               );
               if (row.key === wanted) target = doc.line(row.spot.from).from;
             }

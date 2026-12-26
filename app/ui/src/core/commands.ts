@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import { openBranches, openLog, withRepo } from "../editor/branches";
 import { quickDefinition } from "../editor/quickDefinition";
+import { agentCommands } from "./agentCommands";
 import { setShowJobs } from "./background";
 
 /**
@@ -806,6 +807,7 @@ export function commands(): Command[] {
     },
     ...runCommands,
     ...kafkaCommands,
+    ...agentCommands,
     ...kubeCommands,
     ...dbCommands,
     {

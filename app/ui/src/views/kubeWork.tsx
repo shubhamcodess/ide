@@ -1,5 +1,6 @@
 /** What runs in a namespace: workloads with their pods, and what is chosen beside them. */
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
+import { askEntry } from "../core/askAgent";
 import {
   ALL,
   ask,
@@ -351,6 +352,13 @@ export function Workloads(props: {
         run: () => void openShell(props.c, "", r.g.namespace),
       },
       { label: "Copy name", run: () => void copyText(t.name, "Name copied") },
+      ...askEntry("Ask an agent about it", () => ({
+        root: props.root,
+        piece: {
+          title: `${p ? "Pod" : (r.g.work?.kind ?? "Pod")} ${t.name}`,
+          text: JSON.stringify(p ?? { ...r.g.work, pods: r.g.pods }, null, 2),
+        },
+      })),
       ...(r.g.work?.images?.[0]
         ? [
             {

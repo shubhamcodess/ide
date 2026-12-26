@@ -27,6 +27,8 @@ pub struct Paths {
     pub history: PathBuf,
     /// Files that sign in to clusters, kept under a name; readable by their owner only.
     pub clusters: PathBuf,
+    /// Accounts of agents and what was said and done with them; for their owner only.
+    pub agents: PathBuf,
     /// Installed plugins.
     pub plugins: PathBuf,
     /// Rotating logs.
@@ -59,6 +61,7 @@ impl Paths {
             toolchains: j("toolchains"),
             history: j("history"),
             clusters: j("clusters"),
+            agents: j("agents"),
             plugins: j("plugins"),
             logs: j("logs"),
             run: j("run"),

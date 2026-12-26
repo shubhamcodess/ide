@@ -1,8 +1,10 @@
 /** The Tests window: results as they come, the output as it is written, and what a failed one says. */
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
+import { askEntry, askNow } from "../core/askAgent";
 import { openContextMenu } from "../core/menu";
 import { call } from "../core/rpc";
 import { repoName, type TestResult, testRun } from "../core/running";
+import { isOn } from "../core/tools";
 import { runCovered } from "../editor/coverage";
 import { copyText } from "../editor/gitActions";
 import { goTo } from "../editor/goto";
@@ -346,6 +348,7 @@ export function TestsView() {
                           disabled: !t.trace && !t.message,
                           run: () => void copyText(t.trace ?? t.message ?? "", "Copied"),
                         },
+                        ...askEntry(ASK, () => aboutTest(t, root())),
                       ]);
                     }}
                   >
@@ -412,6 +415,18 @@ export function TestsView() {
   );
 }
 
+const ASK = "Ask an agent";
+const aboutTest = (t: TestResult, root: string) => ({
+  root,
+  text: /fail|error/i.test(t.outcome) ? "Find why this test fails and repair it." : "",
+  piece: {
+    title: `Test ${t.class.split(".").pop()}.${t.name}`,
+    text: [`${t.class}#${t.method}: ${t.outcome}`, t.message, t.trace, t.output]
+      .filter(Boolean)
+      .join("\n\n"),
+  },
+});
+
 /** One test: what was expected and what came, where, and what it wrote. */
 function Result(props: {
   result: TestResult;
@@ -442,6 +457,16 @@ function Result(props: {
         <button type="button" class="btn sm" onClick={() => props.again(r(), true)}>
           <Icon name="bug" size={12} class="go" /> Debug
         </button>
+        <Show when={/fail|error/i.test(r().outcome) && isOn("agents")}>
+          <button
+            type="button"
+            class="btn sm"
+            title="A session with the message and the stack trace"
+            onClick={() => askNow(aboutTest(r(), props.root))}
+          >
+            {ASK}
+          </button>
+        </Show>
         <button type="button" class="btn ghost sm" onClick={props.open}>
           Go to the test
         </button>

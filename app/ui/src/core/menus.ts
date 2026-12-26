@@ -354,6 +354,21 @@ export const MENUS: { label: string; rows: Row[] }[] = [
         ],
       },
       {
+        label: "Agents",
+        rows: [
+          ["agents.open", "Agents", F],
+          ["agents.new", "New session", F],
+          ["agents.wide", "Across the window", F],
+          "-",
+          ["agents.here", "Ask about the lines", E],
+          ["agents.nextChange", "Next change of an agent", E],
+          ["agents.follow", "Follow in the editor", F],
+          "-",
+          ["agents.search", "Search the sessions", F],
+          ["agents.settings", "Settings of the agents"],
+        ],
+      },
+      {
         label: "Kubernetes",
         rows: [
           ["kube.connect", "Connect to a cluster…", F],

@@ -813,13 +813,32 @@ Two provider interfaces, so new AI tools plug in without redesign:
 
 ### 15.2 Providers
 
-- **GitHub Copilot** first: inline completions through GitHub's official Copilot language server and chat through the Copilot CLI's official ACP mode (D-073), each run as a supervised process, signed in with the user's own subscription.
+- **Claude Code, Codex and GitHub Copilot** as agents, each the vendor's own program with the person's own subscription, several accounts of one vendor side by side (ADR-0093). We write no agent of our own.
+- **GitHub Copilot** for the code as one types: inline completions through GitHub's official Copilot language server and chat through the Copilot CLI's official ACP mode (D-073), each run as a supervised process, signed in with the user's own subscription.
 - **Other agents** later through the **Agent Client Protocol (ACP)**, so subscription-based coding agents can be added with sign-in by the user.
 - The org can restrict which providers are allowed (policy, §17.4).
 
 ### 15.3 Tools exposed to agents
 
 Read files, search index, read ledger slice, git operations (proposed, then confirmed), run profiles (start/stop/logs), Kafka read operations. Every agent action is recorded in the ledger with `actor: agent:<id>`. Destructive actions always need user confirmation. These tools are offered through the IDE's MCP server, and servers the user or org adds are passed to ACP agents (§24.5, D-094).
+
+### 15.3a The agents' window (product owner, 2026-12-26, ADR-0093 to 0095)
+
+Not a chat beside the code. Built in U7a unless said otherwise:
+
+1. **Lanes.** Every session is a line over time: read, edit, run, test, asks you. Running and old ones stay, can be searched and gone on with.
+2. **Steps, not walls of text.** A step opens to its difference or output; the whole transcript is one click away.
+3. **The code at the right, live**, in the real editor, with *Keep* and *Undo* for each block.
+4. **Talk in the file.** Select, press a key, ask there. The answer stays at that line.
+5. **The same from anywhere:** a failed test, a Kubernetes log, a Kafka message, a row of a database.
+6. **Hooks (U7b)**, set once here and handed to each agent that has them: at the start (add the ticket, rules), before a command (allow, refuse, ask), after an edit (format, test), at the end (keep the transcript, tell someone).
+7. **Across the window:** the whole becomes a tool for working with agents, and back.
+
+**Everything can be set** (*Settings › Agents*), everything can be locked by an organisation. A new feature of this layer comes with its setting.
+
+From terminal programs that run several agents (herdr) we take ideas, not code: who works, waits or is done at one glance; agents go on when the window closes; agents may start agents.
+
+**Swarm (design for U7e).** No agent of ours. The lead is any agent the person picks; it gets more tools through our MCP server (`propose_plan`, `start_worker`, `check_workers`, `message_worker`, `get_result`). The coordinator is plain code: a worktree for each worker, limits (three workers at first, time, tries, usage), all questions in one place, the rules of accounts, a state that outlives a restart, tests run by the IDE, a review by another agent, the person merges. The plan is agreed first. It is a switch, never the default.
 
 ### 15.4 Instruction files (layered)
 
@@ -1566,7 +1585,16 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
 
 - **Entry:** U6 and U6c done; mocks for chat, permission questions, instructions view and the git agent's plan.
 - **First, the platforms (product owner, 2026-12-25):** as many as possible through one door, ACP. Its public registry lists 46 agents (read 2026-12-25), among them Claude, Codex, GitHub Copilot, Gemini, OpenCode and Junie, with version, licence, how each is got and started, and a checksum for some. A page *Agents* offers them: use the one that is installed already, or get it after a yes; each signs in by its own way with the person's own subscription and we never see the password; an organisation allows or refuses each. Several can be open at once, and one task can be given to two and their diffs compared. To check for each before building: its terms for use inside another tool, and what works in it (plans, models, modes, images, going on with an old chat). Agents that come as an npm package need the person's Node.js; none is bundled. The other way round, the MCP server lets Claude Code, Codex or VS Code use this IDE's tools from outside. Models on this computer (Ollama and what speaks the same API) for completion and chat without a subscription are looked at in the same ADR.
-- **Scope:** chat panel with streamed updates, tool calls, permission questions and diffs; inline completions; the instructions view; commit message drafts; the git agent; the MCP server (`daemon mcp`, allow-listed tools, ledger attribution) offered to ACP sessions; MCP client settings for servers the person or org adds; terminals for agents.
+- **In five parts (product owner, 2026-12-26)**, one at a time:
+  - **U7a** the agents' window (§15.3a): accounts, sessions live and kept, lanes, steps, questions, *Keep* and *Undo* in the code, talk in the file, from anywhere, across the window, settings; a small trial of the three real agents.
+  - **U7a built 2026-12-26** (ADR-0093 to ADR-0095, D-255 to D-266). For the product owner to try. *Built:* accounts of Claude Code, Codex, Copilot and any other ACP agent, several of one maker side by side, each with a sign-in of its own if wished and kept to folders or organisations; getting the programs after a yes that names file, source and size; signing in with the maker's program in a terminal; sessions that go on without the window, are kept, searched, opened again; lanes, steps, plan, questions, the whole record; the window across the app with the real editor; an agent's lines in the editor with *Keep* and *Undo* for each block, also when two agents changed one file, and the person's own typing told apart; talk below the lines asked about; *Ask an agent* from output, tests, workloads, Kafka messages and database rows; *Settings, Agents* for all of it, with what an organisation locked.
+  - *Checked:* through the kernel and in the window with a made-up ACP agent that plans, reads, edits, asks and tests, on a Java and a Kotlin file; on macOS only.
+  - *Not checked:* the three real agents (each needs its download first); getting a program for real; Windows and Linux.
+  - *Known:* a file that Git ignores and an agent writes with its own tools is not noticed; what somebody else changes in the folder during a turn counts as the agent's; each session works in the same checkout until U7e.
+  - **U7b** our MCP server (`daemon mcp`: code, Git, run, debug, tests, Kafka, database, Kubernetes; about forty chosen tools, not all commands) and hooks.
+  - **U7c** MCP servers from outside (Jira, Confluence, one's own) and the rules of an organisation; the instructions view.
+  - **U7d** the agent as a participant in the editor in full (its cursor, following it), inline completions, commit messages, the Git agent, terminals for agents.
+  - **U7e** the swarm.
 - **Backend gaps:** live push of chat updates; the MCP server and client (new ADR); agent terminals.
 - **Exit:** Phase 6 exit criteria through the UI; an ACP agent uses the IDE's search and diagnostics tools through MCP and every call is in the ledger as `agent:<id>`; a write tool waits for the person's yes; typing p95 unchanged with completions in flight.
 
@@ -1699,7 +1727,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-096 | Layout model: views in stacks in an arrangement stored as data per workspace; any view can live in any stack; left, main, right and bottom are ordinary stacks kept as dock targets; IntelliJ-style tool window stripes dropped (ADR-0032) | 7, 9, 4 |
 | D-097 | One window that switches workspaces; scopes are global, workspace and project; switching swaps arrangement and view state, other workspaces keep running under the governor (ADR-0032, answers open question 9) | 2, 7, 9 |
 | D-098 | Lens: one key keeps only the focused view and its declared related views and restores the arrangement; future *moments* only suggest arrangements and never take focus (ADR-0032) | 7, 9 |
-| D-099 | *Proposed until U7:* the agent is a participant in the editor (live cursor, pending-edit layer accepted per change while it works, trail view with follow, pause when the person types in the same region, questions at the change); the chat is an ordinary view (ADR-0032) | 1, 9 |
+| D-099 | *Accepted 2026-12-26 (ADR-0094, 0095):* the agent is a participant in the editor (live cursor, pending-edit layer accepted per change while it works, trail view with follow, pause when the person types in the same region, questions at the change); the chat is an ordinary view (ADR-0032) | 1, 9 |
 | D-100 | Design language is defined in `docs/ui.md`: square (containers 0, controls 2 px), dense, flush panels on 1 px lines, no shadows except overlays, graphite and amber by default; one seed colour sets the accent and tints every neutral through an OKLCH formula; tokens only in `app/ui/src/kit/tokens.css`; a ban list of AI markers (no sparkle icons, gradients, glow, blur, pulsing or decorative dots, side stripes, pills, eyebrow labels, marketing words). The first floating-card spike was rejected by the product owner (ADR-0032) | 9, 2 |
 | D-101 | Responsive from day one: below 760 px the same arrangement shows one stack at a time with a bottom bar; touch pointers get larger controls; phone use is part of every UI phase's done, checked in batches (ADR-0032) | 9 |
 | D-102 | SolidJS 1.9 for now: Solid 2.0 is released but its Vite plugin is not stable yet; revisit at U1 | 7, 8 |
@@ -1850,6 +1878,18 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-252 | A group is one panel; Services, Spring, Database, HTTP requests and the Git log have icons of their own; a double click on a tab gives its place the window; the finish is flat and calm, corners 4 to 8 px (ADR-0091, after the product owner tried it) | 2, 4 |
 | D-253 | A review has a bar of its own: back, progress, set up to run, finish; a + follows the mouse; one comment can be sent alone; run settings are copied into the review; pull requests are read for the repository one works in only (ADR-0092, after the product owner tried it) | 2, 4 |
 | D-254 | Terminal output without colours gets them where it is drawn: prompt and command, tables, ready counts, statuses, log levels, YAML and JSON. The shell and its programs see no change, only rows in view are read, what a program coloured stays; a switch turns it off. No wrapper around `kubectl` and nothing in the person's shell files | 2, 4 |
+| D-255 | Agents are shown as lanes over time, steps and the real editor, not as a chat; across the window they are a mode with a bar (ADR-0095) | 2, 9 |
+| D-256 | Agents are the vendors' unmodified programs over ACP; an account is a configuration folder of its own, signed in with the vendor's own command in our terminal; we never see a password or token (ADR-0093) | 6, 8 |
+| D-257 | An account can be bound to organisations or folders (`only_in`); the daemon refuses it elsewhere (ADR-0093) | 6 |
+| D-258 | Agents are used where installed, else downloaded after a yes against a checksum compiled in; Codex's adapter through the person's own npm; none is bundled (ADR-0093) | 2, 6 |
+| D-259 | Sessions are records of ours in files for their owner only, kept 90 days, gone on with after a restart; the ledger has facts, never transcripts (ADR-0094) | 1, 6 |
+| D-260 | What a file was before is kept per session, found by looking at Git and not by trusting what an agent tells; Keep moves it forward, Undo puts it back, per block or for all (ADR-0094) | 1 |
+| D-261 | Questions wait for the person; a setting may answer a kind of step, for once each time and recorded (ADR-0094) | 1, 6 |
+| D-262 | Talk in the file is a session with a place in the code; lines of tests, logs, Kafka and databases go along as named pieces (ADR-0095) | 2, 9 |
+| D-263 | Hooks are set once in the IDE and handed to each agent that has them (U7b) | 6 |
+| D-264 | The swarm has no agent of ours: a chosen agent leads with more MCP tools, plain code coordinates, a worktree for each worker, the person agrees the plan and merges (U7e) | 1, 9 |
+| D-265 | Every feature of the AI layer comes with its setting, which an organisation can lock | 6 |
+| D-266 | Across the window is a mode of the layout, not a second window: the docks step aside, the editor stays the one that was open, and a panel that is asked for comes into view | 1, 9 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -1986,7 +2026,7 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 13. **Tests.** Test tree from discovery, run or debug a test, class, module or failed set, results with output and jump to source. Uses `test.*`.
 14. **Debugger.** Breakpoints in the gutter (conditions, logpoints), call stack, variables, watches, the debug console. Uses `debug.*`.
 15. **Kafka.** Cluster profiles with the production colour and write opt-in, topics, the message browser with filters, decoded views and export, the producer with templates and collections, groups with lag and the reset preview, the topology diagram, topic-to-code links, the local broker. Uses `kafka.*`.
-16. **AI.** The chat panel with an agent picker, streamed messages, tool calls, permission questions and diffs to accept or reject; the merged instructions view with locked and refused sections; the git agent's plan with confirm, step, continue and cancel. Uses `ai.*`; live push of chat updates is *new backend* (U7).
+16. **AI.** The agents' window of §15.3a: lanes, steps, questions, the code with *Keep* and *Undo*, talk in the file; the merged instructions view with locked and refused sections; the git agent's plan with confirm, step, continue and cancel. Uses `ai.*`.
 17. **Terminal.** Tabs of PTY sessions per worktree. Uses `terminal.*`.
 18. **Settings and keymaps.** Layered settings (default, org, user, workspace) with org-locked values marked and explained; the keymap editor with search, conflicts and import; modules on or off (turning one off makes the IDE lighter, rule P3). Uses `settings.*`; keymap storage is *new backend* if not kept as settings.
 19. **Notifications.** Grouped and actionable, never a pop-up storm; a quiet history list.

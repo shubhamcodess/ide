@@ -13,6 +13,9 @@
 //! `out.txt` when the prompt contains `write`, writes it through
 //! `fs/write_text_file` if allowed, reads `in.txt` when the prompt contains
 //! `read`, then streams the reply "echo: <prompt text>" and ends the turn.
+//! A prompt containing `edit <file>` changes `old` to `new` in that file with
+//! a tool of its own and tells the difference; `slow` pauses for a moment.
+//! With the argument `resume` it goes on with sessions it never saw.
 //! A prompt containing `wait` keeps the turn open until `session/cancel`.
 
 #![allow(clippy::print_stdout, clippy::unwrap_used, clippy::expect_used)]
@@ -170,6 +173,11 @@ fn lsp() {
     }
 }
 
+fn model(now: &str) -> Value {
+    json!([{"id":"the-model","name":"Model","category":"model","type":"select","currentValue":now,
+        "options":[{"value":"small","name":"Small"},{"value":"big","name":"Big"}]}])
+}
+
 fn acp() {
     let out: Out = Arc::new(Mutex::new(Box::new(std::io::stdout())));
     // Answers to our own requests (permission, fs) arrive on stdin too.
@@ -201,17 +209,38 @@ fn acp() {
                 &out,
                 &reply(json!({
                     "protocolVersion": 1,
-                    "agentCapabilities": {"loadSession": false},
+                    "agentCapabilities": {
+                        "loadSession": false,
+                        "sessionCapabilities": if std::env::args().any(|a| a == "resume") {
+                            json!({"resume": {}})
+                        } else {
+                            json!({})
+                        },
+                    },
                     "authMethods": [{"id":"test-login","name":"Test login"}],
                 })),
             ),
             "authenticate" => send_line(&out, &reply(json!({}))),
             "session/new" => {
                 sessions += 1;
+                // Told before the client can know the session.
                 send_line(
                     &out,
-                    &reply(json!({"sessionId": format!("sess-{sessions}")})),
+                    &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":format!("sess-{sessions}"),"update":{
+                        "sessionUpdate":"available_commands_update","availableCommands":[{"name":"plan","description":"Plan first"}]}}}),
                 );
+                send_line(
+                    &out,
+                    &reply(json!({
+                        "sessionId": format!("sess-{sessions}"),
+                        "configOptions": model("small"),
+                    })),
+                );
+            }
+            "session/resume" => send_line(&out, &reply(json!({"configOptions": model("small")}))),
+            "session/set_config_option" => {
+                let to = msg["params"]["value"].as_str().unwrap();
+                send_line(&out, &reply(json!({"configOptions": model(to)})));
             }
             "session/cancel" => {
                 cancelled
@@ -300,6 +329,27 @@ fn acp() {
                                 json!({"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"failed"}),
                             );
                         }
+                    }
+                    if text.contains("slow") {
+                        std::thread::sleep(Duration::from_millis(400));
+                    }
+                    if let Some((_, file)) = text.split_once("edit ") {
+                        let tool = |u: Value| {
+                            let mut v =
+                                json!({"sessionUpdate":"tool_call_update","toolCallId":"e1"});
+                            v.as_object_mut()
+                                .unwrap()
+                                .extend(u.as_object().unwrap().clone());
+                            update(v);
+                        };
+                        update(
+                            json!({"sessionUpdate":"tool_call","toolCallId":"e1","title":"Edit","kind":"edit","status":"in_progress","locations":[{"path":file}]}),
+                        );
+                        let was = std::fs::read_to_string(file).unwrap();
+                        std::fs::write(file, was.replacen("old", "new", 1)).unwrap();
+                        tool(
+                            json!({"status":"completed","content":[{"type":"diff","path":file,"oldText":"old","newText":"new"}]}),
+                        );
                     }
                     if text.contains("read") {
                         let root = text.split_whitespace().last().unwrap().to_owned();

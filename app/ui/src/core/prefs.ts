@@ -7,6 +7,7 @@ import { createSignal } from "solid-js";
 import { setAutoSave } from "../editor/state";
 import { marksFrom, setMarks, USUAL_MARKS } from "../editor/todos";
 import { type Appearance, applyTheme, loadAppearance, saveAppearance } from "../kit/theme";
+import { loadAgentPrefs } from "./agentPrefs";
 import { loadBookmarks } from "./bookmarks";
 import { type Binding, overrides, type PresetId, preset, setKeymap } from "./keymap";
 import { notify } from "./notify";
@@ -39,6 +40,7 @@ export async function loadPrefs() {
     if (typeof auto === "boolean") setAutoSave(auto);
     const said = marksFrom(read(s.effective, "editor.todo_marks"));
     if (said.length) setMarks(said);
+    loadAgentPrefs((key) => read(s.effective, key));
     loadTools(read(s.effective, "ui.tools"));
     setOwn(ownFrom(read(s.effective, "editor.templates")));
     loadBookmarks(read(s.effective, "editor.bookmarks"));

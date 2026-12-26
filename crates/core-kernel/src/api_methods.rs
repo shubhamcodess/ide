@@ -109,6 +109,11 @@ struct SetParam {
 }
 
 #[derive(Deserialize)]
+struct ResetParam {
+    key: String,
+}
+
+#[derive(Deserialize)]
 struct Invoke {
     command: String,
     #[serde(default)]
@@ -210,6 +215,24 @@ pub(crate) fn router(k: KernelHandle) -> Router {
                 }
                 other => RpcError::invalid_params(other.to_string()),
             })?;
+        }
+        k.record(EventDraft::new(
+            Actor::user(),
+            "settings",
+            "settings.changed",
+            json!({ "key": p.key }),
+        ))
+        .await
+        .map_err(kernel_err)?;
+        Ok(json!({ "ok": true }))
+    });
+
+    method!(r, "settings.reset", k, p, {
+        let p: ResetParam = params(p)?;
+        {
+            let mut s = k.settings().write().map_err(internal)?;
+            s.reset_user(&p.key)
+                .map_err(|e| RpcError::invalid_params(e.to_string()))?;
         }
         k.record(EventDraft::new(
             Actor::user(),

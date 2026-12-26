@@ -9,6 +9,7 @@
  *
  * Everything that changes the layout is a function here, called by commands.
  */
+import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 
 export type Size = number | null; // px, or null = take the rest
@@ -167,15 +168,27 @@ export function filling(w: Workspace): StackNode[] | undefined {
   const area = areaOf(w.layout, w.full).filter((s) => !s.hidden && s.views.length > 0);
   return area.length ? area : undefined;
 }
+/**
+ * A mode of the window that shows the centre alone (the agents across the
+ * window). The panels keep their state; one that is asked for comes into view.
+ */
+const [alone, setAlone] = createSignal<string[] | null>(null);
+export const centreAlone = (on: boolean) => {
+  if (on !== !!alone()) setAlone(on ? [] : null);
+};
+
 /** Whether a stack can be seen: not put away, and no other fills the window. */
 export function shows(w: Workspace, s: StackNode): boolean {
   if (s.hidden) return false;
+  if (alone() && canHide(w.layout, s.id) && !alone()?.includes(s.id)) return false;
   const full = filling(w);
   return !full || full.some((x) => x.id === s.id);
 }
 /** Something in this stack is to be seen: another one gives the window back. */
 function show(w: Workspace, id: string) {
   if (w.full && !areaOf(w.layout, w.full).some((s) => s.id === id)) w.full = undefined;
+  if (alone() && canHide(w.layout, id))
+    setAlone((was) => was && [...new Set([...was, ...areaOf(w.layout, id).map((s) => s.id)])]);
 }
 
 /**
@@ -438,6 +451,7 @@ export function toggleStack(id: string) {
     const hide = area.some((s) => shows(w, s) && s.views.length > 0);
     w.full = undefined;
     for (const s of area) s.hidden = hide;
+    if (!hide) show(w, id);
     if (hide && area.some((s) => s.id === w.focus)) w.focus = "main";
   });
 }
