@@ -275,3 +275,35 @@ export function plainly(e: unknown): { text: string; detail: string } {
   const known = WHY.find(([at]) => at.test(own))?.[1];
   return known ? { text: known, detail: own } : { text: own, detail: "" };
 }
+
+/** `512Mi`, `250m` or `2` as a number: bytes, cores or pieces. */
+export function amount(q: string | number | null | undefined): number | undefined {
+  const m = /^([\d.]+(?:e\d+)?)(m|[kKMGTP]i?)?$/.exec(String(q ?? ""));
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  const u = m[2];
+  if (!u) return n;
+  if (u === "m") return n / 1000;
+  const step = "KMGTP".indexOf((u[0] as string).toUpperCase()) + 1;
+  return n * (u.endsWith("i") ? 1024 : 1000) ** step;
+}
+/** An amount as the rest of the window says it. */
+export function sayAmount(key: string, q: string | number | null | undefined): string {
+  const n = amount(q);
+  if (n === undefined) return String(q ?? "");
+  if (/memory|storage$/.test(key)) {
+    // In the units of a manifest, so that one finds it there again.
+    const step = n >= 1024 ** 3 ? 3 : n >= 1024 ** 2 ? 2 : 1;
+    return `${Math.round((n / 1024 ** step) * 10) / 10} ${" KMG"[step]}iB`;
+  }
+  if (/cpu$/.test(key))
+    return n < 1
+      ? `${Math.round(n * 1000) / 10} % of a core`
+      : `${n} ${n === 1 ? "core" : "cores"}`;
+  return String(n);
+}
+/** What part of it is used; nothing where that says nothing. */
+export function shareOf(used?: string | number | null, hard?: string | number | null) {
+  const [a, b] = [amount(used), amount(hard)];
+  return a === undefined || !b ? undefined : a / b;
+}

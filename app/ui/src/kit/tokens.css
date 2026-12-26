@@ -4,10 +4,10 @@
  */
 :root {
   /* Shape (docs/ui.md §5): square containers, 2 px controls. */
-  --radius: 0;
-  --radius-control: 4px;
-  --radius-overlay: 4px;
-  --radius-item: 3px;
+  --radius: 8px;
+  --radius-control: 6px;
+  --radius-overlay: 10px;
+  --radius-item: 6px;
   --line-w: 1px;
   --shadow-overlay:
     0 0 0 0.5px var(--c-line-strong),

@@ -17,6 +17,9 @@ An instrument, not a website. Five words decide every argument:
 - **Square.** Edges are straight. Containers have no radius; controls have 2 px at most.
 - **Dense.** Developers want information, not air. Rows are 24–28 px; chrome stays thin.
 - **Quiet.** Neutral surfaces, one accent, colour only when it means something.
+- **Tools have a home** (D-249). An icon at the edge is a group, its tools are tabs. A new tool joins
+  a group in `core/tools.ts`; it never gets an icon at the edge by itself. A new command gets its place
+  in `core/menus.ts`, or its test fails.
 - **Flush.** One grid. Panels meet on 1 px lines; nothing floats, nothing casts a shadow.
 - **Fast.** Nothing animates for show. State changes are instant or ≤ 120 ms colour fades.
 
@@ -27,15 +30,15 @@ the product owner's own list.
 
 **Decoration**
 - No sparkle, star, magic-wand, robot or "AI" glyphs anywhere, including for the agent.
-- No gradients of any kind: backgrounds, text, borders, brand mark, buttons, halos.
+- No gradients (backgrounds, text, borders, brand mark, buttons, halos) but the two of the finish (§5a).
 - No glow, no coloured shadows, no soft spotlight or radial wash behind content.
-- No glassmorphism or backdrop blur. Scrims are a flat colour.
+- No backdrop blur but behind what floats (§5a). Scrims are a flat colour.
 - No decorative grid, dot or stripe (hatch) backgrounds.
 - No emoji or Unicode glyphs used as icons. One icon set (section 8).
 - No orbs, blobs, avatars-with-rings, or icons sitting in coloured tiles or circles.
 
 **Shapes and surfaces**
-- No rounded corners above 2 px; no pill shapes, no circles except where a circle *is* the
+- No corners rounder than the tokens of §5; no pill shapes, no circles except where a circle *is* the
   meaning (a breakpoint, a radio).
 - No accent stripe down one side of a box, row, selected line or the tool in front in the dock. Selection is a background (product owner, 2026-12-19).
 - No icon off-centre in its button: icon-only buttons use `.icon-btn`, or set `padding: 0` with grid centring (the browser's default button padding pushes a small icon aside). The smoke test checks every visible one.
@@ -118,12 +121,25 @@ whole window shifts with it while staying calm; a grey seed gives plain greys. L
 
 ## 5. Shape, lines, elevation
 
-- `--radius` 0 for every container (stacks, panels, menus, summon, tables, inputs' wells).
-- `--radius-control` 4 px for buttons, inputs, tabs' hover, chips, kbd. One token each, in
-  `tokens.css`; nothing else sets a radius.
+- Stacks and panels meet on lines and have no radius. `--radius` 8 px for boxes inside them.
+- `--radius-control` 6 px for buttons, inputs, tabs, chips, kbd; `--radius-item` 6 px for rows;
+  `--radius-overlay` 10 px for what floats. One token each, in `tokens.css` (product owner,
+  2026-12-26).
 - Lines are 1 px `line`; `line-strong` marks the edge of the focused stack and overlays.
 - Elevation is lightness (`canvas` < `panel` < `raised`), never shadow. The one exception:
   overlays get `--shadow-overlay` (§9a).
+
+## 5a. The finish (product owner, 2026-12-26, D-251)
+
+All of it is in `kit/finish.css`, loaded last; a view never makes its own.
+
+- **What is chosen is tinted glass** (`--glass`): the accent at about a quarter, a fine edge in the
+  accent, a hair of light on top. Rows, tabs, dock icons, segments and menu rows share it. What is
+  pointed at gets `--glass-hover`, without an edge.
+- **Rows are inset** by `--row-in` and round; the list itself stays flush.
+- **What floats** lets the window behind it through a little and blurs it.
+- The top bar takes a breath of the accent at its left end. These are the only gradients.
+- High contrast and *reduce transparency* have flat colours and lines instead.
 
 ## 6. Layout
 
@@ -164,8 +180,10 @@ Markdown files, comments of the code and text from servers (`kit/doc/doc.css`).
 
 ## 8. Icons
 
-- One inline SVG set (`app/ui/src/kit/icons.tsx`), 24-unit grid, stroke 1.6, **square caps,
-  miter joins** to match the square language. Drawn at 14 px in rows, 16 px in toolbars.
+- One inline SVG set (`app/ui/src/kit/icons.tsx`), 24-unit grid, **round ends and
+  corners**, stroke by size, and a soft second tone of the same colour inside (`.icon-soft`) from
+  14 px on (2026-12-26). Common shapes come from `kit/shapes.ts`. 14 px in rows, 16 px in toolbars,
+  18 px in the dock.
 - An icon always sits next to a label, or has an `aria-label` and a tooltip.
 - Icons are `fg-3`; the active item's icon takes `accent`. No coloured icon backgrounds.
 - **Files and folders have icons of their own** (`kit/fileIcons.tsx`, the product owner's wish,
@@ -185,14 +203,14 @@ Markdown files, comments of the code and text from servers (`kit/doc/doc.css`).
 
 ## 9a. Overlays (product owner, 2026-12-21)
 
-What floats is nearly square, like the rest, and takes the theme's tone. Hover cards, suggestions, parameter hints,
+What floats takes the theme's tone. Hover cards, suggestions, parameter hints,
 menus, the usages popup, the palette and notices share `kit/overlays.css` and must feel like the
 system's own menus, not like a web form in a box:
 
 - One surface: `--c-overlay` (the theme's panel tone in light, raised in dark, with a trace of the
-  accent; never plain white), `--radius-overlay` (4 px), a half-pixel edge with a soft shadow;
+  accent; never plain white), `--radius-overlay`, a half-pixel edge with a soft shadow;
   no hard border. A 90 ms fade in, none with reduced motion.
-- One row: inset 5 px, `--radius-item` (3 px), `accent-soft` when pointed at or selected.
+- One row: inset 5 px, `--radius-item`, `accent-soft` when pointed at or selected.
 - **No outlined buttons inside an overlay.** Choices are rows; the first shows its key. Small
   actions are quiet text in the foot that gets a fill on hover.
 - Severity is its icon and colour, not the word *error*. Where something is (file, line, module)
@@ -239,7 +257,7 @@ agent edits and pull requests. No screen draws its own.
 | Chip | 18 px, 2 px radius, 1 px line, 10.5 px text. Only for a real state or count; at most one per row. |
 | Input | 26 px, `canvas` well, 1 px `line`, focus = `accent` line. |
 | Search box | One frame (`.fbox`) holding the icon or a short word, the text and its own switches at the right; the frame has the one focus edge. Rarely used fields (replace, filters) open from icons below, which stay lit while a filter is set. |
-| Menu | `raised`, 1 px `line-strong`, `--shadow-overlay`, no radius. Rows 26 px, selected row `accent-soft`. Never runs past the window: it opens upward, opens rightward near the left edge, or scrolls. |
+| Menu | The overlay surface (§9a) with its radius and blur. Rows 26 px, selected row `accent-soft`. Never runs past the window: it opens upward, opens rightward near the left edge, or scrolls. |
 | Context menu | The Menu look at the pointer. Items for what is under the pointer only, in groups split by a rule; each shows its key; items that cannot run now stay listed, disabled, with the reason on hover, so the menu keeps its shape. Destructive items last in their group, in `danger`, and undoable (trash with Restore) rather than confirmed. |
 | Editor tools | Floating at the editor's top right over the code (no bar above the code): icon buttons 22 px, counts with tabular numbers, a 1 px rule between groups, `raised` at 92% with a 1 px `line`, faint (75%) until hovered or focused. File-level only; each tool says what it does and its key in its tooltip. A build file has *Load Maven changes* first: an icon when all is loaded, accent with words when it is not. |
 | Choice of one | Never the system's drop-down: a button with a chevron (`views/Choice.tsx`) opening the app's menu under it; more than 14 options open the picker, which can be searched. |

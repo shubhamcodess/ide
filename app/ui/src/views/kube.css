@@ -175,3 +175,201 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* By keys, and with the names of the columns on top */
+.kube-view .vlist:focus-visible {
+  outline: none;
+}
+.kube-view .vlist:not(:focus) .row.on {
+  background: var(--c-control-hover);
+}
+.kube-left {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.kube-left > .kube-list {
+  flex: 1;
+  width: auto;
+  min-height: 0;
+  border-right: 0;
+}
+.kube-head {
+  flex: none;
+  height: 24px;
+  border-bottom: var(--line-w) solid var(--c-line);
+  cursor: default;
+}
+.kube-head:hover {
+  background: none;
+}
+.kube-head .box-name {
+  flex: 1 1 220px;
+}
+.kube-head .grow {
+  flex: 2 1 160px;
+  margin-left: 17px;
+}
+.kube-head .kube-ports {
+  min-width: 92px;
+  justify-content: flex-end;
+}
+.kube-head .box-when {
+  flex: 0 0 300px;
+  margin-left: var(--sp-3);
+}
+.kube-sort {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  white-space: nowrap;
+}
+.kube-sort.num {
+  text-align: right;
+}
+.kube-sort:hover,
+.kube-sort[aria-pressed="true"] {
+  color: var(--c-fg);
+}
+.kube-parts {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.kube-title {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.kube-keys {
+  display: flex;
+  flex: none;
+  gap: var(--sp-5);
+  padding: var(--sp-1) var(--sp-4);
+  overflow: hidden;
+  border-top: var(--line-w) solid var(--c-line);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  white-space: nowrap;
+}
+.kube-keys span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* What stands around a thing */
+.kube-table-box {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.kube-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-2);
+  white-space: nowrap;
+}
+.kube-table th {
+  position: sticky;
+  top: 0;
+  background: var(--c-canvas);
+  color: var(--c-fg-3);
+  font-weight: normal;
+  text-align: left;
+}
+.kube-table th,
+.kube-table td {
+  height: 26px;
+  padding: 0 var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.kube-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.kube-table .bad,
+.kube-event-text .bad {
+  color: var(--c-danger);
+}
+.kube-go {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-accent);
+  cursor: pointer;
+}
+.kube-go:hover {
+  text-decoration: underline;
+}
+.kube-events {
+  padding: 0;
+}
+.kube-event {
+  display: flex;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+  font-size: var(--fs-2);
+}
+.kube-event .run-dot {
+  margin-top: 5px;
+}
+.kube-event-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kube-way {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  min-height: 26px;
+  padding: 0 var(--sp-4);
+  font-size: var(--fs-2);
+}
+.kube-quota {
+  display: grid;
+  grid-template-columns: minmax(96px, 160px) minmax(140px, max-content) 90px;
+  align-items: center;
+  gap: var(--sp-5);
+  min-height: 22px;
+  padding: 0 var(--sp-4);
+  font-size: var(--fs-2);
+}
+.kube-meter {
+  height: 4px;
+  background: var(--c-line);
+}
+.kube-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--c-accent);
+}
+.kube-meter.bad > span {
+  background: var(--c-danger);
+}
+.kube-title .run-state {
+  flex: 1;
+  max-width: none;
+}
+.kube-table td:nth-child(2) {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kube-flat .box-name {
+  flex: 3 1 260px;
+}
+.kube-flat .row .grow {
+  flex: 1 1 80px;
+}
+.kube-view .kube-filter {
+  flex: 1 1 60px;
+  min-width: 60px;
+}

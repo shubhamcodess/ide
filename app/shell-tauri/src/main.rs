@@ -13,10 +13,11 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 mod frame;
+mod menus;
 
 use core_settings::Paths;
 use serde_json::{Value, json};
-use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 /// How long a freshly started daemon may take to publish its endpoint.
 const START_TIMEOUT: Duration = Duration::from_secs(15);
@@ -373,6 +374,15 @@ fn show_file(path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// The page's menus, for the system's bar (macOS only; elsewhere the page shows them itself).
+#[tauri::command]
+fn set_menus(app: tauri::AppHandle, menus: Vec<menus::Entry>) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    menus::set(&app, &menus).map_err(|e| e.to_string())
+}
+
 fn run() -> Result<(), String> {
     let started = Instant::now();
     let perf = std::env::var_os("SHELL_PERF").is_some();
@@ -413,8 +423,12 @@ fn run() -> Result<(), String> {
             save_text,
             choose_place,
             keep_file,
-            show_file
+            show_file,
+            set_menus
         ])
+        .on_menu_event(|app, e| {
+            let _ = app.emit("menu", e.id().as_ref());
+        })
         .on_page_load(move |_, load| {
             if perf && load.event() == tauri::webview::PageLoadEvent::Finished {
                 eprintln!(

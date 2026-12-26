@@ -12,8 +12,11 @@ import {
   deleteLine,
   moveLineDown,
   moveLineUp,
+  redo,
+  selectAll,
   toggleBlockComment,
   toggleLineComment,
+  undo,
 } from "@codemirror/commands";
 import { bracketMatching } from "@codemirror/language";
 import {
@@ -50,6 +53,9 @@ export type Hand =
   | "lineDown"
   | "statementUp"
   | "statementDown"
+  | "undo"
+  | "redo"
+  | "selectAll"
   | "joinLines"
   | "comment"
   | "blockComment"
@@ -443,6 +449,9 @@ const PLAIN: Partial<Record<Hand, StateCommand>> = {
   deleteLine: deleteLine as StateCommand,
   lineUp: moveLineUp,
   lineDown: moveLineDown,
+  undo,
+  redo,
+  selectAll,
   joinLines,
   comment: toggleLineComment,
   blockComment: toggleBlockComment,

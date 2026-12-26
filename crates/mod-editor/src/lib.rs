@@ -71,6 +71,7 @@ pub const COMMANDS: &[&str] = &[
     "doc.close",
     "doc.list",
     "doc.complete",
+    "doc.about",
     "doc.around",
     "doc.ending",
     "nav.push",
@@ -102,18 +103,28 @@ struct Typed {
     at: usize,
 }
 
+impl Typed {
+    fn byte(&self) -> usize {
+        let mut units = 0;
+        self.text
+            .char_indices()
+            .find(|(_, c)| {
+                let here = units >= self.at;
+                units += c.len_utf16();
+                here
+            })
+            .map_or(self.text.len(), |(i, _)| i)
+    }
+}
+
+/// What the key there does; nothing for files whose keys are not known.
+fn explain(q: &Typed) -> Value {
+    json!({ "text": mod_lang_config::about(&q.path, &q.text, q.byte()) })
+}
+
 /// What may be typed there; an empty list for files nothing is known of.
 fn complete(q: &Typed) -> R<Value> {
-    let mut units = 0;
-    let at = q
-        .text
-        .char_indices()
-        .find(|(_, c)| {
-            let here = units >= q.at;
-            units += c.len_utf16();
-            here
-        })
-        .map_or(q.text.len(), |(i, _)| i);
+    let at = q.byte();
     let found = mod_lang_config::suggest(&q.path, &q.text, at).unwrap_or_default();
     let units = |byte: usize| {
         q.text
@@ -586,6 +597,7 @@ impl EditorModule {
             }
             "doc.list" => Ok(json!({ "documents": self.docs.list() })),
             "doc.complete" => complete(&params(p)?),
+            "doc.about" => Ok(explain(&params(p)?)),
             "doc.around" => self.docs.around(&params(p)?),
             "doc.ending" => {
                 let registry = self.registry()?;

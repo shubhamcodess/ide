@@ -16,7 +16,9 @@ enum Style {
 }
 
 pub(crate) fn strict(text: &str) -> Reading {
-    read(text, Style::Strict)
+    let mut out = read(text, Style::Strict);
+    crate::known::check(text, &mut out);
+    out
 }
 pub(crate) fn with_comments(text: &str) -> Reading {
     read(text, Style::Loose)

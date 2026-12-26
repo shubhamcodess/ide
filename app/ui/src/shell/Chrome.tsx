@@ -18,6 +18,7 @@ import { Keys } from "../kit/Keys";
 import { problemCount } from "../views/problems";
 import { WindowButtons } from "./frame";
 import { Jobs } from "./Jobs";
+import { nativeMenus, openMenus } from "./MenuBar";
 import { BranchButton, RunBar } from "./RunBar";
 import { keyWords } from "./RunPanel";
 
@@ -27,9 +28,27 @@ export function TopStrip(props: { phone: boolean }) {
   return (
     <header class="topbar" data-tauri-drag-region>
       <WindowButtons side="left" />
-      <div class="brand" aria-hidden="true" data-tauri-drag-region>
-        <span />
-      </div>
+      <Show
+        when={!nativeMenus}
+        fallback={
+          <div class="brand" aria-hidden="true" data-tauri-drag-region>
+            <span />
+          </div>
+        }
+      >
+        <button
+          type="button"
+          class="icon-btn main-menu"
+          aria-label="Main menu"
+          title="Main menu"
+          aria-haspopup="menu"
+          // The keyboard stays where it was, for Undo and Copy.
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={(e) => openMenus(e.currentTarget)}
+        >
+          <Icon name="menu" size={18} />
+        </button>
+      </Show>
       <div class="ws-switch">
         <button type="button" class="btn ghost ws-btn" onClick={() => setWsMenu(!wsMenu())}>
           {ws()?.name ?? "Open your code"}

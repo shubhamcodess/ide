@@ -13,6 +13,7 @@ mod docker;
 mod html;
 mod json;
 mod keys;
+mod known;
 mod properties;
 mod scan;
 mod shell;
@@ -23,7 +24,7 @@ mod toml;
 mod yaml;
 
 use core_syntax::PlainLanguage;
-pub use suggest::{Choice, Suggestions, suggest};
+pub use suggest::{Choice, Suggestions, about, suggest};
 
 fn ends(name: &str, with: &[&str]) -> bool {
     name.rsplit_once('.')

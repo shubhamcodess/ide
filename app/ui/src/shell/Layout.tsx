@@ -27,6 +27,7 @@ import {
 } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { holds, orgHere } from "../core/places";
+import { groupOf, moveGroup, openTool, placeOf, strip, toolsOf, wasFront } from "../core/tools";
 import { areaOfFile } from "../editor/areas";
 import { isLibrary } from "../editor/library";
 import { dirtyFiles, goneFiles } from "../editor/state";
@@ -217,11 +218,34 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
   const [spot, setSpot] = createSignal<Spot | null>(null);
   const focused = () => props.ws.focus === props.stack.id;
   const active = () => (props.stack.active ? props.ws.views[props.stack.active] : undefined);
+  /** A panel at the side or below shows one group of tools at a time (core/tools.ts). */
+  const group = () => {
+    const v = active();
+    return v && canHide(props.ws.layout, props.stack.id) ? groupOf(v.type) : undefined;
+  };
+  createEffect(() => {
+    const v = active();
+    if (v && group()) wasFront(v.type);
+  });
+  const tabs = () => {
+    const g = group();
+    const all = props.stack.views;
+    return g ? all.filter((id) => groupOf(props.ws.views[id]?.type ?? "")?.id === g.id) : all;
+  };
+  /** The group's tools that are not open in this panel. */
+  const more = () => {
+    const g = group();
+    if (!g) return [];
+    const here = new Set(tabs().map((id) => props.ws.views[id]?.type));
+    return toolsOf(g).filter((t) => !here.has(t));
+  };
   const takes = (el: HTMLElement) =>
     onCleanup(
       dropTarget(el, {
         kind: "view",
         hint: (d, _, at) => {
+          if (d.path.startsWith("group:") && !["left", "right", "bottom"].includes(props.stack.id))
+            return null;
           const s = spotAt(el, at, props.stack);
           if (s.part === "right" || s.part === "down")
             return `${d.name}: split ${s.part === "right" ? "to the right" : "below"}`;
@@ -232,6 +256,17 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
         },
         over: (at) => setSpot(at && spotAt(el, at, props.stack)),
         drop: (d, _, at) => {
+          // An icon of the strip: its group, which has its place at the edges.
+          if (d.path.startsWith("group:")) {
+            const id = d.path.slice(6);
+            const to = props.stack.id;
+            if (to === "left" || to === "right") void moveGroup(id, { side: to, group: "top" });
+            else if (to === "bottom") {
+              const g = strip().find((x) => x.id === id);
+              void moveGroup(id, { side: g ? placeOf(g).side : "left", group: "bottom" });
+            }
+            return;
+          }
           const s = spotAt(el, at, props.stack);
           const id = stackOf(props.ws.layout, d.path) ? d.path : undefined;
           if (!id) openView(d.path, { singleton: true, where: props.stack.id });
@@ -285,7 +320,7 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
               });
             }}
           >
-            <For each={props.stack.views}>
+            <For each={tabs()}>
               {(id) => {
                 const v = () => props.ws.views[id];
                 return (
@@ -314,7 +349,7 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                         }}
                         onClick={() => activate(id)}
                         onKeyDown={(e) => {
-                          const list = props.stack.views;
+                          const list = tabs();
                           const at = list.indexOf(id);
                           const go = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
                           if (e.key === "Enter") activate(id);
@@ -341,31 +376,49 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                         title={tabTitle(view())}
                       >
                         <TabName view={view()} ws={props.ws} stack={props.stack} />
-                        <button
-                          type="button"
-                          class="tab-x"
-                          classList={{ dirty: dirtyOf(view()), pinned: view().pinned }}
-                          aria-label={
-                            view().pinned
-                              ? "Unpin"
-                              : dirtyOf(view())
-                                ? "Close (not saved)"
-                                : "Close"
-                          }
-                          title={view().pinned ? "Pinned: click to unpin" : undefined}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (view().pinned) pinView(id, false);
-                            else closeView(id);
-                          }}
+                        <Show
+                          when={!group() || view().pinned || !VIEW_TYPES[view().type]?.singleton}
                         >
-                          <Icon name={view().pinned ? "pin" : "close"} size={12} />
-                        </button>
+                          <button
+                            type="button"
+                            class="tab-x"
+                            classList={{ dirty: dirtyOf(view()), pinned: view().pinned }}
+                            aria-label={
+                              view().pinned
+                                ? "Unpin"
+                                : dirtyOf(view())
+                                  ? "Close (not saved)"
+                                  : "Close"
+                            }
+                            title={view().pinned ? "Pinned: click to unpin" : undefined}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (view().pinned) pinView(id, false);
+                              else closeView(id);
+                            }}
+                          >
+                            <Icon name={view().pinned ? "pin" : "close"} size={12} />
+                          </button>
+                        </Show>
                       </div>
                     )}
                   </Show>
                 );
               }}
+            </For>
+            <For each={more()}>
+              {(type) => (
+                <button
+                  type="button"
+                  class="tab tool-tab"
+                  title={VIEW_TYPES[type]?.title}
+                  aria-label={VIEW_TYPES[type]?.title}
+                  onClick={() => openTool(type)}
+                >
+                  <Icon name={VIEW_TYPES[type]?.icon ?? "file"} size={14} />
+                  <span class="tool-tab-name">{VIEW_TYPES[type]?.title}</span>
+                </button>
+              )}
             </For>
           </div>
           <div class="tabbar-actions">

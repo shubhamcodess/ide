@@ -1,0 +1,193 @@
+# What GitHub Actions knows, in the form of `compose.keys`.
+
+[w/file] a workflow
+name text -- Its name in the list of runs
+run-name text -- The name of a single run
+on! text|texts|{w/on} -- What starts it
+permissions text|{w/permissions} -- What its token may do
+env <any>|text -- Variables for all jobs
+defaults {w/defaults} -- What holds for every step
+concurrency text|{w/concurrency} -- Which runs may not go side by side
+jobs! <{w/job}> -- What it does; jobs run side by side unless one needs another
+
+[w/on] `on`
+push {w/push}|null -- When something is pushed
+pull_request {w/pull}|null -- When a pull request is opened or changed
+pull_request_target {w/pull}|null -- The same, with the rights of the target
+workflow_dispatch {w/dispatch}|null -- By hand
+workflow_call {w/call}|null -- From another workflow
+workflow_run {w/after}|null -- After another workflow
+schedule [{w/schedule}] -- At set times
+release {w/types}|null -- When a release is made
+issues {w/types}|null -- When something happens to an issue
+issue_comment {w/types}|null -- When someone comments
+pull_request_review {w/types}|null -- When someone reviews
+pull_request_review_comment {w/types}|null -- When someone comments on a line
+create any -- When a branch or tag is made
+delete any -- When a branch or tag is deleted
+deployment any -- When something is deployed
+deployment_status any -- When a deployment changes
+discussion {w/types}|null -- When something happens to a discussion
+discussion_comment {w/types}|null -- When someone comments on a discussion
+fork any -- When someone forks it
+gollum any -- When the wiki changes
+label {w/types}|null -- When a label changes
+merge_group {w/types}|null -- When it is in the merge queue
+milestone {w/types}|null -- When a milestone changes
+page_build any -- When pages are built
+public any -- When it becomes public
+registry_package {w/types}|null -- When a package is published
+repository_dispatch {w/types}|null -- When something outside asks for it
+status any -- When the state of a commit changes
+watch {w/types}|null -- When someone stars it
+branch_protection_rule {w/types}|null -- When a rule for branches changes
+check_run {w/types}|null -- When a check changes
+check_suite {w/types}|null -- When checks change
+image_version any -- When an image of runners changes
+
+[w/types] an event
+types texts -- Only these kinds of it
+branches texts -- Only these branches
+
+[w/push] `push`
+branches texts -- Only these branches
+branches-ignore texts -- Not these branches
+tags texts -- Only these tags
+tags-ignore texts -- Not these tags
+paths texts -- Only when these files changed
+paths-ignore texts -- Not when only these files changed
+
+[w/pull] `pull_request`
+types texts -- Only these kinds: `opened`, `synchronize`, `labeled`
+branches texts -- Only into these branches
+branches-ignore texts -- Not into these branches
+paths texts -- Only when these files changed
+paths-ignore texts -- Not when only these files changed
+
+[w/after] `workflow_run`
+workflows! texts -- After these, by name
+types texts -- `completed`, `requested`
+branches texts -- Only on these branches
+branches-ignore texts -- Not on these branches
+
+[w/schedule] a time
+cron! text -- Minute hour day month weekday, in UTC
+timezone text -- The time zone of it
+
+[w/dispatch] `workflow_dispatch`
+inputs <{w/input}|null> -- What is asked for
+
+[w/input] an input
+description text -- What it is
+required bool -- It must be given
+default any -- When nothing is given
+type =string,boolean,number,choice,environment -- What it is
+options [any] -- The choices
+deprecationMessage text -- What is said when it is still used
+
+[w/call] `workflow_call`
+inputs <{w/input}|null> -- What it is given
+outputs <{w/output}> -- What it gives back
+secrets <{w/callSecret}|null> -- Secrets it is given
+
+[w/output] an output
+description text -- What it is
+value! text -- Its value
+
+[w/callSecret] a secret
+description text -- What it is
+required bool -- It must be given
+
+[w/permissions] `permissions`
+contents =read,write,none -- The files of the repository
+pull-requests =read,write,none -- Pull requests
+issues =read,write,none -- Issues
+packages =read,write,none -- Packages
+actions =read,write,none -- Runs of workflows
+checks =read,write,none -- Checks
+statuses =read,write,none -- States of commits
+deployments =read,write,none -- Deployments
+discussions =read,write,none -- Discussions
+id-token =write,none,read -- Sign-in at others with a short-lived token
+pages =read,write,none -- Pages
+security-events =read,write,none -- Results of security scans
+attestations =read,write,none -- Proofs of where a build comes from
+artifact-metadata =read,write,none -- What is known of build results
+models =read,none -- AI models
+repository-projects =read,write,none -- Projects
+vulnerability-alerts =read,none -- Known holes in libraries
+
+[w/defaults] `defaults`
+run {w/runDefaults} -- For every `run`
+
+[w/runDefaults] `run`
+shell text -- The shell
+working-directory text -- The folder
+
+[w/concurrency] `concurrency`
+group! text -- Runs of the same group go one after another
+cancel-in-progress bool -- A new one stops the one that runs
+queue text -- How those that wait are kept
+
+[w/job] a job
+name text -- Its name in the list
+runs-on texts|{w/runner} -- On what it runs, `ubuntu-latest`
+needs &jobs|[&jobs] -- The jobs that must end well before
+if text|bool|num -- Only when this holds
+steps [{w/step}] -- What is done, one after another
+strategy {w/strategy} -- The same job with several values
+env <any>|text -- Variables for its steps
+permissions text|{w/permissions} -- What its token may do
+timeout-minutes num -- After how long it is stopped
+continue-on-error bool -- The run goes on when it fails
+container text|{w/container}|null -- It runs in this container
+services <{w/container}> -- Containers beside it, such as a database
+outputs <any> -- What later jobs can read
+environment text|{w/environment} -- Where it deploys to
+concurrency text|{w/concurrency} -- Which jobs may not go side by side
+defaults {w/defaults} -- What holds for its steps
+uses text -- Another workflow in place of steps
+with <any> -- What that workflow is given
+secrets text|<any> -- Secrets that workflow is given, or `inherit`
+snapshot any -- The image it makes
+
+[w/runner] `runs-on`
+group text -- A group of runners
+labels texts -- Labels of the runner
+
+[w/environment] `environment`
+name! text -- Its name
+url text -- Where it can be seen
+deployment bool -- Whether it counts as a deployment
+
+[w/strategy] `strategy`
+matrix <any>|text -- The values; a job for each combination
+fail-fast bool -- When one fails, the others stop
+max-parallel num -- How many at once
+
+[w/container] a container
+image! text -- The image
+env <any> -- Its variables
+ports [num|text] -- Its ports
+volumes texts -- Its volumes
+options text -- What else the engine is told
+credentials any -- The sign-in for the registry
+command text -- Runs in place of the command of the image
+entrypoint text -- Runs in place of the entry point of the image
+
+[w/step] a step
+name text -- Its name in the log
+uses text -- An action, `actions/checkout@v4`
+with <any>|null -- What the action is given
+run text -- Commands for the shell
+shell ~bash,pwsh,python,sh,cmd,powershell -- The shell
+working-directory text -- The folder it runs in
+if text|bool|num -- Only when this holds
+env <any>|text -- Its variables
+id text -- A name later steps can use
+continue-on-error bool -- The job goes on when it fails
+timeout-minutes num -- After how long it is stopped
+background any -- It goes on beside the next steps
+wait any -- For which it waits
+wait-all any -- It waits for all of them
+cancel any -- Which it stops

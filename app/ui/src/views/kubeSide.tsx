@@ -1,5 +1,15 @@
 /** Beside the lists of the Kubernetes window: a log, what a thing is, and the cluster's own words for it. */
-import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  type JSX,
+  Match,
+  on,
+  Show,
+  Switch,
+} from "solid-js";
 import { Portal } from "solid-js/web";
 import { openAddress } from "../core/address";
 import {
@@ -18,6 +28,7 @@ import {
   long,
   type Pod,
   restarts,
+  runsNow,
   type Said,
   sayPod,
   sayWork,
@@ -29,6 +40,8 @@ import { CodeBox } from "../kit/CodeBox";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { Facts } from "./containerSide";
+import { EventsOf, LimitsOf, NetworkOf, PodTable } from "./kubeAround";
+import { letterOf } from "./kubeKeys";
 import { createKubeLog } from "./kubeLog";
 import { Trouble } from "./kubeTrouble";
 
@@ -40,7 +53,13 @@ export interface Thing {
 const when = (t?: string) => (t ? `${new Date(t).toLocaleString()} (${age(t)} ago)` : "");
 
 /** A port of the cluster: a click brings it to this computer, the next ones open it. */
-export function Port(props: { c: Connection; of: Thing; port: number; name?: string }) {
+export function Port(props: {
+  c: Connection;
+  of: Thing;
+  port: number;
+  name?: string;
+  long?: boolean;
+}) {
   const [busy, setBusy] = createSignal(false);
   const here = () => forwardsOf(props.of).find((f) => f.port === props.port);
   const go = async (el: HTMLElement) => {
@@ -70,7 +89,13 @@ export function Port(props: { c: Connection; of: Thing; port: number; name?: str
         void go(e.currentTarget);
       }}
     >
-      {busy() ? "…" : here() ? `localhost:${here()?.local}` : props.port}
+      {busy()
+        ? "…"
+        : here()
+          ? `localhost:${here()?.local}`
+          : props.long
+            ? "Bring to this computer"
+            : props.port}
     </button>
   );
 }
@@ -91,14 +116,23 @@ export const sayUses = (u: Use) => (u ? `${bytes(u[1])}, ${sayCpu(u)} CPU` : "")
 export const useOf = (o: Overview | undefined, all: boolean, p: Pod): Use =>
   o?.uses?.[all ? `${p.namespace}/${p.name}` : p.name];
 
-type Part = "log" | "about" | "describe" | "yaml";
+export type Part = "log" | "pods" | "events" | "about" | "network" | "limits" | "yaml" | "describe";
 const PARTS: Record<Part, string> = {
   log: "Log",
+  pods: "Pods",
+  events: "Events",
   about: "Details",
+  network: "Network",
+  limits: "Resources",
+  yaml: "Manifest",
   describe: "Describe",
-  yaml: "YAML",
 };
 const [part, setPart] = createSignal<Part>("log");
+
+export { setPart };
+
+/** The part that was looked at last, where a thing has it. */
+const partOf = (parts: Part[]) => (parts.includes(part()) ? part() : (parts[0] as Part));
 
 /** What the cluster itself says about a thing, read when it is looked at. */
 function Words(props: { c: Connection; of: Thing; what: "describe" | "yaml" }) {
@@ -137,11 +171,24 @@ export function Side(props: {
   tools?: (part: Part) => JSX.Element;
   children: (part: Part) => JSX.Element;
   menu?: (e: MouseEvent) => void;
+  /** What keys do here, and the way back to the list. */
+  onKey?: (e: KeyboardEvent) => void;
+  close?: () => void;
 }) {
-  const now = () => (props.parts.includes(part()) ? part() : (props.parts[0] as Part));
+  const now = () => partOf(props.parts);
   return (
-    <div class="run-main box-side">
-      <div class="hier-head">
+    <section class="run-main box-side" aria-label={props.title} onKeyDown={(e) => props.onKey?.(e)}>
+      <div class="hier-head kube-title">
+        <span class="run-name truncate" title={props.title}>
+          {props.title}
+        </span>
+        <span
+          class="run-state truncate grow"
+          classList={{ bad: props.said?.tone === "bad" }}
+          title={props.said?.detail}
+        >
+          {props.said?.text}
+        </span>
         {props.buttons}
         <Show when={props.menu}>
           <button
@@ -154,29 +201,36 @@ export function Side(props: {
             <Icon name="more" size={14} />
           </button>
         </Show>
-        <For each={props.parts}>
-          {(p) => (
-            <button
-              type="button"
-              class="find-toggle"
-              classList={{ on: now() === p }}
-              aria-pressed={now() === p}
-              onClick={() => setPart(p)}
-            >
-              {PARTS[p]}
-            </button>
-          )}
-        </For>
-        <span class="run-name truncate" title={props.title}>
-          {props.title}
+        <Show when={props.close}>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Back to the list (Escape)"
+            aria-label="Back to the list"
+            onClick={() => props.close?.()}
+          >
+            <Icon name="close" size={13} />
+          </button>
+        </Show>
+      </div>
+      <div class="hier-head">
+        <span class="kube-parts">
+          <For each={props.parts}>
+            {(p) => (
+              <button
+                type="button"
+                class="find-toggle"
+                classList={{ on: now() === p }}
+                aria-pressed={now() === p}
+                title={`${PARTS[p]} (${letterOf(p)})`}
+                onClick={() => setPart(p)}
+              >
+                {PARTS[p]}
+              </button>
+            )}
+          </For>
         </span>
-        <span
-          class="run-state truncate grow"
-          classList={{ bad: props.said?.tone === "bad" }}
-          title={props.said?.detail}
-        >
-          {props.said?.text}
-        </span>
+        <span class="grow" />
         {props.tools?.(now())}
       </div>
       <Show
@@ -185,7 +239,7 @@ export function Side(props: {
       >
         {(of) => <Words c={props.c} of={of()} what={now() as "yaml"} />}
       </Show>
-    </div>
+    </section>
   );
 }
 
@@ -256,13 +310,6 @@ function AboutWork(props: { g: Group }) {
           ["Made", when(w()?.created)],
         ]}
       />
-      <Facts
-        title="Pods"
-        of={props.g.pods.map((p) => {
-          const s = sayPod(p);
-          return [p.name, [s.text, s.detail].filter(Boolean).join("\n")];
-        })}
-      />
     </div>
   );
 }
@@ -273,9 +320,14 @@ export function WorkSide(props: {
   g: Group;
   pod?: Pod;
   use: Use;
+  useOf: (p: Pod) => Use;
   root: string;
   seen: () => boolean;
   menu: (e: MouseEvent) => void;
+  /** To one of its pods. */
+  go: (id: string) => void;
+  onKey: (e: KeyboardEvent) => void;
+  close: () => void;
 }) {
   const [container, setContainer] = createSignal("");
   const [before, setBefore] = createSignal(false);
@@ -290,7 +342,17 @@ export function WorkSide(props: {
   const boxes = createMemo(() => [
     ...new Set(pods().flatMap((p) => p.containers.map((c) => c.name))),
   ]);
+  const ports = () =>
+    (pods()[0]?.containers ?? []).filter((b) => !b.first).flatMap((b) => b.ports ?? []);
   const again = () => pods().some((p) => restarts(p) > 0);
+  const parts = createMemo((): Part[] => [
+    ...(props.pod ? [] : (["pods"] as const)),
+    "log",
+    ...(props.pod || props.g.work
+      ? (["events", "about", "network", "limits", "yaml", "describe"] as const)
+      : (["about"] as const)),
+  ]);
+  const now = () => partOf(parts());
   const log = createKubeLog(
     () => ({
       c: props.c,
@@ -303,7 +365,8 @@ export function WorkSide(props: {
     }),
     pods,
     () => props.root,
-    props.seen,
+    // Nothing is read for a log that nobody looks at.
+    () => props.seen() && now() === "log",
   );
   const said = () =>
     props.pod ? sayPod(props.pod) : props.g.work ? sayWork(props.g.work, props.g.pods) : undefined;
@@ -318,7 +381,9 @@ export function WorkSide(props: {
       c={props.c}
       of={thing()}
       title={props.pod?.name ?? props.g.name}
-      parts={thing() ? ["log", "about", "describe", "yaml"] : ["log", "about"]}
+      onKey={props.onKey}
+      close={props.close}
+      parts={parts()}
       said={said()}
       menu={props.menu}
       buttons={
@@ -368,19 +433,50 @@ export function WorkSide(props: {
       )}
     >
       {(part) => (
-        <Show
-          when={part === "log"}
-          fallback={
+        <Switch>
+          <Match when={part === "log"}>
+            <Show when={log.empty()}>
+              <p class="out-none">{log.empty()}</p>
+            </Show>
+            <log.Lines />
+          </Match>
+          <Match when={part === "pods"}>
+            <PodTable g={props.g} use={props.useOf} go={props.go} />
+          </Match>
+          <Match when={part === "about"}>
             <Show when={props.pod} fallback={<AboutWork g={props.g} />}>
               {(p) => <AboutPod c={props.c} p={p()} use={props.use} />}
             </Show>
-          }
-        >
-          <Show when={log.empty()}>
-            <p class="out-none">{log.empty()}</p>
-          </Show>
-          <log.Lines />
-        </Show>
+          </Match>
+          <Match when={`${part} ${id()}`} keyed>
+            <Show when={thing()}>
+              {(t) => (
+                <Switch>
+                  <Match when={part === "events"}>
+                    <EventsOf
+                      c={props.c}
+                      of={t()}
+                      pods={props.pod ? [] : pods()}
+                      seen={props.seen}
+                    />
+                  </Match>
+                  <Match when={part === "network"}>
+                    <NetworkOf c={props.c} of={t()} ports={ports()} />
+                  </Match>
+                  <Match when={part === "limits"}>
+                    <LimitsOf
+                      c={props.c}
+                      of={t()}
+                      owner={props.pod?.owner}
+                      use={props.use}
+                      pods={pods().filter(runsNow).length}
+                    />
+                  </Match>
+                </Switch>
+              )}
+            </Show>
+          </Match>
+        </Switch>
       )}
     </Side>
   );

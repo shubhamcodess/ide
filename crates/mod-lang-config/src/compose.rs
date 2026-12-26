@@ -35,13 +35,12 @@ fn read(text: &str, whole: bool) -> Reading {
     if out.notes.iter().any(|n| !n.warning) || text.contains("{%") {
         return out;
     }
-    let Some(root) = tree(text) else { return out };
-    let mut c = Check {
-        s: Scan::new(text),
-        names: HashMap::new(),
-        whole: false,
-        sure: whole,
+    // Of several documents the first is the one Compose reads.
+    let Some(root) = trees(text).and_then(|t| t.into_iter().next()) else {
+        return out;
     };
+    let mut c = Check::new(text, "Compose");
+    c.sure = whole;
     let own = |s: &Node| MADE_BY.iter().any(|k| s.get(k).is_some());
     let services = root.get("services").map_or_else(Vec::new, Node::entries);
     c.whole = root.get("include").is_none() && (whole || services.iter().all(|(_, s)| own(s)));
@@ -54,7 +53,7 @@ fn read(text: &str, whole: bool) -> Reading {
 // ---------------------------------------------------------------------- tree
 
 #[derive(Debug)]
-enum Val {
+pub(crate) enum Val {
     /// The text, and whether it stands without quotes.
     Scalar(String, bool),
     List(Vec<Rc<Node>>),
@@ -62,26 +61,26 @@ enum Val {
     Null,
 }
 #[derive(Debug)]
-struct Node {
-    at: usize,
-    val: Val,
+pub(crate) struct Node {
+    pub(crate) at: usize,
+    pub(crate) val: Val,
     /// Named with `*`: it was looked at where it stands.
-    alias: bool,
+    pub(crate) alias: bool,
     to: Option<Rc<Node>>,
 }
 
 impl Node {
-    fn real(&self) -> &Node {
+    pub(crate) fn real(&self) -> &Node {
         self.to.as_deref().unwrap_or(self)
     }
-    fn text(&self) -> Option<&str> {
+    pub(crate) fn text(&self) -> Option<&str> {
         match &self.real().val {
             Val::Scalar(t, _) => Some(t),
             _ => None,
         }
     }
     /// The entries, with those that `<<` brings along after its own.
-    fn entries(&self) -> Vec<(&Node, &Node)> {
+    pub(crate) fn entries(&self) -> Vec<(&Node, &Node)> {
         fn add<'n>(n: &'n Node, out: &mut Vec<(&'n Node, &'n Node)>, deep: usize) {
             let Val::Map(m) = &n.real().val else { return };
             for (k, v) in m {
@@ -99,7 +98,7 @@ impl Node {
         add(self, &mut out, DEEP);
         out
     }
-    fn get(&self, name: &str) -> Option<&Node> {
+    pub(crate) fn get(&self, name: &str) -> Option<&Node> {
         self.entries()
             .into_iter()
             .find(|(k, _)| k.text() == Some(name))
@@ -119,7 +118,8 @@ struct Build {
     bytes: Vec<usize>,
     open: Vec<Open>,
     anchors: HashMap<usize, Rc<Node>>,
-    root: Option<Rc<Node>>,
+    /// One for each document.
+    docs: Vec<Rc<Node>>,
 }
 
 impl Build {
@@ -142,10 +142,7 @@ impl Build {
                 Some(k) => m.push((k, n)),
                 None => *key = Some(n),
             },
-            // Of several documents the first is the one Compose reads.
-            None => {
-                self.root.get_or_insert(n);
-            }
+            None => self.docs.push(n),
         }
     }
 }
@@ -189,7 +186,8 @@ impl MarkedEventReceiver for Build {
     }
 }
 
-fn tree(text: &str) -> Option<Rc<Node>> {
+/// The documents of a file; `None` where it cannot be read.
+pub(crate) fn trees(text: &str) -> Option<Vec<Rc<Node>>> {
     let bytes = if text.is_ascii() {
         Vec::new()
     } else {
@@ -201,7 +199,7 @@ fn tree(text: &str) -> Option<Rc<Node>> {
         ..Build::default()
     };
     Parser::new_from_str(text).load(&mut b, true).ok()?;
-    b.root
+    Some(b.docs)
 }
 
 // -------------------------------------------------------------------- values
@@ -252,6 +250,45 @@ fn is_size(t: &str) -> bool {
         .filter(|u| !u.is_empty())
         .unwrap_or(unit);
     num.parse::<f64>().is_ok() && matches!(unit, "" | "k" | "m" | "g" | "t" | "p")
+}
+
+/// `500m`, `128Mi`, `1.5`, `1e3`.
+fn is_amount(t: &str) -> bool {
+    let n = t
+        .find(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | '-' | '+'))
+        .unwrap_or(t.len());
+    let (num, unit) = t.split_at(n);
+    let power = |u: &str| u.starts_with(['e', 'E']) && u.len() > 1 && is_num(&format!("1{u}"));
+    num.parse::<f64>().is_ok()
+        && (matches!(
+            unit,
+            "" | "n"
+                | "u"
+                | "m"
+                | "k"
+                | "M"
+                | "G"
+                | "T"
+                | "P"
+                | "E"
+                | "Ki"
+                | "Mi"
+                | "Gi"
+                | "Ti"
+                | "Pi"
+                | "Ei"
+        ) || power(unit))
+}
+
+/// Written plain, YAML takes it for a number or a yes or no.
+fn reads_as_other(t: &str) -> bool {
+    let number =
+        t.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.')) && is_num(t);
+    number
+        || matches!(
+            t.to_ascii_lowercase().as_str(),
+            "true" | "false" | "yes" | "no" | "on" | "off"
+        )
 }
 
 fn one_of(t: &str, words: &[&str]) -> bool {
@@ -335,6 +372,8 @@ fn wanted(ty: &Ty) -> String {
     let mut out: Vec<String> = Vec::new();
     for k in ty {
         let w = match k {
+            Kind::Strict => "a text: put it in quotes".to_owned(),
+            Kind::Amount => "an amount, such as `500m` or `128Mi`".to_owned(),
             Kind::Text | Kind::NetMode | Kind::Mostly(_) | Kind::Name(_) => "a text".to_owned(),
             Kind::Bool => "`true` or `false`".to_owned(),
             Kind::Num => "a number".to_owned(),
@@ -359,19 +398,31 @@ fn wanted(ty: &Ty) -> String {
 // -------------------------------------------------------------------- checks
 
 /// Where a value is spoken of: its own text, or the name it belongs to.
-type Span = (usize, usize);
+pub(crate) type Span = (usize, usize);
 
-struct Check<'t> {
-    s: Scan<'t>,
+pub(crate) struct Check<'t> {
+    pub(crate) s: Scan<'t>,
+    /// Whose keys these are.
+    product: &'static str,
     /// The names of each section.
-    names: HashMap<&'static str, Vec<String>>,
+    pub(crate) names: HashMap<&'static str, Vec<String>>,
     /// What it names must be in it.
-    whole: bool,
+    pub(crate) whole: bool,
     /// Not laid over another, going by its name.
     sure: bool,
 }
 
-impl Check<'_> {
+impl<'t> Check<'t> {
+    pub(crate) fn new(text: &'t str, product: &'static str) -> Self {
+        Self {
+            s: Scan::new(text),
+            product,
+            names: HashMap::new(),
+            whole: false,
+            sure: true,
+        }
+    }
+
     fn file(&mut self, root: &Node) {
         if !matches!(root.real().val, Val::Map(_)) {
             if !matches!(root.real().val, Val::Null) {
@@ -401,7 +452,7 @@ impl Check<'_> {
         }
     }
 
-    fn span(&self, n: &Node) -> Span {
+    pub(crate) fn span(&self, n: &Node) -> Span {
         let line = self.s.line_end(n.at);
         let shown = self.s.slice(n.at, line);
         let len = match &n.val {
@@ -418,11 +469,11 @@ impl Check<'_> {
         (n.at, n.at + len.max(1))
     }
 
-    fn say(&mut self, (a, b): Span, message: impl Into<String>) {
+    pub(crate) fn say(&mut self, (a, b): Span, message: impl Into<String>) {
         self.s.say(a, b, message);
     }
 
-    fn block(&mut self, n: &Node, of: &str, own: Span) {
+    pub(crate) fn block(&mut self, n: &Node, of: &str, own: Span) {
         let Some(g) = group(of) else { return };
         let Val::Map(m) = &n.val else { return };
         for (k, v) in m {
@@ -442,6 +493,12 @@ impl Check<'_> {
                 }
                 let known: Vec<&str> = g.keys.iter().map(|k| k.name).collect();
                 match nearest(name, &known) {
+                    // Of the others a new version may know more than is known here.
+                    Some(near) if self.product != "Compose" => self.s.warn(
+                        at.0,
+                        at.1,
+                        format!("`{name}` is no key of {}; did you mean `{near}`?", g.what),
+                    ),
                     Some(near) => self.say(
                         at,
                         format!("`{name}` is no key of {}; did you mean `{near}`?", g.what),
@@ -450,7 +507,7 @@ impl Check<'_> {
                     None => self.s.warn(
                         at.0,
                         at.1,
-                        format!("Compose knows no `{name}` in {}", g.what),
+                        format!("{} knows no `{name}` in {}", self.product, g.what),
                     ),
                 }
                 continue;
@@ -554,6 +611,8 @@ impl Check<'_> {
                 Kind::Num => is_num(t),
                 Kind::Time => is_time(t),
                 Kind::Size => is_size(t),
+                Kind::Amount => is_amount(t),
+                Kind::Strict => !(matches!(n.val, Val::Scalar(_, true)) && reads_as_other(t)),
                 Kind::OneOf(w) => one_of(t, w),
                 Kind::Port => match port_wrong(t) {
                     None => true,

@@ -72,6 +72,7 @@ import {
 } from "../kit/theme";
 import { KeysPage } from "./keys";
 import { TemplatesPage } from "./templatesPage";
+import { ToolsPage } from "./toolsPage";
 
 type Tree = Record<string, unknown>;
 
@@ -134,12 +135,14 @@ interface Row {
 
 const SECTIONS = [
   "Appearance",
+  "Tools",
   "Editor",
   "Templates",
   "Keymap",
   "Accounts",
   "Git",
   "HTTP requests",
+  "Security",
   "Advanced",
   "Company policy",
 ] as const;
@@ -571,6 +574,22 @@ export function Settings() {
       ),
     },
     {
+      key: "build.library_holes",
+      section: "Security",
+      title: "Look for known holes in libraries",
+      description:
+        "Sends the names and versions of your projects' libraries to osv.dev, the open database of known security holes, when a build is loaded and once a day. Nothing else is sent.",
+      control: () => (
+        <OnOff
+          value={effective("build.library_holes") === true}
+          disabled={isLocked("build.library_holes")}
+          onPick={async (on) => {
+            if (await savePref("build.library_holes", on)) void refetch();
+          }}
+        />
+      ),
+    },
+    {
       key: "editor.keymap",
       section: "Keymap",
       title: "Keymap",
@@ -624,7 +643,7 @@ export function Settings() {
     );
   });
 
-  const ownPage = () => !query() && ["Accounts", "Templates"].includes(section());
+  const ownPage = () => !query() && ["Accounts", "Templates", "Tools"].includes(section());
   const rows = createMemo(() => {
     const q = query().trim().toLowerCase();
     const all = [...known, ...advanced()];
@@ -668,6 +687,9 @@ export function Settings() {
         <div class="prefs-list scroll">
           <Show when={section() === "Accounts" && !query()}>
             <KeysPage />
+          </Show>
+          <Show when={section() === "Tools" && !query()}>
+            <ToolsPage locked={isLocked("ui.tools")} />
           </Show>
           <Show when={section() === "Templates" && !query()}>
             <TemplatesPage locked={isLocked("editor.templates")} />

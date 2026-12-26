@@ -5452,6 +5452,7 @@ dependencies = [
  "arboard",
  "core-product",
  "core-settings",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

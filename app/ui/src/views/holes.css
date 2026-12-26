@@ -1,0 +1,60 @@
+/* Known holes in libraries */
+.holes-view .select {
+  width: auto;
+  max-width: 260px;
+}
+.holes-filter {
+  flex: 0 1 240px;
+  min-width: 80px;
+}
+.holes-how {
+  flex: none;
+  width: 64px;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.holes-how.critical,
+.holes-how.high {
+  color: var(--c-danger);
+}
+.holes-how.moderate {
+  color: var(--c-warn);
+}
+.holes-note {
+  display: flex;
+  gap: var(--sp-3);
+}
+.holes-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-4) var(--sp-4);
+}
+.holes-one {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.holes-one p {
+  flex: 1 0 100%;
+  margin: 0;
+}
+.holes-ask {
+  max-width: 560px;
+  padding: var(--sp-5);
+}
+.holes-end {
+  flex: none;
+  white-space: nowrap;
+}
+.holes-note {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+}
+.holes-view .box-name {
+  max-width: none;
+  flex: 0 1 auto;
+}

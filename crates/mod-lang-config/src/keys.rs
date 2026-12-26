@@ -1,5 +1,6 @@
-//! What Compose knows of its files (`compose.keys`), read once when the first
-//! such file is looked at.
+//! What is known of files with fixed keys: Compose, Kubernetes, GitHub
+//! workflows and OpenAPI (`*.keys`), each read once when the first such file is
+//! looked at.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -8,10 +9,14 @@ use std::sync::LazyLock;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
     Text,
+    /// A text that YAML must not take for a number or a yes.
+    Strict,
     Bool,
     Num,
     Time,
     Size,
+    /// `500m`, `128Mi`, `2`.
+    Amount,
     Null,
     Any,
     /// Names with plain values, or a list of `NAME=value`.
@@ -58,11 +63,26 @@ impl Group {
     }
 }
 
-static KEYS: LazyLock<HashMap<&'static str, Group>> =
-    LazyLock::new(|| read(include_str!("compose.keys")).0);
+type Groups = LazyLock<HashMap<&'static str, Group>>;
+static COMPOSE: Groups = LazyLock::new(|| read(include_str!("compose.keys")).0);
+static KUBE: Groups = LazyLock::new(|| read(include_str!("kube.keys")).0);
+static WORKFLOW: Groups = LazyLock::new(|| read(include_str!("workflow.keys")).0);
+static OPENAPI: Groups = LazyLock::new(|| read(include_str!("openapi.keys")).0);
 
+/// A group by its name; the letter before `/` says whose it is.
 pub(crate) fn group(name: &str) -> Option<&'static Group> {
-    KEYS.get(name)
+    match name.split_once('/').map(|(of, _)| of) {
+        None => &COMPOSE,
+        Some("k") => &KUBE,
+        Some("w") => &WORKFLOW,
+        Some(_) => &OPENAPI,
+    }
+    .get(name)
+}
+
+/// The name of a group as it is kept, for one put together.
+pub(crate) fn name_of(name: &str) -> Option<&'static str> {
+    KUBE.get_key_value(name).map(|(k, _)| *k)
 }
 
 /// The groups, and the lines that could not be read (none: a test looks).
@@ -131,6 +151,8 @@ fn one(t: &'static str) -> Option<(Kind, &'static str)> {
     let words = |w: &'static str| w.split(',').collect();
     let kind = match word {
         "text" => Kind::Text,
+        "string" => Kind::Strict,
+        "amount" => Kind::Amount,
         "bool" => Kind::Bool,
         "num" => Kind::Num,
         "time" => Kind::Time,
@@ -171,20 +193,39 @@ mod tests {
                 }
             }
         }
-        let (all, bad) = read(include_str!("compose.keys"));
-        assert_eq!(bad, Vec::<&str>::new());
-        let mut used = vec!["file"];
-        for g in all.values() {
-            assert!(!g.what.is_empty() && !g.keys.is_empty());
-            for k in &g.keys {
-                blocks(&k.ty, &mut used);
+        for text in [
+            include_str!("compose.keys"),
+            include_str!("kube.keys"),
+            include_str!("workflow.keys"),
+            include_str!("openapi.keys"),
+        ] {
+            complete(text);
+        }
+        fn complete(text: &'static str) {
+            let (all, bad) = read(text);
+            assert_eq!(bad, Vec::<&str>::new());
+            // A whole file, and each kind of manifest.
+            let mut used: Vec<&str> = all
+                .keys()
+                .filter(|n| {
+                    n.ends_with("file")
+                        || **n == "k/some"
+                        || n.starts_with("k/") && n[2..].starts_with(char::is_uppercase)
+                })
+                .copied()
+                .collect();
+            for g in all.values() {
+                assert!(!g.what.is_empty() && !g.keys.is_empty());
+                for k in &g.keys {
+                    blocks(&k.ty, &mut used);
+                }
             }
-        }
-        for name in &used {
-            assert!(all.contains_key(name), "{name}");
-        }
-        for name in all.keys() {
-            assert!(used.contains(name), "{name} is not used");
+            for name in &used {
+                assert!(all.contains_key(name), "{name}");
+            }
+            for name in all.keys() {
+                assert!(used.contains(name), "{name} is not used");
+            }
         }
     }
 }

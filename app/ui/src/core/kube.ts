@@ -27,7 +27,7 @@ export interface Connection {
   missing: boolean;
   usual_namespace?: string;
 }
-export type Tab = "work" | "network" | "config" | "events" | "connections";
+export type Tab = "work" | "pods" | "network" | "config" | "limits" | "events" | "connections";
 export const ALL = "*";
 
 // --- which one is looked at -------------------------------------------------------

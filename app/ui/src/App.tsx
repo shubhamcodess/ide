@@ -26,6 +26,7 @@ import { Dock } from "./shell/Dock";
 import { DragLabel } from "./shell/DragLabel";
 import { Hints } from "./shell/Hints";
 import { LensView, NodeView, PhoneShell } from "./shell/Layout";
+import { useMenus } from "./shell/MenuBar";
 import { Palette } from "./shell/Palette";
 import { PlaceSheet } from "./shell/PlaceSheet";
 import { Search } from "./shell/Search";
@@ -176,6 +177,7 @@ export default function App() {
     const root = ws()?.root;
     if (root) void loadReview(root);
   });
+  useMenus();
   onMount(() => {
     if (!ws() && !localStorage.getItem("ui.started")) setPage("start");
     window.addEventListener("contextmenu", onContextMenu);

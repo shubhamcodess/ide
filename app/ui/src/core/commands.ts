@@ -1293,6 +1293,12 @@ export function commands(): Command[] {
       category: "View",
       run: notificationsPicker,
     },
+    {
+      id: "tools.choose",
+      title: "Choose tools: which there are, and where",
+      category: "Preferences",
+      run: () => openSettings("Tools"),
+    },
     { id: "ui.keymap.pick", title: "Keymap", category: "Preferences", run: keymapPicker },
     {
       id: "ui.focus.nextStack",

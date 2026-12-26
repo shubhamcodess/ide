@@ -14,6 +14,8 @@ export interface MenuItem {
   meta?: string;
   /** A command id: shows its key, and runs it unless `run` says what to do. */
   command?: string;
+  /** A key that is not in the keymap: the system's own, such as that of Copy. */
+  keys?: string;
   run?: () => void;
   disabled?: boolean;
   /** Why it is disabled, shown on hover. */

@@ -1,0 +1,214 @@
+# What an OpenAPI description of version 3 has, in the form of `compose.keys`.
+
+[o/file] an OpenAPI description
+openapi! text -- The version of the format, `3.1.0`
+info! {o/info} -- Its title and version
+servers [{o/server}] -- Where it can be reached
+paths <{o/path}|null> -- The addresses and what can be done there
+webhooks <{o/path}> -- Calls the other way
+components {o/components} -- Parts that are used by name
+security [<any>] -- Which sign-in is needed
+tags [{o/tag}] -- Groups of operations
+externalDocs {o/docs} -- More to read
+jsonSchemaDialect text -- The rules its schemas follow
+
+[o/info] `info`
+title! text -- Its name
+version! text -- Its own version
+summary text -- In a few words
+description text -- In more words
+termsOfService text -- A link
+contact any -- Whom to ask
+license any -- Its licence
+
+[o/server] a server
+url! text -- Its address
+description text -- What it is
+name text -- Its name
+variables <any> -- The parts of the address that change
+
+[o/tag] a tag
+name! text -- Its name
+description text -- What it groups
+summary text -- In a few words
+parent text -- The tag above it
+kind text -- What sort of tag
+externalDocs {o/docs} -- More to read
+
+[o/docs] `externalDocs`
+url! text -- The link
+description text -- What is there
+
+[o/path] a path
+get {o/operation} -- Reads
+post {o/operation} -- Makes something or does something
+put {o/operation} -- Puts something in place
+patch {o/operation} -- Changes a part
+delete {o/operation} -- Removes
+head {o/operation} -- As `get`, only the headers
+options {o/operation} -- What is allowed
+trace {o/operation} -- Sends back what came
+query {o/operation} -- Reads, with a body
+additionalOperations any -- Other methods
+parameters [{o/parameter}] -- For all of its operations
+summary text -- In a few words
+description text -- In more words
+servers [{o/server}] -- Other servers for this path
+$ref text -- Described elsewhere
+
+[o/operation] an operation
+operationId text -- Its name in code
+summary text -- In a few words
+description text -- In more words
+tags [text] -- The groups it belongs to
+parameters [{o/parameter}] -- What it is given in address and headers
+requestBody {o/body} -- What it is sent
+responses <{o/response}> -- What it answers, by status
+security [<any>] -- Which sign-in is needed
+deprecated bool -- It should not be used any more
+servers [{o/server}] -- Other servers for it
+callbacks any -- Calls back to who asked
+externalDocs {o/docs} -- More to read
+
+[o/parameter] a parameter
+name text -- Its name
+in =path,query,header,cookie,querystring -- Where it is
+required bool -- It must be there; always so in a path
+description text -- What it is
+schema {o/schema}|bool -- What it looks like
+example any -- One value
+examples any -- Several values
+deprecated bool -- It should not be used any more
+allowEmptyValue bool -- It may be empty
+allowReserved bool -- Special characters stay as they are
+style =simple,form,label,matrix,spaceDelimited,pipeDelimited,deepObject,cookie -- How lists and objects are written
+explode bool -- Each value on its own
+content <{o/media}> -- What it looks like, by media type
+$ref text -- Described elsewhere
+
+[o/body] a request body
+content <{o/media}> -- What it looks like, by media type
+description text -- What it is
+required bool -- It must be there
+$ref text -- Described elsewhere
+
+[o/media] a media type
+schema {o/schema}|bool -- What it looks like
+itemSchema {o/schema}|bool -- What each part of a stream looks like
+example any -- One example
+examples any -- Several examples
+encoding any -- How parts are written
+prefixEncoding any -- How parts are written
+itemEncoding any -- How parts are written
+$ref text -- Described elsewhere
+
+[o/response] a response
+description text -- What it means
+summary text -- In a few words
+content <{o/media}> -- What it looks like, by media type
+headers <{o/header}> -- Its headers
+links any -- What can be done next
+$ref text -- Described elsewhere
+
+[o/header] a header
+description text -- What it is
+required bool -- It must be there
+schema {o/schema}|bool -- What it looks like
+example any -- One value
+examples any -- Several values
+deprecated bool -- It should not be used any more
+style text -- How it is written
+explode bool -- Each value on its own
+content <{o/media}> -- By media type
+$ref text -- Described elsewhere
+
+[o/components] `components`
+schemas <{o/schema}|bool> -- What data looks like
+responses <{o/response}> -- Answers
+parameters <{o/parameter}> -- Parameters
+requestBodies <{o/body}> -- Request bodies
+headers <{o/header}> -- Headers
+securitySchemes <{o/security}> -- Ways to sign in
+examples any -- Examples
+links any -- Links
+callbacks any -- Calls back
+pathItems <{o/path}> -- Paths
+mediaTypes <{o/media}> -- Media types
+
+[o/security] a sign-in
+type =apiKey,http,oauth2,openIdConnect,mutualTLS -- How
+description text -- What it is
+name text -- The name of the key
+in =query,header,cookie -- Where the key is
+scheme ~bearer,basic -- For `http`
+bearerFormat ~JWT -- What the token looks like
+flows any -- For `oauth2`
+openIdConnectUrl text -- For `openIdConnect`
+oauth2MetadataUrl text -- For `oauth2`
+deprecated bool -- It should not be used any more
+$ref text -- Described elsewhere
+
+[o/schema] a schema
+type =string,integer,number,boolean,object,array,null|[=string,integer,number,boolean,object,array,null] -- What it is
+format ~date,date-time,email,uuid,uri,int32,int64,float,double,byte,binary,password -- What it is more exactly
+properties <{o/schema}|bool> -- The fields of an object
+required [text]|bool -- The fields that must be there
+items {o/schema}|bool -- What is in a list
+additionalProperties {o/schema}|bool -- What other fields may be
+enum [any] -- One of these
+const any -- Only this
+default any -- When nothing is given
+description text -- What it is
+title text -- Its name
+example any -- One example
+examples any -- Several examples
+nullable bool -- It may be null (3.0)
+allOf [{o/schema}|bool] -- All of these
+anyOf [{o/schema}|bool] -- At least one of these
+oneOf [{o/schema}|bool] -- Exactly one of these
+not {o/schema}|bool -- Not this
+discriminator any -- Which field says what it is
+minimum num -- At least
+maximum num -- At most
+exclusiveMinimum num|bool -- More than
+exclusiveMaximum num|bool -- Less than
+multipleOf num -- A multiple of
+minLength num -- The shortest
+maxLength num -- The longest
+pattern text -- The form, as a regular expression
+minItems num -- The fewest
+maxItems num -- The most
+uniqueItems bool -- Each only once
+minProperties num -- The fewest fields
+maxProperties num -- The most fields
+readOnly bool -- Only in answers
+writeOnly bool -- Only in requests
+deprecated bool -- It should not be used any more
+externalDocs {o/docs} -- More to read
+xml any -- How it is written as XML
+$ref text -- Described elsewhere
+$defs any -- Schemas of its own
+$id text -- Its address
+$schema text -- The rules it follows
+$anchor text -- A name to refer to
+$comment text -- A note
+$dynamicRef text -- Described elsewhere
+$dynamicAnchor text -- A name to refer to
+$vocabulary any -- The words it uses
+if any -- When this fits
+then any -- This as well
+else any -- Otherwise this
+prefixItems any -- The first of a list
+contains any -- One in the list
+minContains num -- How many of them at least
+maxContains num -- How many of them at most
+patternProperties any -- Fields by the form of their name
+propertyNames any -- What names may look like
+dependentRequired any -- Fields that need others
+dependentSchemas any -- Fields that bring more
+unevaluatedProperties any -- What else may be
+unevaluatedItems any -- What else may be
+contentEncoding text -- How a text is packed
+contentMediaType text -- What a text holds
+contentSchema any -- What a text holds
+definitions any -- Schemas of its own

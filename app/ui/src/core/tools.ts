@@ -1,0 +1,195 @@
+/**
+ * Where the tools live (D-249). Each belongs to a group, and a group is one
+ * icon at a window edge: its tools are the tabs of its panel. The person can
+ * switch tools off, give one an icon of its own, and move a group elsewhere.
+ * A new tool joins a group here and needs no room on the strips.
+ */
+import { createSignal } from "solid-js";
+import type { IconName } from "../kit/icons";
+import { VIEW_TYPES } from "../views/registry";
+import { type DockPlace, moveView, openView, placing, ws } from "./layout";
+import { savePref } from "./prefs";
+
+export interface ToolGroup {
+  id: string;
+  title: string;
+  icon: IconName;
+  place: DockPlace;
+  tools: string[];
+}
+export const GROUPS: ToolGroup[] = [
+  {
+    id: "project",
+    title: "Project",
+    icon: "folder",
+    place: { side: "left", group: "top" },
+    tools: ["files", "find", "bookmarks"],
+  },
+  {
+    id: "git",
+    title: "Git",
+    icon: "branch",
+    place: { side: "left", group: "top" },
+    tools: ["changes", "pulls", "log", "review"],
+  },
+  {
+    id: "run",
+    title: "Run and test",
+    icon: "play",
+    place: { side: "left", group: "bottom" },
+    tools: ["run", "debugger", "tests", "coverage", "performance"],
+  },
+  {
+    id: "checks",
+    title: "Problems",
+    icon: "alert",
+    place: { side: "left", group: "bottom" },
+    tools: ["problems", "todo", "holes", "references", "refactoring"],
+  },
+  {
+    id: "shell",
+    title: "Terminal",
+    icon: "terminal",
+    place: { side: "left", group: "bottom" },
+    tools: ["terminal"],
+  },
+  {
+    id: "code",
+    title: "Code",
+    icon: "outline",
+    place: { side: "right", group: "top" },
+    tools: ["structure", "spring", "hierarchy"],
+  },
+  {
+    id: "services",
+    title: "Services",
+    icon: "services",
+    place: { side: "right", group: "bottom" },
+    tools: ["containers", "kube", "database", "kafka", "request"],
+  },
+];
+/** These show themselves when there is something in them. */
+const LATER = new Set(["coverage", "references", "refactoring", "hierarchy", "review"]);
+
+export interface ToolChoice {
+  /** Tools that are switched off. */
+  off: string[];
+  /** Tools with an icon of their own. */
+  own: string[];
+  /** Groups, and tools with their own icon, that were moved. */
+  places: Record<string, DockPlace>;
+}
+const NONE: ToolChoice = { off: [], own: [], places: {} };
+/** Kept here as well, so that the strips do not change after the first paint. */
+const KEPT = "ui.tools";
+
+const known = (x: unknown) =>
+  Array.isArray(x) ? x.filter((t): t is string => typeof t === "string" && t in VIEW_TYPES) : [];
+const isPlace = (p: unknown): p is DockPlace => {
+  const at = p as Partial<DockPlace> | null;
+  return /^(left|right)$/.test(at?.side ?? "") && /^(top|bottom)$/.test(at?.group ?? "");
+};
+/** What is stored, as far as it makes sense. */
+export function choiceFrom(v: unknown): ToolChoice {
+  const x = (v ?? {}) as Partial<Record<keyof ToolChoice, unknown>>;
+  const places = Object.entries((x.places ?? {}) as object).filter(([, p]) => isPlace(p));
+  return { off: known(x.off), own: known(x.own), places: Object.fromEntries(places) };
+}
+function kept(): unknown {
+  try {
+    return JSON.parse(localStorage.getItem(KEPT) ?? "null");
+  } catch {
+    return null;
+  }
+}
+const [choice, setChoice] = createSignal<ToolChoice>(choiceFrom(kept()));
+
+export { choice };
+export function loadTools(v: unknown) {
+  const next = choiceFrom(v);
+  localStorage.setItem(KEPT, JSON.stringify(next));
+  setChoice(next);
+}
+async function save(next: ToolChoice) {
+  const before = choice();
+  loadTools(next);
+  if (!(await savePref("ui.tools", next))) loadTools(before);
+}
+
+export const isOn = (type: string) => !choice().off.includes(type);
+export const hasOwn = (type: string) => choice().own.includes(type);
+const flip = (list: string[], x: string, on: boolean) =>
+  on ? [...new Set([...list, x])] : list.filter((y) => y !== x);
+export const switchTool = (type: string, on: boolean) =>
+  save({ ...choice(), off: flip(choice().off, type, !on) });
+export const giveIcon = (type: string, own: boolean) =>
+  save({ ...choice(), own: flip(choice().own, type, own) });
+export const resetTools = () => save(NONE);
+
+const homeOf = (type: string) => GROUPS.find((g) => g.tools.includes(type));
+/** The group whose panel a tool is in; one with its own icon is alone in it. */
+export function groupOf(type: string): ToolGroup | undefined {
+  const g = homeOf(type);
+  const t = VIEW_TYPES[type];
+  if (!g || !t || !hasOwn(type)) return g;
+  return { id: type, title: t.title, icon: t.icon, place: placeOf(g), tools: [type] };
+}
+export const placeOf = (g: ToolGroup): DockPlace => choice().places[g.id] ?? g.place;
+
+/** The tools of a group that have a tab: switched on, and with something to show. */
+export function toolsOf(g: ToolGroup): string[] {
+  return g.tools.filter(
+    (t) => isOn(t) && (g.id === t || !hasOwn(t)) && (!LATER.has(t) || isOpen(t)),
+  );
+}
+export const isOpen = (type: string) =>
+  Object.values(ws()?.views ?? {}).some((v) => v.type === type);
+
+/** The icons at the edges: groups with a tool in them, then tools of their own. */
+export function strip(): ToolGroup[] {
+  const own = choice().own.filter((t) => isOn(t) || isOpen(t));
+  return GROUPS.flatMap((g) => {
+    const mine = own.filter((t) => g.tools.includes(t)).flatMap((t) => groupOf(t) ?? []);
+    const there = g.tools.some((t) => !hasOwn(t) && (isOn(t) ? !LATER.has(t) : isOpen(t)));
+    return there ? [g, ...mine] : mine;
+  });
+}
+
+/** The stack a tool opens in: the lower half of an edge opens in the tray. */
+export function stackFor(type: string): string | undefined {
+  const g = groupOf(type);
+  if (!g) return undefined;
+  const place = placeOf(g);
+  if (place.group === "bottom") return "bottom";
+  return VIEW_TYPES[type]?.home === "bottom" && g.id !== type ? "bottom" : place.side;
+}
+placing.stack = stackFor;
+placing.together = (a, b) => groupOf(a)?.id === groupOf(b)?.id;
+
+/** Moves an icon, and what is open of it along. */
+export async function moveGroup(id: string, place: DockPlace) {
+  await save({ ...choice(), places: { ...choice().places, [id]: place } });
+  for (const v of Object.values(ws()?.views ?? {})) {
+    const to = groupOf(v.type)?.id === id ? stackFor(v.type) : undefined;
+    if (to) moveView(v.id, to);
+  }
+}
+
+/** The tool of each group that was in front last. */
+const last = new Map<string, string>();
+export const wasFront = (type: string) => {
+  const g = groupOf(type);
+  if (g) last.set(g.id, type);
+};
+export function frontOf(g: ToolGroup): string {
+  const was = last.get(g.id);
+  if (was && g.tools.includes(was) && (isOpen(was) || isOn(was))) return was;
+  return g.tools.find(isOpen) ?? toolsOf(g)[0] ?? g.tools[0] ?? "";
+}
+export function openTool(type: string) {
+  if (type === "terminal" && !isOpen(type)) {
+    void import("../editor/terminal").then((m) => m.newTerminal());
+    return;
+  }
+  openView(type, { singleton: true, where: stackFor(type) ?? VIEW_TYPES[type]?.home });
+}

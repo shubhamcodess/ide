@@ -9,6 +9,7 @@
 //!
 //! Only the public plugin contract is used (rule M2).
 
+mod around;
 pub mod config;
 mod forward;
 mod logs;
@@ -38,6 +39,7 @@ pub const COMMANDS: &[&str] = &[
     "kube.namespaces",
     "kube.overview",
     "kube.things",
+    "kube.around",
     "kube.text",
     "kube.data",
     "kube.log.open",

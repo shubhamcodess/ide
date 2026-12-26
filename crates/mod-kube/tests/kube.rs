@@ -40,6 +40,10 @@ case "$*" in
   "top pods"*) echo 'api-1 5m 20Mi' ;;
   "get secrets"*) printf 'shop\tdb\tOpaque\t2026-01-01T00:00:00Z\tpassword user \n' ;;
   "get configmaps"*) echo '{"items":[{"kind":"ConfigMap","metadata":{"name":"app","namespace":"shop"},"data":{"a":"1"}}]}' ;;
+  "get deployment.apps/api -o json"*) echo '{"kind":"Deployment","metadata":{"name":"api"},"spec":{"template":{"metadata":{"labels":{"app":"api"}},"spec":{"containers":[{"name":"app","resources":{"limits":{"memory":"1Gi"}}}]}}}}' ;;
+  "get services,"*) echo '{"items":[{"kind":"Service","metadata":{"name":"api"},"spec":{"selector":{"app":"api"}}},{"kind":"Service","metadata":{"name":"mail"},"spec":{"selector":{"app":"mail"}}}]}'; echo 'Error from server (Forbidden): networkpolicies is forbidden' >&2; exit 1 ;;
+  "get resourcequotas,"*) echo '{"items":[{"kind":"ResourceQuota","metadata":{"name":"q"},"status":{"hard":{"pods":"10"},"used":{"pods":"3"}}}]}' ;;
+  "get events"*) echo '{"items":[{"kind":"Event","metadata":{"name":"a"},"involvedObject":{"kind":"ReplicaSet","name":"api-7d9"},"lastTimestamp":"2026-01-01T00:00:00Z"},{"kind":"Event","metadata":{"name":"b"},"involvedObject":{"kind":"Pod","name":"mail-1"},"lastTimestamp":"2026-01-01T00:00:01Z"}]}' ;;
   "get secret/db"*) printf 'opened' ;;
   "logs "*) printf '[pod/api-1/app] 2026-01-01T00:00:00.1Z one\n[pod/api-1/app] 2026-01-01T00:00:00.2Z two\n' ;;
   "port-forward pod/gone"*) echo 'Error from server (NotFound): pods "gone" not found' >&2; exit 1 ;;
@@ -254,6 +258,35 @@ async fn what_runs_is_seen_and_changes_come_by_themselves() {
     for word in ["delete", "apply", "patch", "scale", "edit", "create"] {
         assert!(!told.contains(word), "{word} was asked");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_stands_around_a_workload_and_what_happened_to_it() {
+    let t = Trial::start().await;
+    t.saved().await;
+    let about = |what: &str| json!({"connection": "Shop test", "namespace": "shop", "kind": "Deployment", "name": "api", "what": what});
+    let n = t.call("kube.around", about("network")).await;
+    assert_eq!(n["services"].as_array().unwrap().len(), 1, "{n}");
+    assert_eq!(n["services"][0]["name"], "api");
+    // What one may not see is said beside what one may.
+    assert!(n["notes"][0].as_str().unwrap().contains("networkpolicies"));
+    let l = t.call("kube.around", about("limits")).await;
+    assert_eq!(l["containers"][0]["may"]["memory"], "1Gi");
+    assert_eq!(l["space"][0]["used"]["pods"], "3");
+    assert_eq!(l["notes"], json!([]));
+    assert!(t.ask("kube.around", about("secrets")).await.is_err());
+
+    let events = |of: Value| json!({"connection": "Shop test", "namespace": "shop", "part": "events", "of": of});
+    let all = t.call("kube.things", events(json!([]))).await;
+    assert_eq!(all["things"].as_array().unwrap().len(), 2);
+    let own = t
+        .call(
+            "kube.things",
+            events(json!([{"kind": "Deployment", "name": "api"}])),
+        )
+        .await;
+    let own = own["things"].as_array().unwrap();
+    assert_eq!((own.len(), &own[0]["of"]["name"]), (1, &json!("api-7d9")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

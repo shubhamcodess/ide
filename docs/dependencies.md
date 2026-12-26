@@ -97,6 +97,13 @@ Compressed sizes are what ships in the production build (gzip). Dev-only package
 | arboard 3 (without pictures) | copying and pasting text through the system clipboard (OS function only, D-172) | MIT/Apache-2.0 |
 | tauri-build 2 (build) | generates the shell's context from `tauri.conf.json`, itself written from `core-product` | MIT/Apache-2.0 |
 | tauri-plugin-dialog 2 | native folder picker (OS function only, D-093) | MIT/Apache-2.0 |
+| serde 1 | reads the description of the menus that the page sends (D-250); in the lock file already | MIT/Apache-2.0 |
 | tauri-plugin-single-instance 2 | a second launch focuses the running window (§24.2) | MIT/Apache-2.0 |
 
 Build tool needed on the machine: `cmake` (librdkafka in `mod-kafka`).
+
+## Services on the internet
+
+| Service | Why | Terms |
+|---|---|---|
+| api.osv.dev | known security holes of libraries, only when switched on; names and versions of libraries are sent (ADR-0089) | open data, CC-BY 4.0 for most sources |

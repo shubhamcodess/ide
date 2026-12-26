@@ -243,6 +243,60 @@ pub fn workload(o: &Value) -> Value {
     Value::Object(m)
 }
 
+/// One rule of a network policy: who, and which ports. Empty means anybody, any.
+fn rule(r: &Value, peer: &str) -> Value {
+    let who: Vec<String> = list(r, peer)
+        .iter()
+        .map(|p| {
+            if let Some(b) = p["ipBlock"].as_object() {
+                let but: Vec<&str> = list(&p["ipBlock"], "/except")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let range = b.get("cidr").and_then(Value::as_str).unwrap_or("");
+                return if but.is_empty() {
+                    range.to_owned()
+                } else {
+                    format!("{range} but not {}", but.join(", "))
+                };
+            }
+            let words = |v: &Value, all: &str, some: &str| {
+                let sel = selector(v);
+                if sel.is_empty() {
+                    all.to_owned()
+                } else {
+                    format!("{some} {sel}")
+                }
+            };
+            match (
+                p["namespaceSelector"].is_object(),
+                p["podSelector"].is_object(),
+            ) {
+                (true, true) => format!(
+                    "{} in {}",
+                    words(&p["podSelector"], "all pods", "pods"),
+                    words(&p["namespaceSelector"], "all namespaces", "namespaces")
+                ),
+                (true, false) => words(&p["namespaceSelector"], "all namespaces", "namespaces"),
+                _ => words(&p["podSelector"], "all pods here", "pods"),
+            }
+        })
+        .collect();
+    let ports: Vec<String> = list(r, "/ports")
+        .iter()
+        .map(|p| {
+            let port = p["port"]
+                .as_str()
+                .map_or_else(|| n(p, "/port").to_string(), str::to_owned);
+            match s(p, "/protocol") {
+                "" | "TCP" => port,
+                other => format!("{port} {other}"),
+            }
+        })
+        .collect();
+    json!({"who": who, "ports": ports})
+}
+
 /// Things that are listed when their part of the window is open.
 #[must_use]
 pub fn thing(o: &Value) -> Value {
@@ -276,6 +330,73 @@ pub fn thing(o: &Value) -> Value {
                 })
                 .collect();
             put(&mut m, "outside", json!(outside));
+            put(
+                &mut m,
+                "selector",
+                selector(&json!({"matchLabels": o["spec"]["selector"]})),
+            );
+        }
+        "NetworkPolicy" => {
+            let sel = &o["spec"]["podSelector"];
+            put(&mut m, "selector", selector(sel));
+            let types: Vec<&str> = list(o, "/spec/policyTypes")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            // Without a word about it, it speaks of what comes in, and of what goes out if it says so.
+            for (key, word, own, peer, usual) in [
+                ("in", "Ingress", "/spec/ingress", "/from", true),
+                (
+                    "out",
+                    "Egress",
+                    "/spec/egress",
+                    "/to",
+                    o.pointer("/spec/egress").is_some(),
+                ),
+            ] {
+                if types.contains(&word) || (types.is_empty() && usual) {
+                    let rules: Vec<Value> = list(o, own).iter().map(|r| rule(r, peer)).collect();
+                    m.insert(key.into(), json!(rules));
+                }
+            }
+        }
+        "ResourceQuota" => {
+            let hard = if o["status"]["hard"].is_object() {
+                &o["status"]["hard"]
+            } else {
+                &o["spec"]["hard"]
+            };
+            m.insert("hard".into(), hard.clone());
+            m.insert("used".into(), o["status"]["used"].clone());
+        }
+        "LimitRange" => {
+            m.insert("limits".into(), o["spec"]["limits"].clone());
+        }
+        "HorizontalPodAutoscaler" => {
+            m.insert(
+                "of".into(),
+                json!({"kind": s(o, "/spec/scaleTargetRef/kind"), "name": s(o, "/spec/scaleTargetRef/name")}),
+            );
+            m.insert("min".into(), json!(n(o, "/spec/minReplicas").max(1)));
+            m.insert("max".into(), json!(n(o, "/spec/maxReplicas")));
+            m.insert("now".into(), json!(n(o, "/status/currentReplicas")));
+            m.insert("want".into(), json!(n(o, "/status/desiredReplicas")));
+            let by: Vec<Value> = list(o, "/spec/metrics")
+                .iter()
+                .map(|x| {
+                    let name = s(x, "/resource/name");
+                    let now = list(o, "/status/currentMetrics")
+                        .iter()
+                        .find(|c| !name.is_empty() && s(c, "/resource/name") == name)
+                        .and_then(|c| c.pointer("/resource/current/averageUtilization"));
+                    json!({
+                        "name": if name.is_empty() { s(x, "/type") } else { name },
+                        "aim": x.pointer("/resource/target/averageUtilization"),
+                        "now": now,
+                    })
+                })
+                .collect();
+            put(&mut m, "by", by);
         }
         "Ingress" => {
             let tls: Vec<&str> = list(o, "/spec/tls")

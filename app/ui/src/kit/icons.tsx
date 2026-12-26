@@ -1,110 +1,271 @@
-// One inline icon set: 24-unit grid, stroke 1.6, square caps, miter joins (docs/ui.md §8).
+/**
+ * The app's own icons (docs/ui.md §8): a 24-unit grid, thin lines with round
+ * ends and corners, and one soft second tone on the part that says what it is.
+ * The parts that come back in many are in shapes.ts.
+ */
+import {
+  box,
+  CUBE,
+  CUBE_EDGES,
+  CYLINDER,
+  CYLINDER_TOP,
+  FOLDER,
+  PAGE,
+  PAGE_FOLD,
+  ring,
+  TRIANGLE,
+} from "./shapes";
+
+/** Lines, and the soft tone where there is one. */
+type Drawing = string | readonly [line: string, soft: string];
+
+const DISC = ring(12, 12, 8.75);
+const PERSON = `${ring(12, 8, 3.75)}M5 20v-.8a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v.8`;
+const PERSON_SOFT = `${ring(12, 8, 3.75)}M5 20.5v-1.3a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1.3z`;
+const TILES = [
+  box(3.75, 3.75, 7, 7),
+  box(13.25, 3.75, 7, 7),
+  box(3.75, 13.25, 7, 7),
+  box(13.25, 13.25, 7, 7),
+];
+const PLAY =
+  "M7.5 5.6a1.6 1.6 0 0 1 2.4-1.4l9.6 6.4a1.6 1.6 0 0 1 0 2.8l-9.6 6.4a1.6 1.6 0 0 1-2.4-1.4z";
+const WINDOW = box(3, 4.25, 18, 15.5, 2.5);
+const SHIELD =
+  "M11.3 3.2a2 2 0 0 1 1.4 0l5.5 2a1.7 1.7 0 0 1 1.1 1.6v4.9c0 4.4-2.9 7.4-6.6 8.9a2 2 0 0 1-1.4 0c-3.7-1.5-6.6-4.5-6.6-8.9V6.8a1.7 1.7 0 0 1 1.1-1.6z";
+const BELL =
+  "M6.2 10.2a5.8 5.8 0 0 1 11.6 0c0 3 .7 4.6 1.6 5.7a1 1 0 0 1-.8 1.6H5.4a1 1 0 0 1-.8-1.6c.9-1.1 1.6-2.7 1.6-5.7z";
+const STEP_DOT = ring(12, 19, 1.9);
+
 const PATHS = {
-  search: "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20",
-  clock: "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16zM12 8v4l3 2",
-  layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
-  compare: "M3 4h7v16H3zM14 4h7v16h-7zM5.5 9h2M5.5 13h2M16.5 9h2M16.5 13h2",
-  class: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM15 9.5a3.8 3.8 0 1 0 0 5",
+  search: [`${ring(10.5, 10.5, 6.25)}M15.2 15.2L20 20`, ring(10.5, 10.5, 6.25)],
+  clock: [`${DISC}M12 7.5V12l3 2`, DISC],
+  layers: [
+    "M12 3.5l8.5 4.6L12 12.7 3.5 8.1zM3.5 12.2l8.5 4.6 8.5-4.6M3.5 16.2l8.5 4.6 8.5-4.6",
+    "M12 3.5l8.5 4.6L12 12.7 3.5 8.1z",
+  ],
+  compare: [
+    `${box(3, 4, 7.5, 16)}${box(13.5, 4, 7.5, 16)}M5.8 8.5h2M5.8 12h2M16.2 8.5h2M16.2 12h2`,
+    box(13.5, 4, 7.5, 16),
+  ],
+  class: [`${DISC}M14.9 9.4a3.8 3.8 0 1 0 0 5.2`, DISC],
   markup: "M8 7l-5 5 5 5M16 7l5 5-5 5",
-  database:
-    "M12 4c-4.5 0-7 1.2-7 2.7v10.6c0 1.5 2.5 2.7 7 2.7s7-1.2 7-2.7V6.7C19 5.2 16.5 4 12 4zM5 6.7c0 1.5 2.5 2.7 7 2.7s7-1.2 7-2.7",
-  outside: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
-  link: "M9 15l6-6M10 6l2-2a4 4 0 0 1 6 6l-2 2M14 18l-2 2a4 4 0 0 1-6-6l2-2",
-  page: "M4 5h6l2 2 2-2h6v13h-6l-2 2-2-2H4zM12 7v13",
-  file: "M14 3H6v18h12V7zM14 3v4h4",
-  folder: "M3 6h6l2 2h10v11H3z",
-  terminal: "M4 5h16v14H4zM7 9l3 3-3 3M12 15h5",
-  agent: "M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7zM5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2",
-  list: "M4 6h16M4 12h16M4 18h10",
-  outline: "M4 6h16M8 12h12M8 18h12",
-  alert: "M12 4l9 16H3zM12 10v4M12 17v1",
-  copy: "M9 8h11v13H9zM5 16H4V3h11v2",
-  toEnd: "M12 3v12M7 10l5 5 5-5M5 20h14",
-  play: "M7 4l12 8-12 8z",
-  stop: "M6 6h12v12H6z",
-  server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h2M8 17h2",
-  branch: "M6 3v18M18 3v5a5 5 0 0 1-5 5H6",
-  pull: "M6 9v12M6 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 15V9a3 3 0 0 0-3-3h-4M13 3l-3 3 3 3M18 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
-  commit: "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM12 2v6M12 16v6",
-  edit: "M4 20v-4L16 4l4 4L8 20zM13 7l4 4",
-  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
+  database: [`${CYLINDER}${CYLINDER_TOP}M5 12c0 1.7 2.9 2.9 7 2.9s7-1.2 7-2.9`, CYLINDER],
+  outside: [
+    "M14 4h6v6M20 4l-8.5 8.5M18.5 14v4a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2V7.5a2 2 0 0 1 2-2h4.5",
+    box(3.5, 5.5, 15, 14.5),
+  ],
+  link: "M9.5 14.5l5-5M10.5 6.6l1.6-1.6a4.2 4.2 0 0 1 6 6l-1.7 1.6M13.5 17.4l-1.6 1.6a4.2 4.2 0 0 1-6-6l1.7-1.6",
+  page: [
+    "M12 6.5C10.6 5.4 8.4 5 4.8 5A.8.8 0 0 0 4 5.8V17c0 .5.4.8.8.8 3.3 0 5.6.4 7.2 1.7 1.6-1.3 3.9-1.7 7.2-1.7.4 0 .8-.3.8-.8V5.8a.8.8 0 0 0-.8-.8c-3.6 0-5.8.4-7.2 1.5zM12 6.5v13",
+    "M12 6.5C10.6 5.4 8.4 5 4.8 5A.8.8 0 0 0 4 5.8V17c0 .5.4.8.8.8 3.3 0 5.6.4 7.2 1.7z",
+  ],
+  file: [`${PAGE}${PAGE_FOLD}`, PAGE],
+  folder: [FOLDER, FOLDER],
+  terminal: [`${WINDOW}M7 9.3l2.8 2.7L7 14.7M12.5 15h4.5`, WINDOW],
+  agent: [PERSON, PERSON_SOFT],
+  list: "M4 6.5h16M4 12h16M4 17.5h10",
+  outline: [
+    `${ring(5, 6.5, 1.5)}${ring(9, 12, 1.5)}${ring(9, 17.5, 1.5)}M9.5 6.5H20M13.5 12H20M13.5 17.5H20`,
+    `${ring(5, 6.5, 1.5)}${ring(9, 12, 1.5)}${ring(9, 17.5, 1.5)}`,
+  ],
+  alert: [`${TRIANGLE}M12 9.5v4M12 16.5h.01`, TRIANGLE],
+  copy: [
+    `${box(8.5, 8.5, 12, 12, 2.5)}M5.5 15.5a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2`,
+    box(8.5, 8.5, 12, 12, 2.5),
+  ],
+  toEnd: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14",
+  play: [PLAY, PLAY],
+  stop: [box(5.5, 5.5, 13, 13, 2.5), box(5.5, 5.5, 13, 13, 2.5)],
+  menu: "M4 7h16M4 12h16M4 17h16",
+  services: [
+    `${box(3.5, 4, 17, 6.5)}${box(3.5, 13.5, 17, 6.5)}M7 7.25h.01M7 16.75h.01M10.5 7.25h3M10.5 16.75h3`,
+    `${box(3.5, 4, 17, 6.5)}`,
+  ],
+  server: [
+    `${box(3.5, 4, 17, 6.5)}${box(3.5, 13.5, 17, 6.5)}M7 7.25h2M7 16.75h2`,
+    box(3.5, 4, 17, 6.5),
+  ],
+  branch: [
+    `${ring(6.5, 5.5, 2.25)}${ring(6.5, 18.5, 2.25)}${ring(17.5, 8, 2.25)}M6.5 7.8v8.4M17.5 10.3c0 3.7-3.5 4.2-9.2 6.6`,
+    `${ring(6.5, 5.5, 2.25)}${ring(6.5, 18.5, 2.25)}${ring(17.5, 8, 2.25)}`,
+  ],
+  pull: [
+    `${ring(6, 6, 2.5)}${ring(18, 18, 2.5)}${ring(6, 18, 2.5)}M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-3.5M14 3.5L11.5 6 14 8.5`,
+    `${ring(6, 6, 2.5)}${ring(18, 18, 2.5)}${ring(6, 18, 2.5)}`,
+  ],
+  commit: [`${ring(12, 12, 3.75)}M12 2.5v5.7M12 15.8v5.7`, ring(12, 12, 3.75)],
+  edit: [
+    "M4 20l.9-4.1a2 2 0 0 1 .5-1L15.6 4.7a2 2 0 0 1 2.8 0l.9.9a2 2 0 0 1 0 2.8L9.1 18.6a2 2 0 0 1-1 .5zM13.5 6.8l3.7 3.7",
+    "M4 20l.9-4.1a2 2 0 0 1 .5-1l8.1-8.1 3.7 3.7-8.1 8.1a2 2 0 0 1-1 .5z",
+  ],
+  trash: [
+    "M4 7h16M9 7V5.5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5.5V7M6 7l.8 11.2a2 2 0 0 0 2 1.8h6.4a2 2 0 0 0 2-1.8L18 7M10 11v5M14 11v5",
+    "M6 7l.8 11.2a2 2 0 0 0 2 1.8h6.4a2 2 0 0 0 2-1.8L18 7z",
+  ],
   close: "M7 7l10 10M17 7L7 17",
-  minimize: "M5 12h14",
-  more: "M5 11h2v2H5zM11 11h2v2h-2zM17 11h2v2h-2z",
-  chevron: "M6 9l6 6 6-6",
-  palette: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
-  lens: "M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5",
-  expand: "M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7",
-  bookmark: "M7 3h10v18l-5-4-5 4z",
-  pin: "M9 3h6l-1 7 4 4H6l4-4zM12 14v7",
-  panelLeft: "M3 4h18v16H3zM9 4v16",
-  panelRight: "M3 4h18v16H3zM15 4v16",
-  panelBottom: "M3 4h18v16H3zM3 15h18",
-  bell: "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4",
-  check: "M5 12l5 5 9-10",
-  memory: "M7 7h10v10H7zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4",
+  minimize: "M5.5 12h13",
+  more: `${ring(5.5, 12, 0.6)}${ring(12, 12, 0.6)}${ring(18.5, 12, 0.6)}`,
+  chevron: "M6.5 9.5L12 15l5.5-5.5",
+  palette: [TILES.join(""), `${TILES[0]}${TILES[3]}`],
+  lens: [
+    "M3.5 8.5v-3a2 2 0 0 1 2-2h3M20.5 8.5v-3a2 2 0 0 0-2-2h-3M3.5 15.5v3a2 2 0 0 0 2 2h3M20.5 15.5v3a2 2 0 0 1-2 2h-3",
+    ring(12, 12, 4),
+  ],
+  expand: "M14.5 4H20v5.5M9.5 20H4v-5.5M20 4l-6.5 6.5M4 20l6.5-6.5",
+  bookmark: [
+    "M7 5.5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2V20l-5-3.7L7 20z",
+    "M7 5.5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2V20l-5-3.7L7 20z",
+  ],
+  pin: [
+    "M9 3.5h6l-.8 6.3 3.3 3.2a.6.6 0 0 1-.4 1H6.9a.6.6 0 0 1-.4-1l3.3-3.2zM12 14v6.5",
+    "M9 3.5h6l-.8 6.3 3.3 3.2a.6.6 0 0 1-.4 1H6.9a.6.6 0 0 1-.4-1l3.3-3.2z",
+  ],
+  panelLeft: [
+    `${WINDOW}M9 4.25v15.5`,
+    "M5.5 4.25H9v15.5H5.5A2.5 2.5 0 0 1 3 17.25V6.75a2.5 2.5 0 0 1 2.5-2.5z",
+  ],
+  panelRight: [
+    `${WINDOW}M15 4.25v15.5`,
+    "M18.5 4.25H15v15.5h3.5a2.5 2.5 0 0 0 2.5-2.5V6.75a2.5 2.5 0 0 0-2.5-2.5z",
+  ],
+  panelBottom: [
+    `${WINDOW}M3 14.5h18`,
+    "M3 14.5h18v2.75a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.25z",
+  ],
+  bell: [`${BELL}M10 20.5h4`, BELL],
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  memory: [
+    `${box(6.5, 6.5, 11, 11)}M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21`,
+    box(6.5, 6.5, 11, 11),
+  ],
   plus: "M12 5v14M5 12h14",
-  send: "M4 12h15M13 6l6 6-6 6",
-  follow: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6",
-  grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
-  command: "M5 7h14M5 12h14M5 17h14",
-  dock: "M12 4v10M8 10l4 4 4-4M4 20h16",
-  keyboard: "M3 6h18v12H3zM7 10h1M11 10h1M15 10h1M7 14h10",
-  plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
-  record: "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6",
-  target: "M12 3v4M12 17v4M3 12h4M17 12h4M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6",
-  settings: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
-  lock: "M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3",
-  user: "M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7zM5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2",
-  reload: "M19 12a7 7 0 1 1-2.2-5.1M17 3v4h-4",
-  wrap: "M4 6h16M4 12h13a3 3 0 0 1 0 6h-4M15 16l-2 2 2 2M4 18h5",
-  replace: "M4 7h13M13 3l4 4-4 4M20 17H7M11 13l-4 4 4 4",
-  filter: "M4 5h16l-6 8v6l-4-2v-4z",
-  fold: "M4 12h16M8 4l4 4 4-4M8 20l4-4 4 4",
-  unfold: "M4 12h16M8 7l4-4 4 4M8 17l4 4 4-4",
-  up: "M6 15l6-6 6 6",
-  down: "M6 9l6 6 6-6",
-  error: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6",
-  warning: "M12 4l9 16H3zM12 10v4M12 17v1",
-  bean: "M6.5 17.5c-3-4 0-11 5-12.5 5-1.5 8 3 6 8-2 5-8 8-11 4.5zM9 15c3-1 5-4 6-7",
-  inject: "M4 12h10M10 8l4 4-4 4M14 5h5v14h-5",
-  endpoint: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
-  listener:
-    "M12 10a2 2 0 1 0 0 4a2 2 0 0 0 0-4M7.5 7.5a6.4 6.4 0 0 0 0 9M16.5 7.5a6.4 6.4 0 0 1 0 9M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14",
-  inheritDown: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 7.5v8M8.8 12.8l3.2 3.2 3.2-3.2",
-  inheritUp: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 16.5v-8M8.8 11.2L12 8l3.2 3.2",
-  bug: "M8 9a4 4 0 0 1 8 0M7 9h10v5a5 5 0 0 1-10 0zM12 9v10M7 12H3M21 12h-4M7.5 16L4 19M16.5 16l3.5 3M8 6L6 4M16 6l2-2",
-  pause: "M8 5v14M16 5v14",
-  resume: "M5 5v14M9 5l11 7-11 7z",
-  stepOver: "M4 12a8 7 0 0 1 15-2M19 5v5h-5M12 17a2 2 0 1 0 0 4a2 2 0 0 0 0-4",
-  stepInto: "M12 3v11M7.5 9.5L12 14l4.5-4.5M12 17a2 2 0 1 0 0 4a2 2 0 0 0 0-4",
-  stepOut: "M12 14V3M7.5 7.5L12 3l4.5 4.5M12 17a2 2 0 1 0 0 4a2 2 0 0 0 0-4",
-  runTo: "M4 12h10M10 8l4 4-4 4M18 5v14",
-  mute: "M12 5a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM4 4l16 16",
-  key: "M8 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM12 12h9M18 12v4",
+  shield: [`${SHIELD}M8.8 12l2.2 2.2 4.2-4.4`, SHIELD],
+  send: [
+    "M4.5 5.6a1 1 0 0 1 1.4-1.1l14.2 6.6a1 1 0 0 1 0 1.8L5.9 19.5a1 1 0 0 1-1.4-1.1L6.3 12zM6.3 12h6.2",
+    "M4.5 5.6a1 1 0 0 1 1.4-1.1l14.2 6.6a1 1 0 0 1 0 1.8L5.9 19.5a1 1 0 0 1-1.4-1.1L6.3 12z",
+  ],
+  follow: [
+    `M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z${ring(12, 12, 2.9)}`,
+    ring(12, 12, 2.9),
+  ],
+  grid: [TILES.join(""), `${TILES[1]}${TILES[2]}`],
+  command: "M5 7h14M5 12h14M5 17h9",
+  dock: "M12 4v10M8 10.2l4 4 4-4M4.5 20h15",
+  keyboard: [
+    `${box(2.75, 6, 18.5, 12, 2.5)}M7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8`,
+    box(2.75, 6, 18.5, 12, 2.5),
+  ],
+  plug: [
+    "M9 3v4.5M15 3v4.5M6.5 7.5h11V11a5.5 5.5 0 0 1-11 0zM12 16.5V21",
+    "M6.5 7.5h11V11a5.5 5.5 0 0 1-11 0z",
+  ],
+  record: [`${DISC}${ring(12, 12, 3)}`, ring(12, 12, 3)],
+  target: [`${ring(12, 12, 6)}M12 3v5M12 16v5M3 12h5M16 12h5`, ring(12, 12, 6)],
+  settings: [
+    `${ring(15, 7, 2.25)}${ring(8.5, 17, 2.25)}M4 7h8.7M17.3 7H20M4 17h2.2M10.8 17H20`,
+    `${ring(15, 7, 2.25)}${ring(8.5, 17, 2.25)}`,
+  ],
+  lock: [
+    `${box(5.5, 10.5, 13, 10)}M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3M12 14.5v2`,
+    box(5.5, 10.5, 13, 10),
+  ],
+  user: [PERSON, PERSON_SOFT],
+  reload: "M19.2 12a7.2 7.2 0 1 1-2.1-5.1L19 8.8M19.2 4.3v4.5h-4.5",
+  wrap: "M4 6h16M4 12h13a3 3 0 0 1 0 6h-4M15.2 15.7L13 18l2.2 2.3M4 18h5",
+  replace: "M4.5 7.5H18M14.5 4L18 7.5 14.5 11M19.5 16.5H6M9.5 13L6 16.5 9.5 20",
+  filter: [
+    "M4.7 4.5h14.6a.9.9 0 0 1 .7 1.5L14.5 12.7v5.6a1 1 0 0 1-1.4.9l-3-1.3a1 1 0 0 1-.6-.9v-4.3L4 6a.9.9 0 0 1 .7-1.5z",
+    "M4.7 4.5h14.6a.9.9 0 0 1 .7 1.5L14.5 12.7v5.6a1 1 0 0 1-1.4.9l-3-1.3a1 1 0 0 1-.6-.9v-4.3L4 6a.9.9 0 0 1 .7-1.5z",
+  ],
+  fold: "M4.5 12h15M8.5 4.5L12 8l3.5-3.5M8.5 19.5L12 16l3.5 3.5",
+  unfold: "M4.5 12h15M8.5 7.5L12 4l3.5 3.5M8.5 16.5L12 20l3.5-3.5",
+  up: "M6.5 14.5L12 9l5.5 5.5",
+  down: "M6.5 9.5L12 15l5.5-5.5",
+  error: [`${DISC}M9.2 9.2l5.6 5.6M14.8 9.2l-5.6 5.6`, DISC],
+  warning: [`${TRIANGLE}M12 9.5v4M12 16.5h.01`, TRIANGLE],
+  bean: [
+    "M6.5 17.5c-3-4 0-11 5-12.5 5-1.5 8 3 6 8-2 5-8 8-11 4.5zM9 15c3-1 5-4 6-7",
+    "M6.5 17.5c-3-4 0-11 5-12.5 5-1.5 8 3 6 8-2 5-8 8-11 4.5z",
+  ],
+  inject: [
+    "M3.5 12H14M10.5 8.5L14 12l-3.5 3.5M13.5 4.5h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-4",
+    "M13.5 4.5h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-4z",
+  ],
+  endpoint: [
+    `${DISC}M3.3 12h17.4M12 3.3c3.7 4.5 3.7 12.9 0 17.4M12 3.3c-3.7 4.5-3.7 12.9 0 17.4`,
+    DISC,
+  ],
+  listener: [
+    `${ring(12, 12, 2)}M7.5 7.5a6.4 6.4 0 0 0 0 9M16.5 7.5a6.4 6.4 0 0 1 0 9M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14`,
+    ring(12, 12, 2),
+  ],
+  inheritDown: [`${DISC}M12 7.5v8.3M8.8 12.7l3.2 3.2 3.2-3.2`, DISC],
+  inheritUp: [`${DISC}M12 16.5V8.2M8.8 11.3L12 8.1l3.2 3.2`, DISC],
+  bug: [
+    "M8.5 8.5a3.5 3.5 0 0 1 7 0M8.5 8.5h7a1.5 1.5 0 0 1 1.5 1.5v4.5a5 5 0 0 1-10 0V10a1.5 1.5 0 0 1 1.5-1.5zM12 12.5v7M7 12.5H3.5M20.5 12.5H17M7.5 16.7L4.5 19M16.5 16.7l3 2.3M7.5 9L5 6.5M16.5 9L19 6.5",
+    "M8.5 8.5h7a1.5 1.5 0 0 1 1.5 1.5v4.5a5 5 0 0 1-10 0V10a1.5 1.5 0 0 1 1.5-1.5z",
+  ],
+  pause: [
+    `${box(6, 5, 4, 14, 1.25)}${box(14, 5, 4, 14, 1.25)}`,
+    `${box(6, 5, 4, 14, 1.25)}${box(14, 5, 4, 14, 1.25)}`,
+  ],
+  resume: [
+    "M4.5 5v14M9 6.2a1.2 1.2 0 0 1 1.9-1l8.3 5.8a1.2 1.2 0 0 1 0 2l-8.3 5.8a1.2 1.2 0 0 1-1.9-1z",
+    "M9 6.2a1.2 1.2 0 0 1 1.9-1l8.3 5.8a1.2 1.2 0 0 1 0 2l-8.3 5.8a1.2 1.2 0 0 1-1.9-1z",
+  ],
+  stepOver: [`M4 12.5a8 7.2 0 0 1 15-2.3M19.3 5.2v5.2h-5.2${STEP_DOT}`, STEP_DOT],
+  stepInto: [`M12 3v10.8M7.7 9.6L12 13.9l4.3-4.3${STEP_DOT}`, STEP_DOT],
+  stepOut: [`M12 14V3.2M7.7 7.5L12 3.2l4.3 4.3${STEP_DOT}`, STEP_DOT],
+  runTo: "M4 12h10M10.2 8.2L14 12l-3.8 3.8M18.5 5v14",
+  mute: [`${ring(12, 12, 6.75)}M4.5 4.5l15 15`, ring(12, 12, 6.75)],
+  key: [`${ring(8, 12, 4.25)}M12.3 12h8.2v3.5M16.8 12v2.5`, ring(8, 12, 4.25)],
   drop: "M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10H9",
-  bolt: "M13 3L5 14h6l-1 7 8-11h-6z",
-  flask: "M9 3h6M10 3v6l-5 10h14L14 9V3M7.5 14h9",
-  inheritBoth: "M8 19V5M4 9l4-4 4 4M16 5v14M12 15l4 4 4-4",
-  box: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9",
-  cluster:
-    "M12 3l7.5 4.3v8.6L12 20.2l-7.5-4.3V7.3zM12 9.2a2.8 2.8 0 1 1 0 5.6a2.8 2.8 0 0 1 0-5.6M12 3v6.2M19.5 15.9l-5.1-2.6M4.5 15.9l5.1-2.6",
-  topics: "M4 9h6v6H4zM14 4h6v6h-6zM14 14h6v6h-6zM10 12h2M14 7h-2v10h2",
-  gauge: "M4 18a9 9 0 1 1 16 0M12 15l4-6M12 15a1 1 0 1 0 0 2a1 1 0 0 0 0-2",
-  cover: "M4 5h16M4 10h8M4 15h6M4 20h6M13 16l3 3 5-7",
-  evaluate:
-    "M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01",
-  todo: "M4 6l1.5 1.5L8 5M4 13l1.5 1.5L8 12M11 6h9M11 13h9M11 19h9M5 19h2",
-} as const;
+  bolt: [
+    "M12.7 3.3a.6.6 0 0 1 1.1.4L13 10h5.3a.7.7 0 0 1 .5 1.1l-7.5 9.6a.6.6 0 0 1-1.1-.4L11 14H5.7a.7.7 0 0 1-.5-1.1z",
+    "M12.7 3.3a.6.6 0 0 1 1.1.4L13 10h5.3a.7.7 0 0 1 .5 1.1l-7.5 9.6a.6.6 0 0 1-1.1-.4L11 14H5.7a.7.7 0 0 1-.5-1.1z",
+  ],
+  flask: [
+    "M8.5 3.5h7M10 3.5V9l-4.8 8.5a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 9V3.5M7.5 14.5h9",
+    "M7.5 14.5h9l2.3 3a2 2 0 0 1-1.7 3H6.9a2 2 0 0 1-1.7-3z",
+  ],
+  inheritBoth: "M8 19V5.2M4.2 9L8 5.2 11.8 9M16 5v13.8M12.2 15l3.8 3.8 3.8-3.8",
+  box: [
+    `${CUBE}${CUBE_EDGES}`,
+    "M12 12l7.7-4.4a2 2 0 0 1 .3.8v7.2a2 2 0 0 1-1 1.7l-6 3.4a2 2 0 0 1-1 .3z",
+  ],
+  cluster: [
+    `${CUBE}${ring(12, 12, 2.75)}M12 3v6.2M19.7 16.3l-5.3-3M4.3 16.3l5.3-3`,
+    ring(12, 12, 2.75),
+  ],
+  topics: [
+    `${box(3.5, 9, 6, 6, 1.75)}${box(14.5, 3.5, 6, 6, 1.75)}${box(14.5, 14.5, 6, 6, 1.75)}M9.5 12H12M14.5 6.5H13a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h1.5`,
+    box(3.5, 9, 6, 6, 1.75),
+  ],
+  gauge: [
+    `M4.7 18.5a8.75 8.75 0 1 1 14.6 0M12.7 13.5L16 8.5${ring(12, 14.7, 1.5)}`,
+    "M4.7 18.5a8.75 8.75 0 1 1 14.6 0z",
+  ],
+  cover: ["M4 5.5h16M4 10.5h8M4 15.5h5.5M4 20.5h5M13 17l2.7 2.7 4.8-6.2", ring(16.5, 16.5, 5)],
+  evaluate: [
+    `${box(5, 3, 14, 18, 2.5)}M8.5 7.5h7M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16.5h.01M12 16.5h.01M15.5 16.5h.01`,
+    box(5, 3, 14, 6.5, 2.5),
+  ],
+  todo: "M4 6.5L5.5 8 8 5.2M4 13l1.5 1.5L8 11.7M11.5 6.5H20M11.5 13H20M11.5 19H20M4.5 19H7",
+} as const satisfies Record<string, Drawing>;
 
 export type IconName = keyof typeof PATHS;
+
+const linesOf = (d: Drawing) => (typeof d === "string" ? d : d[0]);
+/** A small sign has no room for a second tone. */
+const softOf = (d: Drawing, size: number) => (typeof d === "string" || size < 14 ? "" : d[1]);
+/** Lines look equally strong at every size. */
+const strokeFor = (size: number) => (size < 14 ? 2 : size < 18 ? 1.7 : 1.5);
 
 const SVG = "http://www.w3.org/2000/svg";
 /** The same icon as an element, for the parts of the editor drawn without components. */
 export function iconElement(name: IconName, size: number): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
-  const path = document.createElementNS(SVG, "path");
-  path.setAttribute("d", PATHS[name]);
   for (const [k, v] of Object.entries({
     class: "icon",
     width: size,
@@ -112,29 +273,41 @@ export function iconElement(name: IconName, size: number): SVGSVGElement {
     viewBox: "0 0 24 24",
     fill: "none",
     stroke: "currentColor",
-    "stroke-width": "1.6",
+    "stroke-width": strokeFor(size),
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
     "aria-hidden": "true",
   }))
     svg.setAttribute(k, String(v));
-  svg.append(path);
+  const add = (d: string, soft?: boolean) => {
+    const path = document.createElementNS(SVG, "path");
+    path.setAttribute("d", d);
+    if (soft) path.setAttribute("class", "icon-soft");
+    svg.append(path);
+  };
+  const soft = softOf(PATHS[name], size);
+  if (soft) add(soft, true);
+  add(linesOf(PATHS[name]));
   return svg;
 }
 
 export function Icon(props: { name: IconName; size?: number; class?: string }) {
+  const size = () => props.size ?? 16;
   return (
     <svg
       class={`icon ${props.class ?? ""}`}
-      width={props.size ?? 16}
-      height={props.size ?? 16}
+      width={size()}
+      height={size()}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      stroke-width="1.6"
-      stroke-linecap="square"
-      stroke-linejoin="miter"
+      stroke-width={strokeFor(size())}
+      stroke-linecap="round"
+      stroke-linejoin="round"
       aria-hidden="true"
     >
-      <path d={PATHS[props.name]} />
+      <path class="icon-soft" d={softOf(PATHS[props.name], size())} />
+      <path d={linesOf(PATHS[props.name])} />
     </svg>
   );
 }

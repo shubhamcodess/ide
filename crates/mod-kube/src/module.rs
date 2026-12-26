@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::config::{self, Context, is_name};
 use crate::tool::{Asks, Target, kubectl, shell};
-use crate::{R, fail, forward, lock, logs, params, shrink, watch};
+use crate::{R, around, fail, forward, lock, logs, params, shrink, watch};
 
 /// A command that fetches a file may open the browser to sign in.
 const FETCH: Duration = Duration::from_secs(300);
@@ -55,6 +55,7 @@ pub(crate) async fn invoke(
         "kube.overview" => overview(inner, ctx, p).await,
         "kube.things" => things(inner, ctx, p).await,
         "kube.text" => text(inner, ctx, p).await,
+        "kube.around" => around_it(inner, ctx, p).await,
         "kube.data" => data(inner, ctx, p).await,
         "kube.log.open" => log_open(inner, ctx, p).await,
         "kube.log.read" => {
@@ -710,12 +711,21 @@ async fn things(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
         #[serde(flatten)]
         which: Which,
         part: String,
+        /// Events of these only.
+        #[serde(default)]
+        of: Vec<Of>,
+    }
+    #[derive(Deserialize)]
+    struct Of {
+        kind: String,
+        name: String,
     }
     let p: P = params(p)?;
     let t = at(ctx, &p.which).await?;
     let kinds = match p.part.as_str() {
-        "network" => "services,ingresses",
+        "network" => "services,ingresses.networking.k8s.io,networkpolicies.networking.k8s.io",
         "config" => "configmaps",
+        "limits" => "resourcequotas,limitranges,horizontalpodautoscalers.autoscaling",
         "events" => "events",
         other => return Err(fail(format!("no part {other}"))),
     };
@@ -770,6 +780,20 @@ async fn things(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
         return Err(fail(notes.join("\n")));
     }
     if p.part == "events" {
+        if !p.of.is_empty() {
+            out.retain(|e| {
+                p.of.iter().any(|o| {
+                    e["of"]["name"] == o.name.as_str() && e["of"]["kind"] == o.kind.as_str()
+                        // The replica sets of a deployment carry its name and a hash.
+                        || o.kind == "Deployment"
+                            && e["of"]["kind"] == "ReplicaSet"
+                            && e["of"]["name"]
+                                .as_str()
+                                .and_then(|n| n.rsplit_once('-'))
+                                .is_some_and(|(n, _)| n == o.name)
+                })
+            });
+        }
         out.sort_by(|a, b| b["at"].as_str().cmp(&a["at"].as_str()));
         out.truncate(2_000);
     }
@@ -799,6 +823,10 @@ const KINDS: &[&str] = &[
     "ConfigMap",
     "Secret",
     "Node",
+    "NetworkPolicy",
+    "ResourceQuota",
+    "LimitRange",
+    "HorizontalPodAutoscaler",
 ];
 
 /// What `kubectl` wants to hear for a thing; never something else than a thing.
@@ -812,7 +840,8 @@ fn named(kind: &str, name: &str) -> R<String> {
             format!("{}.apps", kind.to_lowercase())
         }
         "Job" | "CronJob" => format!("{}.batch", kind.to_lowercase()),
-        "Ingress" => "ingress.networking.k8s.io".to_owned(),
+        "Ingress" | "NetworkPolicy" => format!("{}.networking.k8s.io", kind.to_lowercase()),
+        "HorizontalPodAutoscaler" => "horizontalpodautoscaler.autoscaling".to_owned(),
         k => k.to_lowercase(),
     };
     Ok(format!("{kind}/{name}"))
@@ -842,6 +871,48 @@ async fn text(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
         other => return Err(fail(format!("no text {other}"))),
     };
     Ok(json!({"text": text}))
+}
+
+/// What stands around a pod or a workload: `network` or `limits`.
+async fn around_it(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        #[serde(flatten)]
+        of: Thing,
+        what: String,
+        /// The workload a pod belongs to.
+        #[serde(default)]
+        owner: Value,
+    }
+    let p: P = params(p)?;
+    let kinds = match p.what.as_str() {
+        "network" => "services,ingresses.networking.k8s.io,networkpolicies.networking.k8s.io",
+        "limits" => "resourcequotas,limitranges,horizontalpodautoscalers.autoscaling",
+        other => return Err(fail(format!("no {other} around it"))),
+    };
+    let t = at(ctx, &p.of.which).await?;
+    let name = named(&p.of.kind, &p.of.name)?;
+    let (own, rest) = (["get", &name, "-o", "json"], ["get", kinds, "-o", "json"]);
+    let (it, rest) = tokio::join!(
+        inner.asks.ask(ctx, &t, &own),
+        inner.asks.try_ask(ctx, &t, &rest)
+    );
+    let it: Value = serde_json::from_str(&it?).map_err(|e| fail(format!("no answer: {e}")))?;
+    let rest = rest?;
+    // What one may not see is said; the rest is shown.
+    let found: Value = serde_json::from_slice(&rest.out).unwrap_or_default();
+    let items = found["items"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut out = if p.what == "network" {
+        around::network(&it, items)
+    } else {
+        around::limits(&it, &p.owner, items)
+    };
+    out["notes"] = if rest.ok {
+        json!([])
+    } else {
+        json!([rest.why()])
+    };
+    Ok(out)
 }
 
 /// What a config map holds, or one value of a secret when a person asks to see it.

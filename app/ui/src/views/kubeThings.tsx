@@ -4,16 +4,17 @@ import {
   createMemo,
   createSignal,
   For,
+  Match,
   on,
   onCleanup,
   onMount,
   Show,
+  Switch,
 } from "solid-js";
 import { ALL, ask, type Connection, namespaceOf, openShell } from "../core/kube";
-import { age } from "../core/kubeText";
+import { age, sayAmount } from "../core/kubeText";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
-import { openWeb } from "../core/os";
 import { createRead } from "../core/read";
 import { copyText } from "../editor/fileActions";
 import { CodeBox } from "../kit/CodeBox";
@@ -21,37 +22,66 @@ import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { VirtualList } from "../kit/VirtualList";
 import { Facts } from "./containerSide";
+import {
+  type Item,
+  outsideUrls,
+  Policy,
+  Quota,
+  Range,
+  Scale,
+  ServiceWays,
+  sayScale,
+  WebLink,
+} from "./kubeAround";
+import { createKeys, createSettled, intoList, KeyLine } from "./kubeKeys";
 import { lifetime, Port, Side, Tools } from "./kubeSide";
 import { Trouble } from "./kubeTrouble";
 
-interface Item {
-  kind: "Service" | "Ingress" | "ConfigMap" | "Secret" | "Event";
-  name: string;
-  namespace: string;
-  created?: string;
-  type?: string;
-  ip?: string;
-  ports?: { port: number; name: string; to?: number | string }[];
-  outside?: string[];
-  rules?: { host: string; url: string; path: string; to: string }[];
-  keys?: string[];
-  at?: string;
-  warns?: boolean;
-  why?: string;
-  message?: string;
-  times?: number;
-  of?: { kind: string; name: string };
-  id?: string;
-}
-export type PartName = "network" | "config" | "events";
+export type PartName = "network" | "config" | "limits" | "events";
 const EMPTY: Record<PartName, string> = {
   network: "No services or addresses here.",
   config: "No config maps or secrets here.",
+  limits: "No quotas here, and nothing scales by itself.",
   events: "Nothing was reported in the last hour or so.",
 };
 /** Events come and go; the rest stands still. */
-const LOOK_MS: Record<PartName, number> = { network: 30_000, config: 60_000, events: 8_000 };
-const KIND = { Service: "service", Ingress: "address", ConfigMap: "config map", Secret: "secret" };
+const LOOK_MS: Record<PartName, number> = {
+  network: 30_000,
+  config: 60_000,
+  limits: 20_000,
+  events: 8_000,
+};
+const KIND: Record<string, string> = {
+  Service: "service",
+  Ingress: "address",
+  NetworkPolicy: "policy",
+  ConfigMap: "config map",
+  Secret: "secret",
+  ResourceQuota: "quota",
+  LimitRange: "usual limits",
+  HorizontalPodAutoscaler: "scales",
+};
+/** What a thing is, in the room of a row. */
+function inShort(t: Item): string {
+  switch (t.kind) {
+    case "Service":
+      return outsideUrls(t).join(", ") || (t.type === "ClusterIP" ? "" : (t.type ?? ""));
+    case "Ingress":
+      return [...new Set(t.rules?.map((r) => r.host || "any host"))].join(", ");
+    case "NetworkPolicy":
+      return t.selector ? `for ${t.selector}` : "for all pods";
+    case "ResourceQuota":
+      return Object.entries(t.hard ?? {})
+        .map(([k, v]) => `${k} ${sayAmount(k, t.used?.[k])} of ${sayAmount(k, v)}`)
+        .join(", ");
+    case "LimitRange":
+      return "what a container gets that says nothing";
+    case "HorizontalPodAutoscaler":
+      return `${t.of?.name}: ${sayScale(t)}`;
+    default:
+      return t.keys?.join(", ") || "empty";
+  }
+}
 const idOf = (t: Item) => t.id ?? `${t.namespace}/${t.kind}/${t.name}`;
 
 export function Things(props: { c: Connection; part: PartName; seen: () => boolean }) {
@@ -66,7 +96,16 @@ export function Things(props: { c: Connection; part: PartName; seen: () => boole
   const [shown, setShown] = createSignal("");
   const key = () => `${props.c.name}\n${namespaceOf(props.c)}\n${props.part}`;
   createEffect(on(read, (r) => r && !read.error && setShown(key())));
-  createEffect(on(key, () => setAt(""), { defer: true }));
+  createEffect(
+    on(
+      key,
+      () => {
+        setAt("");
+        setOpen(false);
+      },
+      { defer: true },
+    ),
+  );
   onMount(() => {
     let wait = 0;
     const turn = async () => {
@@ -93,7 +132,29 @@ export function Things(props: { c: Connection; part: PartName; seen: () => boole
           ].some((x) => x?.toLowerCase().includes(want))),
     );
   });
-  const chosen = () => read()?.things.find((t) => idOf(t) === at());
+  const [open, setOpen] = createSignal(false);
+  const chosen = () =>
+    open() ? read()?.things.find((t) => idOf(t) === settled.still()) : undefined;
+  const settled = createSettled(at);
+  onCleanup(settled.end);
+  createEffect(on(at, settled.soon));
+  const keys = createKeys<Item>({
+    rows,
+    id: idOf,
+    at,
+    go: setAt,
+    open,
+    setOpen: (x) => {
+      settled.now(at());
+      setOpen(x);
+    },
+  });
+  const pick = (id: string) => {
+    setOpen(!(open() && at() === id));
+    setAt(id);
+    settled.now(id);
+    keys.focus();
+  };
   const ready = () => shown() === key();
 
   const Line = (p: { t: Item }) => {
@@ -123,13 +184,9 @@ export function Things(props: { c: Connection; part: PartName; seen: () => boole
         <Show when={namespaceOf(props.c) === ALL}>
           <span class="meta truncate kube-kind">{t().namespace}</span>
         </Show>
-        <span class="meta kube-kind">{KIND[t().kind as "Service"]}</span>
-        <span class="meta truncate grow">
-          {t().kind === "Service"
-            ? t().outside?.join(", ") || (t().type === "ClusterIP" ? "" : t().type)
-            : t().kind === "Ingress"
-              ? [...new Set(t().rules?.map((r) => r.host || "any host"))].join(", ")
-              : t().keys?.join(", ") || "empty"}
+        <span class="meta kube-kind">{KIND[t().kind]}</span>
+        <span class="meta truncate grow" title={inShort(t())}>
+          {inShort(t())}
         </span>
         <span class="kube-ports">
           <Show when={t().kind === "Service"}>
@@ -152,6 +209,7 @@ export function Things(props: { c: Connection; part: PartName; seen: () => boole
           placeholder="Filter"
           aria-label="Filter"
           onInput={(e) => setWords(e.currentTarget.value)}
+          onKeyDown={intoList(keys, () => setWords(""))}
         />
         <Show when={props.part === "events"}>
           <button
@@ -211,27 +269,19 @@ export function Things(props: { c: Connection; part: PartName; seen: () => boole
               class={chosen() ? "tests-list box-list kube-list" : "grow box-list kube-list"}
               role="listbox"
               label={props.part}
+              ref={keys.list.ref}
+              activeId={keys.list.activeId}
+              onKeyDown={keys.list.onKeyDown}
             >
-              {(t) => (
+              {(t, i) => (
+                // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/useFocusableInteractive: the list has the keys
                 <div
                   role="option"
-                  tabIndex={0}
+                  id={`kube-row-${i}`}
                   aria-selected={idOf(t) === at()}
                   class="row box-row"
                   classList={{ on: idOf(t) === at() }}
-                  onClick={() => setAt(at() === idOf(t) ? "" : idOf(t))}
-                  onKeyDown={(e) => {
-                    if (e.target !== e.currentTarget) return;
-                    if (e.key === "Enter") setAt(at() === idOf(t) ? "" : idOf(t));
-                    else if (e.key === "ArrowDown" || e.key === "ArrowUp")
-                      (
-                        (e.key === "ArrowDown"
-                          ? e.currentTarget.nextElementSibling
-                          : e.currentTarget.previousElementSibling) as HTMLElement | null
-                      )?.focus();
-                    else return;
-                    e.preventDefault();
-                  }}
+                  onClick={() => pick(idOf(t))}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     openContextMenu(e.clientX, e.clientY, [
@@ -260,13 +310,18 @@ export function Things(props: { c: Connection; part: PartName; seen: () => boole
               <Side
                 c={props.c}
                 of={t().kind === "Event" ? null : t()}
-                title={t().of?.name ?? t().name}
+                title={t().kind === "Event" ? (t().of?.name ?? "") : t().name}
+                onKey={keys.side}
+                close={() => {
+                  setOpen(false);
+                  keys.focus();
+                }}
                 parts={
                   t().kind === "Event"
                     ? ["about"]
                     : t().kind === "Secret"
                       ? ["about", "describe"]
-                      : ["about", "describe", "yaml"]
+                      : ["about", "yaml", "describe"]
                 }
               >
                 {() => <About c={props.c} t={t()} />}
@@ -274,6 +329,21 @@ export function Things(props: { c: Connection; part: PartName; seen: () => boole
             )}
           </Show>
         </div>
+        <KeyLine
+          of={[
+            ["↑↓", "Move"],
+            ["→", "Open"],
+            ["Esc", "Back"],
+            ...(props.part === "events"
+              ? []
+              : ([
+                  ["D", "Details"],
+                  ["M", "Manifest"],
+                  ["T", "Describe"],
+                ] as [string, string][])),
+            ["/", "Filter"],
+          ]}
+        />
       </Show>
     </>
   );
@@ -305,9 +375,8 @@ function About(props: { c: Connection; t: Item }) {
                 ["Name", t().name],
                 ["Namespace", t().namespace],
                 ["Kind", t().type],
-                ["In the cluster", `${t().name}.${t().namespace}.svc`],
                 ["Address", t().ip],
-                ["From outside", t().outside?.join("\n")],
+                ["Chooses pods by", t().selector],
                 [
                   "Ports",
                   t()
@@ -320,7 +389,23 @@ function About(props: { c: Connection; t: Item }) {
                 ["Made", made()],
               ]}
             />
+            <h3 class="section-label">The way to it</h3>
+            <ServiceWays c={props.c} s={t()} />
           </Show>
+          <Switch>
+            <Match when={t().kind === "NetworkPolicy"}>
+              <Policy of={t()} title="Network policy" />
+            </Match>
+            <Match when={t().kind === "ResourceQuota"}>
+              <Quota of={t()} title="Used of what the namespace may have" />
+            </Match>
+            <Match when={t().kind === "LimitRange"}>
+              <Range of={t()} />
+            </Match>
+            <Match when={t().kind === "HorizontalPodAutoscaler"}>
+              <Scale of={t()} />
+            </Match>
+          </Switch>
           <Show when={t().kind === "Ingress"}>
             <h3 class="section-label">Addresses</h3>
             <div class="facts">
@@ -328,14 +413,7 @@ function About(props: { c: Connection; t: Item }) {
                 {(r) => (
                   <>
                     <Show when={r.url} fallback={<span class="mono">{r.path || "/"}</span>}>
-                      <button
-                        type="button"
-                        class="run-port mono kube-link"
-                        title="Open in the browser"
-                        onClick={() => void openWeb(r.url)}
-                      >
-                        {r.url}
-                      </button>
+                      <WebLink url={r.url} />
                     </Show>
                     <span class="mono">{r.to}</span>
                   </>

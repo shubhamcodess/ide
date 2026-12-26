@@ -3,7 +3,7 @@
 //! feature; never used in production.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -59,12 +59,20 @@ fn serve(mut stream: TcpStream, shared: &Mutex<Shared>) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
+    let mut length = 0;
     loop {
         let mut h = String::new();
         if reader.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
             break;
         }
+        if let Some((name, value)) = h.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap_or(0);
+        }
     }
+    // Closing with unread bytes would reset the connection under the answer.
+    std::io::copy(&mut (&mut reader).take(length), &mut std::io::sink())?;
     let path = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
     let route = {
         let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);

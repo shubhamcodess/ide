@@ -103,6 +103,11 @@ button {
 .fi {
   flex: none;
 }
+.icon-soft {
+  fill: currentColor;
+  fill-opacity: 0.16;
+  stroke: none;
+}
 .fi-fill {
   fill-opacity: 0.2;
 }

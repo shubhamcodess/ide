@@ -1,0 +1,220 @@
+/*
+ * The finish (docs/ui.md §5a): what is chosen lies on the surface like a piece of
+ * tinted glass, with a fine edge and a little light from above; what floats lets
+ * the window behind it through. Loaded last. High contrast has none of it.
+ */
+:root {
+  --glass: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--c-accent) 27%, transparent),
+    color-mix(in oklab, var(--c-accent) 19%, transparent)
+  );
+  --glass-edge:
+    inset 0 0 0 1px color-mix(in oklab, var(--c-accent) 30%, transparent),
+    inset 0 1px 0 color-mix(in oklab, white 9%, transparent);
+  --glass-hover: color-mix(in oklab, var(--c-fg) 7%, transparent);
+  --glass-behind: blur(22px) saturate(1.5);
+  --row-in: 4px;
+}
+[data-mode="light"] {
+  --glass: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--c-accent) 13%, transparent),
+    color-mix(in oklab, var(--c-accent) 18%, transparent)
+  );
+  --glass-edge:
+    inset 0 0 0 1px color-mix(in oklab, var(--c-accent) 26%, transparent),
+    inset 0 1px 0 color-mix(in oklab, white 55%, transparent);
+}
+[data-mode="contrast"] {
+  --glass: var(--c-accent-soft);
+  --glass-edge: inset 0 0 0 1px var(--c-accent);
+  --glass-hover: var(--c-control-hover);
+}
+
+/* Bar and strips */
+.topbar {
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--c-accent) 13%, var(--c-panel)),
+    var(--c-panel) 460px
+  );
+}
+[data-mode="contrast"] .topbar {
+  background: var(--c-panel);
+}
+.dock {
+  width: 40px;
+}
+.dock-group {
+  gap: 4px;
+}
+.dock-tool {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  transition:
+    background-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+.dock-tool:hover {
+  background: var(--glass-hover);
+}
+.dock-tool.on {
+  background: var(--glass);
+  box-shadow: var(--glass-edge);
+  color: color-mix(in oklab, var(--c-accent) 72%, var(--c-fg));
+}
+.dock-tool .icon-soft {
+  fill-opacity: 0.1;
+}
+.dock-tool.on .icon-soft {
+  fill-opacity: 0.3;
+}
+
+/* Tabs: pieces on the bar, not cells of it */
+.tabbar .tabs {
+  gap: 2px;
+  padding: 0 3px;
+}
+.tabbar .tab {
+  height: auto;
+  margin: 3px 0;
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  border: 0;
+  border-radius: var(--radius-item);
+  box-shadow: none;
+}
+.tabbar .tab:hover:not(.on) {
+  background: var(--glass-hover);
+}
+.tabbar .tab.on {
+  background: var(--c-control);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-fg) 8%, transparent);
+}
+.stack.focused .tabbar .tab.on {
+  background: var(--glass);
+  box-shadow: var(--glass-edge);
+}
+
+/* Rows: inset and rounded without moving what stands in them */
+:is(
+  .row,
+  .spring-row,
+  .run-item,
+  .box-row,
+  .perf-row,
+  .req-item,
+  .kafka-row,
+  .kafka-site,
+  .db-line,
+  .cover-row,
+  .rf-row
+):is(.on, .at, :hover):not(:focus-visible) {
+  clip-path: inset(0 var(--row-in) round var(--radius-item));
+}
+/* Where the keyboard is, the row is a stronger glass: a line around it would be cut. */
+:root:not([data-mode="contrast"]) .tree:focus-visible .row.at {
+  outline: none;
+  background-color: color-mix(in oklab, var(--c-accent) 20%, transparent);
+}
+:root:not([data-mode="contrast"]) .tree:focus-visible .row.on.at {
+  background-color: color-mix(in oklab, var(--c-accent) 36%, transparent);
+}
+[data-mode="contrast"] .tree:focus-visible .row.at {
+  clip-path: none;
+}
+:is(
+  .row,
+  .spring-row,
+  .run-item,
+  .box-row,
+  .perf-row,
+  .req-item,
+  .kafka-row,
+  .kafka-site,
+  .db-line
+).on:not(.tree-row) {
+  background: var(--glass);
+}
+.tree-row.on {
+  background-color: var(--c-accent-soft);
+}
+:is(.se-row, .pl-row, .menu-item, .hc-fix, .sig-row).on,
+.menu-item:hover:not(:disabled),
+.context-menu .menu-item:focus-visible,
+.hc-fix:hover,
+.hc-fix:focus-visible,
+.cm-host .cm-tooltip-autocomplete ul li[aria-selected] {
+  background: var(--glass);
+  box-shadow: var(--glass-edge);
+}
+
+/* Buttons */
+.btn.on,
+.se-tab.on,
+.etool.on,
+.find-toggle.on {
+  background: var(--glass);
+  border-color: transparent;
+  box-shadow: var(--glass-edge);
+}
+.btn.primary {
+  border-color: transparent;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--c-accent) 92%, white),
+    var(--c-accent)
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, white 22%, transparent),
+    0 1px 2px color-mix(in oklab, var(--c-shadow) 45%, transparent);
+}
+.icon-btn:hover {
+  background: var(--glass-hover);
+}
+.segmented {
+  padding: 2px;
+  gap: 2px;
+  border-radius: calc(var(--radius-control) + 2px);
+  background: var(--c-control);
+}
+.segmented .btn {
+  height: calc(var(--control-h) - 4px);
+  border-color: transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+}
+.segmented .btn.sm {
+  height: calc(var(--control-h-sm) - 4px);
+}
+.segmented .btn + .btn {
+  margin-left: 0;
+}
+.segmented .btn:hover:not(.on) {
+  background: var(--glass-hover);
+}
+.segmented .btn.on {
+  background: var(--glass);
+}
+
+/* The editor's own small bar is round: what lies in it is too. */
+.etools :is(button, .etool-build) {
+  border-radius: 10px;
+}
+
+/* What floats */
+@media not (prefers-reduced-transparency: reduce) {
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    [data-mode]:not([data-mode="contrast"]) :is(.menu.pop, .toast, .search-window) {
+      background: color-mix(in oklab, var(--c-overlay) 80%, transparent);
+      -webkit-backdrop-filter: var(--glass-behind);
+      backdrop-filter: var(--glass-behind);
+    }
+  }
+}
+:is(.menu.pop, .toast, .search-window) {
+  box-shadow:
+    var(--shadow-overlay),
+    inset 0 1px 0 color-mix(in oklab, white 7%, transparent);
+}

@@ -7,6 +7,7 @@ import { type Bookmark, bookmarks, marksOf, said, stepFrom, toggleBookmark } fro
 import type { Command } from "./commands";
 import { closeTab, focusedView, inFolder, openView, pinView, reopenClosed, ws } from "./layout";
 import { notify } from "./notify";
+import { readClipboard } from "./os";
 import { openPicker, recentFiles } from "./palette";
 import { spots } from "./recent";
 
@@ -33,6 +34,20 @@ const HANDS: [Hand, string][] = [
   ["surround", "Surround with…"],
   ["template", "Insert a template…"],
 ];
+
+/** A field that keeps its own text, rather than the code. */
+const inField = () => document.activeElement?.matches("input, textarea") ?? false;
+const inPlace = (hand: Hand) => () => {
+  if (inField() || !activeSurface()) document.execCommand(hand);
+  else activeSurface()?.hand(hand);
+};
+async function paste() {
+  try {
+    document.execCommand("insertText", false, await readClipboard());
+  } catch {
+    notify({ kind: "error", text: "Pasting is not allowed here." });
+  }
+}
 
 const nameOf = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const folderOf = (path: string) => path.split(/[\\/]/).slice(0, -1).join("/");
@@ -108,6 +123,12 @@ export function handCommands(): Command[] {
   }));
   const add = (id: string, title: string, category: string, run: () => void) =>
     list.push({ id, title, category, run });
+  add("edit.undo", "Undo", "Edit", inPlace("undo"));
+  add("edit.redo", "Redo", "Edit", inPlace("redo"));
+  add("edit.cut", "Cut", "Edit", () => void document.execCommand("cut"));
+  add("edit.copy", "Copy", "Edit", () => void document.execCommand("copy"));
+  add("edit.paste", "Paste", "Edit", () => void paste());
+  add("edit.selectAll", "Select all", "Edit", inPlace("selectAll"));
   add("bookmarks.toggle", "Bookmark the line, or not", "Go", () => {
     const b = lineHere();
     if (b) toggleBookmark(b);

@@ -35,7 +35,8 @@ pub(crate) fn read(text: &str) -> Reading {
         last: 0,
     };
     y.run();
-    let template = text.contains("{{") || text.contains("{%");
+    // `${{ … }}` of a workflow is a text; `{{ … }}` alone is put in before it is YAML.
+    let template = text.replace("${{", "").contains("{{") || text.contains("{%");
     let said = y.s.out.notes.iter().any(|n| !n.warning);
     if !template
         && !said
@@ -63,7 +64,11 @@ pub(crate) fn read(text: &str) -> Reading {
             y.s.say(from, to, message);
         }
     }
-    y.s.out
+    let mut out = y.s.out;
+    if !template {
+        crate::known::check(text, &mut out);
+    }
+    out
 }
 
 fn root() -> Open {

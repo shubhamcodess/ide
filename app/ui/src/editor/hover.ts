@@ -1,7 +1,8 @@
 /** Hover over code, or ask from the keyboard: the hover card at a word. */
-import { type Extension, Prec, StateEffect, StateField } from "@codemirror/state";
+import { type EditorState, type Extension, Prec, StateEffect, StateField } from "@codemirror/state";
 import { type EditorView, hoverTooltip, keymap, showTooltip, type Tooltip } from "@codemirror/view";
 import { render } from "solid-js/web";
+import { call } from "../core/rpc";
 import { HoverCard } from "./HoverCard";
 import { issuesAt } from "./issues";
 import type { Location, LspFile } from "./lsp";
@@ -47,6 +48,13 @@ function ask(view: EditorView, lsp: LspFile, from: number): Promise<Answer> {
 export type About = (
   at: number,
 ) => Promise<string | { show: (dom: HTMLElement) => () => void } | null>;
+
+/** What the key at a position does, in files whose keys are known. */
+export const keyAbout = (path: string, state: EditorState, at: number) =>
+  call<{ text: string | null }>("doc.about", { path, text: state.doc.toString(), at }).then(
+    (r) => r.text,
+    () => null,
+  );
 
 async function card(
   view: EditorView,
@@ -95,7 +103,12 @@ async function card(
                   // Those that came with the problem need no server.
                   const own = issues.flatMap((i) =>
                     i.fix
-                      ? [{ title: i.fix.title, run: act(() => putRight(view, i, i.fix?.insert)) }]
+                      ? [
+                          {
+                            title: i.fix.title,
+                            run: act(() => putRight(view, i.fix?.at ?? i, i.fix?.insert)),
+                          },
+                        ]
                       : [],
                   );
                   if (!lsp?.ready) return own;
@@ -166,7 +179,9 @@ async function card(
   return tip;
 }
 
-function putRight(view: EditorView, at: { from: number; to: number }, insert = "") {
+function putRight(view: EditorView, at: { from: number; to: number; was?: string }, insert = "") {
+  // The text moved on since the place was found.
+  if (at.was !== undefined && view.state.doc.sliceString(at.from, at.to) !== at.was) return;
   view.dispatch({ changes: { from: at.from, to: at.to, insert }, userEvent: "input.fix" });
   view.focus();
 }

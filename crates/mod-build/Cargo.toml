@@ -23,6 +23,7 @@ toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+core-fetch = { workspace = true, features = ["test-server"] }
 core-kernel = { path = "../core-kernel" }
 core-secrets.workspace = true
 core-settings.workspace = true

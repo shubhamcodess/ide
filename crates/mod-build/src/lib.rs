@@ -17,6 +17,7 @@ pub mod add;
 pub mod central;
 pub mod classpath;
 mod gradle;
+pub mod holes;
 pub mod links;
 pub mod local;
 mod maven;

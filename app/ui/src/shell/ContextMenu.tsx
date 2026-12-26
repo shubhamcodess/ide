@@ -173,7 +173,9 @@ function Panel(props: {
                   </span>
                 </Show>
                 <Show when={!item.items && item.command}>
-                  {(c) => <Keys command={c() as string} />}
+                  {(c) =>
+                    item.keys ? <Keys keys={item.keys} /> : <Keys command={c() as string} />
+                  }
                 </Show>
               </button>
             )

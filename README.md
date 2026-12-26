@@ -39,11 +39,11 @@ U0–U8.
 | `mod-terminal` | built-in module: terminals created on demand |
 | `core-fetch` | checked HTTPS downloads (SHA-256 before use) and safe archive unpacking for tools installed per user |
 | `mod-toolchains` | built-in module: installed JDKs (incl. the Windows registry), the JDK each repository asks for, per-user Temurin installs |
-| `mod-build` | built-in module: Maven and Gradle project model, help inside their files, links between repositories, cached classpaths |
+| `mod-build` | built-in module: Maven and Gradle project model, help inside their files, links between repositories, cached classpaths, known security holes of libraries when allowed |
 | `core-lsp` | small Language Server Protocol client: framing, requests, timeouts, server requests |
 | `mod-lsp` | built-in module: JDT LS and JetBrains' Kotlin server started on open, stopped when idle, capped; the two languages of a repository know each other (ADR-0063); Java and Kotlin debugging (breakpoints, stepping, variables, evaluate) through java-debug and the Kotlin server |
 | `mod-moves` | built-in module: what follows when files and packages move, are renamed or copied, and who uses what is deleted |
-| `mod-lang-config` | built-in module: colours, folds and problems of the files beside the code: JSON, YAML, properties, TOML, Dockerfile, SQL, shell, HTML, CSS, scripts, Groovy, Markdown, CSV and more; keys, values and names of Compose files and Dockerfiles checked and offered while typing |
+| `mod-lang-config` | built-in module: colours, folds and problems of the files beside the code: JSON, YAML, properties, TOML, Dockerfile, SQL, shell, HTML, CSS, scripts, Groovy, Markdown, CSV and more; keys, values and names of Compose files and Dockerfiles checked and offered while typing; keys and help for Kubernetes manifests, workflows and OpenAPI |
 | `mod-shapes` | built-in module: a Java or Kotlin type as sample JSON, a type from JSON, YAML, JSON and properties into one another; XML and YAML laid out; Java as Kotlin |
 | `mod-spring` | built-in module: Spring read from Java, Kotlin and configuration files on demand (beans, injection, endpoints, settings), its checks and completion, endpoints across repositories, files of a new Spring Boot application (ADR-0064); entities, repository methods and JPQL read from sources and turned into SQL (ADR-0083) |
 | `mod-tests` | built-in module: JUnit, TestNG, kotlin.test and Kotest tests found from source; runs through Maven or Gradle with a result per test |

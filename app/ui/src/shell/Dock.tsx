@@ -1,181 +1,215 @@
 /**
- * The tool dock (D-127): a slim strip of icons on each window edge, always
- * there, one per tool. A click shows the tool (or folds it when it is already
- * in front); folding a stack never loses the way back. Every registered view
- * type gets an icon, so tools added later appear on their own.
+ * The strips at the window edges (D-127, D-249): one icon per group of tools.
+ * A click shows the tool of the group that was in front last, or folds it;
+ * its tools are the tabs of the panel. All tools, also those that are
+ * switched off, are behind the button with the dots.
  */
 import { createMemo, For, onCleanup, Show } from "solid-js";
+import { openSettings } from "../core/commands";
 import { dragFrom, dropTarget } from "../core/drag";
 import {
   activate,
   canHide,
   type DockPlace,
   moveView,
-  openView,
-  setDockPlace,
   stackOf,
   toggleStack,
+  type ViewInst,
   type Workspace,
 } from "../core/layout";
-import { openContextMenu } from "../core/menu";
-import { references } from "../editor/navigate";
+import { type MenuEntry, openContextMenu } from "../core/menu";
+import { alive, runs } from "../core/running";
+import {
+  frontOf,
+  GROUPS,
+  giveIcon,
+  groupOf,
+  hasOwn,
+  moveGroup,
+  openTool,
+  placeOf,
+  strip,
+  switchTool,
+  type ToolGroup,
+  toolsOf,
+} from "../core/tools";
 import { preview } from "../editor/preview";
-import { problems } from "../editor/state";
-import { Icon, type IconName } from "../kit/icons";
+import { Icon } from "../kit/icons";
+import { problemCount } from "../views/problems";
 import { VIEW_TYPES } from "../views/registry";
 
-/** Tools that open in the centre (editors, settings) are not docked. */
-const docked = () => Object.entries(VIEW_TYPES).filter(([, t]) => t.home !== "main");
+const title = (type: string) => VIEW_TYPES[type]?.title ?? type;
 
-/** A tool's default place follows its home stack; the tray's tools sit low on the left. */
-function defaultPlace(home: string): DockPlace {
-  if (home === "right") return { side: "right", group: "top" };
-  if (home === "bottom") return { side: "left", group: "bottom" };
-  return { side: "left", group: "top" };
+/** What an icon says of its tools: a number, or a dot. */
+function badge(g: ToolGroup): string | null {
+  if (g.tools.includes("problems")) {
+    const n = problemCount();
+    if (n) return n > 99 ? "99+" : String(n);
+    return preview() ? "•" : null;
+  }
+  return g.tools.includes("run") && runs().some(alive) ? "•" : null;
 }
 
-/** The stack a dock place opens its tool in: the lower group opens in the tray. */
-const stackFor = (p: DockPlace) => (p.group === "bottom" ? "bottom" : p.side);
+export const PLACES: [string, DockPlace][] = [
+  ["Left, above", { side: "left", group: "top" }],
+  ["Left, below", { side: "left", group: "bottom" }],
+  ["Right, above", { side: "right", group: "top" }],
+  ["Right, below", { side: "right", group: "bottom" }],
+];
 
-/** Counts shown on icons. */
-function badge(type: string): string | null {
-  if (type === "problems") {
-    const n = Object.values(problems).reduce((a, f) => a + f.issues.length, 0);
-    return n ? String(n > 99 ? "99+" : n) : null;
-  }
-  if (type === "references") {
-    const n = references()?.items.length ?? 0;
-    return n ? String(n > 99 ? "99+" : n) : null;
-  }
-  if (type === "refactoring") return preview() ? "•" : null;
-  return null;
-}
+/** Every tool by its group: the menu behind the dots, and "Tool windows" of the View menu. */
+export const allTools = (): MenuEntry[] => [
+  ...GROUPS.map((g) =>
+    g.tools.length === 1
+      ? { label: g.title, run: () => openTool(g.tools[0] ?? "") }
+      : {
+          label: g.title,
+          items: g.tools.map((t) => ({
+            label: title(t),
+            command: t === "terminal" ? undefined : `ui.open.${t}`,
+            run: () => openTool(t),
+          })),
+        },
+  ),
+  "-",
+  { label: "Choose tools…", run: () => openSettings("Tools") },
+];
 
-function Tool(props: {
-  type: string;
-  title: string;
-  icon: IconName;
-  ws: Workspace;
-  place: DockPlace;
-}) {
-  const view = () => Object.values(props.ws.views).find((v) => v.type === props.type);
-  /** In front: the active view of a stack that is showing. */
-  const shown = () => {
-    const v = view();
-    if (!v) return false;
+function Tool(props: { group: ToolGroup; ws: Workspace }) {
+  const views = () =>
+    Object.values(props.ws.views).filter((v) => groupOf(v.type)?.id === props.group.id);
+  const inFront = (v: ViewInst) => {
     const s = stackOf(props.ws.layout, v.id);
-    return Boolean(s && !s.hidden && s.active === v.id);
+    return Boolean(s && !s.hidden && s.active === v.id && canHide(props.ws.layout, s.id));
   };
+  const front = () => views().find(inFront);
   const click = () => {
-    const v = view();
-    if (!v) {
-      openView(props.type, { singleton: true, where: stackFor(props.place) });
-      return;
-    }
-    const s = stackOf(props.ws.layout, v.id);
-    if (shown() && s && canHide(props.ws.layout, s.id)) toggleStack(s.id);
-    else activate(v.id);
+    const f = front();
+    const s = f && stackOf(props.ws.layout, f.id);
+    if (s) return toggleStack(s.id);
+    const type = frontOf(props.group);
+    const v = views().find((x) => x.type === type);
+    if (v) activate(v.id);
+    else openTool(type);
   };
+  const names = () => toolsOf(props.group).map(title).join(", ");
+  const place = () => placeOf(props.group);
   const menu = (e: MouseEvent) => {
     e.preventDefault();
-    // Moving the icon moves the tool with it, as in IntelliJ.
-    const go = (side: DockPlace["side"], group: DockPlace["group"]) => () => {
-      setDockPlace(props.type, { side, group });
-      const v = view();
-      if (v) moveView(v.id, stackFor({ side, group }));
-    };
-    const here = (side: string, group: string) =>
-      props.place.side === side && props.place.group === group;
+    const own = hasOwn(props.group.id);
+    const list = toolsOf(props.group);
     openContextMenu(e.clientX, e.clientY, [
-      { label: shown() ? `Hide ${props.title}` : `Show ${props.title}`, run: click },
+      { label: props.group.title, heading: true },
+      ...list.map((t): MenuEntry => ({ label: title(t), run: () => openTool(t) })),
       "-",
-      { label: "Move to left, top", run: go("left", "top"), disabled: here("left", "top") },
       {
-        label: "Move to left, bottom",
-        run: go("left", "bottom"),
-        disabled: here("left", "bottom"),
+        label: "Move to",
+        items: PLACES.map(([label, p]) => ({
+          label,
+          checked: p.side === place().side && p.group === place().group,
+          run: () => void moveGroup(props.group.id, p),
+        })),
       },
-      { label: "Move to right, top", run: go("right", "top"), disabled: here("right", "top") },
+      ...(own
+        ? [{ label: "Back into its group", run: () => void giveIcon(props.group.id, false) }]
+        : list.length > 1
+          ? [
+              {
+                label: "Give an icon of its own",
+                items: list.map((t) => ({ label: title(t), run: () => void giveIcon(t, true) })),
+              },
+            ]
+          : []),
       {
-        label: "Move to right, bottom",
-        run: go("right", "bottom"),
-        disabled: here("right", "bottom"),
+        label: "Switch off",
+        items: list.map((t) => ({ label: title(t), run: () => void switchTool(t, false) })),
       },
+      "-",
+      { label: "Choose tools…", run: () => openSettings("Tools") },
     ]);
   };
   return (
     <button
       type="button"
       class="dock-tool"
-      classList={{ on: shown(), open: Boolean(view()) }}
-      aria-label={props.title}
-      aria-pressed={shown()}
-      title={props.title}
+      classList={{ on: Boolean(front()), open: views().length > 0 }}
+      aria-label={props.group.title}
+      aria-pressed={Boolean(front())}
+      title={
+        props.group.tools.length > 1 && names() !== props.group.title
+          ? `${props.group.title}\n${names()}`
+          : props.group.title
+      }
       onPointerDown={(e) =>
         dragFrom(e, {
           kind: "view",
-          path: view()?.id ?? props.type,
+          path: `group:${props.group.id}`,
           dir: false,
-          name: props.title,
+          name: props.group.title,
         })
       }
       onClick={click}
       onContextMenu={menu}
     >
-      <Icon name={props.icon} size={17} />
-      <Show when={badge(props.type)}>{(b) => <span class="dock-badge">{b()}</span>}</Show>
+      <Icon name={props.group.icon} size={18} />
+      <Show when={badge(props.group)}>
+        {(b) => (
+          <span class="dock-badge" classList={{ dot: b() === "•" }}>
+            {b() === "•" ? "" : b()}
+          </span>
+        )}
+      </Show>
     </button>
   );
 }
 
 export function Dock(props: { side: "left" | "right"; ws: Workspace }) {
-  const tools = createMemo(() =>
-    docked()
-      .map(([type, t]) => ({
-        type,
-        t,
-        place: props.ws.dock?.[type] ?? defaultPlace(t.home),
-      }))
-      .filter((x) => x.place.side === props.side),
-  );
-  /** A tool dropped here moves its icon and itself; a file only itself. */
-  const takes = (group: DockPlace["group"]) => (el: HTMLElement) => {
-    const place = { side: props.side, group };
-    const where = group === "bottom" ? "to the bottom" : `to the ${props.side}`;
+  const groups = createMemo(() => strip().filter((g) => placeOf(g).side === props.side));
+  /** An icon dropped here moves its group; a tab, the tool with its group. */
+  const takes = (half: DockPlace["group"]) => (el: HTMLElement) => {
+    const place = { side: props.side, group: half };
+    const where = `to the ${props.side}, ${half === "top" ? "above" : "below"}`;
     onCleanup(
       dropTarget(el, {
         kind: "view",
         hint: (d) => `${d.name}: move ${where}`,
         drop: (d) => {
           const v = props.ws.views[d.path];
-          const type = v?.type ?? d.path;
-          if (VIEW_TYPES[type]?.home !== "main") setDockPlace(type, place);
-          if (v) moveView(v.id, stackFor(place));
+          const id = d.path.startsWith("group:") ? d.path.slice(6) : v && groupOf(v.type)?.id;
+          if (id) void moveGroup(id, place);
+          else if (v) moveView(v.id, half === "bottom" ? "bottom" : props.side);
         },
       }),
     );
   };
-  const group = (g: DockPlace["group"]) => tools().filter((x) => x.place.group === g);
+  const half = (at: DockPlace["group"]) => groups().filter((g) => placeOf(g).group === at);
   return (
-    <Show when={tools().length}>
+    <Show when={groups().length || props.side === "left"}>
       <nav
         class="dock"
         classList={{ right: props.side === "right" }}
         aria-label={`${props.side} tools`}
       >
         <div class="dock-group" ref={takes("top")}>
-          <For each={group("top")}>
-            {(x) => (
-              <Tool type={x.type} title={x.t.title} icon={x.t.icon} ws={props.ws} place={x.place} />
-            )}
-          </For>
+          <For each={half("top")}>{(g) => <Tool group={g} ws={props.ws} />}</For>
+          <Show when={props.side === "left"}>
+            <button
+              type="button"
+              class="dock-tool"
+              aria-label="All tools"
+              title="All tools"
+              aria-haspopup="menu"
+              onClick={(e) => {
+                const box = e.currentTarget.getBoundingClientRect();
+                openContextMenu(box.right + 4, box.top, allTools());
+              }}
+            >
+              <Icon name="more" size={18} />
+            </button>
+          </Show>
         </div>
         <div class="dock-group" ref={takes("bottom")}>
-          <For each={group("bottom")}>
-            {(x) => (
-              <Tool type={x.type} title={x.t.title} icon={x.t.icon} ws={props.ws} place={x.place} />
-            )}
-          </For>
+          <For each={half("bottom")}>{(g) => <Tool group={g} ws={props.ws} />}</For>
         </div>
       </nav>
     </Show>

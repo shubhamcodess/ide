@@ -28,7 +28,12 @@ export interface Issue {
   /** Where it came from: the syntax check or the language server ("Java"). */
   source?: string;
   /** What puts it right: the text for its range. */
-  fix?: { title: string; insert: string };
+  fix?: {
+    title: string;
+    insert: string;
+    /** Where it goes when that is not its range; `was` stands there until then. */
+    at?: { from: number; to: number; was: string };
+  };
 }
 /** One symbol of the file's structure (core-syntax OutlineItem). */
 export interface OutlineItem {

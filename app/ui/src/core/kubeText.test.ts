@@ -2,14 +2,17 @@ import { describe, expect, it } from "vitest";
 import { partsOf } from "../kit/CodeBox";
 import {
   age,
+  amount,
   type Box,
   grouped,
   long,
   nameFor,
   type Pod,
   plainly,
+  sayAmount,
   sayPod,
   sayWork,
+  shareOf,
   shortImage,
   soundsLive,
   type Work,
@@ -172,4 +175,20 @@ it("colours YAML by its parts", () => {
     ["# why", "t-comment"],
     ["url", "t-property"],
   ]);
+});
+
+it("reads the amounts of a manifest", () => {
+  expect([amount("250m"), amount("2"), amount("1Gi"), amount("1500M"), amount("much")]).toEqual([
+    0.25,
+    2,
+    1024 ** 3,
+    1.5e9,
+    undefined,
+  ]);
+  expect(sayAmount("limits.memory", "1536Mi")).toBe("1.5 GiB");
+  expect(sayAmount("requests.cpu", "250m")).toBe("25 % of a core");
+  expect(sayAmount("cpu", "1")).toBe("1 core");
+  expect(sayAmount("pods", "10")).toBe("10");
+  expect(shareOf("500m", "2")).toBe(0.25);
+  expect(shareOf("1", "0")).toBeUndefined();
 });

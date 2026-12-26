@@ -84,7 +84,7 @@ import {
   severalCursors,
 } from "./hands";
 import { hotLines } from "./hotLines";
-import { hover, hoverAtCursor } from "./hover";
+import { hover, hoverAtCursor, keyAbout } from "./hover";
 import { isApi, isHttp } from "./httpKind";
 import { iconGutter } from "./iconGutter";
 import { Inheritance, inheritGutter } from "./inherit";
@@ -571,10 +571,15 @@ export async function openSurface(
   const boxes = isCompose(path) || isDockerfile(path);
   const clicks = breakClicks(file);
   const guides = indentGuides(doc.snap.language ?? "");
+  /** Files with keys that are known: Compose, manifests, workflows, OpenAPI. */
+  const keyed = boxes || (/\.ya?ml$/i.test(path) && !isSpringConfig(path));
   const about =
-    maySpring || runs
+    maySpring || runs || keyed
       ? async (at: number) =>
-          (runs && (await valueAt(view.state, file, at))) || (await spring?.about(at)) || null
+          (runs && (await valueAt(view.state, file, at))) ||
+          (keyed && (await keyAbout(path, view.state, at))) ||
+          (await spring?.about(at)) ||
+          null
       : undefined;
   const activate = () => {
     setActiveSurface(surface);
@@ -630,7 +635,7 @@ export async function openSurface(
     const settings = async (ctx: CompletionContext) => (await spring?.complete(ctx)) ?? null;
     const queries = async (ctx: CompletionContext) => (await sql?.complete(ctx)) ?? null;
     const requests = async (ctx: CompletionContext) => (await http?.complete(ctx)) ?? null;
-    const made = boxes
+    const made = keyed
       ? m.boxCompletion(path)
       : build
         ? m.buildCompletion({ root, path })

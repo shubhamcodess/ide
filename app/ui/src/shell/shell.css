@@ -79,6 +79,12 @@
   border-right: var(--line-w) solid var(--c-line);
   flex: none;
 }
+.main-menu {
+  flex: none;
+  width: 32px;
+  height: 30px;
+  margin-left: var(--sp-2);
+}
 .brand span {
   width: 14px;
   height: 14px;
@@ -449,6 +455,19 @@ body.dragging {
 }
 .stack.focused .tab.on .icon {
   color: var(--c-accent);
+}
+/* A tool of the group that is not open yet; beside the panel only its sign. */
+.tool-tab {
+  border-width: 0 var(--line-w) 0 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-3);
+}
+.stack:is([data-stack="left"], [data-stack="right"]) .tool-tab {
+  padding: 0 var(--sp-3);
+}
+.stack:is([data-stack="left"], [data-stack="right"]) .tool-tab-name {
+  display: none;
 }
 .tab-x {
   display: grid;
@@ -1142,7 +1161,16 @@ body.dragging {
   font-weight: 600;
   text-align: center;
 }
-.dock-tool.on .dock-badge {
+.dock-badge.dot {
+  top: 5px;
+  right: 5px;
+  min-width: 6px;
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  background: var(--c-ok);
+}
+.dock-tool.on .dock-badge:not(.dot) {
   background: var(--c-accent);
   color: var(--c-on-accent);
 }

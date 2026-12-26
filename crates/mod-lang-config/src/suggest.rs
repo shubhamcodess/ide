@@ -38,7 +38,17 @@ pub fn suggest(file: &str, text: &str, at: usize) -> Option<Suggestions> {
     let language = crate::languages().into_iter().find(|l| (l.takes)(&name))?;
     let before = text.get(..at)?;
     let mut s = match language.id {
-        "compose" => compose(text, before),
+        "compose" => keyed(&COMPOSE, text, before),
+        "yaml" => {
+            // Each document of a file is one for itself.
+            let doc = crate::known::document(text, at);
+            let (from, own) = (doc.start, text.get(doc)?);
+            let root = crate::known::root(file, own)?;
+            let mut s = keyed(root, own, before.get(from..)?);
+            s.from += from;
+            s.to += from;
+            s
+        }
         "dockerfile" => docker::suggest(text, before),
         _ => return None,
     };
@@ -50,6 +60,42 @@ pub fn suggest(file: &str, text: &str, at: usize) -> Option<Suggestions> {
         .sort_by_key(|c| !c.label.to_lowercase().starts_with(&typed));
     s.to = s.to.max(at);
     Some(s)
+}
+
+/// What the key at byte `at` does, for files whose keys are known.
+#[must_use]
+pub fn about(file: &str, text: &str, at: usize) -> Option<String> {
+    let name = file.rsplit(['/', '\\']).next()?.to_lowercase();
+    let language = crate::languages().into_iter().find(|l| (l.takes)(&name))?;
+    let doc = match language.id {
+        "compose" => 0..text.len(),
+        "yaml" => crate::known::document(text, at),
+        _ => return None,
+    };
+    let (from, text) = (doc.start, text.get(doc)?);
+    let root = match language.id {
+        "compose" => &COMPOSE,
+        _ => crate::known::root(file, text)?,
+    };
+    let at = at.checked_sub(from)?;
+    let start = text.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
+    let own = text.get(start..)?.lines().next()?;
+    let mut here = line(own)?;
+    let (col, Part::Key(key)) = here.parts.pop()? else {
+        return None;
+    };
+    // Only on the key itself; what it stands under decides what it means.
+    if !(col..=col + key.len()).contains(&(at - start)) {
+        return None;
+    }
+    if here.parts.is_empty() {
+        here.col = col;
+    }
+    let way = way_to(text.get(..start)?, &here)?;
+    types(root, &way)?.into_iter().find_map(|k| match k {
+        Kind::Block(g) => group(g)?.key(&key).map(|k| k.about.to_owned()),
+        _ => None,
+    })
 }
 
 pub(crate) fn choice(
@@ -150,10 +196,9 @@ fn way_to(above: &str, here: &Line) -> Option<Vec<Part>> {
 }
 
 /// What is known of a place: the types it may have.
-fn types(way: &[Part]) -> Option<Vec<&'static Kind>> {
-    static FILE: Kind = Kind::Block("file");
+fn types(root: &'static Kind, way: &[Part]) -> Option<Vec<&'static Kind>> {
     static TEXT: Kind = Kind::Text;
-    let mut now: Vec<&'static Kind> = vec![&FILE];
+    let mut now: Vec<&'static Kind> = vec![root];
     for p in way {
         let mut next: Vec<&'static Kind> = Vec::new();
         for k in now {
@@ -248,6 +293,7 @@ fn detail(ty: &Ty) -> &'static str {
         Some(Kind::Num) => "number",
         Some(Kind::Time) => "time",
         Some(Kind::Size) => "size",
+        Some(Kind::Amount) => "amount",
         Some(Kind::List(_)) => "list",
         Some(Kind::Texts) => "text or list",
         Some(Kind::Block(_) | Kind::Named(..) | Kind::Pairs) => "block",
@@ -255,7 +301,9 @@ fn detail(ty: &Ty) -> &'static str {
     }
 }
 
-fn compose(text: &str, before: &str) -> Suggestions {
+static COMPOSE: Kind = Kind::Block("file");
+
+fn keyed(root: &'static Kind, text: &str, before: &str) -> Suggestions {
     let start = before.rfind('\n').map_or(0, |i| i + 1);
     let (above, own) = before.split_at(start);
     let none = Suggestions::default();
@@ -309,7 +357,7 @@ fn compose(text: &str, before: &str) -> Suggestions {
             let done = v.rsplit_once(',').map_or("", |(d, _)| d);
             done.split(',').map(bare).collect()
         });
-        let Some(types) = types(&way) else {
+        let Some(types) = types(root, &way) else {
             return none;
         };
         return Suggestions {
@@ -333,7 +381,7 @@ fn compose(text: &str, before: &str) -> Suggestions {
     let Some(way) = way_to(above, &here) else {
         return none;
     };
-    let Some(types) = types(&way) else {
+    let Some(types) = types(root, &way) else {
         return none;
     };
     let has_colon = rest.trim_start().starts_with(':') || split(rest).is_some();

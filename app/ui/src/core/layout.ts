@@ -62,13 +62,11 @@ export interface Workspace {
   root?: string;
   /** The daemon's workspace it shows (repositories from the catalog); none for a plain folder. */
   space?: string;
-  /** Where each tool's icon sits in the dock, when moved from its default (D-127). */
-  dock?: Record<string, DockPlace>;
   /** Tabs closed lately, the last one at the end. */
   closed?: Closed[];
 }
 
-/** A dock icon's place: which edge, and the upper or lower group. */
+/** An icon's place: which edge, and the upper or lower half of it. */
 export interface DockPlace {
   side: "left" | "right";
   group: "top" | "bottom";
@@ -156,6 +154,12 @@ export function areaOf(n: LayoutNode, id: string): StackNode[] {
 /** Left, right and bottom can be put away; the centre stays. */
 export const canHide = (n: LayoutNode, id: string) =>
   areaOf(n, id).some((s) => ["left", "right", "bottom"].includes(s.id));
+
+/** Told by core/tools.ts, which knows the groups: where a tool opens, and which share a panel. */
+export const placing: {
+  stack: (type: string) => string | undefined;
+  together: (a: string, b: string) => boolean;
+} = { stack: () => undefined, together: () => true };
 
 /** Drop empty extra stacks and splits left with one child. Base stacks stay. */
 function prune(n: LayoutNode): LayoutNode {
@@ -296,7 +300,17 @@ export function closeView(viewId: string) {
           pinned: v.pinned,
         },
       ].slice(-CLOSED);
+    const front = from?.active === viewId;
     detach(w, viewId);
+    // The panel of a group stays with its tools; after the last of them it folds.
+    if (v && from?.active && front && canHide(w.layout, from.id)) {
+      const next = from.views.find((x) => placing.together(v.type, w.views[x]?.type ?? ""));
+      if (next) from.active = next;
+      else {
+        from.hidden = true;
+        if (w.focus === from.id) w.focus = "main";
+      }
+    }
     delete w.views[viewId];
     w.layout = prune(w.layout);
   });
@@ -334,9 +348,11 @@ export function openView(
     return;
   }
   const id = uid();
+  // Its group may have been moved; the middle is always meant.
+  const where = opts.where === "main" ? "main" : (placing.stack(type) ?? opts.where ?? "main");
   update((d) => {
     d.views[id] = { id, type, props: opts.props };
-    const to = findStack(d.layout, opts.where ?? "main") ?? findStack(d.layout, "main");
+    const to = findStack(d.layout, where) ?? findStack(d.layout, "main");
     if (!to) return;
     to.views.push(id);
     to.active = id;
@@ -363,12 +379,6 @@ export function splitView(viewId: string, dir: "row" | "col") {
     if (!parent) w.layout = pair;
     else parent.children[parent.children.findIndex((c) => c.id === from.id)] = pair;
     w.focus = fresh.id;
-  });
-}
-
-export function setDockPlace(type: string, place: DockPlace) {
-  update((w) => {
-    w.dock = { ...(w.dock ?? {}), [type]: place };
   });
 }
 

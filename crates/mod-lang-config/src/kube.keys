@@ -1,0 +1,824 @@
+# What Kubernetes knows, in the form of `compose.keys`. A group `k/Kind` is a
+# whole manifest. `string` is a text the cluster takes only as one: a plain
+# number or `true` needs quotes. `amount` is `500m` or `128Mi`.
+
+[k/some] a manifest
+apiVersion ~v1,apps/v1,batch/v1,networking.k8s.io/v1,autoscaling/v2,rbac.authorization.k8s.io/v1,policy/v1,storage.k8s.io/v1 -- The version of the interface this kind belongs to
+kind ~Deployment,Service,ConfigMap,Secret,Ingress,StatefulSet,DaemonSet,Job,CronJob,Pod,HorizontalPodAutoscaler,NetworkPolicy,PersistentVolumeClaim,PersistentVolume,ServiceAccount,Role,RoleBinding,ClusterRole,ClusterRoleBinding,Namespace,ResourceQuota,LimitRange,PodDisruptionBudget,StorageClass,ReplicaSet -- What it describes
+metadata {k/meta} -- Its name, namespace and labels
+spec any -- What is wanted of it
+
+[k/meta] `metadata`
+name string -- Its name, one of its kind in a namespace
+generateName string -- The beginning of a name the cluster completes
+namespace string -- The namespace it lives in; without it, the one that is chosen
+labels <string> -- Names and values others find it by
+annotations <string> -- Notes for tools; nothing is found by them
+finalizers [string] -- What must be done before it may be deleted
+ownerReferences any -- The things it belongs to and goes away with
+creationTimestamp any -- Set by the cluster
+uid any -- Set by the cluster
+resourceVersion any -- Set by the cluster
+generation any -- Set by the cluster
+managedFields any -- Set by the cluster
+selfLink any -- Not used any more
+deletionTimestamp any -- Set by the cluster
+deletionGracePeriodSeconds any -- Set by the cluster
+
+[k/Deployment] a Deployment
+apiVersion! =apps/v1 -- The version of the interface
+kind! =Deployment -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/deployment} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/deployment] the `spec` of a Deployment
+replicas num -- How many pods run
+selector {k/selector} -- The labels its pods have; it cannot be changed later
+template {k/template} -- What each pod is made from
+strategy {k/strategy} -- How old pods give way to new ones
+minReadySeconds num -- How long a new pod must be ready before it counts
+revisionHistoryLimit num -- How many old versions are kept to go back to
+paused bool -- Changes wait until it goes on
+progressDeadlineSeconds num -- After how long without progress a roll-out has failed
+
+[k/strategy] `strategy`
+type =RollingUpdate,Recreate -- One after another, or all at once
+rollingUpdate {k/rolling} -- How many at a time
+
+[k/rolling] `rollingUpdate`
+maxSurge num|text -- How many more than wanted may run meanwhile, a number or `25%`
+maxUnavailable num|text -- How many may be missing meanwhile, a number or `25%`
+partition num -- Only pods from this number on are renewed
+
+[k/StatefulSet] a StatefulSet
+apiVersion! =apps/v1 -- The version of the interface
+kind! =StatefulSet -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/stateful} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/stateful] the `spec` of a StatefulSet
+replicas num -- How many pods run
+selector {k/selector} -- The labels its pods have
+serviceName string -- The service that gives its pods their names
+template {k/template} -- What each pod is made from
+volumeClaimTemplates [{k/claimTemplate}] -- A volume of its own for each pod
+updateStrategy {k/updates} -- How old pods give way to new ones
+podManagementPolicy =OrderedReady,Parallel -- One after another, or all at once
+minReadySeconds num -- How long a new pod must be ready before it counts
+revisionHistoryLimit num -- How many old versions are kept
+persistentVolumeClaimRetentionPolicy {k/retention} -- What happens to its volumes when it goes
+ordinals {k/ordinals} -- The number of the first pod
+
+[k/ordinals] `ordinals`
+start num -- The number of the first pod
+
+[k/retention] a retention policy
+whenDeleted =Retain,Delete -- When it is deleted
+whenScaled =Retain,Delete -- When it gets fewer pods
+
+[k/updates] `updateStrategy`
+type =RollingUpdate,OnDelete -- By itself, or when a pod is deleted
+rollingUpdate {k/rolling} -- How many at a time
+
+[k/claimTemplate] a volume claim
+apiVersion text -- The version of the interface
+kind text -- `PersistentVolumeClaim`
+metadata {k/meta} -- Its name: `volumeMounts` go by it
+spec {k/claim} -- What volume is wanted
+status any -- Set by the cluster
+
+[k/DaemonSet] a DaemonSet
+apiVersion! =apps/v1 -- The version of the interface
+kind! =DaemonSet -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/daemon} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/daemon] the `spec` of a DaemonSet
+selector {k/selector} -- The labels its pods have
+template {k/template} -- What each pod is made from
+updateStrategy {k/updates} -- How old pods give way to new ones
+minReadySeconds num -- How long a new pod must be ready before it counts
+revisionHistoryLimit num -- How many old versions are kept
+
+[k/ReplicaSet] a ReplicaSet
+apiVersion! =apps/v1 -- The version of the interface
+kind! =ReplicaSet -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/replica} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/replica] the `spec` of a ReplicaSet
+replicas num -- How many pods run
+selector {k/selector} -- The labels its pods have
+template {k/template} -- What each pod is made from
+minReadySeconds num -- How long a new pod must be ready before it counts
+
+[k/Job] a Job
+apiVersion! =batch/v1 -- The version of the interface
+kind! =Job -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/job} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/job] the `spec` of a Job
+template {k/template} -- What its pods are made from
+backoffLimit num -- How often it is tried again
+backoffLimitPerIndex num -- How often each index is tried again
+completions num -- How many pods must end well
+completionMode =NonIndexed,Indexed -- Whether each pod has a number
+parallelism num -- How many run at once
+activeDeadlineSeconds num -- After how long it is stopped
+ttlSecondsAfterFinished num -- After how long it is deleted once it ended
+suspend bool -- It waits
+selector {k/selector} -- Set by the cluster as a rule
+manualSelector bool -- The selector is one's own
+maxFailedIndexes num -- How many indexes may fail
+podFailurePolicy any -- Which failures count
+podReplacementPolicy =TerminatingOrFailed,Failed -- When a pod is replaced
+successPolicy any -- When it counts as done
+managedBy string -- Who looks after it
+
+[k/CronJob] a CronJob
+apiVersion! =batch/v1 -- The version of the interface
+kind! =CronJob -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/cron} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/cron] the `spec` of a CronJob
+schedule! string -- When it runs: minute hour day month weekday
+timeZone string -- The time zone of the schedule, `Europe/Berlin`
+jobTemplate! {k/jobTemplate} -- The job that is started
+concurrencyPolicy =Allow,Forbid,Replace -- What happens while the last one still runs
+startingDeadlineSeconds num -- How late it may still start
+successfulJobsHistoryLimit num -- How many that ended well are kept
+failedJobsHistoryLimit num -- How many that failed are kept
+suspend bool -- It waits
+
+[k/jobTemplate] `jobTemplate`
+metadata {k/meta} -- Labels of the jobs
+spec! {k/job} -- What is wanted of each job
+
+[k/Pod] a Pod
+apiVersion! =v1 -- The version of the interface
+kind! =Pod -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/pod} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/template] `template`
+metadata {k/meta} -- The labels of the pods: the selector goes by them
+spec {k/pod} -- What each pod runs
+
+[k/selector] a selector
+matchLabels <string> -- Labels that must be there
+matchExpressions [{k/expression}] -- Conditions on labels
+
+[k/expression] a condition
+key! string -- The label
+operator! =In,NotIn,Exists,DoesNotExist,Gt,Lt -- How it is compared
+values [string] -- With what
+
+[k/pod] the `spec` of a pod
+containers [{k/container}] -- What runs in it, side by side
+initContainers [{k/container}] -- What runs before, one after another
+ephemeralContainers any -- Added to a running pod to look inside
+volumes [{k/volume}] -- Files its containers can mount
+restartPolicy =Always,OnFailure,Never -- When a container that ended is started again
+serviceAccountName string -- As whom it speaks to the cluster
+serviceAccount string -- Not used any more: `serviceAccountName`
+automountServiceAccountToken bool -- Whether its containers get a key to the cluster
+imagePullSecrets [{k/reference}] -- Secrets with the sign-in for the registry
+nodeSelector <string> -- Labels a node must have
+nodeName string -- The node, chosen by hand
+affinity {k/affinity} -- Which nodes and neighbours it likes
+tolerations [{k/toleration}] -- Which marks on nodes it puts up with
+topologySpreadConstraints [{k/spread}] -- How its pods are spread over zones and nodes
+priorityClassName string -- How important it is
+priority num -- Set by the cluster from the class
+preemptionPolicy =PreemptLowerPriority,Never -- Whether it may push others out
+terminationGracePeriodSeconds num -- How long it has to end by itself
+activeDeadlineSeconds num -- After how long it is stopped
+securityContext {k/podSecurity} -- As which user it runs
+hostNetwork bool -- It uses the network of the node
+hostPID bool -- It sees the processes of the node
+hostIPC bool -- It shares the memory of the node
+hostUsers bool -- It has the users of the node
+hostAliases [{k/alias}] -- Lines for its hosts file
+hostname string -- Its host name
+hostnameOverride string -- Its host name, whatever else would set it
+subdomain string -- The part behind its host name
+setHostnameAsFQDN bool -- Its host name is the whole one
+dnsPolicy =ClusterFirst,ClusterFirstWithHostNet,Default,None -- Who answers its questions for names
+dnsConfig {k/dns} -- Name servers of its own
+enableServiceLinks bool -- Whether services are told by variables
+shareProcessNamespace bool -- Its containers see each other's processes
+schedulerName string -- Who finds its node
+schedulingGates any -- What must be done before it is placed
+readinessGates any -- More conditions for ready
+runtimeClassName string -- What runs its containers
+overhead <amount> -- What the runtime itself takes
+os any -- The system of its node
+resources {k/resources} -- What the pod as a whole asks for and may use
+resourceClaims any -- Devices it needs
+workloadRef any -- The workload it belongs to
+
+[k/reference] a reference
+name string -- Its name
+
+[k/alias] a host alias
+ip string -- The address
+hostnames [string] -- The names for it
+
+[k/dns] `dnsConfig`
+nameservers [string] -- Addresses of name servers
+searches [string] -- What is tried behind a short name
+options any -- More settings
+
+[k/container] a container
+name! string -- Its name in the pod
+image string -- The image it runs, `name:tag`
+imagePullPolicy =Always,IfNotPresent,Never -- When the image is fetched
+command [string] -- Runs in place of the entry point of the image
+args [string] -- What the entry point is given
+workingDir string -- The folder it starts in
+ports [{k/port}] -- Ports it listens on
+env [{k/env}] -- Its variables
+envFrom [{k/envFrom}] -- Variables from a ConfigMap or a Secret
+resources {k/resources} -- What it asks for and may use
+resizePolicy any -- Whether it restarts when that changes
+volumeMounts [{k/mount}] -- Where it sees the volumes of the pod
+volumeDevices any -- Raw devices
+livenessProbe {k/probe} -- Fails it, the container is started again
+readinessProbe {k/probe} -- Fails it, it gets no requests
+startupProbe {k/probe} -- The others wait until it succeeds
+lifecycle {k/lifecycle} -- What happens after start and before the end
+securityContext {k/security} -- What it may do
+restartPolicy =Always,Never,OnFailure -- `Always` on an init container: it runs beside the others
+restartPolicyRules any -- When it is started again, by exit code
+stdin bool -- It can be typed into
+stdinOnce bool -- Only the first can type
+tty bool -- It has a terminal
+terminationMessagePath string -- The file with its last words
+terminationMessagePolicy =File,FallbackToLogsOnError -- Where its last words come from
+
+[k/port] a port
+containerPort! num -- The port it listens on
+name string -- A name a service can use in place of the number
+protocol =TCP,UDP,SCTP -- What is spoken there
+hostPort num -- The port on the node
+hostIP string -- The address on the node
+
+[k/env] a variable
+name! string -- Its name
+value string -- Its value; numbers and `true` need quotes
+valueFrom {k/envSource} -- Where the value comes from
+
+[k/envSource] `valueFrom`
+configMapKeyRef {k/keyRef} -- From a ConfigMap
+secretKeyRef {k/keyRef} -- From a Secret
+fieldRef {k/fieldRef} -- From the pod itself
+resourceFieldRef {k/resourceRef} -- From what it asks for
+fileKeyRef any -- From a file in a volume
+
+[k/keyRef] a key
+name string -- Its name
+key! string -- The key in it
+optional bool -- It may be missing
+
+[k/fieldRef] `fieldRef`
+fieldPath! ~metadata.name,metadata.namespace,metadata.uid,spec.nodeName,spec.serviceAccountName,status.hostIP,status.podIP -- The field
+apiVersion string -- The version of the interface
+
+[k/resourceRef] `resourceFieldRef`
+resource! ~limits.cpu,limits.memory,requests.cpu,requests.memory -- Which
+containerName string -- Of which container
+divisor amount -- In what unit
+
+[k/envFrom] variables
+configMapRef {k/optionalRef} -- All of a ConfigMap
+secretRef {k/optionalRef} -- All of a Secret
+prefix string -- Put before each name
+
+[k/optionalRef] a reference
+name string -- Its name
+optional bool -- It may be missing
+
+[k/resources] `resources`
+requests {k/amounts} -- What is kept for it
+limits {k/amounts} -- What it may use at most
+claims any -- Devices it uses
+
+[k/amounts] an amount
+cpu amount -- Processor time: `500m` is half a core
+memory amount -- Memory: `256Mi`
+ephemeral-storage amount -- Disk space on the node
+storage amount -- Disk space
+nvidia.com/gpu amount -- Graphics cards
+hugepages-2Mi amount -- Large memory pages
+hugepages-1Gi amount -- Large memory pages
+
+[k/mount] a mount
+name! string -- The volume, by its name under `volumes`
+mountPath! string -- Where the container sees it
+subPath string -- Only this part of the volume
+subPathExpr string -- The same, with variables
+readOnly bool -- It cannot write there
+recursiveReadOnly =Disabled,IfPossible,Enabled -- Also what is mounted below
+mountPropagation =None,HostToContainer,Bidirectional -- Whether later mounts are seen
+
+[k/probe] a probe
+httpGet {k/httpGet} -- Asks an address; 200 to 399 is well
+tcpSocket {k/tcp} -- Opens a connection
+exec {k/exec} -- Runs a command; 0 is well
+grpc {k/grpc} -- Asks by gRPC
+initialDelaySeconds num -- How long it waits at first
+periodSeconds num -- How often it asks
+timeoutSeconds num -- How long it waits for an answer
+successThreshold num -- How many in a row are well
+failureThreshold num -- How many in a row are a failure
+terminationGracePeriodSeconds num -- How long it has to end after a failure
+
+[k/httpGet] `httpGet`
+path string -- The path
+port! num|text -- The port, by number or name
+host string -- The host, when not the pod
+scheme =HTTP,HTTPS -- How it asks
+httpHeaders [{k/header}] -- What it sends along
+
+[k/header] a header
+name! string -- Its name
+value! string -- Its value
+
+[k/tcp] `tcpSocket`
+port! num|text -- The port, by number or name
+host string -- The host, when not the pod
+
+[k/exec] `exec`
+command [string] -- The command and what it is given
+
+[k/grpc] `grpc`
+port! num -- The port
+service string -- The service that is asked for
+
+[k/lifecycle] `lifecycle`
+postStart {k/hook} -- Right after it started
+preStop {k/hook} -- Before it is told to end
+stopSignal string -- The signal that ends it
+
+[k/hook] a hook
+exec {k/exec} -- Runs a command
+httpGet {k/httpGet} -- Asks an address
+sleep any -- Waits
+tcpSocket {k/tcp} -- Not used any more
+
+[k/security] `securityContext`
+runAsUser num -- The number of its user
+runAsGroup num -- The number of its group
+runAsNonRoot bool -- It must not run as root
+readOnlyRootFilesystem bool -- It cannot write into its image
+allowPrivilegeEscalation bool -- It may get more rights than it began with
+privileged bool -- It may do all that the node may
+capabilities {k/capabilities} -- Single rights
+seccompProfile any -- Which system calls it may make
+seLinuxOptions any -- Labels of SELinux
+appArmorProfile any -- The profile of AppArmor
+procMount text -- How it sees processes
+windowsOptions any -- For Windows
+
+[k/capabilities] `capabilities`
+add [string] -- Given to it
+drop [~ALL] -- Taken from it
+
+[k/podSecurity] `securityContext`
+runAsUser num -- The number of its user
+runAsGroup num -- The number of its group
+runAsNonRoot bool -- It must not run as root
+fsGroup num -- The group its volumes belong to
+fsGroupChangePolicy =OnRootMismatch,Always -- When that is set anew
+supplementalGroups [num] -- More groups
+supplementalGroupsPolicy =Merge,Strict -- Whether those of the image count
+sysctls any -- Settings of the kernel
+seccompProfile any -- Which system calls it may make
+seLinuxOptions any -- Labels of SELinux
+seLinuxChangePolicy text -- How the labels are set
+appArmorProfile any -- The profile of AppArmor
+windowsOptions any -- For Windows
+
+[k/volume] a volume
+name! string -- Its name: `volumeMounts` go by it
+configMap {k/configVolume} -- The keys of a ConfigMap as files
+secret {k/secretVolume} -- The keys of a Secret as files
+emptyDir {k/emptyDir} -- An empty folder that lives as long as the pod
+persistentVolumeClaim {k/claimRef} -- A volume that stays
+hostPath {k/hostPath} -- A folder of the node
+projected any -- Several sources in one folder
+downwardAPI any -- What the pod knows of itself, as files
+csi any -- From a storage driver
+ephemeral any -- A volume claim that goes with the pod
+nfs any -- A network share
+image any -- An image as files
+iscsi any -- A network disk
+fc any -- A network disk
+awsElasticBlockStore any -- A cloud disk
+azureDisk any -- A cloud disk
+azureFile any -- A cloud share
+cephfs any -- A network share
+cinder any -- A cloud disk
+flexVolume any -- From an old driver
+flocker any -- Not used any more
+gcePersistentDisk any -- A cloud disk
+gitRepo any -- Not used any more
+glusterfs any -- A network share
+photonPersistentDisk any -- A cloud disk
+portworxVolume any -- A network disk
+quobyte any -- A network share
+rbd any -- A network disk
+scaleIO any -- A network disk
+storageos any -- A network disk
+vsphereVolume any -- A virtual disk
+
+[k/configVolume] `configMap`
+name string -- The ConfigMap
+items [{k/item}] -- Only these keys
+defaultMode num -- The rights of the files, `0644`
+optional bool -- It may be missing
+
+[k/secretVolume] `secret`
+secretName string -- The Secret
+items [{k/item}] -- Only these keys
+defaultMode num -- The rights of the files, `0400`
+optional bool -- It may be missing
+
+[k/item] an item
+key! string -- The key
+path! string -- The file
+mode num -- Its rights
+
+[k/emptyDir] `emptyDir`
+medium =Memory,HugePages* -- `Memory`: it is kept in memory
+sizeLimit amount -- How much fits in
+
+[k/claimRef] `persistentVolumeClaim`
+claimName! string -- The claim
+readOnly bool -- It cannot be written
+
+[k/hostPath] `hostPath`
+path! string -- The folder of the node
+type =DirectoryOrCreate,Directory,FileOrCreate,File,Socket,CharDevice,BlockDevice -- What must be there
+
+[k/toleration] a toleration
+key string -- The mark
+operator =Exists,Equal,Lt,Gt -- How it is compared
+value string -- With what
+effect =NoSchedule,PreferNoSchedule,NoExecute -- What the mark does
+tolerationSeconds num -- How long it puts up with it
+
+[k/spread] a constraint
+maxSkew! num -- How uneven it may be
+topologyKey! ~topology.kubernetes.io/zone,kubernetes.io/hostname -- What it is spread over
+whenUnsatisfiable! =DoNotSchedule,ScheduleAnyway -- When it cannot be even
+labelSelector {k/selector} -- Which pods count
+matchLabelKeys [string] -- Labels that must be the same
+minDomains num -- Over how many at least
+nodeAffinityPolicy =Honor,Ignore -- Whether nodes it does not like count
+nodeTaintsPolicy =Honor,Ignore -- Whether nodes with marks count
+
+[k/affinity] `affinity`
+nodeAffinity {k/nodeAffinity} -- Which nodes it likes
+podAffinity {k/podAffinity} -- Near which pods it wants to be
+podAntiAffinity {k/podAffinity} -- Away from which pods it wants to be
+
+[k/nodeAffinity] `nodeAffinity`
+requiredDuringSchedulingIgnoredDuringExecution {k/nodeTerms} -- It must
+preferredDuringSchedulingIgnoredDuringExecution [{k/nodeWish}] -- It would like to
+
+[k/nodeTerms] a condition on nodes
+nodeSelectorTerms! [{k/nodeTerm}] -- One of these must hold
+
+[k/nodeTerm] a condition on nodes
+matchExpressions [{k/expression}] -- On labels
+matchFields [{k/expression}] -- On fields
+
+[k/nodeWish] a wish
+weight! num -- How much it counts, 1 to 100
+preference! {k/nodeTerm} -- What is wished for
+
+[k/podAffinity] a condition on pods
+requiredDuringSchedulingIgnoredDuringExecution [{k/podTerm}] -- It must
+preferredDuringSchedulingIgnoredDuringExecution [{k/podWish}] -- It would like to
+
+[k/podWish] a wish
+weight! num -- How much it counts, 1 to 100
+podAffinityTerm! {k/podTerm} -- What is wished for
+
+[k/podTerm] a condition on pods
+topologyKey! ~kubernetes.io/hostname,topology.kubernetes.io/zone -- What counts as near
+labelSelector {k/selector} -- Which pods
+namespaces [string] -- In which namespaces
+namespaceSelector {k/selector} -- In which namespaces, by label
+matchLabelKeys [string] -- Labels that must be the same
+mismatchLabelKeys [string] -- Labels that must differ
+
+[k/Service] a Service
+apiVersion! =v1 -- The version of the interface
+kind! =Service -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/service} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/service] the `spec` of a Service
+selector <string> -- The labels of the pods it leads to
+ports [{k/servicePort}] -- Its ports
+type =ClusterIP,NodePort,LoadBalancer,ExternalName -- From where it can be reached
+clusterIP string -- Its address in the cluster; `None`: each pod has its own
+clusterIPs [string] -- Its addresses in the cluster
+externalName string -- The name outside it stands for
+externalIPs [string] -- More addresses
+externalTrafficPolicy =Cluster,Local -- Whether requests from outside may go to another node
+internalTrafficPolicy =Cluster,Local -- Whether requests from inside may go to another node
+trafficDistribution text -- Which pods are preferred
+loadBalancerIP string -- The address outside, where the cloud allows it
+loadBalancerClass string -- Who makes the way in
+loadBalancerSourceRanges [string] -- From where it may be reached
+allocateLoadBalancerNodePorts bool -- Whether nodes open a port as well
+healthCheckNodePort num -- The port the cloud asks
+sessionAffinity =ClientIP,None -- Whether a caller stays with a pod
+sessionAffinityConfig any -- How long
+publishNotReadyAddresses bool -- Also pods that are not ready
+ipFamilies [=IPv4,IPv6] -- Which addresses
+ipFamilyPolicy =SingleStack,PreferDualStack,RequireDualStack -- One kind or both
+
+[k/servicePort] a port
+port! num -- The port of the service
+targetPort num|text -- The port of the pod, by number or name
+name string -- Its name; needed where there are several
+protocol =TCP,UDP,SCTP -- What is spoken there
+nodePort num -- The port on each node, 30000 to 32767
+appProtocol string -- What is spoken on top, `http`
+
+[k/Ingress] an Ingress
+apiVersion! =networking.k8s.io/v1 -- The version of the interface
+kind! =Ingress -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/ingress} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/ingress] the `spec` of an Ingress
+ingressClassName string -- Who serves it
+rules [{k/rule}] -- Which address leads where
+tls [{k/tls}] -- Certificates
+defaultBackend {k/backend} -- Where all else goes
+
+[k/tls] a certificate
+hosts [string] -- For these hosts
+secretName string -- The Secret with the certificate
+
+[k/rule] a rule
+host string -- The host
+http {k/http} -- Its paths
+
+[k/http] `http`
+paths! [{k/path}] -- Which path leads where
+
+[k/path] a path
+path string -- The path
+pathType! =Prefix,Exact,ImplementationSpecific -- Whether what follows it counts as well
+backend! {k/backend} -- Where it leads
+
+[k/backend] a backend
+service {k/backendService} -- The service
+resource any -- Something else than a service
+
+[k/backendService] `service`
+name! string -- Its name
+port {k/backendPort} -- Its port
+
+[k/backendPort] `port`
+number num -- By its number
+name string -- By its name
+
+[k/ConfigMap] a ConfigMap
+apiVersion! =v1 -- The version of the interface
+kind! =ConfigMap -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+data <string> -- Names and texts; numbers and `true` need quotes
+binaryData <string> -- Names and bytes in base64
+immutable bool -- It cannot be changed any more
+
+[k/Secret] a Secret
+apiVersion! =v1 -- The version of the interface
+kind! =Secret -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+type ~Opaque,kubernetes.io/tls,kubernetes.io/dockerconfigjson,kubernetes.io/basic-auth,kubernetes.io/ssh-auth,kubernetes.io/service-account-token -- What it holds
+data <string> -- Names and values in base64
+stringData <string> -- Names and values as they are
+immutable bool -- It cannot be changed any more
+
+[k/PersistentVolumeClaim] a PersistentVolumeClaim
+apiVersion! =v1 -- The version of the interface
+kind! =PersistentVolumeClaim -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/claim} -- What volume is wanted
+status any -- Set by the cluster
+
+[k/claim] a volume claim
+accessModes [=ReadWriteOnce,ReadOnlyMany,ReadWriteMany,ReadWriteOncePod] -- Who may use it at once
+resources {k/resources} -- How much space: `requests`, `storage`
+storageClassName string -- What kind of storage
+volumeName string -- One volume, by its name
+volumeMode =Filesystem,Block -- Files or a raw device
+selector {k/selector} -- Which volumes, by label
+dataSource any -- What it is filled from
+dataSourceRef any -- What it is filled from
+volumeAttributesClassName string -- How it performs
+
+[k/HorizontalPodAutoscaler] a HorizontalPodAutoscaler
+apiVersion! =autoscaling/v2,autoscaling/v1 -- The version of the interface
+kind! =HorizontalPodAutoscaler -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/scaler} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/scaler] the `spec` of an autoscaler
+scaleTargetRef! {k/scaled} -- What it makes larger and smaller
+minReplicas num -- How many pods at least
+maxReplicas! num -- How many pods at most
+metrics [{k/metric}] -- What it goes by
+behavior any -- How fast
+targetCPUUtilizationPercentage num -- The use of processors it aims at (`autoscaling/v1`)
+
+[k/scaled] `scaleTargetRef`
+apiVersion string -- The version of its interface, `apps/v1`
+kind! ~Deployment,StatefulSet,ReplicaSet -- Its kind
+name! string -- Its name
+
+[k/metric] a metric
+type! =Resource,ContainerResource,Pods,Object,External -- Where it comes from
+resource {k/metricResource} -- Processor or memory
+containerResource any -- Of one container
+pods any -- Of the pods
+object any -- Of something else in the cluster
+external any -- From outside
+
+[k/metricResource] `resource`
+name! =cpu,memory -- Which
+target! {k/target} -- What it aims at
+
+[k/target] `target`
+type! =Utilization,AverageValue,Value -- How it is told
+averageUtilization num -- A share of what is asked for, in percent
+averageValue amount -- An amount for each pod
+value amount -- An amount in all
+
+[k/NetworkPolicy] a NetworkPolicy
+apiVersion! =networking.k8s.io/v1 -- The version of the interface
+kind! =NetworkPolicy -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/policy} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/policy] the `spec` of a NetworkPolicy
+podSelector {k/selector} -- The pods it protects; empty: all of the namespace
+policyTypes [=Ingress,Egress] -- What it rules
+ingress [{k/policyIn}] -- Who may come in
+egress [{k/policyOut}] -- Where they may go
+
+[k/policyIn] a rule
+from [{k/peer}] -- From where
+ports [{k/policyPort}] -- To which ports
+
+[k/policyOut] a rule
+to [{k/peer}] -- To where
+ports [{k/policyPort}] -- To which ports
+
+[k/peer] a peer
+podSelector {k/selector} -- Pods
+namespaceSelector {k/selector} -- Namespaces
+ipBlock {k/ipBlock} -- Addresses
+
+[k/ipBlock] `ipBlock`
+cidr! string -- The addresses, `10.0.0.0/8`
+except [string] -- But not these
+
+[k/policyPort] a port
+port num|text -- By number or name
+endPort num -- The last one of a range
+protocol =TCP,UDP,SCTP -- What is spoken there
+
+[k/ServiceAccount] a ServiceAccount
+apiVersion! =v1 -- The version of the interface
+kind! =ServiceAccount -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+automountServiceAccountToken bool -- Whether pods get a key to the cluster
+imagePullSecrets [{k/reference}] -- Sign-ins for registries
+secrets any -- Its secrets
+
+[k/Namespace] a Namespace
+apiVersion! =v1 -- The version of the interface
+kind! =Namespace -- What it describes
+metadata! {k/meta} -- Its name and labels
+spec any -- What is wanted of it
+status any -- Set by the cluster
+
+[k/Role] a Role
+apiVersion! =rbac.authorization.k8s.io/v1 -- The version of the interface
+kind! =Role -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+rules [{k/right}] -- What is allowed
+
+[k/ClusterRole] a ClusterRole
+apiVersion! =rbac.authorization.k8s.io/v1 -- The version of the interface
+kind! =ClusterRole -- What it describes
+metadata! {k/meta} -- Its name and labels
+rules [{k/right}]|null -- What is allowed
+aggregationRule any -- Put together from others
+
+[k/right] a rule
+apiGroups [string] -- The groups of interfaces; `""` is the first one
+resources [string] -- The kinds, in the plural: `pods`
+verbs! [~get,list,watch,create,update,patch,delete,deletecollection] -- What may be done
+resourceNames [string] -- Only these, by name
+nonResourceURLs [string] -- Paths of the server
+
+[k/RoleBinding] a RoleBinding
+apiVersion! =rbac.authorization.k8s.io/v1 -- The version of the interface
+kind! =RoleBinding -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+roleRef! {k/roleRef} -- What is allowed
+subjects [{k/subject}] -- To whom
+
+[k/ClusterRoleBinding] a ClusterRoleBinding
+apiVersion! =rbac.authorization.k8s.io/v1 -- The version of the interface
+kind! =ClusterRoleBinding -- What it describes
+metadata! {k/meta} -- Its name and labels
+roleRef! {k/roleRef} -- What is allowed
+subjects [{k/subject}] -- To whom
+
+[k/roleRef] `roleRef`
+apiGroup ~rbac.authorization.k8s.io -- The group of the role
+kind! =Role,ClusterRole -- Its kind
+name! string -- Its name
+
+[k/subject] a subject
+kind! =ServiceAccount,User,Group -- Who
+name! string -- The name
+namespace string -- The namespace of a ServiceAccount
+apiGroup string -- The group of its kind
+
+[k/PodDisruptionBudget] a PodDisruptionBudget
+apiVersion! =policy/v1 -- The version of the interface
+kind! =PodDisruptionBudget -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/budget} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/budget] the `spec` of a PodDisruptionBudget
+minAvailable num|text -- How many must stay, a number or `50%`
+maxUnavailable num|text -- How many may be missing, a number or `50%`
+selector {k/selector} -- Of which pods
+unhealthyPodEvictionPolicy =IfHealthyBudget,AlwaysAllow -- Whether broken ones count
+
+[k/ResourceQuota] a ResourceQuota
+apiVersion! =v1 -- The version of the interface
+kind! =ResourceQuota -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/quota} -- What is wanted of it
+status any -- Set by the cluster
+
+[k/quota] the `spec` of a ResourceQuota
+hard <amount> -- How much the namespace may have in all
+scopes [string] -- Which pods count
+scopeSelector any -- Which pods count
+
+[k/LimitRange] a LimitRange
+apiVersion! =v1 -- The version of the interface
+kind! =LimitRange -- What it describes
+metadata! {k/meta} -- Its name, namespace and labels
+spec {k/range} -- What is wanted of it
+
+[k/range] the `spec` of a LimitRange
+limits! [{k/rangeLimit}] -- The rules
+
+[k/rangeLimit] a rule
+type! =Container,Pod,PersistentVolumeClaim -- For what
+default <amount> -- What it may use when it says nothing
+defaultRequest <amount> -- What it asks for when it says nothing
+max <amount> -- At most
+min <amount> -- At least
+maxLimitRequestRatio <amount> -- How much more it may use than it asks for
+
+[k/StorageClass] a StorageClass
+apiVersion! =storage.k8s.io/v1 -- The version of the interface
+kind! =StorageClass -- What it describes
+metadata! {k/meta} -- Its name and labels
+provisioner! string -- Who makes the volumes
+parameters <string> -- What it is told
+reclaimPolicy =Delete,Retain -- What happens to a volume that is given back
+volumeBindingMode =Immediate,WaitForFirstConsumer -- When a volume is made
+allowVolumeExpansion bool -- Volumes may grow
+mountOptions [string] -- How it is mounted
+allowedTopologies any -- Where volumes may be

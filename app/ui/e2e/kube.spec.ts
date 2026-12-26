@@ -120,6 +120,22 @@ class Daemon {
           things: [{ kind: "Secret", name: "db", namespace: "shop", type: "Opaque", keys: ["password"] }],
           notes: [],
         };
+      case "kube.around":
+        return p.what === "network"
+          ? {
+              services: [{ kind: "Service", name: "api", namespace: "shop", type: "ClusterIP", ports: [{ port: 80, to: 8080 }] }],
+              addresses: [{ kind: "Ingress", name: "web", namespace: "shop", rules: [{ url: "https://shop.example.com/api", to: "api" }] }],
+              policies: [],
+              notes: [],
+            }
+          : {
+              containers: [{ name: "app", first: false, asks: { cpu: "250m" }, may: { memory: "1Gi" }, probes: [] }],
+              scaled: [],
+              space: [],
+              notes: [],
+            };
+      case "kube.text":
+        return { text: "kind: Deployment\nmetadata:\n  name: api\n" };
       case "kube.data":
         return { value: "made-up" };
       default:
@@ -231,4 +247,31 @@ test("a value of a secret is read only when it is asked for", async ({ page }) =
   await expect(page.getByText("made-up")).toBeVisible();
   await page.getByRole("button", { name: "Hide", exact: true }).click();
   await expect(page.getByText("made-up")).toHaveCount(0);
+});
+
+test("the keyboard leads through workloads, their pods and every page", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.connections = [connection("shop-test")];
+  await openWith(page, daemon);
+  const row = (name: RegExp) => page.getByRole("option", { name });
+  await expect(row(/^api|api /).first()).toBeVisible();
+  await page.locator(".kube-list").focus();
+  await page.keyboard.press("Home");
+  const first = await page.locator(".kube-list .on").first().innerText();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".kube-list .on").first()).not.toHaveText(first);
+  // Into it: its pods; the letters turn the page beside the list.
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("option")).toHaveCount(3);
+  await page.keyboard.press("n");
+  await expect(page.getByText("shop.example.com/api")).toBeVisible();
+  await page.keyboard.press("r");
+  await expect(page.getByText("25 % of a core")).toBeVisible();
+  await page.keyboard.press("m");
+  await expect(page.getByText("kind: Deployment")).toBeVisible();
+  await page.keyboard.press("l");
+  await expect(page.getByText("tea is ready")).toBeVisible();
+  // Still in the list, and out again.
+  await page.keyboard.press("/");
+  await expect(page.getByRole("textbox", { name: "Filter" })).toBeFocused();
 });

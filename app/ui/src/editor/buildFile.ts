@@ -4,8 +4,10 @@
  */
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import { checkQuietly, listeners } from "../core/holes";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
+import { lookAtBuild } from "./build";
 import type { Issue, Pos } from "./doc";
 import { goTo } from "./goto";
 
@@ -22,6 +24,10 @@ interface Problem {
   to: number;
   message: string;
   severity: "error" | "warning";
+  /** A known hole of a library, not a mistake. */
+  security?: boolean;
+  /** The version that closes it, and where it is written. */
+  change?: { from: number; to: number; insert: string } | null;
 }
 
 const place = (state: EditorState, at: number): Pos => {
@@ -46,19 +52,37 @@ export function modelProblems(
           range: { start: place(view.state, p.from), end: place(view.state, p.to) },
           message: p.message,
           severity: p.severity,
-          source: isPom(f.path) ? "Maven" : "Gradle",
+          source: p.security ? "Security" : isPom(f.path) ? "Maven" : "Gradle",
+          fix: p.change
+            ? {
+                title: `Change to ${p.change.insert}`,
+                insert: p.change.insert,
+                at: {
+                  from: p.change.from,
+                  to: p.change.to,
+                  was: doc.sliceString(p.change.from, p.change.to),
+                },
+              }
+            : undefined,
         })),
       );
     } catch {
       // The build is still checked when it is loaded.
     }
   };
+  const again = () => void look();
+  listeners.add(again);
+  // Where it is allowed, its libraries are looked up by themselves.
+  void lookAtBuild(`${f.root}/${f.path}`).then((b) => b?.tool && checkQuietly(b.root));
   return {
     soon(ms = 500) {
       clearTimeout(timer);
       timer = setTimeout(() => void look(), ms);
     },
-    stop: () => clearTimeout(timer),
+    stop: () => {
+      clearTimeout(timer);
+      listeners.delete(again);
+    },
   };
 }
 

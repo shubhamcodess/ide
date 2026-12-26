@@ -122,6 +122,12 @@ export const runCommands: Command[] = [
     category: RUN,
     run: () => void import("./perf").then((p) => p.setInCode(!p.inCode())),
   },
+  {
+    id: "holes.show",
+    title: "Known security holes of the libraries",
+    category: "Build",
+    run: panel("holes"),
+  },
   { id: "coverage.show", title: "Show the coverage", category: RUN, run: panel("coverage") },
   {
     id: "coverage.marks",

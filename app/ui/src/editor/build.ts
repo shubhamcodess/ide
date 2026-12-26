@@ -4,6 +4,7 @@
  * running Java server without a restart.
  */
 import { createStore } from "solid-js/store";
+import { checkQuietly } from "../core/holes";
 import { notify } from "../core/notify";
 import { call, subscribe } from "../core/rpc";
 import { isTrusted, trust } from "../core/trust";
@@ -99,6 +100,7 @@ export async function loadBuild(file: string): Promise<void> {
     }
     for (const l of LANGS) setNoLibraries(l, false);
     if (r.restart) await restartAll();
+    void checkQuietly(b.root, true);
     const n = r.libraries ?? 0;
     notify({
       kind: "success",

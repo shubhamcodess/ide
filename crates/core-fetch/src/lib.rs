@@ -247,6 +247,30 @@ impl Digester {
     }
 }
 
+fn read_json(
+    body: ureq::Body,
+    url: String,
+    max_bytes: u64,
+) -> Result<serde_json::Value, FetchError> {
+    let mut bytes = Vec::new();
+    body.into_with_config()
+        .limit(u64::MAX)
+        .reader()
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| FetchError::Transport(e.to_string()))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(FetchError::TooLarge {
+            what: url,
+            limit: max_bytes,
+        });
+    }
+    serde_json::from_slice(&bytes).map_err(|e| FetchError::Json {
+        url,
+        reason: e.to_string(),
+    })
+}
+
 impl Fetcher {
     /// A client that names itself `user_agent`.
     #[must_use]
@@ -308,23 +332,44 @@ impl Fetcher {
         allow: &dyn Fn(&str) -> bool,
     ) -> Result<serde_json::Value, FetchError> {
         let (body, url) = self.open(url, allow)?;
-        let mut bytes = Vec::new();
-        body.into_with_config()
-            .limit(u64::MAX)
-            .reader()
-            .take(max_bytes.saturating_add(1))
-            .read_to_end(&mut bytes)
-            .map_err(|e| FetchError::Transport(e.to_string()))?;
-        if bytes.len() as u64 > max_bytes {
-            return Err(FetchError::TooLarge {
-                what: url,
-                limit: max_bytes,
+        read_json(body, url, max_bytes)
+    }
+
+    /// Sends a JSON document and parses the JSON answer. Nothing is sent on to
+    /// where a redirect points.
+    ///
+    /// # Errors
+    /// Network, permission, size or parse failure.
+    pub fn post_json(
+        &self,
+        url: &str,
+        body: &serde_json::Value,
+        max_bytes: u64,
+        allow: &dyn Fn(&str) -> bool,
+    ) -> Result<serde_json::Value, FetchError> {
+        let (target, loopback) = target_of(url)?;
+        if !allow(&target) {
+            return Err(FetchError::Denied(target));
+        }
+        let agent = if loopback {
+            &self.direct
+        } else {
+            &self.proxied
+        };
+        tracing::debug!(%url, "post");
+        let resp = agent
+            .post(url)
+            .header("content-type", "application/json")
+            .send(body.to_string())
+            .map_err(transport)?;
+        let status = resp.status().as_u16();
+        if status != 200 {
+            return Err(FetchError::Http {
+                status,
+                url: url.to_owned(),
             });
         }
-        serde_json::from_slice(&bytes).map_err(|e| FetchError::Json {
-            url,
-            reason: e.to_string(),
-        })
+        read_json(resp.into_body(), url.to_owned(), max_bytes)
     }
 
     /// Fetches a small text file (a published checksum, for instance).

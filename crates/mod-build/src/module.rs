@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::add::{Add, to_gradle, to_pom};
 use crate::classpath::{self, Classpath};
+use crate::holes;
 use crate::local::{Local, finished};
 
 /// Commands this module contributes.
@@ -25,6 +26,7 @@ pub const COMMANDS: &[&str] = &[
     "build.libraries",
     "build.versions",
     "build.add",
+    "build.holes",
 ];
 
 const DEFAULT_TIMEOUT_MS: u64 = 10 * 60 * 1000;
@@ -40,6 +42,17 @@ fn err(e: crate::BuildError) -> PluginError {
 #[derive(Debug, Deserialize)]
 struct PathParam {
     path: PathBuf,
+}
+
+#[derive(Debug, Deserialize)]
+struct HolesParams {
+    path: PathBuf,
+    /// Asks the database; else it is said what is known.
+    #[serde(default)]
+    ask: bool,
+    /// Asks again about libraries that were asked about lately.
+    #[serde(default)]
+    again: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -64,6 +77,49 @@ struct ClasspathParams {
     timeout_ms: Option<u64>,
 }
 
+/// Says for each library with holes where the build files name it.
+fn name_places(root: &Path, out: &mut Value) {
+    let Some(found) = out["found"].as_array_mut().filter(|f| !f.is_empty()) else {
+        return;
+    };
+    let mut dirs: Vec<String> = match crate::read(root) {
+        Ok(Some(p)) => p.modules.into_iter().map(|m| m.dir).collect(),
+        _ => Vec::new(),
+    };
+    dirs.push("gradle".to_owned());
+    let files: Vec<(String, String)> = dirs
+        .iter()
+        .flat_map(|d| {
+            let names = [
+                "pom.xml",
+                "build.gradle.kts",
+                "build.gradle",
+                "libs.versions.toml",
+            ];
+            names.map(|n| {
+                if d.is_empty() {
+                    n.to_owned()
+                } else {
+                    format!("{d}/{n}")
+                }
+            })
+        })
+        .filter_map(|p| Some((std::fs::read_to_string(root.join(&p)).ok()?, p)))
+        .map(|(text, p)| (p, text))
+        .collect();
+    for one in found {
+        let name = one["name"].as_str().unwrap_or("").to_owned();
+        let at: Vec<Value> = files
+            .iter()
+            .filter_map(|(path, text)| {
+                let (line, col) = holes::named_at(text, path.ends_with(".xml"), &name)?;
+                Some(json!({ "path": path, "line": line, "col": col }))
+            })
+            .collect();
+        one["at"] = json!(at);
+    }
+}
+
 /// The build-systems module.
 #[derive(Debug)]
 pub struct BuildModule {
@@ -71,6 +127,8 @@ pub struct BuildModule {
     jdks: OnceLock<Vec<Jdk>>,
     local: Arc<Local>,
     fetch: OnceLock<Arc<core_fetch::Fetcher>>,
+    /// What is known of the holes in libraries.
+    holes: Arc<holes::Store>,
     /// One resolution at a time for each folder, with what the last one said.
     resolving: Mutex<HashMap<String, Turn>>,
 }
@@ -93,6 +151,7 @@ impl BuildModule {
             jdks: OnceLock::new(),
             local: Arc::new(local),
             fetch: OnceLock::new(),
+            holes: Arc::default(),
             resolving: Mutex::default(),
         }
     }
@@ -231,6 +290,7 @@ fn in_build_file(
     q: &TextParams,
     local: &Local,
     cache: Option<&Path>,
+    holes: &holes::Store,
 ) -> Result<Value, PluginError> {
     let file = q.root.join(&q.path);
     let text = q.text.as_str();
@@ -243,13 +303,28 @@ fn in_build_file(
             } else {
                 crate::pom::check(&file, text, local)
             };
-            let found: Vec<Value> = found
+            let mut found: Vec<Value> = found
                 .into_iter()
                 .map(|p| {
                     json!({ "from": units(text, p.from), "to": units(text, p.to), "message": p.message,
                         "severity": if p.warning { "warning" } else { "error" } })
                 })
                 .collect();
+            if let Some(dir) = cache.map(holes::folder) {
+                let k = holes.known(&dir);
+                // The project may lie deeper than the folder that is open.
+                let folder = file.ancestors().skip(1).map(key).find(|f| k.has(f));
+                for (p, change) in holes::marks(&k, &folder.unwrap_or_default(), text, !gradle) {
+                    let change = change.map(|(from, to, v)| {
+                        json!({ "from": units(text, from), "to": units(text, to), "insert": v })
+                    });
+                    found.push(
+                        json!({ "from": units(text, p.from), "to": units(text, p.to),
+                        "message": p.message, "severity": "warning", "security": true,
+                        "change": change }),
+                    );
+                }
+            }
             Ok(json!({ "problems": found }))
         }
         "build.complete" => {
@@ -350,7 +425,7 @@ impl Module for BuildModule {
                 on: strings(&["command:build.*"]),
             },
             permissions: plugin_sdk::Permissions {
-                network: strings(&crate::central::HOSTS),
+                network: strings(&[&crate::central::HOSTS[..], &[holes::HOST]].concat()),
                 secrets: Vec::new(),
                 fs: strings(&["worktrees:read", "toolchains:read", "cache:write"]),
                 process: true,
@@ -405,11 +480,13 @@ impl Module for BuildModule {
                 let local = Arc::clone(&self.local);
                 let cache = ctx.data_dir("cache");
                 let what = command.to_owned();
-                off(move || in_build_file(&what, &q, &local, cache.as_deref())).await?
+                let holes = Arc::clone(&self.holes);
+                off(move || in_build_file(&what, &q, &local, cache.as_deref(), &holes)).await?
             }
             "build.libraries" => self.libraries(ctx, params(p)?).await,
             "build.versions" => self.versions(ctx, params(p)?).await,
             "build.add" => add(&params(p)?),
+            "build.holes" => self.find_holes(ctx, params(p)?).await,
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }
@@ -473,6 +550,89 @@ impl BuildModule {
             json!({ "libraries": list })
         })
         .await
+    }
+
+    /// Known holes of the libraries of a folder. Asks the database only when told to
+    /// and allowed; else it says what is known already.
+    async fn find_holes(&self, ctx: &ModuleContext, q: HolesParams) -> Result<Value, PluginError> {
+        let root = dir(&q.path)?;
+        let cache = ctx
+            .data_dir("cache")
+            .ok_or_else(|| fail("the host has no cache directory"))?;
+        let on = ctx.setting(holes::SETTING).and_then(|v| v.as_bool()) == Some(true);
+        let locked = ctx.setting_locked(holes::SETTING);
+        if q.ask && !on {
+            return Err(fail(if locked {
+                "Your organisation does not allow asking about libraries."
+            } else {
+                "Asking about libraries is not switched on."
+            }));
+        }
+        let (used, resolved, declared) = off({
+            let (root, file) = (root.clone(), crate::classpath_file(&cache, &root));
+            move || {
+                let project = crate::read(&root).map_err(err)?;
+                let Some(project) = project else {
+                    return Err(fail(format!(
+                        "{} has no Maven or Gradle build",
+                        root.display()
+                    )));
+                };
+                let own: std::collections::BTreeMap<_, _> = project
+                    .modules
+                    .iter()
+                    .flat_map(|m| &m.dependencies)
+                    .filter_map(|d| {
+                        let version = d.coords.version.clone().filter(|v| !v.contains('$'))?;
+                        let test = d.scope == crate::Scope::Test;
+                        let name = d.coords.key();
+                        Some((holes::Used { name, version }, test))
+                    })
+                    .collect();
+                let declared = project
+                    .modules
+                    .iter()
+                    .flat_map(|m| &m.dependencies)
+                    .map(|d| d.coords.key())
+                    .collect::<std::collections::BTreeSet<_>>();
+                let all = classpath::load(&file).map(|c| holes::of_classpath(&c));
+                let resolved = all.as_ref().is_some_and(|a| !a.is_empty());
+                let used = all.filter(|a| !a.is_empty()).unwrap_or(own);
+                Ok((used, resolved, declared))
+            }
+        })
+        .await??;
+        let dir = holes::folder(&cache);
+        let store = Arc::clone(&self.holes);
+        let names: Vec<holes::Used> = used.keys().cloned().collect();
+        let known = if q.ask {
+            let base = ctx
+                .setting(holes::ADDRESS)
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let allow = mod_toolchains::network_allow(ctx, &base);
+            let f = self.fetcher();
+            let folder = key(&root);
+            mod_toolchains::blocking(move || {
+                let k = (*store.known(&dir)).clone();
+                let mut k = holes::ask(&f, &base, k, &names, q.again, &allow)?;
+                k.uses(&folder, names);
+                Ok(store.keep(&dir, k))
+            })
+            .await?
+        } else {
+            off(move || store.known(&dir)).await?
+        };
+        let mut out = off(move || {
+            let mut out = holes::answer(&known, &used, &declared);
+            name_places(&root, &mut out);
+            out
+        })
+        .await?;
+        out["on"] = json!(on);
+        out["locked"] = json!(locked);
+        out["resolved"] = json!(resolved);
+        Ok(out)
     }
 
     async fn versions(&self, ctx: &ModuleContext, q: VersionsParams) -> Result<Value, PluginError> {

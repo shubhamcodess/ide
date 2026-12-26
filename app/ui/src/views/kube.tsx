@@ -40,8 +40,10 @@ import "./kube.css";
 
 const TABS: [Tab, string][] = [
   ["work", "Workloads"],
+  ["pods", "Pods"],
   ["network", "Network"],
   ["config", "Config"],
+  ["limits", "Quotas"],
   ["events", "Events"],
   ["connections", "Connections"],
 ];
@@ -97,7 +99,19 @@ export function Kube(props: ViewProps) {
     );
   };
   return (
-    <div class="tests-view kafka-view kube-view" ref={view}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: keys of all that is in it
+    <div
+      class="tests-view kafka-view kube-view"
+      ref={view}
+      onKeyDown={(e) => {
+        const to = TABS[Number(e.key) - 1];
+        if (!to || e.metaKey || e.ctrlKey || e.altKey) return;
+        // Not while one types.
+        if ((e.target as HTMLElement).closest("input, textarea, select, .xterm")) return;
+        e.preventDefault();
+        setTab(to[0]);
+      }}
+    >
       <div
         class="hier-head kafka-head"
         classList={{ production: !!current()?.production }}
@@ -138,12 +152,13 @@ export function Kube(props: ViewProps) {
         </Show>
         <span class="kafka-tabs">
           <For each={TABS}>
-            {([id, label]) => (
+            {([id, label], i) => (
               <button
                 type="button"
                 class="find-toggle"
                 classList={{ on: tab() === id }}
                 aria-pressed={tab() === id}
+                title={`${label} (${i() + 1})`}
                 onClick={() => setTab(id)}
               >
                 {label}
@@ -249,8 +264,8 @@ export function Kube(props: ViewProps) {
             </div>
           )}
         </Match>
-        <Match when={tab() === "work" && current()}>
-          {(c) => <Workloads c={c()} root={root()} seen={seen} />}
+        <Match when={(tab() === "work" || tab() === "pods") && current()}>
+          {(c) => <Workloads c={c()} root={root()} seen={seen} flat={tab() === "pods"} />}
         </Match>
         <Match when={tab()} keyed>
           {(t) => (
