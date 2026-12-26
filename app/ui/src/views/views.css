@@ -1528,6 +1528,35 @@
   background: var(--c-accent-soft);
   color: var(--c-accent);
 }
+.http-env {
+  white-space: nowrap;
+}
+/* How a request of a .http file went, after its line. */
+.cm-http-went {
+  margin-left: 1.5ch;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: var(--c-control-hover);
+  color: var(--c-fg-3);
+  font-family: var(--font-ui);
+  font-size: 0.82em;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+.cm-http-went.ok {
+  color: var(--c-ok);
+}
+.cm-http-went.bad {
+  color: var(--c-danger);
+}
+.cm-http-went:hover {
+  background: var(--c-accent-soft);
+}
+.req-from {
+  gap: var(--sp-3);
+}
 .etool-build {
   white-space: nowrap;
 }

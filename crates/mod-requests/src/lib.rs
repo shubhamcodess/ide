@@ -9,6 +9,7 @@
 //! Only the public plugin contract is used (rule M2).
 
 mod model;
+mod openapi;
 mod projection;
 mod send;
 mod sent;
@@ -27,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub use model::{Auth, Body, KEPT, Pair, Request, Secrets};
+pub use openapi::{Description, Operation};
 pub use projection::RequestsProjector;
 use sent::{Before, Sent};
 
@@ -42,6 +44,7 @@ pub const COMMANDS: &[&str] = &[
     "requests.env.save",
     "requests.env.remove",
     "requests.forget",
+    "requests.openapi",
 ];
 
 type R<T> = Result<T, PluginError>;
@@ -176,10 +179,13 @@ impl RequestsModule {
             /// Without a limit, such as while the program is debugged.
             #[serde(default)]
             unhurried: bool,
+            /// Those of the file it is written in; they win over the environment.
+            #[serde(default)]
+            vars: Vec<(String, String)>,
         }
         let p: P = params(p)?;
         let whole = self.whole(ctx, p.request, &p.from)?;
-        let vars = vars_of(ctx, &p.env).await?;
+        let vars = model::layered(vars_of(ctx, &p.env).await?, &p.vars).map_err(fail)?;
         let ready = model::ready(whole.clone(), &p.base, &vars).map_err(fail)?;
         let (host, port) = send::target(&ready.url).map_err(fail)?;
         ctx.check_network(&format!("{host}:{port}"))?;
@@ -429,6 +435,93 @@ async fn env_save(ctx: &ModuleContext, p: Value) -> R<Value> {
     Ok(json!({ "env": env }))
 }
 
+/// Where applications describe what they offer: springdoc, Springfox, Quarkus.
+const DESCRIBED_AT: &[&str] = &[
+    "/v3/api-docs",
+    "/v2/api-docs",
+    "/q/openapi?format=json",
+    "/openapi.json",
+];
+
+/// Reads a description from a text, a file, or a running application.
+async fn openapi(ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    #[serde(default)]
+    struct P {
+        text: Option<String>,
+        path: PathBuf,
+        /// The address of an application.
+        base: String,
+    }
+    impl Default for P {
+        fn default() -> Self {
+            Self {
+                text: None,
+                path: PathBuf::new(),
+                base: String::new(),
+            }
+        }
+    }
+    let p: P = params(p)?;
+    if !p.base.is_empty() {
+        let (host, port) = send::target(&p.base).map_err(fail)?;
+        ctx.check_network(&format!("{host}:{port}"))?;
+    }
+    let read = move || -> Result<openapi::Description, String> {
+        if !p.base.is_empty() {
+            return described(p.base.trim_end_matches('/'));
+        }
+        let text = match p.text {
+            Some(t) => t,
+            None => {
+                let said = |e: std::io::Error| format!("The file cannot be read: {e}");
+                if std::fs::metadata(&p.path).map_err(said)?.len() > openapi::MOST {
+                    return Err("The file is larger than 20 MB.".to_owned());
+                }
+                std::fs::read_to_string(&p.path).map_err(said)?
+            }
+        };
+        openapi::read(&text, &p.path)
+    };
+    let d = tokio::time::timeout(
+        Duration::from_secs(TIMEOUT_SECONDS),
+        tokio::task::spawn_blocking(read),
+    )
+    .await
+    .map_err(|_| fail("It took too long."))?
+    .map_err(|e| fail(e.to_string()))?
+    .map_err(fail)?;
+    serde_json::to_value(d).map_err(|e| fail(e.to_string()))
+}
+
+fn described(base: &str) -> Result<openapi::Description, String> {
+    let mut last = String::new();
+    for at in DESCRIBED_AT {
+        let r = Request {
+            url: format!("{base}{at}"),
+            ..Request::default()
+        };
+        let a = send::send(&r, &send::agent(&r)?)?;
+        if a["status"] != 200 {
+            last = format!("{at} answered {}", a["status"]);
+            continue;
+        }
+        if a["cut"] == true {
+            return Err("Its description is larger than 4 MB.".to_owned());
+        }
+        match openapi::read(
+            a["body"].as_str().unwrap_or_default(),
+            std::path::Path::new(""),
+        ) {
+            Ok(d) => return Ok(d),
+            Err(e) => last = format!("{at}: {e}"),
+        }
+    }
+    Err(format!(
+        "This application gives no OpenAPI description ({last}). In Spring, the library springdoc-openapi makes one."
+    ))
+}
+
 #[async_trait]
 impl Module for RequestsModule {
     fn manifest(&self) -> Manifest {
@@ -493,6 +586,7 @@ impl Module for RequestsModule {
                     .collect();
                 Ok(json!({ "kept": kept, "envs": envs, "sent": sent }))
             }
+            "requests.openapi" => openapi(ctx, p).await,
             "requests.send" => self.send(ctx, p).await,
             // It may take as long as it takes from now on.
             "requests.wait" => {

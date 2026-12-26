@@ -41,6 +41,17 @@ export interface Env {
   place: string;
   vars: { name: string; value: string; secret: boolean }[];
 }
+/** What a request brings along from the file it is written in. */
+export interface FromFile {
+  /** The file and the line, to go back to it. */
+  root: string;
+  path: string;
+  line: number;
+  title: string;
+  vars: [string, string][];
+  /** The environment beside the file; one that is chosen in the window takes its place. */
+  env?: { name: string; vars: [string, string][]; secret: string[] };
+}
 /** A request that is open, with what came back. */
 export interface Draft {
   key: string;
@@ -55,6 +66,7 @@ export interface Draft {
   since?: number;
   /** What the daemon calls it by meanwhile. */
   ticket?: string;
+  file?: FromFile;
 }
 /** The longest a timer can be. */
 const FOREVER_MS = 2 ** 31 - 1;
@@ -100,6 +112,26 @@ export const unsaved = () =>
   );
 
 export const openDraft = (key: string) => show(key, () => ({ req: blank(), from: "" }));
+
+/** Opens a request of a file as the file has it now. */
+export function openFromFile(key: string, req: Req, file: FromFile, came?: Partial<Draft>) {
+  setDrafts(
+    produce((all) => {
+      delete all[key];
+    }),
+  );
+  show(key, () => ({ req: { ...req, place: placeNow() }, from: "", file, ...came }));
+}
+/** What the file has for its names; those of the environment only while no other is chosen. */
+export const fileVars = (f?: FromFile, secret = true): [string, string][] =>
+  !f
+    ? []
+    : [
+        ...(envNow()
+          ? []
+          : (f.env?.vars ?? []).filter(([n]) => secret || !f.env?.secret.includes(n))),
+        ...f.vars,
+      ];
 
 let count = 0;
 function show(key: string, make: () => Omit<Draft, "key" | "was">) {
@@ -208,20 +240,22 @@ export function chooseEnv(id: string) {
 
 // --- what is done with it -------------------------------------------------------
 
-export async function send() {
-  const d = current();
+export async function send(which?: string): Promise<Answer | undefined> {
+  const d = which ? drafts[which] : current();
   if (!d || d.since) return;
   const req = plain(d.req);
   const { key, from } = d;
+  let came: Answer | undefined;
   const since = Date.now();
   if (req.run && req.url.startsWith("/") && !baseOf(req)) {
     await refreshRuns().catch(() => undefined);
     if (!baseOf(req)) {
       const name = configs().find((c) => c.run === req.run)?.name ?? req.run;
-      return setDrafts(key, {
+      setDrafts(key, {
         answer: undefined,
         failed: `${name} does not run. Start it, or choose where this goes.`,
       });
+      return;
     }
   }
   const ticket = `${key}/${since}`;
@@ -239,10 +273,19 @@ export async function send() {
   try {
     const answer = await call<Answer>(
       "requests.send",
-      { request: req, base: baseOf(req), env: envNow()?.id ?? "", from, ticket, unhurried },
+      {
+        request: req,
+        base: baseOf(req),
+        env: envNow()?.id ?? "",
+        from,
+        ticket,
+        unhurried,
+        ...(d.file ? { vars: plain(fileVars(d.file)) } : {}),
+      },
       // How long it may take is for the daemon to say.
       FOREVER_MS,
     );
+    came = answer;
     answers.set(answer.sent, answer);
     const oldest = answers.keys().next().value;
     if (answers.size > ANSWERS && oldest !== undefined) answers.delete(oldest);
@@ -257,7 +300,10 @@ export async function send() {
     follow();
   }
   await refreshRequests().catch(() => undefined);
+  return came;
 }
+/** Why it got no answer. */
+export const failedOf = (key: string) => drafts[key]?.failed;
 /** Waits no longer; the connection is closed. */
 export const giveUp = () => {
   const d = current();
@@ -355,10 +401,17 @@ export async function removeEnv(id: string) {
   await call("requests.env.remove", { id }).then(refreshRequests).catch(said);
 }
 
-export function copyCurl(r: Req) {
-  const vars = Object.fromEntries(
-    (envNow()?.vars ?? []).filter((v) => !v.secret).map((v) => [v.name, v.value]),
-  );
+export function copyCurl(r: Req, file?: FromFile) {
+  const vars = Object.fromEntries([
+    ...(envNow()?.vars ?? []).filter((v) => !v.secret).map((v) => [v.name, v.value]),
+    ...fileVars(file, false),
+  ]) as Record<string, string>;
+  // Those of a file may be made of each other.
+  for (let n = 0; n < 5; n++)
+    for (const k of Object.keys(vars))
+      vars[k] = (vars[k] ?? "").replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (all, x: string) =>
+        x === k ? all : (vars[x] ?? all),
+      );
   const text = toCurl(plain(r), baseOf(r), vars);
   void copyText(
     text,
@@ -366,6 +419,11 @@ export function copyCurl(r: Req) {
       ? "the request as curl, without the password or token that is kept"
       : "the request as curl",
   );
+}
+
+export async function copyHttp(r: Req) {
+  const { toHttp } = await import("./httpFile");
+  void copyText(toHttp(plain(r), baseOf(r)), "the request for a .http file");
 }
 
 // --- from elsewhere -------------------------------------------------------------
@@ -377,7 +435,7 @@ export const runOf = (file: string) => {
     .filter((r) => alive(r) && file.startsWith(`${roots.get(r.run) ?? "\u0000"}/`))
     .sort((a, b) => (roots.get(b.run)?.length ?? 0) - (roots.get(a.run)?.length ?? 0))[0];
 };
-const front = () => openView("request", { singleton: true, where: "bottom" });
+export const front = () => openView("request", { singleton: true, where: "bottom" });
 
 /** Opens the window with an endpoint of the code; again, as it was left. */
 export async function askEndpoint(e: { method: string; path: string }, file: string, port: number) {

@@ -85,7 +85,7 @@ export function RequestAnswer(props: { d: Draft }) {
           disabled: !props.d.req.body.text,
           run: () => void copyText(props.d.req.body.text, "the body"),
         },
-        { label: "The request as curl", run: () => copyCurl(props.d.req) },
+        { label: "The request as curl", run: () => copyCurl(props.d.req, props.d.file) },
         "-",
         { label: "Save the answer to a file…", disabled: a()?.binary, run: () => void save() },
         { label: "Show it as it came", checked: raw(), run: () => setRaw(!raw()) },

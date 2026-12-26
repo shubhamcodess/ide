@@ -24,6 +24,9 @@ pub struct Pair {
     /// The value is the path of a file (only in a form with files).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub file: bool,
+    /// The type of a part in a form with files, when it has one of its own.
+    #[serde(default, rename = "type", skip_serializing_if = "String::is_empty")]
+    pub kind: String,
 }
 
 /// Who asks: `none`, `bearer`, `basic` or `key`.
@@ -39,7 +42,8 @@ pub struct Auth {
     pub query: bool,
 }
 
-/// What is sent along: `none`, `json`, `xml`, `text`, `form` or `files`.
+/// What is sent along: `none`, `json`, `xml`, `text`, `form`, `files`, or
+/// `file`, whose text is the path of one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Body {
@@ -213,11 +217,12 @@ pub fn with_vars(text: &str, vars: &BTreeMap<String, String>, missing: &mut Vec<
         let name = inside.find("}}").map(|e| (&inside[..e], &inside[e + 2..]));
         match name {
             Some((n, after)) if named(n.trim()) => {
-                match vars.get(n.trim()) {
-                    Some(v) => out.push_str(v),
+                let n = n.trim();
+                match vars.get(n).cloned().or_else(|| made(n)) {
+                    Some(v) => out.push_str(&v),
                     None => {
-                        missing.push(n.trim().to_owned());
-                        out.push_str(&from[..n.len() + 4]);
+                        missing.push(n.to_owned());
+                        out.push_str(&from[..from.len() - after.len()]);
                     }
                 }
                 rest = after;
@@ -231,10 +236,68 @@ pub fn with_vars(text: &str, vars: &BTreeMap<String, String>, missing: &mut Vec<
     out.push_str(rest);
     out
 }
+/// A variable, a value that is made up (`$uuid`), or a place in an answer that
+/// came before (`login.response.body.$.items[0].id`).
 fn named(n: &str) -> bool {
     !n.is_empty()
-        && n.chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        && n.chars().all(|c| {
+            c.is_alphanumeric()
+                || matches!(c, '_' | '-' | '.' | '$' | '[' | ']')
+                || (n.starts_with('$') && matches!(c, '(' | ')' | ',' | ' '))
+        })
+}
+
+/// What `{{$uuid}}` and the like stand for; new at each place.
+fn made(name: &str) -> Option<String> {
+    use time::format_description::well_known::Rfc3339;
+    let rest = name.strip_prefix('$')?;
+    let mut words = rest
+        .split(['(', ')', ',', ' '])
+        .map(str::trim)
+        .filter(|w| !w.is_empty());
+    let what = words.next()?;
+    let numbers: Vec<i64> = words.filter_map(|w| w.parse().ok()).collect();
+    let mut b = [0_u8; 16];
+    getrandom::fill(&mut b).ok()?;
+    let any = u128::from_le_bytes(b);
+    let now = time::OffsetDateTime::now_utc();
+    Some(match what {
+        "uuid" | "guid" | "random.uuid" => {
+            b[6] = (b[6] & 0x0f) | 0x40;
+            b[8] = (b[8] & 0x3f) | 0x80;
+            let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+            format!(
+                "{}-{}-{}-{}-{}",
+                &h[..8],
+                &h[8..12],
+                &h[12..16],
+                &h[16..20],
+                &h[20..]
+            )
+        }
+        "timestamp" => now.unix_timestamp().to_string(),
+        "isoTimestamp" => now.replace_nanosecond(0).ok()?.format(&Rfc3339).ok()?,
+        "randomInt" | "random.integer" => {
+            let (from, to) = match numbers[..] {
+                [from, to, ..] => (from, to),
+                [to] => (0, to),
+                [] => (0, 1000),
+            };
+            let wide = u128::try_from(i128::from(to) - i128::from(from)).ok()?;
+            let step = any.checked_rem(wide)?;
+            (i128::from(from) + i128::try_from(step).ok()?).to_string()
+        }
+        "random.alphanumeric" => {
+            let long = numbers.first().map_or(10, |n| *n).clamp(1, 1000);
+            let mut b = vec![0_u8; usize::try_from(long).ok()?];
+            getrandom::fill(&mut b).ok()?;
+            let all = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+            b.iter()
+                .map(|x| char::from(all[usize::from(*x) % all.len()]))
+                .collect()
+        }
+        _ => return None,
+    })
 }
 
 /// Percent-encodes what an address cannot hold; what is encoded already stays.
@@ -286,6 +349,42 @@ fn local(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "0.0.0.0" | "[::1]") || host.ends_with(".localhost")
 }
 
+/// The variables of a file over those of the environment. They may be made of
+/// each other.
+///
+/// # Errors
+/// Variables that go round in circles.
+pub fn layered(
+    mut vars: BTreeMap<String, String>,
+    over: &[(String, String)],
+) -> Result<BTreeMap<String, String>, String> {
+    for (n, v) in over {
+        // `@host = {{host}}` means the one below.
+        let own = format!("{{{{{n}}}}}");
+        let v = match vars.get(n) {
+            Some(below) => v.replace(&own, below),
+            None => v.clone(),
+        };
+        vars.insert(n.clone(), v);
+    }
+    for _ in 0..10 {
+        let mut same = true;
+        for (n, _) in over {
+            let was = vars.get(n).cloned().unwrap_or_default();
+            let now = with_vars(&was, &vars, &mut Vec::new());
+            if now.len() > 64 * 1024 && now.contains("{{") {
+                return Err(format!("The variable {n} is made of itself."));
+            }
+            same &= now == was;
+            vars.insert(n.clone(), now);
+        }
+        if same {
+            break;
+        }
+    }
+    Ok(vars)
+}
+
 /// The request with every variable and name filled in, ready to go.
 ///
 /// # Errors
@@ -313,6 +412,9 @@ pub fn ready(
     }
     for v in [&mut r.auth.user, &mut r.auth.name, &mut r.auth.secret] {
         *v = with_vars(v, vars, &mut missing);
+    }
+    if r.body.kind == "file" {
+        r.body.text = with_vars(&r.body.text, vars, &mut missing);
     }
     // Braces in a body may be meant as they are.
     r.body.text = with_vars(&r.body.text, vars, &mut Vec::new());
@@ -351,6 +453,7 @@ mod tests {
             value: value.to_owned(),
             on: true,
             file: false,
+            kind: String::new(),
         }
     }
 
@@ -387,6 +490,48 @@ mod tests {
         let (back, missing) = fill(moved, &kept);
         assert_eq!(back.headers[0].value, "k1");
         assert_eq!(missing, ["Authorization"]);
+    }
+
+    #[test]
+    fn values_that_are_made_up() {
+        let say = |t: &str| with_vars(t, &BTreeMap::new(), &mut Vec::new());
+        let id = say("{{$uuid}}");
+        assert!(id.len() == 36 && id.as_bytes()[14] == b'4');
+        assert_ne!(id, say("{{ $random.uuid }}"));
+        assert!(say("{{$timestamp}}").parse::<u64>().unwrap() > 1_700_000_000);
+        assert!(say("{{$isoTimestamp}}").ends_with('Z'));
+        let n: i64 = say("{{$randomInt 5 7}}").parse().unwrap();
+        assert!((5..7).contains(&n));
+        assert_eq!(
+            say("{{$random.integer(3, 3)}}{{$nope}}"),
+            "{{$random.integer(3, 3)}}{{$nope}}"
+        );
+        assert_eq!(say("{{$random.alphanumeric(12)}}").len(), 12);
+        let v = BTreeMap::from([("a.response.body.$.b[0]".to_owned(), "x".to_owned())]);
+        assert_eq!(
+            with_vars("{{a.response.body.$.b[0]}}", &v, &mut Vec::new()),
+            "x"
+        );
+    }
+
+    #[test]
+    fn variables_of_a_file_are_made_of_each_other() {
+        let two = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        let env = BTreeMap::from([two("host", "h"), two("port", "1")]);
+        let over = [
+            two("base", "http://{{host}}:{{port}}"),
+            two("host", "{{host}}.test"),
+        ];
+        let v = layered(env.clone(), &over).unwrap();
+        assert_eq!(v["base"], "http://h.test:1");
+        assert!(
+            layered(
+                env.clone(),
+                &[two("a", "{{b}}{{b}}"), two("b", "{{a}}{{a}}")]
+            )
+            .is_err()
+        );
+        assert_eq!(layered(env, &[two("a", "{{a}}")]).unwrap()["a"], "{{a}}");
     }
 
     #[test]

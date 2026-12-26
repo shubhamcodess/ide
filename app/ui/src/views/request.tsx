@@ -9,6 +9,7 @@ import {
   chooseEnv,
   chooseTarget,
   copyCurl,
+  copyHttp,
   current,
   type Env,
   edit,
@@ -32,6 +33,7 @@ import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { configs, message, refreshRuns } from "../core/running";
 import type { Var } from "../editor/envText";
+import { goTo } from "../editor/goto";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { Combo, Select } from "../kit/Select";
@@ -181,8 +183,10 @@ export function RequestView() {
       { value: "", label: "Any address" },
     ];
   };
+  /** The one of the file the open request is from. */
+  const ofFile = () => current()?.file?.env?.name;
   const environments = () => [
-    { value: "", label: "No environment" },
+    { value: "", label: ofFile() ?? "No environment", meta: ofFile() ? "of the file" : undefined },
     ...lists.envs.map((e) => ({ value: e.id, label: e.name })),
     ...(envNow() ? [{ value: "+edit", label: `Change ${envNow()?.name}…` }] : []),
     { value: "+new", label: "New environment…" },
@@ -202,7 +206,8 @@ export function RequestView() {
       r.bottom + 3,
       [
         { label: "Save as another…", run: ask },
-        { label: "Copy as curl", run: () => copyCurl(d.req) },
+        { label: "Copy as curl", run: () => copyCurl(d.req, d.file) },
+        { label: "Copy for a .http file", run: () => copyHttp(d.req) },
         "-",
         {
           label: "Follow to where an answer points",
@@ -346,6 +351,24 @@ export function RequestView() {
                     Cancel
                   </button>
                 </form>
+              )}
+            </Show>
+            <Show when={d().file}>
+              {(f) => (
+                <div class="hier-head req-from">
+                  <span class="meta">From</span>
+                  <button
+                    type="button"
+                    class="link truncate"
+                    title={`${f().path}, line ${f().line}`}
+                    onClick={() => goTo(f().root, f().path, f().line)}
+                  >
+                    {f().title}
+                  </button>
+                  <span class="meta truncate grow">
+                    {f().path.replace(/^.*\//, "")}; what you change here stays out of the file
+                  </span>
+                </div>
               )}
             </Show>
             <div class="req-main">

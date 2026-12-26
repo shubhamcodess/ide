@@ -359,32 +359,74 @@ pub(crate) fn table(text: &str) -> Reading {
 pub(crate) fn http(text: &str) -> Reading {
     let mut s = Scan::new(text);
     let mut part = None;
+    // What `###` or `@name` calls the next one.
+    let mut called: Option<String> = None;
     let mut body = false;
+    let mut script = false;
     while !s.done() {
         let at = s.at;
         let end = s.line_end(at);
         let line = s.slice(at, end);
-        let first = line
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_owned();
+        let bare = line.trim_end_matches('\r');
+        let first = line.split_whitespace().next().unwrap_or_default();
+        let verb = first.len() > 2 && first.bytes().all(|b| b.is_ascii_uppercase());
+        let address = first.starts_with("http://")
+            || first.starts_with("https://")
+            || first.starts_with("{{");
+        // Scripts of other tools: they are not run, and read as said aside.
+        script |= line.starts_with(['>', '<']) && line.contains("{%");
+        if script {
+            script = !line.contains("%}");
+            s.paint(at, end, TokenKind::Comment);
+            s.at = end + 1;
+            continue;
+        }
         if line.starts_with("###") {
             s.end_part(part.take(), at);
             s.paint(at, end, TokenKind::Comment);
             body = false;
-        } else if line.starts_with('#') || line.starts_with("//") {
+            let name = line.trim_start_matches('#').trim();
+            called = (!name.is_empty()).then(|| name.to_owned());
+        } else if !body && (line.starts_with('#') || line.starts_with("//")) {
             s.paint(at, end, TokenKind::Comment);
-        } else if first.len() > 2 && first.bytes().all(|b| b.is_ascii_uppercase()) && !body {
-            s.paint(at, at + first.len(), TokenKind::Keyword);
-            s.paint(at + first.len(), end, TokenKind::String);
-            let name = line.trim().to_owned();
-            part = s.part(0, SymbolKind::Method, &name, (at, end), end);
-        } else if line.trim().is_empty() {
-            body = part.is_some();
-        } else if !body && let Some(n) = line.find([':', '=']) {
+            let said = line.trim_start_matches(['#', '/']).trim_start();
+            if let Some(name) = said.strip_prefix("@name") {
+                let name = name.trim_start_matches(['=', ' ']).trim();
+                called = Some(name.to_owned()).filter(|n| !n.is_empty());
+            }
+        } else if part.is_none() && line.starts_with('@') && line.contains('=') {
+            let n = line.find('=').unwrap_or(0);
             s.paint(at, at + n, TokenKind::Property);
             s.paint(at + n + 1, end, TokenKind::String);
+        } else if part.is_none() && (verb || address) {
+            let cut = if verb { first.len() } else { 0 };
+            s.paint(at, at + cut, TokenKind::Keyword);
+            let long = bare.trim_end().len();
+            let version = bare
+                .trim_end()
+                .rfind(" HTTP/")
+                .filter(|n| *n > cut)
+                .unwrap_or(long);
+            s.paint(at + cut, at + version, TokenKind::String);
+            s.paint(at + version, at + long, TokenKind::Comment);
+            let name = called.take().unwrap_or_else(|| bare.trim().to_owned());
+            part = s.part(0, SymbolKind::Method, &name, (at, end), end);
+        } else if bare.trim().is_empty() {
+            if part.is_some() && !body {
+                body = true;
+                json_body(&mut s, end + 1);
+            }
+        } else if part.is_some() && !body {
+            if line.starts_with([' ', '\t']) {
+                // The address goes on.
+                s.paint(at, end, TokenKind::String);
+            } else if let Some(n) = line.find(':') {
+                s.paint(at, at + n, TokenKind::Property);
+                s.paint(at + n + 1, end, TokenKind::String);
+            }
+        } else if body && (line.starts_with("< ") || line.starts_with("<@ ")) {
+            s.paint(at, at + 1, TokenKind::Keyword);
+            s.paint(at + 2, end, TokenKind::String);
         }
         let mut i = at;
         while let Some(n) = s.slice(i, end).find("{{") {
@@ -396,6 +438,31 @@ pub(crate) fn http(text: &str) -> Reading {
     }
     s.end_part(part, text.len());
     s.out
+}
+
+/// The colours and folds of a JSON body. What is wrong in it is not told:
+/// variables stand in it.
+fn json_body(s: &mut Scan<'_>, at: usize) {
+    let mut end = at;
+    while end < s.text.len() {
+        let stop = s.line_end(end);
+        let line = s.slice(end, stop);
+        if line.starts_with("###") || line.starts_with("> ") || line.starts_with("< ") {
+            break;
+        }
+        end = stop + 1;
+    }
+    let body = s.slice(at, end.min(s.text.len()));
+    if !body.trim_start().starts_with(['{', '[']) || body.trim_start().starts_with("{{") {
+        return;
+    }
+    let read = crate::json::with_comments(body);
+    let on = |t: (usize, usize, TokenKind)| (t.0 + at, t.1 + at, t.2);
+    s.out.tokens.extend(read.tokens.into_iter().map(on));
+    let folds = read.folds.into_iter();
+    s.out
+        .folds
+        .extend(folds.map(|(a, b, k)| (a + at, b + at, k)));
 }
 
 /// `MANIFEST.MF`: `Name: value`, longer values go on after a space.

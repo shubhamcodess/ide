@@ -77,6 +77,55 @@ fn echo() -> String {
     base
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_brings_variables_and_a_description_its_requests() {
+    let t = tempfile::tempdir().unwrap();
+    let k = start(t.path(), &Arc::default()).await;
+    let base = echo();
+    let file = t.path().join("order.json");
+    std::fs::write(&file, r#"{"n": 1}"#).unwrap();
+    let env = call(
+        &k,
+        "requests.env.save",
+        json!({"env": {"id": "", "name": "Dev", "place": "/w",
+            "vars": [{"name": "host", "value": base, "secret": false}]}}),
+    )
+    .await;
+    let r = json!({"url": "{{root}}/a/{{n}}", "method": "POST", "place": "/w",
+        "headers": [{"name": "X-Token", "value": "{{token}}", "on": true}],
+        "body": {"kind": "file", "text": file}});
+    let vars = json!([
+        ["root", "{{host}}/api"],
+        ["n", "7"],
+        ["token", "s3cret-of-file"]
+    ]);
+    let ask_it = json!({"request": r, "env": env["env"]["id"], "vars": vars});
+    let got = call(&k, "requests.send", ask_it).await;
+    let body = got["body"].as_str().unwrap();
+    assert!(body.starts_with("POST /api/a/7 "), "{body}");
+    assert!(
+        body.to_lowercase()
+            .contains("content-type: application/json")
+    );
+    assert!(body.contains("s3cret-of-file") && body.ends_with(r#"{"n": 1}"#));
+    // What was sent names the variables only.
+    let list = call(&k, "requests.list", json!({"place": "/w"})).await;
+    assert!(!list["sent"].to_string().contains("s3cret-of-file"));
+
+    let api = t.path().join("api.yaml");
+    let yaml = "openapi: 3.0.0\ninfo: {title: Shop}\npaths:\n  /o:\n    get: {summary: All}\n";
+    std::fs::write(&api, yaml).unwrap();
+    let d = call(&k, "requests.openapi", json!({ "path": api })).await;
+    assert_eq!(d["title"], "Shop");
+    assert_eq!(d["operations"][0]["request"]["url"], "/o");
+    // The text of an open file wins over the disk.
+    let e = ask(&k, "requests.openapi", json!({"path": api, "text": "a: 1"})).await;
+    assert!(e.unwrap_err().contains("no OpenAPI"));
+    let e = ask(&k, "requests.openapi", json!({ "base": base })).await;
+    assert!(e.unwrap_err().contains("springdoc"));
+    k.shutdown().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_is_sent_kept_and_never_shows_its_secrets() {
     let tmp = tempfile::tempdir().unwrap();

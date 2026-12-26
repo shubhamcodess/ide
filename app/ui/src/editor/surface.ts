@@ -85,6 +85,7 @@ import {
 } from "./hands";
 import { hotLines } from "./hotLines";
 import { hover, hoverAtCursor } from "./hover";
+import { isApi, isHttp } from "./httpKind";
 import { iconGutter } from "./iconGutter";
 import { Inheritance, inheritGutter } from "./inherit";
 import { Inlays, inlayWords } from "./inlays";
@@ -563,6 +564,10 @@ export async function openSurface(
   /** SQL in the texts of the code, or a file of it (sqlCode.ts). */
   const maySql = (runs || /\.(sql|ddl)$/i.test(path)) && !isLibrary(root);
   let sql: import("./sqlCode").SqlCode | null = null;
+  /** Requests of a `.http` file (httpCode.ts), or of an OpenAPI description (apiCode.ts). */
+  const mayHttp = isHttp(path);
+  let http: import("./httpCode").HttpCode | import("./apiCode").ApiCode | null = null;
+  const mayApi = isApi(path, doc.text);
   const boxes = isCompose(path) || isDockerfile(path);
   const clicks = breakClicks(file);
   const guides = indentGuides(doc.snap.language ?? "");
@@ -603,7 +608,7 @@ export async function openSurface(
           : commentSources;
   const commented = /\.(java|kts?|groovy|gradle|scala)$/i.test(path);
   const wrap = () => (paged() ? [] : wrapLines() ? wrapping : []);
-  const icons = runs || !!lsp || boxes || commented;
+  const icons = runs || !!lsp || boxes || commented || mayHttp || mayApi;
   const iconSlot = new Compartment();
   const readSlot = new Compartment();
   const searchSlot = new Compartment();
@@ -612,6 +617,7 @@ export async function openSurface(
   const guideSlot = new Compartment();
   const springSlot = new Compartment();
   const sqlSlot = new Compartment();
+  const httpSlot = new Compartment();
   const stickySlot = new Compartment();
   const talkSlot = new Compartment();
   const completionSlot = new Compartment();
@@ -623,13 +629,16 @@ export async function openSurface(
     const behind = x.templatesBehind(around);
     const settings = async (ctx: CompletionContext) => (await spring?.complete(ctx)) ?? null;
     const queries = async (ctx: CompletionContext) => (await sql?.complete(ctx)) ?? null;
+    const requests = async (ctx: CompletionContext) => (await http?.complete(ctx)) ?? null;
     const made = boxes
       ? m.boxCompletion(path)
       : build
         ? m.buildCompletion({ root, path })
         : lsp
           ? m.completion(lsp, root, file, [queries, settings, words, behind])
-          : m.shown(queries, settings, words);
+          : mayHttp
+            ? m.shown(requests)
+            : m.shown(queries, settings, words);
     view.dispatch({
       effects: completionSlot.reconfigure([made, m.pairs(path), m.tabTakes(x.expandWord)]),
     });
@@ -795,6 +804,7 @@ export async function openSurface(
         lsp ? inlayWords : [],
         springSlot.of([]),
         sqlSlot.of([]),
+        httpSlot.of([]),
         runs ? [debugMarks(file), runGutter, coverMarks(file), hotLines(file)] : [],
         who?.extension ?? [],
         talkSlot.of([]),
@@ -846,6 +856,7 @@ export async function openSurface(
                   editorMenu(v, lsp, { root, path }, info, [
                     ...(spring?.data(v.state.selection.main.head) ?? []),
                     ...(sql?.menu(v.state.selection.main.head) ?? []),
+                    ...(http?.menu(v.state.selection.main.head) ?? []),
                   ]),
                 );
             });
@@ -897,6 +908,7 @@ export async function openSurface(
             model?.soon();
             spring?.soon();
             sql?.soon();
+            http?.soon();
             void doc
               .edit(edits, () => view.state.doc.toString())
               .then((found) => {
@@ -960,6 +972,16 @@ export async function openSurface(
     await goToDeclaration(lsp, { line: line.number - 1, col: at - line.from }, point);
   };
   let closed = false;
+  if (mayHttp || mayApi)
+    void (async () => {
+      const make = mayHttp
+        ? (await import("./httpCode")).HttpCode
+        : (await import("./apiCode")).ApiCode;
+      if (closed) return;
+      http = new make(view, { root, path }, (l) => issues("http", l));
+      view.dispatch({ effects: httpSlot.reconfigure(http.extension) });
+      http.start();
+    })();
   const arrows = lsp ? new Inheritance(view, lsp) : null;
   const uses = lsp ? new UsageCounts(view, lsp) : null;
   const inlays = lsp ? new Inlays(view, lsp) : null;
@@ -1331,6 +1353,7 @@ export async function openSurface(
       closed = true;
       spring?.destroy();
       sql?.destroy();
+      http?.destroy();
       model?.stop();
       dropDisk();
       window.removeEventListener("focus", onFocus);

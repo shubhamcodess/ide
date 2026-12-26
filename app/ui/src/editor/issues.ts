@@ -26,8 +26,8 @@ import {
 import type { Issue, Pos } from "./doc";
 
 /** `model`: what a build file asks for (buildFile.ts); `spring`: spring.ts; `sql`: sqlCode.ts. */
-export type Origin = "syntax" | "server" | "build" | "model" | "spring" | "sql";
-const ORIGINS: Origin[] = ["syntax", "server", "model", "spring", "sql", "build"];
+export type Origin = "syntax" | "server" | "build" | "model" | "spring" | "sql" | "http";
+const ORIGINS: Origin[] = ["syntax", "server", "model", "spring", "sql", "http", "build"];
 export type Severity = NonNullable<Issue["severity"]>;
 export interface ShownIssue {
   message: string;
@@ -45,6 +45,7 @@ interface Sets {
   model: DecorationSet;
   spring: DecorationSet;
   sql: DecorationSet;
+  http: DecorationSet;
   fresh: Freshness;
 }
 
@@ -61,6 +62,7 @@ const field = StateField.define<Sets>({
     model: Decoration.none,
     spring: Decoration.none,
     sql: Decoration.none,
+    http: Decoration.none,
     fresh: "unchecked",
   }),
   update(sets, tr) {
@@ -74,6 +76,7 @@ const field = StateField.define<Sets>({
         model: sets.model.map(tr.changes),
         spring: sets.spring.map(tr.changes),
         sql: sets.sql.map(tr.changes),
+        http: sets.http.map(tr.changes),
         fresh: sets.fresh === "current" ? "stale" : sets.fresh,
       };
     }
@@ -90,6 +93,7 @@ const field = StateField.define<Sets>({
     EditorView.decorations.from(f, (s) => s.model),
     EditorView.decorations.from(f, (s) => s.spring),
     EditorView.decorations.from(f, (s) => s.sql),
+    EditorView.decorations.from(f, (s) => s.http),
     EditorView.editorAttributes.from(f, (s) => ({ "data-issues": s.fresh })),
   ],
 });

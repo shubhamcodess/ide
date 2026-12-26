@@ -1540,7 +1540,10 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
   - *Left:* the cap knows no share of the disk; export and import tried by tests only, not in the app window; a file of another encoding comes back as UTF-8; no filter by cause. Not checked on Windows and Linux.
 
 **Part 4: around the service.**
-  - `.http` files sent from the editor, with environments, through the HTTP client that is there; requests made from an OpenAPI file.
+  - ~~`.http` files sent from the editor, with environments, through the HTTP client that is there; requests made from an OpenAPI file.~~
+  - **First half built 2026-12-26** (ADR-0087, D-243). For the product owner to try. *Built:* a triangle beside each request of a `.http` or `.rest` file, ⌘/Ctrl+Enter, all of them one by one; how it went at the end of the line; environments of `http-client.env.json` with its private file, or of the HTTP window; values kept from an answer for the next request; made-up values; names without a value marked; words to choose from; a pasted curl command becomes a request; forms, files and files as a body. From OpenAPI 3 and Swagger 2: a triangle beside each operation, a list to choose from, all as a `.http` file, or the description of an application that runs.
+  - *Checked:* in the window with a real daemon against a small Java and a small Kotlin application started from the IDE; tests of the readers and through the kernel; browser tests with a made-up daemon.
+  - *Left of this half:* scripts are not run except for keeping a value; no GraphQL, WebSocket or gRPC requests; cookies are not carried on. A real springdoc application was not tried, only one that answers like it. Not checked on Windows and Linux.
   - Known holes in libraries (the open OSV database). Names and versions of libraries leave the computer for it, so it is off until the person or the organisation allows it.
   - Kubernetes, small: with the person's own `kubectl` and context, pods, logs, describe, forward a port, attach the debugger. No changes to the cluster.
   - Schemas for JSON and YAML (OpenAPI, workflows, Kubernetes), loaded only when such a file is open.
@@ -1824,6 +1827,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-240 | What a database has beside tables is read from its own catalogue, name by name and on demand; rows leave for a file over a connection of their own, in the background; query books are kept by the window (ADR-0084) | 1, 2, 5 |
 | D-241 | What a selection grows by and which value stands before a dot come from the daemon's syntax tree; templates are ours with one's own as a setting; in the code a key of the app comes before the editor library's; bookmarks are a setting (ADR-0085) | 1, 2, 4 |
 | D-242 | Local history lies in one SQLite database without pack files, owned by one thread; the editor and the index tell it, no second watcher; bringing back is an ordinary change; names and types in the line come from the language servers (ADR-0086, supersedes the storage part of ADR-0037) | 1, 2, 3 |
+| D-243 | `.http` files and OpenAPI descriptions become requests of the client that is there; scripts are never run, only keeping a value of an answer is understood; variables travel beside the request so that private values are not kept; nothing a description points at on the web is loaded (ADR-0087) | 1, 2, 3 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -2026,6 +2030,7 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 - ✓ Inlay hints (parameter names, inferred types; U6c part 3, 2026-12-26). ○ Code lens (usages count, authors), semantic highlighting from the server, matching bracket ✓ and scope highlight, whitespace and indent guides, rulers.
 - ✓ Change signature dialog. ○ Extract with in-place name editing; inline; move class/member; safe delete (with usages check) ✓ (2026-12-26); pull up / push down; introduce parameter/field/constant with choices.
 - ○ Quick documentation (F1 / ⌃J) with JavaDoc and source download; quick definition (⌥Space) ✓ (2026-12-26); type hierarchy and call hierarchy views (backend exists).
+- ✓ (U6c part 4, 2026-12-26, ADR-0087) `.http` files sent from the editor with their environments; requests from OpenAPI.
 - ✓ (U6c part 3, 2026-12-26, ADR-0086) Local history of every file (independent of Git), with diff and revert.
 - ✓ Configuration files and scripts in colour with their problems, XML and YAML formatted, encodings, Java to Kotlin (FA4, 2026-12-23). ○ Schemas for JSON and YAML.
 - ○ Large files, minified files, binary files: graceful read-only views.
@@ -2039,7 +2044,7 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 **Project, build and tools**
 - ○ Maven and Gradle views: lifecycle and tasks, run with profiles, dependencies tree, reload project, offline mode, effective POM.
 - ✔ Coverage in the gutter (U5).
-- ○ Run configurations and the run/debug toolbar (U5), test runner with tree and rerun failed, HTTP client for `.http` files, database console, Docker/containers, Kafka.
+- ○ Run configurations and the run/debug toolbar (U5), test runner with tree and rerun failed, database console, Docker/containers, Kafka.
 - ◐ Diff viewer (U2c): HEAD, two files, clipboard. ○ Git (U4): branches widget, commit with partial staging and changelists, diff, blame, history, merge conflict resolver, rebase, stash, cherry-pick, PR review: the full list with its state is §9.5–§9.7.
 - ◐ Terminal (U2c): tabs in the tray, the shell survives hidden tabs. ✓ Links to files, stack traces, web addresses, commits, `#123` and branches; sign-in repairs (§9.6, U4d). ○ Splits, search in output.
 - ✓ Outside file changes reach the language server and clean editors (ADR-0035); the file tree re-reads its open folders on window focus and after refactorings.

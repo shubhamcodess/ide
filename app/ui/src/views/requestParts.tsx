@@ -119,6 +119,7 @@ const BODY = [
   { value: "text", label: "Text" },
   { value: "form", label: "Form" },
   { value: "files", label: "Form with files" },
+  { value: "file", label: "A file" },
 ];
 
 function Row(props: { label: string; children: JSX.Element }) {
@@ -267,6 +268,17 @@ function BodyPart(props: { d: Draft }) {
           kind={kind() === "json" ? "json" : kind() === "xml" ? "xml" : "text"}
           onInput={put}
         />
+      </Show>
+      <Show when={kind() === "file"}>
+        <Row label="File">
+          <input
+            class="input mono grow"
+            spellcheck={false}
+            value={b().text}
+            placeholder="The whole path of the file"
+            onInput={(e) => put(e.currentTarget.value)}
+          />
+        </Row>
       </Show>
       <Show when={kind() === "form" || kind() === "files"}>
         <div class="req-scroll">

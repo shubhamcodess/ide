@@ -76,12 +76,31 @@ fn body(b: &Body) -> Result<Option<(Vec<u8>, String)>, String> {
             out.extend_from_slice(format!("--{mark}--\r\n").as_bytes());
             Some((out, format!("multipart/form-data; boundary={mark}")))
         }
+        "file" if !b.text.is_empty() => {
+            let path = std::path::Path::new(&b.text);
+            let said = |e: std::io::Error| format!("The file {} cannot be read: {e}", b.text);
+            if std::fs::metadata(path).map_err(said)?.len() > FILES_AT_MOST {
+                return Err("The file is larger than 100 MB.".to_owned());
+            }
+            let kind = match path.extension().and_then(|e| e.to_str()) {
+                Some("json") => "application/json",
+                Some("xml") => "application/xml",
+                Some("txt") => "text/plain; charset=utf-8",
+                _ => "application/octet-stream",
+            };
+            Some((std::fs::read(path).map_err(said)?, kind.to_owned()))
+        }
         _ => None,
     })
 }
 
 fn part(out: &mut Vec<u8>, mark: &str, p: &Pair) -> Result<(), String> {
     let name = quoted(&p.name);
+    if p.kind.contains(['\r', '\n']) {
+        return Err(format!(
+            "The type of {name} has characters that cannot be sent."
+        ));
+    }
     let head = format!("--{mark}\r\nContent-Disposition: form-data; name=\"{name}\"");
     if p.file {
         let path = std::path::Path::new(&p.value);
@@ -98,14 +117,24 @@ fn part(out: &mut Vec<u8>, mark: &str, p: &Pair) -> Result<(), String> {
             std::fs::read(path).map_err(|e| format!("The file {shown} cannot be read: {e}"))?;
         out.extend_from_slice(
             format!(
-                "{head}; filename=\"{}\"\r\nContent-Type: application/octet-stream\r\n\r\n",
-                quoted(&shown)
+                "{head}; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+                quoted(&shown),
+                if p.kind.is_empty() {
+                    "application/octet-stream"
+                } else {
+                    &p.kind
+                }
             )
             .as_bytes(),
         );
         out.extend_from_slice(&bytes);
     } else {
-        out.extend_from_slice(format!("{head}\r\n\r\n{}", p.value).as_bytes());
+        let kind = if p.kind.is_empty() {
+            String::new()
+        } else {
+            format!("\r\nContent-Type: {}", p.kind)
+        };
+        out.extend_from_slice(format!("{head}{kind}\r\n\r\n{}", p.value).as_bytes());
     }
     out.extend_from_slice(b"\r\n");
     Ok(())

@@ -7,6 +7,8 @@ export interface Pair {
   on: boolean;
   /** The value is the path of a file. */
   file?: boolean;
+  /** The type of a part in a form with files, when it has one of its own. */
+  type?: string;
 }
 /** A request as it is kept; the daemon has the same. */
 export interface Req {
@@ -328,6 +330,7 @@ export function toCurl(r: Req, base: string, vars: Record<string, string>): stri
     ...(a.kind === "basic" ? [`-u ${quote(`${v(a.user)}:${v(a.secret)}`)}`] : []),
     ...heads.map((h) => `-H ${quote(h)}`),
     ...(type && b.text ? [`--data-raw ${quote(v(b.text))}`] : []),
+    ...(b.kind === "file" && b.text ? [`--data-binary ${quote(`@${v(b.text)}`)}`] : []),
     ...(b.kind === "form"
       ? fields.map((f) => `--data-urlencode ${quote(`${v(f.name)}=${v(f.value)}`)}`)
       : []),

@@ -430,6 +430,9 @@ fn other_files_of_a_service_have_colours() {
             Keyword,
         ),
         ("a.http", "GET {{host}}/a\n", "{{host}}", Constant),
+        ("a.http", "@host = b\n", "@host", Property),
+        ("a.http", "POST /a\n\n{\n \"n\": 1\n}\n", "\"n\"", Property),
+        ("a.http", "GET /a\n\n> {%\n go();\n%}\n", " go()", Comment),
         ("MANIFEST.MF", "Main-Class: a.B\n", "Main", Property),
         ("mvnw.cmd", "@REM a\n:go\nset A=%B%\n", "@REM", Comment),
         ("mvnw.cmd", ":go\nset A=%B%\n", ":go", Label),
@@ -442,6 +445,13 @@ fn other_files_of_a_service_have_colours() {
         said("a.csv", "a,b\n1,\"2,\n3\"\n1\n"),
         ["4: This row has 1 columns, the first one 2"]
     );
+}
+
+#[test]
+fn requests_are_listed_by_their_names() {
+    let text = "### All\nGET /a\n\n###\n# @name one\nGET /b HTTP/1.1\n\n### \nhttps://c.d\n";
+    let list = outline("a.http", text);
+    assert_eq!(list, "All one https://c.d");
 }
 
 #[test]

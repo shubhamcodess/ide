@@ -18,6 +18,7 @@ import {
   rearrange,
   remove,
   type Sent,
+  targets,
   unsaved,
 } from "../core/http";
 import type { Req } from "../core/httpText";
@@ -172,6 +173,31 @@ export function RequestList(props: { save: () => void }) {
           onClick={() => newRequest()}
         >
           <Icon name="plus" size={14} />
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          title="Requests from an OpenAPI description"
+          aria-label="Requests from an OpenAPI description"
+          onClick={(e) => {
+            const el = e.currentTarget;
+            const r = el.getBoundingClientRect();
+            const from = () => import("../core/openapi");
+            openContextMenu(
+              r.left,
+              r.bottom + 3,
+              [
+                { label: "From a file…", run: () => void from().then((m) => m.fromFile()) },
+                ...targets().map((t) => ({
+                  label: `From ${t.name}, which runs`,
+                  run: () => void from().then((m) => m.fromApp(t.run)),
+                })),
+              ],
+              { back: el },
+            );
+          }}
+        >
+          <Icon name="inject" size={14} />
         </button>
       </div>
       <div class="req-rows">

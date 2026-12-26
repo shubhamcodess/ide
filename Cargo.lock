@@ -3496,14 +3496,17 @@ dependencies = [
  "core-secrets",
  "core-settings",
  "core-state",
+ "getrandom 0.3.4",
  "plugin-sdk",
  "semver",
  "serde",
  "serde_json",
  "tempfile",
+ "time",
  "tokio",
  "tracing",
  "ureq",
+ "yaml-rust2",
 ]
 
 [[package]]

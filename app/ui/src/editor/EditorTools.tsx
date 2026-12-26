@@ -3,11 +3,12 @@
  * file-level tools. Built-ins are the problem counts with previous/next and
  * the wrap toggle; more register with `registerEditorTool` and appear here.
  */
-import { createMemo, For, type JSX, onCleanup, Show } from "solid-js";
+import { createMemo, For, type JSX, lazy, onCleanup, Show } from "solid-js";
 import { keyFor } from "../core/keymap";
 import { openView } from "../core/layout";
 import { Icon } from "../kit/icons";
 import { BuildReload } from "./BuildReload";
+import { isHttp } from "./httpKind";
 import { langOf, lspState } from "./lsp";
 import { isLibrary } from "./navigate";
 import { problems, setWrapLines, work, wrapLines } from "./state";
@@ -24,6 +25,13 @@ const extra: ((p: ToolProps) => JSX.Element)[] = [];
 export function registerEditorTool(tool: (p: ToolProps) => JSX.Element) {
   extra.push(tool);
 }
+
+const HttpTool = lazy(() => import("./httpTool").then((m) => ({ default: m.HttpTool })));
+registerEditorTool((p) => (
+  <Show when={isHttp(p.path)}>
+    <HttpTool root={p.root} path={p.path} />
+  </Show>
+));
 
 const keyHint = (command: string) => {
   const k = keyFor(command);

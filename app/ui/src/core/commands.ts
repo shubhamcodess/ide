@@ -929,6 +929,12 @@ export function commands(): Command[] {
       run: () => openView("request", { singleton: true, where: "bottom" }),
     },
     {
+      id: "ui.request.openapi",
+      title: "HTTP request from an OpenAPI file",
+      category: "Run",
+      run: () => void import("./openapi").then((m) => m.fromFile()),
+    },
+    {
       id: "ui.request.new",
       title: "New HTTP request",
       category: "Run",
