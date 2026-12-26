@@ -55,6 +55,12 @@ export const agentCommands: Command[] = [
     run: () => void agents().then((a) => a.step(-1)),
   },
   {
+    id: "agents.beside",
+    title: "Open a session beside this one",
+    category: AGENTS,
+    run: () => void agents().then((a) => a.askBeside()),
+  },
+  {
     id: "agents.here",
     title: "Ask an agent about the lines",
     category: AGENTS,

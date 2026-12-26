@@ -23,6 +23,7 @@ import {
   stateWord,
   stepOf,
   sumOf,
+  upIn,
   valuesOf,
   withPieces,
 } from "../core/agentText";
@@ -148,6 +149,48 @@ describe("the list", () => {
     expect(groups.map((g) => [g.title, g.list.length])).toEqual([
       ["CLAUDE", 2],
       ["COPILOT", 1],
+    ]);
+  });
+  it("puts branches after the one they came from, wherever that is", () => {
+    const now = Date.now();
+    const list = [
+      session({ chat: "a", used: now - 9 * 24 * 60 * 60_000 }),
+      session({ chat: "a2", parent: "a", created: 2, used: now }),
+      session({ chat: "a1", parent: "a", created: 1, used: now - 2 }),
+      session({ chat: "a11", parent: "a1", created: 3, used: now - 3 }),
+      session({ chat: "lost", parent: "gone", used: now - 1 }),
+    ];
+    expect(groupsOf(list, now).map((g) => [g.title, g.list.map((s) => s.chat)])).toEqual([
+      ["Today", ["a", "a1", "a11", "a2", "lost"]],
+    ]);
+    // Pinned, or in a group its first one is not in, it stands by itself.
+    const up = upIn([...list, session({ chat: "g", parent: "a", group: "Mine" })], ["a2"]);
+    expect(["a2", "a1", "g"].map((c) => up(session({ chat: c, parent: "a" }))?.chat)).toEqual([
+      undefined,
+      "a",
+      "a",
+    ]);
+    expect(up(session({ chat: "g", parent: "a", group: "Mine" }))).toBeUndefined();
+  });
+  it("keeps the person's groups inside their project, or by themselves", () => {
+    const now = Date.now();
+    const list = [
+      session({ chat: "a", used: now }),
+      session({ chat: "b", group: "Payments", state: "works", running: true, used: now }),
+      session({ chat: "c", group: "Payments", root: "/work/prices", used: now }),
+    ];
+    const said = (by: "day" | "project") =>
+      groupsOf(list, now, by).map((g) => [g.title, g.under, g.list.map((s) => s.chat)]);
+    expect(said("project")).toEqual([
+      ["shop", undefined, ["a"]],
+      ["Payments", "shop", ["b"]],
+      ["prices", undefined, []],
+      ["Payments", "prices", ["c"]],
+    ]);
+    expect(said("day")).toEqual([
+      ["Payments", undefined, ["b"]],
+      ["Payments", undefined, ["c"]],
+      ["Today", undefined, ["a"]],
     ]);
   });
   it("tells how old one is in few letters", () => {

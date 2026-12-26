@@ -2,13 +2,15 @@
  * Right-click menus. Whoever opens one passes the items for what is under the
  * pointer; items run commands (shown with their keys) or a function.
  */
-import { createSignal } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 import type { IconName } from "../kit/icons";
 
 export interface MenuItem {
   label: string;
   /** A sign before the label; the others of its menu keep their place for it. */
   icon?: IconName;
+  /** Drawn in place of the icon, such as the mark of an agent. */
+  sign?: () => JSX.Element;
   /** A title row for what follows; not a choice. */
   heading?: boolean;
   /** Shown as code (the label is then read out only). */

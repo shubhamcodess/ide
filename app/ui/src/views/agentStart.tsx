@@ -25,11 +25,13 @@ import {
   shortAgo,
   stateWord,
   stepOf,
+  titleOf,
 } from "../core/agentText";
 import { say } from "../core/places";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
 import { StateSign } from "./agentList";
+import { AgentMark } from "./agentMark";
 import { Talk } from "./agentTalk";
 
 export function Fresh() {
@@ -94,11 +96,12 @@ function Card(props: { s: Session; now: number }) {
   const since = () =>
     steps()?.findLast((x): x is Said => x.kind === "said" && x.who === "person")?.at;
   return (
-    <article class="live-card" data-state={s().state} aria-label={s().title || "New session"}>
+    <article class="live-card" data-state={s().state} aria-label={titleOf(s())}>
       <button type="button" class="live-open" onClick={() => select(s().chat)}>
         <span class="live-title">
+          <AgentMark agent={s().agent} />
+          <span class="truncate grow">{titleOf(s())}</span>
           <StateSign s={s()} />
-          <span class="truncate grow">{s().title || "New session"}</span>
           <Show when={s().running && since()}>
             {(t) => <span class="meta num">{lasted(Math.max(0, props.now - t()))}</span>}
           </Show>
@@ -204,10 +207,8 @@ function Recent() {
         <For each={list()}>
           {(s) => (
             <button type="button" class="recent-row" onClick={() => select(s.chat)}>
-              <span class="session-sign">
-                <StateSign s={s} />
-              </span>
-              <span class="grow truncate">{s.title || "New session"}</span>
+              <AgentMark agent={s.agent} />
+              <span class="grow truncate">{titleOf(s)}</span>
               <span class="meta truncate">{sayProjects(projectsOf(s))}</span>
               <span class="meta num">{shortAgo(s.used)}</span>
             </button>

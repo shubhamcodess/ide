@@ -18,6 +18,7 @@ import {
 import { type Did, noteText, type Place, type Said, stateWord, stepOf } from "../core/agentText";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
+import { AgentMark } from "../views/agentMark";
 import { Words } from "../views/agentSteps";
 import { Question, SendButton, TalkBox, WordsField } from "../views/agentTalk";
 import "../views/agents.css";
@@ -134,6 +135,7 @@ export function AgentBox(props: {
         <Show when={s()} fallback={<span class="strong">Ask about {range().toLowerCase()}</span>}>
           {(x) => (
             <>
+              <AgentMark agent={x().agent} size={14} />
               <span class="strong">{nameOf(x().agent)}</span>
               <span class={`agent-state ${x().state}`} role="status">
                 {stateWord(x())}
@@ -197,6 +199,7 @@ export function AgentBox(props: {
                 options={accountsFor(props.root ?? "").map((a) => ({
                   value: a.id,
                   label: a.name,
+                  sign: () => <AgentMark agent={a.id} />,
                 }))}
                 onChange={setAgent}
               />

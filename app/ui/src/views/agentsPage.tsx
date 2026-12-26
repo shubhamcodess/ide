@@ -25,6 +25,7 @@ import { notify } from "../core/notify";
 import { tidy } from "../core/places";
 import { savePref } from "../core/prefs";
 import { call } from "../core/rpc";
+import { VendorMark } from "../kit/agentMarks";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import "./toolsPage.css";
@@ -348,6 +349,7 @@ export function AgentsPage(props: {
         <For each={accounts() ?? []}>
           {(a) => (
             <div class="tools-row agents-line" classList={{ off: !a.allowed }}>
+              <VendorMark vendor={a.vendor} size={18} />
               <div class="grow">
                 <div class="agents-name">
                   <span>{a.name}</span>

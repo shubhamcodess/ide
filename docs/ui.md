@@ -79,9 +79,10 @@ the product owner's own list.
 The agent is a participant, like a colleague in a shared editor (ADR-0032). It is shown the
 way a person would be, never as magic:
 
-- It is named in text: `agent:copilot`, or the session title. No icon beyond the plain
-  *agent* glyph from the icon set (a prompt in a soft shape: a program that is told what to do; people keep
-  the head-and-shoulders outline).
+- It is named in text: `agent:copilot`, or the session title. Agents in general
+  have the *agent* glyph of the icon set: a cube in a cube, a tesseract (people keep the head-and-shoulders
+  outline). One account shows the mark of its program, small and still, wherever it is named: it says
+  whose agent it is, nothing more (D-290). A program without a mark gets the glyph.
 - It owns one semantic colour, `--c-agent`, used only for its marks:
   - its caret, with a square name tag (`agent`) like any collaborator's cursor;
   - its pending edits: a background tint on the lines and the line numbers in agent colour.
@@ -95,8 +96,15 @@ way a person would be, never as magic:
   as wide as they are. The agent's words: plain text, 13 px at 1.62, nothing around them, code in a
   frame with its language and *Copy*. A step: one 26 px line in the second text colour with the sign of
   its kind; quiet ones in a row are one line. Only a change has a frame: its file, `+` and `−`.
-- **The list of sessions**: a sign (hollow: nothing to do; accent: something to look at; warning: it
-  asks; red: failed; ring: at work), the title, a quiet second line. Parts: *Asks you*, *At work*, then by day.
+- **The list of sessions**: the mark of the agent, the title, and at the right how old it is, with a sign only
+  when there is something to say (accent: something to look at; red: failed; ring: at work; words: it asks).
+  Rows are 6 px taller than other rows; *Lines close together* takes that away. Parts: *Asks you*, *At work*,
+  *Pinned*, the person's own groups (a folder), then by day, project or agent. A branch is indented 18 px below
+  the session it came from, which folds with a chevron after its title.
+- **Two sessions** stand side by side (one below the other in a narrow window). The one that is not worked in
+  has its title in the second text colour; no frame, no stripe.
+- **What is used of a plan** is a ring around the mark of the agent one works with, in the status line:
+  accent, warning from 80 %, red at 100 %. The words are in its title and behind the click.
 - **The shelf** over the field holds the tasks (a ring for the one at work, a green check for done) and the
   changed files. **The field** is one box: words, then a row with *add*, the choices as quiet words
   (`Select quiet`), and one filled button that sends or stops.

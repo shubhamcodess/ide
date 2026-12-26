@@ -8,6 +8,7 @@ import {
   createMemo,
   createSignal,
   For,
+  Index,
   on,
   onCleanup,
   onMount,
@@ -18,17 +19,24 @@ import { chooseAccount } from "../core/accounts";
 import { agentPrefs, saveAgentPref, workShown } from "../core/agentPrefs";
 import {
   accounts,
+  askBeside,
   type Changed,
   changesOf,
-  current,
+  chosen,
+  closePane,
+  front,
+  goPane,
   keep,
   listOver,
   loadAccounts,
   nameOf,
   newSession,
   openAt,
+  openBeside,
+  panes,
   remove,
   rename,
+  session,
   setListOver,
   stepsOf,
   stop,
@@ -47,8 +55,10 @@ import {
   type Session,
   shownPath,
   stateWord,
+  titleOf,
 } from "../core/agentText";
 import { openSettings } from "../core/commands";
+import { dropTarget } from "../core/drag";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { saveText } from "../core/os";
@@ -60,6 +70,7 @@ import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
 import { Sessions, StateSign } from "./agentList";
+import { AgentMark } from "./agentMark";
 import { PickedBar } from "./agentPicked";
 import { Fresh } from "./agentStart";
 import { Size, Steps } from "./agentSteps";
@@ -70,6 +81,12 @@ import "./agents.css";
 const [listed, setListed] = remembered("agents.listed", true);
 const [listWidth, setListWidth] = remembered("agents.list", 230);
 const [width, setWidth] = remembered("agents.talk", 460);
+
+/** Two of them side by side: how wide they are, and the part the first one has. */
+const [both, setBoth] = remembered("agents.both", 860);
+const [part, setPart] = remembered("agents.part", 0.5);
+const HALF = 300;
+const two = () => panes().length > 1;
 
 /** With the code beside it, a narrower window has no room for the list as well. */
 const ROOM = 1180;
@@ -88,15 +105,18 @@ export function Agents(props: { side?: "left" | "right"; phone?: boolean }) {
     window.addEventListener("resize", see);
     onCleanup(() => window.removeEventListener("resize", see));
   });
+  /** Without room for both side by side, the second stands below the first. */
+  const beside = () => two() && !props.phone && (roomy() || !workShown());
+  const wide = () => (beside() ? both() : width());
   const edge = () => (
     <Show when={workShown() && !props.phone}>
       <Grip
         label="Width of the conversation"
-        size={width()}
-        min={320}
-        max={1000}
+        size={wide()}
+        min={beside() ? 2 * HALF : 320}
+        max={beside() ? 1600 : 1000}
         grows={right() ? "left" : "right"}
-        set={setWidth}
+        set={(px) => (beside() ? setBoth(px) : setWidth(px))}
       />
     </Show>
   );
@@ -118,9 +138,9 @@ export function Agents(props: { side?: "left" | "right"; phone?: boolean }) {
       </Show>
       <div
         class="agents-view"
-        style={workShown() && !props.phone ? { flex: `0 1 ${width()}px` } : { flex: "1 1 0" }}
+        style={workShown() && !props.phone ? { flex: `0 1 ${wide()}px` } : { flex: "1 1 0" }}
       >
-        <One />
+        <Panes beside={beside()} phone={props.phone} />
       </div>
       <Show when={!right()}>{edge()}</Show>
     </div>
@@ -143,39 +163,104 @@ function RailTop() {
   );
 }
 
-function One() {
+/** One session, or two: side by side, or one below the other. */
+function Panes(props: { beside: boolean; phone?: boolean }) {
+  let box!: HTMLDivElement;
+  const [px, setPx] = createSignal(0);
   onMount(() => {
     onCleanup(watching());
     void loadAccounts().catch(() => undefined);
   });
+  onMount(() => {
+    const watch = new ResizeObserver(() => setPx(box.clientWidth));
+    watch.observe(box);
+    onCleanup(() => watch.disconnect());
+    onCleanup(
+      dropTarget(box, {
+        kind: "session",
+        hint: (d) => (panes().includes(d.path) ? null : "Open beside"),
+        drop: (d) => openBeside(d.path),
+      }),
+    );
+  });
   createEffect(() => {
-    const s = current();
-    if (s) wantSteps(s.chat);
+    for (const id of panes()) if (id) wantSteps(id);
   });
   createEffect(() => {
     // Beside the conversation the list has a place of its own.
     if (railed() && listOver()) setListOver(false);
   });
   return (
-    <Show when={!listOver() || railed()} fallback={<Sessions top={<ListTop />} />}>
-      <section class="agent-one" aria-label="The session">
-        <Show
-          when={current()}
-          fallback={
+    <div
+      class="agent-panes"
+      classList={{ two: two() && !props.phone, below: two() && !props.beside }}
+      ref={box}
+    >
+      <Show when={!listOver() || railed()} fallback={<Sessions top={<ListTop />} />}>
+        <Index each={props.phone ? [chosen()] : panes()}>
+          {(id, i) => (
             <>
-              <Show when={!railed()}>
-                <header class="agent-head">
-                  <ToList />
-                  <h2 class="truncate grow">New session</h2>
-                </header>
+              <Show when={i === 1 && props.beside}>
+                <Grip
+                  label="Width of the first session"
+                  size={Math.round(px() * part())}
+                  min={HALF}
+                  max={Math.max(HALF, px() - HALF)}
+                  grows="right"
+                  set={(to) => px() && setPart(to / px())}
+                />
               </Show>
-              <Fresh />
+              <section
+                class="agent-one"
+                classList={{ quiet: two() && !props.phone && front() !== i }}
+                style={props.beside ? { "flex-grow": i === 0 ? part() : 1 - part() } : undefined}
+                aria-label={i === 0 ? "The session" : "The second session"}
+                onFocusIn={() => props.phone || goPane(i)}
+                onPointerDown={() => props.phone || goPane(i)}
+              >
+                <Show when={session(id())} fallback={<Begin at={i} first={i === 0} />}>
+                  {(s) => <Open s={s()} at={i} />}
+                </Show>
+              </section>
             </>
-          }
-        >
-          {(s) => <Open s={s()} />}
-        </Show>
-      </section>
+          )}
+        </Index>
+      </Show>
+    </div>
+  );
+}
+function Begin(props: { at: number; first: boolean }) {
+  return (
+    <>
+      <Show when={(props.first && !railed()) || two()}>
+        <header class="agent-head">
+          <Show when={props.first}>
+            <ToList />
+          </Show>
+          <h2 class="truncate grow">New session</h2>
+          <Away at={props.at} />
+        </header>
+      </Show>
+      <Fresh />
+    </>
+  );
+}
+/** Closes one of two; the session itself goes on. */
+function Away(props: { at: number }) {
+  return (
+    <Show when={two()}>
+      <button
+        type="button"
+        class="icon-btn"
+        title="Close this one; the session stays in the list"
+        aria-label="Close this one"
+        onClick={(e) => {
+          e.stopPropagation();
+          closePane(props.at);
+        }}
+      >
+        <Icon name="close" size={14} />
+      </button>
     </Show>
   );
 }
@@ -215,7 +300,7 @@ function ToList() {
   );
 }
 
-function Open(props: { s: Session }) {
+function Open(props: { s: Session; at: number }) {
   let list: HTMLDivElement | undefined;
   const [box, setBox] = createSignal<HTMLElement>();
   const s = () => props.s;
@@ -267,6 +352,7 @@ function Open(props: { s: Session }) {
       r.bottom + 3,
       [
         { label: "New session", icon: "plus", run: newSession },
+        { label: "Open another beside…", icon: "split", run: askBeside },
         "-",
         { label: "Nothing folded", checked: whole(), run: () => setWhole(!whole()) },
         {
@@ -301,9 +387,12 @@ function Open(props: { s: Session }) {
   return (
     <>
       <header class="agent-head">
-        <ToList />
-        <h2 class="truncate" title={s().title} onDblClick={() => rename(s())}>
-          {s().title || "New session"}
+        <Show when={props.at === 0}>
+          <ToList />
+        </Show>
+        <AgentMark agent={s().agent} />
+        <h2 class="truncate" title={titleOf(s())} onDblClick={() => rename(s())}>
+          {titleOf(s())}
         </h2>
         <span
           class={`agent-state ${s().state}`}
@@ -321,6 +410,7 @@ function Open(props: { s: Session }) {
         >
           <Icon name="more" size={15} />
         </button>
+        <Away at={props.at} />
       </header>
       <div class="agent-scroll">
         <div

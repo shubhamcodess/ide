@@ -92,6 +92,10 @@ Compressed sizes are what ships in the production build (gzip). Dev-only package
 | jsdom (dev) | browser globals for those tests | MIT | — |
 | @playwright/test (dev) | end-to-end smoke tests against browser mode (`npm run e2e`; downloads Chromium once) | Apache-2.0 | — |
 
+Drawings taken over, not a package: the marks of Claude, OpenAI (Codex) and GitHub Copilot in
+`src/kit/agentMarks.tsx`, from `microsoft/vscode-codicons` (CC BY 4.0). The marks are trademarks of
+their owners and only name their programs; their terms are to be read before a release.
+
 ## Desktop shell crates (`app/shell-tauri`)
 
 | Crate | Why | Licence |

@@ -14,6 +14,8 @@ export interface Option {
   meta?: string;
   /** Quiet words below: what it is good for. */
   about?: string;
+  /** A sign before the words, there and on the button. */
+  sign?: () => JSX.Element;
 }
 const below = (el: HTMLElement, items: MenuEntry[]) => {
   const r = el.getBoundingClientRect();
@@ -42,6 +44,7 @@ export function Select(props: {
         label: o.label,
         meta: o.meta,
         about: o.about,
+        sign: o.sign,
         checked: o.value === props.value,
         run: () => props.onChange(o.value),
       })),
@@ -62,6 +65,7 @@ export function Select(props: {
         open(e.currentTarget);
       }}
     >
+      {now()?.sign?.()}
       <span class="truncate grow">{props.face ?? now()?.label ?? props.empty ?? ""}</span>
       <Show when={!props.quiet && now()?.meta}>
         <span class="meta truncate">{now()?.meta}</span>

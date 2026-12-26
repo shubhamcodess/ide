@@ -848,6 +848,24 @@ async fn an_agent_that_can_goes_back_itself_and_tells_its_choices_first() {
     )
     .await;
     let other = b["chat"].as_str().unwrap().to_owned();
+    // It hangs on the first one, is named by its own words, and goes into groups.
+    let look = |id: String| {
+        let k = &k;
+        async move {
+            let all = call(k, "ai.chat.list", json!({})).await["chats"].clone();
+            let list = all.as_array().unwrap().clone();
+            list.into_iter().find(|c| c["chat"] == *id).unwrap()
+        }
+    };
+    let now = look(other.clone()).await;
+    assert_eq!((&now["parent"], &now["title"]), (&json!(chat), &json!("")));
+    let q = json!({ "chats": [other, chat], "group": "  Payments " });
+    call(&k, "ai.chat.group", q).await;
+    assert_eq!(look(other.clone()).await["group"], "Payments");
+    let q = json!({ "chats": [other], "group": null });
+    call(&k, "ai.chat.group", q).await;
+    assert_eq!(look(other.clone()).await["group"], Value::Null);
+    assert_eq!(look(chat.clone()).await["group"], "Payments");
     assert_eq!(person(&steps(&k, &other).await), [said[0]]);
     call(
         &k,

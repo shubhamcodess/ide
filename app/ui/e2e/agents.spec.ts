@@ -150,13 +150,16 @@ class Daemon {
         };
       }
       case "ai.chat.branch": {
-        const c = this.chat({ title: "A second way" });
+        const c = this.chat({ title: "A second way", parent: p.chat });
         this.steps[c.chat] = (this.steps[String(p.chat)] ?? []).map((s) => ({
           ...s,
           rev: ++this.rev,
         }));
         return { chat: c.chat };
       }
+      case "ai.chat.group":
+        for (const id of p.chats as string[]) this.tell(id, { group: p.group });
+        return { group: p.group };
       case "ai.usage":
         return {
           ...{ agent: p.agent, at: Date.now(), says: true },
@@ -338,7 +341,7 @@ test("a session works in several projects, and says what is used", async ({ page
   await expect(plans).toContainText("41 %");
   await page.keyboard.press("Escape");
   await expect(plans).toBeHidden();
-  await expect(page.locator(".plan-left")).toContainText("41 %");
+  await expect(page.locator(".plan-left")).toHaveAttribute("aria-label", /41 % of the 5-hour limit/);
 });
 
 test("a session begins with the model chosen, and what was said can be taken back", async ({
@@ -412,6 +415,61 @@ test("sessions by agent, a tab for each account, and a computer kept awake", asy
   await plans.getByRole("tab", { name: /Claude, company/ }).click();
   await expect(plans.getByRole("region", { name: "Claude, company" })).toContainText("41 %");
   await expect(plans.getByRole("region")).toHaveCount(1);
+});
+
+test("a branch hangs on its session, both go into a group, and two stand side by side", async ({
+  page,
+}) => {
+  const daemon = new Daemon();
+  const first = daemon.chat({ title: "The first way" });
+  daemon.steps[first.chat] = [
+    {
+      ...{ kind: "said", who: "person", n: 1, at: 1, until: 1, rev: ++daemon.rev },
+      ...{ text: "Which way?", pieces: [], pictures: [] },
+    },
+    { kind: "said", who: "agent", n: 2, at: 2, until: 2, rev: ++daemon.rev, text: "This one." },
+    { kind: "ended", n: 3, at: 3, until: 3, rev: ++daemon.rev, reason: "end_turn", error: null },
+  ];
+  daemon.chat({ title: "Something else" });
+  await openWith(page, daemon);
+  const row = (name: RegExp) => page.getByRole("option", { name });
+  await row(/The first way/).click();
+  await page.getByRole("button", { name: /Go on from here/ }).click();
+  await expect(row(/A second way/)).toBeVisible();
+  await page.getByRole("button", { name: "Fold the branches of The first way" }).click();
+  await expect(row(/A second way/)).toBeHidden();
+  await page.getByRole("button", { name: "Show the branches of The first way" }).click();
+
+  await row(/The first way/).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Group" }).hover();
+  await page.getByRole("menuitem", { name: "New group…" }).click();
+  await page.keyboard.type("Payments");
+  await page.keyboard.press("Enter");
+  const group = page.getByRole("group", { name: "Payments" });
+  await expect(group.getByRole("option")).toHaveCount(2);
+  await expect(group).not.toContainText("Something else");
+
+  await row(/Something else/).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open beside" }).click();
+  const second = page.getByRole("region", { name: "The second session" });
+  await expect(second).toContainText("Something else");
+  await expect(page.getByRole("region", { name: "The session", exact: true })).toContainText(
+    "A second way",
+  );
+  // What is said in one goes to that one.
+  await second.getByLabel("Tell this session").fill("And you?");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => daemon.of("ai.chat.send")[0]?.text).toBe("And you?");
+  expect(daemon.of("ai.chat.send")[0]?.chat).toBe(
+    daemon.chats.find((c) => c.title === "Something else")?.chat,
+  );
+  await second.getByRole("button", { name: "Close this one" }).click();
+  await expect(second).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Payments" }).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: /Take the group apart/ }).click();
+  await expect(group).toHaveCount(0);
+  await expect(row(/A second way/)).toBeVisible();
 });
 
 test("files and pictures go along with a question", async ({ page }) => {

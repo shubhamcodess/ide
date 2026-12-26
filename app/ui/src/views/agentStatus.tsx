@@ -3,15 +3,18 @@ import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { agentPrefs } from "../core/agentPrefs";
 import {
   type Account,
+  accountFor,
   accounts,
   current,
+  draftOf,
+  folderHere,
   loadAccounts,
   look,
   openSession,
   ready,
   sessions,
 } from "../core/agents";
-import { projectsOf, sayProjects } from "../core/agentText";
+import { projectsOf, sayProjects, titleOf } from "../core/agentText";
 import {
   anewAt,
   asking,
@@ -28,6 +31,7 @@ import {
 import { openContextMenu } from "../core/menu";
 import { Icon } from "../kit/icons";
 import { Popover } from "../kit/Popover";
+import { AgentMark, UsageMark } from "./agentMark";
 import "./agents.css";
 
 export function AgentStatus() {
@@ -68,7 +72,8 @@ function Working() {
       r.left,
       r.bottom,
       all.map((s) => ({
-        label: s.title || "New session",
+        label: titleOf(s),
+        sign: () => <AgentMark agent={s.agent} />,
         about: `${sayProjects(projectsOf(s))}, ${s.state === "asks" ? "asks you" : "at work"}`,
         run: () => openSession(s.chat),
       })),
@@ -99,9 +104,10 @@ function Left(props: { now: number }) {
   let button!: HTMLButtonElement;
   const [open, setOpen] = createSignal(false);
   const list = () => (accounts() ?? []).filter(ready);
-  /** The account of the session one looks at, else the one that is nearest its end. */
+  /** The account one works with now, else the one that is nearest its end. */
   const front = () => {
-    const mine = list().find((a) => a.id === current()?.agent);
+    const id = current()?.agent ?? draftOf("").agent ?? accountFor(folderHere())?.id;
+    const mine = list().find((a) => a.id === id);
     if (mine) return mine;
     const by = (a: Account) => tightest(used()[a.id], props.now)?.percent ?? -1;
     return list().reduce<Account | undefined>((a, b) => (a && by(a) >= by(b) ? a : b), undefined);
@@ -110,38 +116,37 @@ function Left(props: { now: number }) {
     const a = front();
     return a && tightest(used()[a.id], props.now);
   };
-  const percent = () => Math.round(meter()?.percent ?? 0);
+  const says = () => {
+    const m = meter();
+    const of = front()?.name ?? "";
+    return m
+      ? `${of}: ${Math.round(m.percent ?? 0)} % of the ${m.label ?? "plan"} is used`
+      : `What is used of ${of}`;
+  };
   return (
     <Show when={front()}>
       {(a) => (
         <>
           <button
             type="button"
-            class="st st-btn num plan-left"
+            class="st st-btn plan-left"
             ref={button}
             aria-haspopup="dialog"
             aria-expanded={open()}
-            title={
-              meter()
-                ? `${a().name}: ${percent()} % of the ${meter()?.label ?? "plan"} is used`
-                : `What is used of ${a().name}`
-            }
+            title={says()}
+            aria-label={says()}
             onClick={() => {
               setOpen(true);
               for (const x of list()) void readUsage(x.id, true);
             }}
           >
-            {shortName(a())}
-            <Show when={meter()} fallback={<Icon name="gauge" size={13} />}>
-              <Bar percent={percent()} />
-              {percent()} %
-            </Show>
+            <UsageMark agent={a().id} percent={meter()?.percent} />
           </button>
           <Show when={open()}>
             <Popover
               label="What is used of your plans"
               at={button}
-              width={400}
+              width={440}
               close={() => setOpen(false)}
             >
               <Plans list={list()} first={a().id} now={props.now} />
@@ -203,6 +208,7 @@ function Plans(props: { list: Account[]; first: string; now: number }) {
                   title={a.name}
                   onClick={() => setAt(a.id)}
                 >
+                  <AgentMark agent={a.id} size={14} />
                   <span class="truncate">{shortName(a)}</span>
                   <Show when={most() !== undefined && most() !== null}>
                     <span class={`num plan-most ${levelOf(most() ?? 0)}`}>

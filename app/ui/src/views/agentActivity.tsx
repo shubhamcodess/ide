@@ -17,12 +17,13 @@ import {
   wantSteps,
   watching,
 } from "../core/agents";
-import { type Deed, type Did, deedsOf, type Sort } from "../core/agentText";
+import { type Deed, type Did, deedsOf, type Sort, titleOf } from "../core/agentText";
 import { FileIcon } from "../kit/fileIcons";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { revealRow, VirtualList } from "../kit/VirtualList";
+import { AgentMark } from "./agentMark";
 import { Inside, SIGN } from "./agentSteps";
 import { fileKind } from "./fileKinds";
 import "./agents.css";
@@ -163,7 +164,12 @@ export function Activity() {
           value={only()}
           options={[
             { value: "", label: "All sessions" },
-            ...looked().map((s) => ({ value: s.chat, label: s.title, about: nameOf(s.agent) })),
+            ...looked().map((s) => ({
+              value: s.chat,
+              label: titleOf(s),
+              about: nameOf(s.agent),
+              sign: () => <AgentMark agent={s.agent} />,
+            })),
           ]}
           onChange={setOnly}
         />
@@ -282,7 +288,7 @@ function Detail(props: { d: Deed; width: number }) {
         </button>
       </div>
       <p class="meta">
-        {from()?.title}, {nameOf(from()?.agent ?? "")}
+        <AgentMark agent={from()?.agent} size={13} /> {from()?.title}, {nameOf(from()?.agent ?? "")}
         {d().note ? `, ${d().note}` : ""}
       </p>
       <Show when={did()}>

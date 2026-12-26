@@ -33,6 +33,7 @@ import {
   accountsFor,
   answer,
   choose,
+  chosen,
   draftOf,
   fileHere,
   folderHere,
@@ -75,6 +76,7 @@ import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Popover } from "../kit/Popover";
 import { Select } from "../kit/Select";
+import { AgentMark } from "./agentMark";
 import { PieceChip } from "./agentWith";
 import { fileKind } from "./fileKinds";
 
@@ -99,7 +101,7 @@ export function Question(props: { q: Asked; chat: string; agent: string }) {
   return (
     <fieldset class="agent-card agent-ask" aria-label="The agent asks">
       <p class="agent-card-head">
-        <Icon name="shield" size={15} />
+        <AgentMark agent={props.agent} size={15} />
         <span>
           <span class="strong">{nameOf(props.agent)}</span> {wantsTo(step()?.tool)}
         </span>
@@ -314,7 +316,7 @@ export function Talk(props: { s?: Session }) {
   const focus = () => requestAnimationFrame(() => field?.focus({ preventScroll: true }));
   createEffect(
     on(talkTick, (n) => {
-      if (n) focus();
+      if (n && id() === chosen()) focus();
     }),
   );
   const off = () => !draft().text.trim() || sending() || nobody();
@@ -322,7 +324,7 @@ export function Talk(props: { s?: Session }) {
     if (off()) return;
     setSending(true);
     if (!props.s) setDraft("", { root: root(), also: roots().slice(1), agent: agent()?.id });
-    await send();
+    await send(id());
     setSending(false);
     field?.focus();
   };
@@ -693,6 +695,7 @@ export function Talk(props: { s?: Session }) {
                   options={accountsFor(...roots()).map((a) => ({
                     value: a.id,
                     label: a.name,
+                    sign: () => <AgentMark agent={a.id} />,
                     about: a.sign_in ? standing(a, who()[a.id]) : undefined,
                   }))}
                   onChange={(v) => {

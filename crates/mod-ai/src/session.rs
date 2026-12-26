@@ -259,8 +259,10 @@ pub(crate) struct About {
     pub(crate) named: bool,
     pub(crate) created: u64,
     pub(crate) used: u64,
-    /// The session that started this one.
+    /// The session that started this one, or that it branched off.
     pub(crate) parent: Option<String>,
+    /// The person's own group of sessions of its project.
+    pub(crate) group: Option<String>,
     pub(crate) at: Option<Place>,
     /// The agent's own id, to go on with it.
     pub(crate) session: Option<String>,
@@ -466,6 +468,7 @@ impl Chat {
             "created": a.created,
             "used": a.used,
             "parent": a.parent,
+            "group": a.group,
             "at": a.at,
             "turns": a.turns,
             "running": self.running,
@@ -1124,8 +1127,9 @@ impl Store {
                     also: a.also.clone(),
                     told: a.told.clone(),
                     workspace: a.workspace.clone(),
-                    title: a.title.clone(),
-                    named: a.named,
+                    // Its name comes from what is said in it next.
+                    parent: Some(a.id.clone()),
+                    group: a.group.clone(),
                     created: now(),
                     used: now(),
                     fork,

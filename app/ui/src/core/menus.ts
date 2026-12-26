@@ -363,6 +363,7 @@ export const MENUS: { label: string; rows: Row[] }[] = [
           "-",
           ["agents.next", "Next session", F],
           ["agents.previous", "Previous session", F],
+          ["agents.beside", "Open one beside", F],
           "-",
           ["agents.here", "Ask about the lines", E],
           ["agents.addLines", "Add the selected lines", E],

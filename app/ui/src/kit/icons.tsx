@@ -37,8 +37,11 @@ const BELL =
   "M6.2 10.2a5.8 5.8 0 0 1 11.6 0c0 3 .7 4.6 1.6 5.7a1 1 0 0 1-.8 1.6H5.4a1 1 0 0 1-.8-1.6c.9-1.1 1.6-2.7 1.6-5.7z";
 const STEP_DOT = ring(12, 19, 1.9);
 
-const AGENT =
-  "M18.4 15.7A4.15 4.15 0 0 1 12 19.4A4.15 4.15 0 0 1 5.6 15.7A4.15 4.15 0 0 1 5.6 8.3A4.15 4.15 0 0 1 12 4.6A4.15 4.15 0 0 1 18.4 8.3A4.15 4.15 0 0 1 18.4 15.7z";
+/** A cube in a cube, seen from above: a tesseract. */
+const INNER = "M12 7.7l3.72 2.15v4.3L12 16.3l-3.72-2.15v-4.3z";
+const TESSERACT =
+  "M12 2.8l7.97 4.6v9.2L12 21.2l-7.97-4.6V7.4z" +
+  `${INNER}M12 12l3.72-2.15M12 12v4.3M12 12L8.28 9.85M12 2.8v4.9M19.97 16.6l-4.25-2.45M4.03 16.6l4.25-2.45`;
 const PATHS = {
   search: [`${ring(10.5, 10.5, 6.25)}M15.2 15.2L20 20`, ring(10.5, 10.5, 6.25)],
   clock: [`${DISC}M12 7.5V12l3 2`, DISC],
@@ -65,8 +68,9 @@ const PATHS = {
   file: [`${PAGE}${PAGE_FOLD}`, PAGE],
   folder: [FOLDER, FOLDER],
   terminal: [`${WINDOW}M7 9.3l2.8 2.7L7 14.7M12.5 15h4.5`, WINDOW],
-  /** A program that is told what to do: a prompt in a soft shape of its own. */
-  agent: [`${AGENT}M8.9 9.4l2.6 2.6-2.6 2.6M12.9 14.8h2.8`, AGENT],
+  /** All agents together, and one that has no mark of its own. */
+  agent: [TESSERACT, INNER],
+  split: [`${WINDOW}M12 4.5v15`, box(12, 4.25, 9, 15.5, 2.5)],
   activity: "M3 12.5h4l3-7.5 4.5 14 2.8-6.5H21",
   list: "M4 6.5h16M4 12h16M4 17.5h10",
   outline: [

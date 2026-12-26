@@ -50,6 +50,7 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.watch",
     "ai.chat.option",
     "ai.chat.rename",
+    "ai.chat.group",
     "ai.chat.folders",
     "ai.chat.unqueue",
     "ai.chat.changes",
@@ -334,6 +335,13 @@ struct UsageOf {
 struct Rename {
     chat: String,
     title: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Group {
+    chats: Vec<String>,
+    /// None takes them out of theirs.
+    group: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1738,6 +1746,18 @@ impl Module for AiModule {
                 });
                 inner.store.save(&q.chat);
                 Ok(json!({ "ok": true }))
+            }
+            "ai.chat.group" => {
+                let q: Group = params(p)?;
+                let group = q.group.map(|g| title_of(&g)).filter(|g| !g.is_empty());
+                for chat in &q.chats {
+                    inner
+                        .store
+                        .with(chat, |c, _| c.about.group.clone_from(&group))
+                        .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?;
+                    inner.store.save(chat);
+                }
+                Ok(json!({ "group": group }))
             }
             "ai.chat.rename" => {
                 let q: Rename = params(p)?;

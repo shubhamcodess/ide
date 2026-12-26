@@ -165,7 +165,7 @@
   align-items: center;
   gap: var(--sp-3);
   width: 100%;
-  height: var(--row-h);
+  height: var(--line-h);
   padding: 0 var(--sp-3);
   border: 0;
   border-radius: var(--radius-control);
@@ -190,6 +190,9 @@
   font-weight: 400;
 }
 .sessions-list > * + [role="group"] {
+  margin-top: var(--sp-5);
+}
+.dense > .sessions-list > * + [role="group"] {
   margin-top: var(--sp-2);
 }
 .sessions-none {
@@ -197,14 +200,30 @@
   padding: var(--sp-4) var(--sp-3);
   color: var(--c-fg-2);
 }
+.sessions {
+  --line-h: calc(var(--row-h) + 6px);
+}
+.sessions.dense {
+  --line-h: var(--row-h);
+}
+.sessions-head {
+  position: relative;
+}
+.sessions-list .inside {
+  margin-left: var(--sp-5);
+}
+.sessions-list [role="group"].drop-here {
+  border-radius: var(--radius-control);
+  background: var(--glass-hover);
+}
 .session {
   position: relative;
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) auto;
-  gap: 0 var(--sp-3);
+  gap: 0 var(--sp-4);
   align-items: center;
-  min-height: var(--row-h);
-  padding: 0 var(--sp-3);
+  min-height: var(--line-h);
+  padding: 0 var(--sp-3) 0 calc(var(--sp-3) + var(--deep, 0) * 18px);
   border-radius: var(--radius-control);
   line-height: 18px;
 }
@@ -218,6 +237,10 @@
 .session.on {
   background: var(--glass);
 }
+/* The other one of two that are open. */
+.session.open {
+  background: var(--glass-hover);
+}
 .session:focus-visible {
   outline: 1px solid var(--c-accent);
   outline-offset: -1px;
@@ -229,7 +252,21 @@
   width: 14px;
 }
 .session-title {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
   color: var(--c-fg);
+}
+.session-kids {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.session-time {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
 }
 .session.news .session-title {
   font-weight: var(--w-label);
@@ -259,13 +296,13 @@
 }
 .session-more {
   position: absolute;
-  top: 2px;
+  top: calc((var(--line-h) - 22px) / 2);
   right: 3px;
   width: 22px;
   height: 22px;
   opacity: 0;
 }
-.session:is(:hover, :focus-within) .session-more {
+:is(.session, .sessions-head):is(:hover, :focus-within) > .session-more {
   opacity: 1;
 }
 .session:is(:hover, :focus-within) .session-time {
@@ -295,7 +332,74 @@
   background: var(--c-danger);
 }
 
-/* ---- One session: its head, the conversation, and what is below */
+/* ---- Marks of the agents, and what is used of a plan around one */
+.mark {
+  flex: none;
+}
+.mark-claude {
+  color: #d97757;
+}
+.usage-mark {
+  display: grid;
+  place-items: center;
+}
+.usage-mark > * {
+  grid-area: 1 / 1;
+}
+.usage-mark > svg:first-child {
+  width: 20px;
+  height: 20px;
+  transform: rotate(-90deg);
+}
+.usage-mark circle {
+  fill: none;
+  stroke: var(--c-control-active);
+  stroke-width: 2;
+}
+.usage-mark circle.is {
+  stroke: var(--c-accent);
+}
+.usage-mark.low circle.is {
+  stroke: var(--c-warn);
+}
+.usage-mark.gone circle.is {
+  stroke: var(--c-danger);
+}
+
+/* ---- One session, or two: its head, the conversation, and what is below */
+.agent-panes {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.agent-panes.below {
+  flex-direction: column;
+}
+.agent-panes.two:not(.below) > .agent-one {
+  flex: 1 1 0;
+  min-width: 300px;
+}
+.agent-panes.below > .agent-one + .agent-one {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.agent-panes.below > .agent-one {
+  flex: 1 1 0;
+  overflow: hidden;
+}
+/* Half the height: the words come first. */
+.agent-panes.below .shelf {
+  max-height: 64px;
+  overflow-y: auto;
+}
+.agent-panes.drop-here {
+  background: var(--glass-hover);
+}
+/* The one of two that is not worked in. */
+.agent-one.quiet > .agent-head > h2 {
+  color: var(--c-fg-2);
+  font-weight: var(--w-label);
+}
 .agent-one {
   display: flex;
   flex: 1;
@@ -489,9 +593,9 @@
 .recent-row {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-4);
   width: 100%;
-  height: 28px;
+  height: 32px;
   padding: 0 var(--sp-3);
   border: 0;
   border-radius: var(--radius-control);
@@ -1477,9 +1581,6 @@ button.say-piece:hover {
 }
 .plan-bar.gone > i {
   background: var(--c-danger);
-}
-.plan-left > .plan-bar {
-  width: 36px;
 }
 
 /* In the code */

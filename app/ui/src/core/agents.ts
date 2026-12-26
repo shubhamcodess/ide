@@ -14,6 +14,7 @@ import { agentPrefs, nowUsed, workShown } from "./agentPrefs";
 import {
   type Asked,
   type By,
+  type Group,
   groupsOf,
   inOrder,
   joinSteps,
@@ -21,9 +22,13 @@ import {
   type Piece,
   type Place,
   pathIn,
+  projectsOf,
   rootsOf,
   type Session,
   type Step,
+  sayProjects,
+  titleOf,
+  upIn,
   withPieces,
 } from "./agentText";
 import { askConfirm } from "./confirm";
@@ -78,8 +83,17 @@ export const [accounts, setAccounts] = createSignal<Account[] | null>(null);
 export const [usual, setUsual] = createSignal("");
 /** Why nothing is known of the sessions. */
 export const [trouble, setTrouble] = createSignal("");
+const PANES = "agents.panes";
+function firstPanes(): string[] {
+  const kept = listFrom(localStorage.getItem(PANES)).slice(0, 2);
+  return kept.length ? [...new Set(kept)] : [localStorage.getItem("agents.chosen") ?? ""];
+}
+/** The sessions side by side, two at most; "" is a new one. */
+const [panes, setPanes] = createSignal<string[]>(firstPanes());
+/** The one of them that is worked in: what one adds and opens goes there. */
+const [front, setFront] = createSignal(0);
 /** The session looked at; "" is a new one. */
-const [chosen, setChosen] = createSignal(localStorage.getItem("agents.chosen") ?? "");
+const chosen = () => panes()[front()] ?? panes()[0] ?? "";
 /** Bumped to put the cursor where one talks to the session. */
 export const [talkTick, setTalkTick] = createSignal(0);
 export const [searchTick, setSearchTick] = createSignal(0);
@@ -99,6 +113,7 @@ export const isHere = (s: Session) => {
   return !!root && rootsOf(s).some((r) => under(r, root) || under(root, r));
 };
 
+export const vendorOf = (id: string) => accounts()?.find((a) => a.id === id)?.vendor ?? id;
 export const nameOf = (id: string) => accounts()?.find((a) => a.id === id)?.name ?? id;
 export const ready = (a: Account) => a.allowed && !!a.program && (!a.needs_tool || !!a.tool);
 export async function loadAccounts() {
@@ -170,7 +185,10 @@ function take(n: News, first: boolean) {
     setState("steps", id, reconcile(now, { key: "n", merge: true }));
     if (was && !anew) follow(id, more);
   }
-  if (chosen() && !first && !state.chats[chosen()] && n.whole) select("");
+  if (n.whole) {
+    const left = panes().filter((id) => !id || state.chats[id]);
+    if (left.length < panes().length) show(left.length ? left : [""], 0);
+  }
   for (const t of told) t();
 }
 function drop(d: typeof state, id: string) {
@@ -184,7 +202,7 @@ const seen = () => !!document.querySelector(".agents-view")?.getClientRects().le
 /** An agent that waits, or is done, while one looks elsewhere. */
 function tell(c: Session) {
   const p = agentPrefs();
-  const near = seen() && chosen() === c.chat && document.visibilityState === "visible";
+  const near = seen() && panes().includes(c.chat) && document.visibilityState === "visible";
   // The list and the start tell it already; a notice would only lie over the box.
   const told = isHere(c) && document.querySelector(".agents-rail, .agents-place .live");
   if (told && document.visibilityState === "visible") return;
@@ -368,12 +386,62 @@ const clearDraft = (id: string) =>
     was?.agent ? { ...rest, [id]: { ...EMPTY, agent: was.agent } } : rest,
   );
 
-export { chosen };
+export { chosen, front, panes };
+
+function show(list: string[], at: number) {
+  setPanes(list);
+  setFront(Math.max(0, Math.min(list.length - 1, at)));
+  localStorage.setItem(PANES, JSON.stringify(list));
+  for (const id of list) wantSteps(id);
+}
+/** Looks at a session: where it is open, else in place of the one worked in. */
 export function select(id: string) {
-  setChosen(id);
-  localStorage.setItem("agents.chosen", id);
+  const at = panes().indexOf(id);
+  if (at >= 0) setFront(at);
+  else
+    show(
+      panes().map((x, i) => (i === front() ? id : x)),
+      front(),
+    );
   setListOver(false);
-  wantSteps(id);
+}
+export const goPane = (at: number) => {
+  if (at !== front() && at < panes().length) setFront(at);
+};
+/** A second one beside the one looked at; the one that was there makes way. */
+export function openBeside(id: string) {
+  const mine = chosen();
+  if (id !== mine) show([mine, id], 1);
+  setListOver(false);
+  openAgents();
+}
+export function closePane(at: number) {
+  if (panes().length < 2) return;
+  show(
+    panes().filter((_, i) => i !== at),
+    0,
+  );
+}
+/** Which one to open beside: a new one, or one of the list. */
+export function askBeside() {
+  look();
+  openPicker({
+    title: "Open beside",
+    placeholder: "Name of a session",
+    items: () => [
+      ...(panes().includes("")
+        ? []
+        : [{ id: "new", label: "New session", icon: "plus" as const, run: () => openBeside("") }]),
+      ...sessions()
+        .filter((s) => isHere(s) && !panes().includes(s.chat))
+        .map((s) => ({
+          id: s.chat,
+          label: titleOf(s),
+          description: `${sayProjects(projectsOf(s))}, ${nameOf(s.agent)}`,
+          run: () => openBeside(s.chat),
+        })),
+    ],
+  });
 }
 export function openAgents() {
   openTool("agents");
@@ -396,14 +464,14 @@ export function searchSessions() {
 /** How the list is put together, and the sessions that stay at its top. */
 const BY = "agents.by";
 const PINNED = "agents.pinned";
-const listFrom = (raw: string | null): string[] => {
+function listFrom(raw: string | null): string[] {
   try {
     const v: unknown = JSON.parse(raw ?? "[]");
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
   } catch {
     return [];
   }
-};
+}
 const [by, setByNow] = createSignal<By>(
   (["project", "agent"] as const).find((x) => x === localStorage.getItem(BY)) ?? "day",
 );
@@ -435,8 +503,15 @@ export function fold(title: string, on: boolean) {
 }
 /** Project, agent and state under every title. */
 const [details, setDetailsNow] = createSignal(localStorage.getItem(DETAILS) === "on");
+const DENSE = "agents.dense";
+/** Lines close together, for many sessions on a small screen. */
+const [dense, setDenseNow] = createSignal(localStorage.getItem(DENSE) === "on");
 
-export { details };
+export { dense, details };
+export function setDense(on: boolean) {
+  setDenseNow(on);
+  localStorage.setItem(DENSE, on ? "on" : "off");
+}
 export function setDetails(on: boolean) {
   setDetailsNow(on);
   localStorage.setItem(DETAILS, on ? "on" : "off");
@@ -451,7 +526,12 @@ export const inList = (list: readonly Session[], now = Date.now()) =>
 /** The next session of the list, or the one before. */
 export function step(way: 1 | -1) {
   look();
-  const all = inList(sessions().filter(isHere)).flatMap((g) => g.list);
+  const groups = inList(sessions().filter(isHere));
+  const rowsOf = (g: Group): Session[] => [
+    ...groups.filter((x) => x.under === g.key).flatMap(rowsOf),
+    ...g.list,
+  ];
+  const all = groups.filter((g) => !g.under).flatMap(rowsOf);
   if (!all.length) return openAgents();
   const at = all.findIndex((s) => s.chat === chosen());
   const to = all[at < 0 ? (way > 0 ? 0 : all.length - 1) : (at + way + all.length) % all.length];
@@ -529,9 +609,9 @@ export async function say(
     return false;
   }
 }
-/** Sends what is written in the box of the chosen session, or starts a new one with it. */
-export async function send(): Promise<boolean> {
-  const id = state.chats[chosen()] ? chosen() : "";
+/** Sends what is written in the box of a session, or starts a new one with it. */
+export async function send(of = chosen()): Promise<boolean> {
+  const id = state.chats[of] ? of : "";
   const d = draftOf(id);
   if (!d.text.trim()) return false;
   if (id) {
@@ -543,7 +623,14 @@ export async function send(): Promise<boolean> {
   const made = await start(d);
   if (!made) return false;
   clearDraft("");
-  select(made);
+  // It takes the place of the box it came from, whatever one looks at by now.
+  const place = panes().findIndex((x) => !state.chats[x]);
+  if (place < 0) select(made);
+  else
+    show(
+      panes().map((x, i) => (i === place ? made : x)),
+      front(),
+    );
   return true;
 }
 // --- going back --------------------------------------------------------------------
@@ -707,6 +794,51 @@ export function rename(s: Session) {
     ],
   });
 }
+/** The groups the person made of the sessions of a project. */
+export const groupsIn = (root: string): string[] =>
+  [...new Set(Object.values(state.chats).flatMap((s) => (s.root === root && s.group) || []))].sort(
+    (a, b) => a.localeCompare(b),
+  );
+/** What hangs on a session goes where it goes. */
+function withKids(s: Session): string[] {
+  const all = Object.values(state.chats);
+  const up = upIn(all);
+  const below = (id: string): string[] => [
+    id,
+    ...all.filter((x) => up(x)?.chat === id).flatMap((x) => below(x.chat)),
+  ];
+  return below(s.chat);
+}
+async function putInto(chats: string[], group: string | null) {
+  await quietly("ai.chat.group", { chats, group });
+  void turn();
+}
+export const moveTo = (s: Session, group: string | null) => putInto(withKids(s), group);
+function askGroup(title: string, was: string, go: (name: string) => void) {
+  openPicker({
+    title,
+    placeholder: was || "Name of the group",
+    initial: was,
+    asTyped: true,
+    items: (q) => [
+      {
+        id: "name",
+        label: q.trim() ? `Call it “${q.trim()}”` : "Type a name",
+        disabled: !q.trim(),
+        run: () => go(q.trim()),
+      },
+    ],
+  });
+}
+export const newGroup = (s: Session) => askGroup("New group", "", (name) => void moveTo(s, name));
+const inGroup = (g: { root: string; name: string }) =>
+  Object.values(state.chats)
+    .filter((s) => s.root === g.root && s.group === g.name)
+    .map((s) => s.chat);
+export const renameGroup = (g: { root: string; name: string }) =>
+  askGroup("Name of the group", g.name, (name) => void putInto(inGroup(g), name));
+/** The group goes, its sessions stay. */
+export const endGroup = (g: { root: string; name: string }) => putInto(inGroup(g), null);
 export async function remove(s: Session) {
   const yes = await askConfirm({
     title: "Delete the session?",
@@ -717,7 +849,9 @@ export async function remove(s: Session) {
   });
   if (!yes) return;
   await quietly("ai.chat.end", { chat: s.chat });
-  if (chosen() === s.chat) select("");
+  const at = panes().indexOf(s.chat);
+  if (panes().length > 1) closePane(at);
+  else if (at >= 0) select("");
   void turn();
 }
 export const transcript = async (id: string): Promise<{ title: string; text: string }> =>

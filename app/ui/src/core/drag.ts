@@ -7,7 +7,7 @@ import { createSignal } from "solid-js";
 
 export interface Dragged {
   /** Only a target of the same kind sees it; a file when left out. */
-  kind?: "file" | "view" | "commit";
+  kind?: "file" | "view" | "commit" | "session";
   /** Full path on disk; the id of a view, the place of a row. */
   path: string;
   dir: boolean;
@@ -58,8 +58,11 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
   let into: Target | null = null;
   const at = (x: number, y: number) => {
     const under = document.elementFromPoint(x, y);
-    for (const [el, t] of targets) {
-      if (!under || !el.contains(under)) continue;
+    // One inside another takes it before that one does.
+    const here = [...targets].filter(([el]) => under && el.contains(under));
+    here.sort(([a], [b]) => (a.contains(b) ? 1 : -1));
+    for (const [el, t] of here) {
+      if (!under) continue;
       if ((t.kind ?? "file") === (what.kind ?? "file"))
         return { el, t, under, place: { d: what, under, x, y } };
       if (t.views && what.file) {

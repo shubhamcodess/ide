@@ -108,6 +108,8 @@ export interface Session {
   created: number;
   used: number;
   parent: string | null;
+  /** The person's own group of sessions of its project. */
+  group?: string | null;
   at: Place | null;
   turns: number;
   running: boolean;
@@ -149,6 +151,9 @@ export function stateWord(s: Session): string {
     }[s.state] ?? s.state
   );
 }
+/** Its name; one that branched off is named by what is said in it first. */
+export const titleOf = (s: Pick<Session, "title" | "parent">) =>
+  s.title || (s.parent ? "New branch" : "New session");
 export const lastPart = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 const nameAt = lastPart;
 
@@ -227,41 +232,90 @@ export function shownPath(s: Pick<Session, "root" | "also">, file: string): stri
 }
 
 const DAY = 86_400_000;
+export type By = "day" | "project" | "agent";
+export interface Group {
+  /** What it is known by; its title can be there twice. */
+  key: string;
+  title: string;
+  list: Session[];
+  /** A group the person made, of the sessions of one project. */
+  own?: { root: string; name: string };
+  /** The key of the group it stands in. */
+  under?: string;
+}
+/**
+ * The session one hangs on in the list: what it branched off, or what started
+ * it, unless the person put either of them elsewhere.
+ */
+export function upIn(list: readonly Session[], pinned: readonly string[] = []) {
+  const there = new Map(list.map((s) => [s.chat, s]));
+  return (s: Session): Session | undefined => {
+    const p = s.parent ? there.get(s.parent) : undefined;
+    return p && !pinned.includes(s.chat) && (p.group || "") === (s.group || "") ? p : undefined;
+  };
+}
 /**
  * The parts of the list: who needs the person, who works, those that were
- * pinned, and the rest by day, by project or by agent.
+ * pinned, the person's own groups, and the rest by day, by project or by agent.
+ * What hangs on another session comes right after it, wherever that one is.
  */
-export type By = "day" | "project" | "agent";
 export function groupsOf(
   list: readonly Session[],
   now: number,
   by: By = "day",
   pinned: readonly string[] = [],
   agentName: (id: string) => string = (id) => id,
-): { title: string; list: Session[] }[] {
+): Group[] {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
-  const part = (s: Session) => {
-    if (s.state === "asks") return "Asks you";
-    if (s.running) return "At work";
-    if (pinned.includes(s.chat)) return "Pinned";
-    if (by === "project") return nameAt(s.root);
-    if (by === "agent") return agentName(s.agent);
-    if (s.used >= midnight) return "Today";
-    if (s.used >= midnight - DAY) return "Yesterday";
-    return s.used >= midnight - 6 * DAY ? "This week" : "Earlier";
+  const up = upIn(list, pinned);
+  const kids = new Map<string, Session[]>();
+  for (const s of [...list].sort((a, b) => a.created - b.created)) {
+    const p = up(s)?.chat;
+    if (p) kids.set(p, [...(kids.get(p) ?? []), s]);
+  }
+  const family = (s: Session): Session[] => [s, ...(kids.get(s.chat) ?? []).flatMap(family)];
+  const plain = (title: string): Group => ({ key: title, title, list: [] });
+  const part = (s: Session, used: number): Group => {
+    const pin = pinned.includes(s.chat);
+    if (s.group && !pin) {
+      const own = { root: s.root, name: s.group };
+      const under = by === "project" ? nameAt(s.root) : undefined;
+      return { key: `${s.root}\n${s.group}`, title: s.group, list: [], own, under };
+    }
+    if (s.state === "asks") return plain("Asks you");
+    if (s.running) return plain("At work");
+    if (pin) return plain("Pinned");
+    if (by === "project") return plain(nameAt(s.root));
+    if (by === "agent") return plain(agentName(s.agent));
+    if (used >= midnight) return plain("Today");
+    if (used >= midnight - DAY) return plain("Yesterday");
+    return plain(used >= midnight - 6 * DAY ? "This week" : "Earlier");
   };
-  const out = new Map<string, Session[]>();
+  const out = new Map<string, Group>();
+  const have = (g: Group) => {
+    const was = out.get(g.key);
+    if (was) return was;
+    out.set(g.key, g);
+    return g;
+  };
+  const done = new Set<string>();
   for (const s of inOrder(list)) {
-    const title = part(s);
-    const have = out.get(title);
-    if (have) have.push(s);
-    else out.set(title, [s]);
+    let top = s;
+    for (let p = up(top); p; p = up(top)) top = p;
+    if (done.has(top.chat)) continue;
+    done.add(top.chat);
+    const all = family(top);
+    const g = part(top, Math.max(...all.map((x) => x.used)));
+    if (g.under) have(plain(g.under));
+    have(g).list.push(...all);
   }
   const first = ["Asks you", "At work", "Pinned"];
-  const rank = (t: string) => (first.indexOf(t) + 1 || 9) - 1;
-  return [...out]
-    .map(([title, list]) => ({ title, list }))
-    .sort((a, b) => rank(a.title) - rank(b.title));
+  const rank = (g: Group) => (g.own ? 3 : (first.indexOf(g.key) + 1 || 9) - 1);
+  const flat = [...out.values()].filter((g) => !g.under);
+  flat.sort((a, b) => rank(a) - rank(b) || (a.own && b.own ? a.title.localeCompare(b.title) : 0));
+  const inside = [...out.values()].filter((g) => g.under);
+  inside.sort((a, b) => a.title.localeCompare(b.title));
+  return flat.flatMap((g) => [g, ...inside.filter((x) => x.under === g.key)]);
 }
 
 const RANK: Record<string, number> = { asks: 0, works: 1 };
@@ -270,7 +324,7 @@ export const inOrder = (list: readonly Session[]) =>
   [...list].sort((a, b) => (RANK[a.state] ?? 2) - (RANK[b.state] ?? 2) || b.used - a.used);
 
 export function fits(s: Session, query: string, agentName: string): boolean {
-  const all = `${s.title} ${agentName} ${projectsOf(s).join(" ")} ${s.files.join(" ")}`;
+  const all = `${s.title} ${s.group ?? ""} ${agentName} ${projectsOf(s).join(" ")} ${s.files.join(" ")}`;
   const hay = all.toLowerCase();
   return query
     .toLowerCase()
