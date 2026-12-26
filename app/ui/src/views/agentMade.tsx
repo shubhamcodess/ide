@@ -1,5 +1,5 @@
 /** What a turn of an agent left to look at: pictures as such, other files as a row. */
-import { createResource, For, Show } from "solid-js";
+import { Show } from "solid-js";
 import { text } from "../core/access";
 import { isPicture, type Made, madeIn, pictureAt } from "../core/agentFiles";
 import { openAt, session } from "../core/agents";
@@ -17,6 +17,8 @@ import {
 import { bytes } from "../core/units";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
+import { loaded } from "../kit/loaded";
+import { Rows } from "../kit/Rows";
 import { fileKind } from "./fileKinds";
 
 const failed = (e: unknown) => notify({ kind: "error", text: text(e) });
@@ -45,15 +47,17 @@ export function MadeFiles(props: {
   chat: string;
   turn: { since: number; words: string; did: readonly string[] };
 }) {
-  const [files] = createResource(
+  const files = loaded(
     () => ({ root: session(props.chat)?.root ?? "", turn: props.turn }),
-    (q) => madeIn(q.root, q.turn).catch(() => []),
+    (q) => madeIn(q.root, q.turn),
   );
-  const shown = () => (files.state === "ready" ? files() : []).slice(0, 12);
+  const shown = () => (files() ?? []).slice(0, 12);
   return (
     <Show when={shown().length}>
       <ul class="made" aria-label="Files of this turn">
-        <For each={shown()}>{(f) => <OneFile chat={props.chat} f={f} />}</For>
+        <Rows each={shown()} by={(f) => f.path}>
+          {(f) => <OneFile chat={props.chat} f={f()} />}
+        </Rows>
       </ul>
     </Show>
   );
@@ -61,7 +65,7 @@ export function MadeFiles(props: {
 
 function OneFile(props: { chat: string; f: Made }) {
   const name = () => lastPart(props.f.path);
-  const [data] = createResource(
+  const data = loaded(
     () => (isPicture(props.f.path) ? props.f : null),
     (f) => pictureAt(f.path, f.modified),
   );

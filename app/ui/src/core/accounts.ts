@@ -28,20 +28,32 @@ export { getting, looking, signing, who };
 
 export const isReady = (a: Account) => a.allowed && !!a.program && (!a.needs_tool || !!a.tool);
 const byId = (id: string) => accounts()?.find((a) => a.id === id);
-const forget = (id: string) => setWho(({ [id]: _, ...rest }) => rest);
+/** Who is being asked now: its program is asked once at a time. */
+const asked = new Map<string, Promise<Signed>>();
+const forget = (id: string) => {
+  asked.delete(id);
+  setWho(({ [id]: _, ...rest }) => rest);
+};
 
 /** Asks the program of an account who is signed in. */
-export async function lookWho(id: string): Promise<Signed> {
-  if (!who()[id]) setLooking((l) => [...l, id]);
-  let r: Signed = { signed_in: null };
-  try {
-    r = await call<Signed>("ai.account.check", { agent: id }, 30_000);
-  } catch {
-    // Shown as not known; the page has a button to look again.
-  }
-  setLooking((l) => l.filter((x) => x !== id));
-  setWho((all) => ({ ...all, [id]: r }));
-  return r;
+export function lookWho(id: string): Promise<Signed> {
+  const under = asked.get(id);
+  if (under) return under;
+  if (!who()[id]) setLooking((l) => [...new Set([...l, id])]);
+  const p: Promise<Signed> = call<Signed>("ai.account.check", { agent: id }, 30_000)
+    .catch((): Signed => ({ signed_in: null }))
+    .then((r) => {
+      // One that was signed out meanwhile is asked anew.
+      if (asked.get(id) !== p) return asked.get(id) ?? r;
+      asked.delete(id);
+      setLooking((l) => l.filter((x) => x !== id));
+      // No answer is no news: what is known stays.
+      const now = r.signed_in === null ? (who()[id] ?? r) : r;
+      setWho((all) => ({ ...all, [id]: now }));
+      return now;
+    });
+  asked.set(id, p);
+  return p;
 }
 /** Reads the accounts again, and who is signed in to those that can say it. */
 export async function refresh(only?: string) {

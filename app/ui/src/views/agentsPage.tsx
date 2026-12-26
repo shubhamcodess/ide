@@ -80,6 +80,11 @@ const WINDOW: [Flag, string, string][] = [
   ],
   ["thinking", "Show its thinking", "Among the steps, folded."],
   [
+    "passes",
+    "Marks for your messages",
+    "At the left of a wide conversation; a click goes to the message.",
+  ],
+  [
     "usage",
     "Show what is used of a plan",
     "In the status line, as the account's own program tells it.",

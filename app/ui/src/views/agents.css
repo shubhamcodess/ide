@@ -474,6 +474,80 @@
 .agent-low {
   flex: none;
 }
+/* A mark for each message of the person, where there is room beside the words. */
+.passes {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: none;
+  align-items: center;
+  width: 40px;
+}
+@container (min-width: 900px) {
+  .passes {
+    display: flex;
+  }
+}
+.passes > nav {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 80%;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.passes button {
+  position: relative;
+  flex: none;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.passes button::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: var(--sp-5);
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--c-line-strong);
+  transition:
+    width var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
+}
+.passes button:hover::before,
+.passes button:focus-visible::before {
+  width: 18px;
+  background: var(--c-fg-2);
+}
+.passes button[aria-current]::before {
+  width: 18px;
+  background: var(--c-fg);
+}
+.pass-card {
+  position: absolute;
+  left: 40px;
+  z-index: 3;
+  width: 300px;
+  padding: var(--sp-3) var(--sp-4);
+  border: var(--line-w) solid var(--c-line-strong);
+  border-radius: var(--radius);
+  background: var(--c-raised);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.pass-card > p {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.pass-card > .meta {
+  margin-top: var(--sp-1);
+}
 .agent-down {
   position: absolute;
   right: max(calc(var(--scrollbar) + var(--sp-2)), calc(50% - 378px));

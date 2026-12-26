@@ -635,3 +635,98 @@ test("a picture an agent made is shown, and a command of its answer runs", async
     pieces: [{ title: "Output of ls", text: "$ ls\npom.xml" }],
   });
 });
+
+test("the talk stays where it is while an agent works below a picture", async ({ page }) => {
+  const daemon = new Daemon();
+  const c = daemon.chat({ running: true, state: "works" });
+  const said = (n: number, who: string, text: string) => ({
+    ...{ kind: "said", who, n, at: n, until: n, rev: ++daemon.rev, text, pieces: [], pictures: [] },
+  });
+  const steps = [
+    said(1, "person", "Draw it"),
+    said(2, "agent", `${"A long answer.\n\n".repeat(60)}Saved as \`/elsewhere/logo.png\`.`),
+    { kind: "ended", n: 3, at: 3, until: 3, rev: ++daemon.rev, reason: "end_turn", error: null },
+    said(4, "person", "And now the rest"),
+    said(5, "agent", "One moment.\n\n".repeat(60)),
+  ];
+  daemon.steps[c.chat] = steps;
+  await openWith(page, daemon);
+  await page.getByRole("option", { name: /Repair the total/ }).click();
+  await expect(page.getByRole("img", { name: "logo.png" })).toBeAttached();
+  await page.waitForTimeout(300);
+  // Where it stands after each step, and whether the picture was ever taken away.
+  await page.evaluate(() => {
+    const w = window as unknown as { least: number; gone: number };
+    w.least = Number.POSITIVE_INFINITY;
+    w.gone = 0;
+    const look = () => {
+      const el = document.querySelector(".agent-steps");
+      w.least = Math.min(w.least, el?.scrollTop ?? 0);
+      if (!document.querySelector(".made-pic img")) w.gone++;
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const at = () => page.locator(".agent-steps").evaluate((el) => el.scrollTop);
+  const work = async (from: number) => {
+    for (let n = from; n < from + 6; n++) {
+      const more = { tool: "read", title: "x", status: "completed", files: [], out: [], input: null };
+      daemon.steps[c.chat] = [
+        ...(daemon.steps[c.chat] ?? []),
+        { kind: "did", n, at: n, until: n, rev: ++daemon.rev, call: `t${n}`, ...more },
+      ];
+      daemon.tell(String(c.chat), {});
+      await page.waitForTimeout(120);
+    }
+  };
+  // At the end it follows the end.
+  await work(6);
+  const left = () =>
+    page
+      .locator(".agent-steps")
+      .evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  expect(await left()).toBeLessThan(24);
+  expect(await page.evaluate(() => (window as unknown as { least: number }).least)).toBeGreaterThan(400);
+  // Further up it stays at the line one reads.
+  await page.locator(".agent-steps").evaluate((el) => el.scrollTo({ top: 500 }));
+  await page.waitForTimeout(100);
+  await work(20);
+  expect(Math.abs((await at()) - 500)).toBeLessThan(2);
+  expect(await page.evaluate(() => (window as unknown as { gone: number }).gone)).toBe(0);
+});
+
+test("a mark for each message leads to it, where there is room", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const daemon = new Daemon();
+  const c = daemon.chat({ turns: 4 });
+  const said = (n: number, who: string, text: string) => ({
+    ...{ kind: "said", who, n, at: n, until: n, rev: ++daemon.rev, text, pieces: [], pictures: [] },
+  });
+  daemon.steps[c.chat] = [1, 2, 3, 4].flatMap((k) => [
+    said(k * 10, "person", `Question ${k}`),
+    // More steps than are drawn at first lie between the first and the last.
+    ...Array.from({ length: 70 }, (_, i) => said(k * 1000 + i, "agent", `Answer ${k} ${i}`)),
+  ]);
+  (daemon.steps[c.chat] ?? []).forEach((s, i) => {
+    s.n = i + 1;
+  });
+  await openWith(page, daemon);
+  await page.getByRole("option", { name: /Repair the total/ }).click();
+  const marks = page.getByRole("navigation", { name: "Your messages" });
+  await page.getByText("Answer 4 69").waitFor();
+  // Beside the code there is no room for them.
+  await expect(marks).toBeHidden();
+  await page.getByRole("button", { name: "Code and tools" }).click();
+  await expect(marks.getByRole("button")).toHaveCount(4);
+  await expect(marks.getByRole("button", { name: "Question 4" })).toHaveAttribute("aria-current", "true");
+  await marks.getByRole("button", { name: "Question 2" }).hover();
+  await expect(page.locator(".pass-card")).toHaveText("Question 2Answer 2 0");
+  for (const k of [1, 3, 2]) {
+    await marks.getByRole("button", { name: `Question ${k}` }).click();
+    await expect(page.locator(".mine", { hasText: `Question ${k}` })).toBeInViewport();
+    await expect(marks.getByRole("button", { name: `Question ${k}` })).toHaveAttribute("aria-current", "true");
+  }
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".mine", { hasText: "Question 1" })).toBeInViewport();
+});

@@ -128,10 +128,17 @@ export function Steps(props: {
   steps: readonly Step[];
   whole: boolean;
   live: boolean;
+  /** A step that has to be among those drawn. */
+  reach?: number;
 }) {
   const [more, setMore] = createSignal(0);
   const all = createMemo(() => shownSteps(props.steps, props.whole, agentPrefs().thinking));
-  const from = () => Math.max(0, all().length - MOST - more());
+  const from = () => {
+    const usual = Math.max(0, all().length - MOST - more());
+    const n = props.reach;
+    const at = n === undefined ? -1 : all().findIndex((s) => s.n === n);
+    return at < 0 ? usual : Math.min(usual, at);
+  };
   const last = () => all().at(-1)?.n;
   return (
     <>
@@ -343,7 +350,7 @@ function Mine(props: { s: Said; chat: string }) {
       when={!edit()}
       fallback={<Anew s={props.s} chat={props.chat} shut={() => setEdit(false)} />}
     >
-      <div class="mine">
+      <div class="mine" data-pass={props.s.n}>
         <Show when={props.s.pieces?.length || props.s.pictures?.length}>
           <div class="mine-with">
             <For each={props.s.pictures ?? []}>

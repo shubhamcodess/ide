@@ -1,5 +1,5 @@
 /** What goes along with words to an agent, drawn as what it is (ADR-0099). */
-import { createResource, createSignal, For, type JSX, Match, Show, Switch } from "solid-js";
+import { createSignal, For, type JSX, Match, Show, Switch } from "solid-js";
 import { text } from "../core/access";
 import { openPiece } from "../core/agentPieces";
 import { openAt, pictureOf } from "../core/agents";
@@ -8,6 +8,7 @@ import { notify } from "../core/notify";
 import { openWeb } from "../core/os";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
+import { loaded } from "../kit/loaded";
 import { fileKind } from "./fileKinds";
 
 /** The kind of the file a piece is of, or what else it is. */
@@ -83,7 +84,7 @@ export function PieceChip(props: {
 /** A picture that was sent; a click makes it large and small again. */
 export function SentPicture(props: { chat: string; shot: Shot }) {
   const [large, setLarge] = createSignal(false);
-  const [p] = createResource(
+  const p = loaded(
     () => props.shot.file,
     (f) => pictureOf(props.chat, f),
   );

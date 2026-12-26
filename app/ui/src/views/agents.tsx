@@ -71,6 +71,7 @@ import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
 import { Sessions, StateSign } from "./agentList";
 import { AgentMark } from "./agentMark";
+import { Passes } from "./agentPasses";
 import { PickedBar } from "./agentPicked";
 import { Fresh } from "./agentStart";
 import { Size, Steps } from "./agentSteps";
@@ -310,13 +311,22 @@ function Open(props: { s: Session; at: number }) {
   const steps = () => stepsOf(s().chat);
   const plan = createMemo(() => planOf(steps() ?? []));
   const files = () => changesOf(s().chat);
-  const toEnd = () => list?.scrollTo({ top: list.scrollHeight });
+  /** Where it stood last: only one's own way up ends the following. */
+  let top = 0;
+  /** The message that was gone to, however far up. */
+  const [reach, setReach] = createSignal<number>();
+  const toEnd = () => {
+    if (!list) return;
+    list.scrollTo({ top: list.scrollHeight });
+    top = list.scrollTop;
+  };
   createEffect(
     on(
       () => s().chat,
       () => {
         setEnd(true);
         setWhole(false);
+        setReach(undefined);
         requestAnimationFrame(toEnd);
       },
     ),
@@ -338,6 +348,7 @@ function Open(props: { s: Session; at: number }) {
       // Steps can go away: then there may be nothing to scroll to.
       if (list && list.scrollHeight - list.clientHeight < 24) setEnd(true);
       if (end()) toEnd();
+      else if (list) top = list.scrollTop;
     });
     watch.observe(list);
     for (const x of list.children) watch.observe(x);
@@ -421,17 +432,43 @@ function Open(props: { s: Session; at: number }) {
           }}
           onScroll={(e) => {
             const el = e.currentTarget;
-            setEnd(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
+            // More may have come since the list was put to its end: that is no way up.
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 24) setEnd(true);
+            else if (el.scrollTop < top - 1) setEnd(false);
+            top = el.scrollTop;
           }}
         >
           <div class="agent-column">
-            <Steps chat={s().chat} steps={steps() ?? []} whole={whole()} live={s().running} />
+            <Steps
+              chat={s().chat}
+              steps={steps() ?? []}
+              whole={whole()}
+              live={s().running}
+              reach={reach()}
+            />
             <Show when={s().state === "works"}>
               <Now s={s()} />
             </Show>
           </div>
         </div>
         <Show when={box()}>{(b) => <PickedBar host={b()} />}</Show>
+        <Show when={agentPrefs().passes && box()}>
+          {(b) => (
+            <Passes
+              steps={steps() ?? []}
+              list={b()}
+              go={(n) => {
+                setReach(n);
+                const at = b().querySelector(`[data-pass="${n}"]`);
+                if (!at) return;
+                const by = at.getBoundingClientRect().top - b().getBoundingClientRect().top;
+                b().scrollTo({ top: b().scrollTop + by - 16 });
+                top = b().scrollTop;
+                setEnd(b().scrollHeight - top - b().clientHeight < 24);
+              }}
+            />
+          )}
+        </Show>
         <Show when={!end()}>
           <button
             type="button"

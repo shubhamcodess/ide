@@ -839,6 +839,7 @@ Built in U7a unless said otherwise:
 11. **Things go along as things:** files, folders, lines, a method, a part of an answer, pictures; chips that open, from the tree, a tab, the editor, `@`.
 12. **The list is put in order by the person:** own groups inside a project, branches below the session they came from, two sessions side by side (ADR-0100).
 13. **What an agent makes can be seen and used:** a path in an answer opens the file, a picture is shown, a command has *Run* in a terminal of the app, and the agent reads that terminal when it was lent (ADR-0103).
+14. **Long conversations:** beside a wide one stands a mark for each message of the person; pointing at it tells what was said and how the answer begins, a click goes there. It keeps to its end while an agent works, and to the line one reads once one went up.
 
 **Everything can be set** (*Settings › Agents*), everything can be locked by an organisation. A new feature of this layer comes with its setting.
 
@@ -1937,6 +1938,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-298 | Files that a turn left stand below it, pictures shown; a path opens wherever it is on this computer (ADR-0103) | 6 |
 | D-299 | A command of an answer runs only on a click, typed into a terminal the person sees; its output goes back on a click, or by itself when switched on (ADR-0103) | 1, 6 |
 | D-300 | An agent reads only terminals that were lent to its session (ADR-0103) | 1, 6 |
+| D-301 | A mark for each message of the person stands beside a wide conversation; `ui.agents.passes` takes them away | 6 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

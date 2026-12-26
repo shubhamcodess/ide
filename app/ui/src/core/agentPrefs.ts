@@ -20,6 +20,8 @@ export interface AgentPrefs {
   thinking: boolean;
   /** What is used of an account's plan is in the status line. */
   usage: boolean;
+  /** A mark for each message of the person, beside a wide conversation. */
+  passes: boolean;
   /** Commands of an answer can be run in a terminal. */
   run: boolean;
   /** What came out goes back to the agent by itself. */
@@ -35,6 +37,7 @@ export const USUAL: AgentPrefs = {
   tell_done: true,
   thinking: true,
   usage: true,
+  passes: true,
   run: true,
   output: false,
   send: "enter",
