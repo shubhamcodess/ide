@@ -26,7 +26,7 @@ import { headOf, loadSides } from "../editor/compare";
 import { type BlockAction, type BlockEdit, type DiffHandle, showDiff } from "../editor/diffKit";
 import { setUnified, unified } from "../editor/diffLayout";
 import { diffLines } from "../editor/lineDiff";
-import { ReviewViews } from "../editor/ReviewViews";
+import { ReviewSteps, ReviewViews } from "../editor/ReviewViews";
 import { revertBlock } from "../editor/revertBlock";
 import { gitTick, openEditors, setGitTick } from "../editor/state";
 import { ofSide, talkMarks } from "../editor/talkMarks";
@@ -325,9 +325,11 @@ export function Diff(props: ViewProps) {
         </Show>
         <span class="grow" />
         <Show when={diff()?.kind === "changed"}>
-          <span class="fg3 truncate diff-label">
-            {sides()?.leftLabel} → {sides()?.rightLabel}
-          </span>
+          <Show when={!props.view.props?.review}>
+            <span class="fg3 truncate diff-label">
+              {sides()?.leftLabel} → {sides()?.rightLabel}
+            </span>
+          </Show>
           <button
             type="button"
             class="icon-btn"
@@ -351,6 +353,11 @@ export function Diff(props: ViewProps) {
           </Show>
         </Show>
         <Show when={props.view.props?.review}>
+          <ReviewSteps
+            root={props.view.props?.root ?? ""}
+            path={path()}
+            now={unified() ? "unified" : "split"}
+          />
           <ReviewViews
             root={props.view.props?.root ?? ""}
             path={path()}

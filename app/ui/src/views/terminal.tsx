@@ -5,7 +5,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { isRefusal, type Refusal, repair } from "../core/access";
 import { dropTarget } from "../core/drag";
 import { openView, setViewProps } from "../core/layout";
@@ -14,7 +14,10 @@ import { openWeb } from "../core/os";
 import { showPull } from "../core/pulls";
 import { call } from "../core/rpc";
 import { goTo } from "../editor/goto";
+import { termTints } from "../editor/state";
+import { colourOutput } from "../editor/termColours";
 import { linksIn, refusalIn, type TermLink } from "../editor/termLinks";
+import type { Tone } from "../editor/termTint";
 import { Icon } from "../kit/icons";
 import type { ViewProps } from "./registry";
 
@@ -70,6 +73,23 @@ function theme(el: HTMLElement) {
     scrollbarSliderHoverBackground: v("--c-control-hover"),
     scrollbarSliderActiveBackground: v("--c-control-active"),
     ...colours,
+  };
+}
+
+/** The same colours for output that has none of its own. */
+function tonesOf(el: HTMLElement): Record<Tone, string> {
+  const css = getComputedStyle(el);
+  const v = (n: string) => hex(css.getPropertyValue(`--c-${n}`).trim(), "#808080");
+  return {
+    good: v("ansi-green"),
+    warn: v("ansi-yellow"),
+    bad: v("ansi-red"),
+    head: v("ansi-cyan"),
+    key: v("ansi-cyan"),
+    text: v("ansi-green"),
+    value: v("ansi-yellow"),
+    path: v("ansi-blue"),
+    dim: v("fg-3"),
   };
 }
 
@@ -153,11 +173,21 @@ export function TerminalView(props: ViewProps) {
       cursorBlink: true,
       scrollback: 5000,
       theme: theme(host),
-      allowProposedApi: false,
+      // For colours over plain output (`registerDecoration`).
+      allowProposedApi: true,
     });
     // A theme change repaints at once: the canvas cannot follow CSS variables.
+    let tones = tonesOf(host);
+    let painted: ReturnType<typeof colourOutput> | undefined;
+    createEffect(() => {
+      painted?.dispose();
+      painted = termTints() ? colourOutput(term, () => tones) : undefined;
+    });
+    onCleanup(() => painted?.dispose());
     const retheme = () => {
       term.options.theme = theme(host);
+      tones = tonesOf(host);
+      painted?.again();
     };
     window.addEventListener("themechange", retheme);
     onCleanup(() => window.removeEventListener("themechange", retheme));

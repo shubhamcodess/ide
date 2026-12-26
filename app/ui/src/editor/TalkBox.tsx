@@ -25,6 +25,7 @@ import {
   resolveThread,
   rewrite,
   saveItem,
+  sendNow,
   setFresh,
   spotOf,
   stopWriting,
@@ -276,6 +277,14 @@ function Write(props: { file: PrFile; w: Writing }) {
     if (!i.body.trim() && (i.kind === "reply" || code() === null || code() === i.quote))
       stopWriting(props.w.id);
   };
+  const [sending, setSending] = createSignal(false);
+  const now = async () => {
+    if (empty() || sending()) return;
+    setSending(true);
+    await sendNow(props.file, props.w.id);
+    setSending(false);
+  };
+  const begun = () => talkOf(props.file)?.drafts.some((d) => d.kind !== "summary");
   const focus = fresh() === props.w.id;
   return (
     <div class="talk-write">
@@ -316,14 +325,25 @@ function Write(props: { file: PrFile; w: Writing }) {
         <button type="button" class="btn ghost sm" onClick={() => stopWriting(props.w.id)}>
           {known() ? "Leave as it was" : "Discard"}
         </button>
+        <Show when={!known()}>
+          <button
+            type="button"
+            class="btn sm"
+            title="Everyone sees it at once, without a review"
+            disabled={empty() || sending()}
+            onClick={() => void now()}
+          >
+            {sending() ? "Sending…" : item().kind === "reply" ? "Reply now" : "Comment now"}
+          </button>
+        </Show>
         <button
           type="button"
           class="btn primary sm"
-          title="⌘/Ctrl+Enter"
-          disabled={empty()}
+          title="⌘/Ctrl+Enter: it waits here until you finish the review"
+          disabled={empty() || sending()}
           onClick={done}
         >
-          {known() ? "Save" : "Add to review"}
+          {known() ? "Save" : begun() ? "Add to review" : "Start a review"}
         </button>
       </div>
     </div>

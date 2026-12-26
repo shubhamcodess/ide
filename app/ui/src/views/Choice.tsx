@@ -13,6 +13,8 @@ export function Choice(props: {
   value: string;
   options: { value: string; label: string; meta?: string }[];
   choose: (value: string) => void;
+  /** Said while nothing is chosen. */
+  none?: string;
 }) {
   const now = () => props.options.find((o) => o.value === props.value);
   const open = (button: HTMLElement) => {
@@ -45,7 +47,7 @@ export function Choice(props: {
       aria-haspopup="menu"
       onClick={(e) => open(e.currentTarget)}
     >
-      <span class="truncate grow">{now()?.label}</span>
+      <span class="truncate grow">{now()?.label ?? props.none}</span>
       <Icon name="chevron" size={12} />
     </button>
   );

@@ -59,6 +59,8 @@ export interface TalkProps {
   go: (x: Thread | Comment) => void;
   /** After it was sent. */
   sent?: () => void;
+  /** Without the end of the review: it is elsewhere on the screen. */
+  bare?: boolean;
 }
 
 export function TalkList(props: TalkProps) {
@@ -106,7 +108,7 @@ export function TalkList(props: TalkProps) {
           title={x().path}
           onClick={() => pick(x())}
         >
-          <span class="truncate grow">
+          <span class="truncate talk-said">
             <Show when={thread()}>
               {(t) => <span class="strong">{t().comments[0]?.who} </span>}
             </Show>
@@ -138,9 +140,17 @@ export function TalkList(props: TalkProps) {
       </Show>
       <div class="review-line review-head">
         <span class="grow">
-          {waiting() ? `${waiting()} not sent · ` : ""}
-          {(talk()?.threads.length ?? 0) - done()} open
-          {(talk()?.threads.length ?? 0) - done() === 1 ? " thread" : " threads"}
+          Comments
+          <span class="meta num">
+            {[
+              waiting() ? ` ${waiting()} not sent` : "",
+              (talk()?.threads.length ?? 0) > done()
+                ? ` ${(talk()?.threads.length ?? 0) - done()} open`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(",")}
+          </span>
         </span>
         <Show when={done()}>
           <label class="review-check">
@@ -157,13 +167,15 @@ export function TalkList(props: TalkProps) {
       <For each={threads()}>{(t) => <Line x={t} />}</For>
       <Show when={talk() && !comments().length && !threads().length}>
         <div class="pull-none">
-          No comments. Press the + beside a line, or select lines and right-click.
+          No comments yet. Point at a line and press its +; drag it for several lines.
         </div>
       </Show>
       <Show when={talk()?.more}>
         <div class="pull-none">More threads are on GitHub.</div>
       </Show>
-      <Finish {...props} />
+      <Show when={!props.bare}>
+        <Finish {...props} />
+      </Show>
     </div>
   );
 }
@@ -189,10 +201,11 @@ function Fault(props: { t: Trouble; server: string; again: () => void; kept?: bo
   );
 }
 
-function Finish(props: TalkProps) {
+/** The end of a review. With `close` it is all there is on a sheet, and open at once. */
+export function Finish(props: Omit<TalkProps, "go"> & { close?: () => void }) {
   const pr = () => ({ root: props.root, number: props.number });
   const talk = () => talkOf(pr());
-  const [open, setOpen] = createSignal(false);
+  const [open, setOpen] = createSignal(!!untrack(() => props.close));
   const [verdict, setVerdict] = createSignal<Verdict>("comment");
   const [plan, setPlan] = createSignal<Plan | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -260,7 +273,7 @@ function Finish(props: TalkProps) {
       );
       if (a.problem) setFault(a.problem);
       else {
-        setOpen(false);
+        if (!props.close) setOpen(false);
         setBody("");
         setPlan(null);
         notify({
@@ -279,8 +292,11 @@ function Finish(props: TalkProps) {
     setBusy(false);
   };
   const own = () => talk()?.own === true;
+  onMount(() => {
+    if (!talk()) void loadTalk(pr());
+  });
   return (
-    <div class="review-part talk-finish">
+    <div class="talk-finish" classList={{ "review-part": !props.close }}>
       <Show
         when={open()}
         fallback={
@@ -291,7 +307,7 @@ function Finish(props: TalkProps) {
       >
         <textarea
           class="input talk-field"
-          rows={3}
+          rows={4}
           aria-label="Summary"
           placeholder={
             verdict() === "request_changes" ? "What has to change" : "Summary, if you like"
@@ -299,12 +315,12 @@ function Finish(props: TalkProps) {
           value={body()}
           onInput={(e) => typed(e.currentTarget.value)}
         />
-        <div class="segmented">
+        <div class="segmented talk-verdict">
           <For each={VERDICTS}>
             {([id, label]) => (
               <button
                 type="button"
-                class="btn sm"
+                class="btn"
                 classList={{ on: verdict() === id }}
                 aria-pressed={verdict() === id}
                 disabled={own() && id !== "comment"}
@@ -327,7 +343,7 @@ function Finish(props: TalkProps) {
           {(p) => <Shown p={p()} verdict={verdict()} number={props.number} me={talk()?.me} />}
         </Show>
         <Show when={unfinished()}>
-          <div class="review-note">
+          <div class="review-warn">
             {unfinished() === 1 ? "One comment is" : `${unfinished()} comments are`} still being
             written and will not be sent.
           </div>
@@ -335,14 +351,17 @@ function Finish(props: TalkProps) {
         <Show when={fault()}>
           {(t) => <Fault t={t()} server={plan()?.server ?? ""} again={() => void send()} />}
         </Show>
-        <div class="review-line">
-          <button type="button" class="btn ghost sm" onClick={() => setOpen(false)}>
-            Not yet
-          </button>
-          <span class="grow" />
+        <div class="review-foot">
           <button
             type="button"
-            class="btn primary sm"
+            class="btn ghost"
+            onClick={() => (props.close ? props.close() : setOpen(false))}
+          >
+            Not yet
+          </button>
+          <button
+            type="button"
+            class="btn primary"
             disabled={busy() || !plan() || !!plan()?.problems.length}
             onClick={() => void send()}
           >
@@ -376,7 +395,9 @@ function Shown(props: { p: Plan; verdict: Verdict; number: number; me?: string |
         {(t) => (
           <>
             <div class="meta">
-              {t.send.path}, {t.send.side === "LEFT" ? "old " : ""}
+              <span title={t.send.path}>{t.send.path.split("/").pop()}</span>
+              {", "}
+              {t.send.side === "LEFT" ? "old " : ""}
               {t.send.startLine
                 ? `lines ${t.send.startLine} to ${t.send.line}`
                 : `line ${t.send.line}`}
@@ -402,7 +423,7 @@ function Shown(props: { p: Plan; verdict: Verdict; number: number; me?: string |
           the pull request changed. GitHub takes none there, so it goes into the text with a link.
         </div>
       </Show>
-      <For each={p().problems}>{(w) => <div class="review-note">{w}</div>}</For>
+      <For each={p().problems}>{(w) => <div class="review-warn">{w}</div>}</For>
     </div>
   );
 }

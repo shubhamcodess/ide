@@ -308,6 +308,44 @@ export function comment(f: PrFile, side: Side, at: Spot, quote: string, suggest 
   });
 }
 
+/**
+ * Sends one comment or reply at once, on its own; the rest of the review goes
+ * on waiting. What cannot be sent stays as a comment that waits.
+ */
+export async function sendNow(f: PrFile, id: string): Promise<boolean> {
+  const w = writing.find((x) => x.id === id);
+  if (w) {
+    if (!(await saveItem(f, { ...unwrap(w.item) }))) return false;
+    stopWriting(id);
+  }
+  const ask = {
+    root: f.root,
+    number: f.number,
+    head: f.head,
+    from: f.from,
+    verdict: "comment",
+    only: [id],
+  };
+  let why = "";
+  try {
+    const plan = await call<Plan>("pulls.review.plan", ask, 60_000);
+    why = plan.problems[0] ?? "";
+    if (!why) {
+      const a = await call<{ problem?: Trouble }>(
+        "pulls.review.send",
+        { ...ask, stamp: plan.stamp },
+        120_000,
+      );
+      why = a.problem?.message ?? "";
+    }
+  } catch (e) {
+    why = text(e);
+  }
+  if (why) notify({ kind: "error", text: `Not sent, it waits in your review: ${why}` });
+  await loadTalk(f);
+  return !why;
+}
+
 /** Moves drafts to the lines they have in `head`; those whose lines are gone stay as they are. */
 export async function settle(p: Pr, head: string, from: string) {
   for (const d of [...(talkOf(p)?.drafts ?? [])]) {

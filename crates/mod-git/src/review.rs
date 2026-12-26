@@ -111,6 +111,15 @@ fn other_worktrees(repo: &Repo) -> R<Vec<Value>> {
         .unwrap_or_default())
 }
 
+/// The repository's own folder, which its worktrees belong to.
+fn home_of(repo: &Repo) -> R<PathBuf> {
+    let own = repo.common_dir()?;
+    Ok(match own.parent() {
+        Some(p) if own.ends_with(".git") => p.to_path_buf(),
+        _ => repo.root.clone(),
+    })
+}
+
 #[derive(Deserialize)]
 struct OpenP {
     number: u64,
@@ -155,11 +164,7 @@ pub(crate) fn open(repo: &Repo, p: Value) -> R<Outcome> {
     if repo.sha(&q.head)?.is_none() {
         return Err(fail("fetch the pull request first"));
     }
-    let own = repo.common_dir()?;
-    let home = match own.parent() {
-        Some(p) if own.ends_with(".git") => p.to_path_buf(),
-        _ => repo.root.clone(),
-    };
+    let home = home_of(repo)?;
     let name = home
         .file_name()
         .and_then(OsStr::to_str)
@@ -412,7 +417,7 @@ pub(crate) fn get(repo: &Repo) -> R<Value> {
         "number": r.number, "remote": r.remote, "server": r.server, "repo": r.repo,
         "title": r.title, "fork": r.fork, "base": r.base, "from": r.from, "head": r.head,
         "since": since.is_some().then_some(&r.since), "newer": newer, "new_commits": new_commits,
-        "newer_risky": newer_risky,
+        "newer_risky": newer_risky, "home": home_of(repo)?,
         "changed": local_changes(repo, &r)?.len(), "files": files,
     }}))
 }

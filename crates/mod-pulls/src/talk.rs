@@ -52,6 +52,24 @@ struct Review {
     /// Of the plan the person saw; only that is sent.
     #[serde(default)]
     stamp: Option<String>,
+    /// Only these drafts, at once; the others and the summary go on waiting.
+    #[serde(default)]
+    only: Vec<String>,
+}
+
+impl Review {
+    /// The drafts that are meant; what was begun before comes along.
+    fn meant(&self, items: Vec<Item>) -> Vec<Item> {
+        if self.only.is_empty() {
+            return items;
+        }
+        items
+            .into_iter()
+            .filter(|i| {
+                matches!(i, Item::Attempt { .. }) || self.only.iter().any(|id| id == i.id())
+            })
+            .collect()
+    }
 }
 
 fn place_of(at: &Place, number: u64) -> String {
@@ -94,6 +112,14 @@ async fn drop_items(ctx: &ModuleContext, place: &str, ids: &[String]) -> R<()> {
 
 pub(crate) fn is_sha(s: &str) -> bool {
     (40..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn ids_of(items: &[Item]) -> Vec<String> {
+    items
+        .iter()
+        .filter(|i| !matches!(i, Item::Attempt { .. }))
+        .map(|i| i.id().to_owned())
+        .collect()
 }
 
 fn attempt(items: &[Item]) -> Option<Option<&str>> {
@@ -258,7 +284,7 @@ impl PullsModule {
     pub(crate) async fn plan_review(&self, ctx: &ModuleContext, p: Value) -> R<Value> {
         let q: Review = params(p)?;
         let at = at(ctx, &q.root).await?;
-        let items = drafts(ctx, &place_of(&at, q.number)).await?;
+        let items = q.meant(drafts(ctx, &place_of(&at, q.number)).await?);
         self.planned(ctx, &q, &at, &items).await
     }
 
@@ -268,7 +294,18 @@ impl PullsModule {
         let place = place_of(&at, q.number);
         // Two clicks are one review, and nothing is written while it goes out.
         let _alone = self.sending.lock().await;
-        let items = drafts(ctx, &place).await?;
+        let mut items = q.meant(drafts(ctx, &place).await?);
+        if let Some(out) = arrived(ctx, &at, &place, &items).await? {
+            match out {
+                Ok(url) => {
+                    items = q.meant(drafts(ctx, &place).await?);
+                    if ids_of(&items).is_empty() {
+                        return Ok(json!({ "sent": true, "url": url }));
+                    }
+                }
+                Err(why) => return Ok(json!({ "problem": why })),
+            }
+        }
         let plan = self.planned(ctx, &q, &at, &items).await?;
         if q.stamp.as_deref() != plan["stamp"].as_str() {
             return Err(fail(
@@ -282,13 +319,14 @@ impl PullsModule {
             Ok(r) => r,
             Err(why) => return Ok(json!({ "problem": why })),
         };
-        let done: Vec<String> = items.iter().map(|i| i.id().to_owned()).collect();
+        let done = ids_of(&items);
         let out = Sending {
             ctx,
             at: &at,
             r: &r,
             place: &place,
             number: q.number,
+            ids: &done,
         }
         .run(&plan, attempt(&items))
         .await?;
@@ -303,6 +341,48 @@ impl PullsModule {
     }
 }
 
+/// Another set of drafts was sent before and its answer got lost: when it did
+/// arrive, those drafts are done and leave the ones that wait now alone.
+async fn arrived(
+    ctx: &ModuleContext,
+    at: &Place,
+    place: &str,
+    items: &[Item],
+) -> R<Option<Result<Value, Value>>> {
+    let Some((id, was)) = items.iter().find_map(|i| match i {
+        Item::Attempt {
+            review: Some(id),
+            ids,
+            ..
+        } if !ids.is_empty() => Some((id, ids)),
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+    let now = ids_of(items);
+    if was.len() == now.len() && was.iter().all(|w| now.contains(w)) {
+        return Ok(None);
+    }
+    let r = match ready(ctx, at, None).await? {
+        Ok(r) => r,
+        Err(why) => return Ok(Some(Err(why))),
+    };
+    match ask(ctx, at, &r, read::review(), json!({ "id": id })).await? {
+        Ok(b) => {
+            let it = &b["data"]["node"];
+            if it["state"].as_str().is_none_or(|s| s == "PENDING") {
+                return Ok(None);
+            }
+            let mut gone = was.clone();
+            gone.push("attempt".to_owned());
+            drop_items(ctx, place, &gone).await?;
+            Ok(Some(Ok(it["url"].clone())))
+        }
+        Err(why) if why["kind"] == "refused" => Ok(None),
+        Err(why) => Ok(Some(Err(why))),
+    }
+}
+
 /// One review on its way: begun on the server where only its author sees it,
 /// filled, and published at the end.
 struct Sending<'a> {
@@ -311,6 +391,7 @@ struct Sending<'a> {
     r: &'a Ready,
     place: &'a str,
     number: u64,
+    ids: &'a [String],
 }
 
 impl Sending<'_> {
@@ -320,7 +401,16 @@ impl Sending<'_> {
 
     async fn mark(&self, review: Option<String>) -> R<()> {
         let id = "attempt".to_owned();
-        keep(self.ctx, self.place, &Item::Attempt { id, review }).await
+        keep(
+            self.ctx,
+            self.place,
+            &Item::Attempt {
+                id,
+                review,
+                ids: self.ids.to_vec(),
+            },
+        )
+        .await
     }
 
     /// Takes back what was begun; what cannot be reached now is found next time.

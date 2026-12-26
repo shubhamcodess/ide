@@ -716,6 +716,58 @@ async fn nothing_is_sent_twice_or_in_part() {
     b.k.shutdown().await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn one_comment_goes_out_alone_and_the_rest_waits() {
+    let b = Bench::new().await;
+    let (root, from, head) = changed(&b);
+    let r = Reviewer {
+        b: &b,
+        root,
+        from,
+        head,
+    };
+    b.sign_in("tok-ann").await;
+    r.comment("c1", 2).await;
+    r.comment("c2", 3).await;
+    r.write(json!({ "id": "summary", "kind": "summary", "body": "Not yet." }))
+        .await;
+    let alone = async |id: &str| {
+        let mut q = r.as_sent("comment", &Value::Null);
+        q["only"] = json!([id]);
+        let plan = b.call("pulls.review.plan", q.clone()).await;
+        assert_eq!(
+            (&plan["body"], plan["threads"].as_array().unwrap().len()),
+            (&json!(""), 1)
+        );
+        q["stamp"] = plan["stamp"].clone();
+        b.call("pulls.review.send", q).await
+    };
+    let left = async || -> Vec<String> {
+        r.threads().await["drafts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(alone("c1").await["sent"], true);
+    let sent = r.reviews();
+    assert_eq!((sent.len(), &sent[0]["state"]), (1, &json!("COMMENT")));
+    assert_eq!(sent[0]["threads"][0]["line"], 2);
+    assert_eq!(left().await, ["c2", "summary"]);
+
+    // It arrived, but the answer got lost: the next one must not be taken for it.
+    r.comment("c3", 2).await;
+    b.fake.desk.lock().unwrap().lose = Some("submitPullRequestReview(");
+    assert_eq!(alone("c3").await["problem"]["kind"], "offline");
+    assert_eq!(alone("c2").await["sent"], true);
+    let sent = r.reviews();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[2]["threads"][0]["line"], 3);
+    assert_eq!(left().await, ["summary"]);
+    b.k.shutdown().await.unwrap();
+}
+
 /// A repository with one commit, which the server has as the branch too.
 async fn with_commit(b: &Bench) -> (String, String) {
     b.sign_in("tok-ann").await;

@@ -1,6 +1,7 @@
 /** The editor view type: an EditorSurface on one file of the workspace folder. */
 import { createMemo, Show } from "solid-js";
 import { RealEditor } from "../editor/Editor";
+import { ReviewFileBar } from "../editor/ReviewViews";
 import type { ViewProps } from "./registry";
 
 export function Editor(props: ViewProps) {
@@ -19,7 +20,12 @@ export function Editor(props: ViewProps) {
       when={file()}
       fallback={<div class="editor-error">This editor has no folder; close it.</div>}
     >
-      {(f) => <RealEditor root={f.root} path={f.path} />}
+      {(f) => (
+        <div class="code-view">
+          <ReviewFileBar root={f.root} path={f.path} />
+          <RealEditor root={f.root} path={f.path} />
+        </div>
+      )}
     </Show>
   );
 }

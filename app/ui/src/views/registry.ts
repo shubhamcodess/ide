@@ -145,7 +145,7 @@ export const VIEW_TYPES: Record<string, ViewType> = {
   review: {
     title: "Review",
     icon: "pull",
-    home: "right",
+    home: "left",
     singleton: true,
     component: pick(() => import("./review"), "ReviewPanel"),
   },

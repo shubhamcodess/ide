@@ -184,11 +184,21 @@ export function markSeen(p: { repo: string; number: number; updated: string }) {
 }
 
 /** One folder for each repository of the workspace. */
-export async function repoRoots(w: { root: string; space?: string | null }) {
+export const repoRoots = async (w: { root: string; space?: string | null }) =>
+  (await reposHere(w)).flatMap((r) => r.worktrees[0]?.path ?? []);
+
+/** The repository one works in: the one of this folder, or the only one there is. */
+export function rootHere(repos: RepoState[], here: string | null | undefined): string | null {
+  const own = here && repos.find((r) => r.worktrees.some((t) => t.path === here));
+  const only = repos.length === 1 ? repos[0] : undefined;
+  return (own || only)?.worktrees[0]?.path ?? null;
+}
+
+export async function reposHere(w: { root: string; space?: string | null }) {
   const found = w.space
     ? await call<{ repos: RepoState[] }>("repo.dashboard", { ws: w.space }, 60_000)
     : await call<{ repos: RepoState[] }>("repo.scan", { path: w.root }, 60_000);
-  return found.repos.flatMap((r) => r.worktrees[0]?.path ?? []);
+  return found.repos;
 }
 
 export const showPull = (at: { root: string; number: number; repo?: string }) =>

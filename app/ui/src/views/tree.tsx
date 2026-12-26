@@ -654,9 +654,8 @@ export function FileTree(props: { root: string }) {
       <Show when={review()}>
         {(r) => (
           <div class="review-head">
-            <span class="chip warn">Review</span>
             <button type="button" class="log-ref" title="Show the review" onClick={showReview}>
-              #{r().number}
+              Review #{r().number}
             </button>
             <span class="grow" />
             <label class="review-check">

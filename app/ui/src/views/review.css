@@ -1,0 +1,284 @@
+/* The review: its bar over the window, the sheets under it, the panel beside the tree. */
+.review-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+  background: var(--c-panel);
+}
+.review-bar > .btn {
+  flex: none;
+}
+.review-bar > .btn.ghost {
+  flex: 0 1 auto;
+  min-width: 90px;
+  max-width: 260px;
+}
+.review-rule {
+  flex: none;
+  width: var(--line-w);
+  height: 18px;
+  background: var(--c-line-strong);
+}
+.review-name,
+.review-far {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  height: var(--control-h);
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--fs-3);
+}
+.review-name {
+  flex: 0 1 auto;
+}
+.review-name .icon {
+  flex: none;
+  color: var(--c-accent);
+}
+.review-far {
+  flex: none;
+  color: var(--c-fg-2);
+}
+:is(.review-name, .review-far):hover {
+  background: var(--glass-hover);
+}
+.review-meter {
+  width: 72px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--c-control);
+}
+.review-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--c-ok);
+}
+.review-n {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--c-on-accent) 22%, transparent);
+  line-height: 18px;
+  text-align: center;
+}
+@media (max-width: 1100px) {
+  .review-meter {
+    display: none;
+  }
+}
+
+.review-sheet {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: var(--sp-4);
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  width: min(520px, calc(100vw - 24px));
+  max-height: min(680px, calc(100vh - 140px));
+  padding: 0;
+  outline: none;
+}
+.review-sheet-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-6);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.review-sheet h2 {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+}
+.review-sheet h3,
+.review h3 {
+  margin: 0;
+  font-size: var(--fs-3);
+  font-weight: 600;
+}
+.review-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-height: 0;
+  padding: var(--sp-5) var(--sp-6) var(--sp-6);
+  overflow-y: auto;
+}
+.review-sheet-body p {
+  margin: 0;
+}
+.review-sheet .ok {
+  color: var(--c-ok);
+  vertical-align: -3px;
+}
+.review-sheet .talk-finish {
+  gap: var(--sp-4);
+}
+.review-sheet .talk-verdict {
+  display: flex;
+}
+.review-sheet .talk-verdict .btn {
+  flex: 1;
+}
+.review-from {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.review-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--row-h);
+  min-width: 0;
+}
+.review-pick.off {
+  color: var(--c-fg-3);
+}
+.review-pick > .meta {
+  max-width: 45%;
+}
+
+.review {
+  height: 100%;
+  min-height: 0;
+  padding-bottom: var(--sp-6);
+  overflow-y: auto;
+}
+.review-top {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+}
+.review-title {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+.review-title h2 {
+  flex: 1;
+  margin: 0;
+  padding-top: 4px;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.review-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin: 0 var(--sp-4) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius-control);
+  background: var(--c-warn-soft);
+  overflow-wrap: anywhere;
+}
+.review-note .btn {
+  flex: none;
+}
+.review-note.tall {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+}
+.review-risk {
+  text-align: left;
+}
+.review-part-head,
+.review .review-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 34px;
+  padding: 0 var(--sp-5);
+  border-top: var(--line-w) solid var(--c-line);
+  border-bottom: 0;
+}
+.review .review-head {
+  margin-top: var(--sp-3);
+  color: var(--c-fg);
+  font-size: var(--fs-3);
+  font-weight: 600;
+}
+.review .review-check {
+  font-size: var(--fs-2);
+  font-weight: 400;
+}
+.review-file {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: 0 var(--sp-5);
+}
+.review-file:hover {
+  background: var(--glass-hover);
+}
+.review-file > input {
+  flex: none;
+}
+.review-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-2) 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.review-file-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.review-file.read .review-file-name > .truncate {
+  color: var(--c-fg-3);
+}
+/* The end of a path says more than its start. */
+.review-path {
+  overflow: hidden;
+  color: var(--c-fg-3);
+  direction: rtl;
+  font-size: var(--fs-2);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review :is(.pull-none, .talk-line) {
+  padding-inline: var(--sp-5);
+}
+.review-head .meta,
+.review-part-head h3 > .meta {
+  margin-left: var(--sp-2);
+  font-weight: 400;
+}
+/* What is said, and below it where. */
+.review .talk-row {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  height: auto;
+  padding: var(--sp-2) var(--sp-5);
+}
+.review .talk-row > span {
+  max-width: 100%;
+}
+.review .talk-row > .meta {
+  color: var(--c-fg-3);
+}

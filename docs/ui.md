@@ -20,6 +20,9 @@ An instrument, not a website. Five words decide every argument:
 - **Tools have a home** (D-249). An icon at the edge is a group, its tools are tabs. A new tool joins
   a group in `core/tools.ts`; it never gets an icon at the edge by itself. A new command gets its place
   in `core/menus.ts`, or its test fails.
+- **A mode has a bar** (D-253). While the open folder is a review, one bar under the top bar holds the way
+  back and what is done with the review as a whole. Its sheets open under their buttons. Panels hold lists,
+  not the main action.
 - **One group, one panel** (D-252). All tools of a group open in the same place; what is wide and what
   is narrow are never one group.
 - **Double-click a tab** and its place has the window; again, and all is as before.

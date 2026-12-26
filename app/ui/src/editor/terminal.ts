@@ -28,9 +28,17 @@ export function newTerminal() {
   openView("terminal", { props: { title: `Terminal ${count}`, key: uid() }, where: "bottom" });
 }
 
+/** The same name twice would leave the tabs without a difference: `shop`, `shop 2`. */
+export function freeTitle(title: string): string {
+  const taken = new Set(Object.values(ws()?.views ?? {}).map((v) => v.props?.title));
+  let name = title;
+  for (let n = 2; taken.has(name); n++) name = `${title} ${n}`;
+  return name;
+}
+
 /** A new terminal tab in a folder, named after it. */
 export function openTerminalAt(dir: string) {
-  const title = dir.split(/[\\/]/).pop() || "Terminal";
+  const title = freeTitle(dir.split(/[\\/]/).pop() || "Terminal");
   openView("terminal", { props: { title, cwd: dir, key: uid() }, where: "bottom" });
 }
 

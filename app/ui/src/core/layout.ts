@@ -66,6 +66,8 @@ export interface Workspace {
   root?: string;
   /** The daemon's workspace it shows (repositories from the catalog); none for a plain folder. */
   space?: string;
+  /** The workspace it was opened from, to go back to (a review). */
+  from?: string;
   /** Tabs closed lately, the last one at the end. */
   closed?: Closed[];
 }
@@ -502,10 +504,12 @@ function defaultArrangement(left: string[], main: string[]): LayoutNode {
 }
 
 /** Open a folder as its own workspace (or switch to it if it is open). */
-export function openFolder(root: string, named?: { name: string; space?: string }) {
+export function openFolder(root: string, named?: { name: string; space?: string; from?: string }) {
   const clean = root.replace(/[\\/]+$/, "");
   const found = state.workspaces.find((w) => w.root === clean);
   if (found) {
+    if (named?.from && named.from !== found.id)
+      setState("workspaces", (w) => w.id === found.id, "from", named.from);
     switchWorkspace(found.id);
     return;
   }
@@ -516,6 +520,7 @@ export function openFolder(root: string, named?: { name: string; space?: string 
     name,
     root: clean,
     space: named?.space,
+    from: named?.from,
     projects: [{ id: name, name, branch: "", dirty: 0 }],
     activeProject: name,
     views: { [files.id]: files },

@@ -508,7 +508,17 @@ function mountDiff(host: HTMLElement, input: DiffInput): DiffHandle {
       },
     });
     focus = merge.b;
-    destroy = () => merge?.destroy();
+    // A comment box that grows or goes leaves the other side as it was: line them up again.
+    const [a, b] = [merge.a.contentDOM, merge.b.contentDOM];
+    const level = new ResizeObserver(() => {
+      if (Math.abs(a.offsetHeight - b.offsetHeight) > 1) merge?.reconfigure({});
+    });
+    level.observe(a);
+    level.observe(b);
+    destroy = () => {
+      level.disconnect();
+      merge?.destroy();
+    };
   }
 
   let stopMap = () => {};

@@ -1458,12 +1458,31 @@
 }
 .diff-bar {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--sp-3);
   min-height: var(--row-h);
   padding: var(--sp-2) var(--sp-6);
   border-bottom: var(--line-w) solid var(--c-line);
   font-size: var(--fs-3);
+}
+.diff-bar > .meta,
+.diff-bar > .fg3 {
+  flex: none;
+  white-space: nowrap;
+}
+.diff-bar > .fg3.truncate {
+  flex: 0 1 auto;
+}
+/* A narrow pane puts the ways to look at a file on a line of their own, uncut. */
+.diff-bar:has(.review-steps) {
+  flex-wrap: wrap;
+}
+.diff-bar > .strong {
+  flex: 0 1 auto;
+}
+.diff-bar > .segmented {
+  flex: none;
 }
 .diff-label {
   max-width: 40%;
@@ -4967,7 +4986,7 @@ button.log-ref:hover {
   flex: none;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) 0;
 }
 .pull-row {
   align-items: flex-start;
@@ -5007,13 +5026,14 @@ button.log-ref:hover {
 .pull-parts {
   flex: none;
   display: flex;
-  padding: var(--sp-2) var(--sp-3) var(--sp-3);
-  border-bottom: var(--line-w) solid var(--c-line);
+  margin: var(--sp-3) var(--sp-4);
 }
 .pull-parts .btn {
   flex: 1 1 auto;
+  gap: var(--sp-2);
   min-width: 0;
-  padding: 0 var(--sp-3);
+  padding: 0 var(--sp-2);
+  font-weight: 500;
 }
 .choice {
   display: flex;
@@ -5268,13 +5288,10 @@ button.log-ref:hover {
 }
 .review-check {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--sp-2);
-}
-.review {
-  height: 100%;
-  min-height: 0;
-  overflow-y: auto;
+  white-space: nowrap;
 }
 .review-part {
   display: flex;
@@ -5283,32 +5300,40 @@ button.log-ref:hover {
   padding: var(--sp-3) var(--sp-5);
   border-bottom: var(--line-w) solid var(--c-line);
 }
-.review-note {
-  padding: var(--sp-3) var(--sp-5);
-  border-bottom: var(--line-w) solid var(--c-line);
+.review-warn {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius-control);
   background: var(--c-warn-soft);
   overflow-wrap: anywhere;
 }
-.review-risk {
-  display: block;
-  text-align: left;
-}
-.review-file {
+.review-foot {
+  display: flex;
+  justify-content: flex-end;
   gap: var(--sp-3);
-  padding: 0 var(--sp-5);
 }
-.review-open {
+.review-steps {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.review-steps .review-check {
+  margin-right: var(--sp-4);
+}
+.turn-back {
+  transform: rotate(90deg);
+}
+.turn-on {
+  transform: rotate(-90deg);
+}
+.code-view {
   display: flex;
   flex: 1;
-  align-items: center;
-  gap: var(--sp-3);
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
   height: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
 }
 /* What the pull request touches is easy to find; selection and hover come first. */
 .tree-row.pr-file:not(.on, :hover) {
@@ -5325,7 +5350,7 @@ button.log-ref:hover {
 
 /* Comments beside the code (U4e) */
 .cm-talk-gutter {
-  width: 16px;
+  width: 22px;
 }
 .cm-talk-gutter .cm-gutterElement {
   display: flex;
@@ -5336,15 +5361,15 @@ button.log-ref:hover {
 .talk-plus {
   display: grid;
   place-items: center;
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   border-radius: var(--radius-control);
   background: var(--c-accent);
-  color: var(--c-canvas);
-  font: 600 12px / 1 var(--font-ui);
+  color: var(--c-on-accent);
+  font: 600 14px / 1 var(--font-ui);
   opacity: 0;
 }
-.cm-talk-gutter .cm-gutterElement:hover .talk-plus {
+.cm-talk-gutter .cm-gutterElement:is(:hover, .near) .talk-plus {
   opacity: 1;
 }
 .talk-box {
@@ -5373,6 +5398,8 @@ button.log-ref:hover {
 .talk-top,
 .talk-foot {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--sp-3);
   min-width: 0;

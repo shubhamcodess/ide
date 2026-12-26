@@ -135,6 +135,7 @@ async fn a_review_copy_leaves_the_persons_work_alone() {
     assert_eq!(file(&r, "pom.xml")["risky"], true);
     assert_eq!(file(&r, "src/A.java")["risky"], false);
     assert_eq!(r["changed"], 0);
+    assert_eq!(r["home"], json!(s.mine));
     assert_eq!(review(&k, &s.mine).await, Value::Null);
     let list = call(&k, "git.worktrees", json!({ "root": s.mine })).await;
     assert_eq!(list["worktrees"][1]["review"], 7);

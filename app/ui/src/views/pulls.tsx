@@ -22,7 +22,8 @@ import {
   type RepoPulls,
   type Row,
   remedy,
-  repoRoots,
+  reposHere,
+  rootHere,
   showPull,
   type Trouble,
   unread,
@@ -30,6 +31,7 @@ import {
 } from "../core/pulls";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
+import { repoHere } from "../core/running";
 import { copyText } from "../editor/gitActions";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
@@ -45,6 +47,10 @@ const TABS = {
   given: ["Assigned", "Nothing is assigned to you."],
   all: ["All", "No open pull request."],
 } as const;
+/** What was read less than this long ago is not asked for again by itself. */
+const FRESH = 3 * 60_000;
+const ALL = "*";
+const LAST = "ui.pulls.last:";
 /** Rows drawn at once in one part. */
 const SHOWN = 100;
 
@@ -63,21 +69,63 @@ export function Pulls() {
   const [kept] = createRead(
     () => at(),
     async (w) => {
-      const roots = await repoRoots(w);
+      const found = await reposHere(w);
+      const roots = found.flatMap((r) => r.worktrees[0]?.path ?? []);
       const list = await call<{ repos: RepoPulls[] }>("pulls.list", { roots, kept: true }, 60_000);
-      return { ...list, of: w.root };
+      return { ...list, found, of: w.root };
     },
   );
+  const idOf = (r: { server: string; repo: string }) => `${r.server}/${r.repo}`;
+  const known = createMemo(() => {
+    const k = kept.error ? undefined : kept.latest;
+    return k?.of === at()?.root ? k : undefined;
+  });
+  /**
+   * The repository that is shown: the one picked here, else the one worked in,
+   * else the last one looked at. Only that one is asked for on the server.
+   */
+  const [picks, setPicks] = createSignal<Record<string, string>>({});
+  const one = createMemo(() => {
+    const k = known();
+    const w = at();
+    if (!k || !w) return "";
+    const pick = picks()[w.root];
+    if (pick === ALL || k.repos.some((r) => idOf(r) === pick)) return pick ?? "";
+    const here = rootHere(k.found, repoHere()?.root ?? w.root);
+    const mine = k.repos.find((r) => r.root === here);
+    if (mine) return idOf(mine);
+    const last = localStorage.getItem(`${LAST}${w.root}`);
+    return k.repos.some((r) => idOf(r) === last) ? (last ?? "") : "";
+  });
+  const setOne = (id: string) => {
+    const w = at();
+    if (!w) return;
+    setPicks({ ...picks(), [w.root]: id });
+    if (id !== ALL) localStorage.setItem(`${LAST}${w.root}`, id);
+  };
+  const stamp = () => `${tick()}:${keysTick()}:${pullsTick()}`;
+  let read = stamp();
   const [fresh] = createRead(
     () => {
-      const w = at();
-      return w ? { ...w, tick: tick(), keys: keysTick(), done: pullsTick() } : null;
+      const [k, w, id] = [known(), at(), one()];
+      if (!k || !w || !id) return null;
+      const want = k.repos.filter((r) => id === ALL || idOf(r) === id);
+      return { root: w.root, roots: want.map((r) => r.root), stamp: stamp() };
     },
     async (w) => {
-      const roots = await repoRoots(w);
-      const list = await call<{ repos: RepoPulls[] }>("pulls.list", { roots, quiet }, 180_000);
+      const asked = w.stamp !== read;
+      read = w.stamp;
+      const list = (more: object) =>
+        call<{ repos: RepoPulls[] }>("pulls.list", { roots: w.roots, ...more }, 180_000);
+      if (!asked) {
+        // Read a moment ago: looked at again without asking the server.
+        const now = await list({ kept: true });
+        const young = (r: RepoPulls) => Date.now() - (r.at ?? 0) * 1000 < FRESH;
+        if (now.repos.every(young)) return { ...now, of: w.root };
+      }
+      const got = await list({ quiet });
       quiet = true;
-      return { ...list, of: w.root };
+      return { ...got, of: w.root };
     },
   );
   onMount(() => {
@@ -88,23 +136,17 @@ export function Pulls() {
   });
   // Another folder's list is never shown as this one's.
   const repos = createMemo(() => {
-    const here = at()?.root;
     const f = fresh.error ? undefined : fresh.latest;
-    if (f?.of === here) return f?.repos;
-    const k = kept.error ? undefined : kept.latest;
-    return k?.of === here ? k?.repos : undefined;
+    const now = new Map((f?.of === at()?.root ? f?.repos : [])?.map((r) => [idOf(r), r]));
+    return known()?.repos.map((r) => now.get(idOf(r)) ?? r);
   });
-  /** One repository alone; kept while the list is open. */
-  const [one, setOne] = createSignal("");
-  const chosen = () => (repos() ?? []).find((r) => `${r.server}/${r.repo}` === one());
-  const all = createMemo(() => {
-    const c = chosen();
-    return parts(c ? [c] : (repos() ?? []), filter());
-  });
+  const chosen = () => (repos() ?? []).find((r) => idOf(r) === one());
+  const inView = () => (one() === ALL ? (repos() ?? []) : [chosen() ?? []].flat());
+  const all = createMemo(() => parts(inView(), filter()));
   /** One line for each thing in the way, however many repositories it stops. */
   const troubles = createMemo(() => {
     const by = new Map<string, { t: Trouble; server: string; n: number; at: number | null }>();
-    for (const r of repos() ?? []) {
+    for (const r of inView()) {
       if (!r.problem) continue;
       const id = `${r.server} ${r.problem.message}`;
       const old = by.get(id);
@@ -145,7 +187,9 @@ export function Pulls() {
   const enter = () => {
     const ref = pullRef(filter());
     const [first] = all()[3]?.rows ?? [];
-    if (ref) void openPull(ref);
+    const c = chosen();
+    if (ref && !ref.repo && c) showPull({ ...c, number: ref.number });
+    else if (ref) void openPull(ref);
     else if (filter().trim() && first) go(first);
   };
 
@@ -191,6 +235,42 @@ export function Pulls() {
   return (
     <div class="home pulls">
       <div class="pull-bar">
+        <Choice
+          label="Repository"
+          value={one()}
+          none={repos() ? "Choose a repository" : "Looking…"}
+          choose={setOne}
+          options={[
+            ...(repos() ?? []).map((r) => ({
+              value: idOf(r),
+              label: r.repo,
+              meta: r.total ? String(r.total) : undefined,
+            })),
+            ...((repos()?.length ?? 0) > 1 ? [{ value: ALL, label: "All repositories" }] : []),
+          ]}
+        />
+        <button
+          type="button"
+          class="icon-btn"
+          title="New pull request"
+          aria-label="New pull request"
+          disabled={!repos()?.length}
+          onClick={fresher}
+        >
+          <Icon name="plus" size={16} />
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          title="Read again"
+          aria-label="Read the pull requests again"
+          disabled={fresh.loading || !one()}
+          onClick={refresh}
+        >
+          <Icon name="reload" size={16} />
+        </button>
+      </div>
+      <div class="pull-bar">
         <div class="fbox grow">
           <Icon name="search" size={14} />
           <input
@@ -202,58 +282,23 @@ export function Pulls() {
             onKeyDown={(e) => e.key === "Enter" && enter()}
           />
         </div>
-        <button
-          type="button"
-          class="icon-btn"
-          title="New pull request"
-          aria-label="New pull request"
-          disabled={!repos()?.length}
-          onClick={fresher}
-        >
-          <Icon name="plus" size={14} />
-        </button>
-        <button
-          type="button"
-          class="icon-btn"
-          title="Read again"
-          aria-label="Read the pull requests again"
-          disabled={fresh.loading}
-          onClick={refresh}
-        >
-          <Icon name="reload" size={14} />
-        </button>
       </div>
-      <Show when={(repos()?.length ?? 0) > 1}>
-        <div class="pull-bar">
-          <Choice
-            label="Repository"
-            value={one()}
-            choose={setOne}
-            options={[
-              { value: "", label: "All repositories" },
-              ...(repos() ?? []).map((r) => ({
-                value: `${r.server}/${r.repo}`,
-                label: r.repo,
-                meta: r.total ? String(r.total) : undefined,
-              })),
-            ]}
-          />
-        </div>
-      </Show>
-      <Show when={repos()?.length}>
+      <Show when={one()}>
         <div class="segmented pull-parts">
           <For each={all().map((x) => x.id)}>
             {(id) => (
               <button
                 type="button"
-                class="btn sm"
+                class="btn"
                 classList={{ on: shown() === id }}
                 aria-pressed={shown() === id}
                 title={all().find((x) => x.id === id)?.title}
                 onClick={() => setPicked(id)}
               >
                 <span class="truncate">{TABS[id][0]}</span>
-                <span class="meta num">{all().find((x) => x.id === id)?.total}</span>
+                <Show when={all().find((x) => x.id === id)?.total}>
+                  {(n) => <span class="meta num">{n()}</span>}
+                </Show>
               </button>
             )}
           </For>
@@ -292,12 +337,14 @@ export function Pulls() {
           </div>
         </Show>
         <Show
-          when={repos()?.length}
+          when={one()}
           fallback={
             <div class="view-empty">
-              {fresh.loading || kept.loading
-                ? "Looking for pull requests…"
-                : "No repository here has a server with pull requests."}
+              {kept.loading
+                ? "Looking for repositories…"
+                : repos()?.length
+                  ? "Choose a repository above, or open a file of one."
+                  : "No repository here has a server with pull requests."}
             </div>
           }
         >

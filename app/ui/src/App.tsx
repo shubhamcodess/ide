@@ -17,7 +17,7 @@ import { defineContext, pendingChord, resolveKeyDown, resolveKeyUp } from "./cor
 import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
 import { arrived, look, remember, setHere } from "./core/places";
-import { loadReview } from "./core/review";
+import { loadReview, reviewOf } from "./core/review";
 import { breakEdit, peek, session } from "./editor/debug";
 import { filesChanged, filesTick, gitTick, setActiveFile, work } from "./editor/state";
 import { StatusLine, TopStrip } from "./shell/Chrome";
@@ -38,6 +38,7 @@ import { Welcome } from "./views/welcome";
 
 const PHONE = "(max-width: 760px)";
 
+const ReviewBar = lazy(async () => ({ default: (await import("./views/reviewBar")).ReviewBar }));
 const SettingsPage = lazy(async () => ({ default: (await import("./views/prefs")).Settings }));
 
 const PAGES: Record<PageId, { title: string; view: Component }> = {
@@ -202,6 +203,9 @@ export default function App() {
     <div class="app" classList={{ phone: phone() }}>
       <TopStrip phone={phone()} />
       <TrustBar />
+      <Show when={reviewOf(ws()?.root)}>
+        <ReviewBar />
+      </Show>
       <main class="workarea">
         <Show when={ws()} fallback={page() ? <Page /> : <Welcome />}>
           {(w) => (

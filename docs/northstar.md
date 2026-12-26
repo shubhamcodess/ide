@@ -1848,6 +1848,8 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-250 | Every command has one place in one description of the menus; macOS gets its native bar from it, elsewhere a button in the top bar; keys belong to the page first (ADR-0091) | 2, 4 |
 | D-251 | One redrawn icon set with a soft second tone, and one finish sheet: a calm tone for what is chosen, inset round rows, slight blur behind what floats; none of it in high contrast (ADR-0091) | 2, 4 |
 | D-252 | A group is one panel; Services, Spring, Database, HTTP requests and the Git log have icons of their own; a double click on a tab gives its place the window; the finish is flat and calm, corners 4 to 8 px (ADR-0091, after the product owner tried it) | 2, 4 |
+| D-253 | A review has a bar of its own: back, progress, set up to run, finish; a + follows the mouse; one comment can be sent alone; run settings are copied into the review; pull requests are read for the repository one works in only (ADR-0092, after the product owner tried it) | 2, 4 |
+| D-254 | Terminal output without colours gets them where it is drawn: prompt and command, tables, ready counts, statuses, log levels, YAML and JSON. The shell and its programs see no change, only rows in view are read, what a program coloured stays; a switch turns it off. No wrapper around `kubectl` and nothing in the person's shell files | 2, 4 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -2056,6 +2058,7 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 - ✓ Configuration files and scripts in colour with their problems, XML and YAML formatted, encodings, Java to Kotlin (FA4, 2026-12-23). ✓ Keys, values and help for Kubernetes, workflows and OpenAPI (U6c part 4, 2026-12-26, ADR-0090). ○ Schema files of one's own.
 - ✓ Known security holes of libraries in build files (U6c part 4, 2026-12-26, ADR-0089).
 - ✓ Tool groups at both edges, a full menu bar (2026-12-26, ADR-0091).
+- ✓ Review bar, comments from the line, one comment sent alone, run settings copied into a review (2026-12-26, ADR-0092).
 - ○ Large files, minified files, binary files: graceful read-only views.
 - ○ An open tab whose file was deleted outside the app: mark it deleted (VS Code) or close it when clean (IntelliJ); today it shows a read error.
 - ✓ Found in daily use (2026-12-19), fixed 2026-12-20: Find usages gave no sign it was working; go to declaration on a declaration did nothing; the hover card read like a web page; unresolved Lombok annotations.

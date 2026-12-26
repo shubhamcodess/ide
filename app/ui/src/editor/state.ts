@@ -133,6 +133,8 @@ export const [guideLines, setGuideLines] = remembered("editor.guides", true);
 export const [readComments, setReadComments] = remembered("editor.comments", true);
 /** Markdown files as a page to read and write; off, their source. */
 export const [readPages, setReadPages] = remembered("editor.pages", true);
+/** Terminal output that has no colours of its own gets some. */
+export const [termTints, setTermTints] = remembered("terminal.colours", true);
 export const [treeLines, setTreeLines] = remembered("files.guides", true);
 /**
  * Saves by itself: a second after typing stops, and when the window or the tab

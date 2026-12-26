@@ -87,7 +87,7 @@ class Plus extends GutterMarker {
     const el = document.createElement("span");
     el.className = "talk-plus";
     el.textContent = "+";
-    el.title = "Comment on this line, or on the selected ones";
+    el.title = "Comment on this line; drag for several";
     return el;
   }
 }
@@ -124,9 +124,68 @@ export const canComment = (view: EditorView) => {
   return !!opts && !!untrack(opts.file);
 };
 
+/** From the + of one line, dragged over others or not; the lines it ends on are said. */
+function pull(view: EditorView, from: number, done: (at: Spot) => void) {
+  const doc = view.state.doc;
+  const first = doc.lineAt(from).number;
+  let last = first;
+  const move = (e: MouseEvent) => {
+    const y = Math.min(view.contentHeight - 1, Math.max(0, e.clientY - view.documentTop));
+    const n = doc.lineAt(view.lineBlockAtHeight(y).from).number;
+    if (n === last) return;
+    last = n;
+    const [a, b] = [doc.line(Math.min(first, last)), doc.line(Math.max(first, last))];
+    view.dispatch({ selection: { anchor: a.from, head: b.to } });
+  };
+  const up = () => {
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up);
+    if (view.state.doc !== doc) return;
+    done(
+      last === first
+        ? linesHere(view, from)
+        : { from: Math.min(first, last), to: Math.max(first, last) },
+    );
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", up);
+}
+
+/** The + shows beside the line under the mouse, wherever on the line that is. */
+const near = ViewPlugin.fromClass(
+  class {
+    at: Element | null = null;
+    show(el: Element | null) {
+      if (el === this.at && el?.classList.contains("near") !== false) return;
+      this.at?.classList.remove("near");
+      el?.classList.add("near");
+      this.at = el;
+    }
+  },
+  {
+    eventObservers: {
+      mousemove(e, view) {
+        const now = this.at?.getBoundingClientRect();
+        if (now && this.at?.isConnected && now.top <= e.clientY && e.clientY < now.bottom)
+          return this.show(this.at);
+        const all = view.dom.querySelectorAll(".cm-talk-gutter .cm-gutterElement");
+        for (const el of all) {
+          const box = el.getBoundingClientRect();
+          if (box.height && box.top <= e.clientY && e.clientY < box.bottom) return this.show(el);
+        }
+        this.show(null);
+      },
+      mouseleave() {
+        this.show(null);
+      },
+    },
+  },
+);
+
 export function talkMarks(opts: TalkOpts): Extension {
   return [
     boxes,
+    near,
     gutter({
       class: "cm-talk-gutter",
       lineMarker: () => PLUS,
@@ -134,8 +193,7 @@ export function talkMarks(opts: TalkOpts): Extension {
         mousedown(view, line, e) {
           e.preventDefault();
           if ((e as MouseEvent).button !== 0 || !untrack(opts.file)) return false;
-          const at = linesHere(view, line.from);
-          opts.add(at, quoted(view, at), false);
+          pull(view, line.from, (at) => opts.add(at, quoted(view, at), false));
           return true;
         },
       },

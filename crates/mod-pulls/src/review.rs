@@ -51,7 +51,13 @@ pub enum Item {
     /// The text of the review as a whole.
     Summary { id: String, body: String },
     /// Sending began; the review's id once the server gave one.
-    Attempt { id: String, review: Option<String> },
+    Attempt {
+        id: String,
+        review: Option<String>,
+        /// The drafts that were in it.
+        #[serde(default)]
+        ids: Vec<String>,
+    },
 }
 
 impl Item {

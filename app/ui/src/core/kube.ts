@@ -1,5 +1,7 @@
 /** Clusters as the window needs them: connections, what is looked at, ports that are forwarded. */
+
 import { createSignal } from "solid-js";
+import { freeTitle } from "../editor/terminal";
 import { askConfirm } from "./confirm";
 import { type Pod, plainly, type Work } from "./kubeText";
 import { openView, uid, ws } from "./layout";
@@ -159,7 +161,12 @@ export async function openShell(
     });
     openView("terminal", {
       where: "bottom",
-      props: { title, key: uid(), env: JSON.stringify(s.env), ...(run ? { run } : {}) },
+      props: {
+        title: freeTitle(title),
+        key: uid(),
+        env: JSON.stringify(s.env),
+        ...(run ? { run } : {}),
+      },
     });
   } catch (e) {
     failed(e);

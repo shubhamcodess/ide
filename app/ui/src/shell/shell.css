@@ -2,7 +2,7 @@
 .app {
   height: 100%;
   display: grid;
-  grid-template-rows: var(--topbar-h) auto minmax(0, 1fr) var(--statusbar-h);
+  grid-template-rows: var(--topbar-h) auto auto minmax(0, 1fr) var(--statusbar-h);
   background: var(--c-canvas);
 }
 .scrim {
@@ -1213,11 +1213,14 @@ body.dragging {
 .app > .trust-bar {
   grid-row: 2;
 }
-.app > .workarea {
+.app > .review-bar {
   grid-row: 3;
 }
-.app > .statusbar {
+.app > .workarea {
   grid-row: 4;
+}
+.app > .statusbar {
+  grid-row: 5;
 }
 /* The trust question, under the top bar until answered */
 .trust-bar {

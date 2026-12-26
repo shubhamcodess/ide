@@ -10,6 +10,7 @@ import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { holds } from "../core/places";
+import { reviewOf } from "../core/review";
 import { call } from "../core/rpc";
 import {
   again,
@@ -317,7 +318,9 @@ export function BranchButton() {
         >
           <span class="truncate fg2">{repoName(b().root)}</span>
           <Icon name="branch" size={13} />
-          <span class="truncate mono">{b().branch ?? "no branch"}</span>
+          <span class="truncate mono">
+            {b().branch ?? (reviewOf(b().root) ? `#${reviewOf(b().root)?.number}` : "no branch")}
+          </span>
           <Show when={b().behind || b().ahead}>
             <span class="meta num">
               {[b().behind ? `↓${b().behind}` : "", b().ahead ? `↑${b().ahead}` : ""]

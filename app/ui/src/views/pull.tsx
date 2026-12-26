@@ -15,7 +15,7 @@ import {
 } from "solid-js";
 import { failed, keysTick, remote } from "../core/access";
 import { ago } from "../core/estate";
-import { openFolder, openView, setViewProps } from "../core/layout";
+import { openFolder, openView, setViewProps, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { openWeb } from "../core/os";
@@ -329,7 +329,11 @@ export function PullView(props: ViewProps) {
         },
         180_000,
       );
-      openFolder(open.path, { name: `Review ${a.repo.split("/").pop()} #${number()}` });
+      openFolder(open.path, {
+        name: `Review ${a.repo.split("/").pop()} #${number()}`,
+        // A review opened from a review leads back to where the first one came from.
+        from: reviewOf(ws()?.root) ? ws()?.from : ws()?.id,
+      });
       await loadReview(open.path);
       showReview();
       openView("files", { singleton: true });

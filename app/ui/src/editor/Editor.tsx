@@ -1,6 +1,5 @@
 /** The editor view: an EditorSurface bound to one file of a root folder. */
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
-import "./ReviewViews";
 import { EditorTools } from "./EditorTools";
 import { saveFailed } from "./encoding";
 import {

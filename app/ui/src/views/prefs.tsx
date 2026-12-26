@@ -45,12 +45,14 @@ import {
   setReadComments,
   setReadPages,
   setStickyLines,
+  setTermTints,
   setTreeLines,
   setUsageCounts,
   setWhoAbove,
   setWhoAtLine,
   setWrapLines,
   stickyLinesOn,
+  termTints,
   treeLines,
   usageCounts,
   whoAbove,
@@ -388,6 +390,20 @@ export function Settings() {
           value={guideLines()}
           disabled={isLocked("ui.editor.guides")}
           onPick={setGuideLines}
+        />
+      ),
+    },
+    {
+      key: "ui.terminal.colours",
+      section: "Appearance",
+      title: "Colours for plain terminal output",
+      description:
+        "Prompts, tables, statuses and log levels. What a program colours itself stays as it is.",
+      control: () => (
+        <OnOff
+          value={termTints()}
+          disabled={isLocked("ui.terminal.colours")}
+          onPick={setTermTints}
         />
       ),
     },

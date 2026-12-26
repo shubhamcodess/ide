@@ -36,6 +36,8 @@ export interface Review {
   new_commits: number;
   /** The newer commits change what running the code does. */
   newer_risky: boolean;
+  /** The repository's own folder. */
+  home: string;
   /** Files the person changed in the copy. */
   changed: number;
   files: ReviewFile[];
@@ -182,7 +184,7 @@ export function showReview() {
   if (r)
     openView("review", {
       singleton: true,
-      where: "right",
+      where: "left",
       props: { title: `Review #${r.number}` },
     });
 }
