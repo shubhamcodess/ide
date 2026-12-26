@@ -1888,3 +1888,50 @@ button.say-piece:hover {
   gap: var(--sp-3);
   min-height: 28px;
 }
+.rules {
+  flex: 1;
+  min-height: 0;
+  padding: var(--sp-3) var(--sp-5) var(--sp-5);
+}
+.rules-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+}
+.rules-head > p {
+  max-width: 90ch;
+  margin: 0;
+}
+.rules-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin: var(--sp-2) 0;
+}
+.rules-part {
+  max-width: 100ch;
+  padding: var(--sp-3) 0;
+  border-top: var(--line-w) solid var(--c-line);
+}
+.rules-part > header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.rules-part h3 {
+  margin: 0;
+  font-size: var(--fs-3);
+  font-weight: 600;
+}
+.agents-lines {
+  display: block;
+  height: auto;
+  min-height: 48px;
+  padding: var(--sp-2) var(--sp-4);
+  width: calc(100% - 2 * var(--sp-4));
+  margin: 0 var(--sp-4) var(--sp-3);
+  resize: vertical;
+}
+.agents-number {
+  width: 84px;
+}

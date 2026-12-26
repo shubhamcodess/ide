@@ -544,6 +544,44 @@ pub(crate) fn handed(bridge: &[String], chat: &str) -> Value {
     json!([{ "name": SERVER, "command": program, "args": args, "env": [] }])
 }
 
+/// Servers of others for a session (ADR-0104): each under its own name, all
+/// through our program, so that every agent can use every kind of them.
+pub(crate) fn others(bridge: &[String], chat: &str, agent: &str, names: &[String]) -> Vec<Value> {
+    let Some((program, first)) = bridge.split_first() else {
+        return Vec::new();
+    };
+    names
+        .iter()
+        .map(|n| {
+            let mut args = first.to_vec();
+            args.extend(
+                ["mcp", "--session", chat, "--agent", agent, "--server", n].map(str::to_owned),
+            );
+            json!({ "name": n, "command": program, "args": args, "env": [] })
+        })
+        .collect()
+}
+
+/// Which of them a session gets.
+pub(crate) async fn wanted(ctx: &ModuleContext, agent: &str, roots: &[PathBuf]) -> Vec<String> {
+    let ask = json!({ "agent": agent, "roots": roots });
+    match ctx.invoke("mcp.handed", ask).await {
+        Ok(v) => serde_json::from_value(v["servers"].clone()).unwrap_or_default(),
+        Err(e) => {
+            tracing::debug!(error = %e, "no MCP servers of others for this session");
+            Vec::new()
+        }
+    }
+}
+
+/// Tells that a session, or an agent, uses them no more: some agents end our
+/// program without a word.
+pub(crate) async fn left(ctx: &ModuleContext, who: Value) {
+    if let Err(e) = ctx.invoke("mcp.left", who).await {
+        tracing::debug!(error = %e, "nobody keeps MCP servers");
+    }
+}
+
 /// The program that speaks MCP for us, and how it finds this daemon.
 pub(crate) fn bridge(ctx: &ModuleContext) -> Vec<String> {
     let Ok(me) = std::env::current_exe() else {
@@ -576,6 +614,20 @@ pub(crate) fn ours(name: &str) -> Option<&'static Tool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn servers_of_others_go_through_our_program() {
+        let bridge = ["/opt/ide/daemon", "--home", "/h"].map(str::to_owned);
+        let names = ["jira".to_owned()];
+        assert_eq!(
+            others(&bridge, "c1", "claude", &names),
+            [json!({
+                "name": "jira", "command": "/opt/ide/daemon", "env": [],
+                "args": ["--home", "/h", "mcp", "--session", "c1", "--agent", "claude", "--server", "jira"],
+            })]
+        );
+        assert!(others(&[], "c1", "claude", &names).is_empty());
+    }
 
     #[test]
     fn a_setting_lets_no_more_than_it_says() {

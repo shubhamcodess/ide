@@ -118,6 +118,35 @@ describe("tools in their groups", () => {
     expect(seen()).toEqual(["left", "main", "bottom"]);
   });
 
+  it("bring back only what filling the window sent away", () => {
+    const seen = () =>
+      stacks(here().layout)
+        .filter((x) => x.views.length > 0 && shows(here(), x))
+        .map((x) => x.id);
+    openView("editor", { props: { root: "/pretend", path: "A.java" }, where: "main" });
+    openView("kube", { singleton: true });
+    for (const id of seen()) if (id !== "main") toggleStack(id);
+    // With nothing beside it, a panel that was open long ago stays closed.
+    fillWindow("main");
+    fillWindow("main");
+    expect(seen()).toEqual(["main"]);
+    toggleStack("bottom");
+    for (const id of ["main", "bottom"]) {
+      fillWindow(id);
+      expect(seen()).toEqual([id]);
+      fillWindow(id);
+      expect(seen()).toEqual(["main", "bottom"]);
+    }
+    toggleStack("bottom");
+    toggleStack("left");
+    fillWindow("main");
+    fillWindow("main");
+    expect(seen()).toEqual(["left", "main"]);
+    toggleStack("left");
+    fillWindow("main");
+    expect(seen()).toEqual(["main"]);
+  });
+
   it("read only what makes sense of what is stored", () => {
     expect(choiceFrom({ off: ["kube", "nothing", 3], own: "x" })).toEqual({
       off: ["kube"],

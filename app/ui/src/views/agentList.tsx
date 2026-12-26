@@ -493,6 +493,17 @@ function Foot() {
         ...(items.length
           ? items
           : [{ label: "No instruction file yet", disabled: true, reason: "AGENTS.md is one" }]),
+        "-",
+        {
+          label: "What they are told",
+          run: () =>
+            void Promise.all([import("./agentActivity"), import("../core/tools")]).then(
+              ([a, t]) => {
+                a.showPart("rules");
+                t.openTool("activity");
+              },
+            ),
+        },
       ],
       { above: b.top - 3, back: el },
     );

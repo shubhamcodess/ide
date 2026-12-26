@@ -16,7 +16,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | dirs | per-OS data directory | MIT/Apache-2.0 |
 | semver | plugin API compatibility | MIT/Apache-2.0 |
 | async-trait | object-safe async `Module` trait | MIT/Apache-2.0 |
-| getrandom | API session token, made-up values in requests | MIT/Apache-2.0 |
+| getrandom | API session token, made-up values in requests, PKCE of a sign-in to an MCP server | MIT/Apache-2.0 |
 | tokio-tungstenite | local WebSocket API; `daemon mcp` and `daemon hook` speak to the running daemon with it | MIT |
 | futures-util | stream/sink helpers for the WebSocket API, in the server and in the bridge | MIT/Apache-2.0 |
 | keyring | OS keychain access | MIT/Apache-2.0 |
@@ -26,7 +26,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | nix (Unix) | signals to process groups, setpgid; the addresses of this computer (`net`, for sharing the address of an application); closing inherited files in children (`fs`) | MIT |
 | rlimit (Unix) | per-process memory cap | MIT |
 | win32job (Windows) | Job Objects for tree kill and memory caps | MIT |
-| ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog, tool downloads, the Schema Registry and HTTP requests to applications or any address; OS TLS for corporate CAs | MIT/Apache-2.0 |
+| ureq (native-tls, gzip) | small blocking HTTP client for the GitHub catalog, tool downloads, the Schema Registry HTTP requests to applications or any address, and MCP servers over HTTP; OS TLS for corporate CAs | MIT/Apache-2.0 |
 | sha2 | SHA-256 of downloaded JDKs, language servers and the Java debugger (ADR-0017, ADR-0025); class-data archive names per classpath (ADR-0024) | MIT/Apache-2.0 |
 | flate2 (zlib-rs) | gzip for `.tar.gz` tool archives; pure-Rust backend, shared with zip | MIT/Apache-2.0 |
 | zstd (no default features) | pieces of local history compressed (ADR-0086); its C library is built for rdkafka already | MIT (library: BSD-3-Clause) |

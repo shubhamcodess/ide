@@ -586,6 +586,7 @@ impl Inner {
         // ACP has no shutdown request; closing the pipes and the process
         // tree is the way out.
         a.peer().stop(ctx, false).await;
+        serve::left(ctx, json!({ "agent": id })).await;
         true
     }
 
@@ -1638,6 +1639,9 @@ impl Module for AiModule {
                     "kube.*",
                     "history.*",
                     "terminal.*",
+                    // Servers of others (ADR-0104).
+                    "mcp.handed",
+                    "mcp.left",
                 ]),
             },
             contributes: plugin_sdk::Contributes {

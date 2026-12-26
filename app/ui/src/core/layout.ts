@@ -192,6 +192,8 @@ export const shows = (w: Workspace, s: StackNode) => !folded() && placed(w, s);
 /** Something in this stack is to be seen: another one gives the window back. */
 function show(w: Workspace, id: string) {
   if (w.full && !areaOf(w.layout, w.full).some((s) => s.id === id)) w.full = undefined;
+  // With a panel back the centre no longer fills the window: nothing to bring back.
+  if (canHide(w.layout, id)) w.away = undefined;
   foldWork(false);
 }
 
@@ -212,7 +214,11 @@ export function fillWindow(id = ws()?.focus ?? "main") {
     if (open.length) {
       w.away = open.map((s) => s.id);
       for (const s of open) s.hidden = true;
-    } else for (const s of sides) if (w.away?.includes(s.id)) s.hidden = false;
+    } else {
+      // Only what this sent away; what one closed oneself stays closed.
+      for (const s of sides) if (w.away?.includes(s.id)) s.hidden = false;
+      w.away = undefined;
+    }
     w.full = undefined;
     w.focus = id;
   });
@@ -456,6 +462,7 @@ export function tuck(id: string, away: boolean): boolean {
   if (!area.some((s) => s.views.length > 0 && !!s.hidden !== away)) return false;
   update((d) => {
     for (const s of areaOf(d.layout, id)) s.hidden = away;
+    if (!away) d.away = undefined;
     if (away && area.some((s) => s.id === d.focus)) d.focus = "main";
   });
   return true;

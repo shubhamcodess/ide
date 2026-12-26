@@ -1,0 +1,41 @@
+[package]
+name = "mod-mcp"
+description = "Built-in module: MCP servers of others for every agent: one list, one connection to each, stdio, Streamable HTTP and the older SSE, sign-in, what an organisation allows, and what was called."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+core-fetch.workspace = true
+core-ledger.workspace = true
+core-lsp.workspace = true
+core-product.workspace = true
+core-state.workspace = true
+getrandom.workspace = true
+plugin-sdk.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+core-kernel = { path = "../core-kernel" }
+core-secrets.workspace = true
+core-settings.workspace = true
+tempfile.workspace = true
+
+[[bin]]
+# A small MCP server on stdin and stdout for this crate's tests. Not shipped.
+name = "mcp-test-server"
+path = "tests/support/server.rs"
+test = false
+doc = false
+
+[lints]
+workspace = true

@@ -192,6 +192,9 @@ async fn run(args: Args) -> Result<(), String> {
     let (kube, kube_projectors) = mod_kube::KubeModule::bundle();
     config.modules.push(kube);
     config.projectors.extend(kube_projectors);
+    let (mcp, mcp_projectors) = mod_mcp::McpModule::bundle();
+    config.modules.push(mcp);
+    config.projectors.extend(mcp_projectors);
     let kernel = Kernel::start(config).await.map_err(|e| e.to_string())?;
     if let Some(ep) = kernel.endpoint() {
         tracing::info!(url = %ep.url, file = %kernel.endpoint_path().display(), "API listening");

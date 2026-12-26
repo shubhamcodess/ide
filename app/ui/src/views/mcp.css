@@ -1,0 +1,186 @@
+.mcp {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.mcp-list {
+  flex: 1;
+  min-width: 0;
+}
+.mcp-row {
+  gap: var(--sp-3);
+  min-height: 30px;
+}
+.mcp-row.dim > :not(.switch),
+.mcp-tool.dim > .grow {
+  opacity: 0.55;
+}
+.mcp-theirs {
+  cursor: default;
+}
+.mcp-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 104px;
+  color: var(--c-fg-2);
+}
+.mcp-state > i {
+  width: 7px;
+  height: 7px;
+  margin: 0 1.5px;
+  border: 1.5px solid var(--c-fg-3);
+  border-radius: 50%;
+}
+.mcp-state.on > i {
+  border-color: var(--c-ok);
+  background: var(--c-ok);
+}
+.mcp-state.bad {
+  color: var(--c-danger);
+}
+.mcp-state.warn {
+  color: var(--c-warn);
+}
+.mcp-state:is(.bad, .warn) > i {
+  border-color: currentcolor;
+  background: currentcolor;
+}
+.mcp-name {
+  flex: none;
+  width: 130px;
+}
+.mcp-row > .grow {
+  flex: 1 1 0;
+  min-width: 40px;
+}
+.mcp-kind {
+  flex: none;
+  width: 56px;
+}
+.mcp-of {
+  flex: 0 1 230px;
+}
+.mcp-users {
+  display: inline-flex;
+  flex: none;
+  justify-content: flex-end;
+  min-width: 32px;
+  gap: var(--sp-1);
+}
+.mcp-num {
+  flex: none;
+  min-width: 56px;
+  text-align: right;
+}
+.mcp-head {
+  margin: var(--sp-5) var(--sp-6) var(--sp-2);
+  font-size: var(--fs-2);
+  font-weight: 600;
+  color: var(--c-fg-2);
+}
+.mcp-why,
+.mcp-log {
+  margin: var(--sp-2) 0;
+  font: var(--fs-2) / 1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mcp-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+.mcp-links > .btn {
+  max-width: 100%;
+}
+.mcp-tabs {
+  margin: var(--sp-3) 0;
+}
+.mcp-tool {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0;
+  border-top: var(--line-w) solid var(--c-line);
+}
+.mcp-tool > .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mcp-about {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.mcp-calls {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mcp-calls > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-3);
+  min-height: 26px;
+}
+.mcp-calls > li > .grow {
+  min-width: 80px;
+}
+.mcp-calls p {
+  flex-basis: 100%;
+  margin: 0 0 var(--sp-2);
+  overflow-wrap: anywhere;
+}
+.mcp-form textarea {
+  width: 100%;
+  resize: vertical;
+}
+.mcp-pairs {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: start;
+}
+.mcp-pair {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+}
+.mcp-pair > :first-child {
+  flex: 0 1 180px;
+}
+.mcp-for {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+}
+.mcp-said {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-5);
+  white-space: pre-wrap;
+}
+.mcp-form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.mcp-form > .scroll {
+  flex: 1;
+  min-height: 0;
+}
+.mcp-ask {
+  margin: 0 var(--sp-4) var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius);
+}
+.mcp-ask p {
+  margin: 0 0 var(--sp-2);
+}

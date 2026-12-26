@@ -60,6 +60,7 @@ U0–U8.
 | `mod-db` | built-in module: databases of the services found from their settings, runs and containers or written by hand; tables, views, routines, triggers and the rest from the catalogue of each engine, pages of rows, queries in a read-only session, exports in the background (ADR-0084), changes as statements in one transaction with a guard for production; one small helper JVM with the project's own JDBC driver, gone when idle (ADR-0082); Flyway and Liquibase files and what of them has run (ADR-0083) |
 | `mod-containers` | built-in module: any Docker-API engine (Podman, Docker Engine, Colima, WSL2, remote over mTLS) found or started on demand and stopped when idle, a setup assistant, container profiles with caps and loopback ports, readiness, logs, exec, stats, image pulls with registry logins, a compose subset, containers in run groups |
 | `mod-kube` | built-in module: Kubernetes through the person's own `kubectl`, read only: connections kept under a name, workloads and pods live while somebody looks, logs, describe, config, events, ports forwarded to this computer (ADR-0088). Setting `kube.kubectl` for one that is not found by itself |
+| `mod-mcp` | built-in module: MCP servers of others for every agent, as programs, over Streamable HTTP or SSE, with sign-in, limits, history and one shared connection (ADR-0104) |
 | `core-kernel` | boots and wires the services, single writer, API methods |
 | `app/daemon` | the daemon binary |
 

@@ -22,6 +22,8 @@ mod unpack;
 #[cfg(feature = "test-server")]
 pub mod test_server;
 
+pub mod programs;
+
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;

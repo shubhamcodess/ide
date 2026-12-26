@@ -37,6 +37,9 @@ struct Asked {
     hook: bool,
     home: Option<PathBuf>,
     session: Option<String>,
+    /// A server of others to speak for, and for which agent.
+    server: Option<String>,
+    agent: Option<String>,
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Option<Result<Asked, String>> {
@@ -47,6 +50,8 @@ fn parse(args: impl Iterator<Item = String>) -> Option<Result<Asked, String>> {
         match a.as_str() {
             "--home" => out.home = args.next().map(Into::into),
             "--session" if what.is_some() => out.session = args.next(),
+            "--server" if what.is_some() => out.server = args.next(),
+            "--agent" if what.is_some() => out.agent = args.next(),
             "mcp" | "hook" if what.is_none() => what = Some(a),
             _ if what.is_none() => return None,
             other => return Some(Err(format!("unknown argument `{other}`"))),
@@ -72,7 +77,7 @@ pub(crate) fn asked() -> Option<ExitCode> {
             if a.hook {
                 hook(&line, a.session).await
             } else {
-                mcp(line, a.session).await
+                mcp(line, a).await
             }
         })
     });
@@ -193,9 +198,14 @@ impl Line {
 /// Writes one message a line.
 type Out = mpsc::UnboundedSender<Value>;
 
-async fn mcp(line: Arc<Line>, session: Option<String>) -> Result<(), String> {
+async fn mcp(line: Arc<Line>, a: Asked) -> Result<(), String> {
     let folder = std::env::current_dir().ok();
-    let who = json!({ "session": session, "folder": folder });
+    let mut who = json!({ "session": a.session, "folder": folder });
+    let theirs = a.server.is_some();
+    if theirs {
+        who["server"] = json!(a.server);
+        who["agent"] = json!(a.agent);
+    }
     let (out, mut to_write) = mpsc::unbounded_channel::<Value>();
     let writer = tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();
@@ -209,7 +219,19 @@ async fn mcp(line: Arc<Line>, session: Option<String>) -> Result<(), String> {
     });
     let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
     let mut works: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
-    while let Some(text) = lines.next_line().await.map_err(|e| e.to_string())? {
+    let told_to_end = asked_to_end();
+    tokio::pin!(told_to_end);
+    let mut killed = false;
+    loop {
+        // Some agents close the line, others end the process.
+        let next = tokio::select! {
+            l = lines.next_line() => l.map_err(|e| e.to_string())?,
+            () = &mut told_to_end => {
+                killed = true;
+                None
+            }
+        };
+        let Some(text) = next else { break };
         if text.trim().is_empty() {
             continue;
         }
@@ -231,16 +253,105 @@ async fn mcp(line: Arc<Line>, session: Option<String>) -> Result<(), String> {
             continue; // An answer; nothing was asked.
         }
         let id = m["id"].to_string();
-        let work = answer(Arc::clone(&line), who.clone(), m, method, out.clone());
-        works.insert(id, tokio::spawn(work));
+        let (line, who, out) = (Arc::clone(&line), who.clone(), out.clone());
+        works.insert(
+            id,
+            tokio::spawn(async move {
+                if theirs {
+                    pass(&line, who, m, &method, &out).await;
+                } else {
+                    answer(line, who, m, method, out).await;
+                }
+            }),
+        );
     }
     // The agent closed the line: nobody reads any more.
     for w in works.into_values() {
         w.abort();
     }
     drop(out);
+    if theirs {
+        let gone = line.invoke("mcp.left", who);
+        let _ = tokio::time::timeout(Duration::from_secs(2), gone).await;
+    }
     let _ = tokio::time::timeout(Duration::from_secs(1), writer).await;
+    if killed {
+        // Something may still wait for a line to read.
+        std::process::exit(0);
+    }
     Ok(())
+}
+
+/// Ends when somebody wants this process to end.
+async fn asked_to_end() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let (Ok(mut term), Ok(mut hang)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::hangup()),
+        ) {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = hang.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Says from time to time that a call goes on, until it is done.
+async fn alive<T>(work: impl Future<Output = T>, token: &Value, out: &Out) -> T {
+    tokio::pin!(work);
+    let mut n = 0_u64;
+    loop {
+        tokio::select! {
+            r = &mut work => return r,
+            () = tokio::time::sleep(SIGN_OF_LIFE) => {
+                n += 1;
+                if !token.is_null() {
+                    let _ = out.send(json!({
+                        "jsonrpc": "2.0", "method": "notifications/progress",
+                        "params": { "progressToken": token, "progress": n, "message": "working, or waiting for the user" },
+                    }));
+                }
+            }
+        }
+    }
+}
+
+/// Passes a message for a server of others on, and its answer back.
+async fn pass(line: &Line, mut ask: Value, m: Value, method: &str, out: &Out) {
+    let id = &m["id"];
+    if method == "ping" {
+        let _ = out.send(json!({ "jsonrpc": "2.0", "id": id, "result": {} }));
+        return;
+    }
+    let mut params = m["params"].clone();
+    let token = params["_meta"]["progressToken"].clone();
+    // What the agent tells us is not for them.
+    if let Some(p) = params.as_object_mut() {
+        p.remove("_meta");
+    }
+    ask["method"] = json!(method);
+    ask["params"] = params;
+    let r = alive(line.invoke("mcp.forward", ask), &token, out).await;
+    let _ = out.send(match r {
+        Ok(mut v) if v["error"].is_object() => {
+            json!({ "jsonrpc": "2.0", "id": id, "error": v["error"].take() })
+        }
+        Ok(mut v) => {
+            let mut result = v["result"].take();
+            if method == "initialize" {
+                let asked = m["params"]["protocolVersion"].as_str();
+                result["protocolVersion"] = json!(version(asked.unwrap_or_default()));
+            }
+            json!({ "jsonrpc": "2.0", "id": id, "result": result })
+        }
+        Err(e) => refuse(id, -32603, &e),
+    });
 }
 
 fn refuse(id: &Value, code: i64, message: &str) -> Value {
@@ -283,26 +394,11 @@ async fn call(line: &Line, mut who: Value, params: &Value, out: &Out) -> Result<
     // Claude Code says which step of its session this is.
     who["step"] = params["_meta"]["claudecode/toolUseId"].clone();
     let work = line.invoke("ai.tools.call", who);
-    tokio::pin!(work);
-    let token = &params["_meta"]["progressToken"];
-    let mut n = 0_u64;
-    loop {
-        tokio::select! {
-            r = &mut work => return Ok(match r {
-                Ok(v) => told(v["text"].as_str().unwrap_or_default(), v["failed"] == true),
-                Err(e) => told(&e, true),
-            }),
-            () = tokio::time::sleep(SIGN_OF_LIFE) => {
-                n += 1;
-                if !token.is_null() {
-                    let _ = out.send(json!({
-                        "jsonrpc": "2.0", "method": "notifications/progress",
-                        "params": { "progressToken": token, "progress": n, "message": "working, or waiting for the user" },
-                    }));
-                }
-            }
-        }
-    }
+    let r = alive(work, &params["_meta"]["progressToken"], out).await;
+    Ok(match r {
+        Ok(v) => told(v["text"].as_str().unwrap_or_default(), v["failed"] == true),
+        Err(e) => told(&e, true),
+    })
 }
 
 // ----------------------------------------------------------------------- hook

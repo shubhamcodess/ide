@@ -1149,6 +1149,7 @@ dependencies = [
  "mod-kube",
  "mod-localhistory",
  "mod-lsp",
+ "mod-mcp",
  "mod-moves",
  "mod-pulls",
  "mod-requests",
@@ -3467,6 +3468,32 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "mod-mcp"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "core-fetch",
+ "core-kernel",
+ "core-ledger",
+ "core-lsp",
+ "core-product",
+ "core-secrets",
+ "core-settings",
+ "core-state",
+ "getrandom 0.3.4",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "tracing",
+ "ureq",
 ]
 
 [[package]]

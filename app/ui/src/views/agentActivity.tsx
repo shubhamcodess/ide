@@ -3,7 +3,17 @@
  * (ADR-0097): each file, command and question as a row, and what came of the
  * chosen one beside it. The sessions tell it; nothing is kept twice.
  */
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from "solid-js";
 import {
   isHere,
   loadAccounts,
@@ -54,7 +64,58 @@ const open = (d: Deed) => {
   else openSession(d.chat);
 };
 
+/** What is shown: what agents did, the servers they use, what they are told. */
+const [part, setPart] = createSignal<"work" | "mcp" | "rules">("work");
+export const showPart = (p: ReturnType<typeof part>) => void setPart(p);
+const Servers = lazy(() => import("./mcp").then((m) => ({ default: m.McpServers })));
+const Rules = lazy(() => import("./agentRules").then((m) => ({ default: m.AgentRules })));
+
+function Parts() {
+  return (
+    <span class="kafka-tabs">
+      <For
+        each={
+          [
+            ["work", "What they did"],
+            ["mcp", "MCP servers"],
+            ["rules", "Instructions"],
+          ] as const
+        }
+      >
+        {([id, label]) => (
+          <button
+            type="button"
+            class="find-toggle"
+            classList={{ on: part() === id }}
+            aria-pressed={part() === id}
+            onClick={() => setPart(id)}
+          >
+            {label}
+          </button>
+        )}
+      </For>
+    </span>
+  );
+}
+
 export function Activity() {
+  return (
+    <Show when={part() !== "work"} fallback={<Work />}>
+      <div class="activity">
+        <div class="hier-head spring-head">
+          <Parts />
+        </div>
+        <Suspense>
+          <Show when={part() === "mcp"} fallback={<Rules />}>
+            <Servers />
+          </Show>
+        </Suspense>
+      </div>
+    </Show>
+  );
+}
+
+function Work() {
   let list: HTMLDivElement | undefined;
   const [sort, setSort] = createSignal<Sort | "bad" | "">("");
   const [words, setWords] = createSignal("");
@@ -123,6 +184,7 @@ export function Activity() {
   return (
     <div class="activity">
       <div class="hier-head spring-head">
+        <Parts />
         <button
           type="button"
           class="find-toggle"

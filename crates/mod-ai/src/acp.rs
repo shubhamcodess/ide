@@ -721,13 +721,20 @@ impl Agent {
     }
 
     /// Where a session works, as the protocol says it.
-    fn place(&self, chat: &str) -> Result<Value, PluginError> {
+    async fn place(&self, chat: &str) -> Result<Value, PluginError> {
         let (root, also, read_only) = self.shared.store.need(chat, |c| {
             (c.about.root.clone(), c.about.also.clone(), c.read_only)
         })?;
         let mut place = json!({ "cwd": root, "mcpServers": [] });
         if !read_only {
             self.lend(chat, &mut place);
+            let mut roots = vec![root];
+            roots.extend(also.iter().cloned());
+            let shared = &self.shared;
+            let names = serve::wanted(&shared.ctx, &shared.agent, &roots).await;
+            if let Some(list) = place["mcpServers"].as_array_mut() {
+                list.extend(serve::others(&self.bridge, chat, &shared.agent, &names));
+            }
         }
         if !also.is_empty() && self.takes_folders() {
             place["additionalDirectories"] = json!(also);
@@ -879,7 +886,7 @@ impl Agent {
         let store = &self.shared.store;
         let (known, fork) =
             store.need(chat, |c| (c.about.session.clone(), c.about.fork.clone()))?;
-        let place = self.place(chat)?;
+        let place = self.place(chat).await?;
         if let Some(from) = fork.filter(|_| self.can("/sessionCapabilities/fork")) {
             let mut ask = place.clone();
             ask["sessionId"] = json!(from.session);
@@ -1286,7 +1293,33 @@ impl Agent {
     /// Forgets a chat (ACP v1 has no close; a running turn is cancelled).
     pub(crate) fn end(&self, chat: &str) {
         let _ = self.cancel(chat);
-        lock(&self.shared.by_session).retain(|_, c| c != chat);
+        let mut mine = Vec::new();
+        lock(&self.shared.by_session).retain(|id, c| {
+            let of = c == chat;
+            if of {
+                mine.push(id.clone());
+            }
+            !of
+        });
+        // Otherwise it holds the programs of the session until it ends itself.
+        if !self.can("/sessionCapabilities/close") {
+            mine.clear();
+        }
+        let peer = Arc::clone(&self.peer);
+        let (ctx, chat) = (self.shared.ctx.clone(), chat.to_owned());
+        tokio::spawn(async move {
+            serve::left(&ctx, json!({ "session": chat })).await;
+            for id in mine {
+                let ask = json!({ "sessionId": id });
+                if let Err(e) = peer
+                    .client
+                    .request("session/close", ask, REQUEST_TIMEOUT)
+                    .await
+                {
+                    tracing::debug!(error = %e, "a session was not closed");
+                }
+            }
+        });
     }
 
     /// The process is gone: nobody waits for an answer. The sessions stay.
