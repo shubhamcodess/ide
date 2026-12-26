@@ -87,6 +87,8 @@ export interface Session {
   chat: string;
   agent: string;
   root: string;
+  /** Folders it works in besides. */
+  also?: string[];
   title: string;
   created: number;
   used: number;
@@ -97,7 +99,7 @@ export interface Session {
   state: State;
   ended: string | null;
   error: string | null;
-  /** Below the root, with changes not kept or undone yet. */
+  /** With changes not kept or undone yet: below the root, or whole paths elsewhere. */
   files: string[];
   edits: number;
   want: Record<string, unknown>;
@@ -132,16 +134,43 @@ export function stateWord(s: Session): string {
     }[s.state] ?? s.state
   );
 }
+const nameAt = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+/** Every folder it works in, the first one first. */
+export const rootsOf = (s: Pick<Session, "root" | "also">) => [s.root, ...(s.also ?? [])];
+export const projectsOf = (s: Pick<Session, "root" | "also">) => rootsOf(s).map(nameAt);
+/** "shop", "shop and prices", "shop and 2 more". */
+export function sayProjects(names: readonly string[]): string {
+  const [first = "", second] = names;
+  if (!second) return first;
+  return `${first} and ${names.length > 2 ? `${names.length - 1} more` : second}`;
+}
+/** The whole path of a file a session speaks of. */
+export const pathIn = (s: Pick<Session, "root">, file: string) =>
+  /^([\\/]|[A-Za-z]:)/.test(file) ? file : `${s.root}/${file}`;
+
+/** A file as a person reads it: of another project, with that project's name before it. */
+export function shownPath(s: Pick<Session, "root" | "also">, file: string): string {
+  const of = (s.also ?? []).find((r) => file.startsWith(`${r}/`) || file.startsWith(`${r}\\`));
+  return of ? `${nameAt(of)}/${file.slice(of.length + 1)}` : file;
+}
+
 const DAY = 86_400_000;
-/** The parts of the list: who needs the person, who works, and the rest by day. */
+/**
+ * The parts of the list: who needs the person, who works, those that were
+ * pinned, and the rest by day or by project.
+ */
 export function groupsOf(
   list: readonly Session[],
   now: number,
+  by: "day" | "project" = "day",
+  pinned: readonly string[] = [],
 ): { title: string; list: Session[] }[] {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   const part = (s: Session) => {
     if (s.state === "asks") return "Asks you";
     if (s.running) return "At work";
+    if (pinned.includes(s.chat)) return "Pinned";
+    if (by === "project") return nameAt(s.root);
     if (s.used >= midnight) return "Today";
     if (s.used >= midnight - DAY) return "Yesterday";
     return s.used >= midnight - 6 * DAY ? "This week" : "Earlier";
@@ -153,7 +182,11 @@ export function groupsOf(
     if (have) have.push(s);
     else out.set(title, [s]);
   }
-  return [...out].map(([title, list]) => ({ title, list }));
+  const first = ["Asks you", "At work", "Pinned"];
+  const rank = (t: string) => (first.indexOf(t) + 1 || 9) - 1;
+  return [...out]
+    .map(([title, list]) => ({ title, list }))
+    .sort((a, b) => rank(a.title) - rank(b.title));
 }
 
 const RANK: Record<string, number> = { asks: 0, works: 1 };
@@ -162,7 +195,7 @@ export const inOrder = (list: readonly Session[]) =>
   [...list].sort((a, b) => (RANK[a.state] ?? 2) - (RANK[b.state] ?? 2) || b.used - a.used);
 
 export function fits(s: Session, query: string, agentName: string): boolean {
-  const all = `${s.title} ${agentName} ${s.root.split(/[\\/]/).pop()} ${s.files.join(" ")}`;
+  const all = `${s.title} ${agentName} ${projectsOf(s).join(" ")} ${s.files.join(" ")}`;
   const hay = all.toLowerCase();
   return query
     .toLowerCase()

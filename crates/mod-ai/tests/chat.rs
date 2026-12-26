@@ -535,3 +535,116 @@ async fn a_setting_answers_and_accounts_keep_to_their_place() {
     assert_eq!(work.unwrap()["running"], true);
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_works_in_several_folders_and_plans_are_told() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let log = policy(&base, 0, "");
+    let file = base.join("home/settings/policy.toml");
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    let env = format!(
+        "env = {{ AI_TEST_LOG = {} }}",
+        serde_json::to_string(&log.to_string_lossy()).unwrap()
+    );
+    let server = serde_json::to_string(SERVER).unwrap();
+    text.push_str(&format!(
+        "\n[settings.ai.agents.many]\ncommand = [{server}, \"acp\", \"resume\"]\n{env}\n\
+         \n[settings.ai.agents.pilot]\nkind = \"copilot\"\ncommand = [{server}, \"acp\"]\n{env}\n"
+    ));
+    std::fs::write(&file, text).unwrap();
+    let (java, kotlin, third) = (
+        repo(&base, "orders"),
+        repo(&base, "prices"),
+        repo(&base, "web"),
+    );
+    write(&kotlin, "Price.kt", "a old b\n");
+    git(&kotlin, &["add", "."]);
+    git(&kotlin, &["commit", "-m", "x"]);
+    let k = start(&base).await;
+
+    let c = call(
+        &k,
+        "ai.chat.start",
+        json!({ "agent": "many", "root": java, "also": [kotlin, kotlin, java] }),
+    )
+    .await;
+    let chat = c["chat"].as_str().unwrap().to_owned();
+    let words = format!("edit {}", kotlin.join("Price.kt").display());
+    call(&k, "ai.chat.send", json!({ "chat": chat, "text": words })).await;
+    let u = steps(&k, &chat).await;
+    assert_eq!(u["chats"][0]["also"], json!([kotlin]));
+    let opened = |method: &str| {
+        let all = received(&log);
+        all.into_iter().rfind(|m| m["method"] == method).unwrap()["params"].clone()
+    };
+    assert_eq!(
+        opened("session/new")["additionalDirectories"],
+        json!([kotlin])
+    );
+
+    // A change in the second project is seen, kept apart and undone.
+    let c = call(&k, "ai.chat.changes", json!({ "chat": chat })).await;
+    assert_eq!(c["files"][0]["file"], json!(kotlin.join("Price.kt")));
+    assert_eq!(c["files"][0]["before"], "a old b\n");
+    let undo = json!({ "chat": chat, "path": c["files"][0]["path"] });
+    call(&k, "ai.chat.undo", undo).await;
+    let now = std::fs::read_to_string(kotlin.join("Price.kt")).unwrap();
+    assert_eq!(now, "a old b\n");
+
+    // One more project later: the same session is opened again with it.
+    let more = json!({ "chat": chat, "also": [kotlin, third] });
+    call(&k, "ai.chat.folders", more).await;
+    call(&k, "ai.chat.send", json!({ "chat": chat, "text": "hi" })).await;
+    assert_eq!(
+        opened("session/resume")["additionalDirectories"],
+        json!([kotlin, third])
+    );
+    let odd = json!({ "chat": chat, "also": [base.join("nowhere")] });
+    assert!(
+        err(&k, "ai.chat.folders", odd)
+            .await
+            .contains("cannot open")
+    );
+
+    // An agent whose protocol has no place for them is told in words, once.
+    let c = call(
+        &k,
+        "ai.chat.start",
+        json!({ "agent": "test", "root": java, "also": [kotlin] }),
+    )
+    .await;
+    for _ in 0..2 {
+        call(
+            &k,
+            "ai.chat.send",
+            json!({ "chat": c["chat"], "text": "hi" }),
+        )
+        .await;
+    }
+    let told = received(&log)
+        .iter()
+        .filter(|m| {
+            m["params"]["prompt"]
+                .to_string()
+                .contains("works in these folders")
+        })
+        .count();
+    assert_eq!(told, 1);
+
+    // What is used: nothing starts for it unless it is asked for.
+    let used = |agent: &str, ask: bool| json!({ "agent": agent, "ask": ask });
+    assert_eq!(
+        call(&k, "ai.usage", used("pilot", false)).await,
+        Value::Null
+    );
+    let p = call(&k, "ai.usage", used("pilot", true)).await;
+    assert_eq!(p["pools"][0]["meters"][0]["percent"], 10.0);
+    let m = call(&k, "ai.usage", used("many", false)).await;
+    assert_eq!(m["pools"][0]["meters"][0]["percent"], 40.0);
+    assert_eq!(
+        call(&k, "ai.usage", used("test", true)).await["says"],
+        false
+    );
+    k.shutdown().await.unwrap();
+}

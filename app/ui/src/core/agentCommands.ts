@@ -1,6 +1,13 @@
 /** Commands of the agents' window. What they need comes with the window, not with the start. */
 import { activeSurface } from "../editor/state";
-import { agentPrefs, saveAgentPref, setWide, wide } from "./agentPrefs";
+import {
+  agentPrefs,
+  agentsOpen,
+  saveAgentPref,
+  showAgents,
+  showWork,
+  workShown,
+} from "./agentPrefs";
 import type { Command } from "./commands";
 import { notify } from "./notify";
 
@@ -20,10 +27,29 @@ export const agentCommands: Command[] = [
     run: () => void agents().then((a) => a.newSession()),
   },
   {
-    id: "agents.wide",
-    title: "Agents across the window, and back",
+    id: "agents.show",
+    title: "Show or hide the agents",
     category: AGENTS,
-    run: () => setWide(!wide()),
+    run: () =>
+      agentsOpen() ? showAgents(false) : void import("./tools").then((t) => t.openTool("agents")),
+  },
+  {
+    id: "agents.work",
+    title: "Show or hide the code beside the agents",
+    category: AGENTS,
+    run: () => showWork(!workShown()),
+  },
+  {
+    id: "agents.next",
+    title: "Next session",
+    category: AGENTS,
+    run: () => void agents().then((a) => a.step(1)),
+  },
+  {
+    id: "agents.previous",
+    title: "Previous session",
+    category: AGENTS,
+    run: () => void agents().then((a) => a.step(-1)),
   },
   {
     id: "agents.here",

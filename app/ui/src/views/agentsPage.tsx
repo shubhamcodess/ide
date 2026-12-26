@@ -75,6 +75,11 @@ const WINDOW: [Flag, string, string][] = [
     "The file it changes is shown, while its session is looked at.",
   ],
   ["thinking", "Show its thinking", "Among the steps, folded."],
+  [
+    "usage",
+    "Show what is used of a plan",
+    "In the status line, as the account's own program tells it.",
+  ],
   ["tell_asks", "Say when an agent waits for an answer", ""],
   ["tell_done", "Say when an agent is done", ""],
 ];

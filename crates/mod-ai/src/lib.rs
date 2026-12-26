@@ -35,5 +35,6 @@ mod peer;
 pub mod providers;
 pub mod reach;
 pub mod session;
+pub mod usage;
 
 pub use module::{AiModule, COMMANDS};

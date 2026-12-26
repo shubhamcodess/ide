@@ -5,6 +5,7 @@
  * switched off, are behind the button with the dots.
  */
 import { createMemo, For, onCleanup, Show } from "solid-js";
+import { agentsOpen, showAgents } from "../core/agentPrefs";
 import { openSettings } from "../core/commands";
 import { dragFrom, dropTarget } from "../core/drag";
 import {
@@ -87,7 +88,10 @@ function Tool(props: { group: ToolGroup; ws: Workspace }) {
     return Boolean(s && shows(props.ws, s) && s.active === v.id && canHide(props.ws.layout, s.id));
   };
   const front = () => views().find(inFront);
+  const agents = () => props.group.id === "agents";
+  const on = () => (agents() ? agentsOpen() : Boolean(front()));
   const click = () => {
+    if (agents()) return agentsOpen() ? showAgents(false) : openTool("agents");
     const f = front();
     const s = f && stackOf(props.ws.layout, f.id);
     if (s) return toggleStack(s.id);
@@ -136,9 +140,9 @@ function Tool(props: { group: ToolGroup; ws: Workspace }) {
     <button
       type="button"
       class="dock-tool"
-      classList={{ on: Boolean(front()), open: views().length > 0 }}
+      classList={{ on: on(), open: views().length > 0 }}
       aria-label={props.group.title}
-      aria-pressed={Boolean(front())}
+      aria-pressed={on()}
       title={
         props.group.tools.length > 1 && names() !== props.group.title
           ? `${props.group.title}\n${names()}`

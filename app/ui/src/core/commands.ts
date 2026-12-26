@@ -1333,7 +1333,7 @@ export function commands(): Command[] {
   ];
   for (const [type, t] of Object.entries(VIEW_TYPES)) {
     // Settings and Keymap have their own Preferences commands.
-    if (!t.singleton || type === "settings") continue;
+    if (!t.singleton || type === "settings" || type === "agents") continue;
     list.push({
       id: `ui.open.${type}`,
       title: `Open ${t.title.toLowerCase()}`,

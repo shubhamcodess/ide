@@ -2,39 +2,42 @@
  * The agents' window (docs/ui.md §10): the sessions, one of them as a
  * conversation, and the box one talks in.
  */
-.agents-view,
-.agents-list {
+.agents-place {
+  display: contents;
+}
+.agents-rail,
+.agents-view {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
 }
+.agents-rail {
+  --rail: color-mix(in oklab, var(--c-panel) 55%, var(--c-canvas));
+  flex: none;
+  background: var(--rail);
+}
 .agents-view {
-  height: 100%;
+  min-width: 300px;
   background: var(--c-canvas);
 }
-.agents-wide {
-  display: flex;
-  flex: none;
-  min-width: 0;
-  min-height: 0;
-  max-width: 78vw;
-}
-.agents-wide.alone {
-  flex: 1;
-  max-width: none;
-}
-.agents-list {
-  flex: none;
-  background: var(--c-panel);
-}
-.agents-side {
-  flex: 0 1 auto;
-  min-width: 300px;
-  height: auto;
+/* One row of the window: the agents at the edge where their icon is. */
+.desk > .desk-main {
+  min-width: 360px;
 }
 .desk-main[hidden] {
   display: none;
+}
+.desk.agents-right > .agents-place > * {
+  order: 1;
+}
+.desk.agents-right > .dock.right {
+  order: 2;
+}
+.phone-stage > .agents-place {
+  display: flex;
+  flex: 1;
+  min-width: 0;
 }
 .turn-right {
   transform: rotate(-90deg);
@@ -54,7 +57,6 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
-  background: var(--c-panel);
 }
 .agents-list-top {
   display: flex;
@@ -62,8 +64,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  height: 38px;
-  padding: 0 var(--sp-3);
+  height: var(--tabbar-h);
+  padding: 0 var(--sp-2) 0 var(--sp-5);
   border-bottom: var(--line-w) solid var(--c-line);
 }
 .agents-list-top > h2 {
@@ -71,39 +73,63 @@
   font-size: var(--fs-3);
   font-weight: var(--w-label);
 }
-.agents-view .sessions {
-  background: var(--c-canvas);
-}
-.agents-back {
-  flex: 0 1 auto;
-  min-width: 0;
-  padding: 0 var(--sp-3);
-}
-.sessions-head {
-  display: flex;
-  flex: none;
-  gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-4) var(--sp-2);
-}
-.sessions-new {
-  flex: none;
-}
+.rail-row,
 .sessions-find {
   display: flex;
-  flex: 1;
-  min-width: 0;
+  flex: none;
   align-items: center;
-  gap: var(--sp-3);
-  height: var(--control-h);
-  padding: 0 var(--sp-1) 0 var(--sp-4);
-  border: var(--line-w) solid var(--c-line);
+  gap: var(--sp-4);
+  height: 28px;
+  margin: 0 var(--sp-3);
+  padding: 0 var(--sp-3);
+  border: 0;
   border-radius: var(--radius-control);
-  background: var(--c-canvas);
+  background: transparent;
+  color: var(--c-fg-2);
+  font: inherit;
+  font-size: var(--fs-body);
+  text-align: left;
+}
+.agents-list-top + .rail-row {
+  margin-top: var(--sp-3);
+}
+.rail-row:hover,
+.sessions-find:hover {
+  background: var(--glass-hover);
+  color: var(--c-fg);
+}
+.rail-row.on {
+  background: var(--glass);
+  color: var(--c-fg);
+}
+.rail-row > .icon,
+.sessions-find > .icon {
+  flex: none;
+  width: 16px;
   color: var(--c-fg-3);
 }
+.rail-row > .keys {
+  opacity: 0;
+}
+.rail-row:hover > .keys {
+  opacity: 1;
+}
+.rail-foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding: var(--sp-3) 0;
+  border-top: var(--line-w) solid var(--c-line);
+}
+.sessions-find {
+  padding-right: 2px;
+}
 .sessions-find:focus-within {
-  outline: 1px solid var(--c-accent);
-  outline-offset: -1px;
+  background: var(--c-control);
+}
+.sessions-find > .icon-btn {
+  width: 24px;
+  height: 24px;
 }
 .sessions-find > * {
   flex: none;
@@ -118,7 +144,6 @@
   background: none;
   color: var(--c-fg);
   font: inherit;
-  font-size: var(--fs-3);
 }
 .sessions-list {
   flex: 1;
@@ -148,10 +173,10 @@
   line-height: 18px;
 }
 .session:hover {
-  background: color-mix(in oklab, var(--c-fg) 5%, transparent);
+  background: var(--glass-hover);
 }
 .session.on {
-  background: color-mix(in oklab, var(--c-fg) 9%, transparent);
+  background: var(--glass);
 }
 .session:focus-visible {
   outline: 1px solid var(--c-accent);
@@ -242,7 +267,7 @@
   flex: none;
   align-items: center;
   gap: var(--sp-3);
-  height: 38px;
+  height: var(--tabbar-h);
   padding: 0 var(--sp-3) 0 var(--sp-5);
   border-bottom: var(--line-w) solid var(--c-line);
 }
@@ -259,31 +284,8 @@
   font-size: var(--fs-body);
   font-weight: var(--w-title);
 }
-.agent-head > .agents-back {
-  margin-left: calc(-1 * var(--sp-3));
-}
-.agent-head > .agent-title {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 40px;
-  height: var(--control-h);
-  margin-left: calc(-1 * var(--sp-3));
-  padding: 0 var(--sp-3);
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--c-fg);
-  font: inherit;
-  font-weight: var(--w-title);
-}
-.agent-title:hover {
-  background: var(--glass-hover);
-}
-.agent-title > .icon {
-  flex: none;
-  color: var(--c-fg-3);
+.agent-head > .icon-btn:first-child {
+  margin-left: calc(-1 * var(--sp-4));
 }
 .agent-state {
   display: inline-flex;
@@ -342,32 +344,94 @@
 .agent-down:hover {
   color: var(--c-fg);
 }
-.agent-fresh {
+/* Where one begins: the box in the middle, what is at work below it. */
+.agent-start {
   display: flex;
   flex: 1;
   min-height: 0;
-  padding: var(--sp-6) var(--sp-6) var(--sp-5);
+  padding: var(--sp-7) var(--sp-3);
   overflow-y: auto;
 }
-.agent-fresh-in {
+.agent-start-in {
   width: 100%;
-  max-width: 540px;
+  max-width: 700px;
   margin: auto;
+  padding-bottom: 6vh;
 }
-.agent-fresh h2 {
-  margin: 0 0 var(--sp-3);
-  font-size: 17px;
+.agent-start h2 {
+  margin: 0 var(--sp-5) var(--sp-3);
+  font-size: 20px;
   font-weight: var(--w-title);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
 }
-.agent-fresh p {
-  margin: 0;
-  color: var(--c-fg-2);
-  font-size: 13px;
-  line-height: 1.55;
+.agent-start .agent-field {
+  min-height: 76px;
 }
+.live,
 .recent {
-  margin-top: var(--sp-7);
+  margin: var(--sp-6) var(--sp-5) 0;
+}
+.live-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: var(--sp-4);
+}
+.live-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: var(--line-w) solid var(--c-line);
+  border-radius: 8px;
+  background: var(--c-raised);
+}
+.live-card:hover {
+  border-color: var(--c-line-strong);
+}
+.live-open {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: var(--sp-4) var(--sp-5) var(--sp-2);
+  border: 0;
+  background: none;
+  color: var(--c-fg);
+  font: inherit;
+  text-align: left;
+}
+.live-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  min-width: 0;
+  font-weight: var(--w-label);
+}
+.live-title > .meta {
+  flex: none;
+  font-weight: 400;
+}
+.live-where,
+.live-now {
+  max-width: 100%;
+  font-size: var(--fs-2);
+}
+.live-where {
+  color: var(--c-fg-3);
+}
+.live-now {
+  color: var(--c-fg-2);
+}
+.live-card[data-state="asks"] .live-now {
+  color: var(--c-fg);
+}
+.live-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 32px;
+  padding: 0 var(--sp-3) var(--sp-3) var(--sp-5);
 }
 .recent-head {
   display: flex;
@@ -393,7 +457,7 @@
   text-align: left;
 }
 .recent-row > .meta {
-  flex: none;
+  flex: 0 1 auto;
 }
 .recent-row:hover {
   background: var(--glass-hover);
@@ -912,13 +976,55 @@
 .say-foot > * {
   flex: none;
 }
-.say-foot > .say-choices {
+/* Below the box: where it works at the left, how it works at the right. */
+.say-line {
   display: flex;
-  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--sp-4);
+  min-width: 0;
+  margin: calc(-1 * var(--sp-1)) 0 calc(-1 * var(--sp-3));
+  padding: 0 var(--sp-1);
+}
+.say-projects,
+.say-choices {
+  display: flex;
+  align-items: center;
   min-width: 0;
 }
-.say-choices > .pick {
+.say-projects {
   flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.say-choices {
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+.say-line .pick {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.say-line .pick > .icon {
+  flex: none;
+}
+.memory > svg {
+  display: block;
+  transform: rotate(-90deg);
+}
+.memory circle {
+  fill: none;
+  stroke: var(--c-line-strong);
+  stroke-width: 2;
+}
+.memory circle.is {
+  stroke: var(--c-fg-2);
+}
+.memory.low circle.is {
+  stroke: var(--c-warn);
 }
 .say-foot > .pick {
   flex: 0 1 auto;
@@ -1052,6 +1158,71 @@ button.say-piece:hover {
   .say-choices > .pick {
     padding: 0 0 0 var(--sp-2);
   }
+}
+
+/* ---- What is used of a plan, and of a memory */
+.popover {
+  position: fixed;
+  z-index: 61;
+  max-width: calc(100vw - 16px);
+  max-height: 60vh;
+  padding: var(--sp-2) var(--sp-5);
+  overflow: auto;
+  outline: none;
+}
+.plan {
+  padding: var(--sp-4) 0;
+}
+.plan + .plan {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.plan > header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 20px;
+}
+.plan > p {
+  margin: var(--sp-2) 0 0;
+  color: var(--c-fg-2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.plan-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px var(--sp-4);
+  align-items: baseline;
+  padding-top: var(--sp-4);
+}
+.plan-line > .plan-bar,
+.plan-line > .meta {
+  grid-column: 1 / -1;
+}
+.plan-bar {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--c-control-active);
+}
+.plan > .plan-bar {
+  margin-top: var(--sp-3);
+}
+.plan-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--c-accent);
+}
+.plan-bar.low > i {
+  background: var(--c-warn);
+}
+.plan-bar.gone > i {
+  background: var(--c-danger);
+}
+.plan-left > .plan-bar {
+  width: 36px;
 }
 
 /* In the code */

@@ -1,7 +1,17 @@
 /** Renders an arrangement: splits, gutters and stacks. Knows nothing about views. */
 
-import { createEffect, createSignal, For, type JSX, onCleanup, Show, Suspense } from "solid-js";
+import {
+  createEffect,
+  createSignal,
+  For,
+  type JSX,
+  lazy,
+  onCleanup,
+  Show,
+  Suspense,
+} from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { agentsOpen, showAgents } from "../core/agentPrefs";
 import { runCommand } from "../core/commands";
 import { dragFrom, dropTarget, type Over } from "../core/drag";
 import {
@@ -16,11 +26,11 @@ import {
   moveView,
   openView,
   pinView,
+  placed,
   resize,
   type SplitNode,
   type StackNode,
   setLens,
-  shows,
   splitView,
   stackOf,
   stacks,
@@ -32,6 +42,7 @@ import { openContextMenu } from "../core/menu";
 import { holds, orgHere } from "../core/places";
 import {
   groupOf,
+  isOn,
   isOpen,
   moveGroup,
   openTool,
@@ -162,7 +173,7 @@ function spotAt(el: HTMLElement, at: Over, stack: StackNode): Spot {
 export function visible(n: LayoutNode, ws: Workspace): boolean {
   if (n.kind === "split") return n.children.some((c) => visible(c, ws));
   // The centre is always there: empty, it shows what to do next.
-  return shows(ws, n) && (n.id === "main" || n.views.length > 0);
+  return placed(ws, n) && (n.id === "main" || n.views.length > 0);
 }
 
 export function NodeView(props: { node: LayoutNode; ws: Workspace }): JSX.Element {
@@ -604,6 +615,8 @@ export function LensView(props: { ws: Workspace }) {
   );
 }
 
+const Agents = lazy(async () => ({ default: (await import("../views/agents")).Agents }));
+
 /** Phone: the same arrangement, one stack at a time, switched from a bottom bar. */
 export function PhoneShell(props: { ws: Workspace }) {
   const list = () => stacks(props.ws.layout).filter((s) => s.views.length > 0 || s.id === "main");
@@ -611,8 +624,17 @@ export function PhoneShell(props: { ws: Workspace }) {
   return (
     <div class="phone">
       <div class="phone-stage">
-        <Show when={current()} keyed>
-          {(s) => <StackView stack={s} ws={props.ws} />}
+        <Show
+          when={!agentsOpen()}
+          fallback={
+            <Suspense>
+              <Agents phone />
+            </Suspense>
+          }
+        >
+          <Show when={current()} keyed>
+            {(s) => <StackView stack={s} ws={props.ws} />}
+          </Show>
         </Show>
       </div>
       <nav class="phone-nav" aria-label="Stacks">
@@ -627,16 +649,31 @@ export function PhoneShell(props: { ws: Workspace }) {
               <button
                 type="button"
                 class="phone-tab"
-                classList={{ on: current()?.id === s.id }}
+                classList={{ on: !agentsOpen() && current()?.id === s.id }}
                 aria-label={label()}
                 title={label()}
-                onClick={() => focusStack(s.id)}
+                onClick={() => {
+                  showAgents(false);
+                  focusStack(s.id);
+                }}
               >
                 <Icon name={VIEW_TYPES[v()?.type ?? ""]?.icon ?? "file"} size={18} />
               </button>
             );
           }}
         </For>
+        <Show when={isOn("agents")}>
+          <button
+            type="button"
+            class="phone-tab"
+            classList={{ on: agentsOpen() }}
+            aria-label="Agents"
+            title="Agents"
+            onClick={() => showAgents(true)}
+          >
+            <Icon name="agent" size={18} />
+          </button>
+        </Show>
       </nav>
     </div>
   );

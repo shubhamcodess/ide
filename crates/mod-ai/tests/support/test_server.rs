@@ -15,7 +15,8 @@
 //! `read`, then streams the reply "echo: <prompt text>" and ends the turn.
 //! A prompt containing `edit <file>` changes `old` to `new` in that file with
 //! a tool of its own and tells the difference; `slow` pauses for a moment.
-//! With the argument `resume` it goes on with sessions it never saw.
+//! With the argument `resume` it takes several folders, tells what is used of
+//! a plan, and goes on with sessions it never saw.
 //! A prompt containing `wait` keeps the turn open until `session/cancel`.
 
 #![allow(clippy::print_stdout, clippy::unwrap_used, clippy::expect_used)]
@@ -166,6 +167,11 @@ fn lsp() {
                     );
                 });
             }
+            "account.getQuota" => send_lsp(
+                &out,
+                &reply(json!({"quotaSnapshots":{"premium_interactions":
+                {"entitlementRequests":300,"usedRequests":30,"remainingPercentage":90}}})),
+            ),
             "shutdown" => send_lsp(&out, &reply(Value::Null)),
             "exit" => return,
             _ => {}
@@ -211,8 +217,9 @@ fn acp() {
                     "protocolVersion": 1,
                     "agentCapabilities": {
                         "loadSession": false,
+                        "quota": std::env::args().any(|a| a == "resume").then(|| json!({})),
                         "sessionCapabilities": if std::env::args().any(|a| a == "resume") {
-                            json!({"resume": {}})
+                            json!({"resume": {}, "additionalDirectories": {}, "close": {}})
                         } else {
                             json!({})
                         },
@@ -237,6 +244,12 @@ fn acp() {
                     })),
                 );
             }
+            "quota/status" => send_line(
+                &out,
+                &reply(json!({"pools":[{"poolId":"plan","label":"Plan","meters":[
+                {"meterId":"five_hour","label":"5-hour limit","usedPercent":40}]}]})),
+            ),
+            "session/close" => send_line(&out, &reply(json!({}))),
             "session/resume" => send_line(&out, &reply(json!({"configOptions": model("small")}))),
             "session/set_config_option" => {
                 let to = msg["params"]["value"].as_str().unwrap();

@@ -822,7 +822,7 @@ Two provider interfaces, so new AI tools plug in without redesign:
 
 Read files, search index, read ledger slice, git operations (proposed, then confirmed), run profiles (start/stop/logs), Kafka read operations. Every agent action is recorded in the ledger with `actor: agent:<id>`. Destructive actions always need user confirmation. These tools are offered through the IDE's MCP server, and servers the user or org adds are passed to ACP agents (§24.5, D-094).
 
-### 15.3a The agents' window (product owner, 2026-12-26, ADR-0093 to 0097)
+### 15.3a The agents' window (product owner, 2026-12-26, ADR-0093 to 0098)
 
 Built in U7a unless said otherwise:
 
@@ -832,7 +832,9 @@ Built in U7a unless said otherwise:
 4. **Talk in the file.** Select, press a key, ask there. The answer stays at that line.
 5. **The same from anywhere:** a failed test, a Kubernetes log, a Kafka message, a row of a database.
 6. **Hooks (U7b)**, set once here and handed to each agent that has them: at the start (add the ticket, rules), before a command (allow, refuse, ask), after an edit (format, test), at the end (keep the transcript, tell someone).
-7. **Across the window:** the whole becomes a tool for working with agents, and back.
+7. **One window, two halves:** the agents, and the code with its tools. Either can be put away, one always stays; there is no mode (ADR-0098).
+8. **A new session starts in the middle**, in one project or several, over the sessions that are live: what each does, and its question to answer there.
+9. **What is left** of a plan stands in the status line, the memory of a session below its box.
 
 **Everything can be set** (*Settings › Agents*), everything can be locked by an organisation. A new feature of this layer comes with its setting.
 
@@ -1593,6 +1595,7 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
   - *Known:* a file that Git ignores and an agent writes with its own tools is not noticed; what somebody else changes in the folder during a turn counts as the agent's; each session works in the same checkout until U7e.
   - **U7a made over 2026-12-26** after the product owner tried it (ADR-0096, D-267 to D-271): a list of sessions in place of lanes, the conversation, tasks, questions and the field drawn anew, pictures and files, the code at full height across the window, the reason when an agent is silent, accounts that show by themselves who is signed in. *Checked:* with the made-up agent in Java and Kotlin, light and dark; with the real Claude Code program against an address that does not exist (it says why after 9 s, *Stop* works). *Not checked:* an answer of a real model; Codex and Copilot; Windows and Linux. *Left:* choices of an agent that are only on or off (Claude's *Ultracode*) are not offered.
   - **U7a, accounts and activity, 2026-12-26** (ADR-0097, D-272 to D-277): one's own subscription beside the account a company set up, with the question which one; Settings follows every change by itself and says that it saved; errors of the window are told; an icon for agents; a calmer list of sessions; *Agent activity* at the bottom. *Repaired on the way:* accounts of an organisation vanished when a person set one of their own; an account with two words in its name could not be saved; two jobs of one name at once lost the output of the first. *Checked:* with a stand-in for Claude's sign-in and the made-up agent, in Java and Kotlin. *Not checked:* a real sign-in to a second account (the product owner's to do); why the page stood still once was not found: it could not be made to happen again.
+  - **U7a, one window, 2026-12-26** (ADR-0098, D-278 to D-283): the agents and the code are two halves of one window, without a mode; a new session starts in the middle, in several projects, over the live ones; what is left of a plan in the status line; the box holds words only; sessions by day or by project, pinned, next and previous by key. *Repaired on the way:* a menu with nothing to choose could not be closed with Escape. *Checked:* the made-up agent over a Java and a Kotlin project at once, light and dark, Chromium and WebKit. *Not checked:* the plan figures of a signed-in Claude Code and Copilot (the product owner's to see); Windows and Linux.
   - **U7b** our MCP server (`daemon mcp`: code, Git, run, debug, tests, Kafka, database, Kubernetes; about forty chosen tools, not all commands) and hooks.
   - **U7c** MCP servers from outside (Jira, Confluence, one's own) and the rules of an organisation; the instructions view.
   - **U7d** the agent as a participant in the editor in full (its cursor, following it), inline completions, commit messages, the Git agent, terminals for agents.
@@ -1903,6 +1906,12 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-275 | A table of settings is joined over the layers when it is read; a locked entry stays what the policy says | 6 |
 | D-276 | An error of the window is told once, with *Load again* and its details to copy | 1, 6 |
 | D-277 | *Agent activity* is a tool at the bottom: files, commands and questions of all sessions here, out of what the sessions keep | 1, 6 |
+| D-278 | Agents and code are two halves of one window; either is put away, one always stays; no mode and no way back | 1, 6 |
+| D-279 | What is asked for appears: a file or a tool brings the code half back, a session the agents | 1 |
+| D-280 | A new session starts in the middle, over the sessions that are live, whose questions are answered there | 1, 6 |
+| D-281 | A session works in up to 12 folders; an agent that cannot take them is told them in words | 2, 6 |
+| D-282 | What is left of a plan is read from the agent's own program after a turn or when asked, never on a clock; no figure is guessed | 1, 2 |
+| D-283 | The box holds words; projects, account, model and memory stand below it | 6 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

@@ -112,10 +112,11 @@ async fn status(ctx: &ModuleContext, repo: &Path) -> Result<Seen, PluginError> {
 }
 
 /// Remembers how the files stand as a turn begins.
-pub(crate) async fn begin(ctx: &ModuleContext, store: &Store, chat: &str, root: &Path) {
+pub(crate) async fn begin(ctx: &ModuleContext, store: &Store, chat: &str, roots: &[PathBuf]) {
     let mut dirty = HashMap::new();
     let mut heads = HashMap::new();
-    for repo in repos(root) {
+    let all: std::collections::BTreeSet<PathBuf> = roots.iter().flat_map(|r| repos(r)).collect();
+    for repo in all {
         match status(ctx, &repo).await {
             Ok(seen) => {
                 for (path, _) in seen.files {
@@ -135,14 +136,18 @@ pub(crate) async fn begin(ctx: &ModuleContext, store: &Store, chat: &str, root: 
     });
 }
 
+fn within(roots: &[PathBuf], path: &Path) -> bool {
+    roots.iter().any(|r| path.starts_with(r))
+}
+
 /// Finds what was changed since [`begin`].
 pub(crate) async fn look(ctx: &ModuleContext, store: &Store, chat: &str) {
-    let Some((heads, dirty, known, root)) = store.see(chat, |c| {
+    let Some((heads, dirty, known, roots)) = store.see(chat, |c| {
         (
             c.heads.clone(),
             c.dirty.clone(),
             c.about.files.keys().cloned().collect::<Vec<_>>(),
-            c.about.root.clone(),
+            c.about.roots(),
         )
     }) else {
         return;
@@ -155,7 +160,7 @@ pub(crate) async fn look(ctx: &ModuleContext, store: &Store, chat: &str) {
         let now: Vec<(PathBuf, bool)> = seen
             .files
             .into_iter()
-            .filter(|(p, _)| p.starts_with(&root) && !known.contains(p))
+            .filter(|(p, _)| within(&roots, p) && !known.contains(p))
             .collect();
         // What had changes before and has none now was changed as well.
         let back = dirty
@@ -212,11 +217,8 @@ fn tidy(store: &Store, chat: &str) {
 /// Outside of a repository only the agent knows what it changed: the old text
 /// is made from the difference it told.
 pub(crate) fn told(store: &Store, chat: &str, diffs: &[Value]) {
-    let Some((root, heads)) = store.see(chat, |c| {
-        (
-            c.about.root.clone(),
-            c.heads.keys().cloned().collect::<Vec<_>>(),
-        )
+    let Some((roots, heads)) = store.see(chat, |c| {
+        (c.about.roots(), c.heads.keys().cloned().collect::<Vec<_>>())
     }) else {
         return;
     };
@@ -225,7 +227,7 @@ pub(crate) fn told(store: &Store, chat: &str, diffs: &[Value]) {
             continue;
         };
         let path = real(Path::new(path));
-        if !path.starts_with(&root) || heads.iter().any(|h| path.starts_with(h)) {
+        if !within(&roots, &path) || heads.iter().any(|h| path.starts_with(h)) {
             continue;
         }
         let side = |k: &str| d.get(k).and_then(Value::as_str);

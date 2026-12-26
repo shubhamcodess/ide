@@ -10,12 +10,17 @@ import {
   inOrder,
   joinSteps,
   noteText,
+  pathIn,
+  projectsOf,
   type Session,
   type Step,
+  sayProjects,
+  shownPath,
   stateWord,
   stepOf,
   sumOf,
 } from "../core/agentText";
+import { anewAt, tightest } from "../core/agentUsage";
 import { cutMiddle } from "../core/askAgent";
 import { fitInto } from "../core/attach";
 import { findQuote, ownEdit } from "../editor/agentCode";
@@ -107,6 +112,33 @@ describe("the list", () => {
       ["This week", ["week"]],
       ["Earlier", ["month"]],
     ]);
+  });
+  it("goes by project too, what waits and what is pinned before them", () => {
+    const now = Date.now();
+    const list = [
+      session({ chat: "a", root: "/work/shop", used: now }),
+      session({ chat: "b", root: "/work/prices", used: now - 1 }),
+      session({ chat: "c", root: "/work/shop", used: now - 2 }),
+      session({ chat: "d", root: "/work/prices", used: now - 3, state: "works", running: true }),
+    ];
+    expect(
+      groupsOf(list, now, "project", ["c"]).map((g) => [g.title, g.list.map((s) => s.chat)]),
+    ).toEqual([
+      ["At work", ["d"]],
+      ["Pinned", ["c"]],
+      ["shop", ["a"]],
+      ["prices", ["b"]],
+    ]);
+  });
+  it("names its projects in few words, and files elsewhere whole", () => {
+    const many = session({ also: ["/work/prices", "/work/web"] });
+    expect(sayProjects(projectsOf(many))).toBe("shop and 2 more");
+    expect(sayProjects(["shop", "prices"])).toBe("shop and prices");
+    expect(pathIn(many, "src/A.kt")).toBe("/work/shop/src/A.kt");
+    expect(pathIn(many, "/work/prices/A.java")).toBe("/work/prices/A.java");
+    expect(shownPath(many, "/work/prices/src/A.java")).toBe("prices/src/A.java");
+    expect(shownPath(many, "src/A.kt")).toBe("src/A.kt");
+    expect(fits(many, "prices", "Claude")).toBe(true);
   });
   it("says that a server cannot be reached", () => {
     const note = { host: "ai.example.test", from: "/home/me/settings.json", why: "unknown_name" };
@@ -230,5 +262,31 @@ describe("settings of the agents", () => {
     const t = cutMiddle(`begin${"x".repeat(500)}end`, 100);
     expect(t.startsWith("begin") && t.endsWith("end")).toBe(true);
     expect(cutMiddle("short")).toBe("short");
+  });
+});
+
+describe("what is used of a plan", () => {
+  const now = Date.parse("2026-12-26T12:00:00Z");
+  const meter = (id: string, percent: number | null, resets: string | null = null) => ({
+    ...{ id, label: id, percent, resets },
+  });
+  const usage = (...meters: ReturnType<typeof meter>[]) => ({
+    ...{ agent: "claude", at: now, says: true },
+    pools: [{ id: "p", label: null, note: null, meters }],
+  });
+  it("shows the limit that runs out first, and none that started anew", () => {
+    const u = usage(
+      meter("week", 30),
+      meter("hours", 90, "2026-12-26T11:00:00Z"),
+      meter("x", null),
+    );
+    expect(tightest(u, now)?.id).toBe("week");
+    expect(tightest(u, now - 7_200_000)?.id).toBe("hours");
+    expect(tightest(undefined, now)).toBeUndefined();
+  });
+  it("reads dates and seconds alike", () => {
+    expect(anewAt({ resets: "2026-12-26T12:00:00Z" })).toBe(now);
+    expect(anewAt({ resets: now / 1000 })).toBe(now);
+    expect(anewAt({ resets: "soon" })).toBeNull();
   });
 });

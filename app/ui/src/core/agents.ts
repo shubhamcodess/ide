@@ -9,14 +9,17 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import { relative } from "../editor/navigate";
 import { activeFile, openQuietly } from "../editor/state";
 import { failed, text } from "./access";
-import { agentPrefs, saveAgentPref, USED, wide } from "./agentPrefs";
+import { agentPrefs, nowUsed, workShown } from "./agentPrefs";
 import {
   type Asked,
+  groupsOf,
   inOrder,
   joinSteps,
   type Picture,
   type Piece,
   type Place,
+  pathIn,
+  rootsOf,
   type Session,
   type Step,
 } from "./agentText";
@@ -90,7 +93,7 @@ const under = (path: string, root: string) =>
 /** Those of the open folder, of a project in it, or of what it lies in. */
 export const isHere = (s: Session) => {
   const root = ws()?.root;
-  return !!root && (under(s.root, root) || under(root, s.root));
+  return !!root && rootsOf(s).some((r) => under(r, root) || under(root, r));
 };
 
 export const nameOf = (id: string) => accounts()?.find((a) => a.id === id)?.name ?? id;
@@ -102,18 +105,19 @@ export async function loadAccounts() {
   return r.accounts;
 }
 /**
- * The accounts that may work in a folder; whether it is of an organisation an
- * account is kept to, only the daemon knows, and it says so.
- * the last one used there first. */
-export const accountsFor = (root: string): Account[] =>
+ * The accounts that may work in all of the folders; whether one is of an
+ * organisation an account is kept to, only the daemon knows, and it says so.
+ */
+export const accountsFor = (...roots: string[]): Account[] =>
   (accounts() ?? []).filter(
     (a) =>
       ready(a) &&
-      (!a.only_in.length || a.only_in.some((p) => !/^([\\/]|[A-Za-z]:)/.test(p) || under(root, p))),
+      (!a.only_in.length ||
+        roots.every((r) => a.only_in.some((p) => !/^([\\/]|[A-Za-z]:)/.test(p) || under(r, p)))),
   );
 const LAST = "agents.last";
-export function accountFor(root: string): Account | undefined {
-  const list = accountsFor(root);
+export function accountFor(...roots: string[]): Account | undefined {
+  const list = accountsFor(...roots);
   const last = localStorage.getItem(LAST);
   return list.find((a) => a.id === last) ?? list.find((a) => a.id === usual()) ?? list[0];
 }
@@ -149,6 +153,8 @@ function take(n: News, first: boolean) {
     if ((state.chats[c.chat]?.rev ?? 0) > c.rev) continue;
     setState("chats", c.chat, reconcile(c, { key: null, merge: true }));
     if (!first && was !== c.state) told.push(() => tell(c));
+    if (!first && ["done", "failed", "stopped", "halted"].includes(c.state) && was !== c.state)
+      void import("./agentUsage").then((u) => u.afterTurn(c.agent));
   }
   for (const [id, more] of Object.entries(n.items)) {
     known[id] = Math.max(known[id] ?? 0, n.rev);
@@ -172,6 +178,9 @@ const seen = () => !!document.querySelector(".agents-view")?.getClientRects().le
 function tell(c: Session) {
   const p = agentPrefs();
   const near = seen() && chosen() === c.chat && document.visibilityState === "visible";
+  // The list and the start tell it already; a notice would only lie over the box.
+  const told = isHere(c) && document.querySelector(".agents-rail, .agents-place .live");
+  if (told && document.visibilityState === "visible") return;
   if (near || (c.at && document.querySelector(`[data-session="${c.chat}"]`))) return;
   const show = { label: "Show", run: () => openSession(c.chat) };
   if (c.state === "asks" && p.tell_asks)
@@ -234,7 +243,8 @@ const typing = () => !!document.activeElement?.closest(".cm-editor, .xterm");
 let went = "";
 /** The editor goes to what the chosen agent works on, unless one types. */
 function follow(id: string, more: readonly Step[]) {
-  if (!agentPrefs().follow || id !== chosen() || !(wide() || seen()) || typing()) return;
+  // Folded code stays folded: only the person brings it back.
+  if (!agentPrefs().follow || id !== chosen() || !seen() || !workShown() || typing()) return;
   const step = more.findLast(
     (s) => s.kind === "did" && (s.files.length > 0 || s.out.some((o) => o.path)),
   );
@@ -249,15 +259,13 @@ function follow(id: string, more: readonly Step[]) {
 }
 /** Opens a file a session speaks of; in full, or below its folder. */
 export function openAt(id: string, path: string, line?: number | null, quiet = false) {
-  const root = state.chats[id]?.root ?? "";
-  const full = /^([\\/]|[A-Za-z]:)/.test(path) ? path : `${root}/${path}`;
+  const full = pathIn({ root: state.chats[id]?.root ?? "" }, path);
   const at = relative(full);
   if (!at) {
     if (!quiet) notify({ kind: "info", text: "That file is not in the open folder." });
     return;
   }
   if (quiet) openQuietly(full);
-  else if (wide() && !agentPrefs().code) void saveAgentPref("code", true);
   void import("../editor/goto").then((g) => {
     if (line) g.goTo(at.root, at.path, line);
     else openView("editor", { props: at });
@@ -296,7 +304,7 @@ export async function readChanges(id: string) {
 }
 /** The sessions that changed a file and still wait to be looked at. */
 export const touching = (file: string): Session[] =>
-  Object.values(state.chats).filter((c) => c.files.some((f) => `${c.root}/${f}` === file));
+  Object.values(state.chats).filter((c) => c.files.some((f) => pathIn(c, f) === file));
 
 /** Keeps the changes of a session: all, those of a file, or the file up to `now`. */
 export async function keep(id: string, path?: string, now?: string) {
@@ -322,7 +330,8 @@ export async function undo(id: string, path?: string) {
       await call("ai.chat.undo", { chat: id, path: f.path, text: f.after ?? undefined }, 30_000);
     await readChanges(id);
     const { lookAgain } = await import("./disk");
-    for (const r of new Set([ws()?.root ?? "", state.chats[id]?.root ?? ""])) if (r) lookAgain(r);
+    const c = state.chats[id];
+    for (const r of new Set([ws()?.root ?? "", ...(c ? rootsOf(c) : [])])) if (r) lookAgain(r);
   } catch (e) {
     failed(e);
   }
@@ -336,6 +345,7 @@ export interface Draft {
   pictures: Picture[];
   /** Where a new session works, and which account it gets. */
   root?: string;
+  also?: string[];
   agent?: string;
 }
 const EMPTY: Draft = { text: "", pieces: [], pictures: [] };
@@ -356,7 +366,7 @@ export function select(id: string) {
   wantSteps(id);
 }
 export function openAgents() {
-  if (!wide()) openTool("agents");
+  openTool("agents");
   setTalkTick((n) => n + 1);
 }
 export function openSession(id: string) {
@@ -368,9 +378,47 @@ export function newSession() {
   openAgents();
 }
 export function searchSessions() {
-  if (!wide()) openTool("agents");
+  openTool("agents");
   setListOver(true);
   setSearchTick((n) => n + 1);
+}
+
+/** How the list is put together, and the sessions that stay at its top. */
+const BY = "agents.by";
+const PINNED = "agents.pinned";
+const listFrom = (raw: string | null): string[] => {
+  try {
+    const v: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+};
+const [by, setByNow] = createSignal<"day" | "project">(
+  localStorage.getItem(BY) === "project" ? "project" : "day",
+);
+const [pinned, setPinned] = createSignal(listFrom(localStorage.getItem(PINNED)));
+
+export { by, pinned };
+export function setBy(v: "day" | "project") {
+  setByNow(v);
+  localStorage.setItem(BY, v);
+}
+export function pin(id: string, on: boolean) {
+  setPinned((l) => (on ? [...l, id] : l.filter((x) => x !== id)).filter((x) => state.chats[x]));
+  localStorage.setItem(PINNED, JSON.stringify(pinned()));
+}
+/** The sessions of the open folder, as the list shows them. */
+export const inList = (list: readonly Session[], now = Date.now()) =>
+  groupsOf(list, now, by(), pinned());
+/** The next session of the list, or the one before. */
+export function step(way: 1 | -1) {
+  look();
+  const all = inList(sessions().filter(isHere)).flatMap((g) => g.list);
+  if (!all.length) return openAgents();
+  const at = all.findIndex((s) => s.chat === chosen());
+  const to = all[at < 0 ? (way > 0 ? 0 : all.length - 1) : (at + way + all.length) % all.length];
+  if (to) openSession(to.chat);
 }
 
 /** The folder a new session works in: the repository one is in, or the open folder. */
@@ -382,12 +430,13 @@ export async function start(q: {
   pieces?: Piece[];
   pictures?: Picture[];
   root?: string;
+  also?: string[];
   agent?: string;
   at?: Place;
 }): Promise<string | null> {
   if (!accounts()) await loadAccounts().catch(() => undefined);
   const root = q.root || folderHere();
-  const agent = q.agent || accountFor(root)?.id;
+  const agent = q.agent || accountFor(root, ...(q.also ?? []))?.id;
   if (!agent) {
     notify({
       kind: "info",
@@ -407,6 +456,7 @@ export async function start(q: {
       {
         agent,
         root,
+        also: q.also ?? [],
         workspace: ws()?.root,
         at: q.at,
         text: q.text,
@@ -416,7 +466,7 @@ export async function start(q: {
       60_000,
     );
     localStorage.setItem(LAST, agent);
-    localStorage.setItem(USED, "1");
+    nowUsed();
     void turn();
     wantSteps(r.chat);
     return r.chat;
@@ -487,6 +537,11 @@ export async function answer(q: Asked, option: string) {
 const quietly = (command: string, q: object) => call(command, q, 30_000).catch(failed);
 export const choose = (chat: string, id: string, value: unknown) =>
   quietly("ai.chat.option", { chat, id, value });
+/** The folders a session works in besides its first; its next turn has them. */
+export async function setFolders(chat: string, also: string[]) {
+  await quietly("ai.chat.folders", { chat, also });
+  void turn();
+}
 export const unqueue = (chat: string, index: number) => quietly("ai.chat.unqueue", { chat, index });
 
 export function rename(s: Session) {

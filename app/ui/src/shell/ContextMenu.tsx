@@ -48,9 +48,11 @@ function Panel(props: {
     if (!el) return;
     place(el, props.x, props.y, props.side, props.above);
     (
-      el.querySelector<HTMLElement>(".menu-item[aria-checked=true]") ??
-      el.querySelector<HTMLElement>(".menu-item:not(:disabled)")
-    )?.focus();
+      el.querySelector<HTMLElement>(".menu-item[aria-checked=true]:not(:disabled)") ??
+      el.querySelector<HTMLElement>(".menu-item:not(:disabled)") ??
+      // Nothing to choose: the keyboard still belongs to the menu, for Escape.
+      el
+    ).focus();
   });
 
   const open = (i: number, item: MenuItem, target: HTMLElement, focus: boolean) => {
@@ -112,6 +114,7 @@ function Panel(props: {
       <div
         class="menu pop context-menu"
         role="menu"
+        tabindex={-1}
         ref={el}
         onKeyDown={onKey}
         style={{

@@ -1,8 +1,7 @@
 /**
- * The agents' window (northstar §15.3a, ADR-0096): the sessions as a list, the
- * chosen one as a conversation, and the box one talks in. Beside the code it is
- * one panel; across the window the list and the conversation stand at the left
- * and the code keeps its full height.
+ * The agents in the window (northstar §15.3a, ADR-0096, ADR-0098): the sessions
+ * as a list, the chosen one as a conversation, and the box one talks in. They
+ * stand beside the code and the tools; there is no other mode to go to.
  */
 import {
   createEffect,
@@ -16,14 +15,12 @@ import {
 } from "solid-js";
 import { failed } from "../core/access";
 import { chooseAccount } from "../core/accounts";
-import { agentPrefs, saveAgentPref, setWide, wide } from "../core/agentPrefs";
+import { agentPrefs, saveAgentPref, workShown } from "../core/agentPrefs";
 import {
-  accountFor,
   accounts,
   type Changed,
   changesOf,
   current,
-  folderHere,
   keep,
   listOver,
   loadAccounts,
@@ -45,8 +42,10 @@ import {
   type Note,
   noteText,
   planOf,
+  rootsOf,
   type Said,
   type Session,
+  shownPath,
   stateWord,
 } from "../core/agentText";
 import { openSettings } from "../core/commands";
@@ -60,56 +59,52 @@ import { FileIcon } from "../kit/fileIcons";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
-import { Recent, Sessions, StateSign } from "./agentList";
+import { Sessions, StateSign } from "./agentList";
+import { Fresh } from "./agentStart";
 import { Size, Steps } from "./agentSteps";
 import { Talk } from "./agentTalk";
 import { fileKind } from "./fileKinds";
 import "./agents.css";
 
 const [listed, setListed] = remembered("agents.listed", true);
-const [listWidth, setListWidth] = remembered("agents.list", 236);
+const [listWidth, setListWidth] = remembered("agents.list", 230);
 const [width, setWidth] = remembered("agents.talk", 460);
 
-/** The panel beside the code. */
-export function Agents() {
-  return (
-    <div class="agents-view">
-      <One />
-    </div>
-  );
-}
+/** With the code beside it, a narrower window has no room for the list as well. */
+const ROOM = 1180;
+const [roomy, setRoomy] = createSignal(true);
+const railed = () => listed() && (roomy() || !workShown());
 
-function Back() {
-  return (
-    <button type="button" class="btn ghost agents-back" onClick={() => setWide(false)}>
-      <Icon name="chevron" size={14} class="turn-back" />
-      <span class="truncate">Back to the editor</span>
-    </button>
+/**
+ * The agents as a part of the window: the sessions and the conversation, each a
+ * column of the window's one row, with the code and the tools beside them.
+ */
+export function Agents(props: { side?: "left" | "right"; phone?: boolean }) {
+  const right = () => props.side === "right";
+  onMount(() => {
+    const see = () => setRoomy(window.innerWidth >= ROOM && !props.phone);
+    see();
+    window.addEventListener("resize", see);
+    onCleanup(() => window.removeEventListener("resize", see));
+  });
+  const edge = () => (
+    <Show when={workShown() && !props.phone}>
+      <Grip
+        label="Width of the conversation"
+        size={width()}
+        min={320}
+        max={1000}
+        grows={right() ? "left" : "right"}
+        set={setWidth}
+      />
+    </Show>
   );
-}
-/** Across the window: the sessions, and the conversation at the left of the code. */
-export function AgentsSide() {
-  const code = () => agentPrefs().code;
   return (
-    <div class="agents-wide" classList={{ alone: !code() }}>
-      <Show when={listed()}>
-        <aside class="agents-list" style={{ width: `${listWidth()}px` }}>
-          <Sessions
-            top={
-              <div class="agents-list-top">
-                <Back />
-                <button
-                  type="button"
-                  class="icon-btn"
-                  title="Hide the sessions"
-                  aria-label="Hide the sessions"
-                  onClick={() => setListed(false)}
-                >
-                  <Icon name="panelLeft" size={15} />
-                </button>
-              </div>
-            }
-          />
+    <div class="agents-place">
+      <Show when={right()}>{edge()}</Show>
+      <Show when={railed() && !props.phone}>
+        <aside class="agents-rail" style={{ width: `${listWidth()}px` }}>
+          <Sessions top={<RailTop />} />
         </aside>
         <Grip
           label="Width of the sessions"
@@ -121,21 +116,28 @@ export function AgentsSide() {
         />
       </Show>
       <div
-        class="agents-view agents-side"
-        style={code() ? { width: `${width()}px` } : { flex: "1 1 0" }}
+        class="agents-view"
+        style={workShown() && !props.phone ? { flex: `0 1 ${width()}px` } : { flex: "1 1 0" }}
       >
         <One />
       </div>
-      <Show when={code()}>
-        <Grip
-          label="Width of the conversation"
-          size={width()}
-          min={320}
-          max={1000}
-          grows="right"
-          set={setWidth}
-        />
-      </Show>
+      <Show when={!right()}>{edge()}</Show>
+    </div>
+  );
+}
+function RailTop() {
+  return (
+    <div class="agents-list-top">
+      <h2 class="grow">Agents</h2>
+      <button
+        type="button"
+        class="icon-btn"
+        title="Hide the sessions"
+        aria-label="Hide the sessions"
+        onClick={() => setListed(false)}
+      >
+        <Icon name="panelLeft" size={15} />
+      </button>
     </div>
   );
 }
@@ -150,15 +152,26 @@ function One() {
     if (s) wantSteps(s.chat);
   });
   createEffect(() => {
-    // Across the window the list has a place of its own.
-    if (!wide() || !listOver()) return;
-    setListed(true);
-    setListOver(false);
+    // Beside the conversation the list has a place of its own.
+    if (railed() && listOver()) setListOver(false);
   });
   return (
-    <Show when={!listOver() || wide()} fallback={<Sessions top={<ListTop />} />}>
+    <Show when={!listOver() || railed()} fallback={<Sessions top={<ListTop />} />}>
       <section class="agent-one" aria-label="The session">
-        <Show when={current()} fallback={<Fresh />}>
+        <Show
+          when={current()}
+          fallback={
+            <>
+              <Show when={!railed()}>
+                <header class="agent-head">
+                  <ToList />
+                  <h2 class="truncate grow">New session</h2>
+                </header>
+              </Show>
+              <Fresh />
+            </>
+          }
+        >
           {(s) => <Open s={s()} />}
         </Show>
       </section>
@@ -177,72 +190,27 @@ function ListTop() {
       >
         <Icon name="chevron" size={14} class="turn-back" />
       </button>
-      <h2 class="grow">Sessions</h2>
+      <h2 class="grow">Agents</h2>
     </div>
   );
 }
-
-/** Across the window, what the head of a conversation has at its left and right. */
-function HeadLeft() {
+/** While the list is away: beside the conversation where there is room, else over it. */
+function ToList() {
   return (
-    <Show when={wide() && !listed()}>
-      <Back />
+    <Show when={!railed()}>
       <button
         type="button"
         class="icon-btn"
         title="Show the sessions"
         aria-label="Show the sessions"
-        onClick={() => setListed(true)}
+        onClick={() => {
+          setListed(true);
+          if (!railed()) setListOver(true);
+        }}
       >
         <Icon name="panelLeft" size={15} />
       </button>
     </Show>
-  );
-}
-function HeadRight() {
-  const says = () => (agentPrefs().code ? "Hide the code" : "Show the code");
-  return (
-    <Show when={wide()}>
-      <button
-        type="button"
-        class="icon-btn"
-        title={says()}
-        aria-label={says()}
-        onClick={() => void saveAgentPref("code", !agentPrefs().code)}
-      >
-        <Icon name="panelRight" size={15} />
-      </button>
-    </Show>
-  );
-}
-
-/** Nothing said yet: what this is, and where one was. */
-function Fresh() {
-  const who = () => (accounts() ? accountFor(folderHere())?.name : undefined);
-  const folder = () => folderHere().split(/[\\/]/).pop();
-  return (
-    <>
-      <Show when={wide()}>
-        <header class="agent-head">
-          <HeadLeft />
-          <h2 class="truncate grow">New session</h2>
-          <HeadRight />
-        </header>
-      </Show>
-      <div class="agent-fresh">
-        <div class="agent-fresh-in">
-          <h2>What shall be done{folder() ? ` in ${folder()}` : ""}?</h2>
-          <p>
-            {who() ?? "An agent"} works by itself, also while you do something else. You see each
-            step here and each change in the editor, to keep or to undo.
-          </p>
-          <Show when={!wide() || !listed()}>
-            <Recent />
-          </Show>
-        </div>
-      </div>
-      <Talk />
-    </>
   );
 }
 
@@ -316,27 +284,14 @@ function Open(props: { s: Session }) {
   return (
     <>
       <header class="agent-head">
-        <HeadLeft />
-        <Show
-          when={wide()}
-          fallback={
-            <button
-              type="button"
-              class="agent-title"
-              title="All sessions"
-              aria-label={`All sessions; this one is ${s().title || "New session"}`}
-              onClick={() => setListOver(true)}
-            >
-              <span class="truncate">{s().title || "New session"}</span>
-              <Icon name="chevron" size={12} />
-            </button>
-          }
+        <ToList />
+        <h2 class="truncate" title={s().title} onDblClick={() => rename(s())}>
+          {s().title || "New session"}
+        </h2>
+        <span
+          class={`agent-state ${s().state}`}
+          title={`${nameOf(s().agent)}, ${rootsOf(s()).join(", ")}`}
         >
-          <h2 class="truncate" title={s().title} onDblClick={() => rename(s())}>
-            {s().title || "New session"}
-          </h2>
-        </Show>
-        <span class={`agent-state ${s().state}`} title={`${nameOf(s().agent)}, ${s().root}`}>
           <StateSign s={s()} /> {stateWord(s())}
         </span>
         <span class="grow" />
@@ -349,7 +304,6 @@ function Open(props: { s: Session }) {
         >
           <Icon name="more" size={15} />
         </button>
-        <HeadRight />
       </header>
       <div class="agent-scroll">
         <div
@@ -595,6 +549,7 @@ function Changes(props: { s: Session; files: Changed[] }) {
 
 function ChangedFile(props: { s: Session; f: Changed }) {
   const n = createMemo(() => counts(props.f));
+  const path = () => shownPath(props.s, props.f.path);
   const name = () => props.f.path.split("/").pop() ?? props.f.path;
   const first = () => {
     const e = diffLines(lines(props.f.before), lines(props.f.after))[0];
@@ -605,7 +560,7 @@ function ChangedFile(props: { s: Session; f: Changed }) {
       <button
         type="button"
         class="shelf-row"
-        title={props.f.path}
+        title={path()}
         disabled={props.f.after === null}
         onClick={() => openAt(props.s.chat, props.f.path, first())}
       >
@@ -613,7 +568,7 @@ function ChangedFile(props: { s: Session; f: Changed }) {
         <span class="truncate" classList={{ gone: props.f.after === null }}>
           {name()}
         </span>
-        <span class="meta truncate grow">{props.f.path.split("/").slice(0, -1).join("/")}</span>
+        <span class="meta truncate grow">{path().split("/").slice(0, -1).join("/")}</span>
         <Show when={!props.f.unreadable} fallback={<span class="meta">not text</span>}>
           <span class="num act-size">
             <Size {...n()} />

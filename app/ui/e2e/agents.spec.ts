@@ -106,6 +106,8 @@ class Daemon {
           title: String(p.text ?? "").slice(0, 40),
           at: p.at ?? null,
           agent: p.agent ?? "claude",
+          root: p.root,
+          also: p.also ?? [],
         });
         this.steps[c.chat] = [
           { kind: "said", who: "person", n: 1, at: 1, until: 1, rev: ++this.rev, text: p.text },
@@ -113,6 +115,16 @@ class Daemon {
         ];
         return { chat: c.chat };
       }
+      case "ai.usage":
+        return {
+          ...{ agent: p.agent, at: Date.now(), says: true },
+          pools: [
+            {
+              ...{ id: "plan", label: "Plan", note: null },
+              meters: [{ id: "five", label: "5-hour limit", percent: 41, resets: null }],
+            },
+          ],
+        };
       case "ai.chat.answer":
         this.tell("c1", { asks: [], state: "done", running: false });
         return {};
@@ -180,7 +192,7 @@ async function openWith(page: Page, daemon: Daemon) {
   });
 }
 
-test("a session is begun, answered and looked at, also across the window", async ({ page }) => {
+test("a session is begun, answered and looked at, with the code or without", async ({ page }) => {
   const daemon = new Daemon();
   daemon.chat({
     state: "asks",
@@ -205,9 +217,10 @@ test("a session is begun, answered and looked at, also across the window", async
     ],
   });
   await openWith(page, daemon);
-  await page.getByRole("button", { name: "All", exact: true }).click();
   const row = page.getByRole("option", { name: /Repair the total/ });
   await expect(row).toContainText("asks you");
+  // The start shows it as well, with its question.
+  await expect(page.getByRole("article", { name: "Repair the total" })).toContainText("mvn test");
   await row.click();
   await page.getByRole("button", { name: "Allow once" }).click();
   await expect(page.locator(".agent-state")).toContainText("done");
@@ -224,17 +237,66 @@ test("a session is begun, answered and looked at, also across the window", async
     text: "Why is b forgotten?",
   });
 
-  await page.evaluate(async () => (await import("/src/core/agentPrefs.ts" as string)).setWide(true));
-  const back = page.getByRole("button", { name: "Back to the editor" });
-  await expect(back).toBeVisible();
-  await expect(page.getByRole("option", { name: /Repair the total/ })).toBeVisible();
+  // The code folds away and comes back; the agents do, and one of the two stays.
+  const code = page.getByRole("button", { name: "Code and tools" });
+  const agents = page.locator(".halves").getByRole("button", { name: "Agents" });
+  const work = page.locator(".desk-main");
+  const talk = page.locator(".agents-view");
+  await code.click();
+  await expect(work).toBeHidden();
+  await page.getByRole("button", { name: "Terminal" }).first().waitFor();
+  await page.locator(".dock").getByRole("button", { name: "Agent activity" }).click();
+  await expect(work).toBeVisible();
   await expect(page.getByText("It forgets b.")).toBeVisible();
-  await page.getByRole("button", { name: "Hide the code" }).click();
-  await expect(page.locator(".desk-main")).toBeHidden();
-  await page.getByRole("button", { name: "Show the code" }).click();
-  await expect(page.locator(".desk-main")).toBeVisible();
-  await back.click();
-  await expect(back).toBeHidden();
+  await code.click();
+  await agents.click();
+  await expect(talk).toBeHidden();
+  await expect(work).toBeVisible();
+  await agents.click();
+  await expect(page.getByText("It forgets b.")).toBeVisible();
+  await page.getByRole("button", { name: "Hide the sessions" }).click();
+  await expect(row).toBeHidden();
+  await page.getByRole("button", { name: "Show the sessions" }).click();
+  await expect(row).toBeVisible();
+});
+
+test("a session works in several projects, and says what is used", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  await page.evaluate(async () => {
+    const { setHere } = await import("/src/core/places.ts" as string);
+    const at = (name: string) => ({ name, path: `/pretend/shop/${name}`, build: "Maven", git: true });
+    setHere({
+      ...{ kind: "organisation", path: "/pretend/shop", name: "shop", groups: [] },
+      projects: [at("orders"), at("prices")],
+    });
+  });
+  const add = page.locator(".say-line").getByRole("button", { name: "Project" });
+  await add.click();
+  await page.getByText("orders", { exact: true }).first().click();
+  await page.getByRole("button", { name: "Leave out shop" }).click();
+  await add.click();
+  await page.getByText("prices", { exact: true }).first().click();
+  await page.getByLabel("What a new session is to do").fill("Both of them");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => daemon.of("ai.chat.start")[0])
+    .toMatchObject({ root: "/pretend/shop/orders", also: ["/pretend/shop/prices"] });
+  await expect(page.getByRole("button", { name: "Projects: orders, prices" })).toBeVisible();
+
+  // Nothing to choose in it, and Escape closes it all the same.
+  await page.getByRole("button", { name: "Instructions" }).click();
+  await expect(page.getByRole("menu")).toContainText("No instruction file yet");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
+
+  await page.locator(".plan-left").click();
+  const plans = page.getByRole("dialog", { name: "What is used of your plans" });
+  await expect(plans).toContainText("5-hour limit");
+  await expect(plans).toContainText("41 %");
+  await page.keyboard.press("Escape");
+  await expect(plans).toBeHidden();
+  await expect(page.locator(".plan-left")).toContainText("41 %");
 });
 
 test("files and pictures go along with a question", async ({ page }) => {

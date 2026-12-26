@@ -29,6 +29,7 @@ import {
   nameOf,
   send,
   setDraft,
+  setFolders,
   stepsOf,
   stop,
   talkTick,
@@ -39,7 +40,9 @@ import {
   type Choice,
   type Did,
   faceOf,
+  rootsOf,
   type Session,
+  sayProjects,
   valuesOf,
   wantsTo,
 } from "../core/agentText";
@@ -48,13 +51,15 @@ import { openSettings } from "../core/commands";
 import { dropTarget } from "../core/drag";
 import { isMac } from "../core/keymap";
 import { ws } from "../core/layout";
-import { openContextMenu } from "../core/menu";
+import { type MenuEntry, openContextMenu } from "../core/menu";
+import { pickFolder } from "../core/os";
 import { openPicker } from "../core/palette";
 import { here } from "../core/places";
 import { call } from "../core/rpc";
 import { activeSurface } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
+import { Popover } from "../kit/Popover";
 import { Select } from "../kit/Select";
 import { PieceIcon } from "./agentSteps";
 import { fileKind } from "./fileKinds";
@@ -283,9 +288,11 @@ export function Talk(props: { s?: Session }) {
   const draft = () => draftOf(id());
   const [sending, setSending] = createSignal(false);
   const [over, setOver] = createSignal(false);
-  const root = () => props.s?.root ?? draft().root ?? folderHere();
+  const roots = (): string[] =>
+    props.s ? rootsOf(props.s) : [draft().root || folderHere(), ...(draft().also ?? [])];
+  const root = () => roots()[0] ?? "";
   const agent = (): Account | undefined =>
-    accountsFor(root()).find((a) => a.id === draft().agent) ?? accountFor(root());
+    accountsFor(...roots()).find((a) => a.id === draft().agent) ?? accountFor(...roots());
   const nobody = () => !props.s && !!accounts() && !agent();
   const focus = () => requestAnimationFrame(() => field?.focus({ preventScroll: true }));
   createEffect(
@@ -297,7 +304,7 @@ export function Talk(props: { s?: Session }) {
   const go = async () => {
     if (off()) return;
     setSending(true);
-    if (!props.s) setDraft("", { root: root(), agent: agent()?.id });
+    if (!props.s) setDraft("", { root: root(), also: roots().slice(1), agent: agent()?.id });
     await send();
     setSending(false);
     field?.focus();
@@ -369,7 +376,7 @@ export function Talk(props: { s?: Session }) {
       call<{ files: { root: string; path: string }[] }>("search.files", {
         query: q,
         limit: 60,
-        roots: [root()],
+        roots: roots(),
       }).then(
         (r) => q === asked && setFound(r.files.map((f) => below(`${f.root}/${f.path}`))),
         () => q === asked && setFound([]),
@@ -437,15 +444,12 @@ export function Talk(props: { s?: Session }) {
     const f = fileHere();
     if (!f) return;
     const path = below(`${f.root}/${f.path}`);
-    return path.startsWith("/") || draft().text.includes(path) ? undefined : path;
+    const far = !roots().some((r) => f.root === r || `${f.root}/${f.path}`.startsWith(`${r}/`));
+    return far || draft().text.includes(path) ? undefined : path;
   };
-  const folders = createMemo(() => {
-    const list = (here()?.projects ?? []).map((p) => p.path);
-    return [...new Set([folderHere(), ws()?.root ?? "", ...list])].filter(Boolean);
-  });
-  const used = () => {
-    const u = props.s?.usage;
-    return u?.used && u.size ? Math.round((u.used / u.size) * 100) : null;
+  const setRoots = (list: string[]) => {
+    if (props.s) void setFolders(props.s.chat, list.slice(1));
+    else setDraft("", { root: list[0], also: list.slice(1) });
   };
   const whom = () => (props.s ? nameOf(props.s.agent) : agent()?.name);
   return (
@@ -570,53 +574,7 @@ export function Talk(props: { s?: Session }) {
               >
                 <Icon name="attach" size={16} />
               </button>
-              <Show
-                when={props.s}
-                fallback={
-                  <>
-                    <Select
-                      quiet
-                      label="Account"
-                      empty="No agent"
-                      value={agent()?.id ?? ""}
-                      options={accountsFor(root()).map((a) => ({
-                        value: a.id,
-                        label: a.name,
-                        about: a.sign_in ? standing(a, who()[a.id]) : undefined,
-                      }))}
-                      onChange={(v) => setDraft("", { agent: v })}
-                    />
-                    <Show when={folders().length > 1}>
-                      <Select
-                        quiet
-                        label="Works in"
-                        value={root()}
-                        options={folders().map((f) => ({
-                          value: f,
-                          label: lastOf(f),
-                          meta: f === ws()?.root ? "the open folder" : undefined,
-                        }))}
-                        onChange={(v) => setDraft("", { root: v })}
-                      />
-                    </Show>
-                  </>
-                }
-              >
-                {(s) => (
-                  <span class="say-choices">
-                    <Choices
-                      list={s().options}
-                      change={(option, value) => void choose(s().chat, option, value)}
-                    />
-                  </span>
-                )}
-              </Show>
               <span class="grow" />
-              <Show when={used() !== null}>
-                <span class="meta num" title="How full its memory of this session is">
-                  {used()} %
-                </span>
-              </Show>
               <SendButton
                 label={props.s?.running ? "Say it next" : props.s ? "Send" : "Start"}
                 off={off()}
@@ -647,6 +605,38 @@ export function Talk(props: { s?: Session }) {
           />
         </TalkBox>
       </div>
+      <div class="say-line">
+        <Projects roots={roots()} fixed={props.s} set={setRoots} />
+        <span class="say-choices">
+          <Show
+            when={props.s}
+            fallback={
+              <Select
+                quiet
+                label="Account"
+                empty="No agent"
+                value={agent()?.id ?? ""}
+                options={accountsFor(...roots()).map((a) => ({
+                  value: a.id,
+                  label: a.name,
+                  about: a.sign_in ? standing(a, who()[a.id]) : undefined,
+                }))}
+                onChange={(v) => setDraft("", { agent: v })}
+              />
+            }
+          >
+            {(s) => (
+              <>
+                <Choices
+                  list={s().options}
+                  change={(option, value) => void choose(s().chat, option, value)}
+                />
+                <Memory s={s()} />
+              </>
+            )}
+          </Show>
+        </span>
+      </div>
       <input
         ref={input}
         type="file"
@@ -659,5 +649,160 @@ export function Talk(props: { s?: Session }) {
         }}
       />
     </div>
+  );
+}
+
+/** The projects a session works in. A new one shows each; one that goes on, them all in a word. */
+function Projects(props: { roots: string[]; fixed?: Session; set: (list: string[]) => void }) {
+  const known = createMemo(() => {
+    const list = (here()?.projects ?? []).map((p) => p.path);
+    return [...new Set([folderHere(), ...list, ws()?.root ?? "", ...props.roots])].filter(Boolean);
+  });
+  const flip = (f: string) =>
+    props.set(props.roots.includes(f) ? props.roots.filter((r) => r !== f) : [...props.roots, f]);
+  const other = async () => {
+    const f = await pickFolder();
+    if (f && !props.roots.includes(f)) props.set([...props.roots, f]);
+  };
+  const open = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    const busy = props.fixed?.running ? "It works; once it is done" : undefined;
+    openContextMenu(
+      r.left,
+      r.bottom + 3,
+      [
+        { label: "Works in", heading: true },
+        ...known().map((f): MenuEntry => {
+          const first = f === props.roots[0];
+          const stays = first && (!!props.fixed || props.roots.length === 1);
+          return {
+            label: lastOf(f),
+            meta: f === ws()?.root ? "the open folder" : undefined,
+            checked: props.roots.includes(f),
+            disabled: stays || !!busy,
+            reason: busy ?? "It needs one project to begin in",
+            run: () => flip(f),
+          };
+        }),
+        "-",
+        { label: "Another folder…", disabled: !!busy, reason: busy, run: () => void other() },
+      ],
+      { above: r.top - 3, back: el },
+    );
+  };
+  return (
+    <span class="say-projects">
+      <Show
+        when={!props.fixed}
+        fallback={
+          <button
+            type="button"
+            class="pick"
+            title={`Works in ${props.roots.join(", ")}`}
+            aria-haspopup="menu"
+            aria-label={`Projects: ${props.roots.map(lastOf).join(", ")}`}
+            onClick={(e) => open(e.currentTarget)}
+          >
+            <Icon name="folder" size={13} />
+            <span class="truncate">{sayProjects(props.roots.map(lastOf))}</span>
+          </button>
+        }
+      >
+        <For each={props.roots}>
+          {(f) => (
+            <span class="say-piece" title={f}>
+              <Icon name="folder" size={13} />
+              <span class="truncate">{lastOf(f)}</span>
+              <Show when={props.roots.length > 1}>
+                <button
+                  type="button"
+                  title="Leave it out"
+                  aria-label={`Leave out ${lastOf(f)}`}
+                  onClick={() => flip(f)}
+                >
+                  <Icon name="close" size={10} />
+                </button>
+              </Show>
+            </span>
+          )}
+        </For>
+        <button
+          type="button"
+          class="pick"
+          title="Work in more projects at once"
+          aria-haspopup="menu"
+          onClick={(e) => open(e.currentTarget)}
+        >
+          <Icon name="plus" size={12} /> Project
+        </button>
+      </Show>
+    </span>
+  );
+}
+
+const thousands = (n: number) =>
+  n >= 1e6
+    ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)} M`
+    : n >= 1000
+      ? `${Math.round(n / 1000)} k`
+      : `${n}`;
+const ROUND = 2 * Math.PI * 5.5;
+/** How full the agent's memory of the session is, as a ring; more on a click. */
+function Memory(props: { s: Session }) {
+  let button!: HTMLButtonElement;
+  const [open, setOpen] = createSignal(false);
+  const full = () => {
+    const u = props.s.usage;
+    return u?.used !== undefined && u.size ? Math.min(100, (u.used / u.size) * 100) : null;
+  };
+  const cost = () => {
+    const c = props.s.usage?.cost;
+    if (!c?.amount) return "";
+    const currency = c.currency ?? "USD";
+    return c.amount.toLocaleString([], { style: "currency", currency });
+  };
+  return (
+    <Show when={full() !== null}>
+      <button
+        type="button"
+        class="pick memory"
+        ref={button}
+        classList={{ low: (full() ?? 0) >= 80 }}
+        title="How full its memory of this session is"
+        aria-label={`Its memory is ${Math.round(full() ?? 0)} % full`}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <circle cx="7" cy="7" r="5.5" />
+          <circle
+            class="is"
+            cx="7"
+            cy="7"
+            r="5.5"
+            stroke-dasharray={`${(ROUND * (full() ?? 0)) / 100} ${ROUND}`}
+          />
+        </svg>
+      </button>
+      <Show when={open()}>
+        <Popover label="Its memory" at={button} width={270} close={() => setOpen(false)}>
+          <section class="plan">
+            <header>
+              <span class="strong grow">Memory of this session</span>
+              <span class="num fg2">{Math.round(full() ?? 0)} %</span>
+            </header>
+            <i class={`plan-bar ${(full() ?? 0) >= 80 ? "low" : ""}`} aria-hidden="true">
+              <i style={{ width: `${full()}%` }} />
+            </i>
+            <p class="num">
+              {thousands(props.s.usage?.used ?? 0)} of {thousands(props.s.usage?.size ?? 0)} tokens
+            </p>
+            <Show when={cost()}>
+              <p class="num">Worth {cost()} so far, by the agent's own count</p>
+            </Show>
+          </section>
+        </Popover>
+      </Show>
+    </Show>
   );
 }

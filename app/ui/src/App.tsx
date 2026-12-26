@@ -11,7 +11,7 @@ import {
   Suspense,
 } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { agentPrefs, wide } from "./core/agentPrefs";
+import { agentsOpen, workShown } from "./core/agentPrefs";
 import { type PageId, page, runCommand, setPage } from "./core/commands";
 import { focusEditor } from "./core/focus";
 import { defineContext, pendingChord, resolveKeyDown, resolveKeyUp } from "./core/keymap";
@@ -19,6 +19,7 @@ import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
 import { arrived, look, remember, setHere } from "./core/places";
 import { loadReview, reviewOf } from "./core/review";
+import { groupOf, placeOf } from "./core/tools";
 import { breakEdit, peek, session } from "./editor/debug";
 import { filesChanged, filesTick, gitTick, setActiveFile, work } from "./editor/state";
 import { StatusLine, TopStrip } from "./shell/Chrome";
@@ -40,8 +41,7 @@ import { Welcome } from "./views/welcome";
 const PHONE = "(max-width: 760px)";
 
 const ReviewBar = lazy(async () => ({ default: (await import("./views/reviewBar")).ReviewBar }));
-const agentsWindow = () => import("./views/agents");
-const AgentsSide = lazy(async () => ({ default: (await agentsWindow()).AgentsSide }));
+const Agents = lazy(async () => ({ default: (await import("./views/agents")).Agents }));
 const SettingsPage = lazy(async () => ({ default: (await import("./views/prefs")).Settings }));
 
 const PAGES: Record<PageId, { title: string; view: Component }> = {
@@ -60,12 +60,11 @@ const PAGES: Record<PageId, { title: string; view: Component }> = {
   },
 };
 
-/** The steps of an agent, in place of the panels at the left. */
-const Beside = () => (
-  <Suspense>
-    <AgentsSide />
-  </Suspense>
-);
+/** The edge the agents stand at: where their icon is. */
+const agentsSide = () => {
+  const g = groupOf("agents");
+  return g ? placeOf(g).side : "left";
+};
 
 /** A view as a full page while no folder is open. */
 function Page() {
@@ -220,18 +219,19 @@ export default function App() {
         <Show when={ws()} fallback={page() ? <Page /> : <Welcome />}>
           {(w) => (
             <Show when={!phone()} fallback={<PhoneShell ws={w()} />}>
-              <div class="desk">
-                <Show when={!wide()} fallback={<Beside />}>
-                  <Dock side="left" ws={w()} />
+              <div class="desk" classList={{ "agents-right": agentsSide() === "right" }}>
+                <Dock side="left" ws={w()} />
+                <Show when={agentsOpen()}>
+                  <Suspense>
+                    <Agents side={agentsSide()} />
+                  </Suspense>
                 </Show>
-                <div class="desk-main" hidden={wide() && !agentPrefs().code}>
+                <div class="desk-main" hidden={!workShown()}>
                   <Show when={!w().lens} fallback={<LensView ws={w()} />}>
                     <NodeView node={w().layout} ws={w()} />
                   </Show>
                 </div>
-                <Show when={!wide()}>
-                  <Dock side="right" ws={w()} />
-                </Show>
+                <Dock side="right" ws={w()} />
               </div>
             </Show>
           )}

@@ -38,7 +38,7 @@ import {
   wantSteps,
   watching,
 } from "../core/agents";
-import type { Place, Session } from "../core/agentText";
+import { type Place, pathIn, type Session } from "../core/agentText";
 import { ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
@@ -478,7 +478,7 @@ export class AgentCode {
     return sessions().filter(
       (s) =>
         s.at &&
-        `${s.root}/${s.at.path}` === this.file &&
+        pathIn(s, s.at.path) === this.file &&
         !shut().includes(s.chat) &&
         (s.running || now - s.used < DAY),
     );

@@ -3,7 +3,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  For,
   type JSX,
   on,
   onCleanup,
@@ -11,26 +10,40 @@ import {
   Show,
 } from "solid-js";
 import {
+  by,
   chosen,
+  current,
+  draftOf,
+  folderHere,
+  inList,
   isHere,
   loadAccounts,
   nameOf,
   newSession,
+  pin,
+  pinned,
   remove,
   rename,
   searchTick,
   select,
   sessions,
+  setBy,
   setListOver,
   stop,
   trouble,
   watching,
 } from "../core/agents";
-import { fits, groupsOf, type Session, stateWord } from "../core/agentText";
+import { fits, projectsOf, rootsOf, type Session, sayProjects, stateWord } from "../core/agentText";
+import { openSettings, runCommand } from "../core/commands";
 import { ago } from "../core/estate";
-import { openContextMenu } from "../core/menu";
-import { say } from "../core/places";
+import { ws } from "../core/layout";
+import { type MenuEntry, openContextMenu } from "../core/menu";
+import { say, tidy } from "../core/places";
+import { call } from "../core/rpc";
+import { goTo } from "../editor/goto";
+import { relative } from "../editor/navigate";
 import { Icon } from "../kit/icons";
+import { Keys } from "../kit/Keys";
 import { Rows } from "../kit/Rows";
 
 /** Old sessions come in portions. */
@@ -41,6 +54,11 @@ function sessionMenu(s: Session, x: number, y: number, back?: HTMLElement) {
     x,
     y,
     [
+      {
+        label: pinned().includes(s.chat) ? "Do not pin it" : "Pin it to the top",
+        icon: "pin",
+        run: () => pin(s.chat, !pinned().includes(s.chat)),
+      },
       { label: "Rename…", icon: "edit", run: () => rename(s) },
       {
         label: "Stop",
@@ -73,8 +91,6 @@ export function StateSign(props: { s: Session }) {
     </Show>
   );
 }
-
-const lastOf = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 export function Sessions(props: { top?: JSX.Element }) {
   let field: HTMLInputElement | undefined;
@@ -110,7 +126,7 @@ export function Sessions(props: { top?: JSX.Element }) {
       (s) => (everywhere() || isHere(s)) && (!q || fits(s, q, nameOf(s.agent))),
     );
   });
-  const groups = createMemo(() => groupsOf(list(), now()));
+  const groups = createMemo(() => inList(list(), now()));
   /** In the order they are drawn. */
   const drawn = createMemo(() => groups().flatMap((g) => g.list));
   const shown = createMemo(() => {
@@ -139,39 +155,63 @@ export function Sessions(props: { top?: JSX.Element }) {
   return (
     <section class="sessions" aria-label="Sessions" ref={box}>
       {props.top}
-      <div class="sessions-head">
-        <div class="sessions-find">
-          <Icon name="search" size={13} />
-          <input
-            ref={field}
-            type="search"
-            placeholder="Search sessions"
-            aria-label="Search sessions"
-            value={query()}
-            onInput={(e) => setQuery(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.stopPropagation();
-                if (query()) setQuery("");
-                else setListOver(false);
-              } else keys(e);
-            }}
-          />
-          <Show when={elsewhere()}>
-            <button
-              type="button"
-              class="find-toggle"
-              classList={{ on: everywhere() }}
-              aria-pressed={everywhere()}
-              title="Sessions of other folders as well"
-              onClick={() => setEverywhere(!everywhere())}
-            >
-              All
-            </button>
-          </Show>
-        </div>
-        <button type="button" class="btn sessions-new" onClick={newSession}>
-          <Icon name="plus" size={13} /> New
+      <button
+        type="button"
+        class="rail-row"
+        classList={{ on: !chosen() }}
+        aria-current={!chosen() ? "page" : undefined}
+        title="Begin one, and see all that are at work"
+        onClick={newSession}
+      >
+        <Icon name="plus" size={15} />
+        <span class="grow">New session</span>
+        <Keys command="agents.new" />
+      </button>
+      <div class="sessions-find">
+        <Icon name="search" size={14} />
+        <input
+          ref={field}
+          type="search"
+          placeholder="Search"
+          aria-label="Search sessions"
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              if (query()) setQuery("");
+              else setListOver(false);
+            } else keys(e);
+          }}
+        />
+        <button
+          type="button"
+          class="icon-btn"
+          title="How the list is put together"
+          aria-label="How the list is put together"
+          aria-haspopup="menu"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            openContextMenu(
+              r.left,
+              r.bottom + 3,
+              [
+                { label: "By day", checked: by() === "day", run: () => setBy("day") },
+                { label: "By project", checked: by() === "project", run: () => setBy("project") },
+                "-",
+                {
+                  label: "Sessions of other folders as well",
+                  checked: everywhere(),
+                  disabled: !elsewhere(),
+                  reason: "There are none",
+                  run: () => setEverywhere(!everywhere()),
+                },
+              ],
+              { back: e.currentTarget },
+            );
+          }}
+        >
+          <Icon name="filter" size={14} />
         </button>
       </div>
       <div class="sessions-list" role="listbox" aria-label="Sessions" tabIndex={-1}>
@@ -202,7 +242,78 @@ export function Sessions(props: { top?: JSX.Element }) {
           </button>
         </Show>
       </div>
+      <Foot />
     </section>
+  );
+}
+
+const LEVEL: Record<string, string> = {
+  org: "of the organisation",
+  workspace: "of all projects here",
+  repo: "of the project",
+};
+/** What every agent here works with. */
+function Foot() {
+  const instructions = async (el: HTMLElement) => {
+    const s = current();
+    const d = draftOf("");
+    const first = d.root ?? folderHere();
+    const roots = s ? rootsOf(s) : [first, ...(d.also ?? [])];
+    const all = await Promise.all(
+      roots.map((repo) =>
+        call<{ sources: { level: string; path: string | null }[] }>("ai.instructions", {
+          repo: repo || undefined,
+          workspace: ws()?.root,
+        }).catch(() => ({ sources: [] })),
+      ),
+    );
+    const files = all
+      .flatMap((r) => r.sources)
+      .flatMap((x) => (x.path ? [{ ...x, path: x.path }] : []))
+      .filter((x, i, list) => list.findIndex((y) => y.path === x.path) === i);
+    const items: MenuEntry[] = files.map((f) => {
+      const at = relative(f.path);
+      return {
+        label: f.path.split(/[\\/]/).pop() ?? f.path,
+        about: `${tidy(f.path)}, ${LEVEL[f.level] ?? f.level}`,
+        disabled: !at,
+        reason: "It is not in the open folder",
+        run: () => at && goTo(at.root, at.path, 1),
+      };
+    });
+    const b = el.getBoundingClientRect();
+    openContextMenu(
+      b.left,
+      b.bottom,
+      [
+        { label: "Given to the agents of this session", heading: true },
+        ...(items.length
+          ? items
+          : [{ label: "No instruction file yet", disabled: true, reason: "AGENTS.md is one" }]),
+      ],
+      { above: b.top - 3, back: el },
+    );
+  };
+  return (
+    <div class="rail-foot">
+      <button type="button" class="rail-row" onClick={() => openSettings("Agents")}>
+        <Icon name="user" size={15} />
+        <span class="grow">Accounts and rules</span>
+      </button>
+      <button
+        type="button"
+        class="rail-row"
+        aria-haspopup="menu"
+        onClick={(e) => void instructions(e.currentTarget)}
+      >
+        <Icon name="page" size={15} />
+        <span class="grow">Instructions</span>
+      </button>
+      <button type="button" class="rail-row" onClick={() => runCommand("agents.activity")}>
+        <Icon name="activity" size={15} />
+        <span class="grow">What they did</span>
+      </button>
+    </div>
   );
 }
 
@@ -218,7 +329,7 @@ function Row(props: { s: Session; now: number; move: (e: KeyboardEvent) => void 
       data-chat={s().chat}
       data-state={s().state}
       tabIndex={on_() ? 0 : -1}
-      title={s().error ?? undefined}
+      title={s().error ?? projectsOf(s()).join(", ")}
       onClick={() => select(s().chat)}
       onKeyDown={(e) => {
         if (e.key === "Enter") select(s().chat);
@@ -236,12 +347,10 @@ function Row(props: { s: Session; now: number; move: (e: KeyboardEvent) => void 
       <span class="session-time num">{s().running ? "" : ago(s().used / 1000, props.now)}</span>
       <span class="session-about truncate">
         <span class="session-state">{stateWord(s())}</span>
+        <span>{sayProjects(projectsOf(s()))}</span>
         <span>{nameOf(s().agent)}</span>
         <Show when={s().files.length}>
           <span>{say(s().files.length, "file")} changed</span>
-        </Show>
-        <Show when={!isHere(s())}>
-          <span>{lastOf(s().root)}</span>
         </Show>
       </span>
       <button
@@ -259,33 +368,5 @@ function Row(props: { s: Session; now: number; move: (e: KeyboardEvent) => void 
         <Icon name="more" size={14} />
       </button>
     </div>
-  );
-}
-
-/** The latest few, where there is nothing else to see. */
-export function Recent() {
-  const list = createMemo(() => sessions().filter(isHere).slice(0, 5));
-  return (
-    <Show when={list().length}>
-      <div class="recent">
-        <div class="recent-head">
-          <span class="grow">Recent sessions</span>
-          <button type="button" class="btn ghost sm" onClick={() => setListOver(true)}>
-            All
-          </button>
-        </div>
-        <For each={list()}>
-          {(s) => (
-            <button type="button" class="recent-row" onClick={() => select(s.chat)}>
-              <span class="session-sign">
-                <StateSign s={s} />
-              </span>
-              <span class="grow truncate">{s.title || "New session"}</span>
-              <span class="meta num">{ago(s.used / 1000)}</span>
-            </button>
-          )}
-        </For>
-      </div>
-    </Show>
   );
 }

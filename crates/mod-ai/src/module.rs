@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
 use serde::Deserialize;
@@ -20,6 +20,7 @@ use crate::peer::{fail, lock, millis};
 use crate::providers::{self, Kind, Provider};
 use crate::reach;
 use crate::session::{About, Chat, Picture, Piece, Place, Say, Store, now, title_of};
+use crate::usage;
 
 /// Commands this module contributes.
 pub const COMMANDS: &[&str] = &[
@@ -41,12 +42,14 @@ pub const COMMANDS: &[&str] = &[
     "ai.account.check",
     "ai.account.get",
     "ai.account.forget",
+    "ai.usage",
     "ai.chat.authenticate",
     "ai.chat.start",
     "ai.chat.send",
     "ai.chat.watch",
     "ai.chat.option",
     "ai.chat.rename",
+    "ai.chat.folders",
     "ai.chat.unqueue",
     "ai.chat.changes",
     "ai.chat.keep",
@@ -87,6 +90,10 @@ const DEFAULT_AGENT: &str = "ai.agent";
 const MAX_AGENT_BYTES: u64 = 400 * 1024 * 1024;
 /// What `npm` may take to get an adapter.
 const NPM_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Folders of one session, the first one included.
+const FOLDERS: usize = 12;
+/// What an account said of its plan holds for so long.
+const USAGE_FRESH: Duration = Duration::from_secs(15);
 /// A commit summary is a short question.
 const SUMMARY_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -97,6 +104,9 @@ struct Inner {
     agent_start: tokio::sync::Mutex<()>,
     store: Arc<Store>,
     getting: tokio::sync::Mutex<()>,
+    /// What each account said of its plan, and when.
+    used: Mutex<HashMap<String, (Instant, Value)>>,
+    asking: tokio::sync::Mutex<()>,
     plans: Plans,
     idle_override: Mutex<Option<Duration>>,
     reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -124,6 +134,8 @@ impl Default for AiModule {
                 agent_start: tokio::sync::Mutex::new(()),
                 store: Arc::default(),
                 getting: tokio::sync::Mutex::new(()),
+                used: Mutex::new(HashMap::new()),
+                asking: tokio::sync::Mutex::new(()),
                 plans: Plans::default(),
                 idle_override: Mutex::new(None),
                 reaper: Mutex::new(None),
@@ -191,6 +203,9 @@ struct ChatStart {
     #[serde(default)]
     agent: Option<String>,
     root: PathBuf,
+    /// Folders it works in besides `root`.
+    #[serde(default)]
+    also: Vec<PathBuf>,
     #[serde(default)]
     workspace: Option<PathBuf>,
     /// Session-layer instructions.
@@ -251,6 +266,21 @@ struct SetOption {
     chat: String,
     id: String,
     value: Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct Folders {
+    chat: String,
+    also: Vec<PathBuf>,
+}
+
+#[derive(Debug, Deserialize)]
+struct UsageOf {
+    agent: String,
+    /// A program may be started to find out. Without, only what is known or
+    /// can be asked of one that runs.
+    #[serde(default)]
+    ask: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -498,6 +528,95 @@ impl Inner {
         )))
     }
 
+    /// The other folders of a session: each once, none below another.
+    fn others(root: &Path, list: &[PathBuf]) -> Result<Vec<PathBuf>, PluginError> {
+        let mut out: Vec<PathBuf> = Vec::new();
+        for f in list {
+            let f = canonical(f)?;
+            if !f.is_dir() {
+                return Err(fail(format!("`{}` is not a folder", f.display())));
+            }
+            if f.starts_with(root) || out.iter().any(|o| f.starts_with(o)) {
+                continue;
+            }
+            out.retain(|o| !o.starts_with(&f));
+            out.push(f);
+        }
+        if out.len() >= FOLDERS {
+            return Err(fail(format!("at most {FOLDERS} folders in one session")));
+        }
+        Ok(out)
+    }
+
+    /// Other folders for a session at rest; its next turn works in them.
+    async fn folders(&self, ctx: &ModuleContext, q: Folders) -> Result<Value, PluginError> {
+        let (id, root) = self
+            .store
+            .need(&q.chat, |c| (c.about.agent.clone(), c.about.root.clone()))?;
+        let provider = Self::agent_provider(ctx, &id)?;
+        let also = Self::others(&root, &q.also)?;
+        for r in &also {
+            Self::check_place(ctx, &provider, r).await?;
+        }
+        self.store
+            .with(&q.chat, |c, _| {
+                if c.running {
+                    return Err(fail("it works; its folders can be changed once it is done"));
+                }
+                c.about.also.clone_from(&also);
+                Ok(())
+            })
+            .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))??;
+        if let Some(a) = self.chat_agent(&q.chat)? {
+            a.reopen(&q.chat);
+        }
+        self.store.save(&q.chat);
+        Ok(json!({ "also": also }))
+    }
+
+    /// How much of an account's plan is used.
+    async fn usage(&self, ctx: &ModuleContext, q: UsageOf) -> Result<Value, PluginError> {
+        let known = |u: &HashMap<String, (Instant, Value)>| u.get(&q.agent).cloned();
+        let provider = Self::agent_provider(ctx, &q.agent)?;
+        providers::check(ctx, &q.agent, provider.vendor)?;
+        let _one = self.asking.lock().await;
+        let before = known(&lock(&self.used));
+        if let Some((at, v)) = &before
+            && at.elapsed() < USAGE_FRESH
+        {
+            return Ok(v.clone());
+        }
+        let runs = lock(&self.agents)
+            .get(&q.agent)
+            .cloned()
+            .filter(|a| a.peer().alive(ctx));
+        if !q.ask && (runs.is_none() || provider.vendor == Vendor::Copilot) {
+            return Ok(before.map_or(Value::Null, |(_, v)| v));
+        }
+        let pools = if provider.vendor == Vendor::Copilot {
+            let agents = ctx.data_dir("agents");
+            let command =
+                provider.start(agents.as_deref(), ctx.data_dir("toolchains").as_deref())?;
+            Some(usage::of_copilot(
+                &usage::ask_copilot(ctx, &q.agent, command).await?,
+            ))
+        } else {
+            let agent = match runs {
+                Some(a) => a,
+                None => self.agent(ctx, &q.agent).await?,
+            };
+            agent.usage().await?.map(|v| usage::of_acp(&v))
+        };
+        let v = json!({
+            "agent": q.agent,
+            "at": now(),
+            "says": pools.is_some(),
+            "pools": pools.unwrap_or_default(),
+        });
+        lock(&self.used).insert(q.agent, (Instant::now(), v.clone()));
+        Ok(v)
+    }
+
     async fn start_chat(&self, ctx: &ModuleContext, q: ChatStart) -> Result<Value, PluginError> {
         let id = q
             .agent
@@ -510,7 +629,10 @@ impl Inner {
         let provider = Self::agent_provider(ctx, &id)?;
         providers::check(ctx, &id, provider.vendor)?;
         let root = canonical(&q.root)?;
-        Self::check_place(ctx, &provider, &root).await?;
+        let also = Self::others(&root, &q.also)?;
+        for r in std::iter::once(&root).chain(&also) {
+            Self::check_place(ctx, &provider, r).await?;
+        }
         if let Some(p) = &q.parent {
             self.store.need(p, |_| ())?;
         }
@@ -531,6 +653,7 @@ impl Inner {
                 id: chat.clone(),
                 agent: id.clone(),
                 root: root.clone(),
+                also,
                 workspace: q.workspace,
                 title: q.title.map(|t| title_of(&t)).unwrap_or_default(),
                 named,
@@ -637,15 +760,18 @@ impl Inner {
         chat: &str,
         say: &Say,
     ) -> Result<(Option<Arc<Agent>>, Value), PluginError> {
-        let (id, root) = self
+        let (id, roots) = self
             .store
-            .need(chat, |c| (c.about.agent.clone(), c.about.root.clone()))?;
-        Self::check_place(ctx, &Self::agent_provider(ctx, &id)?, &root).await?;
+            .need(chat, |c| (c.about.agent.clone(), c.about.roots()))?;
+        let provider = Self::agent_provider(ctx, &id)?;
+        for root in &roots {
+            Self::check_place(ctx, &provider, root).await?;
+        }
         let agent = self.agent(ctx, &id).await?;
         // From here on the idle clock does not stop it.
         let _busy = agent.peer().busy();
         agent.open(chat).await?;
-        files::begin(ctx, &self.store, chat, &root).await;
+        files::begin(ctx, &self.store, chat, &roots).await;
         if self.store.see(chat, |c| c.stop) == Some(true) {
             return Ok((None, json!("cancelled")));
         }
@@ -1262,6 +1388,10 @@ impl Module for AiModule {
                 let q: AgentParams = params(p)?;
                 inner.forget_account(ctx, &q.agent).await
             }
+            "ai.usage" => {
+                let q: UsageOf = params(p)?;
+                inner.usage(ctx, q).await
+            }
             "ai.chat.start" => {
                 let mut q: ChatStart = params(p)?;
                 let text = q.text.take().filter(|t| !t.trim().is_empty());
@@ -1336,6 +1466,10 @@ impl Module for AiModule {
                     .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
                 inner.store.save(&q.chat);
                 Ok(json!({ "title": title }))
+            }
+            "ai.chat.folders" => {
+                let q: Folders = params(p)?;
+                inner.folders(ctx, q).await
             }
             "ai.chat.unqueue" => {
                 let q: Unqueue = params(p)?;

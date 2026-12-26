@@ -358,7 +358,11 @@ export const MENUS: { label: string; rows: Row[] }[] = [
         rows: [
           ["agents.open", "Agents", F],
           ["agents.new", "New session", F],
-          ["agents.wide", "Across the window", F],
+          ["agents.show", "Show or hide", F],
+          ["agents.work", "Code beside them", F],
+          "-",
+          ["agents.next", "Next session", F],
+          ["agents.previous", "Previous session", F],
           "-",
           ["agents.here", "Ask about the lines", E],
           ["agents.nextChange", "Next change of an agent", E],

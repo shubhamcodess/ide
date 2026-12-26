@@ -1,5 +1,6 @@
 /** Top strip and status line (docs/ui.md §10). The search window is in Search.tsx. */
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, lazy, Show, Suspense } from "solid-js";
+import { agentsOpen, showWork, used, workShown } from "../core/agentPrefs";
 import { commandTitle, runCommand } from "../core/commands";
 import { indexing } from "../core/indexing";
 import { PRESET_NAMES, pendingChord, preset } from "../core/keymap";
@@ -8,6 +9,7 @@ import { unread } from "../core/notify";
 import { openSearch } from "../core/palette";
 import { closedBefore, openPlace, orgHere, tidy } from "../core/places";
 import { status } from "../core/rpc";
+import { groupOf, isOn, placeOf } from "../core/tools";
 import { encodingLabel } from "../editor/encoding";
 import { goTo } from "../editor/goto";
 import { checking, kotlinUnseen, LANGS, lspLabel, lspState, SERVERS } from "../editor/lsp";
@@ -21,6 +23,53 @@ import { Jobs } from "./Jobs";
 import { nativeMenus, openMenus } from "./MenuBar";
 import { BranchButton, RunBar } from "./RunBar";
 import { keyWords } from "./RunPanel";
+
+const AgentStatus = lazy(async () => ({
+  default: (await import("../views/agentStatus")).AgentStatus,
+}));
+
+/** The two halves of the window, always at the same place: the agents, and the code. */
+function Halves() {
+  const right = () => {
+    const g = groupOf("agents");
+    return !!g && placeOf(g).side === "right";
+  };
+  const says = (on: boolean, what: string, key: string) =>
+    `${on ? "Hide" : "Show"} ${what}${keyWords(key)}`;
+  const one = (what: "agents" | "code") => {
+    const agents = what === "agents";
+    const on = () => (agents ? agentsOpen() : workShown());
+    const words = agents ? "the agents" : "the code and the tools";
+    return (
+      <button
+        type="button"
+        class="icon-btn half"
+        aria-pressed={on()}
+        aria-label={agents ? "Agents" : "Code and tools"}
+        title={says(on(), words, agents ? "agents.show" : "agents.work")}
+        onClick={() => (agents ? runCommand("agents.show") : showWork(!workShown()))}
+      >
+        <Icon name={agents === right() ? "panelRight" : "panelLeft"} />
+      </button>
+    );
+  };
+  return (
+    <div class="halves">
+      <Show
+        when={right()}
+        fallback={
+          <>
+            {one("agents")}
+            {one("code")}
+          </>
+        }
+      >
+        {one("code")}
+        {one("agents")}
+      </Show>
+    </div>
+  );
+}
 
 export function TopStrip(props: { phone: boolean }) {
   const [wsMenu, setWsMenu] = createSignal(false);
@@ -157,6 +206,9 @@ export function TopStrip(props: { phone: boolean }) {
         <RunBar />
       </Show>
       <div class="bar-end">
+        <Show when={!props.phone && ws() && isOn("agents")}>
+          <Halves />
+        </Show>
         <button
           type="button"
           class="icon-btn"
@@ -258,6 +310,11 @@ export function StatusLine() {
             <span class="busy-ring" aria-hidden="true" /> Indexing {root().split(/[\\/]/).pop()}…
           </span>
         )}
+      </Show>
+      <Show when={ws() && isOn("agents") && (used() || agentsOpen())}>
+        <Suspense>
+          <AgentStatus />
+        </Suspense>
       </Show>
       <Jobs />
       <Show when={work()}>

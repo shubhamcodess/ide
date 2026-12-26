@@ -102,8 +102,8 @@ impl Shared {
         lock(&self.by_session).get(session).cloned()
     }
 
-    fn root_of(&self, chat: &str) -> Option<PathBuf> {
-        self.store.see(chat, |c| c.about.root.clone())
+    fn roots_of(&self, chat: &str) -> Option<Vec<PathBuf>> {
+        self.store.see(chat, |c| c.about.roots())
     }
 
     fn read_only(&self, chat: &str) -> bool {
@@ -217,13 +217,13 @@ impl Shared {
                     .map(|a| a.iter().any(|x| x.as_str() == Some(name)))
             })
             .unwrap_or(false);
-        let Some(root) = self.root_of(chat).filter(|_| listed) else {
+        let Some(roots) = self.roots_of(chat).filter(|_| listed) else {
             return false;
         };
         if matches!(name, "edit" | "delete") && paths.is_empty() {
             return false;
         }
-        paths.iter().all(|p| inside(&root, p, false).is_ok())
+        paths.iter().all(|p| inside_any(&roots, p, false).is_ok())
     }
 
     fn ask(&self, params: Value, reply: Responder) {
@@ -283,12 +283,12 @@ impl Shared {
 
     fn read(&self, params: &Value) -> Result<Value, ResponseError> {
         let chat = self.chat_of(params).ok_or_else(|| bad("unknown session"))?;
-        let root = self.root_of(&chat).ok_or_else(|| bad("unknown session"))?;
+        let roots = self.roots_of(&chat).ok_or_else(|| bad("unknown session"))?;
         let path = params
             .get("path")
             .and_then(Value::as_str)
             .ok_or_else(|| bad("`path` is required"))?;
-        let path = inside(&root, Path::new(path), true).map_err(|m| bad(&m))?;
+        let path = inside_any(&roots, Path::new(path), true).map_err(|m| bad(&m))?;
         let meta = std::fs::metadata(&path).map_err(|e| bad(&e.to_string()))?;
         if meta.len() > MAX_FILE_BYTES as u64 {
             return Err(bad("the file is too large"));
@@ -315,8 +315,8 @@ impl Shared {
 
     fn write(&self, params: Value, reply: Responder) {
         let chat = self.chat_of(&params);
-        let root = chat.as_deref().and_then(|c| self.root_of(c));
-        let (Some(chat), Some(root)) = (chat, root) else {
+        let roots = chat.as_deref().and_then(|c| self.roots_of(c));
+        let (Some(chat), Some(roots)) = (chat, roots) else {
             let _ = reply.send(Err(bad("unknown session")));
             return;
         };
@@ -336,7 +336,7 @@ impl Shared {
             if content.len() > MAX_FILE_BYTES {
                 return Err("the content is too large".to_owned());
             }
-            let path = inside(&root, Path::new(path), false)?;
+            let path = inside_any(&roots, Path::new(path), false)?;
             Ok::<_, String>((path, content.to_owned()))
         })();
         let (path, content) = match checked {
@@ -433,6 +433,18 @@ pub fn inside(root: &Path, path: &Path, must_exist: bool) -> Result<PathBuf, Str
     } else {
         Err(outside())
     }
+}
+
+/// [`inside`] of one of the folders of a session.
+fn inside_any(roots: &[PathBuf], path: &Path, must_exist: bool) -> Result<PathBuf, String> {
+    let mut why = String::new();
+    for root in roots {
+        match inside(root, path, must_exist) {
+            Ok(p) => return Ok(p),
+            Err(e) => why = e,
+        }
+    }
+    Err(why)
 }
 
 struct AgentHandler(Arc<Shared>);
@@ -619,6 +631,70 @@ impl Agent {
         lock(&self.shared.by_session).values().any(|c| c == chat)
     }
 
+    /// Whether several folders are part of the protocol for it.
+    fn takes_folders(&self) -> bool {
+        self.can("/sessionCapabilities/additionalDirectories")
+    }
+
+    /// Where a session works, as the protocol says it.
+    fn place(&self, chat: &str) -> Result<Value, PluginError> {
+        let (root, also) = self
+            .shared
+            .store
+            .need(chat, |c| (c.about.root.clone(), c.about.also.clone()))?;
+        let mut place = json!({ "cwd": root, "mcpServers": [] });
+        if !also.is_empty() && self.takes_folders() {
+            place["additionalDirectories"] = json!(also);
+        }
+        Ok(place)
+    }
+
+    /// Its folders are others now: it is opened again before the next turn.
+    pub(crate) fn reopen(&self, chat: &str) {
+        if self.takes_folders() {
+            lock(&self.shared.by_session).retain(|_, c| c != chat);
+        }
+    }
+
+    /// How much of the account's plan is used, as the agent tells it. None
+    /// when it does not say. Without a session it has nobody to ask, so one
+    /// is opened for the question; nothing is said in it.
+    pub(crate) async fn usage(&self) -> Result<Option<Value>, PluginError> {
+        if !self.can("/quota") {
+            return Ok(None);
+        }
+        let _busy = self.peer.busy();
+        let ask = |method: &'static str, params: Value| async move {
+            self.peer
+                .client
+                .request(method, params, REQUEST_TIMEOUT)
+                .await
+                .map_err(|e| match e {
+                    LspError::Server { code, message } if code == AUTH_REQUIRED => {
+                        self.sign_in(&message)
+                    }
+                    e => rpc("the agent did not say what is used", e),
+                })
+        };
+        if !lock(&self.shared.by_session).is_empty() {
+            return ask("quota/status", json!({})).await.map(Some);
+        }
+        let place = self
+            .shared
+            .ctx
+            .data_dir("agents")
+            .ok_or_else(|| fail("there is no folder for agents"))?;
+        let opened = ask("session/new", json!({ "cwd": place, "mcpServers": [] })).await?;
+        let said = ask("quota/status", json!({})).await;
+        if let Some(id) = opened.get("sessionId").and_then(Value::as_str) {
+            if self.can("/sessionCapabilities/close") {
+                let _ = ask("session/close", json!({ "sessionId": id })).await;
+            }
+            lock(&self.shared.early).retain(|p| p["sessionId"] != id);
+        }
+        said.map(Some)
+    }
+
     /// Makes the agent know a session of ours: goes on with its own one, or
     /// opens a new one with what was said before.
     pub(crate) async fn open(&self, chat: &str) -> Result<(), PluginError> {
@@ -627,8 +703,8 @@ impl Agent {
             return Ok(());
         }
         let store = &self.shared.store;
-        let (root, known) =
-            store.need(chat, |c| (c.about.root.clone(), c.about.session.clone()))?;
+        let known = store.need(chat, |c| c.about.session.clone())?;
+        let place = self.place(chat)?;
         if let Some(session) = known {
             let resume = self.can("/sessionCapabilities/resume");
             if resume || self.can("/loadSession") {
@@ -639,7 +715,8 @@ impl Agent {
                 };
                 store.with(chat, |c, _| c.muted = true);
                 self.shared.join(&session, chat);
-                let ask = json!({ "sessionId": session, "cwd": root, "mcpServers": [] });
+                let mut ask = place.clone();
+                ask["sessionId"] = json!(session);
                 let r = self.peer.client.request(method, ask, REQUEST_TIMEOUT).await;
                 store.with(chat, |c, _| c.muted = false);
                 match r {
@@ -659,11 +736,7 @@ impl Agent {
         let r = self
             .peer
             .client
-            .request(
-                "session/new",
-                json!({ "cwd": root, "mcpServers": [] }),
-                REQUEST_TIMEOUT,
-            )
+            .request("session/new", place, REQUEST_TIMEOUT)
             .await;
         let r = match r {
             Ok(r) => r,
@@ -680,6 +753,7 @@ impl Agent {
         store.with(chat, |c, _| {
             c.about.session = Some(session.clone());
             c.about.instructed = false;
+            c.about.told.clear();
             c.carry = (c.about.turns > 0).then(|| c.transcript(CARRY));
         });
         self.shared.join(&session, chat);
@@ -818,6 +892,19 @@ impl Agent {
                     ));
                 }
                 c.about.instructed = true;
+                if c.about.told != c.about.also && !self.takes_folders() {
+                    let list: Vec<String> = c
+                        .about
+                        .roots()
+                        .iter()
+                        .map(|r| format!("- {}", r.display()))
+                        .collect();
+                    add(format!(
+                        "This session works in these folders, not only in the first:\n\n{}",
+                        list.join("\n")
+                    ));
+                    c.about.told = c.about.also.clone();
+                }
                 for p in &say.pieces {
                     add(format!("{}:\n\n{}", p.title, fenced(&p.text)));
                 }

@@ -207,17 +207,10 @@ export const VIEW_TYPES: Record<string, ViewType> = {
   agents: {
     title: "Agents",
     icon: "agent",
-    home: "right",
+    // Not a view of a panel: a place of the window (ADR-0098).
+    home: "left",
     singleton: true,
-    actions: [
-      { icon: "plus", label: "New session", command: "agents.new" },
-      { icon: "expand", label: "Agents across the window", command: "agents.wide" },
-    ],
-    more: [
-      { label: "Search the sessions", command: "agents.search" },
-      { label: "Settings of the agents", command: "agents.settings" },
-    ],
-    component: pick(() => import("./agents"), "Agents"),
+    component: () => null,
   },
   activity: {
     title: "Agent activity",

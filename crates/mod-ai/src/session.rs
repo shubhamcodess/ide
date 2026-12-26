@@ -171,6 +171,13 @@ pub(crate) struct About {
     pub(crate) id: String,
     pub(crate) agent: String,
     pub(crate) root: PathBuf,
+    /// Folders it works in besides `root`.
+    #[serde(default)]
+    pub(crate) also: Vec<PathBuf>,
+    /// Those that an agent was told of in words, as its protocol has no
+    /// place for them.
+    #[serde(default)]
+    pub(crate) told: Vec<PathBuf>,
     pub(crate) workspace: Option<PathBuf>,
     pub(crate) title: String,
     /// The person gave the title.
@@ -201,6 +208,16 @@ pub(crate) struct About {
     pub(crate) want: BTreeMap<String, Value>,
     /// Counts texts kept.
     pub(crate) texts: u64,
+}
+
+impl About {
+    /// Every folder it works in, the first one first.
+    pub(crate) fn roots(&self) -> Vec<PathBuf> {
+        std::iter::once(&self.root)
+            .chain(&self.also)
+            .cloned()
+            .collect()
+    }
 }
 
 /// What a person says next.
@@ -349,6 +366,7 @@ impl Chat {
             "chat": a.id,
             "agent": a.agent,
             "root": a.root,
+            "also": a.also,
             "title": a.title,
             "created": a.created,
             "used": a.used,

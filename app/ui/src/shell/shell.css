@@ -950,6 +950,9 @@ body.dragging {
   flex: none;
   color: var(--c-fg-3);
 }
+.context-menu:focus {
+  outline: none;
+}
 .context-menu .menu-item:focus-visible {
   outline: none;
   background: var(--c-accent-soft);
@@ -1537,4 +1540,19 @@ body.dragging {
 }
 .menu-item:is(.on, :focus-visible) .menu-icon {
   color: var(--c-accent);
+}
+
+/* The two halves of the window: the agents, and the code with its tools. */
+.halves {
+  display: flex;
+  margin-right: var(--sp-2);
+}
+.half[aria-pressed="false"] {
+  color: var(--c-fg-3);
+}
+.half[aria-pressed="false"] .icon-soft {
+  fill-opacity: 0;
+}
+.half[aria-pressed="true"] .icon-soft {
+  fill-opacity: 0.45;
 }

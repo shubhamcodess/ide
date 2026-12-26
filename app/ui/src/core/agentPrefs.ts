@@ -3,7 +3,7 @@
  * daemon itself goes by (`ai.*`) is read there. Small: it comes with the start.
  */
 import { createSignal } from "solid-js";
-import { centreAlone } from "./layout";
+import { folded, foldWork, tuck } from "./layout";
 
 export interface AgentPrefs {
   /** What an agent changed is marked in the editor, with Keep and Undo. */
@@ -18,8 +18,8 @@ export interface AgentPrefs {
   tell_done: boolean;
   /** Its thinking is among the steps. */
   thinking: boolean;
-  /** Across the window, the code is beside the conversation. */
-  code: boolean;
+  /** What is used of an account's plan is in the status line. */
+  usage: boolean;
   /** What sends what one typed: Enter, or Enter with Command or Control. */
   send: "enter" | "mod";
 }
@@ -30,7 +30,7 @@ export const USUAL: AgentPrefs = {
   tell_asks: true,
   tell_done: true,
   thinking: true,
-  code: true,
+  usage: true,
   send: "enter",
 };
 
@@ -61,17 +61,51 @@ export async function saveAgentPref<K extends keyof AgentPrefs>(key: K, value: A
 }
 /** Agents were used here: only then is anything asked at the start. */
 export const USED = "agents.used";
+const [used, setUsed] = createSignal(!!localStorage.getItem(USED));
 
-// --- across the window ------------------------------------------------------------
-
-const WIDE = "agents.wide";
-const [wide, setWideNow] = createSignal(localStorage.getItem(WIDE) === "1");
-centreAlone(wide());
-
-export { wide };
-export function setWide(on: boolean) {
-  setWideNow(on);
-  centreAlone(on);
-  if (on) localStorage.setItem(WIDE, "1");
-  else localStorage.removeItem(WIDE);
+export { used };
+export function nowUsed() {
+  localStorage.setItem(USED, "1");
+  setUsed(true);
 }
+
+// --- their place in the window -----------------------------------------------------
+
+/*
+ * The agents are a part of the window, not a mode of it (ADR-0098): open, they
+ * stand beside the code and the tools, and either side folds. One is always there.
+ */
+const OPEN = "agents.open";
+const FOLDED = "agents.alone";
+const keep = (key: string, on: boolean) =>
+  on ? localStorage.setItem(key, "1") : localStorage.removeItem(key);
+const [open, setOpen] = createSignal(localStorage.getItem(OPEN) === "1");
+
+export { open as agentsOpen };
+
+if (open() && localStorage.getItem(FOLDED)) foldWork(true);
+
+/** Below this the code beside the agents is too narrow to work in. */
+const LEAST = 620;
+/** The panel at the left went to make room; it comes back with it. */
+let tucked = false;
+export function showAgents(on: boolean, takes = 0) {
+  if (on === open()) return;
+  setOpen(on);
+  keep(OPEN, on);
+  if (on) {
+    if (takes && window.innerWidth - takes < LEAST) tucked = tuck("left", true);
+    return;
+  }
+  foldWork(false);
+  keep(FOLDED, false);
+  if (tucked) tuck("left", false);
+  tucked = false;
+}
+/** The code and the tools beside the agents, or the agents alone. */
+export function showWork(on: boolean) {
+  if (!on) showAgents(true);
+  foldWork(!on);
+  keep(FOLDED, !on);
+}
+export const workShown = () => !folded();

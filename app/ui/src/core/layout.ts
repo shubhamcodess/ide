@@ -90,8 +90,13 @@ function load(): { workspaces: Workspace[]; active: string } {
       const was = JSON.parse(raw) as { workspaces: Workspace[]; active: string };
       // The keymap was a view of its own once; it is a part of Settings now.
       for (const w of was.workspaces)
-        for (const v of Object.values(w.views))
+        for (const v of Object.values(w.views)) {
           if (v.type === "keymap") Object.assign(v, { type: "settings", title: "Settings" });
+          // The agents were a tool in a panel; they have a place of the window now.
+          if (v.type !== "agents") continue;
+          detach(w, v.id);
+          delete w.views[v.id];
+        }
       return was;
     }
   } catch {
@@ -169,26 +174,25 @@ export function filling(w: Workspace): StackNode[] | undefined {
   return area.length ? area : undefined;
 }
 /**
- * A mode of the window that shows the centre alone (the agents across the
- * window). The panels keep their state; one that is asked for comes into view.
+ * The code and the tools are folded away, and the agents have the room
+ * (core/agentPrefs.ts). They keep their state; whatever is opened brings them back.
  */
-const [alone, setAlone] = createSignal<string[] | null>(null);
-export const centreAlone = (on: boolean) => {
-  if (on !== !!alone()) setAlone(on ? [] : null);
-};
+const [folded, foldWork] = createSignal(false);
 
-/** Whether a stack can be seen: not put away, and no other fills the window. */
-export function shows(w: Workspace, s: StackNode): boolean {
+export { folded, foldWork };
+
+/** Whether a stack has a place: not put away, and no other fills the window. */
+export function placed(w: Workspace, s: StackNode): boolean {
   if (s.hidden) return false;
-  if (alone() && canHide(w.layout, s.id) && !alone()?.includes(s.id)) return false;
   const full = filling(w);
   return !full || full.some((x) => x.id === s.id);
 }
+/** Whether it can be seen now. */
+export const shows = (w: Workspace, s: StackNode) => !folded() && placed(w, s);
 /** Something in this stack is to be seen: another one gives the window back. */
 function show(w: Workspace, id: string) {
   if (w.full && !areaOf(w.layout, w.full).some((s) => s.id === id)) w.full = undefined;
-  if (alone() && canHide(w.layout, id))
-    setAlone((was) => was && [...new Set([...was, ...areaOf(w.layout, id).map((s) => s.id)])]);
+  foldWork(false);
 }
 
 /**
@@ -443,6 +447,18 @@ export function splitView(viewId: string, dir: "row" | "col") {
     else parent.children[parent.children.findIndex((c) => c.id === from.id)] = pair;
     w.focus = fresh.id;
   });
+}
+
+/** Folds a side to make room, or brings it back; what one works in stays where it is. */
+export function tuck(id: string, away: boolean): boolean {
+  const w = ws();
+  const area = w ? areaOf(w.layout, id) : [];
+  if (!area.some((s) => s.views.length > 0 && !!s.hidden !== away)) return false;
+  update((d) => {
+    for (const s of areaOf(d.layout, id)) s.hidden = away;
+    if (away && area.some((s) => s.id === d.focus)) d.focus = "main";
+  });
+  return true;
 }
 
 export function toggleStack(id: string) {

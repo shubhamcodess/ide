@@ -32,6 +32,8 @@ function shared(prevStack = true): Binding[] {
   const out = [b("f6", "ui.focus.nextStack")];
   if (prevStack) out.push(b("shift+f6", "ui.focus.prevStack"));
   out.push(b(isMac ? "ctrl+meta+i" : "ctrl+alt+i", "agents.open"));
+  out.push(b(isMac ? "ctrl+meta+arrowdown" : "ctrl+alt+pagedown", "agents.next"));
+  out.push(b(isMac ? "ctrl+meta+arrowup" : "ctrl+alt+pageup", "agents.previous"));
   for (let i = 1; i <= 9; i++) out.push(b(`mod+alt+${i}`, `workspace.switch.${i}`));
   return out;
 }

@@ -102,8 +102,14 @@ way a person would be, never as magic:
   (`Select quiet`), and one filled button that sends or stops.
 - **A question stands above the field** where one types, with the agent's own answers as buttons.
 - **Talk in the code** is the same card as a comment (`.talk-card`), below the lines it is about.
-- **Across the window**: list, conversation and the real editor, each of full height; no strip on top.
-  The way back is the first thing in the head of the list (D-253).
+- **The halves** (ADR-0098): agents and code stand side by side, each put away by its own button in the
+  title bar, never by one beside the conversation. The list of sessions has the surface of the panels, the
+  conversation that of the editor. Without the code the conversation keeps a readable width in the middle.
+- **The start** stands in the middle: one line, the box, the line of quiet words, then the live sessions as
+  cards of one height. A card has one primary button at most, and only when it asks.
+- **The box holds words**, files and *send*. What is chosen stands in the line below it.
+- **How much is used** is a thin bar in the status line and a ring below the box: accent, from 80 % warning,
+  red when it is gone, always with its number in words on a click. No figure when the program tells none.
 
 ## 4. Colour
 

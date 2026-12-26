@@ -7,6 +7,7 @@
 import { createSignal } from "solid-js";
 import type { IconName } from "../kit/icons";
 import { VIEW_TYPES } from "../views/registry";
+import { agentsOpen, showAgents } from "./agentPrefs";
 import { type DockPlace, moveView, openView, placing, ws } from "./layout";
 import { savePref } from "./prefs";
 
@@ -85,7 +86,7 @@ export const GROUPS: ToolGroup[] = [
     id: "agents",
     title: "Agents",
     icon: "agent",
-    place: { side: "right", group: "top" },
+    place: { side: "left", group: "top" },
     tools: ["agents"],
   },
   {
@@ -151,6 +152,7 @@ export function loadTools(v: unknown) {
   const next = choiceFrom(v);
   localStorage.setItem(KEPT, JSON.stringify(next));
   setChoice(next);
+  if (next.off.includes("agents")) showAgents(false);
 }
 async function save(next: ToolChoice) {
   const before = choice();
@@ -185,7 +187,7 @@ export function toolsOf(g: ToolGroup): string[] {
   );
 }
 export const isOpen = (type: string) =>
-  Object.values(ws()?.views ?? {}).some((v) => v.type === type);
+  type === "agents" ? agentsOpen() : Object.values(ws()?.views ?? {}).some((v) => v.type === type);
 
 /** The icons at the edges: groups with a tool in them, then tools of their own. */
 export function strip(): ToolGroup[] {
@@ -230,7 +232,11 @@ export function frontOf(g: ToolGroup): string {
   if (was && g.tools.includes(was) && (isOpen(was) || isOn(was))) return was;
   return g.tools.find(isOpen) ?? toolsOf(g)[0] ?? g.tools[0] ?? "";
 }
+/** What the sessions and the conversation take of the window, with the panel at the left. */
+const AGENTS_TAKE = 80 + 220 + 440 + 260;
 export function openTool(type: string) {
+  // The agents have a place of the window, not a tab in a panel.
+  if (type === "agents") return showAgents(true, AGENTS_TAKE);
   if (type === "terminal" && !isOpen(type)) {
     void import("../editor/terminal").then((m) => m.newTerminal());
     return;
