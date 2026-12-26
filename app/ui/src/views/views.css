@@ -4235,6 +4235,10 @@ button.sv-place:hover {
   gap: var(--sp-2);
   align-items: baseline;
 }
+.commit-ways {
+  width: 18px;
+  margin-left: calc(-1 * var(--sp-2));
+}
 .commit-row.end {
   justify-content: flex-end;
 }

@@ -289,3 +289,66 @@ async fn commit_drafts_follow_the_rules() {
     );
     k.shutdown().await.unwrap();
 }
+
+/// Without rules: lines below the title, nobody credited, a stop, and an
+/// organisation that lets no agent write.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_writes_a_whole_message_and_can_be_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    policy(&base, 0, "");
+    let work = repo(&base, "svc");
+    write(&work, "Retry.kt", "class Retry // BODY\n");
+    git(&work, &["add", "Retry.kt"]);
+    let k = start(&base).await;
+    me(&k, &work).await;
+    let ask = json!({ "root": work, "agent": "test", "begun": "retries" });
+    let d = call(&k, "ai.commit.draft", ask).await;
+    assert_eq!(
+        d["message"], "Add retries\n\n- Begun true, titles true",
+        "{d}"
+    );
+
+    write(&work, "Retry.kt", "class Retry // wait\n");
+    git(&work, &["add", "Retry.kt"]);
+    let ask = json!({ "root": work, "agent": "test" });
+    let stop = async {
+        for _ in 0..200 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if call(&k, "ai.commit.stop", json!({ "root": work })).await["stopped"] == true {
+                return;
+            }
+        }
+        panic!("nothing was being written");
+    };
+    let (d, ()) = tokio::join!(call(&k, "ai.commit.draft", ask), stop);
+    assert_eq!(d["stopped"], true, "{d}");
+    let left = call(&k, "ai.commit.stop", json!({ "root": work })).await;
+    assert_eq!(left["stopped"], false);
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_organisation_can_keep_agents_from_commit_messages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    policy(
+        &base,
+        0,
+        "locked = [\"ai.commit.agent\"]\n[settings.ai.commit]\nagent = \"rules\"\n",
+    );
+    let work = repo(&base, "svc");
+    write(&work, "Retry.java", "class Retry {}\n");
+    git(&work, &["add", "Retry.java"]);
+    let k = start(&base).await;
+    me(&k, &work).await;
+    let ask = json!({ "root": work, "agent": "test" });
+    assert!(
+        err(&k, "ai.commit.draft", ask)
+            .await
+            .contains("lets no agent write")
+    );
+    let d = call(&k, "ai.commit.draft", json!({ "root": work })).await;
+    assert_eq!(d["summary_source"], "rules");
+    k.shutdown().await.unwrap();
+}

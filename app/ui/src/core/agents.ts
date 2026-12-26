@@ -11,7 +11,7 @@ import { activeFile, openQuietly } from "../editor/state";
 import { failed, text } from "./access";
 import { splitPath, whatIsAt, wholePath } from "./agentFiles";
 import { wantOf } from "./agentOffers";
-import { agentPrefs, nowUsed, workShown } from "./agentPrefs";
+import { agentPrefs, agentsOpen, nowUsed, workShown } from "./agentPrefs";
 import {
   type Asked,
   type By,
@@ -173,8 +173,11 @@ function take(n: News, first: boolean) {
   );
   for (const c of n.chats) {
     const was = state.chats[c.chat]?.state;
+    const before = state.chats[c.chat]?.running;
     if ((state.chats[c.chat]?.rev ?? 0) > c.rev) continue;
     setState("chats", c.chat, reconcile(c, { key: null, merge: true }));
+    if (c.running && !before && (c.chat === chosen() || c.chat === chased())) setHeld(false);
+    if (!first && c.running && c.spot && followed() === c.chat) goAlong(c.chat);
     if (!first && was !== c.state) told.push(() => tell(c));
     if (!first && ["done", "failed", "stopped", "halted"].includes(c.state) && was !== c.state)
       void import("./agentUsage").then((u) => u.afterTurn(c.agent));
@@ -186,7 +189,6 @@ function take(n: News, first: boolean) {
     if (was && !more.length && !anew) continue;
     const now = anew ? more : joinSteps(was ?? [], more);
     setState("steps", id, reconcile(now, { key: "n", merge: true }));
-    if (was && !anew) follow(id, more);
   }
   if (n.whole) {
     const left = panes().filter((id) => !id || state.chats[id]);
@@ -268,23 +270,55 @@ export function wantSteps(id: string) {
 // --- following --------------------------------------------------------------------
 
 const typing = () => !!document.activeElement?.closest(".cm-editor, .xterm");
-let went = "";
-/** The editor goes to what the chosen agent works on, unless one types. */
-function follow(id: string, more: readonly Step[]) {
+/** A session the person said to follow; else the one that is looked at. */
+const [chased, setChased] = createSignal("");
+/** The person went elsewhere: nobody is followed until the next turn. */
+const [held, setHeld] = createSignal(false);
+/** The session the editor goes along with, or "". */
+export function followed(): string {
+  if (held()) return "";
+  if (state.chats[chased()]?.running) return chased();
   // Folded code stays folded: only the person brings it back.
-  if (!agentPrefs().follow || id !== chosen() || !seen() || !workShown() || typing()) return;
-  const step = more.findLast(
-    (s) => s.kind === "did" && (s.files.length > 0 || s.out.some((o) => o.path)),
-  );
-  if (step?.kind !== "did") return;
-  if (!["edit", "read", "move"].includes(step.tool)) return;
-  const path = step.files[0]?.path ?? step.out.find((o) => o.path)?.path ?? "";
-  const line = step.files[0]?.line ?? undefined;
-  const at = `${id}:${step.n}:${path}`;
-  if (at === went) return;
-  went = at;
-  openAt(id, path, line, true);
+  return agentPrefs().follow && agentsOpen() && workShown() && !typing() ? chosen() : "";
 }
+export function followIt(id: string, on: boolean) {
+  setChased(on ? id : "");
+  setHeld(!on);
+  if (on) goAlong(id);
+}
+let went = "";
+/** The file is opened; its editor goes to the place and leaves the cursor alone. */
+function goAlong(id: string) {
+  const c = state.chats[id];
+  if (!c?.spot) return;
+  const at = `${id} ${c.spot.path}`;
+  if (at === went && openFiles().has(wholePath(c.root, c.spot.path))) return;
+  went = at;
+  openAt(id, c.spot.path, null, true);
+}
+const openFiles = () => {
+  const f = activeFile();
+  return new Set(f ? [`${f.root.replace(/[\\/]+$/, "")}/${f.path}`] : []);
+};
+/** What one does by hand in the code or the tools ends following. */
+function mine(e: Event) {
+  const to = e.target instanceof Element ? e.target : null;
+  if (!to || held() || !Object.values(state.chats).some((c) => c.running)) return;
+  const elsewhere =
+    e.type === "pointerdown"
+      ? !to.closest(".agents-view, .agents-rail, .agents-place, .cm-agent-name")
+      : !!to.closest(".cm-editor, .xterm");
+  if (elsewhere && !to.closest(".agent-box")) setHeld(true);
+}
+for (const kind of ["pointerdown", "wheel", "keydown"])
+  document.addEventListener(kind, mine, { capture: true, passive: true });
+
+/** The sessions that are at work in a file, with their place in it. */
+export const inFile = (file: string): Session[] =>
+  Object.values(state.chats).filter(
+    (c) => c.running && c.spot && wholePath(c.root, c.spot.path) === file,
+  );
+
 /** Opens a file a session speaks of, wherever it is; in full, or below its folder. */
 export function openAt(id: string, path: string, line?: number | null, quiet = false) {
   const full = wholePath(state.chats[id]?.root ?? "", path);
@@ -293,7 +327,10 @@ export function openAt(id: string, path: string, line?: number | null, quiet = f
     if (!quiet) void openOutside(full, line);
     return;
   }
-  if (quiet) openQuietly(full);
+  if (quiet) {
+    openQuietly(full);
+    return void openView("editor", { props: at });
+  }
   void import("../editor/goto").then((g) => {
     if (line) g.goTo(at.root, at.path, line);
     else openView("editor", { props: at });
@@ -427,6 +464,8 @@ export function openPage(p: AgentPage) {
 }
 /** Looks at a session: where it is open, else in place of the one worked in. */
 export function select(id: string) {
+  // Who is looked at anew is followed anew.
+  if (id !== chosen()) setHeld(false);
   setPage("");
   const at = panes().indexOf(id);
   if (at >= 0) setFront(at);

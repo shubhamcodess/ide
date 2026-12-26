@@ -102,6 +102,17 @@ export interface Ended extends Base {
 }
 export type Step = Said | Did | Plan | Asked | Ended;
 export type State = "new" | "works" | "asks" | "done" | "failed" | "stopped" | "halted";
+/** Where an agent is in the files, as its last step tells it. */
+export interface At {
+  path: string;
+  line: number | null;
+  /** The first line it changes, to find the place in the text as it is now. */
+  text: string | null;
+  tool: string;
+  /** The step is still going on. */
+  live: boolean;
+  at: number;
+}
 export interface Session {
   chat: string;
   agent: string;
@@ -131,6 +142,7 @@ export interface Session {
   queue: string[];
   asks: Asked[];
   note?: Note | null;
+  spot?: At | null;
   rev: number;
 }
 
@@ -158,6 +170,17 @@ export function stateWord(s: Session): string {
 /** Its name; one that branched off is named by what is said in it first. */
 export const titleOf = (s: Pick<Session, "title" | "parent">) =>
   s.title || (s.parent ? "New branch" : "New session");
+/** The line of a text an agent is at, from 1; none when it is not there yet. */
+export function lineOf(lines: readonly string[], a: Pick<At, "line" | "text">): number | null {
+  if (!a.text) return Math.max(1, Math.min(a.line ?? 1, lines.length));
+  let best = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] !== a.text) continue;
+    if (best < 0 || (a.line && Math.abs(i + 1 - a.line) < Math.abs(best + 1 - a.line))) best = i;
+  }
+  return best < 0 ? null : best + 1;
+}
+
 export const lastPart = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 const nameAt = lastPart;
 

@@ -21,6 +21,7 @@ import {
   GutterMarker,
   gutterLineClass,
   type ViewUpdate,
+  WidgetType,
 } from "@codemirror/view";
 import { createEffect, createRoot, createSignal, untrack } from "solid-js";
 import { render } from "solid-js/web";
@@ -28,8 +29,11 @@ import { agentPrefs } from "../core/agentPrefs";
 import {
   changesOf,
   folderHere,
+  followed,
+  inFile,
   keep,
   nameOf,
+  openSession,
   readChanges,
   sessions,
   start,
@@ -38,7 +42,7 @@ import {
   wantSteps,
   watching,
 } from "../core/agents";
-import { type Place, pathIn, type Session } from "../core/agentText";
+import { type At, lineOf, type Place, pathIn, type Session, titleOf } from "../core/agentText";
 import { ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { call } from "../core/rpc";
@@ -55,8 +59,50 @@ const MOST = 60;
 const MAX_CHARS = 2_000_000;
 const CONF = { scanLimit: 1000, timeout: 50 };
 
+/** The cursor of an agent, and its name behind the line. */
+class Name extends WidgetType {
+  constructor(
+    readonly chat: string,
+    readonly name: string,
+    readonly title: string,
+    readonly does: string,
+  ) {
+    super();
+  }
+  override eq(o: Name) {
+    return o.chat === this.chat && o.name === this.name && o.does === this.does;
+  }
+  toDOM() {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "cm-agent-name";
+    b.textContent = this.does ? `${this.name} ${this.does}` : this.name;
+    b.title = `Show the session: ${this.title}`;
+    b.tabIndex = -1;
+    b.onclick = () => openSession(this.chat);
+    return b;
+  }
+  override ignoreEvent() {
+    return true;
+  }
+}
+class Caret extends WidgetType {
+  override eq() {
+    return true;
+  }
+  toDOM() {
+    const c = document.createElement("span");
+    c.className = "cm-agent-caret";
+    c.setAttribute("aria-hidden", "true");
+    return c;
+  }
+}
+const CARET = new Caret();
+const doing = (a: At) =>
+  !a.live ? "" : a.tool === "read" ? "reads" : a.tool === "move" ? "moves it" : "edits";
+
 /** One layer of marks: the agent's lines, or the boxes one talks in. */
-type Layer = "lines" | "boxes";
+type Layer = "lines" | "boxes" | "spots";
 const setLayer = StateEffect.define<{ of: Layer; set: DecorationSet }>();
 const layer = (of: Layer) =>
   StateField.define<DecorationSet>({
@@ -82,6 +128,8 @@ const OF_AGENT = new (class extends GutterMarker {
 })();
 const LINES = layer("lines");
 const BOXES = layer("boxes");
+const SPOTS = layer("spots");
+const HERE = Decoration.line({ class: "cm-agent-at" });
 const TINT = Decoration.line({ class: "cm-agent-line" });
 
 /**
@@ -185,6 +233,10 @@ export class AgentCode {
   private sides: Side[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private tellTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Who is at work in this file, and where each was scrolled to last. */
+  private here: Session[] = [];
+  private spotTimer: ReturnType<typeof setTimeout> | undefined;
+  private went = "";
   private stop = () => {};
   private readonly fresh = createSignal<Fresh[]>([]);
 
@@ -195,7 +247,13 @@ export class AgentCode {
     private readonly save: (was: string) => Promise<void>,
   ) {
     this.file = `${at.root.replace(/[\\/]+$/, "")}/${at.path}`;
-    this.extension = [LINES, NUMBERS, BOXES, EditorView.updateListener.of((u) => this.changed(u))];
+    this.extension = [
+      LINES,
+      NUMBERS,
+      BOXES,
+      SPOTS,
+      EditorView.updateListener.of((u) => this.changed(u)),
+    ];
   }
 
   start() {
@@ -213,6 +271,14 @@ export class AgentCode {
         void this.measure(all);
       });
       createEffect(() => {
+        const all = agentPrefs().cursor || followed() ? inFile(this.file) : [];
+        const shown = agentPrefs().cursor;
+        const along = followed();
+        // Read here, so that each step of theirs comes through.
+        const here = all.map((s) => ({ ...s, spot: s.spot ? { ...s.spot } : null }));
+        queueMicrotask(() => this.showSpots(here, shown, along));
+      });
+      createEffect(() => {
         const [fresh] = this.fresh;
         const mine = agentPrefs().talk ? this.asked() : [];
         const all = fresh();
@@ -223,12 +289,62 @@ export class AgentCode {
   }
   destroy() {
     clearTimeout(this.timer);
+    clearTimeout(this.spotTimer);
     if (this.tellTimer) {
       clearTimeout(this.tellTimer);
       this.tell();
     }
     this.stop();
   }
+
+  // --- where an agent is ----------------------------------------------------------
+
+  private showSpots(here: Session[], shown: boolean, along: string) {
+    clearTimeout(this.spotTimer);
+    const { view } = this;
+    if (!view.dom.isConnected) return;
+    const before = view.state.field(SPOTS, false)?.size ?? 0;
+    this.here = here;
+    this.shown = shown;
+    this.along = along;
+    if (!here.length && !before) return;
+    const { doc } = view.state;
+    const out: Range<Decoration>[] = [];
+    const effects: StateEffect<unknown>[] = [];
+    let lines: string[] | undefined;
+    for (const s of here) {
+      const a = s.spot;
+      if (!a) continue;
+      if (a.text && !lines) {
+        if (doc.length > MAX_CHARS) continue;
+        lines = doc.toString().split("\n");
+      }
+      const n = a.text ? lineOf(lines ?? [], a) : Math.max(1, Math.min(a.line ?? 1, doc.lines));
+      // Not written yet: it is looked for again when the text changes.
+      if (!n) continue;
+      const line = doc.line(n);
+      if (shown) {
+        const start = line.from + (/^\s*/.exec(line.text)?.[0].length ?? 0);
+        const name = new Name(s.chat, nameOf(s.agent), titleOf(s), doing(a));
+        if (a.text || a.line) out.push(HERE.range(line.from));
+        out.push(
+          Decoration.widget({ widget: CARET, side: -1 }).range(start),
+          Decoration.widget({ widget: name, side: 2 }).range(line.to),
+        );
+      }
+      const went = `${s.chat} ${a.at} ${n}`;
+      if (along === s.chat && went !== this.went) {
+        this.went = went;
+        effects.push(EditorView.scrollIntoView(line.from, { y: "center" }));
+      }
+    }
+    if (!out.length && !before && !effects.length) return;
+    view.dispatch({
+      effects: [setLayer.of({ of: "spots", set: Decoration.set(out, true) }), ...effects],
+    });
+  }
+  private shown = false;
+  private along = "";
 
   // --- the agent's lines ----------------------------------------------------------
 
@@ -266,6 +382,10 @@ export class AgentCode {
   }
 
   private changed(u: ViewUpdate) {
+    if (u.docChanged && this.here.length) {
+      clearTimeout(this.spotTimer);
+      this.spotTimer = setTimeout(() => this.showSpots(this.here, this.shown, this.along), PAUSE);
+    }
     if (!u.docChanged || !this.sides.length || !this.merge) return;
     const { Chunk } = this.merge;
     const { doc } = u.state;

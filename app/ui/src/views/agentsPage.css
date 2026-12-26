@@ -82,3 +82,8 @@
 .agents-form .select {
   min-width: 260px;
 }
+.agents-words {
+  width: min(360px, 45%);
+  height: auto;
+  resize: vertical;
+}

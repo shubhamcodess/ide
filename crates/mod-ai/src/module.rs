@@ -75,6 +75,7 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.end",
     "ai.chat.list",
     "ai.commit.draft",
+    "ai.commit.stop",
     "ai.git.plan",
     "ai.git.plans",
     "ai.git.show",
@@ -117,6 +118,15 @@ const MOST_OFFERS: usize = 60;
 const OFFER_FRESH: u64 = 24 * 60 * 60 * 1000;
 /// What an account said of its plan holds for so long.
 const USAGE_FRESH: Duration = Duration::from_secs(15);
+/// Setting: the account that writes commit messages; `rules` for none.
+const COMMIT_AGENT: &str = "ai.commit.agent";
+const NO_AGENT: &str = "rules";
+/// Setting: its model for them, if it is not to be the usual one.
+const COMMIT_MODEL: &str = "ai.commit.model";
+/// Setting: lines below the title: `useful`, `always` or `never`.
+const COMMIT_BODY: &str = "ai.commit.body";
+/// Setting: how messages are to be written, in one's own words.
+const COMMIT_WORDS: &str = "ai.commit.words";
 /// A commit summary is a short question.
 const SUMMARY_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -137,6 +147,8 @@ struct Inner {
     plans: Plans,
     /// Questions about tools of the IDE.
     asks: Asks,
+    /// Commit messages being written, by repository, to stop them.
+    drafts: Mutex<HashMap<PathBuf, Arc<tokio::sync::Notify>>>,
     /// The program that lends them, where it is another than this one.
     bridge: Mutex<Option<Vec<String>>>,
     idle_override: Mutex<Option<Duration>>,
@@ -171,6 +183,7 @@ impl Default for AiModule {
                 asking: tokio::sync::Mutex::new(()),
                 plans: Plans::default(),
                 asks: Asks::default(),
+                drafts: Mutex::new(HashMap::new()),
                 bridge: Mutex::new(None),
                 idle_override: Mutex::new(None),
                 reaper: Mutex::new(None),
@@ -420,9 +433,17 @@ struct Draft {
     /// Agent that writes the summary; default `ai.commit.agent`, else none.
     #[serde(default)]
     agent: Option<String>,
+    /// The person's own beginning, for the agent to go on from.
+    #[serde(default)]
+    begun: Option<String>,
     /// Mark the commit as co-authored by that agent (if the rules allow).
     #[serde(default)]
     co_author: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitRef {
+    root: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1428,14 +1449,33 @@ impl Inner {
         })
     }
 
+    /// The account that writes a commit message, if one is to.
+    fn commit_agent(
+        ctx: &ModuleContext,
+        asked: Option<&str>,
+    ) -> Result<Option<String>, PluginError> {
+        let set = ctx
+            .setting(COMMIT_AGENT)
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .filter(|s| !s.is_empty());
+        if let (Some(set), Some(asked)) = (&set, asked)
+            && set != asked
+            && ctx.setting_locked(COMMIT_AGENT)
+        {
+            return Err(fail(if set == NO_AGENT {
+                "your organisation lets no agent write commit messages".to_owned()
+            } else {
+                format!("your organisation has `{set}` write commit messages")
+            }));
+        }
+        Ok(asked.map(str::to_owned).or(set).filter(|a| a != NO_AGENT))
+    }
+
     async fn draft(&self, ctx: &ModuleContext, d: Draft) -> Result<Value, PluginError> {
-        let agent_id = d.agent.clone().or_else(|| {
-            ctx.setting("ai.commit.agent")
-                .and_then(|v| v.as_str().map(str::to_owned))
-                .filter(|s| !s.is_empty())
-        });
+        let agent_id = Self::commit_agent(ctx, d.agent.as_deref())?;
         let mut summary = d.summary.clone().filter(|s| !s.trim().is_empty());
         let mut source = if summary.is_some() { "given" } else { "rules" };
+        let mut bullets = Vec::new();
         let mut note = None;
         if summary.is_none()
             && let Some(id) = &agent_id
@@ -1450,23 +1490,33 @@ impl Inner {
             if text.trim().is_empty() {
                 return Err(fail("nothing is staged"));
             }
-            match self
-                .ask_summary(ctx, id, &d.root, &text, d.ticket_title.as_deref())
-                .await
+            let root = canonical(Path::new(&d.root))?;
+            let halt = Arc::new(tokio::sync::Notify::new());
             {
-                Ok(Some(s)) => {
-                    summary = Some(s);
+                let mut all = lock(&self.drafts);
+                if all.contains_key(&root) {
+                    return Err(fail("a message for this repository is being written"));
+                }
+                all.insert(root.clone(), Arc::clone(&halt));
+            }
+            let _going = Going(&self.drafts, root.clone());
+            let wish = Self::wish(ctx, &d).await;
+            match self.ask_message(ctx, id, root, &text, &wish, &halt).await {
+                Ok(Asked::Stopped) => return Ok(json!({ "stopped": true })),
+                Ok(Asked::Said(Some(w))) => {
+                    summary = Some(w.title);
+                    bullets = w.bullets;
                     source = "agent";
                 }
-                Ok(None) => {
+                Ok(Asked::Said(None)) => {
                     note = Some(format!(
                         "agent `{id}` gave no usable summary; the rules' fallback was used"
-                    ))
+                    ));
                 }
                 Err(e) => {
                     note = Some(format!(
                         "agent `{id}` could not write a summary ({e}); the rules' fallback was used"
-                    ))
+                    ));
                 }
             }
         }
@@ -1475,12 +1525,15 @@ impl Inner {
         } else {
             None
         };
-        let mut out = ctx
-            .invoke(
-                "git.commit_template",
-                commit::template_params(&d.root, summary.as_deref(), d.ticket_title.as_deref(), co),
-            )
-            .await?;
+        let ask = commit::template_params(
+            &d.root,
+            summary.as_deref(),
+            &bullets,
+            d.ticket_title.as_deref(),
+            co,
+        );
+        let mut out = ctx.invoke("git.commit_template", ask).await?;
+        commit::put_body(&mut out, &bullets);
         out["summary_source"] = json!(source);
         if source == "agent" {
             out["agent"] = json!(agent_id);
@@ -1491,16 +1544,47 @@ impl Inner {
         Ok(out)
     }
 
-    async fn ask_summary(
+    /// What the agent is told besides the change. What cannot be read is left out.
+    async fn wish(ctx: &ModuleContext, d: &Draft) -> commit::Wish {
+        let rules = ctx.invoke("git.commit_rules", json!({ "root": d.root }));
+        let log = ctx.invoke("git.log", json!({ "root": d.root, "limit": commit::LAST }));
+        let (rules, log) = tokio::join!(rules, log);
+        let status = ctx.invoke("git.status", json!({ "root": d.root })).await;
+        let words = ctx
+            .setting(COMMIT_WORDS)
+            .and_then(|v| v.as_str().map(|s| s.trim().to_owned()));
+        commit::Wish {
+            ticket_title: d.ticket_title.clone(),
+            branch: status
+                .ok()
+                .and_then(|s| s["branch"].as_str().map(str::to_owned)),
+            ruled: rules.is_ok_and(|r| r["rules"]["active"] == true),
+            last: log
+                .ok()
+                .and_then(|l| l["commits"].as_array().cloned())
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c["subject"].as_str().map(str::to_owned))
+                .collect(),
+            begun: d.begun.clone().filter(|b| !b.trim().is_empty()),
+            body: commit::Body::of(ctx.setting(COMMIT_BODY).as_ref()),
+            words: words.filter(|w| !w.is_empty()),
+        }
+    }
+
+    async fn ask_message(
         &self,
         ctx: &ModuleContext,
         agent_id: &str,
-        root: &str,
+        root: PathBuf,
         diff: &str,
-        ticket_title: Option<&str>,
-    ) -> Result<Option<String>, PluginError> {
+        wish: &commit::Wish,
+        halt: &tokio::sync::Notify,
+    ) -> Result<Asked, PluginError> {
+        let provider = Self::agent_provider(ctx, agent_id)?;
+        Self::check_place(ctx, &provider, &root).await?;
+        // Its program is not dropped half started: a stop is seen right after.
         let agent = self.agent(ctx, agent_id).await?;
-        let root = canonical(Path::new(root))?;
         let merged = self.instructions(
             ctx,
             &InstructionParams {
@@ -1508,12 +1592,20 @@ impl Inner {
                 ..InstructionParams::default()
             },
         );
+        let mut want = provider.options.clone();
+        if let Some(m) = ctx
+            .setting(COMMIT_MODEL)
+            .filter(|m| m.as_str().is_some_and(|m| !m.is_empty()))
+        {
+            want.insert("model".to_owned(), m);
+        }
         let chat = self.store.name("chat");
         self.store.add(Chat {
             about: About {
                 id: chat.clone(),
                 agent: agent_id.to_owned(),
                 root,
+                want,
                 ..About::default()
             },
             instructions: merged.text(),
@@ -1522,19 +1614,43 @@ impl Inner {
             ..Chat::default()
         });
         let say = Say {
-            text: commit::prompt(diff, ticket_title),
+            text: commit::prompt(diff, wish),
             ..Say::default()
         };
-        let answer = tokio::time::timeout(SUMMARY_TIMEOUT, async {
+        let work = tokio::time::timeout(SUMMARY_TIMEOUT, async {
             agent.open(&chat).await?;
             agent.prompt(&chat, &say).await
-        })
-        .await;
+        });
+        let answer = tokio::select! {
+            a = work => Some(a),
+            () = halt.notified() => None,
+        };
         let reply = self.store.see(&chat, Chat::answer).unwrap_or_default().0;
         agent.end(&chat);
         self.store.forget(&chat);
+        let Some(answer) = answer else {
+            return Ok(Asked::Stopped);
+        };
         answer.map_err(|_| fail("no answer in time"))??;
-        Ok(commit::clean_summary(&reply))
+        Ok(Asked::Said(commit::written(&reply, wish.body)))
+    }
+}
+
+/// How the question for a commit message went.
+enum Asked {
+    Said(Option<commit::Written>),
+    Stopped,
+}
+
+/// A repository whose message is being written, until this goes.
+struct Going<'a>(
+    &'a Mutex<HashMap<PathBuf, Arc<tokio::sync::Notify>>>,
+    PathBuf,
+);
+
+impl Drop for Going<'_> {
+    fn drop(&mut self) {
+        lock(self.0).remove(&self.1);
     }
 }
 
@@ -2028,6 +2144,14 @@ impl Module for AiModule {
             "ai.commit.draft" => {
                 let d: Draft = params(p)?;
                 inner.draft(ctx, d).await
+            }
+            "ai.commit.stop" => {
+                let q: CommitRef = params(p)?;
+                let going = lock(&inner.drafts).get(&canonical(&q.root)?).cloned();
+                if let Some(n) = &going {
+                    n.notify_one();
+                }
+                Ok(json!({ "stopped": going.is_some() }))
             }
             "ai.git.plan" => {
                 let g: Goal = params(p)?;

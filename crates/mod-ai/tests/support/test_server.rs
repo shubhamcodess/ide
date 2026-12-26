@@ -410,7 +410,13 @@ fn acp() {
                     } else {
                         ""
                     };
-                    let reply_text = if text.contains("Staged change") {
+                    let reply_text = if text.contains("Staged change") && text.contains("BODY") {
+                        let begun = text.contains("The person began the message so");
+                        let last = text.contains("Earlier titles");
+                        format!(
+                            "Add retries\n\n- Begun {begun}, titles {last}\n\nCo-Authored-By: Agent <a@example.test>"
+                        )
+                    } else if text.contains("Staged change") {
                         "Add retries to payments.".to_owned()
                     } else {
                         format!("{header}echo: {text}")

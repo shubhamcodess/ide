@@ -1750,6 +1750,34 @@ button.say-piece:hover {
 .cm-agent-line.cm-activeLine {
   background: var(--c-agent-soft);
 }
+/* Where an agent is: its line, a cursor of its own, and its name behind it. */
+.cm-agent-at {
+  background: var(--c-agent-soft);
+}
+.cm-agent-caret {
+  position: relative;
+}
+.cm-agent-caret::before {
+  position: absolute;
+  top: 0.05em;
+  left: -1px;
+  width: 2px;
+  height: 1.2em;
+  background: var(--c-agent);
+  content: "";
+}
+.cm-agent-name {
+  height: 16px;
+  margin-left: var(--sp-4);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: 4px;
+  background: var(--c-agent-soft);
+  color: var(--c-agent);
+  font: var(--fs-2) / 16px var(--font-ui);
+  vertical-align: middle;
+  cursor: pointer;
+}
 .cm-lineNumbers .cm-agent-num {
   color: var(--c-agent);
 }

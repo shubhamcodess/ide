@@ -228,6 +228,13 @@ class Daemon {
       }
       case "fs.read":
         return { text: NOW.join("\n"), encoding: "UTF-8", bom: false, version: "1", stamp: "1" };
+      case "file.read":
+        return { text: NOW.join("\n"), binary: false, version: "1", size: 90 };
+      case "doc.open":
+        return {
+          ...{ id: 1, version: 1, language: "java", tokens: [], issues: [], outline: [], folding: [] },
+          ...{ root: p.root, path: p.path },
+        };
       default:
         throw new Error("not in this test");
     }
@@ -740,4 +747,40 @@ test("a mark for each message leads to it, where there is room", async ({ page }
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
   await expect(page.locator(".mine", { hasText: "Question 1" })).toBeInViewport();
+});
+
+test("the editor goes along with an agent until one does something there", async ({ page }) => {
+  const daemon = new Daemon();
+  const c = daemon.chat({ running: true, state: "works" });
+  await openWith(page, daemon);
+  await page.getByRole("option", { name: /Repair the total/ }).click();
+  const follow = page.getByRole("button", { name: "Follow in the editor" });
+  await expect(follow).toHaveAttribute("aria-pressed", "true");
+  const field = page.locator(".agent-talk .agent-field");
+  await field.focus();
+  const at = (line: number, more: P = {}) =>
+    daemon.tell(String(c.chat), {
+      spot: {
+        ...{ path: "/pretend/shop/Prices.java", line, text: null, tool: "read" },
+        ...{ live: true, at: Date.now(), ...more },
+      },
+    });
+  at(2);
+  const name = page.locator(".cm-agent-name");
+  await expect(name).toHaveText("Claude Code reads");
+  await expect(page.locator(".cm-line.cm-agent-at")).toHaveCount(1);
+  // What one types goes on where it was, and one's own cursor is not moved.
+  await expect(field).toBeFocused();
+  // A line that is not written yet is not made up.
+  at(1, { text: "not there yet", tool: "edit" });
+  await expect(name).toHaveCount(0);
+  at(3);
+  await expect(name).toBeVisible();
+  await page.locator(".cm-content").click();
+  await expect(follow).toHaveAttribute("aria-pressed", "false");
+  await follow.click();
+  await expect(follow).toHaveAttribute("aria-pressed", "true");
+  daemon.tell(String(c.chat), { running: false, state: "done", spot: null });
+  await expect(name).toHaveCount(0);
+  await expect(follow).toHaveCount(0);
 });

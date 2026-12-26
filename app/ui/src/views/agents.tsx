@@ -19,7 +19,7 @@ import {
 import { Dynamic } from "solid-js/web";
 import { failed } from "../core/access";
 import { chooseAccount } from "../core/accounts";
-import { agentPrefs, saveAgentPref, workShown } from "../core/agentPrefs";
+import { agentPrefs, saveAgentPref, showWork, workShown } from "../core/agentPrefs";
 import {
   accounts,
   askBeside,
@@ -27,6 +27,8 @@ import {
   changesOf,
   chosen,
   closePane,
+  followed,
+  followIt,
   front,
   goPane,
   keep,
@@ -451,6 +453,27 @@ function Open(props: { s: Session; at: number }) {
           <StateSign s={s()} /> {stateWord(s())}
         </span>
         <span class="grow" />
+        <Show when={s().running}>
+          <button
+            type="button"
+            class="icon-btn"
+            classList={{ on: followed() === s().chat }}
+            aria-pressed={followed() === s().chat}
+            aria-label="Follow in the editor"
+            title={
+              followed() === s().chat
+                ? "The editor goes along with it. Click, scroll or type there to stay where you are."
+                : "Follow in the editor"
+            }
+            onClick={() => {
+              const on = followed() !== s().chat;
+              if (on && !workShown()) showWork(true);
+              followIt(s().chat, on);
+            }}
+          >
+            <Icon name="target" size={15} />
+          </button>
+        </Show>
         <button
           type="button"
           class="icon-btn"

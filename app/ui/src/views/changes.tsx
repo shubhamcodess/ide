@@ -15,7 +15,9 @@ import {
   Show,
 } from "solid-js";
 import { failed, keysTick, type RepoAccess, remote } from "../core/access";
-import { openAccounts } from "../core/commands";
+import { commitAgent, used } from "../core/agentPrefs";
+import { openAccounts, openSettings } from "../core/commands";
+import { NOBODY, stopWriting, type Writer, writersFor } from "../core/commitAgent";
 import { type IdCheck, idTick, setIdTick, whoText } from "../core/identity";
 import { openView, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
@@ -50,6 +52,9 @@ interface Drafted {
   title: string;
   trailers: string[];
   note?: string;
+  /** The person did not want to wait. */
+  stopped?: boolean;
+  summary_source?: string;
 }
 /** The drafted title over the person's own text, with the trailers that the rules want. */
 export function fitted(before: string, d: Omit<Drafted, "note">): string {
@@ -304,6 +309,78 @@ export function Changes() {
     }, 300);
     onCleanup(() => clearTimeout(wait));
   });
+  // Who can write a message here; the first one does unless another is picked.
+  const [writers] = createRead(
+    () => ({ root: current()?.root, set: commitAgent(), used: used() }),
+    async (q) => (q.root ? await writersFor(q.root).catch((): Writer[] => []) : []),
+  );
+  const writer = () =>
+    commitAgent() === NOBODY || writers.error ? undefined : writers.latest?.[0];
+  const [writing, setWriting] = createSignal("");
+  /** An agent writes the message from the staged files; what is there is its beginning. */
+  const write = (r: Status, by: Writer) => {
+    const before = message();
+    return run("Writing a message…", async () => {
+      setWriting(r.root);
+      try {
+        const d = await call<Drafted>(
+          "ai.commit.draft",
+          { root: r.root, agent: by.id, begun: before.trim() || undefined },
+          300_000,
+        );
+        if (d.stopped) return;
+        const now = d.message.trim();
+        const use = () => setMessage(now);
+        // Typed on, or another repository by now: what is there stays.
+        if (current()?.root !== r.root) return;
+        if (message() !== before) {
+          notify({
+            kind: "info",
+            text: `${by.name} has a message: ${d.title}`,
+            actions: [{ label: "Use it", run: use }],
+          });
+          return;
+        }
+        // Without the agent only the rules spoke: one's own words are better.
+        if (d.summary_source !== "agent" && before.trim()) {
+          if (d.note) notify({ kind: "error", text: d.note });
+          return;
+        }
+        use();
+        if (d.note) notify({ kind: "info", text: d.note });
+        else if (before.trim())
+          notify({
+            kind: "info",
+            text: "The message is written anew.",
+            actions: [{ label: "Put mine back", run: () => setMessage(before) }],
+          });
+      } finally {
+        setWriting("");
+      }
+    });
+  };
+  const waysToWrite = (r: Status, el: HTMLElement) => {
+    const at = el.getBoundingClientRect();
+    openContextMenu(
+      at.left,
+      at.bottom + 3,
+      [
+        ...(writers.latest ?? []).map((w) => ({
+          label: `${message().trim() ? "Write anew" : "Write"} with ${w.name}`,
+          run: () => void write(r, w),
+        })),
+        {
+          label: message().trim()
+            ? "Fit my words to the commit rules"
+            : "Fill in from the commit rules",
+          run: () => void draft(r),
+        },
+        "-",
+        { label: "How messages are written…", run: () => openSettings("Agents") },
+      ],
+      { back: el, above: at.top - 3 },
+    );
+  };
   /** A first message from the branch, the staged files and the rules; own words stay in it. */
   const draft = (r: Status) => {
     const before = message();
@@ -568,7 +645,7 @@ export function Changes() {
           <div class="commit-box">
             <textarea
               class="input commit-message"
-              rows={3}
+              rows={Math.max(3, Math.min(10, message().split("\n").length))}
               placeholder={`Message for ${r().root.split(/[\\/]/).pop()}`}
               value={message()}
               onInput={(e) => setMessage(e.currentTarget.value)}
@@ -636,19 +713,46 @@ export function Changes() {
                     ? `${ready()} ${ready() === 1 ? "file" : "files"} selected`
                     : "No files selected")}
               </span>
-              <button
-                type="button"
-                class="btn ghost sm"
-                disabled={!!busy() || !ready()}
-                title={
-                  message().trim()
-                    ? "Fit your words to the commit rules"
-                    : "Write a first message from the branch and the selected files"
+              <Show
+                when={!writing()}
+                fallback={
+                  <button type="button" class="btn sm" onClick={() => void stopWriting(writing())}>
+                    Stop
+                  </button>
                 }
-                onClick={() => void draft(r())}
               >
-                {message().trim() ? "Fit to rules" : "Draft"}
-              </button>
+                <button
+                  type="button"
+                  class="btn ghost sm"
+                  disabled={!!busy() || !ready()}
+                  title={
+                    writer()
+                      ? `${writer()?.name} writes it from the selected files`
+                      : message().trim()
+                        ? "Fit your words to the commit rules"
+                        : "Write a first message from the branch and the selected files"
+                  }
+                  onClick={() => {
+                    const by = writer();
+                    void (by ? write(r(), by) : draft(r()));
+                  }}
+                >
+                  {!message().trim() ? "Draft" : writer() ? "Rewrite" : "Fit to rules"}
+                </button>
+                <Show when={writers.latest?.length}>
+                  <button
+                    type="button"
+                    class="icon-btn commit-ways"
+                    disabled={!!busy() || !ready()}
+                    title="Other ways to write it"
+                    aria-label="Other ways to write the message"
+                    aria-haspopup="menu"
+                    onClick={(e) => waysToWrite(r(), e.currentTarget)}
+                  >
+                    <Icon name="chevron" size={12} />
+                  </button>
+                </Show>
+              </Show>
               <label
                 class="commit-amend"
                 title="Add to the last commit instead of making a new one"

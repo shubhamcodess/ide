@@ -10,6 +10,7 @@ import {
   groupsOf,
   inOrder,
   joinSteps,
+  lineOf,
   linesOf,
   noteText,
   type Piece,
@@ -341,6 +342,20 @@ describe("steps", () => {
     const f = { path: "a", file: "/a", before: "a\nb\n", after: "a\nc\nd\n", unreadable: false };
     expect(counts(f)).toEqual({ added: 2, removed: 1 });
     expect(counts({ ...f, before: null })).toEqual({ added: 3, removed: 0 });
+  });
+});
+
+describe("where an agent is", () => {
+  const text = ["class A {", "  }", "  int b;", "  }", "}"];
+  it("is found by the line it writes, the nearest of several", () => {
+    expect(lineOf(text, { line: 4, text: "  }" })).toBe(4);
+    expect(lineOf(text, { line: null, text: "  }" })).toBe(2);
+    expect(lineOf(text, { line: 3, text: "  int c;" })).toBeNull();
+  });
+  it("is the line it names otherwise, inside the file", () => {
+    expect(lineOf(text, { line: 3, text: null })).toBe(3);
+    expect(lineOf(text, { line: 90, text: null })).toBe(5);
+    expect(lineOf(text, { line: null, text: null })).toBe(1);
   });
 });
 

@@ -28,6 +28,7 @@ import { call } from "../core/rpc";
 import { VendorMark } from "../kit/agentMarks";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
+import { AgentCommit } from "./agentCommit";
 import { AgentHooks } from "./agentHooks";
 import { Group, Line, OnOff } from "./agentParts";
 import { AgentTools } from "./agentTools";
@@ -77,6 +78,11 @@ const WINDOW: [Flag, string, string][] = [
     "follow",
     "Follow an agent's work",
     "The file it changes is shown, while its session is looked at.",
+  ],
+  [
+    "cursor",
+    "Show where an agent is",
+    "Its cursor and name at the line it reads or changes, in files that are open.",
   ],
   ["thinking", "Show its thinking", "Among the steps, folded."],
   [
@@ -572,6 +578,8 @@ export function AgentsPage(props: {
 
       <AgentTools read={props.read} locked={props.locked} save={save} />
       <AgentHooks read={props.read} locked={props.locked} save={save} />
+
+      <AgentCommit read={props.read} locked={props.locked} save={save} />
 
       <Group title="Window and editor">
         <For each={WINDOW}>

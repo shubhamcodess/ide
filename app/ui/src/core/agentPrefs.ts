@@ -12,6 +12,8 @@ export interface AgentPrefs {
   talk: boolean;
   /** The editor goes to the file an agent works on. */
   follow: boolean;
+  /** Where an agent is in a file is shown there. */
+  cursor: boolean;
   /** Says so when an agent waits for an answer. */
   tell_asks: boolean;
   /** Says so when an agent is done. */
@@ -33,6 +35,7 @@ export const USUAL: AgentPrefs = {
   marks: true,
   talk: true,
   follow: true,
+  cursor: true,
   tell_asks: true,
   tell_done: true,
   thinking: true,
@@ -50,6 +53,9 @@ const [awake, setAwake] = createSignal(true);
 
 /** The computer does not fall asleep while an agent works; the daemon sees to it. */
 export { awake };
+
+/** The account that writes commit messages; "" for the usual one, "rules" for none. */
+export const [commitAgent, setCommitAgent] = createSignal("");
 
 const AWAKE = "ai.sessions.awake";
 export async function saveAwake(on: boolean) {
@@ -71,6 +77,8 @@ export function agentPrefsFrom(read: (key: string) => unknown): AgentPrefs {
 export const loadAgentPrefs = (read: (key: string) => unknown) => {
   setPrefs(agentPrefsFrom(read));
   setAwake(read(AWAKE) !== false);
+  const writes = read("ai.commit.agent");
+  setCommitAgent(typeof writes === "string" ? writes : "");
   // Sessions of before may have left changes to look at, or still be at work.
   if (localStorage.getItem(USED))
     setTimeout(() => void import("./agents").then((a) => a.look()), 1500);

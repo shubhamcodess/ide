@@ -35,6 +35,8 @@ export function Select(props: {
   quiet?: boolean;
   /** Shown in place of the chosen words. */
   face?: string;
+  /** It cannot be changed here. */
+  off?: boolean;
 }) {
   const now = () => props.options.find((o) => o.value === props.value);
   const open = (el: HTMLElement) =>
@@ -57,7 +59,7 @@ export function Select(props: {
       title={props.quiet ? props.label : undefined}
       aria-haspopup="menu"
       aria-label={`${props.label}: ${now()?.label ?? props.empty ?? ""}`}
-      disabled={!props.options.length}
+      disabled={props.off || !props.options.length}
       onClick={(e) => open(e.currentTarget)}
       onKeyDown={(e) => {
         if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;

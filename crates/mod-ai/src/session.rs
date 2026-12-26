@@ -344,6 +344,8 @@ pub(crate) struct Chat {
     pub(crate) stop: bool,
     /// Why it is silent: `{host, from, why}`. Not kept.
     pub(crate) note: Option<Value>,
+    /// Where it is in the files: `{path, line, text, tool, call, live, at}`. Not kept.
+    pub(crate) spot: Option<Value>,
     /// A question of ours (a commit summary): no writes, not shown, not kept.
     pub(crate) read_only: bool,
     /// Files with changes when the turn began, by full path.
@@ -491,6 +493,7 @@ impl Chat {
             "queue": self.queue.iter().map(|q| &q.text).collect::<Vec<_>>(),
             "asks": asks,
             "note": self.note,
+            "spot": self.spot,
             "rev": self.rev,
         })
     }
@@ -1612,6 +1615,7 @@ fn kept_at(name: &str) -> PathBuf {
 
 /// Nothing goes on after the end of a turn, or after the daemon ended.
 fn close(c: &mut Chat, rev: u64) {
+    c.spot = None;
     let t = c.about.used;
     for i in &mut c.items {
         match &mut i.what {
@@ -1722,8 +1726,95 @@ fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
             .collect(),
     });
     let kind = lane(tool, title, input);
+    let spot = (status != "failed")
+        .then(|| spot(tool, files, out, input, !ours.is_empty()))
+        .flatten();
+    if let Some(mut s) = spot {
+        // The end of a step often tells less than its beginning.
+        let was = c
+            .spot
+            .as_ref()
+            .filter(|w| w["path"] == s["path"] && w["tool"] == s["tool"] && w["call"] == *call_id);
+        if let Some(w) = was.filter(|_| s["text"].is_null()) {
+            s["text"] = w["text"].clone();
+        }
+        s["call"] = json!(call_id);
+        s["live"] = json!(!over);
+        s["at"] = json!(t);
+        c.spot = Some(s);
+    } else if status == "failed" && c.spot.as_ref().is_some_and(|w| w["call"] == *call_id) {
+        c.spot = None;
+    }
     c.mark(kind, t);
     done
+}
+
+/// The place in a file a step is about, for the editor to show it there.
+fn spot(tool: &str, files: &[Value], out: &[Value], input: &Value, ours: bool) -> Option<Value> {
+    if !matches!(tool, "read" | "edit" | "move") {
+        return None;
+    }
+    let text = |v: &Value| v.as_str().filter(|p| !p.is_empty()).map(str::to_owned);
+    // The last file of a step is the one it is at now.
+    let diff = out.iter().rev().find(|o| o["path"].is_string());
+    let told = files.iter().rev().find(|f| f["path"].is_string());
+    let mine = (ours && input["project"].is_null()).then_some(input);
+    let path = diff
+        .and_then(|d| text(&d["path"]))
+        .or_else(|| told.and_then(|f| text(&f["path"])))
+        .or_else(|| mine.and_then(|i| text(&i["file"])))?;
+    let line = told
+        .filter(|f| f["path"] == json!(path))
+        .and_then(|f| f["line"].as_u64())
+        .or_else(|| mine.and_then(|i| i["line"].as_u64()));
+    let new = diff.and_then(|d| {
+        let old = d["old"].as_str().unwrap_or_default();
+        first_new(old, d["new"].as_str()?)
+    });
+    Some(json!({ "path": path, "line": line, "text": new, "tool": tool }))
+}
+
+/// The first line with words from where the new text differs from the old one.
+fn first_new(old: &str, new: &str) -> Option<String> {
+    let same = new.lines().zip(old.lines()).take_while(|(n, o)| n == o);
+    let line = new
+        .lines()
+        .skip(same.count())
+        .find(|l| !l.trim().is_empty())?;
+    Some(cut(line, 400))
+}
+
+#[cfg(test)]
+mod spots {
+    use super::*;
+
+    #[test]
+    fn a_step_says_where_it_is() {
+        let files = [json!({ "path": "/a/B.kt", "line": 4 })];
+        let s = spot("read", &files, &[], &Value::Null, false).unwrap();
+        assert_eq!(
+            (s["path"].as_str(), s["line"].as_u64()),
+            (Some("/a/B.kt"), Some(4))
+        );
+        let out = [json!({ "path": "/a/B.kt", "old": "a\nb\n", "new": "a\n\nc\nb\n" })];
+        let s = spot("edit", &files, &out, &Value::Null, false).unwrap();
+        assert_eq!(
+            (s["text"].as_str(), s["line"].as_u64()),
+            (Some("c"), Some(4))
+        );
+        let out = [json!({ "path": "/a/C.kt", "old": null, "new": "x\ny\n" })];
+        let s = spot("edit", &files, &out, &Value::Null, false).unwrap();
+        assert_eq!(
+            (s["path"].as_str(), s["text"].as_str()),
+            (Some("/a/C.kt"), Some("x"))
+        );
+        assert!(s["line"].is_null());
+        // A tool of ours names the file in its arguments; a command is nowhere.
+        let args = json!({ "file": "B.kt", "line": 9 });
+        assert_eq!(spot("read", &[], &[], &args, true).unwrap()["line"], 9);
+        assert!(spot("read", &[], &[], &args, false).is_none());
+        assert!(spot("execute", &files, &[], &Value::Null, false).is_none());
+    }
 }
 
 #[cfg(test)]
