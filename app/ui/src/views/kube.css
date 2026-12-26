@@ -1,0 +1,177 @@
+/* The Kubernetes window (docs/ui.md §10). What it shares is in kafka.css and views.css. */
+.kafka-head .kube-namespace {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 90px;
+  max-width: 240px;
+  margin-right: var(--sp-3);
+}
+.kube-tools {
+  display: flex;
+  flex: 1 1 260px;
+  justify-content: flex-end;
+  min-width: 0;
+}
+/* The portal's own box. */
+.kube-tools > div {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.kube-filter {
+  flex: 0 1 300px;
+  min-width: 80px;
+}
+.kube-view .box-side > .hier-head {
+  flex-wrap: wrap;
+}
+.kube-ports {
+  display: flex;
+  flex: none;
+  gap: var(--sp-3);
+}
+.kube-again {
+  width: 44px;
+  text-align: right;
+}
+.kube-age {
+  width: 76px;
+  text-align: right;
+  white-space: nowrap;
+}
+.kube-ago {
+  flex: none;
+  width: 76px;
+}
+.kube-kind {
+  flex: none;
+  width: 84px;
+}
+/* Columns stand under each other in every row. */
+.kube-list:not(.tests-list) .box-name {
+  flex: 1 1 220px;
+}
+.kube-list:not(.tests-list) .grow {
+  flex: 2 1 160px;
+}
+.kube-list:not(.tests-list) .kube-ports {
+  min-width: 92px;
+  justify-content: flex-end;
+}
+.kube-list .num {
+  flex: none;
+}
+.kube-list .box-fold.kube-none {
+  visibility: hidden;
+}
+.kube-list .box-when {
+  flex: 0 0 300px;
+  margin-left: var(--sp-3);
+}
+.kube-list.tests-list .box-when {
+  flex: 0 1 auto;
+  width: auto;
+}
+.kube-list .meta.bad,
+.kube-view .find-toggle.kube-bad:not(.on) {
+  color: var(--c-danger);
+}
+.kube-view .kube-box {
+  flex: 0 1 auto;
+  max-width: 180px;
+}
+.kube-own {
+  white-space: pre-wrap;
+}
+
+/* Ports of clusters on this computer */
+.kube-forwards {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-5);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+  font-size: var(--fs-2);
+}
+.kube-forward {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 100%;
+  color: var(--c-fg-2);
+}
+.kube-forward.wait {
+  color: var(--c-warn);
+}
+.kube-forward.bad {
+  color: var(--c-danger);
+}
+
+/* What a thing holds */
+.kube-config {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.kube-config > .box-about {
+  flex: 0 1 auto;
+  max-height: 50%;
+}
+.kube-link {
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: normal;
+}
+.kube-secret {
+  height: auto;
+  min-height: 28px;
+  padding: 0 var(--sp-4);
+  gap: var(--sp-3);
+}
+.kube-key {
+  flex: 0 1 220px;
+}
+.kube-value {
+  min-width: 0;
+  max-height: 120px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A new connection */
+.kube-find {
+  max-width: 320px;
+}
+.kube-context {
+  display: flex;
+  flex-direction: column;
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.kube-context > .run-check {
+  min-width: 0;
+  min-height: 30px;
+  gap: var(--sp-3);
+}
+.kube-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-1) 0 var(--sp-4) 24px;
+}
+.kube-pick > .input {
+  flex: 1 1 160px;
+  max-width: 260px;
+}
+.kube-pick > .kube-full {
+  flex: 1 1 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}

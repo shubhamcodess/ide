@@ -25,6 +25,8 @@ pub struct Paths {
     pub toolchains: PathBuf,
     /// Versions of files (local history): not a cache, it cannot be made again.
     pub history: PathBuf,
+    /// Files that sign in to clusters, kept under a name; readable by their owner only.
+    pub clusters: PathBuf,
     /// Installed plugins.
     pub plugins: PathBuf,
     /// Rotating logs.
@@ -56,6 +58,7 @@ impl Paths {
             cache: j("cache"),
             toolchains: j("toolchains"),
             history: j("history"),
+            clusters: j("clusters"),
             plugins: j("plugins"),
             logs: j("logs"),
             run: j("run"),

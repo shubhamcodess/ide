@@ -1,5 +1,5 @@
 /** The connections: what was found where, one's own, and the form of each. */
-import { createMemo, createSignal, For, type JSX, onCleanup, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { askConfirm } from "../core/confirm";
 import {
@@ -43,6 +43,7 @@ import { inShell, pickFile } from "../core/os";
 import { lastPart } from "../core/places";
 import { call } from "../core/rpc";
 import { copyText } from "../editor/fileActions";
+import { Check, Row } from "../kit/FormRow";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { Mark } from "./db";
@@ -219,37 +220,6 @@ export function Connections() {
     </Show>
   );
 }
-
-const Row = (p: { label: string; hint?: string; children: JSX.Element }) => (
-  <div class="signin-row">
-    <span class="fg2 signin-label">{p.label}</span>
-    <div class="grow">
-      {p.children}
-      <Show when={p.hint}>
-        <p class="meta">{p.hint}</p>
-      </Show>
-    </div>
-  </div>
-);
-const Check = (p: {
-  label: string;
-  hint?: string;
-  on: boolean;
-  off?: boolean;
-  set: (on: boolean) => void;
-}) => (
-  <Row label="" hint={p.hint}>
-    <label class="run-check">
-      <input
-        type="checkbox"
-        checked={p.on}
-        disabled={p.off}
-        onChange={(e) => p.set(e.currentTarget.checked)}
-      />
-      <span>{p.label}</span>
-    </label>
-  </Row>
-);
 
 /** An id of small letters and digits, as the keychain wants it. */
 export function idFor(name: string, taken: string[]): string {

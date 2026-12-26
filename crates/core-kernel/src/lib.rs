@@ -248,6 +248,7 @@ impl HostServices for Services {
             "toolchains" => Some(self.paths.toolchains.clone()),
             "settings" => Some(self.paths.settings.clone()),
             "history" => Some(self.paths.history.clone()),
+            "clusters" => Some(self.paths.clusters.clone()),
             _ => None,
         }
     }

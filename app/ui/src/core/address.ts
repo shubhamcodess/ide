@@ -81,9 +81,9 @@ export function addressEntries(to: Reach, near: Near[]): MenuEntry[] {
 }
 
 /** The menu of an address, under the button it belongs to. */
-export async function openAddress(el: HTMLElement, to: Reach) {
+export async function openAddress(el: HTMLElement, to: Reach, more: MenuEntry[] = []) {
   const near = await nearOf(to.port);
   if (!el.isConnected) return;
   const r = el.getBoundingClientRect();
-  openContextMenu(r.left, r.bottom + 3, addressEntries(to, near), { back: el });
+  openContextMenu(r.left, r.bottom + 3, [...addressEntries(to, near), ...more], { back: el });
 }

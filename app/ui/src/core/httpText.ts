@@ -161,7 +161,7 @@ export function prettyXml(text: string): string {
   return depth === 0 ? out.join("\n") : text;
 }
 
-export type Kind = "json" | "xml" | "text";
+export type Kind = "json" | "xml" | "yaml" | "text";
 export const kindOf = (type: string, text: string): Kind =>
   /json/i.test(type) || (/^\s*[[{]/.test(text) && !notJson(text))
     ? "json"

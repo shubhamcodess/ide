@@ -288,6 +288,7 @@ Budgets are revisited only through an ADR.
   mod-requests       # HTTP requests, groups, environments
   mod-kafka          # clusters, topics, produce/consume, lag, registry
   mod-containers     # container engine bridge
+  mod-kube           # Kubernetes through the person's kubectl, read only
   mod-ai             # providers, Copilot, ACP, instructions, git agent
 /app
   daemon             # the daemon binary (wires the kernel; generic name)
@@ -1545,7 +1546,10 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
   - *Checked:* in the window with a real daemon against a small Java and a small Kotlin application started from the IDE; tests of the readers and through the kernel; browser tests with a made-up daemon.
   - *Left of this half:* scripts are not run except for keeping a value; no GraphQL, WebSocket or gRPC requests; cookies are not carried on. A real springdoc application was not tried, only one that answers like it. Not checked on Windows and Linux.
   - Known holes in libraries (the open OSV database). Names and versions of libraries leave the computer for it, so it is off until the person or the organisation allows it.
-  - Kubernetes, small: with the person's own `kubectl` and context, pods, logs, describe, forward a port, attach the debugger. No changes to the cluster.
+  - ~~Kubernetes, small: with the person's own `kubectl` and context, pods, logs, describe, forward a port, attach the debugger. No changes to the cluster.~~
+  - **Kubernetes built 2026-12-26** (ADR-0088, D-244 to D-246). For the product owner to try. *Built:* connections under a name, from the kubeconfig of this computer, a command that fetches one (with samples for the usual clouds), a file or pasted text, several clusters of it at once; tested before they are saved; a switch of cluster and namespace on top of the window and as commands, remembered for each folder; production tinted. *Workloads* with their pods, live, what is wrong in plain words, use of memory and processor; logs of all pods of a workload in one, with links into the code; describe, YAML, network, config, events; secrets only when asked for; ports brought to this computer; a terminal set to the cluster; a shell in a container; the debugger attached through a port.
+  - *Checked:* in the window with the real `kubectl` 1.31 against a made-up Kubernetes API: connections, lists, live changes, logs, describe, YAML, the terminal, a server that is not there; tests through the kernel with a made-up `kubectl`; browser tests with a made-up daemon.
+  - *Left of this:* never tried on a real cluster, so forwarding a port, the shell in a container and the debugger (Java and Kotlin) are checked only with the made-up `kubectl` or not at all; sign-in by the programs of the clouds was not tried. `kubectl` itself is not downloaded. Scaling, restarting and Helm only through the terminal. Not checked on Windows and Linux.
   - Schemas for JSON and YAML (OpenAPI, workflows, Kubernetes), loaded only when such a file is open.
 
 - **Left out on purpose:** web frameworks, other languages, application servers, remote development, notebooks and drawing tools of the paid version. Each would cost size or start time for people who write Java and Kotlin services. Quarkus and Micronaut wait for someone who uses them; ticket systems stay in the later phases.
@@ -1828,6 +1832,9 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-241 | What a selection grows by and which value stands before a dot come from the daemon's syntax tree; templates are ours with one's own as a setting; in the code a key of the app comes before the editor library's; bookmarks are a setting (ADR-0085) | 1, 2, 4 |
 | D-242 | Local history lies in one SQLite database without pack files, owned by one thread; the editor and the index tell it, no second watcher; bringing back is an ordinary change; names and types in the line come from the language servers (ADR-0086, supersedes the storage part of ADR-0037) | 1, 2, 3 |
 | D-243 | `.http` files and OpenAPI descriptions become requests of the client that is there; scripts are never run, only keeping a value of an answer is understood; variables travel beside the request so that private values are not kept; nothing a description points at on the web is loaded (ADR-0087) | 1, 2, 3 |
+| D-244 | Kubernetes is read through the person's own `kubectl`: no client library, no `kubectl proxy`, no command that changes a cluster; the rest is for a terminal set to the same cluster (ADR-0088) | 1, 2, 3 |
+| D-245 | A connection is a context under a name; the person's own kubeconfig is referred to in place, others are kept as a copy in the data folder, readable by them only; which program a kubeconfig starts is shown first (ADR-0088) | 1, 2 |
+| D-246 | A cluster is watched only while somebody looks; values of secrets and of the environment stay there until one is asked for (ADR-0088) | 1, 2, 3 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -2031,6 +2038,7 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 - ✓ Change signature dialog. ○ Extract with in-place name editing; inline; move class/member; safe delete (with usages check) ✓ (2026-12-26); pull up / push down; introduce parameter/field/constant with choices.
 - ○ Quick documentation (F1 / ⌃J) with JavaDoc and source download; quick definition (⌥Space) ✓ (2026-12-26); type hierarchy and call hierarchy views (backend exists).
 - ✓ (U6c part 4, 2026-12-26, ADR-0087) `.http` files sent from the editor with their environments; requests from OpenAPI.
+- ✓ (U6c part 4, 2026-12-26, ADR-0088) Kubernetes: named connections, workloads, logs, ports, config, events; read only.
 - ✓ (U6c part 3, 2026-12-26, ADR-0086) Local history of every file (independent of Git), with diff and revert.
 - ✓ Configuration files and scripts in colour with their problems, XML and YAML formatted, encodings, Java to Kotlin (FA4, 2026-12-23). ○ Schemas for JSON and YAML.
 - ○ Large files, minified files, binary files: graceful read-only views.

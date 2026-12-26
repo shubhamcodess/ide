@@ -25,8 +25,18 @@ const JSON_PARTS =
 const XML_PARTS =
   /(<!--.*?-->)|(<[?!/]?[\w:.-]+|[?/]?>)|([\w:.-]+)(?==["'])|("[^"\n]*"|'[^'\n]*')/g;
 
+const YAML_PARTS =
+  /(^\s*#.*$)|^\s*(?:- )*([\w./-]+)(?=:(?:\s|$))|("(?:[^"\\\n]|\\.)*"|'[^'\n]*')|(?<=: |- )(-?\d+(?:\.\d+)?)(?=\s*$)|(?<=: )(true|false|null)(?=\s*$)/gm;
+const YAML_CLS = ["", "t-comment", "t-property", "t-string", "t-number", "t-constant"];
+
 export function partsOf(kind: Kind, text: string): { from: number; to: number; cls: string }[] {
   if (kind === "text") return [];
+  if (kind === "yaml")
+    return [...text.matchAll(YAML_PARTS)].map((m) => {
+      const at = m.findIndex((g, i) => i > 0 && g !== undefined);
+      const to = m.index + m[0].length;
+      return { from: to - (m[at]?.length ?? 0), to, cls: YAML_CLS[at] ?? "" };
+    });
   return [...text.matchAll(kind === "json" ? JSON_PARTS : XML_PARTS)].map((m) => {
     const cls =
       kind === "json"

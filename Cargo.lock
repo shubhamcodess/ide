@@ -1145,6 +1145,7 @@ dependencies = [
  "mod-history",
  "mod-index",
  "mod-kafka",
+ "mod-kube",
  "mod-localhistory",
  "mod-lsp",
  "mod-moves",
@@ -3357,6 +3358,26 @@ dependencies = [
  "tokio",
  "tracing",
  "ureq",
+]
+
+[[package]]
+name = "mod-kube"
+version = "0.1.0"
+dependencies = [
+ "core-kernel",
+ "core-ledger",
+ "core-secrets",
+ "core-settings",
+ "core-state",
+ "getrandom 0.3.4",
+ "plugin-sdk",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "yaml-rust2",
 ]
 
 [[package]]

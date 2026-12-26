@@ -185,6 +185,18 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(() => import("./containers"), "Containers"),
   },
+  kube: {
+    title: "Kubernetes",
+    icon: "cluster",
+    home: "bottom",
+    singleton: true,
+    more: [
+      { label: "Connect to a cluster…", command: "kube.connect" },
+      { label: "Add a connection…", command: "kube.add" },
+      { label: "Terminal with kubectl", command: "kube.terminal" },
+    ],
+    component: pick(() => import("./kube"), "Kube"),
+  },
   kafka: {
     title: "Kafka",
     icon: "topics",

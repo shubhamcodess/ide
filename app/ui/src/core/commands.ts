@@ -104,6 +104,7 @@ import { cycleFocus, focusEditor } from "./focus";
 import { handCommands } from "./handCommands";
 import { kafkaCommands } from "./kafkaCommands";
 import { isMac, PRESET_NAMES, type PresetId, preset } from "./keymap";
+import { kubeCommands } from "./kubeCommands";
 import {
   closeWorkspace,
   focusedView,
@@ -804,6 +805,7 @@ export function commands(): Command[] {
     },
     ...runCommands,
     ...kafkaCommands,
+    ...kubeCommands,
     ...dbCommands,
     {
       id: "code.copyReference",

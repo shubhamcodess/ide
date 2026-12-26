@@ -1,5 +1,5 @@
 /** The clusters, the form of one, and the broker on this computer. */
-import { createSignal, For, type JSX, Match, Show, Switch } from "solid-js";
+import { createSignal, For, Match, Show, Switch } from "solid-js";
 import { createStore } from "solid-js/store";
 import { askConfirm } from "../core/confirm";
 import {
@@ -36,6 +36,7 @@ import { inShell, pickFile } from "../core/os";
 import { lastPart } from "../core/places";
 import { call } from "../core/rpc";
 import { copyText } from "../editor/fileActions";
+import { Check, Row } from "../kit/FormRow";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { Mark } from "./kafka";
@@ -194,25 +195,6 @@ export function Clusters() {
   );
 }
 
-const Row = (p: { label: string; hint?: string; children: JSX.Element }) => (
-  <div class="signin-row">
-    <span class="fg2 signin-label">{p.label}</span>
-    <div class="grow">
-      {p.children}
-      <Show when={p.hint}>
-        <p class="meta">{p.hint}</p>
-      </Show>
-    </div>
-  </div>
-);
-const Check = (p: { label: string; hint?: string; on: boolean; set: (on: boolean) => void }) => (
-  <Row label="" hint={p.hint}>
-    <label class="run-check">
-      <input type="checkbox" checked={p.on} onChange={(e) => p.set(e.currentTarget.checked)} />
-      <span>{p.label}</span>
-    </label>
-  </Row>
-);
 type TextKey = {
   [K in keyof Form]: Form[K] extends string ? K : never;
 }[keyof Form];

@@ -211,6 +211,8 @@ export function TerminalView(props: ViewProps) {
             cols: term.cols,
             rows: term.rows,
             title: props.view.props?.title,
+            // Set to a cluster: which files its tools read.
+            env: props.view.props?.env ? JSON.parse(props.view.props.env) : undefined,
           }).then((t) => {
             // Opened to run something: typed as the person would, so they see it. Once only.
             const run = props.view.props?.run;
@@ -297,9 +299,23 @@ export function TerminalView(props: ViewProps) {
       },
     });
 
+    // One after the other: two on their way at once could change places.
+    let typed = "";
+    let sending = false;
+    const send = async (data: string) => {
+      typed += data;
+      if (sending) return;
+      sending = true;
+      while (typed && id) {
+        const now = typed;
+        typed = "";
+        await call("terminal.write", { id, data: now }).catch(() => {});
+      }
+      sending = false;
+    };
     const input = term.onData((data) => {
       if (data.includes("\r")) setRefusal(null);
-      if (id) void call("terminal.write", { id, data }).catch(() => {});
+      if (id) void send(data);
     });
     const sized = term.onResize(({ cols, rows }) => {
       if (id) void call("terminal.resize", { id, cols, rows }).catch(() => {});
