@@ -17,6 +17,7 @@ import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
+import { openWho } from "../core/whoMenu";
 import { short } from "../editor/branches";
 import type { Changed, Status } from "../editor/gitStatus";
 import { gitTick } from "../editor/state";
@@ -488,15 +489,22 @@ export function CommitBox(props: {
       <Show when={author()}>
         {(a) => (
           <div class="commit-row commit-who">
-            <span
-              class="grow truncate"
+            <button
+              type="button"
+              class="commit-as"
               classList={{ meta: a().ok, "key-warn": !a().ok }}
-              title={whoText(a().effective)}
+              title={`${whoText(a().effective)}\nClick to commit under another name`}
+              aria-haspopup="menu"
+              onClick={(e) => void openWho(r().root, e.currentTarget)}
             >
-              {a().effective.email
-                ? `As ${whoText(a().effective)}`
-                : "Git has no name for your commits yet"}
-            </span>
+              <span class="truncate">
+                {a().effective.email
+                  ? `As ${whoText(a().effective)}`
+                  : "Git has no name for your commits yet"}
+              </span>
+              <Icon name="chevron" size={12} />
+            </button>
+            <span class="grow" />
             <Show when={!a().ok}>
               <button
                 type="button"

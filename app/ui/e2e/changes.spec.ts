@@ -18,6 +18,9 @@ test("what is to do with the server is one click, and a pull request to read can
     [copy]: { ...base, root: copy, branch: null, upstream: null, head: "c1", files: [] },
   };
   const done: string[] = [];
+  const work = { id: "work", name: "A Person", email: "a@example.com" };
+  const names = [work, { id: "home", name: "A Person", email: "a@home.example" }];
+  const mine: Record<string, string> = {};
   let newer = false;
   await page.route("**/__daemon", (r) =>
     r.fulfill({ json: { url: "ws://127.0.0.1:9/pretend", token: "x" } }),
@@ -78,7 +81,23 @@ test("what is to do with the server is one click, and a pull request to read can
             delete at[copy];
             return {};
           case "git.identity.check":
-            return { root: p.root, ok: true, effective: { name: "A Person", email: "a@example.com" } };
+            return {
+              root: p.root,
+              ok: true,
+              effective: names.find((n) => n.id === mine[p.root as string]) ?? work,
+              rule: { scope: mine[p.root as string] ? "worktree" : "org" },
+              by_rule: work,
+            };
+          case "git.identity.list":
+            return { identities: names };
+          case "git.rule.list":
+            return { rules: [] };
+          case "git.identity.save":
+            names.push({ id: p.id, name: p.name, email: p.email });
+            return {};
+          case "git.identity.apply":
+            mine[p.root as string] = String(p.identity ?? "");
+            return { applied: names.find((n) => n.id === p.identity) ?? work };
           case "git.commit_validate":
             return { ok: true, problems: [] };
           case "git.state":
@@ -130,6 +149,18 @@ test("what is to do with the server is one click, and a pull request to read can
   await page.getByText("Pull, then push").click();
   await expect.poll(() => done.slice(2)).toEqual(["pull rebase", "push"]);
 
+  // Another name for the commits of this project, and only of this one.
+  const as = box.locator(".commit-as");
+  await expect(as).toContainText("a@example.com");
+  await as.click();
+  await expect(page.getByText("Commits in shop are made as")).toBeVisible();
+  await page.getByRole("menuitemradio", { name: /a@home\.example/ }).click();
+  await expect(as).toContainText("a@home.example");
+  expect(mine).toEqual({ "/w/all/shop": "home" });
+  await as.click();
+  await page.getByText("Follow the settings again").click();
+  await expect(as).toContainText("a@example.com");
+
   // What was opened to read is said to be that, has nothing to push, and goes from here.
   const copies = page.locator(".copies");
   await expect(copies).toContainText("#7 Round the total");
@@ -138,4 +169,13 @@ test("what is to do with the server is one click, and a pull request to read can
   await copies.getByRole("button", { name: "Remove" }).click();
   await expect(copies).toHaveCount(0);
   expect(done.at(-1)).toBe("remove");
+
+  // One that is not there yet: Settings opens its form, and the project takes it.
+  await as.click();
+  await page.getByText("Add another…").click();
+  const form = page.getByRole("region", { name: "Name in commits" });
+  await form.getByLabel("Name", { exact: true }).fill("A Person");
+  await form.getByLabel("E-mail").fill("a@client.example");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => mine["/w/all/shop"]).toBe("a-client-example");
 });

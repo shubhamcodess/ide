@@ -6,13 +6,16 @@
 import { For, lazy, Show, Suspense } from "solid-js";
 import { agentsOpen, used } from "../core/agentPrefs";
 import { openSettings, runCommand } from "../core/commands";
+import { gitHere } from "../core/gitNews";
+import { type IdCheck, idTick, whoText } from "../core/identity";
 import { indexing } from "../core/indexing";
 import { PRESET_NAMES, pendingChord, preset } from "../core/keymap";
 import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { unread } from "../core/notify";
 import { locked } from "../core/prefs";
-import { status } from "../core/rpc";
+import { createRead } from "../core/read";
+import { call, status } from "../core/rpc";
 import { BAR_KEY, barShows, PART_IDS, PARTS, showPart } from "../core/statusBar";
 import { isOn } from "../core/tools";
 import { encodingLabel } from "../editor/encoding";
@@ -50,6 +53,49 @@ const inFront = () => {
 const encodingHere = () => encodings[inFront() ?? ""];
 /** Who last changed the line the cursor is on. */
 const whoHere = () => lineWho[inFront() ?? ""];
+
+/** Whose name the commits of the project at hand get; a click chooses another. */
+function CommitsAs() {
+  const [who] = createRead(
+    () => ({ root: gitHere()?.root ?? "", tick: idTick() }),
+    async (q) =>
+      q.root
+        ? { ...(await call<IdCheck>("git.identity.check", { root: q.root })), root: q.root }
+        : null,
+  );
+  const here = () => {
+    const w = who.error ? null : who.latest;
+    return w?.effective && w.root === gitHere()?.root ? w : null;
+  };
+  return (
+    <Show when={here() && (barShows("commits") || !here()?.ok) && here()}>
+      {(w) => (
+        <button
+          type="button"
+          class="st st-btn st-who"
+          classList={{ "s-warn": !w().ok }}
+          aria-haspopup="menu"
+          aria-label={`Your commits here: ${whoText(w().effective) || "no name yet"}`}
+          title={
+            w().ok
+              ? `Your commits in ${w().root.split(/[\\/]/).pop()} are made as ${whoText(w().effective)}\nClick to choose another`
+              : w().expected
+                ? `Your settings want ${whoText(w().expected ?? {})} here, Git has ${whoText(w().effective) || "no name"}\nClick to choose`
+                : "Git has no name for your commits yet\nClick to choose one"
+          }
+          onClick={async (e) => {
+            const at = e.currentTarget;
+            const { openWho } = await import("../core/whoMenu");
+            void openWho(w().root, at);
+          }}
+        >
+          <Icon name="user" size={13} />
+          <span class="truncate">{w().effective.email || w().effective.name || "No name yet"}</span>
+        </button>
+      )}
+    </Show>
+  );
+}
 
 const choices = (): MenuEntry[] =>
   PART_IDS.map((p) => ({
@@ -229,6 +275,7 @@ export function StatusLine() {
       </fieldset>
 
       <fieldset class="st-group" aria-label="The project">
+        <CommitsAs />
         <For each={LANGS.filter((l) => lspState(l) !== "off")}>
           {(l) => {
             const bad = () => ["error", "missing"].includes(lspState(l));

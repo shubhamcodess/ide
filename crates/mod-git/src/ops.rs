@@ -1446,6 +1446,15 @@ pub(crate) async fn identity_check(ctx: &ModuleContext, p: Value, check: bool) -
     )
     .await?;
     let want = crate::expected(ctx, &repo, &place).await?;
+    // What the rules alone say, for the way back from a choice made by hand.
+    let rules = crate::rules(ctx).await?;
+    let by_rule = match identity::resolve(&rules, &place.facts) {
+        Some(rule) => crate::identities(ctx)
+            .await?
+            .into_iter()
+            .find(|i| i.id == rule.identity),
+        None => None,
+    };
     let r = repo.clone();
     let eff = blocking(move || identity::effective(&r)).await?;
     let ok = want
@@ -1455,6 +1464,7 @@ pub(crate) async fn identity_check(ctx: &ModuleContext, p: Value, check: bool) -
         "root": repo.root.to_string_lossy(),
         "expected": want.as_ref().map(|(i, _)| i.brief()),
         "rule": want.as_ref().map(|(_, r)| r),
+        "by_rule": by_rule.as_ref().map(crate::Identity::brief),
         "effective": eff,
         "ok": ok,
         "facts": { "repo": place.facts.repo, "owner": place.facts.owner, "host": place.facts.host, "groups": place.facts.groups },

@@ -127,6 +127,7 @@ async fn wrong_identity_is_blocked_with_a_one_click_fix() {
     let check = call(&k, "git.identity.check", json!({ "root": r })).await;
     assert_eq!(check["expected"]["id"], "home");
     assert_eq!(check["rule"]["scope"], "worktree");
+    assert_eq!(check["by_rule"]["id"], "work", "the way back is known");
     // Following the rules again unpins it.
     call(&k, "git.identity.apply", json!({ "root": r })).await;
     let check = call(&k, "git.identity.check", json!({ "root": r })).await;

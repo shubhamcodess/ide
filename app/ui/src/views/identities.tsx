@@ -103,7 +103,9 @@ export function IdentityForm(props: {
       .then((r) => {
         if (name() || email()) return;
         setName(r.effective.name ?? "");
-        setEmail(r.effective.email ?? "");
+        // The list may have come in the meantime: an address in it is not offered twice.
+        if (!props.identities.some((i) => i.email === r.effective.email))
+          setEmail(r.effective.email ?? "");
       })
       .catch(() => {});
   const save = async () => {

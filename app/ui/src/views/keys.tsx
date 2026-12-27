@@ -1,5 +1,5 @@
 /** Settings, Accounts: which account opens the repositories here, and the keys there are. */
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import {
   type Binding,
   endText,
@@ -26,7 +26,15 @@ import {
   useText,
   whyText,
 } from "../core/access";
-import { type Identity, idTick, movedOwners, readIdentities, setIdTick } from "../core/identity";
+import {
+  type Identity,
+  idTick,
+  movedOwners,
+  nameAsk,
+  readIdentities,
+  setIdTick,
+  setNameAsk,
+} from "../core/identity";
 import { ws } from "../core/layout";
 import { cleanMenu, type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -34,6 +42,7 @@ import { openPicker } from "../core/palette";
 import { repoRoots } from "../core/pulls";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
+import { takeName } from "../core/whoMenu";
 import { Icon } from "../kit/icons";
 import { Choice } from "./Choice";
 import { CommitsAs, IdentityForm, IdentityList } from "./identities";
@@ -208,7 +217,18 @@ export function KeysPage() {
     identity?: Identity;
     /** Not called `then`: an object with that is taken for a promise. */
     after?: (id: string) => void;
+    /** The project it is for. */
+    root?: string;
   } | null>(null);
+  // A project's menu asked for a new name: once it is saved, that project takes it.
+  createEffect(() => {
+    const root = nameAsk();
+    if (!root) return;
+    untrack(() => {
+      setNameAsk("");
+      setNaming({ after: (id) => void takeName(root, id), root });
+    });
+  });
   /** An organisation's name in commits goes along with the owners it takes in or gives away. */
   const follow = async (before: string[], after: string[]) => {
     const m = movedOwners(before, after, names.latest?.rules ?? []);
@@ -549,12 +569,16 @@ export function KeysPage() {
       </For>
       <Show when={naming()} keyed>
         {(n) => (
-          <section class="keys-add" aria-label="Name in commits">
+          <section
+            class="keys-add"
+            aria-label="Name in commits"
+            ref={(el) => queueMicrotask(() => el.scrollIntoView({ block: "center" }))}
+          >
             <h3>{n.identity ? "Edit the name in commits" : "New name in commits"}</h3>
             <IdentityForm
               identity={n.identity}
               identities={names.latest?.identities ?? []}
-              root={owners()[0]?.repos[0]?.root}
+              root={n.root ?? owners()[0]?.repos[0]?.root}
               onDone={(id) => {
                 setNaming(null);
                 n.after?.(id);

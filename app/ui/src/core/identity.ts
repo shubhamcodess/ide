@@ -24,6 +24,10 @@ export interface IdCheck {
   root: string;
   effective: Who;
   expected: (Who & { id: string }) | null;
+  /** Why that one: a rule, or `worktree` when it was chosen for this project. */
+  rule?: { scope: string } | null;
+  /** What the rules alone say. */
+  by_rule?: (Who & { id: string }) | null;
   ok: boolean;
 }
 export const whoText = (w: Who) =>
@@ -31,6 +35,8 @@ export const whoText = (w: Who) =>
 
 /** Goes up when an identity or a rule changes. */
 export const [idTick, setIdTick] = createSignal(0);
+/** A project whose menu asked for a new name: Settings opens the form, and it takes the name. */
+export const [nameAsk, setNameAsk] = createSignal("");
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 /** Everything that no other rule names. */

@@ -2011,6 +2011,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-332 | The commit box of *Changes* has the look of the agents' box: a line that says what to do from here, the message, the buttons, and below for which project and branch. A message stays with its project. When nothing is left to commit, its main button is the next step with the server | 6 |
 | D-333 | Pull requests opened to read stand in *Changes* in a group of their own with number and title, to open or to remove; they offer no push and no warning about lost commits, as nothing in them is one's own | 6 |
 | D-334 | Own keys and own models come through an existing open agent over ACP, OpenCode tried first and Goose second, not a loop of our own; connections (address, key in the keychain, models) are ours and serve every feature that asks a model (U7i; product owner, 2026-12-27; ADR with the trial) | 6, 8 |
+| D-335 | The name for one's commits is chosen where it is shown, in the commit box and the bottom bar, for the project at hand only; a name that only Git knew is kept in the list first; adding one opens its form in Settings, and the project takes it (product owner, 2026-12-27) | 6 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
