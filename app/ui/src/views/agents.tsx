@@ -18,7 +18,7 @@ import {
 import { Dynamic } from "solid-js/web";
 import { failed } from "../core/access";
 import { chooseAccount } from "../core/accounts";
-import { agentPrefs, saveAgentPref, showWork, workShown } from "../core/agentPrefs";
+import { agentPrefs, agentsOpen, saveAgentPref, showWork, workShown } from "../core/agentPrefs";
 import {
   accounts,
   askBeside,
@@ -97,7 +97,9 @@ const two = () => panes().length > 1;
 /** With the code beside it, a narrower window has no room for the list as well. */
 const ROOM = 1180;
 const [roomy, setRoomy] = createSignal(true);
-const railed = () => listed() && (roomy() || !workShown());
+/** The list went to make room as the code came beside the agents; it returns with the full screen. */
+const [tucked, setTucked] = remembered("agents.tucked", false);
+const railed = () => listed() && (!workShown() || (roomy() && !tucked()));
 
 /**
  * The agents as a part of the window: the sessions and the conversation, each a
@@ -112,6 +114,7 @@ export function Agents(props: { side?: "left" | "right"; phone?: boolean }) {
     window.addEventListener("resize", see);
     onCleanup(() => window.removeEventListener("resize", see));
   });
+  createEffect(on(workShown, (code) => setTucked(code && agentsOpen()), { defer: true }));
   /** Without room for both side by side, the second stands below the first. */
   const beside = () => two() && !props.phone && (roomy() || !workShown());
   const wide = () => (beside() ? both() : width());
@@ -359,6 +362,7 @@ function ToList() {
         aria-label="Show the sessions"
         onClick={() => {
           setListed(true);
+          setTucked(false);
           if (!railed()) setListOver(true);
         }}
       >

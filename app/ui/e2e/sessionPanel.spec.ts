@@ -120,6 +120,22 @@ test("with the code open the same parts are tabs that never cover the talk", asy
   await page.evaluate(async () => (await import("/src/core/agentPrefs.ts" as string)).showWork(true));
   const tabs = page.getByRole("toolbar", { name: "This session" });
   await tabs.getByRole("button", { name: "Changes" }).click();
+  // The list made room for the code. Asked for, it is there again; and with the full screen anyway.
+  const list = page.locator(".agents-rail");
+  await expect(list).toHaveCount(0);
+  await page.getByRole("button", { name: "Show the sessions" }).click();
+  await expect(list).toBeVisible();
+  const code = (shown: boolean) =>
+    page.evaluate(
+      async (on) => (await import("/src/core/agentPrefs.ts" as string)).showWork(on),
+      shown,
+    );
+  await code(false);
+  await code(true);
+  await expect(list).toHaveCount(0);
+  await code(false);
+  await expect(list).toBeVisible();
+  await code(true);
   const drawer = page.locator(".sp-drawer");
   await expect(drawer).toContainText("Price.java");
   const [d, talk] = [await drawer.boundingBox(), await page.locator(".agent-scroll").boundingBox()];
