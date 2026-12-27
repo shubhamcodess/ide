@@ -912,3 +912,100 @@ async fn an_agent_that_can_goes_back_itself_and_tells_its_choices_first() {
     }
     k.shutdown().await.unwrap();
 }
+
+/// What the agent said last.
+async fn told(k: &core_kernel::Kernel, chat: &str) -> String {
+    let all = steps(k, chat).await;
+    let list = all["items"].as_array().unwrap();
+    let last = list.iter().rev().find(|i| i["who"] == "agent").unwrap();
+    last["text"].as_str().unwrap().to_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_runs_its_commands_in_terminals_of_the_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    policy(&base, 0, "");
+    let repo = repo(&base, "svc");
+    let k = start(&base).await;
+    let chat = call(
+        &k,
+        "ai.chat.start",
+        json!({ "agent": "test", "root": repo }),
+    )
+    .await["chat"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let say = |text: &str| {
+        let (h, c, t) = (k.handle(), chat.clone(), text.to_owned());
+        tokio::spawn(async move {
+            h.plugins()
+                .invoke("ai.chat.send", json!({ "chat": c, "text": t }))
+                .await
+                .unwrap()
+        })
+    };
+    let answer = async |option: &str| {
+        let q = question(&k, &chat).await;
+        let p = json!({ "id": q["id"], "option": option });
+        call(&k, "ai.chat.answer", p).await;
+        q
+    };
+
+    // It did not ask: we do. Refused, nothing runs.
+    let turn = say("terminal bare: echo hi && touch made");
+    let q = answer("reject_once").await;
+    assert_eq!(q["tool_call"]["title"], "echo hi && touch made");
+    turn.await.unwrap();
+    assert!(told(&k, &chat).await.contains("refused"));
+    assert!(!repo.join("made").exists());
+
+    // It asked for the very same command: not asked again. It runs in the folder.
+    let turn = say("terminal asked: echo hi; pwd; exit 3");
+    answer("yes").await;
+    turn.await.unwrap();
+    let t = told(&k, &chat).await;
+    assert!(t.contains("\"exitCode\":3") && t.contains("hi"), "{t}");
+    assert!(t.contains(&*repo.to_string_lossy()), "{t}");
+    let all = steps(&k, &chat).await;
+    let step = all["items"].as_array().unwrap().iter().rev();
+    let step = { step }.find(|i| i["kind"] == "did").unwrap();
+    assert_eq!(step["out"][0]["ended"], true, "{step}");
+    assert_eq!(step["out"][0]["exit"], 3);
+
+    // Allowed for the session; the person sees it at work, and stops it.
+    let turn = say("terminal bare: echo up; sleep 60");
+    answer("allow_always").await;
+    // The step at work that has said something.
+    let live = async |what: &str| {
+        for _ in 0..400 {
+            let all = steps(&k, &chat).await;
+            let list = all["items"].as_array().unwrap();
+            let step = list.iter().rev().find(|i| i["kind"] == "did");
+            let out = step.map(|i| i["out"][0].clone()).unwrap_or_default();
+            if out["text"].as_str().is_some_and(|t| t.contains(what)) {
+                return out["term"].clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        Value::Null
+    };
+    let term = live("up").await;
+    assert!(term.is_u64(), "it is not told as running");
+    call(&k, "terminal.stop", json!({ "id": term })).await;
+    turn.await.unwrap();
+    let t = told(&k, &chat).await;
+    assert!(t.contains("\"stoppedByPerson\":true"), "{t}");
+
+    // Stopping the turn stops the command it waits for; no question this time.
+    let turn = say("terminal bare: echo again; sleep 60");
+    assert!(live("again").await.is_u64());
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    call(&k, "ai.chat.cancel", json!({ "chat": chat })).await;
+    turn.await.unwrap();
+    let list = call(&k, "ai.chat.list", json!({})).await;
+    assert_eq!(list["chats"][0]["terminals"], json!([]), "{list}");
+    k.shutdown().await.unwrap();
+}

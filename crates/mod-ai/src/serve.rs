@@ -16,6 +16,7 @@ use crate::does::{At, Do};
 use crate::hooks::{self, Deed, Does, On};
 use crate::peer::{fail, lock, millis};
 use crate::session::Store;
+use crate::terms::TERMINALS;
 use crate::tools::{self, Need, Tool};
 
 /// The name of our server, as agents see it.
@@ -86,6 +87,8 @@ pub(crate) struct Asks {
     kept: Mutex<HashSet<(String, String)>>,
     /// Terminals that the person lets a session read, while the daemon runs.
     terminals: Mutex<BTreeMap<String, BTreeSet<u64>>>,
+    /// Those of them that a session opened itself.
+    opened: Mutex<BTreeMap<String, Vec<u64>>>,
 }
 
 impl Asks {
@@ -162,6 +165,11 @@ impl Asks {
         self.end(store, chat);
         lock(&self.kept).retain(|(c, _)| c != chat);
         lock(&self.terminals).remove(chat);
+    }
+
+    /// The terminals that a session opened itself; it is gone.
+    pub(crate) fn opened(&self, chat: &str) -> Vec<u64> {
+        lock(&self.opened).remove(chat).unwrap_or_default()
     }
 
     /// Lends a terminal to a session, or takes it back.
@@ -417,7 +425,7 @@ impl Lent<'_> {
         if !attribution.is_valid() {
             attribution.agent = "outside".to_owned();
         }
-        let work = Do {
+        let mut work = Do {
             ctx: self.ctx,
             who: attribution,
             roots: self.who.roots.clone(),
@@ -445,6 +453,8 @@ impl Lent<'_> {
         }
         let deed = Deed {
             tool: tool.name.to_owned(),
+            // A rule about a command holds wherever it is typed.
+            command: (tool.name == "terminal_run").then(|| work.text("command").to_owned()),
             ..Deed::default()
         };
         let rules = match &self.who.chat {
@@ -492,7 +502,35 @@ impl Lent<'_> {
             }
             asked = true;
         }
+        if tool.name == "terminal_run" {
+            self.terminal_for(&mut work).await?;
+        }
         work.run(tool.name, at.as_ref(), asked).await
+    }
+
+    /// A session without a terminal, or that wants another one, opens its own.
+    async fn terminal_for(&self, work: &mut Do<'_>) -> Result<(), String> {
+        let Some(chat) = &self.who.chat else {
+            return Ok(());
+        };
+        let wants = work.args.get("new") == Some(&Value::Bool(true));
+        let may = self.ctx.setting(TERMINALS) != Some(Value::Bool(false));
+        if !may || !(wants || work.lent().await?.is_empty()) {
+            return Ok(());
+        }
+        let id = work.terminal_open().await?;
+        self.asks.lend(&Lend {
+            chat: chat.clone(),
+            terminal: id,
+            on: true,
+        });
+        lock(&self.asks.opened)
+            .entry(chat.clone())
+            .or_default()
+            .push(id);
+        work.terminals.push(id);
+        work.args.insert("terminal".to_owned(), json!(id));
+        Ok(())
     }
 }
 

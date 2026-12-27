@@ -349,3 +349,63 @@ async fn a_session_reads_only_the_terminals_it_was_lent() {
     call(&k, "ai.chat.end", json!({ "chat": chat })).await;
     k.shutdown().await.unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_opens_a_terminal_of_its_own_when_none_is_lent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    policy(
+        &base,
+        0,
+        r#"[[settings.ai.hooks]]
+name = "By hand"
+on = "before"
+do = "refuse"
+match = ["git push*"]
+"#,
+    );
+    let repo = repo(&base, "svc");
+    let k = start(&base).await;
+    let chat = chat_in(&k, &repo).await;
+    let (h, c) = (k.handle(), chat.clone());
+    let turn = tokio::spawn(async move {
+        let p = json!({ "chat": c, "text": "wait" });
+        h.plugins().invoke("ai.chat.send", p).await
+    });
+    let run = async |args: Value| {
+        let used = use_tool(&k, &chat, "terminal_run", args);
+        let answer = async {
+            for _ in 0..200 {
+                let v = call(&k, "ai.chat.questions", json!({ "chat": chat })).await;
+                if let Some(id) = v["questions"][0]["id"].as_str() {
+                    let p = json!({ "id": id, "option": "allow_once" });
+                    call(&k, "ai.chat.answer", p).await;
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        };
+        tokio::join!(used, answer).0
+    };
+    let (text, failed) = run(json!({ "command": "echo one-$((1+1)); pwd" })).await;
+    assert!(!failed && text.starts_with("[terminal "), "{text}");
+    assert!(text.contains("one-2") && text.contains("svc"), "{text}");
+    let lent = call(&k, "ai.terminal.lent", json!({})).await;
+    assert_eq!(lent[&chat].as_array().unwrap().len(), 1);
+    // The same one again, then another.
+    run(json!({ "command": "echo two" })).await;
+    run(json!({ "command": "echo three", "new": true })).await;
+    let lent = call(&k, "ai.terminal.lent", json!({})).await;
+    assert_eq!(lent[&chat].as_array().unwrap().len(), 2);
+    // A rule about commands holds here, too.
+    let push = json!({ "command": "git push origin main" });
+    let (text, failed) = use_tool(&k, &chat, "terminal_run", push).await;
+    assert!(failed && text.contains("By hand"), "{text}");
+    call(&k, "ai.chat.cancel", json!({ "chat": chat })).await;
+    let _ = turn.await.unwrap();
+    call(&k, "ai.chat.end", json!({ "chat": chat })).await;
+    let open = call(&k, "terminal.list", json!({})).await;
+    assert_eq!(open["terminals"], json!([]), "they go with the session");
+    k.shutdown().await.unwrap();
+}

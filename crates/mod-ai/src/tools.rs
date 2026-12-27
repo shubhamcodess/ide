@@ -61,7 +61,7 @@ pub(crate) const GROUPS: &[Group] = &[
     group(
         "terminal",
         "Terminals",
-        "Read the terminals you lent to a session; type a command in one",
+        "Read the terminals you lent to a session; type a command in one, or in a new one",
     ),
     group("requests", "Requests", "Send HTTP requests"),
     group("kafka", "Kafka", "Topics, groups and messages; send one"),
@@ -416,12 +416,16 @@ pub(crate) const TOOLS: &[Tool] = &[
         "terminal",
         Always,
         "Type a command",
-        "Types a command into a terminal the person lent to this session, with Enter, and answers with its output. The person sees it there. Use your own shell for everything they need not see.",
+        "Types a command into a terminal that the person sees and can stop, with Enter, and answers with its output: one they lent to this session, or a new one where there is none. For servers and watchers that go on running, and for what the person wants to see. Use your own shell for everything else.",
         &[
             must("command", "The command"),
             number(
                 "terminal",
                 "Number from `terminals`; not needed when there is one",
+            ),
+            yes(
+                "new",
+                "In a new terminal, where something runs in the others",
             ),
             number(
                 "wait_seconds",
@@ -1044,6 +1048,7 @@ impl Tool {
             "how",
             "method",
             "name",
+            "command",
             "kind",
             "text",
             "topic",

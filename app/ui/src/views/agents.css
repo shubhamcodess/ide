@@ -1132,6 +1132,19 @@
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
+.act-out.brief {
+  max-height: 128px;
+}
+.act-less {
+  color: var(--c-fg-3);
+}
+.act-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 24px;
+  margin-bottom: var(--sp-2);
+}
 .act-diff .cm-gutters {
   border-right: 0;
   background: transparent;

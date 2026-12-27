@@ -3638,6 +3638,7 @@ dependencies = [
  "core-kernel",
  "core-secrets",
  "core-settings",
+ "nix 0.30.1",
  "plugin-sdk",
  "portable-pty",
  "semver",

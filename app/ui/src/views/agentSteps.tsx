@@ -18,6 +18,7 @@ import { signIn } from "../core/accounts";
 import { pictureAt, whatIsAt, wholePath } from "../core/agentFiles";
 import { agentPrefs } from "../core/agentPrefs";
 import { branch, nameOf, openAt, rewindTo, sayAgain, session } from "../core/agents";
+import { openTerminalOf, typedIn } from "../core/agentTerminal";
 import {
   type Asked,
   type Did,
@@ -41,6 +42,7 @@ import { Rows } from "../kit/Rows";
 import { MadeFiles } from "./agentMade";
 import { runActs } from "./agentRun";
 import { SendButton, TalkBox, WordsField } from "./agentTalk";
+import { CommandOut } from "./agentTerminal";
 import { PersonWords, PieceChip, SentPicture } from "./agentWith";
 import { fileKind } from "./fileKinds";
 import "../kit/diff.css";
@@ -578,7 +580,9 @@ function Tool(props: { s: Did; chat: string; live: boolean; open: boolean }) {
   const s = () => props.s;
   const [open, setOpen] = createSignal<boolean>();
   const loud = () => LOUD.includes(s().tool);
-  const isOpen = () => open() ?? (props.open && loud());
+  // A command at work shows its last lines.
+  const says = () => works() && s().out.some((o) => o.terminal && (o.text || o.term));
+  const isOpen = () => open() ?? (says() || (props.open && loud()));
   const what = createMemo(() => stepOf(s()));
   const works = () => props.live && !["completed", "failed"].includes(s().status);
   const diffs = () => s().out.filter((o) => o.path);
@@ -636,6 +640,19 @@ function Tool(props: { s: Did; chat: string; live: boolean; open: boolean }) {
             <Icon name="chevron" size={12} class={isOpen() ? "act-turn" : "act-turn turn-right"} />
           </Show>
         </button>
+        <Show when={typedIn(s())}>
+          {(t) => (
+            <button
+              type="button"
+              class="icon-btn act-go"
+              title="Show the terminal"
+              aria-label="Show the terminal"
+              onClick={() => void openTerminalOf(t(), true)}
+            >
+              <Icon name="terminal" size={13} />
+            </button>
+          )}
+        </Show>
         <Show when={first()}>
           {(f) => (
             <button
@@ -652,7 +669,7 @@ function Tool(props: { s: Did; chat: string; live: boolean; open: boolean }) {
       </div>
       <Show when={isOpen()}>
         <div class="act-in">
-          <Inside s={s()} />
+          <Inside s={s()} brief={says() && !open()} />
         </div>
       </Show>
     </div>
@@ -660,17 +677,26 @@ function Tool(props: { s: Did; chat: string; live: boolean; open: boolean }) {
 }
 
 /** What a step did in full: its command, its changes and what came out. */
-export function Inside(props: { s: Did }) {
+export function Inside(props: { s: Did; brief?: boolean }) {
   const s = () => props.s;
+  // By name, so that new output does not build it anew.
+  const terminals = () => s().out.flatMap((o) => o.terminal ?? []);
   return (
     <>
-      <Show when={s().tool === "execute" && typeof s().input?.command === "string"}>
+      <Show when={!props.brief && s().tool === "execute" && typeof s().input?.command === "string"}>
         <pre class="act-out command selectable">{String(s().input?.command)}</pre>
       </Show>
       <For each={s().out.filter((o) => o.path)}>
         {(d) => <Change d={d} line={s().files.find((f) => f.path === d.path)?.line ?? 1} />}
       </For>
-      <For each={s().out.filter((o) => !o.path && o.text?.trim())}>
+      <For each={terminals()}>
+        {(id) => (
+          <Show when={s().out.find((o) => o.terminal === id)}>
+            {(o) => <CommandOut o={o()} brief={!!props.brief} />}
+          </Show>
+        )}
+      </For>
+      <For each={s().out.filter((o) => !o.path && !o.terminal && o.text?.trim())}>
         {(o) => <pre class="act-out selectable">{o.text?.replace(/\n+$/, "")}</pre>}
       </For>
     </>

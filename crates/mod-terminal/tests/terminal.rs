@@ -280,3 +280,30 @@ async fn a_command_is_typed_and_its_output_read_when_it_ends() {
             .contains("something else runs")
     );
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn what_runs_is_stopped_with_all_it_started_and_can_still_be_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let line = "echo up; sleep 61 & sleep 62; echo never";
+    let open = json!({ "cwd": tmp.path(), "program": "/bin/sh", "args": ["-c", line] });
+    let id = call(&k, "terminal.open", open).await["id"]
+        .as_u64()
+        .unwrap();
+    until(&k, id, 0, "up").await;
+    call(&k, "terminal.stop", json!({ "id": id })).await;
+    let t = Instant::now();
+    let end = loop {
+        let r = call(&k, "terminal.said", json!({ "id": id })).await;
+        if r["ended"] == true {
+            break r;
+        }
+        assert!(t.elapsed() < Duration::from_secs(10), "it goes on");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(end["stopped"], true);
+    let text = end["text"].as_str().unwrap();
+    assert!(text.contains("up") && !text.contains("never"), "{text}");
+    k.shutdown().await.unwrap();
+}

@@ -7,7 +7,7 @@
 //! user does (`session/request_permission` waits until `ai.chat.answer`),
 //! and serve its file reads and writes, confined to the session's folder.
 //! Every write and every finished tool call is recorded in the ledger as
-//! `agent:<id>`, with the chat as correlation id. Terminals are not offered.
+//! `agent:<id>`, with the chat as correlation id. Terminals: `terms.rs`.
 //!
 //! GitHub Copilot chat is the official Copilot CLI in ACP mode
 //! (`copilot --acp --stdio`); other agents are added in `ai.agents`.
@@ -29,6 +29,7 @@ use crate::peer::{Command, Peer, fail, lock, millis};
 use crate::reach;
 use crate::serve;
 use crate::session::{Finished, INSIDE, PAST, Piece, RULES, Say, Spot, Store, WHERE};
+use crate::terms::{TERMINALS, Terms};
 
 /// The ACP version spoken.
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -61,15 +62,39 @@ struct Question {
     chat: String,
     tool_call: Value,
     options: Vec<Value>,
-    reply: Responder,
+    reply: Reply,
+}
+
+/// Who gets the answer of a question.
+pub(crate) enum Reply {
+    Agent(Responder),
+    /// We asked ourselves: the option that was picked, or none.
+    Ours(tokio::sync::oneshot::Sender<Option<String>>),
+}
+
+impl Reply {
+    fn send(self, answer: Result<Value, ResponseError>) -> Result<(), String> {
+        match self {
+            Self::Agent(r) => r.send(answer).map_err(|e| e.to_string()),
+            Self::Ours(r) => {
+                let picked = answer.ok().and_then(|v| {
+                    let id = v.pointer("/outcome/optionId").and_then(Value::as_str);
+                    id.map(str::to_owned)
+                });
+                r.send(picked).map_err(|_| "nobody waits".to_owned())
+            }
+        }
+    }
 }
 
 /// State shared between commands and the connection's handler.
-struct Shared {
-    agent: String,
-    vendor: Vendor,
-    ctx: ModuleContext,
-    store: Arc<Store>,
+pub(crate) struct Shared {
+    pub(crate) agent: String,
+    pub(crate) vendor: Vendor,
+    pub(crate) ctx: ModuleContext,
+    pub(crate) store: Arc<Store>,
+    /// Commands it runs in terminals of the app.
+    pub(crate) terms: Terms,
     /// agent session id → our chat id.
     by_session: Mutex<HashMap<String, String>>,
     /// Told of sessions that we do not know yet.
@@ -100,21 +125,21 @@ fn allow_name(tool: &str) -> &str {
 }
 
 impl Shared {
-    fn chat_of(&self, params: &Value) -> Option<String> {
+    pub(crate) fn chat_of(&self, params: &Value) -> Option<String> {
         let session = params.get("sessionId").and_then(Value::as_str)?;
         lock(&self.by_session).get(session).cloned()
     }
 
-    fn roots_of(&self, chat: &str) -> Option<Vec<PathBuf>> {
+    pub(crate) fn roots_of(&self, chat: &str) -> Option<Vec<PathBuf>> {
         self.store.see(chat, |c| c.about.roots())
     }
 
-    fn read_only(&self, chat: &str) -> bool {
+    pub(crate) fn read_only(&self, chat: &str) -> bool {
         self.store.see(chat, |c| c.read_only).unwrap_or(true)
     }
 
     /// Records an event as this agent, for this chat.
-    fn record(&self, chat: &str, event: &'static str, data: Value) {
+    pub(crate) fn record(&self, chat: &str, event: &'static str, data: Value) {
         let ctx = self.ctx.clone();
         let frame = Frame {
             attribution: Some(Attribution::new(&self.agent, Some(chat))),
@@ -270,7 +295,7 @@ impl Shared {
         let chat = self.chat_of(&params).filter(|c| !self.read_only(c));
         let Some(chat) = chat.filter(|_| !hooks::of(&self.ctx, On::Before, &self.agent).is_empty())
         else {
-            return self.ask_person(params, reply, hooks::Verdict::default());
+            return self.ask_person(params, Reply::Agent(reply), hooks::Verdict::default());
         };
         let me = Arc::clone(self);
         tokio::spawn(async move {
@@ -278,11 +303,26 @@ impl Shared {
             // Claude Code asked the programs already, before its own rules.
             let programs = me.vendor != Vendor::Claude;
             let v = hooks::before(&me.ctx, &me.store, &chat, &deed, programs).await;
-            me.ask_person(params, reply, v);
+            me.ask_person(params, Reply::Agent(reply), v);
         });
     }
 
-    fn ask_person(&self, params: Value, reply: Responder, rule: hooks::Verdict) {
+    /// An allowed command may run in a terminal of ours without a question.
+    fn grant(&self, chat: &str, call: &Value, kind: Option<&str>) {
+        if !kind.is_some_and(|k| k.starts_with("allow")) {
+            return;
+        }
+        let deed = self.deed(chat, call);
+        if let Some(line) = deed.command {
+            self.terms.grant(chat, &line);
+        } else if deed.tool == "execute"
+            && let Some(title) = call["title"].as_str()
+        {
+            self.terms.grant(chat, title);
+        }
+    }
+
+    pub(crate) fn ask_person(&self, params: Value, reply: Reply, rule: hooks::Verdict) {
         let Some(chat) = self.chat_of(&params) else {
             let _ = reply.send(Err(bad("unknown session")));
             return;
@@ -337,6 +377,10 @@ impl Shared {
                     "rule": rule.hook,
                 }),
             );
+            // A question of ours is answered with this.
+            if !refused && matches!(reply, Reply::Agent(_)) {
+                self.grant(&chat, &call, Some("allow_once"));
+            }
             let _ = reply.send(Ok(chosen(&option)));
             return;
         }
@@ -443,7 +487,7 @@ impl Shared {
     }
 }
 
-fn bad(message: &str) -> ResponseError {
+pub(crate) fn bad(message: &str) -> ResponseError {
     ResponseError {
         code: -32602,
         message: message.to_owned(),
@@ -511,7 +555,11 @@ pub fn inside(root: &Path, path: &Path, must_exist: bool) -> Result<PathBuf, Str
 }
 
 /// [`inside`] of one of the folders of a session.
-fn inside_any(roots: &[PathBuf], path: &Path, must_exist: bool) -> Result<PathBuf, String> {
+pub(crate) fn inside_any(
+    roots: &[PathBuf],
+    path: &Path,
+    must_exist: bool,
+) -> Result<PathBuf, String> {
     let mut why = String::new();
     for root in roots {
         match inside(root, path, must_exist) {
@@ -545,6 +593,7 @@ impl Handler for AgentHandler {
                 let _ = reply.send(self.0.read(&params));
             }
             "fs/write_text_file" => self.0.write(params, reply),
+            m if m.starts_with("terminal/") => self.0.terminal(m, params, reply),
             _ => {
                 let _ = reply.send(self.request(method, &params));
             }
@@ -562,6 +611,8 @@ pub struct Agent {
     command: Command,
     /// The program that lends it the tools of the IDE.
     bridge: Vec<String>,
+    /// It was told that its commands can run in terminals of the app.
+    terminals: bool,
 }
 
 impl std::fmt::Debug for Agent {
@@ -577,6 +628,21 @@ fn rpc(what: &str, e: LspError) -> PluginError {
 }
 
 impl Agent {
+    /// Whether agents run commands in terminals of the app.
+    fn terminals(ctx: &ModuleContext) -> bool {
+        ctx.setting(TERMINALS) != Some(Value::Bool(false))
+    }
+
+    /// Whether it was started with what is set now.
+    pub(crate) fn up_to_date(&self) -> bool {
+        self.terminals == Self::terminals(&self.shared.ctx)
+    }
+
+    /// A command that it started still runs.
+    pub(crate) fn runs_commands(&self) -> bool {
+        self.shared.runs_commands()
+    }
+
     /// The service name for an agent.
     #[must_use]
     pub fn service(id: &str) -> String {
@@ -596,7 +662,9 @@ impl Agent {
         store: Arc<Store>,
         bridge: Vec<String>,
     ) -> Result<Self, PluginError> {
+        let terminals = Self::terminals(ctx);
         let shared = Arc::new(Shared {
+            terms: Terms::default(),
             agent: id.to_owned(),
             vendor,
             ctx: ctx.clone(),
@@ -622,7 +690,9 @@ impl Agent {
             "protocolVersion": PROTOCOL_VERSION,
             "clientCapabilities": {
                 "fs": { "readTextFile": true, "writeTextFile": true },
-                "terminal": false,
+                "terminal": terminals,
+                // Those that run their commands themselves tell what came out.
+                "_meta": { "terminal_output": terminals },
                 "session": { "configOptions": { "boolean": {} }, "cursors": {} },
             },
             "clientInfo": { "name": core_product::DISPLAY_NAME, "version": core_product::VERSION },
@@ -660,6 +730,7 @@ impl Agent {
             vendor,
             command: cmd.clone(),
             bridge,
+            terminals,
         })
     }
 
@@ -1150,6 +1221,7 @@ impl Agent {
             blocks.push(json!({ "type": "image", "mimeType": p.mime, "data": p.data }));
         }
         blocks.push(json!({ "type": "text", "text": say.text }));
+        self.shared.terms.turn(chat);
         let _busy = self.peer.busy();
         let turn = self.peer.client.request(
             "session/prompt",
@@ -1188,6 +1260,7 @@ impl Agent {
 
     /// Cancels the running turn and every question it is waiting on.
     pub(crate) fn cancel(&self, chat: &str) -> Result<(), PluginError> {
+        self.shared.stop_awaited(chat);
         let session = self.shared.store.need(chat, |c| c.about.session.clone())?;
         let waiting: Vec<(String, Question)> = {
             let mut q = lock(&self.shared.questions);
@@ -1277,6 +1350,10 @@ impl Agent {
         self.shared
             .store
             .answered(&q.chat, id, picked["name"].as_str(), "person");
+        if matches!(q.reply, Reply::Agent(_)) {
+            self.shared
+                .grant(&q.chat, &q.tool_call, picked["kind"].as_str());
+        }
         q.reply
             .send(Ok(
                 json!({ "outcome": { "outcome": "selected", "optionId": option } }),
@@ -1293,6 +1370,7 @@ impl Agent {
     /// Forgets a chat (ACP v1 has no close; a running turn is cancelled).
     pub(crate) fn end(&self, chat: &str) {
         let _ = self.cancel(chat);
+        self.shared.drop_terminals(Some(chat));
         let mut mine = Vec::new();
         lock(&self.shared.by_session).retain(|id, c| {
             let of = c == chat;
@@ -1326,6 +1404,7 @@ impl Agent {
     pub(crate) fn gone(&self) {
         lock(&self.shared.by_session).clear();
         lock(&self.shared.questions).clear();
+        self.shared.drop_terminals(None);
     }
 }
 

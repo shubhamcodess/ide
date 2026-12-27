@@ -42,6 +42,7 @@ pub mod providers;
 pub mod reach;
 mod serve;
 pub mod session;
+mod terms;
 mod tools;
 pub mod usage;
 

@@ -22,7 +22,7 @@ const LAST_LINES: usize = 15;
 const STEP_WAIT_MS: u64 = 15_000;
 const TESTS_AT_MOST: Duration = Duration::from_secs(60 * 60);
 
-const NONE_LENT: &str = "No terminal is lent to this session. The person lends one by running a command of yours in it, or from the menu of a terminal.";
+const NONE_LENT: &str = "No terminal is lent to this session. `terminal_run` opens one, and the person can lend one from the menu of a terminal.";
 
 type R<T> = Result<T, String>;
 
@@ -868,7 +868,7 @@ impl Do<'_> {
     }
 
     /// The lent terminals that are still there.
-    async fn lent(&self) -> R<Vec<Value>> {
+    pub(crate) async fn lent(&self) -> R<Vec<Value>> {
         let v = self.ask("terminal.list", json!({})).await?;
         let lent = |t: &&Value| {
             t["id"]
@@ -946,8 +946,26 @@ impl Do<'_> {
         let id = self.terminal().await?;
         let v = json!({ "id": id, "text": self.text("command") });
         let v = self.ask("terminal.run", v).await?;
-        self.terminal_said(id, v["from"].as_u64().unwrap_or(0), 30)
-            .await
+        let said = self
+            .terminal_said(id, v["from"].as_u64().unwrap_or(0), 30)
+            .await?;
+        // The window finds the terminal by this line.
+        Ok(format!("[terminal {id}]\n{said}"))
+    }
+
+    /// A terminal of the session's own, in its folder.
+    pub(crate) async fn terminal_open(&self) -> R<u64> {
+        let root = self.roots.first().ok_or("there is no folder to work in")?;
+        let name = root.file_name().map(|n| n.to_string_lossy().into_owned());
+        let title = format!("{} (agent)", name.unwrap_or_else(|| "Terminal".to_owned()));
+        let v = self
+            .ask("terminal.open", json!({ "cwd": root, "title": title }))
+            .await?;
+        let id = v["id"].as_u64().ok_or("no terminal was opened")?;
+        // Its own start is over before anything is typed.
+        self.ask("terminal.said", json!({ "id": id, "wait_ms": 8000 }))
+            .await?;
+        Ok(id)
     }
 
     async fn run_logs(&self) -> R<String> {

@@ -67,6 +67,16 @@ export interface Out {
   path?: string;
   old?: string | null;
   new?: string | null;
+  /** A command in a terminal: the agent's name for it, and how it stands. */
+  terminal?: string;
+  /** The terminal of this app that it runs in; none when the agent runs it itself. */
+  term?: number;
+  /** Only the end of what it printed. */
+  less?: boolean;
+  ended?: boolean;
+  exit?: number | null;
+  stopped?: boolean;
+  by_person?: boolean;
 }
 export interface Did extends Base {
   kind: "did";
@@ -140,6 +150,8 @@ export interface Session {
   usage: { used?: number; size?: number; cost?: { amount?: number; currency?: string } } | null;
   line: Span[];
   queue: string[];
+  /** Commands that still run in terminals of the app. */
+  terminals?: { term: number; title: string }[];
   asks: Asked[];
   note?: Note | null;
   spot?: At | null;

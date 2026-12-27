@@ -623,7 +623,9 @@ impl Inner {
         if let Some(a) = existing {
             // Its account was changed: the process still has the sign-in and
             // the program of before. One at work is left to finish.
-            let same = *a.command() == command || a.peer().at_work();
+            let same = (*a.command() == command && a.up_to_date())
+                || a.peer().at_work()
+                || a.runs_commands();
             if same && a.peer().alive(ctx) {
                 return Ok(a);
             }
@@ -1450,7 +1452,9 @@ impl Inner {
         }
         let idle: Vec<String> = lock(&self.agents)
             .iter()
-            .filter(|(_, a)| a.peer().idle() >= limit || !a.peer().alive(ctx))
+            .filter(|(_, a)| {
+                (a.peer().idle() >= limit && !a.runs_commands()) || !a.peer().alive(ctx)
+            })
             .map(|(k, _)| k.clone())
             .collect();
         for id in idle {
@@ -2128,6 +2132,7 @@ impl Module for AiModule {
                 commands: strings(COMMANDS),
                 ledger_events: strings(&[
                     "ai.agent.wrote",
+                    "ai.agent.ran",
                     "ai.agent.tool",
                     "ai.agent.permission",
                     "ai.agent.kept",
@@ -2501,6 +2506,9 @@ impl Module for AiModule {
                     a.end(&q.chat);
                 }
                 inner.asks.forget(&inner.store, &q.chat);
+                for id in inner.asks.opened(&q.chat) {
+                    let _ = ctx.invoke("terminal.close", json!({ "id": id })).await;
+                }
                 // With its transcript, for good.
                 Ok(json!({ "ended": inner.store.forget(&q.chat) }))
             }

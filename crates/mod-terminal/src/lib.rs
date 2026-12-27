@@ -9,7 +9,8 @@
 //! Commands: `terminal.open {cwd, program?, args?, env?, cols?, rows?,
 //! title?}`, `terminal.write {id, data}`, `terminal.resize {id, cols,
 //! rows}`, `terminal.read {id, since, wait_ms?}`, `terminal.list`,
-//! `terminal.close {id}`, `terminal.go {id, path}` (moves a waiting shell to a
+//! `terminal.close {id}`, `terminal.stop {id}` (ends what runs in it; its
+//! output stays), `terminal.go {id, path}` (moves a waiting shell to a
 //! folder; types the quoted path where something else is running),
 //! `terminal.run {id, text}` (a command, typed into a shell that waits, with
 //! Enter; answers with the offset its output starts at) and `terminal.said
@@ -46,11 +47,17 @@ pub const COMMANDS: &[&str] = &[
     "terminal.where",
     "terminal.run",
     "terminal.said",
+    "terminal.stop",
 ];
 
 const BUFFER: usize = 1024 * 1024;
 const MAX_READ: usize = 256 * 1024;
 const MAX_WAIT: Duration = Duration::from_secs(10);
+/// What is stopped may take this long to end by itself.
+#[cfg(unix)]
+const GRACE: Duration = Duration::from_secs(4);
+/// Longest wait for a new shell to take commands.
+const START: Duration = Duration::from_secs(10);
 /// Longest wait for a command to end.
 const MOST_WAIT: Duration = Duration::from_secs(120);
 /// Most terminals open at once.
@@ -220,6 +227,8 @@ fn quoted(path: &str) -> R<String> {
 struct Shared {
     out: Mutex<buffer::Output>,
     exit: Mutex<Option<Option<u32>>>,
+    /// Somebody stopped it: it did not end by itself.
+    stopped: std::sync::atomic::AtomicBool,
     changed: tokio::sync::Notify,
 }
 
@@ -234,6 +243,8 @@ struct Term {
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     shared: Arc<Shared>,
+    /// Its shell was seen to take commands.
+    ready: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for Term {
@@ -299,6 +310,35 @@ impl Term {
         cfg!(unix) && !self.waits()
     }
 
+    /// A shell that has just started reads the person's own settings first:
+    /// what is typed meanwhile is shown, but not run yet. It waits for a
+    /// command once it takes a paste, or, where it does not say so, once it
+    /// has written its prompt and is quiet.
+    async fn get_ready(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        const LOOK: Duration = Duration::from_millis(50);
+        const QUIET: u32 = 16;
+        if !self.own_shell || self.ready.load(Relaxed) {
+            return;
+        }
+        let until = tokio::time::Instant::now() + START;
+        let (mut quiet, mut had) = (0, 0);
+        while !self.ended() && tokio::time::Instant::now() < until {
+            let out = self.output(0);
+            if plain::takes_paste(&out.text) || quiet >= QUIET {
+                break;
+            }
+            quiet = if out.next > 0 && out.next == had {
+                quiet + 1
+            } else {
+                0
+            };
+            had = out.next;
+            tokio::time::sleep(LOOK).await;
+        }
+        self.ready.store(true, Relaxed);
+    }
+
     fn output(&self, from: u64) -> buffer::Chunk {
         let out = self
             .shared
@@ -322,6 +362,54 @@ impl Term {
             .write_all(data.as_bytes())
             .and_then(|()| writer.flush())
             .map_err(|e| fail(format!("the terminal is closed: {e}")))
+    }
+
+    fn stopped(&self) -> bool {
+        self.shared
+            .stopped
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn exit_code(&self) -> Option<u32> {
+        self.shared
+            .exit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .flatten()
+    }
+
+    /// Asks everything that runs in it to end, and insists after a while.
+    /// What it printed can still be read.
+    fn stop(self: &Arc<Self>) {
+        if self.ended() {
+            return;
+        }
+        self.shared
+            .stopped
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(unix)]
+        {
+            use nix::sys::signal::{Signal, killpg};
+            // A pseudo-terminal's program leads a group of its own.
+            let group = self
+                .pid
+                .and_then(|p| i32::try_from(p).ok())
+                .filter(|p| *p > 1)
+                .map(nix::unistd::Pid::from_raw);
+            if let Some(group) = group
+                && killpg(group, Signal::SIGTERM).is_ok()
+            {
+                let me = Arc::clone(self);
+                tokio::spawn(async move {
+                    tokio::time::sleep(GRACE).await;
+                    if !me.ended() {
+                        let _ = killpg(group, Signal::SIGKILL);
+                    }
+                });
+                return;
+            }
+        }
+        self.kill();
     }
 
     fn kill(&self) {
@@ -421,6 +509,7 @@ impl TerminalModule {
         let shared = Arc::new(Shared {
             out: Mutex::new(buffer::Output::new(BUFFER)),
             exit: Mutex::new(None),
+            stopped: std::sync::atomic::AtomicBool::new(false),
             changed: tokio::sync::Notify::new(),
         });
         let id = {
@@ -474,6 +563,7 @@ impl TerminalModule {
             writer: Mutex::new(writer),
             killer: Mutex::new(killer),
             shared,
+            ready: std::sync::atomic::AtomicBool::new(false),
         });
         let info = term.info(id);
         self.terms
@@ -509,6 +599,7 @@ impl TerminalModule {
                     "dropped": chunk.dropped,
                     "running": exit.is_none(),
                     "exit_code": exit.flatten(),
+                    "stopped": t.stopped(),
                 }));
             }
             let _ = tokio::time::timeout_at(deadline, notified).await;
@@ -526,6 +617,7 @@ impl TerminalModule {
         if t.ended() {
             return Err(fail("this terminal has ended"));
         }
+        t.get_ready().await;
         if t.busy() {
             return Err(fail(format!("something else runs in \"{}\"", t.title)));
         }
@@ -572,6 +664,7 @@ impl TerminalModule {
         Ok(json!({
             "text": plain::plain(&chunk.text), "next": chunk.next, "dropped": chunk.dropped,
             "busy": !t.ended() && t.busy(), "ended": t.ended(), "title": t.title,
+            "exit_code": t.exit_code(), "stopped": t.stopped(),
         }))
     }
 
@@ -704,6 +797,11 @@ impl Module for TerminalModule {
                 let mut v: Vec<Value> = terms.iter().map(|(id, t)| t.info(*id)).collect();
                 v.sort_by_key(|x| x.get("id").and_then(Value::as_u64));
                 Ok(json!({ "terminals": v }))
+            }
+            "terminal.stop" => {
+                let i: IdParam = params(p)?;
+                self.get(i.id)?.stop();
+                Ok(json!({ "stopped": i.id }))
             }
             "terminal.close" => {
                 let IdParam { id } = params(p)?;

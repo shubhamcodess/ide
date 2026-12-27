@@ -77,6 +77,7 @@ import { Icon } from "../kit/icons";
 import { Popover } from "../kit/Popover";
 import { Select } from "../kit/Select";
 import { AgentMark } from "./agentMark";
+import { StillRuns } from "./agentTerminal";
 import { PieceChip } from "./agentWith";
 import { fileKind } from "./fileKinds";
 
@@ -539,6 +540,7 @@ export function Talk(props: { s?: Session }) {
       <For each={props.s?.asks ?? []}>
         {(q) => <Question q={q} chat={id()} agent={props.s?.agent ?? ""} />}
       </For>
+      <Show when={props.s}>{(s) => <StillRuns s={s()} />}</Show>
       <For each={props.s?.queue ?? []}>
         {(q, i) => (
           <div class="agent-next">

@@ -30,6 +30,7 @@ class Daemon {
   chats: P[] = [];
   steps: Record<string, P[]> = {};
   changed = true;
+  terms: P[] = [];
   says = "It forgets **b**.";
   /** The company's account is all there is, and one's own waits for a sign-in. */
   only = false;
@@ -132,7 +133,10 @@ class Daemon {
       case "file.picture":
         return { data: DOT };
       case "terminal.list":
-        return { terminals: [] };
+        return { terminals: this.terms };
+      case "terminal.stop":
+      case "terminal.close":
+        return {};
       case "terminal.open":
         return { id: 7 };
       case "terminal.run":
@@ -783,4 +787,47 @@ test("the editor goes along with an agent until one does something there", async
   daemon.tell(String(c.chat), { running: false, state: "done", spot: null });
   await expect(name).toHaveCount(0);
   await expect(follow).toHaveCount(0);
+});
+
+test("a command of an agent is seen as it runs, opened and stopped", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.terms = [{ id: 9, title: "npm test", cwd: "/pretend/shop", running: true, busy: true }];
+  const c = daemon.chat({ running: true, state: "works" });
+  const id = String(c.chat);
+  const step = (status: string, out: P) => ({
+    ...{ kind: "did", n: 1, at: 1, until: null, rev: ++daemon.rev, call: "t1", title: "npm test" },
+    ...{ tool: "execute", status, files: [], input: { command: "npm test" } },
+    out: [{ terminal: "cmd-9", term: 9, ...out }],
+  });
+  daemon.steps[id] = [step("in_progress", { text: "first\n" })];
+  await openWith(page, daemon);
+  await page.getByRole("option", { name: new RegExp(String(c.title)) }).first().click();
+  const out = page.locator(".act-out");
+  await expect(out).toHaveText("first");
+  daemon.steps[id] = [step("in_progress", { text: "first\nsecond\n", less: true })];
+  daemon.tell(id, {});
+  await expect(out).toContainText("second");
+  await expect(out).toContainText("Earlier output is left out.");
+  await page.getByRole("button", { name: "Open terminal" }).click();
+  const tab = page.getByRole("tab", { name: "npm test" });
+  await expect(tab).toBeVisible();
+  // Its tab closes, the command goes on.
+  await tab.click({ button: "middle" });
+  await expect(tab).toHaveCount(0);
+  expect(daemon.of("terminal.close")).toHaveLength(0);
+  await page.getByRole("button", { name: "Stop command" }).click();
+  await expect.poll(() => daemon.of("terminal.stop")).toEqual([{ id: 9 }]);
+  daemon.steps[id] = [
+    step("failed", { text: "first\n", ended: true, stopped: true, by_person: true }),
+  ];
+  // Another one goes on after its step.
+  daemon.tell(id, {
+    ...{ running: false, state: "done" },
+    terminals: [{ term: 12, title: "npm run dev" }],
+  });
+  await expect(page.getByRole("button", { name: "Stop command" })).toHaveCount(0);
+  await page.locator(".act-row").click();
+  await expect(page.getByText("You stopped it")).toBeVisible();
+  await page.getByRole("button", { name: "Stop npm run dev" }).click();
+  await expect.poll(() => daemon.of("terminal.stop")).toContainEqual({ id: 12 });
 });

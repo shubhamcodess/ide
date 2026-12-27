@@ -377,6 +377,54 @@ fn acp() {
                             json!({"status":"completed","content":[{"type":"diff","path":file,"oldText":"old","newText":"new"}]}),
                         );
                     }
+                    // "terminal <what>: <command>": a command of ours in a
+                    // terminal of the client.
+                    if let Some((what, command)) = text
+                        .strip_prefix("terminal ")
+                        .and_then(|t| t.split_once(": "))
+                    {
+                        let step = |u: Value| {
+                            let mut v =
+                                json!({"sessionUpdate":"tool_call_update","toolCallId":"c1"});
+                            v.as_object_mut()
+                                .unwrap()
+                                .extend(u.as_object().unwrap().clone());
+                            update(v);
+                        };
+                        update(
+                            json!({"sessionUpdate":"tool_call","toolCallId":"c1","title":command,"kind":"execute","status":"pending","rawInput":{"command":command}}),
+                        );
+                        if what == "asked" {
+                            ask(
+                                "session/request_permission",
+                                json!({"sessionId":session,"toolCall":{"toolCallId":"c1"},"options":[
+                                    {"optionId":"yes","name":"Allow","kind":"allow_once"},
+                                    {"optionId":"no","name":"Reject","kind":"reject_once"},
+                                ]}),
+                            );
+                        }
+                        let made = ask(
+                            "terminal/create",
+                            json!({"sessionId":session,"command":command,"outputByteLimit":2000}),
+                        );
+                        let told = if let Some(id) = made["result"]["terminalId"].as_str() {
+                            step(
+                                json!({"status":"in_progress","content":[{"type":"terminal","terminalId":id}]}),
+                            );
+                            let at = json!({"sessionId":session,"terminalId":id});
+                            let end = ask("terminal/wait_for_exit", at.clone());
+                            let out = ask("terminal/output", at.clone());
+                            ask("terminal/release", at);
+                            step(json!({"status":"completed"}));
+                            format!("{} | {}", end["result"], out["result"]["output"])
+                        } else {
+                            step(json!({"status":"failed"}));
+                            made["error"]["message"].as_str().unwrap().to_owned()
+                        };
+                        update(
+                            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":told}}),
+                        );
+                    }
                     if text.contains("read") {
                         let root = text.split_whitespace().last().unwrap().to_owned();
                         let r = ask(

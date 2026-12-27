@@ -18,7 +18,8 @@ closeHooks.set("editor", (v) => {
 
 closeHooks.set("terminal", (v) => {
   const id = Number(v.props?.term);
-  if (id) void call("terminal.close", { id }).catch(() => {});
+  // The command of an agent goes on without its tab.
+  if (id && !v.props?.kept) void call("terminal.close", { id }).catch(() => {});
 });
 
 let count = 0;

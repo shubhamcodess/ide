@@ -622,6 +622,18 @@ export function AgentsPage(props: {
           />
         </Line>
         <Line
+          title="Commands in terminals of the app"
+          says="What agents run shows its output as it comes. You can open it as a terminal, and stop it, where the agent leaves running it to the app. Counts for agents that start after this."
+          locked={props.locked("ai.sessions.terminals")}
+        >
+          <OnOff
+            label="Commands in terminals of the app"
+            on={props.read("ai.sessions.terminals") !== false}
+            off={props.locked("ai.sessions.terminals")}
+            set={(on) => void save("ai.sessions.terminals", on)}
+          />
+        </Line>
+        <Line
           title="Keep the computer awake"
           says="While an agent works. Not while it waits for you, and the screen may go dark."
           locked={props.locked("ai.sessions.awake")}

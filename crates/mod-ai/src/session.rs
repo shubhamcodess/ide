@@ -18,9 +18,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::peer::{fail, lock};
+use crate::terms::end_of;
 
 /// Longest text of one output kept; an agent can print a whole build.
-const MAX_OUT: usize = 64 * 1024;
+pub(crate) const MAX_OUT: usize = 64 * 1024;
 /// Longest side of a difference an agent tells.
 const MAX_SIDE: usize = 256 * 1024;
 /// Input of a step beyond this is not kept.
@@ -346,6 +347,9 @@ pub(crate) struct Chat {
     pub(crate) note: Option<Value>,
     /// Where it is in the files: `{path, line, text, tool, call, live, at}`. Not kept.
     pub(crate) spot: Option<Value>,
+    /// What the commands in terminals said, by the agent's id for them:
+    /// `{text, less, term, title, ended, exit, stopped}`. Not kept.
+    pub(crate) terms: BTreeMap<String, Value>,
     /// A question of ours (a commit summary): no writes, not shown, not kept.
     pub(crate) read_only: bool,
     /// Files with changes when the turn began, by full path.
@@ -488,6 +492,7 @@ impl Chat {
             "want": a.want,
             "options": a.options,
             "commands": a.commands,
+            "terminals": self.at_work_in(),
             "usage": a.usage,
             "line": a.line,
             "queue": self.queue.iter().map(|q| &q.text).collect::<Vec<_>>(),
@@ -496,6 +501,26 @@ impl Chat {
             "spot": self.spot,
             "rev": self.rev,
         })
+    }
+
+    /// Commands that go on in terminals of the app after their step.
+    fn at_work_in(&self) -> Vec<Value> {
+        // Those of a step at work are seen there.
+        let seen: Vec<&str> = self
+            .items
+            .iter()
+            .filter_map(|i| match &i.what {
+                What::Did { status, out, .. } if status == "in_progress" => Some(out),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|o| o["terminal"].as_str())
+            .collect();
+        let runs = |(id, t): &(&String, &Value)| {
+            t["term"].is_u64() && t["ended"] != true && !seen.contains(&id.as_str())
+        };
+        let told = |(_, t): (_, &Value)| json!({ "term": t["term"], "title": t["title"] });
+        self.terms.iter().filter(runs).map(told).collect()
     }
 
     /// What the agent said and how many tools it used since the person spoke.
@@ -631,6 +656,7 @@ fn outputs(update: &Value) -> Option<Vec<Value>> {
                 };
                 Some(json!({ "path": c.get("path"), "old": side("oldText"), "new": side("newText") }))
             }
+            "terminal" => Some(json!({ "terminal": c.get("terminalId")? })),
             _ => None,
         })
         .collect();
@@ -923,6 +949,15 @@ impl Store {
         c.items = items.into_values().collect();
         for i in &mut c.items {
             i.rev = rev;
+            // The terminals of a run before are gone.
+            if let What::Did { out, .. } = &mut i.what {
+                for o in out.iter_mut().filter(|o| o.get("terminal").is_some()) {
+                    if let Some(o) = o.as_object_mut() {
+                        o.remove("term");
+                        o.insert("ended".to_owned(), json!(true));
+                    }
+                }
+            }
         }
         c.written = rev;
         c.loaded = true;
@@ -1358,6 +1393,25 @@ impl Store {
         done
     }
 
+    /// What a command in a terminal of ours said, for the step it belongs to.
+    pub(crate) fn term(&self, id: &str, terminal: &str, new: &Value) {
+        self.with(id, |c, rev| {
+            let known = c.terms.entry(terminal.to_owned()).or_default();
+            learn(known, new);
+            for i in &mut c.items {
+                if let What::Did { out, .. } = &mut i.what
+                    && let Some(o) = out.iter_mut().find(|o| o["terminal"] == terminal)
+                {
+                    learn(o, known);
+                    i.rev = rev;
+                }
+            }
+        });
+        if new["ended"] == true {
+            self.save(id);
+        }
+    }
+
     /// News of all sessions after revision `rev`, and of the steps of those in
     /// `after`, each since a revision of its own (0 for all steps). Waits a
     /// little when there is nothing.
@@ -1636,6 +1690,66 @@ fn close(c: &mut Chat, rev: u64) {
     }
 }
 
+/// News of a command in a terminal goes into what is known of it.
+fn learn(known: &mut Value, new: &Value) {
+    if !known.is_object() {
+        *known = json!({ "text": "" });
+    }
+    for (k, v) in new.as_object().into_iter().flatten() {
+        known[k] = v.clone();
+    }
+}
+
+/// Agents that run commands themselves tell what comes out beside the step:
+/// `terminal_output` or `terminal_output_delta`, and `terminal_exit`.
+fn said_in_terminal(terms: &mut BTreeMap<String, Value>, out: &mut Vec<Value>, u: &Value) {
+    let of = |v: &Value| v["terminal_id"].as_str().map(str::to_owned);
+    let meta = u.get("_meta").unwrap_or(&Value::Null);
+    let new = [&meta["terminal_output_delta"], &meta["terminal_output"]];
+    let new = new.into_iter().find(|v| v["data"].is_string());
+    let end = &meta["terminal_exit"];
+    let id = new.and_then(of).or_else(|| of(end));
+    if let Some(id) = &id {
+        let known = terms
+            .entry(id.clone())
+            .or_insert_with(|| json!({ "text": "" }));
+        if let Some(data) = new.and_then(|n| n["data"].as_str()) {
+            let before = known["text"].as_str().unwrap_or_default();
+            // Some tell the whole again at the end.
+            let all = if !before.is_empty() && data.starts_with(before) {
+                data.to_owned()
+            } else {
+                format!("{before}{data}")
+            };
+            let (text, less) = end_of(&all, MAX_OUT);
+            let less = less || known["less"] == true;
+            learn(known, &json!({ "text": text, "less": less }));
+        }
+        if end.is_object() {
+            let signal = end["signal"].is_string();
+            let say = json!({ "ended": true, "exit": end["exit_code"], "stopped": signal });
+            learn(known, &say);
+        }
+        if !out.iter().any(|o| o["terminal"] == id.as_str()) {
+            // All of it as a text, where not all was told before.
+            if end.is_object() && out.iter().any(|o| o["text"].is_string()) {
+                let whole = out
+                    .iter()
+                    .find_map(|o| o["text"].as_str().map(str::to_owned));
+                learn(known, &json!({ "text": whole }));
+                out.retain(|o| !o["text"].is_string());
+            }
+            out.push(json!({ "terminal": id }));
+        }
+    }
+    for o in out {
+        let said = o["terminal"].as_str().and_then(|t| terms.get(t));
+        if let Some(said) = said {
+            learn(o, said);
+        }
+    }
+}
+
 /// A tool call, or more of one.
 fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
     let call_id = u.get("toolCallId").and_then(Value::as_str)?;
@@ -1693,9 +1807,13 @@ fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
     {
         files.clone_from(l);
     }
-    if let Some(o) = outputs(u) {
+    let in_terminal = |o: &Value| o.get("terminal").is_some();
+    // Beside a terminal, the raw answer says the same once more.
+    let again = u.get("content").is_none() && out.iter().any(in_terminal);
+    if let Some(o) = outputs(u).filter(|_| !again) {
         *out = o;
     }
+    said_in_terminal(&mut c.terms, out, u);
     if let Some(i) = input_of(u) {
         *input = i;
     }
@@ -1933,6 +2051,44 @@ mod tests {
         let s: Shot =
             serde_json::from_value(json!({"name":"b","mime":"image/png","file":"3"})).unwrap();
         assert_eq!(s.file, "3");
+    }
+
+    #[test]
+    fn a_command_tells_what_comes_out_beside_its_step() {
+        let s = store("a");
+        let step = |u: Value| {
+            let mut v = json!({"sessionUpdate":"tool_call_update","toolCallId":"c"});
+            for (k, x) in u.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            s.heard("a", &v);
+            s.see("a", |c| match &c.items.last().unwrap().what {
+                What::Did { out, .. } => out.clone(),
+                _ => Vec::new(),
+            })
+            .unwrap()
+        };
+        let said =
+            |t: &str| json!({"_meta":{"terminal_output_delta":{"terminal_id":"c","data":t}}});
+        step(json!({"kind":"execute","content":[{"type":"terminal","terminalId":"c"}]}));
+        step(said("one\n"));
+        let out = step(said("two\n"));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["text"], "one\ntwo\n");
+        // The end, with the raw answer that says it again.
+        let out = step(
+            json!({"status":"completed","rawOutput":{"output":"one two"},
+            "_meta":{"terminal_exit":{"terminal_id":"c","exit_code":3,"signal":null}}}),
+        );
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            (&out[0]["exit"], &out[0]["ended"]),
+            (&json!(3), &json!(true))
+        );
+        // Told whole at the end, not in pieces.
+        let out =
+            step(json!({"_meta":{"terminal_output":{"terminal_id":"c","data":"one\ntwo\nthree"}}}));
+        assert_eq!(out[0]["text"], "one\ntwo\nthree");
     }
 
     #[test]
