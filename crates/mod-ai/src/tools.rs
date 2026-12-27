@@ -36,8 +36,16 @@ pub(crate) const GROUPS: &[Group] = &[
         "Code",
         "Search, symbols, usages and problems, from the index and the language servers",
     ),
-    group("git", "Git", "Status, changes and history; commit and push"),
-    group("pulls", "Pull requests", "Read them with your sign-in"),
+    group(
+        "git",
+        "Git",
+        "Look at everything of a repository and at the local history of files; change it by plans you agree to",
+    ),
+    group(
+        "pulls",
+        "Pull requests",
+        "Read and review them with your sign-in; you see what is sent before it is",
+    ),
     group(
         "run",
         "Run",
@@ -102,6 +110,8 @@ pub(crate) enum Kind {
     Parts,
     /// Files with their texts.
     Files,
+    /// What Git is to do, one after the other.
+    Steps,
 }
 
 /// A parameter.
@@ -230,6 +240,10 @@ pub(crate) const TOOLS: &[Tool] = &[
             yes("case", "Upper and lower case differ"),
             yes("word", "Whole words only"),
             list("files", "Only files like these: src/**/*.java"),
+            may(
+                "project",
+                "Only this one; also another repository that `git_look` names",
+            ),
             LIMIT,
         ],
     ),
@@ -347,6 +361,123 @@ pub(crate) const TOOLS: &[Tool] = &[
         ],
     ),
     tool(
+        "git_look",
+        "git",
+        Free,
+        "Look into Git",
+        "Everything else about a repository. `repositories`: those of this session, other worktrees and repositories that belong to them. `aside`: stashes and shelves. `undo`: what was done here and can be taken back. `holds`: branches and tags with `commit`. `file`: a file as `commit` has it, or as it lies in another worktree. `rebase`: which files would clash on `commit`. `rules`: for commit messages, and the identity.",
+        &[
+            pick(
+                "what",
+                true,
+                "What to look at",
+                &[
+                    "repositories",
+                    "state",
+                    "branches",
+                    "aside",
+                    "tags",
+                    "worktrees",
+                    "undo",
+                    "reflog",
+                    "conflicts",
+                    "holds",
+                    "file",
+                    "rebase",
+                    "rules",
+                    "submodules",
+                ],
+            ),
+            may("commit", "Commit, branch or tag"),
+            may("file", "Path in the repository"),
+            LIMIT,
+            PROJECT,
+        ],
+    ),
+    tool(
+        "local_history",
+        "git",
+        Free,
+        "Look into the local history",
+        "Versions of files the IDE keeps by itself, also of what was never committed or was deleted. `versions` of a file or folder, `deleted` files, the text of a `version`, or its `change` to the one before.",
+        &[
+            pick(
+                "what",
+                true,
+                "What to look at",
+                &["versions", "deleted", "version", "change"],
+            ),
+            may("file", "File or folder; default: the whole project"),
+            number("id", "Number of a version"),
+            LIMIT,
+            PROJECT,
+        ],
+    ),
+    tool(
+        "local_history_restore",
+        "git",
+        Act,
+        "Bring a version back",
+        "Writes a version of the local history into its file. What the file has now is kept there too.",
+        &[
+            FILE,
+            arg("id", Kind::Number, true, "Number of the version", &[]),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "git_plan",
+        "git",
+        Always,
+        "Do it with Git",
+        "Every change of history, branches, tags, stashes, shelves and worktrees, and what goes to a server. The person sees all steps with their commands and says yes once; then they run, and stop where files clash. Give all steps of one task together. After a stop: do continue, skip or abort. The skill `git` says when to take what.",
+        &[
+            pick(
+                "do",
+                false,
+                "Default: run. The others go on with what has stopped",
+                &["run", "continue", "skip", "abort"],
+            ),
+            arg("steps", Kind::Steps, false, "In their order", &[]),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "git_solve",
+        "git",
+        Act,
+        "Settle a conflict",
+        "Settles one file that clashes: `solved` takes it as you have edited it, the others take one side whole; `reopen` brings the conflict back.",
+        &[
+            FILE,
+            pick(
+                "how",
+                true,
+                "How",
+                &["solved", "ours", "theirs", "base", "reopen"],
+            ),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "git_bisect",
+        "git",
+        Act,
+        "Find the commit that broke it",
+        "Searches by halves: start with a good and a bad commit, test what is checked out, say good, bad or skip, until it names the commit; then stop.",
+        &[
+            pick(
+                "how",
+                true,
+                "How",
+                &["start", "good", "bad", "skip", "stop"],
+            ),
+            may("good", "To start: a commit where it worked"),
+            may("bad", "To start: one where it does not; default: HEAD"),
+            PROJECT,
+        ],
+    ),
+    tool(
         "git_commit",
         "git",
         Act,
@@ -373,7 +504,85 @@ pub(crate) const TOOLS: &[Tool] = &[
         Look,
         "Read pull requests",
         "Open pull requests of a project; with `number`, one with its text, checks and comments.",
-        &[number("number", "Only this one, in full"), PROJECT],
+        &[
+            number("number", "Only this one, in full"),
+            yes(
+                "changes",
+                "Its changed lines, to review them; with `file` of one",
+            ),
+            may("file", "Only this file"),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "pull_request_note",
+        "pulls",
+        Act,
+        "Write a part of a review",
+        "Puts a comment on lines, a reply or the summary into the person's review of a pull request. It waits in the IDE, nothing is sent.",
+        &[
+            arg("number", Kind::Number, true, "The pull request", &[]),
+            pick("kind", true, "Kind", &["comment", "reply", "summary"]),
+            must("text", "The words"),
+            may("file", "Comment: the file"),
+            number("line", "Comment: its line in the new text"),
+            number("to", "Comment: the last line, when there are several"),
+            yes("old", "Comment: the lines are of the text before"),
+            may("suggestion", "Comment: what these lines should be"),
+            may("thread", "Reply: id of the thread"),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "pull_request_act",
+        "pulls",
+        Always,
+        "Act on a pull request",
+        "What others see. `open` one for the pushed branch, send the `review` that waits, `merge` or `merge_later` (once the rules allow it), `update` it with its base, `rerun` failed checks, and so on. The person sees every word first.",
+        &[
+            pick(
+                "do",
+                true,
+                "What",
+                &[
+                    "open",
+                    "review",
+                    "merge",
+                    "merge_later",
+                    "ready",
+                    "draft",
+                    "close",
+                    "reopen",
+                    "update",
+                    "rerun",
+                    "resolve",
+                    "unresolve",
+                ],
+            ),
+            number("number", "The pull request, except for `open`"),
+            may("title", "Open, merge: the title"),
+            may("text", "Open, merge: the text"),
+            may("base", "Open: the branch it goes into"),
+            yes("draft", "Open: as a draft"),
+            list("reviewers", "Open: sign-in names"),
+            list("labels", "Open: names of labels"),
+            pick(
+                "verdict",
+                false,
+                "Review: default comment",
+                &["comment", "approve", "request_changes"],
+            ),
+            pick(
+                "how",
+                false,
+                "Merge: default as usual there",
+                &["merge", "squash", "rebase"],
+            ),
+            yes("delete_branch", "Merge: delete the branch on the server"),
+            number("run", "Rerun: the run of the checks"),
+            may("thread", "Resolve: id of the thread"),
+            PROJECT,
+        ],
     ),
     // --- run
     tool(
@@ -1065,6 +1274,45 @@ pub(crate) const TOOLS: &[Tool] = &[
     ),
 ];
 
+/// Steps of a plan for Git, as JSON Schema.
+fn steps() -> Value {
+    let text = |about: &str| json!({ "type": "string", "description": about });
+    let list = |about: &str| json!({ "type": "array", "items": { "type": "string" }, "description": about });
+    json!({ "type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "goal": {
+                "type": "string",
+                "enum": crate::git_goals::GOALS.iter().filter(|g| **g != "split").collect::<Vec<_>>(),
+                "description": "sync = fetch and bring the branch up to date. undo {count} takes the last commits back, squash {count, message} joins them, amend {message or paths}, rework {todo} rewords, joins, drops or orders older ones. reset {to, mode soft|mixed|hard}, move {from: first commit, branch}, checkout {to}. shelve {message, paths}, unshelve / drop_shelf / apply_stash / drop_stash {name: id}, unstash = the last one. worktree {branch, from}, remove_worktree {name: folder}. take_back {number} from `git_look` undo",
+            },
+            "branch": text("Of merge, switch, branch, delete_branch, rename_branch, worktree, move"),
+            "from": text("Where a new branch begins"),
+            "to": text("New name of a branch; commit of reset, checkout, tag"),
+            "onto": text("rebase: the new base"),
+            "name": text("Of a tag, or an id"),
+            "message": text("Of commit, squash, amend, stash, shelve, tag"),
+            "mode": text("sync: rebase, ff or merge"),
+            "remote": text("Default: origin"),
+            "commits": list("cherry_pick, revert: oldest first"),
+            "paths": list("commit, amend, stash, shelve, discard, unshelve: only these files"),
+            "count": { "type": "integer" },
+            "number": { "type": "integer" },
+            "todo": { "type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["pick", "reword", "squash", "fixup", "drop", "edit"] },
+                    "commit": { "type": "string" },
+                    "message": { "type": "string" },
+                },
+                "required": ["action", "commit"],
+            }, "description": "Only the commits that change; name all, oldest first, for another order" },
+        },
+        "required": ["goal"],
+        "additionalProperties": false,
+    } })
+}
+
 /// A tool by its name.
 pub(crate) fn find(name: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|t| t.name == name)
@@ -1092,6 +1340,7 @@ impl Tool {
                     "required": ["path", "text"],
                     "additionalProperties": false,
                 } }),
+                Kind::Steps => steps(),
                 Kind::Parts => {
                     let text = |about: &str| json!({ "type": "string", "description": about });
                     json!({ "type": "array", "items": {
@@ -1173,12 +1422,14 @@ impl Tool {
                 }
                 (Kind::List, Value::String(s)) => json!([s]),
                 (Kind::List, Value::Array(l)) if l.iter().all(Value::is_string) => json!(l),
-                (Kind::Parts | Kind::Files, v @ Value::Array(_)) => v,
+                (Kind::Parts | Kind::Files | Kind::Steps, v @ Value::Array(_)) => v,
                 // Some agents write a list as its text.
-                (Kind::Parts | Kind::Files, Value::String(s)) => serde_json::from_str(&s)
-                    .ok()
-                    .filter(Value::is_array)
-                    .ok_or_else(|| format!("`{}` is a list", a.name))?,
+                (Kind::Parts | Kind::Files | Kind::Steps, Value::String(s)) => {
+                    serde_json::from_str(&s)
+                        .ok()
+                        .filter(Value::is_array)
+                        .ok_or_else(|| format!("`{}` is a list", a.name))?
+                }
                 (Kind::Names, Value::Object(m)) => Value::Object(
                     m.into_iter()
                         .map(|(k, v)| match v {
@@ -1294,6 +1545,10 @@ impl Tool {
                 return Some(all);
             }
             "git_commit" => "message",
+            "pull_request_note" => {
+                let more = text("suggestion").map(|s| format!("\n\nSuggested lines:\n{s}"));
+                return Some(format!("{}{}", text("text")?, more.unwrap_or_default()));
+            }
             "kafka_send" => "value",
             "request_send" => "body",
             "debug_evaluate" => "expression",
@@ -1331,7 +1586,7 @@ mod tests {
         }
         // What an agent has to carry around stays small.
         let size: usize = TOOLS.iter().map(|t| t.told().to_string().len()).sum();
-        assert!(size < 40_000, "{size}");
+        assert!(size < 52_000, "{size}");
     }
 
     #[test]

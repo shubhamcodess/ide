@@ -3,7 +3,16 @@
  * the person's own. Every agent can use every skill that is on.
  */
 import { createSignal } from "solid-js";
-import { draftOf, folderHere, openPage, setDraft } from "./agents";
+import {
+  accounts,
+  accountsFor,
+  draftOf,
+  folderHere,
+  loadAccounts,
+  newSession,
+  openPage,
+  setDraft,
+} from "./agents";
 import type { Piece } from "./agentText";
 import { ws } from "./layout";
 import { lastPart } from "./places";
@@ -14,7 +23,7 @@ export type Stands = "on" | "off" | "asks" | "behind" | "elsewhere";
 export interface Skill {
   name: string;
   about: string;
-  from: "project" | "own" | "tool";
+  from: "project" | "own" | "ide" | "tool";
   /** The tool it was found in. */
   of: string;
   root: string | null;
@@ -98,7 +107,13 @@ export const setOn = (name: string, on: boolean, off: string[]) =>
 
 /** Where one comes from, in a word. */
 export const whence = (s: Skill) =>
-  s.from === "project" ? lastPart(s.root ?? "") : s.from === "own" ? "yours" : s.of;
+  s.from === "project"
+    ? lastPart(s.root ?? "")
+    : s.from === "own"
+      ? "yours"
+      : s.from === "ide"
+        ? "comes with this app"
+        : s.of;
 
 export function openSkill(name = "") {
   setShown(skills()?.find((s) => s.name === name && s.stands !== "behind")?.dir ?? "");
@@ -107,6 +122,22 @@ export function openSkill(name = "") {
     void refresh().then(() =>
       setShown(skills()?.find((s) => s.name === name && s.stands !== "behind")?.dir ?? ""),
     );
+}
+
+/** Git by an agent that has our skill for it; without an agent, by plain words. */
+export async function askGit(root: string) {
+  const [has] = await Promise.all([
+    skillsFor([root]).then((l) => l.some((s) => s.name === "git")),
+    accounts() ?? loadAccounts().catch(() => []),
+  ]);
+  if (!has || !accountsFor(root).length) return (await import("./gitAgent")).openGitAgent(root);
+  const pieces = draftOf("").pieces;
+  const piece = skillPiece("git");
+  setDraft("", {
+    root,
+    pieces: pieces.some((p) => isSkill(p) && p.title === "git") ? pieces : [...pieces, piece],
+  });
+  newSession();
 }
 
 /** An agent writes it, and the person reads it before it is kept. */

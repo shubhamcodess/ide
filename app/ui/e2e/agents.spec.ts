@@ -322,7 +322,7 @@ class Daemon {
         return { text: p.file === "SKILL.md" ? "---\nname: slides\n---\n# Slides\n\nHow to make them." : "print('made up')\n".repeat(60) };
       case "ai.skills.list": {
         const one = (name: string, about: string) => ({ name, about, from: "own", of: "", root: null, dir: `/s/${name}`, files: [], programs: [], problem: null, sum: name, stands: "on" });
-        return { lent: true, skills: [one("release-notes", `Write release notes. ${"Use it for all that is told to others. ".repeat(20)}`), one("kafka-tests", "Tests of listeners in Java and Kotlin")] };
+        return { lent: true, skills: [one("release-notes", `Write release notes. ${"Use it for all that is told to others. ".repeat(20)}`), one("kafka-tests", "Tests of listeners in Java and Kotlin"), { ...one("git", "Everything with Git"), from: "ide" }] };
       }
       default:
         throw new Error("not in this test");
@@ -721,6 +721,60 @@ test("a skill an agent wants to add is read in its question", async ({ page }) =
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${process.env.SHOTS}/skill-ask.png` });
   }
+});
+
+test("a plan for Git is read step by step before the answer", async ({ page }) => {
+  const daemon = new Daemon();
+  const step = (title: string, command: string, more = {}) => ({
+    ...{ title, shown: [command], command: "git.x", about: [], destructive: false, lasting: false, status: "pending" },
+    ...more,
+  });
+  daemon.chat({
+    title: "Bring it out",
+    state: "asks",
+    running: true,
+    asks: [
+      {
+        ...{ kind: "asked", n: 3, at: 3, until: null, rev: 3, id: "q1", call: "t1", ours: true, answer: null, by: null },
+        title: "In shop: Commit, then push",
+        git: {
+          ...{ summary: "Commit 2 files, rebase feature/price onto origin/main, then push", repository: "shop", branch: "feature/price" },
+          steps: [
+            step("Commit 2 files: Count prices in cents", "git commit -m 'Count prices in cents'", { about: ["src/Price.kt", "src/Order.java"] }),
+            step("Rebase feature/price onto origin/main", "git rebase --autostash origin/main", { destructive: true }),
+            step("Push feature/price", "git push --force-with-lease origin feature/price", { destructive: true, lasting: true }),
+          ],
+        },
+        options: [
+          { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+          { optionId: "reject_once", name: "Refuse", kind: "reject_once" },
+        ],
+      },
+    ],
+  });
+  await openWith(page, daemon);
+  await page.getByRole("button", { name: "See the plan" }).click();
+  const ask = page.getByRole("group", { name: "The agent asks" });
+  await expect(ask).toContainText("has a plan for Git");
+  await expect(ask.locator(".gitask-step")).toHaveCount(3);
+  await expect(ask).toContainText("src/Price.kt");
+  await expect(ask).toContainText("Cannot be undone");
+  await expect(ask.getByRole("button", { name: "Allow once" })).toBeInViewport({ ratio: 1 });
+  if (process.env.SHOTS) {
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${process.env.SHOTS}/git-plan-ask.png` });
+  }
+});
+
+test("Ask Git begins a session with the skill for it", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  await page.evaluate(async () => {
+    const { askGit } = await import("/src/core/skills.ts" as string);
+    await askGit("/pretend/shop");
+  });
+  await expect(page.locator(".say-piece", { hasText: "git" })).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ask-git.png` });
 });
 
 test("accounts and what is allowed are set in Settings", async ({ page }) => {

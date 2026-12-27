@@ -1,4 +1,6 @@
 /** What the sessions of agents look like as data, and what is said of them. No calls here. */
+
+import type { Step as GitStep } from "./gitAgent";
 import type { TermAsk } from "./termPast";
 
 /** `[kind, from, to]`: what a session did when. */
@@ -109,6 +111,8 @@ export interface Asked extends Base {
   plan?: boolean;
   /** A skill to add: what is in it can be read before the answer. */
   skill?: { dir: string; files: string[]; programs: string[] };
+  /** What Git is to do: every step is seen before the answer. */
+  git?: { summary: string; repository: string; branch: string | null; steps: GitStep[] };
 }
 export interface Ended extends Base {
   kind: "ended";

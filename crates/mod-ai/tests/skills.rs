@@ -18,7 +18,7 @@ async fn all(k: &Kernel, dir: &Path) -> Vec<Value> {
     let v = call(k, "ai.skills.list", json!({ "roots": [dir] })).await;
     let mut l = v["skills"].as_array().unwrap().clone();
     // The person's real folders are not a matter of this test.
-    l.retain(|s| s["from"] != "tool");
+    l.retain(|s| s["from"] != "tool" && s["from"] != "ide");
     l
 }
 

@@ -131,3 +131,22 @@
   border-radius: var(--radius-control);
   background: var(--c-warn-soft);
 }
+.git-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-ask-git {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  max-height: 50vh;
+  overflow: auto;
+}
+.agent-ask-git > p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-4);
+  align-items: baseline;
+  margin: 0;
+}

@@ -37,6 +37,37 @@ const TOOLS: &[(&str, &str)] = &[
     ("Cursor", ".cursor/skills"),
     ("Gemini", ".gemini/skills"),
 ];
+/// Those that come with the IDE, with their files.
+const OURS: &[(&str, &[(&str, &str)])] = &[(
+    "git",
+    &[
+        (FILE, include_str!("../skills/git/SKILL.md")),
+        (
+            "references/commits.md",
+            include_str!("../skills/git/references/commits.md"),
+        ),
+        (
+            "references/branches.md",
+            include_str!("../skills/git/references/branches.md"),
+        ),
+        (
+            "references/finding.md",
+            include_str!("../skills/git/references/finding.md"),
+        ),
+        (
+            "references/recovery.md",
+            include_str!("../skills/git/references/recovery.md"),
+        ),
+        (
+            "references/pull-requests.md",
+            include_str!("../skills/git/references/pull-requests.md"),
+        ),
+        (
+            "references/repositories.md",
+            include_str!("../skills/git/references/repositories.md"),
+        ),
+    ],
+)];
 /// What an agent finds by itself in the project it was started in: it is not
 /// told of these a second time.
 const fn finds(vendor: Vendor) -> &'static [&'static str] {
@@ -89,6 +120,8 @@ type R<T> = Result<T, PluginError>;
 pub(crate) enum From {
     Project,
     Own,
+    /// It comes with the IDE.
+    Ide,
     Tool,
 }
 
@@ -323,6 +356,30 @@ fn own_place(ctx: &ModuleContext) -> R<PathBuf> {
         .ok_or_else(|| fail("there is no folder for skills"))
 }
 
+/// Puts those that come with the IDE where they can be read like others. One
+/// that was changed there is put right: a person's own version goes among
+/// theirs, and before this one.
+fn put_ours(ctx: &ModuleContext) -> Option<PathBuf> {
+    let at = ctx.data_dir("agents")?.join("skills");
+    for (name, files) in OURS {
+        for (file, text) in *files {
+            let to = at.join(name).join(file);
+            if std::fs::read(&to).is_ok_and(|b| b == text.as_bytes()) {
+                continue;
+            }
+            let done = to
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&to, text));
+            if let Err(e) = done {
+                tracing::warn!(error = %e, "a skill of ours could not be written");
+                return None;
+            }
+        }
+    }
+    Some(at)
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Agreed {
     #[serde(default)]
@@ -398,6 +455,11 @@ fn find(ctx: &ModuleContext, roots: &[PathBuf], others: bool) -> Vec<Skill> {
     }
     if let Ok(own) = own_place(ctx) {
         all_in(&own, From::Own, "", None, &mut all);
+    }
+    if let Some(at) = put_ours(ctx) {
+        all_in(&at, From::Ide, "", None, &mut all);
+        // A stray folder there is none of ours.
+        all.retain(|s| s.from != From::Ide || OURS.iter().any(|(n, _)| *n == s.name));
     }
     if let Some(home) = crate::reach::user_home().filter(|_| others) {
         for (of, at) in TOOLS {

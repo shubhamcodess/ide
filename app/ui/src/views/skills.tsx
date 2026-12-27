@@ -112,6 +112,7 @@ export function Skills() {
   };
   const all = createMemo(() => (skills() ?? []).filter(fits));
   const own = () => all().filter((s) => s.from === "own");
+  const ides = () => all().filter((s) => s.from === "ide");
   const projects = () => [
     ...new Set(
       all()
@@ -325,6 +326,15 @@ export function Skills() {
                     );
                   }}
                 </For>
+                <Show when={ides().length}>
+                  <ThingGroup
+                    title="Come with this app"
+                    says="They know its tools. Copy one to yours to change it; yours goes first."
+                    count={ides().length}
+                  >
+                    {rows(ides())}
+                  </ThingGroup>
+                </Show>
                 <For each={tools()}>
                   {(of) => {
                     const its = () => all().filter((s) => s.of === of && s.from === "tool");

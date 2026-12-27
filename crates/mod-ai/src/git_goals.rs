@@ -49,9 +49,31 @@ pub struct Goal {
     /// `commit`, `squash`, `stash`: the message.
     #[serde(default)]
     pub message: Option<String>,
-    /// `commit`: only these files; else all that changed.
+    /// `commit`, `stash`, `shelve`, `amend`: only these files; else all that changed.
     #[serde(default)]
     pub paths: Option<Vec<String>>,
+    /// The commit, branch or name it goes to.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// A tag, or the id of a shelf or a stash.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `take_back`: the number of what was done.
+    #[serde(default)]
+    pub number: Option<u64>,
+    /// `rework`: what becomes of the commits; those not named stay as they are.
+    #[serde(default)]
+    pub todo: Option<Vec<Rework>>,
+}
+
+/// What becomes of one commit.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct Rework {
+    /// `pick`, `reword`, `squash`, `fixup`, `drop` or `edit`.
+    pub action: String,
+    pub commit: String,
+    #[serde(default)]
+    pub message: Option<String>,
 }
 
 impl Goal {
@@ -88,6 +110,25 @@ pub const GOALS: &[&str] = &[
     "revert",
     "undo",
     "squash",
+    "amend",
+    "rework",
+    "reset",
+    "move",
+    "checkout",
+    "discard",
+    "rename_branch",
+    "tag",
+    "delete_tag",
+    "push_tag",
+    "apply_stash",
+    "drop_stash",
+    "shelve",
+    "unshelve",
+    "drop_shelf",
+    "worktree",
+    "remove_worktree",
+    "submodules",
+    "take_back",
 ];
 
 /// A command that prepares a step.
@@ -172,6 +213,8 @@ pub struct Facts {
     pub stashes: u64,
     /// Commits looked up for this plan, by the word that named them.
     pub commits: HashMap<String, Known>,
+    /// The last commits of this branch, newest first, when a goal needs them.
+    pub last: Vec<Known>,
 }
 
 fn text(v: &Value, k: &str) -> Option<String> {
@@ -233,6 +276,7 @@ impl Facts {
             stashes: number(status, "stashes"),
             branch,
             commits: HashMap::new(),
+            last: Vec::new(),
         }
     }
 
@@ -269,6 +313,10 @@ pub fn named(goals: &[Goal]) -> Vec<String> {
         all.extend(g.onto.clone());
         all.extend(g.from.clone());
         all.extend(g.commits.iter().flatten().cloned());
+        all.extend(g.todo.iter().flatten().map(|t| t.commit.clone()));
+        if g.goal != "rename_branch" {
+            all.extend(g.to.clone());
+        }
         if matches!(g.goal.as_str(), "undo" | "squash") {
             let n = g.count.unwrap_or(1).min(MOST as u32);
             all.extend((0..=n).map(|i| format!("HEAD~{i}")));
@@ -767,6 +815,347 @@ impl Way<'_> {
         Ok(())
     }
 
+    /// Changed files of these paths, each with the name it had; all without any.
+    fn changed(&self, paths: Option<&Vec<String>>) -> Result<Vec<String>, PluginError> {
+        if self.unsure {
+            return Err(fail(
+                "what has changed is not known after the steps before; plan it on its own",
+            ));
+        }
+        let mut out = Vec::new();
+        for f in &self.now.files {
+            if paths.is_none_or(|p| p.contains(&f.path)) {
+                out.extend(f.old.iter().chain([&f.path]).cloned());
+            }
+        }
+        if let Some(p) = paths.and_then(|p| p.iter().find(|p| !out.contains(p))) {
+            return Err(fail(format!("`{p}` has no change")));
+        }
+        if out.is_empty() {
+            return Err(fail("nothing changed"));
+        }
+        Ok(out)
+    }
+
+    /// The last commit made anew, with other words or more files.
+    fn amend(&mut self, g: &Goal) -> Result<(), PluginError> {
+        let b = self.branch("amend")?;
+        let message = g
+            .message
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty());
+        let mut shown = Vec::new();
+        let mut before: Vec<Before> = Vec::new();
+        let mut about = Vec::new();
+        if let Some(p) = &g.paths {
+            let files = self.changed(Some(p))?;
+            shown.push(with_files(&["git", "add"], &files));
+            before.push((
+                "git.stage".into(),
+                json!({ "root": self.root, "paths": files }),
+            ));
+            self.now.files.retain(|f| !files.contains(&f.path));
+            about = files;
+        } else if message.is_none() && !self.now.files.iter().any(|f| f.staged) {
+            return Err(fail("`amend` needs a message, or files in `paths`"));
+        }
+        let mut c = vec!["git", "commit", "--amend"];
+        match message {
+            Some(m) => c.extend(["-m", first_line(m)]),
+            None => c.push("--no-edit"),
+        }
+        shown.push(typed(&c));
+        let s = self.add(
+            format!("Make the last commit of {b} anew"),
+            String::new(),
+            "git.commit",
+            json!({ "amend": true, "message": message }),
+        );
+        s.shown = shown;
+        s.before = before;
+        s.about = about;
+        s.destructive = true;
+        self.rewritten |= self.now.upstream.is_some() && self.now.ahead == 0;
+        self.moved = true;
+        Ok(())
+    }
+
+    /// Commits of this branch reworded, joined, dropped or put in another order.
+    fn rework(&mut self, g: &Goal) -> Result<(), PluginError> {
+        const ACTIONS: [&str; 6] = ["pick", "reword", "squash", "fixup", "drop", "edit"];
+        let b = self.branch("rework")?;
+        let todo = need_list(g.todo.as_ref(), "rework", "`todo`")?;
+        if self.moved {
+            return Err(fail(
+                "this can only be the first step, while it is known which commits are the last",
+            ));
+        }
+        let mut named: Vec<(usize, &Rework)> = Vec::new();
+        for t in todo {
+            if !ACTIONS.contains(&t.action.as_str()) {
+                return Err(fail(format!(
+                    "unknown action `{}` ({})",
+                    t.action,
+                    ACTIONS.join(", ")
+                )));
+            }
+            let sha = self.now.commits.get(&t.commit).map(|k| &k.sha);
+            let at = self.now.last.iter().position(|k| Some(&k.sha) == sha);
+            let at = at.ok_or_else(|| {
+                fail(format!(
+                    "`{}` is not among the last {} commits of {b}",
+                    t.commit,
+                    self.now.last.len()
+                ))
+            })?;
+            if named.iter().any(|(a, _)| *a == at) {
+                return Err(fail(format!("`{}` is named twice", t.commit)));
+            }
+            named.push((at, t));
+        }
+        let first = named.iter().map(|(a, _)| *a).max().unwrap_or(0);
+        let all = self.now.last.get(..=first).unwrap_or_default();
+        if let Some(m) = all.iter().find(|k| k.merge) {
+            return Err(fail(format!(
+                "“{}” is a merge, which this would lose",
+                m.subject
+            )));
+        }
+        let onto = self
+            .now
+            .last
+            .get(first + 1)
+            .map(|k| k.sha.clone())
+            .ok_or_else(|| fail("the first commit of a repository cannot be changed this way"))?;
+        // Where all are named their order counts, else they stay as they are.
+        let order: Vec<usize> = if named.len() == all.len() {
+            named.iter().map(|(a, _)| *a).collect()
+        } else {
+            (0..=first).rev().collect()
+        };
+        let mut lines = Vec::new();
+        let mut items = Vec::new();
+        for at in order {
+            let Some(k) = all.get(at) else { continue };
+            let t = named.iter().find(|(a, _)| *a == at).map(|(_, t)| *t);
+            let action = t.map_or("pick", |t| t.action.as_str());
+            let message = t.and_then(|t| t.message.as_deref());
+            let mut line = format!("{action} {} {}", short(&k.sha), k.subject);
+            if let Some(m) = message {
+                let _ = write!(line, " → {}", first_line(m));
+            }
+            lines.push(line);
+            items.push(json!({ "action": action, "sha": k.sha, "message": message }));
+        }
+        let shown = typed(&[
+            "git",
+            "rebase",
+            "--interactive",
+            "--autostash",
+            short(&onto),
+        ]);
+        let title = format!(
+            "Make the last {} of {b} anew",
+            plural(items.len() as u64, "commit")
+        );
+        let s = self.add(
+            title,
+            shown,
+            "git.rebase",
+            json!({ "onto": onto, "todo": items }),
+        );
+        s.about = lines;
+        s.destructive = true;
+        self.rewritten |= self.now.upstream.is_some() && self.now.ahead <= first as u64;
+        self.moved = true;
+        Ok(())
+    }
+
+    /// Another place in the history: a reset, commits to another branch, a look at an old one.
+    fn travel(&mut self, g: &Goal, on: &str) -> Result<(), PluginError> {
+        let known = |c: Option<&String>, what: &str| -> Result<Known, PluginError> {
+            let c = need(c, &g.goal, what)?;
+            valid_ref(c)?;
+            self.now
+                .commits
+                .get(c)
+                .cloned()
+                .ok_or_else(|| fail(format!("there is no commit `{c}`")))
+        };
+        let rewrites = match g.goal.as_str() {
+            "reset" => {
+                let to = known(g.to.as_ref(), "a commit in `to`")?;
+                self.branch("reset")?;
+                let mode = g.mode.as_deref().unwrap_or("mixed");
+                let what = match mode {
+                    "soft" => "the work of the commits stays, staged",
+                    "mixed" => "the work of the commits stays",
+                    "hard" => "changes and commits since then are gone from here",
+                    m => {
+                        return Err(fail(format!(
+                            "unknown reset mode `{m}` (soft, mixed, hard)"
+                        )));
+                    }
+                };
+                self.add(
+                    format!("Set {on} back to “{}”; {what}", to.subject),
+                    typed(&["git", "reset", &format!("--{mode}"), short(&to.sha)]),
+                    "git.reset",
+                    json!({ "to": to.sha, "mode": mode }),
+                )
+                .destructive = true;
+                true
+            }
+            "move" => {
+                let first = known(g.from.as_ref(), "the first commit in `from`")?;
+                let to = need(g.branch.as_ref(), "move", "a branch")?;
+                valid_ref(to)?;
+                self.add(
+                    format!("Move “{}” and what came after it to {to}", first.subject),
+                    format!(
+                        "git cherry-pick {}^..{on}   # on {to}, then {on} is set back",
+                        short(&first.sha)
+                    ),
+                    "git.move_commits",
+                    json!({ "first": first.sha, "to": to }),
+                )
+                .destructive = true;
+                self.now.branch = Some(to.clone());
+                self.now.upstream = self.now.local(to).and_then(|l| l.upstream.clone());
+                false
+            }
+            _ => {
+                let to = known(g.to.as_ref(), "a commit in `to`")?;
+                self.add(
+                    format!("Look at “{}”, on no branch", to.subject),
+                    typed(&["git", "switch", "--detach", short(&to.sha)]),
+                    "git.checkout",
+                    json!({ "rev": to.sha }),
+                );
+                self.now.branch = None;
+                self.now.upstream = None;
+                false
+            }
+        };
+        self.rewritten = rewrites && self.now.upstream.is_some();
+        self.now.commits.retain(|k, _| !k.starts_with("HEAD"));
+        self.unsure = true;
+        self.moved = true;
+        Ok(())
+    }
+
+    fn tag(&mut self, g: &Goal, remote: &str) -> Result<(), PluginError> {
+        let name = need(g.name.as_ref(), &g.goal, "its `name`")?.clone();
+        valid_ref(&name)?;
+        match g.goal.as_str() {
+            "tag" => {
+                let rev = g.to.as_deref().unwrap_or("HEAD");
+                if rev != "HEAD" {
+                    self.base(rev)?;
+                }
+                let m = g
+                    .message
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty());
+                let mut shown = vec!["git", "tag"];
+                shown.extend(m.iter().flat_map(|m| ["-a", "-m", first_line(m)]));
+                shown.push(&name);
+                shown.extend((rev != "HEAD").then_some(rev));
+                let shown = typed(&shown);
+                self.add(
+                    format!("Tag {rev} as {name}"),
+                    shown,
+                    "git.tag.create",
+                    json!({ "name": name, "rev": rev, "message": m }),
+                );
+            }
+            "delete_tag" => {
+                self.add(
+                    format!("Delete the tag {name} here; a server keeps its own"),
+                    typed(&["git", "tag", "-d", &name]),
+                    "git.tag.delete",
+                    json!({ "name": name }),
+                )
+                .destructive = true;
+            }
+            _ => {
+                if !self.may.push {
+                    return Err(fail("the settings do not let the Git agent push"));
+                }
+                self.add(
+                    format!("Push the tag {name} to {remote}"),
+                    typed(&["git", "push", remote, &name]),
+                    "git.push",
+                    json!({ "remote": remote, "tag": name }),
+                )
+                .lasting = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Work put aside by name: one stash of several, and the shelves.
+    fn aside(&mut self, g: &Goal) -> Result<(), PluginError> {
+        if g.goal == "shelve" {
+            let name = need(g.message.as_ref(), "shelve", "a name in `message`")?.clone();
+            let files = self.changed(g.paths.as_ref())?;
+            self.add(
+                format!("Shelve {}: {name}", plural(files.len() as u64, "file")),
+                String::new(),
+                "git.shelve",
+                json!({ "name": name, "paths": files }),
+            )
+            .about
+            .clone_from(&files);
+            self.now.files.retain(|f| !files.contains(&f.path));
+        } else {
+            let id = need(
+                g.name.as_ref(),
+                &g.goal,
+                "`name`, the id from `git_look` aside",
+            )?;
+            valid_ref(id)?;
+            let (title, shown, command, params) = match g.goal.as_str() {
+                "apply_stash" => (
+                    "Bring back a stash, and keep it".to_owned(),
+                    typed(&["git", "stash", "apply", short(id)]),
+                    "git.stash.apply",
+                    json!({ "sha": id }),
+                ),
+                "drop_stash" => (
+                    "Delete a stash with the work in it".to_owned(),
+                    "git stash drop".to_owned(),
+                    "git.stash.drop",
+                    json!({ "sha": id }),
+                ),
+                "unshelve" => (
+                    "Bring back a shelf".to_owned(),
+                    String::new(),
+                    "git.unshelve",
+                    json!({ "id": id, "paths": g.paths.clone().unwrap_or_default() }),
+                ),
+                _ => (
+                    "Remove a shelf; it can be brought back for a while".to_owned(),
+                    String::new(),
+                    "git.shelf.remove",
+                    json!({ "id": id }),
+                ),
+            };
+            let drops = g.goal.starts_with("drop");
+            let s = self.add(title, shown, command, params);
+            s.about = vec![id.clone()];
+            s.destructive = drops;
+            self.unsure |= !drops;
+        }
+        // A shelf is ours: there is no command of Git for it.
+        if let Some(s) = self.steps.last_mut() {
+            s.shown.retain(|c| !c.is_empty());
+        }
+        Ok(())
+    }
+
     fn take(&mut self, g: &Goal) -> Result<(), PluginError> {
         let remote = g.remote.clone().unwrap_or_else(|| "origin".into());
         valid_ref(&remote)?;
@@ -856,6 +1245,21 @@ impl Way<'_> {
                     .filter(|m| !m.is_empty());
                 let mut shown = vec!["git", "stash", "push", "--include-untracked"];
                 shown.extend(m.iter().flat_map(|m| ["-m", *m]));
+                if let Some(paths) = &g.paths {
+                    let files = self.changed(Some(paths))?;
+                    let shown = with_files(&shown, &files);
+                    self.add(
+                        format!("Put {} aside (stash)", plural(files.len() as u64, "file")),
+                        shown,
+                        "git.stash.push",
+                        json!({ "include_untracked": true, "message": m, "paths": files }),
+                    )
+                    .about
+                    .clone_from(&files);
+                    self.now.files.retain(|f| !files.contains(&f.path));
+                    self.now.stashes += 1;
+                    return Ok(());
+                }
                 let shown = typed(&shown);
                 let files = self.now.files.iter().map(|f| f.path.clone()).collect();
                 self.add(
@@ -916,6 +1320,120 @@ impl Way<'_> {
                 self.moved = true;
             }
             "undo" | "squash" => self.undo(g)?,
+            "amend" => self.amend(g)?,
+            "rework" => self.rework(g)?,
+            "reset" | "move" | "checkout" => self.travel(g, &on)?,
+            "discard" => {
+                let paths = need_list(g.paths.as_ref(), "discard", "the files")?;
+                let files = self.changed(Some(paths))?;
+                let shown = with_files(&["git", "restore"], &files);
+                let s = self.add(
+                    format!(
+                        "Throw the changes of {} away",
+                        plural(files.len() as u64, "file")
+                    ),
+                    shown,
+                    "git.discard",
+                    json!({ "paths": files, "confirm": true }),
+                );
+                s.about.clone_from(&files);
+                s.destructive = true;
+                self.now.files.retain(|f| !files.contains(&f.path));
+            }
+            "rename_branch" => {
+                let to = need(g.to.as_ref(), "rename_branch", "a new name in `to`")?.clone();
+                valid_ref(&to)?;
+                let old = match &g.branch {
+                    Some(b) => b.clone(),
+                    None => self.branch("rename_branch")?,
+                };
+                if self.now.local(&old).is_none() {
+                    return Err(fail(format!("there is no branch `{old}` here")));
+                }
+                if self.now.local(&to).is_some() {
+                    return Err(fail(format!("there is a branch `{to}` already")));
+                }
+                self.add(
+                    format!("Rename the branch {old} to {to}; a server keeps the old name"),
+                    typed(&["git", "branch", "-m", &old, &to]),
+                    "git.branch.rename",
+                    json!({ "name": old, "to": to }),
+                );
+                for l in self.now.locals.iter_mut().filter(|l| l.name == old) {
+                    l.name.clone_from(&to);
+                }
+                if self.now.branch.as_ref() == Some(&old) {
+                    self.now.branch = Some(to);
+                }
+            }
+            "tag" | "delete_tag" | "push_tag" => self.tag(g, &remote)?,
+            "apply_stash" | "drop_stash" | "shelve" | "unshelve" | "drop_shelf" => self.aside(g)?,
+            "worktree" => {
+                let b = need(g.branch.as_ref(), "worktree", "a branch")?;
+                valid_ref(b)?;
+                let mut params = json!({ "branch": b });
+                if let Some(from) = &g.from {
+                    self.base(from)?;
+                    params["from"] = json!(from);
+                }
+                let there = self.now.local(b).is_some();
+                let mut shown = vec!["git", "worktree", "add"];
+                if !there {
+                    shown.extend(["-b", b]);
+                }
+                shown.push("../<repository>.worktrees/");
+                if there {
+                    shown.push(b);
+                } else {
+                    shown.extend(g.from.as_deref());
+                }
+                let shown = shown.join(" ");
+                self.add(
+                    if there {
+                        format!("Open {b} in a folder of its own")
+                    } else {
+                        format!("Start {b} in a folder of its own")
+                    },
+                    shown,
+                    "git.worktree.add",
+                    params,
+                );
+            }
+            "remove_worktree" => {
+                let path = need(g.name.as_ref(), "remove_worktree", "its folder in `name`")?;
+                self.add(
+                    format!("Remove the worktree {path}; its branch stays"),
+                    typed(&["git", "worktree", "remove", path]),
+                    "git.worktree.remove",
+                    json!({ "path": path }),
+                )
+                .destructive = true;
+            }
+            "submodules" => {
+                let paths = g.paths.clone().unwrap_or_default();
+                let shown = with_files(&["git", "submodule", "update", "--init"], &paths);
+                self.add(
+                    "Bring the submodules to the commits this branch names".into(),
+                    shown.trim_end_matches(" --").to_owned(),
+                    "git.submodule.update",
+                    json!({ "paths": paths }),
+                );
+            }
+            "take_back" => {
+                let n = g
+                    .number
+                    .ok_or_else(|| fail("`take_back` needs `number`, from `git_look` undo"))?;
+                self.add(
+                    format!("Take back what was done as number {n}"),
+                    String::new(),
+                    "git.undo",
+                    json!({ "seq": n }),
+                )
+                .shown
+                .clear();
+                self.unsure = true;
+                self.moved = true;
+            }
             other => {
                 return Err(fail(format!(
                     "unknown goal `{other}` ({})",
@@ -929,6 +1447,14 @@ impl Way<'_> {
 
 fn short(sha: &str) -> &str {
     sha.get(..8).unwrap_or(sha)
+}
+fn need_list<'a, T>(
+    v: Option<&'a Vec<T>>,
+    goal: &str,
+    what: &str,
+) -> Result<&'a Vec<T>, PluginError> {
+    v.filter(|l| !l.is_empty())
+        .ok_or_else(|| fail(format!("`{goal}` needs {what}")))
 }
 fn need<'a>(v: Option<&'a String>, goal: &str, what: &str) -> Result<&'a String, PluginError> {
     v.filter(|s| !s.trim().is_empty())
@@ -994,7 +1520,35 @@ pub fn recipe(
             "cherry_pick" => format!("bring commits onto {on}"),
             "revert" => "take commits back".into(),
             "undo" => "undo commits".into(),
-            _ => "join commits".into(),
+            "squash" => "join commits".into(),
+            "amend" => "change the last commit".into(),
+            "rework" => format!("rework commits of {on}"),
+            "reset" => format!("set {on} back"),
+            "move" => format!(
+                "move commits to {}",
+                g.branch.as_deref().unwrap_or_default()
+            ),
+            "checkout" => "look at an old commit".into(),
+            "discard" => "throw changes away".into(),
+            "rename_branch" => "rename a branch".into(),
+            "tag" | "delete_tag" | "push_tag" => {
+                let verb = g.goal.trim_end_matches("_tag");
+                let name = g.name.as_deref().unwrap_or_default();
+                format!(
+                    "{verb}{}{name}",
+                    if verb == "tag" { " " } else { " the tag " }
+                )
+            }
+            "shelve" => "shelve work".into(),
+            "unshelve" | "apply_stash" => "bring work back".into(),
+            "drop_stash" | "drop_shelf" => "delete work that was put aside".into(),
+            "worktree" => format!(
+                "open {} in its own folder",
+                g.branch.as_deref().unwrap_or_default()
+            ),
+            "remove_worktree" => "remove a worktree".into(),
+            "submodules" => "update submodules".into(),
+            _ => "take back what was done".into(),
         });
     }
     let mut line = if commits > 1 && commits == goals.len() {
@@ -1351,6 +1905,7 @@ mod tests {
             ]
             .map(|(k, s)| (k.to_owned(), known(s)))
             .into(),
+            last: ["aaa", "bbb", "ccc", "ddd"].map(known).into(),
         }
     }
     fn plan(goals: &[Goal], f: &Facts) -> Result<(String, Vec<Step>), String> {
@@ -1391,6 +1946,159 @@ mod tests {
         assert!(plan(&[Goal::new("sync")], &busy).is_err());
         assert!(plan(&[Goal::new("dance")], &facts()).is_err());
         assert!(plan(&[], &facts()).is_err());
+    }
+
+    #[test]
+    fn older_commits_are_made_anew() {
+        let re = |action: &str, commit: &str, message: Option<&str>| Rework {
+            action: action.into(),
+            commit: commit.into(),
+            message: message.map(str::to_owned),
+        };
+        let mut g = Goal {
+            todo: Some(vec![re("reword", "HEAD~1", Some("Better words"))]),
+            ..Goal::new("rework")
+        };
+        let (_, steps) = plan(std::slice::from_ref(&g), &facts()).unwrap();
+        // The commit after it goes along as it is.
+        assert_eq!(steps[0].params["onto"], "cccccccccccc");
+        assert_eq!(
+            steps[0].about,
+            [
+                "reword bbbbbbbb Commit bbb → Better words",
+                "pick aaaaaaaa Commit aaa"
+            ]
+        );
+        // All named: in the order they are told.
+        g.todo = Some(vec![re("pick", "HEAD~0", None), re("drop", "HEAD~1", None)]);
+        let (_, steps) = plan(std::slice::from_ref(&g), &facts()).unwrap();
+        assert!(steps[0].about[0].starts_with("pick aaa"));
+        for bad in [
+            vec![],
+            vec![re("dance", "HEAD~0", None)],
+            vec![re("pick", "nowhere", None)],
+            vec![re("pick", "HEAD~0", None), re("drop", "HEAD~0", None)],
+            // The very first commit has nothing it could be put on.
+            vec![re("drop", "d1d1", None)],
+        ] {
+            g.todo = Some(bad.clone());
+            assert!(plan(std::slice::from_ref(&g), &facts()).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn every_other_goal_has_its_command() {
+        let some = |s: &str| Some(s.to_owned());
+        let one = |goal: &str, f: &dyn Fn(&mut Goal)| {
+            let mut g = Goal::new(goal);
+            f(&mut g);
+            let (_, steps) = plan(&[g], &facts()).unwrap_or_else(|e| panic!("{goal}: {e}"));
+            let s = steps.last().unwrap();
+            (s.command.clone(), s.destructive)
+        };
+        for (goal, f, command, destroys) in [
+            (
+                "amend",
+                &|g: &mut Goal| g.message = some("x") as Option<String>,
+                "git.commit",
+                true,
+            ),
+            (
+                "reset",
+                &|g: &mut Goal| g.to = some("HEAD~1"),
+                "git.reset",
+                true,
+            ),
+            (
+                "checkout",
+                &|g: &mut Goal| g.to = some("HEAD~1"),
+                "git.checkout",
+                false,
+            ),
+            (
+                "discard",
+                &|g: &mut Goal| g.paths = Some(vec!["a.java".into()]),
+                "git.discard",
+                true,
+            ),
+            (
+                "tag",
+                &|g: &mut Goal| g.name = some("v1"),
+                "git.tag.create",
+                false,
+            ),
+            (
+                "delete_tag",
+                &|g: &mut Goal| g.name = some("v1"),
+                "git.tag.delete",
+                true,
+            ),
+            (
+                "push_tag",
+                &|g: &mut Goal| g.name = some("v1"),
+                "git.push",
+                false,
+            ),
+            (
+                "apply_stash",
+                &|g: &mut Goal| g.name = some("s1"),
+                "git.stash.apply",
+                false,
+            ),
+            (
+                "drop_stash",
+                &|g: &mut Goal| g.name = some("s1"),
+                "git.stash.drop",
+                true,
+            ),
+            (
+                "shelve",
+                &|g: &mut Goal| g.message = some("later"),
+                "git.shelve",
+                false,
+            ),
+            (
+                "unshelve",
+                &|g: &mut Goal| g.name = some("s1"),
+                "git.unshelve",
+                false,
+            ),
+            (
+                "drop_shelf",
+                &|g: &mut Goal| g.name = some("s1"),
+                "git.shelf.remove",
+                true,
+            ),
+        ]
+            as [(&str, &dyn Fn(&mut Goal), &str, bool); 12]
+        {
+            assert_eq!(one(goal, f), (command.to_owned(), destroys), "{goal}");
+        }
+        // Without what it needs none is made up.
+        for g in GOALS.iter().filter(|g| {
+            [
+                "reset",
+                "move",
+                "tag",
+                "discard",
+                "shelve",
+                "unshelve",
+                "drop_stash",
+                "take_back",
+            ]
+            .contains(g)
+        }) {
+            assert!(plan(&[Goal::new(g)], &facts()).is_err(), "{g}");
+        }
+        let no = May {
+            push: false,
+            force: true,
+        };
+        let tag = Goal {
+            name: some("v1"),
+            ..Goal::new("push_tag")
+        };
+        assert!(recipe("/r", &[tag], &facts(), no).is_err());
     }
 
     #[test]

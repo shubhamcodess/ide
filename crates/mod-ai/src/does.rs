@@ -130,11 +130,11 @@ pub(crate) struct At {
     pub(crate) production: bool,
 }
 
-fn s<'v>(v: &'v Value, k: &str) -> &'v str {
+pub(crate) fn s<'v>(v: &'v Value, k: &str) -> &'v str {
     v[k].as_str().unwrap_or_default()
 }
 
-fn rows<'v>(v: &'v Value, k: &str) -> &'v [Value] {
+pub(crate) fn rows<'v>(v: &'v Value, k: &str) -> &'v [Value] {
     v[k].as_array().map_or(&[], Vec::as_slice)
 }
 
@@ -196,7 +196,7 @@ fn and_more(out: &mut String, more: usize) {
 }
 
 /// Changes as the text that everybody knows.
-fn patch(files: &[Value]) -> String {
+pub(crate) fn patch(files: &[Value]) -> String {
     let mut out = String::new();
     for f in files {
         let path = s(f, "path");
@@ -260,25 +260,25 @@ impl Do<'_> {
         self.args.get(k).and_then(Value::as_str).unwrap_or_default()
     }
 
-    fn given(&self, k: &str) -> Option<&Value> {
+    pub(crate) fn given(&self, k: &str) -> Option<&Value> {
         self.args.get(k)
     }
 
-    fn yes(&self, k: &str) -> bool {
+    pub(crate) fn yes(&self, k: &str) -> bool {
         self.args.get(k) == Some(&Value::Bool(true))
     }
 
-    fn number(&self, k: &str) -> Option<u64> {
+    pub(crate) fn number(&self, k: &str) -> Option<u64> {
         self.args.get(k).and_then(Value::as_u64)
     }
 
-    fn limit(&self, usual: usize) -> usize {
+    pub(crate) fn limit(&self, usual: usize) -> usize {
         self.number("limit")
             .and_then(|n| usize::try_from(n).ok())
             .map_or(usual, |n| n.clamp(1, 1_000))
     }
 
-    async fn ask(&self, command: &str, params: Value) -> R<Value> {
+    pub(crate) async fn ask(&self, command: &str, params: Value) -> R<Value> {
         self.ctx
             .invoke_as(&self.who, command, params)
             .await
@@ -289,7 +289,7 @@ impl Do<'_> {
     }
 
     /// The project that is meant.
-    fn root(&self) -> R<PathBuf> {
+    pub(crate) fn root(&self) -> R<PathBuf> {
         let first = self.roots.first().ok_or("this session has no folder")?;
         let want = self.text("project");
         if want.is_empty() {
@@ -343,7 +343,7 @@ impl Do<'_> {
 
     /// A path as it is told: below its project, with the project's name when
     /// there are several.
-    fn shown(&self, path: &str) -> String {
+    pub(crate) fn shown(&self, path: &str) -> String {
         for r in &self.roots {
             if let Ok(p) = Path::new(path).strip_prefix(r) {
                 let p = p.to_string_lossy();
@@ -361,7 +361,7 @@ impl Do<'_> {
         self.shown(&Path::new(s(v, "root")).join(s(v, "path")).to_string_lossy())
     }
 
-    fn told(v: Value) -> String {
+    pub(crate) fn told(v: Value) -> String {
         short(tidy(v).to_string())
     }
 
@@ -483,7 +483,7 @@ impl Do<'_> {
                     "include": self.given("files").cloned().unwrap_or(json!([])),
                     "max_results": self.limit(200),
                     "max_per_file": 40,
-                    "roots": self.roots,
+                    "roots": if self.text("project").is_empty() { self.roots.clone() } else { vec![self.root()?] },
                 }),
             )
             .await?;
@@ -778,6 +778,9 @@ impl Do<'_> {
             let v = self.ask("pulls.list", json!({ "roots": [root] })).await?;
             return Ok(Self::told(v["repos"].clone()));
         };
+        if self.yes("changes") {
+            return self.pull_changes(number).await;
+        }
         let one = json!({ "root": root, "number": number });
         let (page, threads) = tokio::join!(
             self.ask("pulls.get", one.clone()),
@@ -790,7 +793,8 @@ impl Do<'_> {
         Ok(Self::told(json!({
             "pull": page["pull"],
             "problem": page["problem"],
-            "threads": threads.ok().map(|t| t["threads"].clone()),
+            "threads": threads.as_ref().ok().map(|t| t["threads"].clone()),
+            "waiting_to_be_sent": threads.ok().map(|t| t["drafts"].clone()),
         })))
     }
 
@@ -2288,6 +2292,12 @@ impl Do<'_> {
             "git_log" => self.git_log().await,
             "git_show" => self.git_show().await,
             "git_blame" => self.git_blame().await,
+            "git_look" => self.git_look().await,
+            "git_solve" => self.git_solve().await,
+            "git_bisect" => self.git_bisect().await,
+            "local_history" => self.local_history().await,
+            "local_history_restore" => self.local_history_restore().await,
+            "pull_request_note" => self.pull_note().await,
             "git_commit" => self.git_commit().await,
             "git_push" => {
                 let v = self
@@ -2447,7 +2457,7 @@ impl Do<'_> {
     }
 }
 
-fn name_of(p: &Path) -> String {
+pub(crate) fn name_of(p: &Path) -> String {
     p.file_name()
         .map_or_else(|| p.to_string_lossy(), |n| n.to_string_lossy())
         .into_owned()

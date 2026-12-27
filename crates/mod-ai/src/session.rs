@@ -198,6 +198,9 @@ pub enum What {
         /// A skill to add: its folder and files, to be read before the answer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         skill: Option<Value>,
+        /// A plan for Git: its steps, to be seen before the answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git: Option<Value>,
     },
     /// A turn came to its end.
     Ended {
@@ -1625,6 +1628,7 @@ impl Store {
                     ours: call["ours"] == true,
                     plan: call["plan"] == true,
                     skill: call.get("skill").filter(|s| s.is_object()).cloned(),
+                    git: call.get("git").filter(|s| s.is_object()).cloned(),
                 },
                 rev,
             );

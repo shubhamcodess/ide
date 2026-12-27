@@ -172,6 +172,15 @@ const GIT_MODEL: &str = "ai.git.model";
 /// Whether a plan may push, and whether it may replace commits on a server.
 const GIT_PUSH: &str = "ai.git.push";
 const GIT_FORCE: &str = "ai.git.force";
+
+/// What the settings let a plan do.
+pub(crate) fn git_may(ctx: &ModuleContext) -> May {
+    let yes = |key: &str| ctx.setting(key) != Some(json!(false));
+    May {
+        push: yes(GIT_PUSH),
+        force: yes(GIT_FORCE),
+    }
+}
 /// Who turns words in a terminal into a command: an account, or `rules` for none.
 const TERM_AGENT: &str = "ai.terminal.agent";
 /// For each account its `model` (nothing: the quickest, [`USUAL_MODEL`]: the
@@ -220,7 +229,7 @@ pub(crate) struct Inner {
     /// What each account said of its plan, and when.
     used: Mutex<HashMap<String, (Instant, Value)>>,
     asking: tokio::sync::Mutex<()>,
-    plans: Plans,
+    pub(crate) plans: Plans,
     /// Questions about tools of the IDE.
     pub(crate) asks: Asks,
     /// Commit messages being written, by repository, to stop them.
@@ -2321,16 +2330,12 @@ impl Inner {
             &root,
             "a plan for this repository is being made",
         )?;
-        let yes = |key: &str| ctx.setting(key) != Some(json!(false));
         let mut want = Wanted {
             root: q.root.clone(),
             goals: Vec::new(),
             by: None,
             note: None,
-            may: May {
-                push: yes(GIT_PUSH),
-                force: yes(GIT_FORCE),
-            },
+            may: git_may(ctx),
         };
         let now = facts(ctx, &q.root).await?;
         if let Some(op) = &now.in_progress {
@@ -2817,6 +2822,11 @@ impl Module for AiModule {
                     "db.*",
                     "kube.*",
                     "history.*",
+                    "localhistory.deleted",
+                    "localhistory.timeline",
+                    "localhistory.version",
+                    // Only to bring a version of the local history back.
+                    "file.write",
                     "terminal.*",
                     // Servers of others (ADR-0104).
                     "mcp.handed",

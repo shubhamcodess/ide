@@ -100,6 +100,18 @@ pub fn stop_of(answer: &Value) -> Option<Value> {
             "next": "solve the files, then ai.git.continue",
         }));
     }
+    // A shelf that clashes is brought back with its marks, and kept as well.
+    if answer.get("kept").is_some()
+        && answer["conflicts"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty())
+    {
+        return Some(json!({
+            "kind": "clashes",
+            "conflicts": answer.get("conflicts"),
+            "next": "solve the files, then ai.git.continue",
+        }));
+    }
     if answer.get("rejected").and_then(Value::as_bool) == Some(true) {
         return Some(json!({
             "kind": "rejected",
@@ -164,16 +176,27 @@ async fn look_up(ctx: &ModuleContext, root: &str, goals: &[Goal], f: &mut Facts)
         let Ok(log) = ctx.invoke("git.log", ask).await else {
             continue;
         };
-        let c = &log["commits"][0];
-        if let Some(sha) = c["sha"].as_str() {
-            let known = Known {
-                sha: sha.to_owned(),
-                subject: c["subject"].as_str().unwrap_or_default().to_owned(),
-                merge: c["parents"].as_array().is_some_and(|p| p.len() > 1),
-            };
-            f.commits.insert(rev, known);
+        if let Some(k) = known(&log["commits"][0]) {
+            f.commits.insert(rev, k);
         }
     }
+    if goals.iter().any(|g| g.goal == "rework") {
+        let ask = json!({ "root": root, "limit": LAST });
+        let log = ctx.invoke("git.log", ask).await.unwrap_or(Value::Null);
+        let all = log["commits"].as_array().into_iter().flatten();
+        f.last = all.filter_map(known).collect();
+    }
+}
+
+/// How far back commits can be reworked.
+const LAST: usize = 100;
+
+fn known(c: &Value) -> Option<Known> {
+    Some(Known {
+        sha: c["sha"].as_str()?.to_owned(),
+        subject: c["subject"].as_str().unwrap_or_default().to_owned(),
+        merge: c["parents"].as_array().is_some_and(|p| p.len() > 1),
+    })
 }
 
 /// What to plan, and how it came about.

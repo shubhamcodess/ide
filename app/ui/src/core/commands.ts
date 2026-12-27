@@ -973,6 +973,12 @@ export function commands(): Command[] {
       id: "git.agent",
       title: "Ask Git: say what is to happen",
       category: "Git",
+      run: () => void withRepo((root) => void import("./skills").then((s) => void s.askGit(root))),
+    },
+    {
+      id: "git.words",
+      title: "Plan Git steps without an agent",
+      category: "Git",
       run: () =>
         void withRepo((root) => void import("./gitAgent").then((g) => g.openGitAgent(root))),
     },

@@ -404,7 +404,7 @@ impl Lent<'_> {
         step: Option<&str>,
         title: &str,
         keep: Option<(String, String)>,
-        look: Option<Value>,
+        look: Option<(&str, Value)>,
     ) -> Result<bool, String> {
         let nobody = || {
             Err(format!(
@@ -424,10 +424,12 @@ impl Lent<'_> {
             options.push(option("allow_always", "Allow for this session"));
         }
         options.push(option("reject_once", "Refuse"));
-        let call = json!({
+        let mut call = json!({
             "toolCallId": step, "title": title, "kind": tool.step(), "rawInput": args, "ours": true,
-            "skill": look,
         });
+        if let Some((what, look)) = look {
+            call[what] = look;
+        }
         let picked = self
             .asks
             .put(self.ctx, self.store, chat, &self.who.agent, &call, &options)
@@ -441,6 +443,165 @@ impl Lent<'_> {
                 Ok(true)
             }
             _ => Ok(false),
+        }
+    }
+
+    /// Lets a look go into a repository beside those of the session: another
+    /// worktree of one is the same repository, others the person agrees to once.
+    async fn reach(
+        &self,
+        tool: &Tool,
+        work: &mut Do<'_>,
+        args: &Map<String, Value>,
+        step: Option<&str>,
+    ) -> Result<(), String> {
+        let plans = tool.name == "git_plan";
+        if !(plans || (tool.need == Need::Free && matches!(tool.group, "git" | "code"))) {
+            return Ok(());
+        }
+        let Some(o) = work.other().await else {
+            return Ok(());
+        };
+        let path = o.path.display().to_string();
+        let key = self.who.chat.clone().map(|c| (c, format!("read {path}")));
+        // A plan is asked about in any case, with the name of its repository.
+        if !o.worktree
+            && !plans
+            && !key
+                .as_ref()
+                .is_some_and(|k| lock(&self.asks.kept).contains(k))
+        {
+            let title = format!(
+                "Read the repository {} as well, for the rest of this session. It is not one of its folders.\n{path}",
+                o.name
+            );
+            if !self.ask(tool, args, step, &title, None, None).await? {
+                return Err(format!("The person does not want `{}` to be read.", o.name));
+            }
+            if let Some(k) = key {
+                lock(&self.asks.kept).insert(k);
+            }
+        }
+        work.roots.push(o.path);
+        Ok(())
+    }
+
+    /// A plan for Git: made, shown, and run to its end or to a stop.
+    async fn git_plan(
+        &self,
+        tool: &Tool,
+        args: &Map<String, Value>,
+        work: &Do<'_>,
+        step: Option<&str>,
+    ) -> Result<String, String> {
+        const NO: &str = "The person refused this. Do not try it in another way; go on without it or ask them what they want.";
+        let said = |e: plugin_sdk::PluginError| match e {
+            plugin_sdk::PluginError::Failed(m) => m,
+            e => e.to_string(),
+        };
+        let (ctx, plans) = (self.ctx, &self.inner.plans);
+        let root = work.root()?;
+        let at = root.to_string_lossy().into_owned();
+        let name = crate::does::name_of(&root);
+        let waits = plans
+            .list()
+            .into_iter()
+            .find(|p| p["root"] == at.as_str())
+            .filter(|p| matches!(p["state"].as_str(), Some("stopped" | "failed")));
+        let does = args.get("do").and_then(Value::as_str).unwrap_or("run");
+        let mut plan = if does == "run" {
+            if let Some(p) = &waits
+                && p["state"] == "stopped"
+            {
+                return Err(format!(
+                    "“{}” has stopped and waits: do continue or abort first",
+                    crate::does::s(p, "summary")
+                ));
+            }
+            let goals = args.get("steps").cloned().ok_or("`steps` is missing")?;
+            let goals: Vec<crate::git_goals::Goal> =
+                serde_json::from_value(goals).map_err(|e| format!("`steps`: {e}"))?;
+            if goals.iter().any(|g| g.goal == "split") {
+                return Err(
+                    "make one `commit` step for each part, with its message and `paths`".to_owned(),
+                );
+            }
+            let want = crate::git_agent::Wanted {
+                root: at.clone(),
+                goals,
+                by: Some(self.who.agent.clone()),
+                note: None,
+                may: crate::module::git_may(ctx),
+            };
+            let mut p = plans.propose(ctx, want).await.map_err(said)?;
+            let id = crate::does::s(&p, "id").to_owned();
+            p["repository"] = json!(name);
+            let title = format!("In {name}: {}", crate::git_tools::plan_says(&p));
+            let yes = self
+                .ask(tool, args, step, &title, None, Some(("git", p)))
+                .await;
+            if yes != Ok(true) {
+                let _ = plans.cancel(ctx, &id, false).await;
+                return Err(yes.err().unwrap_or_else(|| NO.to_owned()));
+            }
+            plans.confirm(ctx, &id).await.map_err(said)?;
+            ran(plans.run(ctx, &id).await, plans, &id)?
+        } else {
+            let says = match does {
+                "continue" => "Go on",
+                "skip" => "Leave this commit out and go on",
+                _ => "Give it up and go back to before",
+            };
+            let what = waits
+                .as_ref()
+                .map_or("what is half done", |p| crate::does::s(p, "summary"));
+            let title = format!("In {name}: {what}\n{says}");
+            if !self.ask(tool, args, step, &title, None, None).await? {
+                return Err(NO.to_owned());
+            }
+            let id = waits.as_ref().map(|p| crate::does::s(p, "plan").to_owned());
+            match (does, id) {
+                ("continue", Some(id)) => ran(plans.resume(ctx, &id, false).await, plans, &id)?,
+                ("abort", Some(id)) => {
+                    plans.cancel(ctx, &id, true).await.map_err(said)?;
+                    return Ok(
+                        "It is given up; the repository is as before the step that stopped."
+                            .to_owned(),
+                    );
+                }
+                (_, id) => {
+                    let command = format!("git.{does}");
+                    let q = json!({ "root": at, "confirm": true });
+                    let v = work.ask(&command, q).await?;
+                    if v["stopped"] == true || id.is_none() {
+                        return Ok(Do::told(v));
+                    }
+                    // The plan sees that its step is over, and goes on.
+                    let id = id.unwrap_or_default();
+                    ran(plans.resume(ctx, &id, false).await, plans, &id)?
+                }
+            }
+        };
+        loop {
+            let id = crate::does::s(&plan, "id").to_owned();
+            if plan["state"] == "confirmed" {
+                plan = ran(plans.run(ctx, &id).await, plans, &id)?;
+                continue;
+            }
+            // What the plan could not know is asked when it turns up.
+            if plan["stop"]["kind"] == "confirm_required" {
+                let title = format!("In {name}: {}", crate::git_tools::plan_asks(&plan["stop"]));
+                let yes = self.ask(tool, args, step, &title, None, None).await;
+                if yes != Ok(true) {
+                    let _ = plans.cancel(ctx, &id, false).await;
+                    return Err(yes
+                        .err()
+                        .unwrap_or_else(|| format!("{NO} The steps before it did run.")));
+                }
+                plan = ran(plans.resume(ctx, &id, true).await, plans, &id)?;
+                continue;
+            }
+            return Ok(crate::git_tools::plan_told(&plan));
         }
     }
 
@@ -482,6 +643,12 @@ impl Lent<'_> {
                 .map_or_else(Vec::new, |c| self.asks.logs.terminals(c)),
             logs: &self.asks.logs,
         };
+        self.reach(tool, &mut work, &args, q.step.as_deref())
+            .await?;
+        // A project that is none of the session is not first asked about.
+        if args.get("project").is_some_and(Value::is_string) {
+            work.root()?;
+        }
         let at = work.at(tool.group).await?;
         let mut need = tool.need;
         note.at = at.as_ref().map(|a| a.name.clone()).unwrap_or_default();
@@ -526,6 +693,15 @@ impl Lent<'_> {
         } else {
             None
         };
+        if tool.name == "git_plan" {
+            note.by = "person";
+            return self.git_plan(tool, &args, &work, q.step.as_deref()).await;
+        }
+        let ready = if tool.name == "pull_request_act" {
+            Some(work.pull_ready().await?)
+        } else {
+            None
+        };
         // A look is allowed for a connection, an act for itself.
         let what = match need {
             Need::Look => format!("look {} {}", tool.group, note.at),
@@ -565,6 +741,9 @@ impl Lent<'_> {
             if let Some(o) = &offered {
                 title.clone_from(&o.shown);
             }
+            if let Some(r) = &ready {
+                title.clone_from(&r.shown);
+            }
             let keep = keep.filter(|_| need != Need::Always && rules.says != Some(Does::Ask));
             if !self
                 .ask(
@@ -573,7 +752,7 @@ impl Lent<'_> {
                     q.step.as_deref(),
                     &title,
                     keep,
-                    offered.as_ref().map(crate::skills::Offered::look),
+                    offered.as_ref().map(|o| ("skill", o.look())),
                 )
                 .await?
             {
@@ -583,6 +762,9 @@ impl Lent<'_> {
         }
         if let Some(o) = offered {
             return crate::skills::add(self.ctx, o).await;
+        }
+        if let Some(r) = ready {
+            return work.pull_do(r).await;
         }
         if tool.name == "terminal_run" {
             self.terminal_for(&mut work).await?;
@@ -668,6 +850,21 @@ impl Lent<'_> {
         work.args.insert("terminal".to_owned(), json!(id));
         Ok(())
     }
+}
+
+/// A plan after it moved; one whose step failed is told as it stands.
+fn ran(
+    r: Result<Value, plugin_sdk::PluginError>,
+    plans: &crate::git_agent::Plans,
+    id: &str,
+) -> Result<Value, String> {
+    r.or_else(|e| {
+        plans
+            .get(id)
+            .ok()
+            .filter(|p| p["state"] == "failed")
+            .ok_or_else(|| e.to_string())
+    })
 }
 
 fn host_line(at: &str) -> String {

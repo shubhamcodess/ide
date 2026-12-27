@@ -33,6 +33,7 @@ mod does;
 mod files;
 pub mod git_agent;
 pub mod git_goals;
+mod git_tools;
 mod hooks;
 pub mod instructions;
 pub mod kinds;

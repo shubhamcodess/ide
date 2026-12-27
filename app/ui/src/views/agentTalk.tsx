@@ -86,6 +86,7 @@ import { AgentMark } from "./agentMark";
 import { StillRuns } from "./agentTerminal";
 import { PieceChip } from "./agentWith";
 import { fileKind } from "./fileKinds";
+import { GitSteps } from "./gitSteps";
 import { SkillFiles } from "./skillFiles";
 import { SwarmPlan } from "./swarm";
 
@@ -115,12 +116,31 @@ export function Question(props: { q: Asked; chat: string; agent: string }) {
           <span class="strong">{nameOf(props.agent)}</span>{" "}
           {props.q.plan
             ? "has a plan for a swarm"
-            : props.q.ours
-              ? "wants to use this app"
-              : wantsTo(step()?.tool)}
+            : props.q.git
+              ? "has a plan for Git"
+              : props.q.ours
+                ? "wants to use this app"
+                : wantsTo(step()?.tool)}
         </span>
       </p>
-      <Show when={props.q.plan} fallback={<pre class="agent-ask-what selectable">{what()}</pre>}>
+      <Show
+        when={props.q.plan}
+        fallback={
+          <Show when={props.q.git} fallback={<pre class="agent-ask-what selectable">{what()}</pre>}>
+            {(g) => (
+              <section class="agent-ask-git scroll" aria-label="What Git is to do">
+                <p>
+                  <span class="strong">{g().summary}</span>
+                  <span class="meta">
+                    {[g().repository, g().branch].filter(Boolean).join(", ")}
+                  </span>
+                </p>
+                <GitSteps steps={g().steps} />
+              </section>
+            )}
+          </Show>
+        }
+      >
         <SwarmPlan chat={props.chat} title={props.q.title} />
       </Show>
       <Show when={props.q.skill}>
