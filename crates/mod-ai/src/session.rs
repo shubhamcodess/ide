@@ -719,6 +719,19 @@ pub(crate) const PAST: &str = "What was said in this session before";
 pub(crate) const INSIDE: &str = "The person asks from inside the file";
 pub(crate) const WHERE: &str = "This session works in these folders";
 
+pub(crate) const LOGS: &str = "Attached logs";
+
+/// It names what was attached, such as `PayApp.java:`, not what was asked.
+fn piece_in(items: &[Item], title: &str) -> bool {
+    items.iter().any(|i| match &i.what {
+        What::Said { pieces, .. } => pieces
+            .iter()
+            .filter_map(|p| title.trim().strip_prefix(&p.title))
+            .any(|rest| rest.starts_with(':') || rest.starts_with(" (`")),
+        _ => false,
+    })
+}
+
 fn ours_in(title: &str) -> bool {
     let t = title.trim_start_matches(|c: char| !c.is_alphanumeric());
     // What was attached, as some agents write it before the words.
@@ -727,6 +740,7 @@ fn ours_in(title: &str) -> bool {
         PAST,
         INSIDE,
         WHERE,
+        LOGS,
         "Resource link: ",
         "Embedded resource",
     ]
@@ -1338,6 +1352,7 @@ impl Store {
                         && !c.about.named
                         && !t.trim().is_empty()
                         && !ours_in(t)
+                        && !piece_in(&c.items, t)
                     {
                         c.about.title = title_of(t);
                     }
@@ -2059,7 +2074,17 @@ mod tests {
         assert!(ours_in(
             "[Resource link: file:///pretend/shop/Prices.java] rep"
         ));
+        assert!(ours_in("Attached logs:"));
         assert!(!ours_in("Repair the prices"));
+        let mut c = Chat::default();
+        c.push(
+            serde_json::from_value(json!({"kind":"said","who":"person","text":"why?","pieces":[{"title":"Till.kt","text":"x"}]}))
+                .unwrap(),
+            1,
+        );
+        assert!(piece_in(&c.items, "Till.kt: fun main()"));
+        assert!(piece_in(&c.items, "Till.kt (`src/Till.kt`, lines 1 to 9):"));
+        assert!(!piece_in(&c.items, "Till fails at the start"));
         let s: Shot = serde_json::from_value(json!("a.png")).unwrap();
         assert_eq!((s.name.as_str(), s.file.as_str()), ("a.png", ""));
         let s: Shot =

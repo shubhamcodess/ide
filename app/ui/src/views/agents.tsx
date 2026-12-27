@@ -76,6 +76,7 @@ import { FileIcon } from "../kit/fileIcons";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
+import { keyWords } from "../shell/RunPanel";
 import { Sessions, StateSign } from "./agentList";
 import { AgentMark } from "./agentMark";
 import { Passes } from "./agentPasses";
@@ -269,6 +270,7 @@ function Page() {
       <header class="agent-head">
         <ToList />
         <h2 class="truncate grow">{now()[0]}</h2>
+        <Anew />
         <button
           type="button"
           class="icon-btn"
@@ -351,6 +353,23 @@ function ToList() {
         }}
       >
         <Icon name="panelLeft" size={15} />
+      </button>
+    </Show>
+  );
+}
+
+/** Beside the list there is one already; without it, this is the way to begin anew. */
+function Anew() {
+  return (
+    <Show when={!railed()}>
+      <button
+        type="button"
+        class="icon-btn"
+        title={`New session${keyWords("agents.new")}`}
+        aria-label="New session"
+        onClick={newSession}
+      >
+        <Icon name="plus" size={15} />
       </button>
     </Show>
   );
@@ -487,6 +506,9 @@ function Open(props: { s: Session; at: number }) {
           >
             <Icon name="target" size={15} />
           </button>
+        </Show>
+        <Show when={props.at === 0}>
+          <Anew />
         </Show>
         <button
           type="button"

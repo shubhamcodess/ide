@@ -918,3 +918,19 @@ test("a terminal goes to the chat by its button or by dragging its tab", async (
   // It stays where it was.
   await expect(page.getByRole("tab", { name: "server" })).toBeVisible();
 });
+
+test("a new session is begun from the top, without the list", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.chat({ title: "Repair the prices" });
+  await openWith(page, daemon);
+  await page.evaluate(async () => {
+    const { openSession } = await import("/src/core/agents.ts" as string);
+    openSession("c1");
+  });
+  const one = page.getByRole("region", { name: "The session", exact: true });
+  await expect(one.getByRole("heading", { name: "Repair the prices" })).toBeVisible();
+  await page.getByRole("button", { name: "Hide the sessions" }).click();
+  await one.getByRole("button", { name: "New session" }).click();
+  await expect(one.getByRole("heading", { name: "Repair the prices" })).toHaveCount(0);
+  await expect(page.getByText("What shall be done?")).toBeVisible();
+});

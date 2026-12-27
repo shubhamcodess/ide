@@ -1279,7 +1279,7 @@ impl Inner {
             Some(text) => {
                 let mut say = say.clone();
                 say.pieces.push(Piece {
-                    title: "Attached logs".to_owned(),
+                    title: crate::session::LOGS.to_owned(),
                     text,
                     at: None,
                 });
