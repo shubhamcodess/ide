@@ -1585,6 +1585,10 @@ section.live,
 .say-piece .meta {
   flex: none;
 }
+.say-piece .say-bad {
+  flex: none;
+  color: var(--c-danger);
+}
 .say-piece .meta.truncate {
   flex: 0 1 auto;
 }

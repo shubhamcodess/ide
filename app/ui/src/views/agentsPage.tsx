@@ -610,6 +610,59 @@ export function AgentsPage(props: {
         </Line>
       </Group>
 
+      <Group title="Logs of running applications">
+        <Line
+          title="An agent attaches them by itself"
+          says="So that it can read the output of what runs here, by name or port. It only reads. You can always attach and take off yourself."
+          locked={props.locked("ai.logs.attach")}
+        >
+          <Select
+            label="An agent attaches them by itself"
+            off={props.locked("ai.logs.attach")}
+            value={String(props.read("ai.logs.attach") ?? "apps")}
+            options={[
+              {
+                value: "apps",
+                label: "Applications of its projects",
+                about: "It asks first for any other terminal",
+              },
+              { value: "ask", label: "Only after asking" },
+              { value: "never", label: "Never, only I attach them" },
+            ]}
+            onChange={(v) => void save("ai.logs.attach", v)}
+          />
+        </Line>
+        <Line
+          title="Tell the agent about new errors"
+          says="Of the logs attached to its session. By itself, it looks for the cause and changes nothing; then it waits until you say something."
+          locked={props.locked("ai.logs.tell")}
+        >
+          <Select
+            label="Tell the agent about new errors"
+            off={props.locked("ai.logs.tell")}
+            value={String(props.read("ai.logs.tell") ?? "no")}
+            options={[
+              { value: "no", label: "No, only show me" },
+              { value: "next", label: "With my next message" },
+              { value: "itself", label: "By itself, once" },
+            ]}
+            onChange={(v) => void save("ai.logs.tell", v)}
+          />
+        </Line>
+        <Line
+          title="Hide secrets in logs"
+          says="Passwords, tokens, keys and the like are blanked out before an agent reads a log or a terminal. It goes by their looks and can miss some."
+          locked={props.locked("ai.logs.hide")}
+        >
+          <OnOff
+            label="Hide secrets in logs"
+            on={props.read("ai.logs.hide") !== false}
+            off={props.locked("ai.logs.hide")}
+            set={(on) => void save("ai.logs.hide", on)}
+          />
+        </Line>
+      </Group>
+
       <Group title="Sessions">
         <Line
           title="Keep sessions"

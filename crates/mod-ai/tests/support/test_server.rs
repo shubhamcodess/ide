@@ -278,7 +278,12 @@ fn acp() {
                 let next = Arc::clone(&next);
                 std::thread::spawn(move || {
                     let session = msg["params"]["sessionId"].as_str().unwrap().to_owned();
-                    let blocks = msg["params"]["prompt"].as_array().unwrap().clone();
+                    let mut blocks = msg["params"]["prompt"].as_array().unwrap().clone();
+                    // What goes along of attached logs is not what is said.
+                    blocks.retain(|b| {
+                        let t = b["text"].as_str().unwrap_or_default();
+                        !t.contains("Logs of running applications attached")
+                    });
                     let mut text = blocks.last().unwrap()["text"].as_str().unwrap().to_owned();
                     // Told how to suggest in a block before the question.
                     let first = blocks[0]["text"].as_str().unwrap_or_default();

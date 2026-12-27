@@ -19,6 +19,7 @@ use crate::hooks::{self, On};
 use crate::instructions;
 use crate::kinds::{self, Vendor};
 use crate::line::{self, Line};
+use crate::logs::{Attach, Named, Tell};
 use crate::past::{Asked, Past};
 use crate::peer::{fail, lock, millis};
 use crate::providers::{self, Kind, Provider};
@@ -56,6 +57,8 @@ pub const COMMANDS: &[&str] = &[
     "ai.tools.call",
     "ai.terminal.lend",
     "ai.terminal.lent",
+    "ai.logs",
+    "ai.logs.attach",
     "ai.hook",
     "ai.chat.authenticate",
     "ai.chat.start",
@@ -223,6 +226,8 @@ struct Inner {
     bridge: Mutex<Option<Vec<String>>>,
     idle_override: Mutex<Option<Duration>>,
     reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Looks after attached logs, while there are any.
+    watcher: Mutex<Option<tokio::task::JoinHandle<()>>>,
     wake: tokio::sync::Notify,
 }
 
@@ -266,6 +271,7 @@ impl Default for AiModule {
                 bridge: Mutex::new(None),
                 idle_override: Mutex::new(None),
                 reaper: Mutex::new(None),
+                watcher: Mutex::new(None),
                 wake: tokio::sync::Notify::new(),
             }),
         }
@@ -357,6 +363,9 @@ struct ChatStart {
     pieces: Vec<Piece>,
     #[serde(default)]
     pictures: Vec<Picture>,
+    /// Logs it may read from its first words on.
+    #[serde(default)]
+    logs: Vec<Named>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1265,7 +1274,19 @@ impl Inner {
         if self.store.see(chat, |c| c.stop) == Some(true) {
             return Ok((None, json!("cancelled")));
         }
-        let stop = agent.prompt(chat, say).await;
+        let stop = match self.asks.logs.along(chat, Tell::of(ctx)) {
+            // Only the agent reads it; the conversation shows what was said.
+            Some(text) => {
+                let mut say = say.clone();
+                say.pieces.push(Piece {
+                    title: "Attached logs".to_owned(),
+                    text,
+                    at: None,
+                });
+                agent.prompt(chat, &say).await
+            }
+            None => agent.prompt(chat, say).await,
+        };
         agent.looked(chat).await;
         let stop = match stop {
             Ok(s) => self.mended(ctx, &agent, chat, s).await,
@@ -1308,6 +1329,35 @@ impl Inner {
                     .flatten();
             }
         });
+    }
+
+    /// Looks after attached logs as long as there are any.
+    fn watch_logs(self: &Arc<Self>, ctx: &ModuleContext) {
+        const PACE: std::time::Duration = std::time::Duration::from_secs(2);
+        if !self.asks.logs.to_watch() {
+            return;
+        }
+        let (me, ctx) = (Arc::clone(self), ctx.clone());
+        let work = tokio::spawn(async move {
+            let logs = &me.asks.logs;
+            while logs.look(&ctx).await {
+                if Tell::of(&ctx) == Tell::Itself {
+                    for (chat, text) in logs.to_tell() {
+                        let free = me.take(&ctx, &chat).is_ok();
+                        logs.went(&chat, free);
+                        if free {
+                            let say = Say {
+                                text,
+                                ..Say::default()
+                            };
+                            me.go(&ctx, chat, say);
+                        }
+                    }
+                }
+                tokio::time::sleep(PACE).await;
+            }
+        });
+        *lock(&self.watcher) = Some(work);
     }
 
     fn cancel(&self, chat: &str) -> Result<Value, PluginError> {
@@ -2699,6 +2749,7 @@ impl Module for AiModule {
                     "ai.agent.wrote",
                     "ai.agent.ran",
                     "ai.agent.terminal",
+                    "ai.logs.changed",
                     "ai.agent.tool",
                     "ai.agent.permission",
                     "ai.agent.kept",
@@ -2832,16 +2883,38 @@ impl Module for AiModule {
             }
             "ai.tools" => Ok(serve::groups(ctx)),
             "ai.tools.list" => Ok(serve::list(ctx, &inner.store, &params(p)?)),
-            "ai.terminal.lend" => {
-                let l: serve::Lend = params(p)?;
-                if inner.store.see(&l.chat, |_| ()).is_none() {
-                    return Err(fail(format!("no session `{}`", l.chat)));
+            // A terminal by its number is attached as any other log.
+            "ai.logs.attach" | "ai.terminal.lend" => {
+                let a: Attach = params(p)?;
+                if inner.store.see(&a.chat, |_| ()).is_none() {
+                    return Err(fail(format!("no session `{}`", a.chat)));
                 }
-                inner.asks.lend(&l);
-                Ok(inner.asks.all_lent())
+                let logs = &inner.asks.logs;
+                if a.on {
+                    logs.add(&a.chat, a.log.one()).map_err(fail)?;
+                } else {
+                    logs.drop(&a.chat, &a.log.which);
+                }
+                logs.told(ctx);
+                inner.watch_logs(ctx);
+                Ok(if command == "ai.logs.attach" {
+                    json!({ "logs": logs.all() })
+                } else {
+                    logs.lent()
+                })
             }
-            "ai.terminal.lent" => Ok(inner.asks.all_lent()),
-            "ai.tools.call" => Ok(serve::call(ctx, &inner.store, &inner.asks, params(p)?).await),
+            "ai.logs" => Ok(json!({ "logs": inner.asks.logs.all() })),
+            "ai.terminal.lent" => Ok(inner.asks.logs.lent()),
+            "ai.tools.call" => {
+                let was = inner.asks.logs.all();
+                let v = serve::call(ctx, &inner.store, &inner.asks, params(p)?).await;
+                // What it has read is not new any more.
+                if inner.asks.logs.all() != was {
+                    inner.asks.logs.told(ctx);
+                }
+                inner.watch_logs(ctx);
+                Ok(v)
+            }
             "ai.hook" => {
                 let mut q: Before = params(p)?;
                 if let Some(ours) = inner.store.known(&q.session) {
@@ -2920,8 +2993,17 @@ impl Module for AiModule {
                 let text = q.text.take().filter(|t| !t.trim().is_empty());
                 let pieces = std::mem::take(&mut q.pieces);
                 let pictures = std::mem::take(&mut q.pictures);
+                let logs = std::mem::take(&mut q.logs);
                 let started = inner.start_chat(ctx, q).await?;
                 let chat = started["chat"].as_str().unwrap_or_default().to_owned();
+                if !logs.is_empty() {
+                    for l in logs {
+                        // More than a session may have are left out.
+                        let _ = inner.asks.logs.add(&chat, l.one());
+                    }
+                    inner.asks.logs.told(ctx);
+                    inner.watch_logs(ctx);
+                }
                 if let Some(text) = text {
                     if let Err(e) = inner.take(ctx, &chat) {
                         inner.store.forget(&chat);
@@ -2941,6 +3023,7 @@ impl Module for AiModule {
             }
             "ai.chat.send" => {
                 let q: ChatSend = params(p)?;
+                inner.asks.logs.spoke(&q.chat);
                 if !q.wait {
                     let waits = inner
                         .store
@@ -3243,6 +3326,10 @@ impl Module for AiModule {
     async fn deactivate(&self) {
         if let Some(r) = lock(&self.inner.reaper).take() {
             r.abort();
+        }
+        if let Some(w) = lock(&self.inner.watcher).take() {
+            w.abort();
+            self.inner.asks.logs.unwatched();
         }
         self.inner.stop_all().await;
     }

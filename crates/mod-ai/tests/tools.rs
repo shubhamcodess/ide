@@ -320,7 +320,7 @@ async fn a_session_reads_only_the_terminals_it_was_lent() {
     .await;
 
     let (text, _) = use_tool(&k, &chat, "terminals", json!({})).await;
-    assert!(text.contains("No terminal is lent"), "{text}");
+    assert!(text.contains("No terminal is attached"), "{text}");
     let (_, failed) = use_tool(&k, &chat, "terminal_read", json!({ "terminal": mine })).await;
     assert!(failed);
 
@@ -335,7 +335,7 @@ async fn a_session_reads_only_the_terminals_it_was_lent() {
     .await;
     assert!(!text.contains('\u{1b}'), "{text:?}");
     let (text, failed) = use_tool(&k, &chat, "terminal_read", json!({ "terminal": other })).await;
-    assert!(failed && text.contains("not lent"), "{text}");
+    assert!(failed && text.contains("not attached"), "{text}");
     // Typing asks each time, whatever is set; here there is nobody.
     let run = json!({ "command": "touch made" });
     let (text, failed) = use_tool(&k, &chat, "terminal_run", run).await;

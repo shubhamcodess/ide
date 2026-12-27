@@ -2089,6 +2089,7 @@
 }
 .run-main .run-name {
   flex: 0 1 auto;
+  min-width: 5ch;
   margin-left: var(--sp-2);
   font-weight: 600;
 }

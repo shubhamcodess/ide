@@ -130,8 +130,24 @@ export function nowUsed() {
   setUsed(true);
 }
 
-/** Terminals that sessions may read, by session, as last heard. */
-export const [lent, setLent] = createSignal<Record<string, number[]>>({});
+/** The log of an application, or a terminal, that a session reads by itself (ADR-0112). */
+export interface AgentLog {
+  run?: string;
+  terminal?: number;
+  name: string;
+  by_agent?: boolean;
+  state?: string;
+  /** New ones since the agent looked last. */
+  errors?: number;
+  last_error?: string;
+}
+/** By session, as last heard; "" has those picked for the next new one. */
+export const [logs, setLogs] = createSignal<Record<string, AgentLog[]>>({});
+export const sameLog = (a: AgentLog, b: AgentLog) => a.run === b.run && a.terminal === b.terminal;
+/** The session one is in, once the agents were opened; "" is a new one. */
+export const [sessionAt, setSessionAt] = createSignal<() => string>(() => "");
+/** Whether the session one is in has this log. */
+export const hasLog = (l: AgentLog) => !!logs()[sessionAt()()]?.some((x) => sameLog(x, l));
 
 // --- their place in the window -----------------------------------------------------
 

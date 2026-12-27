@@ -49,6 +49,10 @@ env = {{ AI_TEST_LOG = {log} }}
 }
 
 pub async fn start(base: &Path) -> Kernel {
+    start_with(base, Vec::new()).await
+}
+
+pub async fn start_with(base: &Path, extra: Vec<Arc<dyn plugin_sdk::Module>>) -> Kernel {
     let mut c = KernelConfig::new(Paths::under(base.join("home")));
     c.secrets = Arc::new(MemoryStore::default());
     c.api_enabled = false;
@@ -62,6 +66,7 @@ pub async fn start(base: &Path) -> Kernel {
         mod_terminal::TerminalModule::bundle(),
         mod_ai::AiModule::bundle(),
     ];
+    c.modules.extend(extra);
     c.projectors = projectors;
     Kernel::start(c).await.unwrap()
 }

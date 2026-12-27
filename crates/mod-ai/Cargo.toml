@@ -13,6 +13,7 @@ core-lsp.workspace = true
 core-product.workspace = true
 mod-toolchains.workspace = true
 plugin-sdk.workspace = true
+regex.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -15,8 +15,10 @@ import {
   Show,
   Switch,
 } from "solid-js";
+import { failed } from "../core/access";
 import { signIn, who } from "../core/accounts";
 import { standing } from "../core/accountText";
+import { attach as attachLog, followLogs, pickLog, showLog } from "../core/agentLogs";
 import { isAsking, offerOf, readOffer, refused, wantIt } from "../core/agentOffers";
 import {
   chosenLines,
@@ -25,7 +27,7 @@ import {
   methodHere,
   symbolPiece,
 } from "../core/agentPieces";
-import { agentPrefs } from "../core/agentPrefs";
+import { agentPrefs, logs } from "../core/agentPrefs";
 import {
   type Account,
   accountFor,
@@ -76,6 +78,7 @@ import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Popover } from "../kit/Popover";
 import { Select } from "../kit/Select";
+import { LogChips } from "./agentLogs";
 import { AgentMark } from "./agentMark";
 import { StillRuns } from "./agentTerminal";
 import { PieceChip } from "./agentWith";
@@ -492,6 +495,12 @@ export function Talk(props: { s?: Session }) {
           reason: "The agent told of none yet",
           run: commands,
         },
+        {
+          label: "Log of a running application…",
+          icon: "terminal",
+          about: "The agent reads on in it by itself",
+          run: () => void pickLog(id()),
+        },
         "-",
         { label: "From the editor", heading: true },
         {
@@ -534,6 +543,8 @@ export function Talk(props: { s?: Session }) {
     if (props.s) void setFolders(props.s.chat, list.slice(1));
     else setDraft("", { root: list[0], also: list.slice(1) });
   };
+  const attached = () => logs()[id()] ?? [];
+  followLogs();
   const whom = () => (props.s ? nameOf(props.s.agent) : agent()?.name);
   return (
     <div class="agent-talk" ref={box} onFocusIn={() => setWarm(true)}>
@@ -592,8 +603,17 @@ export function Talk(props: { s?: Session }) {
       >
         <TalkBox
           top={
-            <Show when={draft().pieces.length || draft().pictures.length || offered()}>
+            <Show
+              when={
+                draft().pieces.length || draft().pictures.length || offered() || attached().length
+              }
+            >
               <div class="say-with">
+                <LogChips
+                  list={attached()}
+                  show={showLog}
+                  drop={(l) => void attachLog(id(), l, false).catch(failed)}
+                />
                 <For each={draft().pictures}>
                   {(p) => (
                     <span class="say-pic" title={p.name}>

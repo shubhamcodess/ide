@@ -31,6 +31,7 @@ import { goTo } from "../editor/goto";
 import { whyEnded } from "../editor/logPaint";
 import type { LivePart } from "../editor/springLive";
 import { Icon } from "../kit/icons";
+import { LogToAgent } from "./agentLogs";
 import { createRunLog } from "./runLog";
 import { SpringRunning } from "./springRunning";
 import { SqlSent } from "./sqlSent";
@@ -389,6 +390,9 @@ export function RunView() {
             >
               <Icon name="stop" size={14} />
             </button>
+            <Show when={!outside()}>
+              <LogToAgent run={shownRun()} name={now()?.name ?? ""} />
+            </Show>
             <button type="button" class="icon-btn" title="More" aria-label="More" onClick={others}>
               <Icon name="more" size={14} />
             </button>

@@ -390,7 +390,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         "terminal",
         Free,
         "List terminals",
-        "Terminals the person lent to this session: number, title and whether something runs in it.",
+        "Terminals attached to this session: number, title and whether something runs in it.",
         &[],
     ),
     tool(
@@ -398,12 +398,15 @@ pub(crate) const TOOLS: &[Tool] = &[
         "terminal",
         Free,
         "Read a terminal",
-        "The newest output of a terminal the person lent to this session, as plain text.",
+        "The newest output of a terminal attached to this session, as plain text.",
         &[
             number(
                 "terminal",
                 "Number from `terminals`; not needed when there is one",
             ),
+            yes("new", "Only what came since you read it last"),
+            yes("errors", "Only errors with their traces"),
+            may("text", "Only lines with this text"),
             number(
                 "wait_seconds",
                 "Wait up to this long, at most 120, for what runs in it to end",
@@ -434,13 +437,28 @@ pub(crate) const TOOLS: &[Tool] = &[
         ],
     ),
     tool(
+        "log_attach",
+        "run",
+        Free,
+        "Attach a log",
+        "Finds an application that runs from the IDE, in Run, in Debug or in a terminal, and attaches its log to this session, so that you can read it again and again with `run_logs` or `terminal_read`. Use it when the user speaks of the running application, its output or its errors and no log is attached; never ask them to paste a log.",
+        &[may(
+            "what",
+            "Its name, main class, module, port or a part of its command. Not needed when only one runs",
+        )],
+    ),
+    tool(
         "run_logs",
         "run",
         Free,
         "Read logs",
-        "Newest log lines of an application that was started in the IDE.",
+        "Log lines of an application that was started in the IDE, run or debugged: the newest, or only what is new since you looked last. Ask for errors or a word first, not for everything.",
         &[
-            must("name", "Name from `runs`"),
+            may(
+                "name",
+                "Name from `runs`; not needed when one is attached to this session",
+            ),
+            yes("new", "Only what came since you read it last"),
             may("text", "Only lines with this text"),
             pick(
                 "level",
@@ -1061,6 +1079,7 @@ impl Tool {
             "path",
             "url",
             "part",
+            "what",
             "expression",
             "commit",
             "number",

@@ -4,7 +4,7 @@
  * Built to grow: file items come from the tree's menu where they exist.
  */
 
-import { lent, used } from "../core/agentPrefs";
+import { hasLog, used } from "../core/agentPrefs";
 import { runCommand } from "../core/commands";
 import {
   activate,
@@ -53,32 +53,16 @@ async function copy(text: string) {
   }
 }
 
-/** Lets the session one looks at read a terminal. */
-function lendItems(term: number): MenuEntry[] {
+/** Attaches a terminal to the session one is in, or takes it off (ADR-0112). */
+function lendItems(term: number, name: string): MenuEntry[] {
   if (!used()) return [];
-  const go = async (on: boolean) => {
-    const [{ chosen, session }, { lend }, { notify }] = await Promise.all([
-      import("../core/agents"),
-      import("../core/agentRuns"),
-      import("../core/notify"),
-    ]);
-    const s = session(chosen());
-    if (!s) return notify({ kind: "info", text: "Open a session with an agent first." });
-    try {
-      await lend(s.chat, term, on);
-      notify({
-        kind: "success",
-        text: on ? `"${s.title}" can read this terminal.` : `"${s.title}" reads it no more.`,
-      });
-    } catch (e) {
-      notify({ kind: "error", text: e instanceof Error ? e.message : String(e) });
-    }
-  };
-  const on = Object.values(lent()).some((of) => of.includes(term));
+  const l = { terminal: term, name };
+  const on = hasLog(l);
   return [
-    on
-      ? { label: "Agent does not read it any more", run: () => void go(false) }
-      : { label: "Let the agent session read it", run: () => void go(true) },
+    {
+      label: on ? "Take off the agent's session" : "Attach to the agent's session",
+      run: () => void import("../core/agentLogs").then((m) => m.toggleLog(l, !on)),
+    },
     "-",
   ];
 }
@@ -137,7 +121,9 @@ export function tabMenu(ws: Workspace, stack: StackNode, id: string): MenuEntry[
       run: () => void reopenClosed(),
     },
     "-",
-    ...(view?.type === "terminal" && view.props?.term ? lendItems(Number(view.props.term)) : []),
+    ...(view?.type === "terminal" && view.props?.term
+      ? lendItems(Number(view.props.term), String(view.props.title ?? "Terminal"))
+      : []),
     ...(f
       ? ([
           {

@@ -31,6 +31,9 @@ class Daemon {
   steps: Record<string, P[]> = {};
   changed = true;
   terms: P[] = [];
+  logs: Record<string, P[]> = {};
+  /** An event, as the daemon tells one. */
+  event: (topic: string, payload: P) => void = () => {};
   says = "It forgets **b**.";
   /** The company's account is all there is, and one's own waits for a sign-in. */
   only = false;
@@ -149,8 +152,17 @@ class Daemon {
       case "terminal.resize":
       case "ai.chat.send":
         return {};
-      case "ai.terminal.lend":
-        return { [String(p.chat)]: [p.terminal] };
+      case "ai.logs":
+        return { logs: this.logs };
+      case "ai.logs.attach": {
+        const chat = String(p.chat);
+        const rest = (this.logs[chat] ?? []).filter(
+          (l) => l.run !== p.run || l.terminal !== p.terminal,
+        );
+        const { chat: _, on, ...log } = p;
+        this.logs = { ...this.logs, [chat]: on ? [...rest, { ...log, state: "running" }] : rest };
+        return { logs: this.logs };
+      }
       case "ai.options":
         return {
           options: [
@@ -250,6 +262,10 @@ async function openWith(page: Page, daemon: Daemon) {
     r.fulfill({ json: { url: "ws://127.0.0.1:9/pretend", token: "x" } }),
   );
   await page.routeWebSocket(/pretend/, (ws) => {
+    daemon.event = (topic, payload) =>
+      ws.send(
+        JSON.stringify({ jsonrpc: "2.0", method: "event", params: { topic, payload, seq: 1 } }),
+      );
     ws.onMessage(async (text) => {
       const m = JSON.parse(String(text));
       const command = String(m.params?.command ?? m.method);
@@ -650,7 +666,7 @@ test("a picture an agent made is shown, and a command of its answer runs", async
   await run.click();
   await expect(page.getByText("Ended in")).toBeVisible();
   expect(daemon.of("terminal.run")[0]).toEqual({ id: 7, text: "ls" });
-  expect(daemon.of("ai.terminal.lend")[0]).toMatchObject({ terminal: 7, on: true });
+  expect(daemon.of("ai.logs.attach")[0]).toMatchObject({ terminal: 7, on: true });
   // Its output goes only on a click.
   expect(daemon.of("ai.chat.send")).toHaveLength(0);
   await page.getByRole("button", { name: "Give Claude Code the output" }).click();
@@ -832,4 +848,40 @@ test("a command of an agent is seen as it runs, opened and stopped", async ({ pa
   await expect(page.getByText("You stopped it")).toBeVisible();
   await page.getByRole("button", { name: "Stop npm run dev" }).click();
   await expect.poll(() => daemon.of("terminal.stop")).toContainEqual({ id: 12 });
+});
+
+test("logs of what runs are attached to a session, shown and taken off", async ({ page }) => {
+  const daemon = new Daemon();
+  const c = daemon.chat({});
+  daemon.logs = {
+    c1: [{ run: "w/till", name: "till", state: "running", errors: 2, last_error: "no card" }],
+  };
+  await openWith(page, daemon);
+  await page.evaluate(async () => {
+    const { setRuns } = await import("/src/core/running.ts" as string);
+    setRuns([{ run: "w/pay", name: "pay", status: "running", ports: { http: 8080 } }]);
+  });
+  // For a session that is not there yet it is picked, and goes with the first words.
+  await page.getByRole("button", { name: "New session" }).first().click();
+  await page.getByRole("button", { name: "Add a picture, a file or code" }).click();
+  await page.getByRole("menuitem", { name: /Log of a running application/ }).click();
+  await page.getByRole("option", { name: /pay/ }).click();
+  await expect(page.getByRole("button", { name: "Show the log of pay" })).toBeVisible();
+  expect(daemon.of("ai.logs.attach")).toHaveLength(0);
+  await page.getByLabel("What a new session is to do").fill("Why is it slow");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect.poll(() => daemon.of("ai.chat.start")[0]?.logs).toEqual([
+    { run: "w/pay", name: "pay" },
+  ]);
+
+  // Attached by the agent, with what is new in it.
+  await page.getByRole("option", { name: new RegExp(String(c.title)) }).first().click();
+  const chip = page.getByRole("button", { name: "Show the log of till" });
+  await expect(chip).toContainText("2 new errors");
+  daemon.event("ai.logs.changed", { c1: [{ run: "w/till", name: "till", state: "exited" }] });
+  await expect(chip).toHaveText("tillexited");
+  daemon.event("run.started", { run: "w/till" });
+  await page.getByRole("button", { name: "Take till off the session" }).click();
+  await expect(chip).toHaveCount(0);
+  expect(daemon.of("ai.logs.attach")[0]).toMatchObject({ chat: "c1", run: "w/till", on: false });
 });

@@ -9,6 +9,7 @@ use plugin_sdk::{Attribution, ModuleContext};
 use serde_json::{Map, Value, json};
 
 use crate::acp::inside;
+use crate::logs::{self, Logs, Which, is_error};
 
 /// Most characters of an answer.
 const MOST: usize = 40_000;
@@ -23,7 +24,7 @@ const LAST_LINES: usize = 15;
 const STEP_WAIT_MS: u64 = 15_000;
 const TESTS_AT_MOST: Duration = Duration::from_secs(60 * 60);
 
-const NONE_LENT: &str = "No terminal is lent to this session. `terminal_run` opens one, and the person can lend one from the menu of a terminal.";
+const NONE_LENT: &str = "No terminal is attached to this session. `log_attach` finds one that runs something, `terminal_run` opens one, and the person can attach one from the menu of a terminal.";
 
 type R<T> = Result<T, String>;
 
@@ -36,6 +37,88 @@ pub(crate) struct Do<'a> {
     pub(crate) args: Map<String, Value>,
     /// The terminals the person lent to the session.
     pub(crate) terminals: Vec<u64>,
+    pub(crate) logs: &'a Logs,
+}
+
+/// A log that a tool is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Log {
+    pub(crate) which: Which,
+    pub(crate) name: String,
+    /// An application of the session's projects writes it.
+    pub(crate) app: bool,
+    pub(crate) attached: bool,
+}
+
+/// Something that writes a log, and what it is found by.
+#[derive(Debug)]
+struct Writes {
+    log: Log,
+    lives: bool,
+    ports: Vec<u64>,
+    words: Vec<String>,
+}
+
+impl Writes {
+    /// How well it is what is looked for: 0 for not at all.
+    fn fits(&self, what: &str) -> u8 {
+        let what = what.trim().to_lowercase();
+        if what.is_empty() {
+            return 1;
+        }
+        if what
+            .trim_start_matches(':')
+            .parse()
+            .is_ok_and(|n| self.ports.contains(&n))
+        {
+            return 3;
+        }
+        let of = |w: &String| {
+            let w = w.to_lowercase();
+            if w == what {
+                3
+            } else if w.contains(&what) {
+                2
+            } else {
+                0
+            }
+        };
+        self.words.iter().map(of).max().unwrap_or(0)
+    }
+
+    fn told(&self) -> String {
+        let ports: Vec<String> = self.ports.iter().map(u64::to_string).collect();
+        let at = if ports.is_empty() {
+            String::new()
+        } else {
+            format!(", port {}", ports.join(" and "))
+        };
+        let how = if self.lives { "runs" } else { "does not run" };
+        format!("{} ({how}{at})", self.log.name)
+    }
+}
+
+fn numbers(v: &Value) -> Vec<u64> {
+    match v {
+        Value::Object(m) => m.values().filter_map(Value::as_u64).collect(),
+        Value::Array(a) => a.iter().filter_map(Value::as_u64).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Errors with what belongs to them.
+fn with_traces(text: &str) -> Vec<&str> {
+    let mut on = false;
+    text.lines()
+        .filter(|l| {
+            let head = l.split([':', ' ']).next().unwrap_or_default();
+            let more = l.starts_with(char::is_whitespace)
+                || l.starts_with("Caused by:")
+                || head.contains('.') && (head.ends_with("Exception") || head.ends_with("Error"));
+            on = is_error(l) || on && more;
+            on
+        })
+        .collect()
 }
 
 /// A connection: how its module names it, its name, and whether it is
@@ -865,7 +948,7 @@ impl Do<'_> {
             .filter(|(i, l)| *i >= tail || telling(l))
             .map(|(_, l)| *l)
             .collect();
-        Ok(kept.join("\n"))
+        Ok(self.clean(kept.join("\n")))
     }
 
     /// Attaches the debugger to a run, unless one is attached.
@@ -896,6 +979,224 @@ impl Do<'_> {
                 .is_some_and(|n| self.terminals.contains(&n))
         };
         Ok(rows(&v, "terminals").iter().filter(lent).cloned().collect())
+    }
+
+    fn chat(&self) -> &str {
+        self.who.corr.as_deref().unwrap_or_default()
+    }
+
+    /// What an agent may read of a log.
+    fn clean(&self, text: String) -> String {
+        logs::clean(self.ctx, text)
+    }
+
+    fn attached(&self, which: &Which) -> bool {
+        self.logs.of(self.chat()).iter().any(|o| o.which == *which)
+    }
+
+    fn run_of(&self, p: &Value) -> Log {
+        let which = Which::Run(s(p, "run").to_owned());
+        Log {
+            attached: self.attached(&which),
+            which,
+            name: s(p, "name").to_owned(),
+            app: true,
+        }
+    }
+
+    /// The run whose log is wanted: by name, or the one that is attached.
+    pub(crate) async fn run_meant(&self) -> R<Log> {
+        let name = self.text("name");
+        let there = self.logs.of(self.chat());
+        let runs: Vec<_> = there
+            .iter()
+            .filter(|o| matches!(o.which, Which::Run(_)))
+            .filter(|o| name.is_empty() || o.name == name)
+            .collect();
+        match runs.as_slice() {
+            [one] => Ok(Log {
+                which: one.which.clone(),
+                name: one.name.clone(),
+                app: true,
+                attached: true,
+            }),
+            [] if name.is_empty() => Err(
+                "no run is attached to this session: say its name from `runs`, or find it with `log_attach`"
+                    .to_owned(),
+            ),
+            [] => Ok(self.run_of(&self.profile(name).await?)),
+            _ => Err(format!(
+                "several are attached, say which: {}",
+                runs.iter()
+                    .map(|o| o.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
+    }
+
+    /// All that writes a log here: runs of these projects, and terminals.
+    async fn writers(&self) -> R<Vec<Writes>> {
+        let (profiles, live, outside, terms) = tokio::join!(
+            self.profiles(),
+            self.running(),
+            self.outside(),
+            self.ask("terminal.list", json!({}))
+        );
+        let live = live.unwrap_or_default();
+        let mut out: Vec<Writes> = profiles
+            .unwrap_or_default()
+            .iter()
+            .map(|p| {
+                let run = live.iter().find(|r| r["run"] == p["run"]);
+                let run = run.cloned().unwrap_or_default();
+                let words = ["name", "main", "module"].map(|k| s(p, k).to_owned());
+                let mut words: Vec<String> = words.into_iter().filter(|w| !w.is_empty()).collect();
+                words.push(run["command"].as_str().unwrap_or_default().to_owned());
+                Writes {
+                    log: self.run_of(p),
+                    lives: matches!(s(&run, "status"), "running" | "starting"),
+                    ports: numbers(&run["ports"]),
+                    words,
+                }
+            })
+            .collect();
+        for t in rows(&terms.unwrap_or_default(), "terminals") {
+            let Some(id) = t["id"].as_u64().filter(|_| t["running"] == true) else {
+                continue;
+            };
+            let of = |o: &&Value| {
+                let above = o["above"].as_array();
+                above.is_some_and(|a| a.contains(&t["pid"]))
+            };
+            let app = outside.iter().find(of);
+            let mut words = vec![s(t, "title").to_owned(), format!("terminal {id}")];
+            for k in ["name", "module"] {
+                words.extend(app.and_then(|a| a[k].as_str()).map(str::to_owned));
+            }
+            let end = t["end"].as_u64().unwrap_or(0);
+            if t["busy"] == true {
+                // The command it was started with stands above its output.
+                let p = json!({ "id": id, "from": end.saturating_sub(64 * 1024) });
+                let said = self.ask("terminal.said", p).await.unwrap_or_default();
+                words.push(s(&said, "text").to_owned());
+            }
+            let which = Which::Terminal(id);
+            let name = app.map_or_else(
+                || format!("the terminal \"{}\"", s(t, "title")),
+                |a| {
+                    let name = s(a, "name");
+                    let jar = Path::new(name).extension().is_some_and(|e| e == "jar");
+                    let short = if jar {
+                        name
+                    } else {
+                        name.rsplit('.').next().unwrap_or(name)
+                    };
+                    format!("{short}, {}", s(t, "title"))
+                },
+            );
+            out.push(Writes {
+                log: Log {
+                    attached: self.attached(&which),
+                    which,
+                    name,
+                    app: app.is_some(),
+                },
+                lives: t["busy"] == true || app.is_some(),
+                ports: app.map(|a| numbers(&a["ports"])).unwrap_or_default(),
+                words,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The log that an agent looks for.
+    pub(crate) async fn log_meant(&self) -> R<Log> {
+        let what = self.text("what");
+        let all = self.writers().await?;
+        // One that runs comes before one that does not, an application before
+        // a terminal, a name before a part of it.
+        let rank = |w: &Writes| (w.lives, w.log.app, w.fits(what));
+        let fits = all
+            .iter()
+            .filter(|w| w.fits(what) > 0 && (w.lives || !what.is_empty()));
+        let best = fits.clone().map(rank).max();
+        let best: Vec<&Writes> = fits.filter(|w| Some(rank(w)) == best).collect();
+        let names = |l: &[&Writes]| l.iter().map(|w| w.told()).collect::<Vec<_>>().join("; ");
+        match best.as_slice() {
+            [one] => Ok(one.log.clone()),
+            [] => {
+                // A port that only the application itself tells of.
+                if what.len() > 1 && what.parse::<u16>().is_ok() {
+                    let mut tells = Vec::new();
+                    for w in all.iter().filter(|w| w.lives) {
+                        if self.says_port(&w.log.which, what).await {
+                            tells.push(w);
+                        }
+                    }
+                    if let [one] = tells.as_slice() {
+                        return Ok(one.log.clone());
+                    }
+                }
+                let far = self.outside().await;
+                let far = far.iter().find(|o| {
+                    let words = ["name", "module"].map(|k| s(o, k).to_lowercase());
+                    let port = what
+                        .parse()
+                        .is_ok_and(|n| numbers(&o["ports"]).contains(&n));
+                    port || words.iter().any(|w| w.contains(&what.to_lowercase()))
+                });
+                if let Some(o) = far {
+                    return Err(format!(
+                        "{} runs outside of the IDE, so its output cannot be read here. Started in a terminal of the IDE or with `run_start`, it can.",
+                        s(o, "name")
+                    ));
+                }
+                let there: Vec<&Writes> = all.iter().filter(|w| w.lives || w.log.app).collect();
+                Err(if there.is_empty() {
+                    "nothing runs from the IDE in these projects".to_owned()
+                } else {
+                    format!(
+                        "nothing like that runs from the IDE. There is: {}",
+                        names(&there)
+                    )
+                })
+            }
+            more => Err(format!("several fit, say which: {}", names(more))),
+        }
+    }
+
+    /// Whether the newest start of an application named this port in its output.
+    async fn says_port(&self, which: &Which, port: &str) -> bool {
+        let Which::Run(run) = which else { return false };
+        let q = json!({ "run": run, "query": port });
+        let Ok(v) = self.ask("run.logs", q).await else {
+            return false;
+        };
+        let began = v["began"].as_u64().unwrap_or(0);
+        v["lines"].as_array().is_some_and(|l| {
+            l.iter().any(|l| {
+                l["n"].as_u64() > Some(began)
+                    && s(l, "text")
+                        .split(|c: char| !c.is_ascii_digit())
+                        .any(|w| w == port)
+            })
+        })
+    }
+
+    async fn log_attach(&self) -> R<String> {
+        // It was found and attached before this; which one is the newest.
+        let of = self.logs.of(self.chat());
+        let meant = self.log_meant().await?;
+        let one = of.iter().find(|o| o.which == meant.which);
+        let one = one.ok_or("it is gone meanwhile")?;
+        let how = match one.which {
+            Which::Run(_) => json!({ "tool": "run_logs", "name": one.name }),
+            Which::Terminal(n) => json!({ "tool": "terminal_read", "terminal": n }),
+        };
+        Ok(Self::told(
+            json!({ "attached": one.name, "read_it_with": how }),
+        ))
     }
 
     async fn terminals(&self) -> R<String> {
@@ -931,13 +1232,15 @@ impl Do<'_> {
         ) {
             (_, []) => Err(NONE_LENT.to_owned()),
             (Some(n), _) if ids.contains(&n) => Ok(n),
-            (Some(n), _) => Err(format!("terminal {n} is not lent to this session")),
+            (Some(n), _) => Err(format!("terminal {n} is not attached to this session")),
             (None, [one]) => Ok(*one),
-            (None, _) => Err("several terminals are lent: say which, see `terminals`".to_owned()),
+            (None, _) => {
+                Err("several terminals are attached: say which, see `terminals`".to_owned())
+            }
         }
     }
 
-    async fn terminal_said(&self, id: u64, from: u64, usual: u64) -> R<String> {
+    async fn terminal_said(&self, id: u64, from: u64, usual: u64) -> R<(String, bool)> {
         let wait = self.args.get("wait_seconds").and_then(Value::as_u64);
         let wait = wait.unwrap_or(usual).min(120) * 1000;
         let v = self
@@ -946,27 +1249,61 @@ impl Do<'_> {
                 json!({ "id": id, "from": from, "wait_ms": wait }),
             )
             .await?;
-        let mut out = s(&v, "text").trim_end().to_owned();
+        let mut out = self.picked(s(&v, "text").trim_end());
         if v["ended"] == true {
             out.push_str("\n[the terminal has ended]");
         } else if v["busy"] == true {
             out.push_str("\n[still running]");
         }
-        Ok(tail(out))
+        let to = v["next"].as_u64().unwrap_or(from);
+        self.logs.seen(self.chat(), &Which::Terminal(id), to);
+        Ok((tail(self.clean(out)), v["dropped"] == true))
+    }
+
+    /// The part of an output that is asked for.
+    fn picked(&self, text: &str) -> String {
+        let word = self.text("text").to_lowercase();
+        let mut lines: Vec<&str> = if self.yes("errors") {
+            with_traces(text)
+        } else {
+            text.lines().collect()
+        };
+        lines.retain(|l| word.is_empty() || l.to_lowercase().contains(&word));
+        if lines.is_empty() && !text.is_empty() {
+            return "No such lines.".to_owned();
+        }
+        let from = lines.len().saturating_sub(self.limit(300));
+        lines.get(from..).unwrap_or_default().join("\n")
     }
 
     async fn terminal_read(&self) -> R<String> {
-        let all = self.terminal_said(self.terminal().await?, 0, 0).await?;
-        let lines: Vec<&str> = all.lines().collect();
-        let from = lines.len().saturating_sub(self.limit(300));
-        Ok(lines.get(from..).unwrap_or_default().join("\n"))
+        let id = self.terminal().await?;
+        let read = self.read_to(&Which::Terminal(id));
+        let (out, dropped) = self.terminal_said(id, read, 0).await?;
+        Ok(match (read, out.trim_start()) {
+            (0, _) => out,
+            (_, "" | "[still running]" | "[the terminal has ended]") => {
+                format!("Nothing new.{}", if out.is_empty() { "" } else { &out })
+            }
+            _ if dropped => format!("[so much came that its beginning is gone]\n{out}"),
+            _ => out,
+        })
+    }
+
+    /// Where the agent stopped reading, when only what is new is wanted.
+    fn read_to(&self, which: &Which) -> u64 {
+        if !self.yes("new") {
+            return 0;
+        }
+        let of = self.logs.of(self.chat());
+        of.iter().find(|o| o.which == *which).map_or(0, |o| o.read)
     }
 
     async fn terminal_run(&self) -> R<String> {
         let id = self.terminal().await?;
         let v = json!({ "id": id, "text": self.text("command") });
         let v = self.ask("terminal.run", v).await?;
-        let said = self
+        let (said, _) = self
             .terminal_said(id, v["from"].as_u64().unwrap_or(0), 30)
             .await?;
         // The window finds the terminal by this line.
@@ -1006,24 +1343,54 @@ impl Do<'_> {
     }
 
     async fn run_logs(&self) -> R<String> {
-        let p = self.profile(self.text("name")).await?;
+        let log = self.run_meant().await?;
+        let Which::Run(key) = &log.which else {
+            return Err("this is a terminal: `terminal_read` reads it".to_owned());
+        };
+        let read = self.read_to(&log.which);
         let v = self
             .ask(
                 "run.logs",
                 json!({
-                    "run": p["run"], "name": p["name"], "ws": p["ws"], "level": self.given("level"),
+                    "run": key, "after": read, "level": self.given("level"),
                     "query": self.given("text"), "limit": self.limit(200),
                 }),
             )
             .await?;
+        let lines = rows(&v, "lines");
         let mut out = String::new();
-        for l in rows(&v, "lines") {
+        let all = self.given("level").is_none() && self.text("text").is_empty();
+        let first = lines.first().and_then(|l| l["n"].as_u64()).unwrap_or(0);
+        if read > 0 && all && first > read + 1 {
+            let _ = writeln!(
+                out,
+                "[{} lines before these are not shown]",
+                first - read - 1
+            );
+        }
+        let began = v["began"].as_u64().unwrap_or(0);
+        let mut again = self.yes("new") && began > 0;
+        for l in lines {
+            let now = l["n"].as_u64().is_none_or(|n| n > began);
+            if again && read == 0 && !now {
+                // Of a start before this one, which nobody asked for.
+                continue;
+            }
+            if again && now {
+                again = false;
+                if read > 0 && read <= began {
+                    let _ = writeln!(out, "[it was started again]");
+                }
+            }
             let _ = writeln!(out, "{}", s(l, "text"));
         }
         if out.is_empty() {
-            out = format!("No lines. It is {}.", s(&v, "status"));
+            let new = if read > 0 { "Nothing new" } else { "No lines" };
+            out = format!("{new}. It is {}.", s(&v, "status"));
         }
-        Ok(tail(out))
+        self.logs
+            .seen(self.chat(), &log.which, v["last"].as_u64().unwrap_or(read));
+        Ok(tail(self.clean(out)))
     }
 
     async fn actuator(&self) -> R<String> {
@@ -1944,6 +2311,7 @@ impl Do<'_> {
             "terminals" => self.terminals().await,
             "terminal_read" => self.terminal_read().await,
             "terminal_run" => self.terminal_run().await,
+            "log_attach" => self.log_attach().await,
             "run_logs" => self.run_logs().await,
             "run_actuator" => self.actuator().await,
             "debug_state" => self.debug_state().await,

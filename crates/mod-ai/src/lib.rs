@@ -37,6 +37,7 @@ mod hooks;
 pub mod instructions;
 pub mod kinds;
 mod line;
+mod logs;
 mod module;
 mod past;
 mod peer;

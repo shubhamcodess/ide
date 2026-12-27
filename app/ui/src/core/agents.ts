@@ -11,7 +11,16 @@ import { activeFile, openQuietly } from "../editor/state";
 import { failed, text } from "./access";
 import { splitPath, whatIsAt, wholePath } from "./agentFiles";
 import { wantOf } from "./agentOffers";
-import { agentPrefs, agentsOpen, nowUsed, workShown } from "./agentPrefs";
+import {
+  type AgentLog,
+  agentPrefs,
+  agentsOpen,
+  logs,
+  nowUsed,
+  setLogs,
+  setSessionAt,
+  workShown,
+} from "./agentPrefs";
 import {
   type Asked,
   type By,
@@ -447,6 +456,8 @@ const clearDraft = (id: string) =>
 
 export { chosen, front, panes };
 
+setSessionAt(() => chosen);
+
 function show(list: string[], at: number) {
   setPanes(list);
   setFront(Math.max(0, Math.min(list.length - 1, at)));
@@ -624,6 +635,7 @@ export async function start(q: {
   also?: string[];
   agent?: string;
   at?: Place;
+  logs?: AgentLog[];
 }): Promise<string | null> {
   if (!accounts()) await loadAccounts().catch(() => undefined);
   const root = q.root || folderHere();
@@ -653,6 +665,7 @@ export async function start(q: {
         text: q.text,
         pieces: q.pieces ?? [],
         pictures: q.pictures ?? [],
+        logs: (q.logs ?? []).map(({ run, terminal, name }) => ({ run, terminal, name })),
         options: wantOf(agent),
       },
       60_000,
@@ -694,9 +707,10 @@ export async function send(of = chosen()): Promise<boolean> {
     setDraft(id, d);
     return false;
   }
-  const made = await start(d);
+  const made = await start({ ...d, logs: logs()[""] });
   if (!made) return false;
   clearDraft("");
+  setLogs(({ "": _, ...rest }) => rest);
   // It takes the place of the box it came from, whatever one looks at by now.
   const place = panes().findIndex((x) => !state.chats[x]);
   if (place < 0) select(made);

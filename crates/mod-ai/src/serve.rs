@@ -1,7 +1,7 @@
 //! Lends the tools of the IDE to agents (ADR-0101): which there are for whom,
 //! what is asked of the person first, and what is written down.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -12,8 +12,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 
-use crate::does::{At, Do};
+use crate::does::{At, Do, Log};
 use crate::hooks::{self, Deed, Does, On};
+use crate::logs::{Logs, May, One, Which};
 use crate::peer::{fail, lock, millis};
 use crate::session::Store;
 use crate::terms::TERMINALS;
@@ -85,8 +86,8 @@ pub(crate) struct Asks {
     waiting: Mutex<BTreeMap<String, Ask>>,
     /// Session and what for.
     kept: Mutex<HashSet<(String, String)>>,
-    /// Terminals that the person lets a session read, while the daemon runs.
-    terminals: Mutex<BTreeMap<String, BTreeSet<u64>>>,
+    /// Logs and terminals that a session reads, while the daemon runs.
+    pub(crate) logs: Logs,
     /// Those of them that a session opened itself.
     opened: Mutex<BTreeMap<String, Vec<u64>>>,
 }
@@ -164,48 +165,13 @@ impl Asks {
     pub(crate) fn forget(&self, store: &Store, chat: &str) {
         self.end(store, chat);
         lock(&self.kept).retain(|(c, _)| c != chat);
-        lock(&self.terminals).remove(chat);
+        self.logs.forget(chat);
     }
 
     /// The terminals that a session opened itself; it is gone.
     pub(crate) fn opened(&self, chat: &str) -> Vec<u64> {
         lock(&self.opened).remove(chat).unwrap_or_default()
     }
-
-    /// Lends a terminal to a session, or takes it back.
-    pub(crate) fn lend(&self, l: &Lend) {
-        let mut all = lock(&self.terminals);
-        let of = all.entry(l.chat.clone()).or_default();
-        if l.on {
-            of.insert(l.terminal);
-        } else {
-            of.remove(&l.terminal);
-        }
-        all.retain(|_, of| !of.is_empty());
-    }
-
-    fn lent(&self, chat: &str) -> Vec<u64> {
-        let all = lock(&self.terminals);
-        all.get(chat)
-            .map_or_else(Vec::new, |t| t.iter().copied().collect())
-    }
-
-    /// Which sessions read which terminals.
-    pub(crate) fn all_lent(&self) -> Value {
-        json!(*lock(&self.terminals))
-    }
-}
-
-/// A terminal that a session may read.
-#[derive(Debug, Deserialize)]
-pub(crate) struct Lend {
-    pub(crate) chat: String,
-    terminal: u64,
-    #[serde(default = "yes")]
-    on: bool,
-}
-fn yes() -> bool {
-    true
 }
 
 /// Who speaks: a session of ours, or somebody in a folder.
@@ -434,7 +400,8 @@ impl Lent<'_> {
                 .who
                 .chat
                 .as_deref()
-                .map_or_else(Vec::new, |c| self.asks.lent(c)),
+                .map_or_else(Vec::new, |c| self.asks.logs.terminals(c)),
+            logs: &self.asks.logs,
         };
         let at = work.at(tool.group).await?;
         let mut need = tool.need;
@@ -445,6 +412,15 @@ impl Lent<'_> {
             host(if base.is_empty() { url } else { &base }).clone_into(&mut note.at);
             if !is_look(work.text("method")) {
                 need = Need::Act;
+            }
+        }
+        let log = self.log_for(&work, tool.name).await?;
+        if let Some((l, asks)) = &log {
+            if tool.name == "log_attach" {
+                note.says = format!("Read the log of {}", l.name);
+            }
+            if *asks {
+                need = Need::Always;
             }
         }
         // What changes production is asked each time.
@@ -505,7 +481,51 @@ impl Lent<'_> {
         if tool.name == "terminal_run" {
             self.terminal_for(&mut work).await?;
         }
+        if let (Some(chat), Some((l, _))) = (&self.who.chat, log)
+            && !l.attached
+        {
+            self.asks.logs.add(chat, One::new(l.which, l.name, true))?;
+            self.asks.logs.told(self.ctx);
+        }
         work.run(tool.name, at.as_ref(), asked).await
+    }
+
+    /// The log that a tool is about, and whether the person is asked before
+    /// this session may read it.
+    async fn log_for(&self, work: &Do<'_>, tool: &str) -> Result<Option<(Log, bool)>, String> {
+        let may = May::of(self.ctx);
+        let log = match tool {
+            "log_attach" if self.who.chat.is_none() => {
+                return Err("only a session of the IDE has attached logs".to_owned());
+            }
+            "log_attach" => work.log_meant().await?,
+            "run_logs" => work.run_meant().await?,
+            // What an agent starts it may look at.
+            "run_start" if may == May::Apps => work.run_meant().await?,
+            _ => return Ok(None),
+        };
+        if log.attached {
+            return Ok(Some((log, false)));
+        }
+        if matches!(log.which, Which::Terminal(_)) && Mode::of(self.ctx, "terminal") == Mode::Off {
+            return Err("the person has switched off `terminal`".to_owned());
+        }
+        match may {
+            May::Never => Err(format!(
+                "the log of {} is not attached to this session, and only the person attaches logs: ask them to, with + below the conversation or in the window it runs in",
+                log.name
+            )),
+            May::Ask if tool == "run_logs" => Err(format!(
+                "the log of {} is not attached to this session; `log_attach` asks the person for it",
+                log.name
+            )),
+            May::Ask => Ok(Some((log, true))),
+            // A terminal may show anything; an application shows its log.
+            May::Apps => {
+                let asks = !log.app;
+                Ok(Some((log, asks)))
+            }
+        }
     }
 
     /// A session without a terminal, or that wants another one, opens its own.
@@ -519,11 +539,13 @@ impl Lent<'_> {
             return Ok(());
         }
         let id = work.terminal_open().await?;
-        self.asks.lend(&Lend {
-            chat: chat.clone(),
-            terminal: id,
-            on: true,
-        });
+        let name = work.first_root().and_then(|r| r.file_name()).map_or_else(
+            || "Terminal".to_owned(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let one = One::new(Which::Terminal(id), format!("{name} (agent)"), true);
+        self.asks.logs.add(chat, one)?;
+        self.asks.logs.told(self.ctx);
         lock(&self.asks.opened)
             .entry(chat.clone())
             .or_default()

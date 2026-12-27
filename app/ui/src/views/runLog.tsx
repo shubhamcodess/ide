@@ -10,6 +10,7 @@ import { session } from "../editor/debug";
 import { testOutput } from "../editor/testing";
 import { Icon } from "../kit/icons";
 import { createOutput, type OutLine, TOLD } from "../kit/Output";
+import { LogToAgent } from "./agentLogs";
 
 const KEPT = 20_000;
 const PART = 2000;
@@ -204,6 +205,7 @@ function RunLog(props: { run: string }) {
     <>
       <div class="hier-head">
         <span class="meta grow">Log</span>
+        <LogToAgent run={props.run} name={session()?.name ?? props.run} />
         <log.out.Tools />
       </div>
       <log.out.Lines />

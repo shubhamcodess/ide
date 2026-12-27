@@ -5,7 +5,8 @@
  */
 import { createStore } from "solid-js/store";
 import { failed } from "./access";
-import { agentPrefs, setLent, showWork, workShown } from "./agentPrefs";
+import { attach } from "./agentLogs";
+import { agentPrefs, showWork, workShown } from "./agentPrefs";
 import { say, session } from "./agents";
 import { activate, openView, uid, ws } from "./layout";
 import { call } from "./rpc";
@@ -107,10 +108,6 @@ async function place(chat: string, where?: number): Promise<{ id: number; title:
   return { id, title };
 }
 
-/** Lets a session read a terminal, or no more. */
-export const lend = (chat: string, terminal: number, on: boolean) =>
-  call<Record<string, number[]>>("ai.terminal.lend", { chat, terminal, on }).then(setLent);
-
 /** Runs it where the person sees it: in the session's terminal, a given one, or a new one. */
 export async function runCommands(
   spot: Spot,
@@ -124,7 +121,7 @@ export async function runCommands(
     const at = await place(chat, how.where === "new" ? undefined : how.where);
     last.set(chat, at.id);
     setRuns(key, { ...at, term: at.id, from: 0, command, state: "starts" });
-    await lend(chat, at.id, true);
+    await attach(chat, { terminal: at.id, name: at.title }, true);
     const r = await call<{ from: number }>("terminal.run", { id: at.id, text: command }, 20_000);
     setRuns(key, { state: "runs", from: r.from });
     if (!(await ended(key, r.from))) return;
