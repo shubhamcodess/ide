@@ -1986,3 +1986,11 @@ button.say-piece:hover {
   flex: 1;
   min-height: 0;
 }
+
+.activity-code {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-4);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  border-bottom: var(--line-w) solid var(--c-line);
+}

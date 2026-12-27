@@ -71,6 +71,16 @@ export const [gitAgent, setGitAgent] = createSignal("");
 export const [termAgent, setTermAgent] = createSignal("");
 /** The last output of a terminal may go to it when the person sends it. */
 export const [termOutput, setTermOutput] = createSignal(true);
+/** Who suggests code, when, and where not by itself. A new one for every change. */
+export const [suggestSet, setSuggestSet] = createSignal({ agent: "", when: "" });
+/** So long the keys rest before a suggestion comes by itself. */
+export const [suggestPause, setSuggestPause] = createSignal(400);
+export function readSuggest(read: (key: string) => unknown) {
+  const text = (k: string) => String(read(`ai.suggest.${k}`) ?? "");
+  setSuggestSet({ agent: text("agent"), when: text("when") });
+  const rest = Number(read("ai.suggest.pause"));
+  setSuggestPause(rest >= 100 && rest <= 10_000 ? rest : 400);
+}
 
 const AWAKE = "ai.sessions.awake";
 export async function saveAwake(on: boolean) {
@@ -99,6 +109,7 @@ export const loadAgentPrefs = (read: (key: string) => unknown) => {
   const helps = read("ai.terminal.agent");
   setTermAgent(typeof helps === "string" ? helps : "");
   setTermOutput(read("ai.terminal.output") !== false);
+  readSuggest(read);
   // Sessions of before may have left changes to look at, or still be at work.
   if (localStorage.getItem(USED))
     setTimeout(() => void import("./agents").then((a) => a.look()), 1500);

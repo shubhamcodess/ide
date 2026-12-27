@@ -793,10 +793,24 @@ impl Agent {
 
     /// Where a session works, as the protocol says it.
     async fn place(&self, chat: &str) -> Result<Value, PluginError> {
-        let (root, also, read_only) = self.shared.store.need(chat, |c| {
-            (c.about.root.clone(), c.about.also.clone(), c.read_only)
+        let (root, also, read_only, bare) = self.shared.store.need(chat, |c| {
+            let bare = c.bare.clone();
+            (
+                c.about.root.clone(),
+                c.about.also.clone(),
+                c.read_only,
+                bare,
+            )
         })?;
         let mut place = json!({ "cwd": root, "mcpServers": [] });
+        if let Some(words) = bare.filter(|_| self.vendor == Vendor::Claude) {
+            place["_meta"] = json!({
+                "systemPrompt": words,
+                "claudeCode": { "options": {
+                    "tools": [], "strictMcpConfig": true, "effort": "low",
+                } },
+            });
+        }
         if !read_only {
             self.lend(chat, &mut place);
             let mut roots = vec![root];
@@ -1176,6 +1190,9 @@ impl Agent {
             .with(chat, |c, _| {
                 let mut blocks = Vec::new();
                 let mut add = |text: String| blocks.push(json!({ "type": "text", "text": text }));
+                if let Some(words) = c.bare.take_if(|_| self.vendor != Vendor::Claude) {
+                    add(words);
+                }
                 if !c.about.instructed && !c.instructions.trim().is_empty() {
                     add(format!("{RULES} (from the user's organisation, workspace and repository; follow them):\n\n{}", c.instructions));
                 }

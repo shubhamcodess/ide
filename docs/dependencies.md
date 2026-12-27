@@ -53,7 +53,8 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 External programs the user installs (not bundled, not downloaded by the IDE): GitHub's
 Copilot language server (`copilot-language-server`) and the Copilot CLI (`copilot`,
 used in its ACP mode), both under GitHub's own terms and the user's own subscription;
-any other ACP agent an org or user configures (ADR-0027).
+any other ACP agent an org or user configures (ADR-0027). Suggestions at the cursor
+use these same programs (ADR-0111).
 
 Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.
 

@@ -279,7 +279,12 @@ fn acp() {
                 std::thread::spawn(move || {
                     let session = msg["params"]["sessionId"].as_str().unwrap().to_owned();
                     let blocks = msg["params"]["prompt"].as_array().unwrap().clone();
-                    let text = blocks.last().unwrap()["text"].as_str().unwrap().to_owned();
+                    let mut text = blocks.last().unwrap()["text"].as_str().unwrap().to_owned();
+                    // Told how to suggest in a block before the question.
+                    let first = blocks[0]["text"].as_str().unwrap_or_default();
+                    if first.contains("The place of the cursor is marked") && blocks.len() > 1 {
+                        text = format!("{first}\n{text}");
+                    }
                     let update = |u: Value| {
                         send_line(
                             &out,
@@ -467,6 +472,20 @@ fn acp() {
                             "{\"goals\":[{\"goal\":\"run\",\"command\":\"rm\"}]}".to_owned()
                         } else {
                             "{\"say\":\"Which branch do you mean?\"}".to_owned()
+                        }
+                    } else if text.contains("The place of the cursor is marked") {
+                        assert!(text.contains("The file: ") && text.contains("return <|cursor|>"));
+                        if text.contains("SLOW") {
+                            std::thread::sleep(Duration::from_secs(5));
+                        }
+                        if text.contains("NOTHING") {
+                            "<insert></insert>".to_owned()
+                        } else if text.contains("Not wished") {
+                            "<insert>a - b;</insert>".to_owned()
+                        } else if text.contains("in capitals") {
+                            "<insert>A + B;</insert>".to_owned()
+                        } else {
+                            "<insert>a + b;</insert>".to_owned()
                         }
                     } else if text.contains("into one command for their terminal") {
                         let wish = text.rsplit("The person says:\n").next().unwrap();

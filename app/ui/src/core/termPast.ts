@@ -49,6 +49,11 @@ export function noteRan(ask: string, line: string) {
   );
 }
 
+/** How much code was suggested since the start, and by whom. */
+export type Suggested = Record<string, { shown: number; taken: number }>;
+export const suggestedCode = () =>
+  call<{ paces: Suggested }>("ai.suggest.state", {}).then((s) => s.paces);
+
 /** What came of it, in a word or two. */
 export function endOf(a: TermAsk): string {
   if (a.failed) return "failed";

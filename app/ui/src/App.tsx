@@ -21,7 +21,7 @@ import { arrived, look, remember, setHere } from "./core/places";
 import { loadReview, reviewOf } from "./core/review";
 import { groupOf, placeOf } from "./core/tools";
 import { breakEdit, peek, session } from "./editor/debug";
-import { filesChanged, filesTick, gitTick, setActiveFile, work } from "./editor/state";
+import { filesChanged, filesTick, gitTick, setActiveFile, suggested, work } from "./editor/state";
 import { StatusLine, TopStrip } from "./shell/Chrome";
 import { ContextMenu } from "./shell/ContextMenu";
 import { Dock } from "./shell/Dock";
@@ -106,6 +106,7 @@ export default function App() {
   // In the text of a file, not in its find bar or in a box of code elsewhere.
   const inCode = () => !!document.activeElement?.closest(".cm-host .cm-content");
   defineContext("codeFocus", inCode);
+  defineContext("suggestion", () => suggested() && inCode());
   defineContext("terminalFocus", () => !!document.activeElement?.closest(".xterm"));
   defineContext("treeFocus", () => !!document.activeElement?.closest(".tree"));
   defineContext("phone", phone);

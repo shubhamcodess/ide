@@ -45,6 +45,7 @@ mod quick;
 pub mod reach;
 mod serve;
 pub mod session;
+mod suggest;
 mod terms;
 mod tools;
 pub mod usage;

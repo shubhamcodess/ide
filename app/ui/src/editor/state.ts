@@ -47,6 +47,9 @@ export async function withWork<T>(text: string, task: Promise<T>): Promise<T | n
   }
 }
 
+/** Code of an agent is shown ahead of the cursor, for its keys. */
+export const [suggested, setSuggested] = createSignal(false);
+
 /** The editor that last had focus, for commands that act on it. */
 export const [activeSurface, setActiveSurface] = createSignal<EditorSurface | null>(null);
 

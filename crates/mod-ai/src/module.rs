@@ -26,6 +26,7 @@ use crate::quick;
 use crate::reach;
 use crate::serve::{self, Asks};
 use crate::session::{About, Chat, Picture, Piece, Place, Say, Store, now, title_of};
+use crate::suggest;
 use crate::usage;
 
 /// Commands this module contributes.
@@ -95,6 +96,11 @@ pub const COMMANDS: &[&str] = &[
     "ai.terminal.ran",
     "ai.terminal.past",
     "ai.terminal.ways",
+    "ai.suggest",
+    "ai.suggest.ready",
+    "ai.suggest.stop",
+    "ai.suggest.taken",
+    "ai.suggest.state",
 ];
 
 /// Idle stop for AI processes (northstar §7.2): 15 minutes, 5 in economy
@@ -150,6 +156,18 @@ const TERM_AGENT: &str = "ai.terminal.agent";
 /// account's own choice) and its `words`, how it is to help.
 const TERM_BY: &str = "ai.terminal.by";
 const USUAL_MODEL: &str = "=usual";
+/// Setting: who suggests code at the cursor; [`NO_AGENT`] for nobody.
+const SUGGEST_AGENT: &str = "ai.suggest.agent";
+/// Setting: `key` (only when asked) or `pause` (also by itself).
+const SUGGEST_WHEN: &str = "ai.suggest.when";
+/// Setting: endings of files in which nothing comes by itself.
+const SUGGEST_NOT: &str = "ai.suggest.not_in";
+/// As [`TERM_BY`].
+const SUGGEST_BY: &str = "ai.suggest.by";
+/// A session kept ready is given up after so long, in milliseconds.
+const SPARE: u64 = 5 * 60 * 1000;
+/// So many answers tell how fast an account is.
+const TIMES: usize = 20;
 /// A refusal that comes so soon is worth another try, in milliseconds.
 const SOON: u64 = 20_000;
 /// Whether the last output may go along when the person sends it.
@@ -192,6 +210,15 @@ struct Inner {
     lines: Mutex<Halts>,
     /// What was asked there.
     past: Past,
+    /// One session is made ready at a time.
+    readying: tokio::sync::Mutex<()>,
+    /// The suggestion that is waited for; a newer one takes its place.
+    suggesting: Mutex<Option<(u64, Arc<tokio::sync::Notify>)>>,
+    suggested: std::sync::atomic::AtomicU64,
+    /// A session kept ready for the next suggestion.
+    spare: Mutex<Option<Spare>>,
+    /// How long each account took lately, and how much was shown and taken.
+    paces: Mutex<HashMap<String, Pace>>,
     /// The program that lends them, where it is another than this one.
     bridge: Mutex<Option<Vec<String>>>,
     idle_override: Mutex<Option<Duration>>,
@@ -230,6 +257,11 @@ impl Default for AiModule {
                 texts: Mutex::default(),
                 lines: Mutex::default(),
                 past: Past::default(),
+                readying: tokio::sync::Mutex::default(),
+                suggesting: Mutex::default(),
+                suggested: std::sync::atomic::AtomicU64::new(1),
+                spare: Mutex::default(),
+                paces: Mutex::default(),
                 drafts: Mutex::new(HashMap::new()),
                 bridge: Mutex::new(None),
                 idle_override: Mutex::new(None),
@@ -494,6 +526,35 @@ struct CommitRef {
 }
 
 /// `ai.git.plan`: words, goals, or one goal beside the root.
+#[derive(Debug, Deserialize)]
+struct ReadyIn {
+    root: PathBuf,
+    #[serde(default)]
+    agent: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StateIn {
+    #[serde(default)]
+    agent: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Taken {
+    agent: String,
+    #[serde(default)]
+    model: Option<String>,
+    path: String,
+    lines: u32,
+    /// Copilot's own name for it, and how much of it when not all was taken.
+    #[serde(default)]
+    item: Option<String>,
+    #[serde(default)]
+    length: Option<u32>,
+}
+
 #[derive(Debug, Deserialize)]
 struct LineRan {
     ask: String,
@@ -1475,6 +1536,8 @@ impl Inner {
 
     async fn stop_idle(&self) {
         let Ok(ctx) = self.ctx() else { return };
+        let old = lock(&self.spare).take_if(|s| now().saturating_sub(s.at) >= SPARE);
+        self.give_up(old);
         let limit = self.idle();
         let copilot_idle = {
             let slot = self.copilot.lock().await;
@@ -1771,7 +1834,7 @@ impl Inner {
         let (halt, _going) = Self::begin(&self.lines, &terminal(q.id), "it is thinking already")?;
         let at = now();
         let mut model = tokio::select! {
-            m = self.line_model(ctx, &id, &root) => m,
+            m = self.quick_model(ctx, TERM_BY, &id, &root) => m,
             () = halt.notified() => return Ok(json!({ "stopped": true })),
         };
         let words = ctx
@@ -1852,17 +1915,18 @@ impl Inner {
         })
     }
 
-    /// The model for questions in terminals: the value and its name. What the
+    /// The model for small questions: the value and its name. What the
     /// person or the organisation chose, else the quickest the account offers;
     /// `None` for the account's own choice.
-    async fn line_model(
+    async fn quick_model(
         &self,
         ctx: &ModuleContext,
+        by: &str,
         id: &str,
         root: &Path,
     ) -> Option<(String, String)> {
         let set = ctx
-            .setting(&format!("{TERM_BY}.{id}.model"))
+            .setting(&format!("{by}.{id}.model"))
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default();
         if set == USUAL_MODEL {
@@ -1884,6 +1948,235 @@ impl Inner {
             offer = self.options_of(ctx, ask(true)).await.unwrap_or_default();
         }
         quick::quickest(offer["options"].as_array().map_or(&[], Vec::as_slice))
+    }
+
+    /// Who suggests code in a folder, if anybody.
+    fn suggester(ctx: &ModuleContext, asked: Option<&str>) -> Result<Option<String>, PluginError> {
+        Self::chosen_agent(ctx, SUGGEST_AGENT, "suggest code", asked)
+    }
+
+    /// Code for the place of the cursor (ADR-0111). A newer question ends an older one.
+    async fn suggest(
+        self: &Arc<Self>,
+        ctx: &ModuleContext,
+        q: suggest::Ask,
+    ) -> Result<Value, PluginError> {
+        let nothing = |why: &str| Ok(json!({ "text": null, "why": why }));
+        let Some(id) = Self::suggester(ctx, q.agent.as_deref())? else {
+            return nothing("off");
+        };
+        // Copilot has a program of its own for this, made to be asked while one types.
+        let own = Self::agent_provider(ctx, &id)?.vendor == Vendor::Copilot && has_copilot_ls(ctx);
+        if !q.invoked && !by_itself(ctx, &q.path, own) {
+            return nothing("off");
+        }
+        if suggest::secret(&q.path) {
+            return nothing("secret");
+        }
+        let at = suggest::offset(&q.text, q.line, q.character)
+            .ok_or_else(|| fail("the cursor is not in the text"))?;
+        let halt = Arc::new(tokio::sync::Notify::new());
+        let mine = self
+            .suggested
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some((_, older)) = lock(&self.suggesting).replace((mine, Arc::clone(&halt))) {
+            older.notify_one();
+        }
+        let root = canonical(&q.root)?;
+        if own {
+            return self.by_copilot(ctx, &id, &root, q).await;
+        }
+        let begun = now();
+        let work = async {
+            let spare = self.spare_for(ctx, &id, &root).await?;
+            let agent = self.agent(ctx, &id).await?;
+            self.store.with(&spare.chat, |c, _| c.running = true);
+            let ask = Say {
+                text: suggest::question(&q, at),
+                ..Say::default()
+            };
+            let said = tokio::time::timeout(SUMMARY_TIMEOUT, agent.prompt(&spare.chat, &ask)).await;
+            let answer = self
+                .store
+                .see(&spare.chat, Chat::answer)
+                .unwrap_or_default()
+                .0;
+            said.map_err(|_| fail("no answer in time"))??;
+            Ok::<_, PluginError>((answer, spare.model.clone()))
+        };
+        let done = tokio::select! {
+            r = work => Some(r),
+            () = halt.notified() => None,
+        };
+        lock(&self.suggesting).take_if(|(n, _)| *n == mine);
+        let Some(done) = done else {
+            return Ok(json!({ "text": null, "superseded": true }));
+        };
+        let (answer, model) = done?;
+        let ms = now().saturating_sub(begun);
+        let text = suggest::meant(&answer, &q.text, at);
+        self.paced(&id, ms, text.is_some());
+        // The next one finds its session open.
+        let (inner, to, by, at_root) = (Arc::clone(self), ctx.clone(), id.clone(), root);
+        tokio::spawn(async move {
+            if let Err(e) = inner.make_ready(&to, &by, &at_root).await {
+                tracing::debug!(error = %e, "no session is ready for the next suggestion");
+            }
+        });
+        Ok(
+            json!({ "text": text, "why": text.is_none().then_some("nothing"), "by": id, "model": model, "ms": ms }),
+        )
+    }
+
+    fn paced(&self, id: &str, ms: u64, shown: bool) {
+        let mut all = lock(&self.paces);
+        let p = all.entry(id.to_owned()).or_default();
+        p.times.push_back(ms);
+        if p.times.len() > TIMES {
+            p.times.pop_front();
+        }
+        p.shown += u64::from(shown);
+    }
+
+    /// From Copilot's language server; it drops an older question itself.
+    async fn by_copilot(
+        &self,
+        ctx: &ModuleContext,
+        id: &str,
+        root: &Path,
+        q: suggest::Ask,
+    ) -> Result<Value, PluginError> {
+        let begun = now();
+        let ask = json!({
+            "path": root.join(&q.path), "text": q.text, "line": q.line, "character": q.character,
+            "invoked": q.invoked, "tab_size": q.tab_size, "insert_spaces": q.insert_spaces,
+        });
+        let r = self.copilot(ctx).await?.complete(params(ask)?).await?;
+        if r["superseded"] == true {
+            return Ok(json!({ "text": null, "superseded": true }));
+        }
+        let ms = now().saturating_sub(begun);
+        // The first that was not shown here yet. It may begin before the cursor.
+        let here = suggest::offset(&q.text, q.line, q.character).unwrap_or_default();
+        let found = r["items"].as_array().into_iter().flatten().find_map(|i| {
+            let start = &i["range"]["start"];
+            let at = |k: &str| start[k].as_u64().and_then(|n| u32::try_from(n).ok());
+            let from = match (at("line"), at("character")) {
+                (Some(l), Some(c)) => suggest::offset(&q.text, l, c)?,
+                _ => here,
+            };
+            let said = i["text"].as_str()?;
+            let new = said.strip_prefix(q.text.get(from..here)?)?;
+            let new = new.trim_end();
+            (!new.trim().is_empty() && !q.not.iter().any(|n| n == new))
+                .then(|| (new.to_owned(), i["id"].clone(), i["range"].clone()))
+        });
+        self.paced(id, ms, found.is_some());
+        let Some((text, item, range)) = found else {
+            return Ok(json!({ "text": null, "why": "nothing", "by": id, "ms": ms }));
+        };
+        // What it replaces behind the cursor, in units of the line.
+        let end = &range["end"];
+        let behind = if end["line"].as_u64() == Some(u64::from(q.line)) {
+            end["character"]
+                .as_u64()
+                .unwrap_or_default()
+                .saturating_sub(u64::from(q.character))
+        } else {
+            0
+        };
+        if let Some(item) = item.as_str() {
+            self.copilot(ctx).await?.shown(item)?;
+        }
+        Ok(json!({ "text": text, "behind": behind, "item": item, "by": id, "ms": ms }))
+    }
+
+    /// The session that waits, if it is of this account, folder and model;
+    /// else a new one. It is used for one question only.
+    async fn spare_for(
+        self: &Arc<Self>,
+        ctx: &ModuleContext,
+        id: &str,
+        root: &Path,
+    ) -> Result<Used, PluginError> {
+        let model = self.quick_model(ctx, SUGGEST_BY, id, root).await;
+        let words = suggest_words(ctx, id);
+        let agent = self.agent(ctx, id).await?;
+        let kept = lock(&self.spare).take();
+        if let Some(s) = kept {
+            let used = Used {
+                inner: Arc::clone(self),
+                agent: s.agent,
+                chat: s.chat,
+                model: s.model,
+            };
+            if s.id == id
+                && s.root == root
+                && used.model == model.as_ref().map(|m| m.1.clone())
+                && s.words == words
+                && used.agent.holds(&used.chat)
+            {
+                return Ok(used);
+            }
+        }
+        let provider = Self::agent_provider(ctx, id)?;
+        Self::check_place(ctx, &provider, root).await?;
+        let mut want = provider.options.clone();
+        if let Some(m) = &model {
+            want.insert("model".to_owned(), json!(m.0));
+        }
+        let chat = self.store.name("chat");
+        self.store.add(Chat {
+            about: About {
+                id: chat.clone(),
+                agent: id.to_owned(),
+                root: root.to_owned(),
+                want,
+                ..About::default()
+            },
+            read_only: true,
+            bare: Some(words),
+            ..Chat::default()
+        });
+        let used = Used {
+            inner: Arc::clone(self),
+            agent,
+            chat,
+            model: model.map(|m| m.1),
+        };
+        used.agent.open(&used.chat).await?;
+        Ok(used)
+    }
+
+    /// Opens a session for the next suggestion, where there is none yet.
+    async fn make_ready(
+        self: &Arc<Self>,
+        ctx: &ModuleContext,
+        id: &str,
+        root: &Path,
+    ) -> Result<(), PluginError> {
+        let _one = self.readying.lock().await;
+        let used = self.spare_for(ctx, id, root).await?;
+        let spare = Spare {
+            id: id.to_owned(),
+            root: root.to_owned(),
+            model: used.model.clone(),
+            words: suggest_words(ctx, id),
+            at: now(),
+            agent: Arc::clone(&used.agent),
+            chat: used.chat.clone(),
+        };
+        used.keep();
+        let old = lock(&self.spare).replace(spare);
+        self.give_up(old);
+        Ok(())
+    }
+
+    fn give_up(&self, spare: Option<Spare>) {
+        if let Some(s) = spare {
+            s.agent.end(&s.chat);
+            self.store.forget(&s.chat);
+        }
     }
 
     /// Words or goals become a plan to confirm (ADR-0106).
@@ -2177,6 +2470,90 @@ fn beginning(root: &Path, path: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&some).into_owned())
 }
 
+/// A session that waits for the next suggestion.
+struct Spare {
+    id: String,
+    root: PathBuf,
+    /// Its name; `None` for the usual one.
+    model: Option<String>,
+    words: String,
+    at: u64,
+    agent: Arc<Agent>,
+    chat: String,
+}
+
+/// One that is being used: it ends however the question ends.
+struct Used {
+    inner: Arc<Inner>,
+    agent: Arc<Agent>,
+    chat: String,
+    model: Option<String>,
+}
+
+impl Used {
+    /// It is kept for later instead.
+    fn keep(mut self) {
+        self.chat.clear();
+    }
+}
+
+impl Drop for Used {
+    fn drop(&mut self) {
+        if !self.chat.is_empty() {
+            self.agent.end(&self.chat);
+            self.inner.store.forget(&self.chat);
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Pace {
+    times: std::collections::VecDeque<u64>,
+    shown: u64,
+    taken: u64,
+}
+
+fn suggest_words(ctx: &ModuleContext, id: &str) -> String {
+    let own = ctx
+        .setting(&format!("{SUGGEST_BY}.{id}.words"))
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .filter(|w| !w.trim().is_empty());
+    let words = own.as_deref().unwrap_or(suggest::WORDS).trim();
+    format!("{}\n{words}", suggest::FORM)
+}
+
+/// Whether Copilot's language server is on this computer.
+fn has_copilot_ls(ctx: &ModuleContext) -> bool {
+    let c = providers::completion(|k| ctx.setting(k)).command;
+    c.is_some_and(|c| {
+        let p = Path::new(&c.program);
+        if p.is_absolute() {
+            p.is_file()
+        } else {
+            kinds::find(&c.program).is_some()
+        }
+    })
+}
+
+/// Whether suggestions come without being asked for in such a file.
+fn by_itself(ctx: &ModuleContext, path: &str, own: bool) -> bool {
+    let not = ctx.setting(SUGGEST_NOT);
+    let ending = Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase());
+    let off = not.as_ref().and_then(Value::as_array).is_some_and(|l| {
+        l.iter()
+            .filter_map(Value::as_str)
+            .any(|n| Some(n.trim_start_matches('.').to_lowercase()) == ending)
+    });
+    let when = ctx.setting(SUGGEST_WHEN);
+    !off && match when.as_ref().and_then(Value::as_str) {
+        Some("pause") => true,
+        Some("key") => false,
+        _ => own,
+    }
+}
+
 /// What a model of a list of choices is called.
 fn named(options: &Value, value: &str) -> Option<String> {
     let models = options
@@ -2330,6 +2707,7 @@ impl Module for AiModule {
                     "ai.hook.ran",
                     "ai.plan.*",
                     "ai.terminal.asked",
+                    "ai.suggest.taken",
                 ]),
             },
         }
@@ -2749,6 +3127,76 @@ impl Module for AiModule {
                     quick.insert(id, json!(m.map(|m| m.1)));
                 }
                 Ok(json!({ "words": line::WORDS, "form": line::FORM, "quick": quick }))
+            }
+            "ai.suggest" => inner.suggest(ctx, params(p)?).await,
+            "ai.suggest.ready" => {
+                let q: ReadyIn = params(p)?;
+                if let Some(id) = Inner::suggester(ctx, q.agent.as_deref())? {
+                    let root = canonical(&q.root)?;
+                    let own = Inner::agent_provider(ctx, &id)?.vendor == Vendor::Copilot
+                        && has_copilot_ls(ctx);
+                    if own {
+                        inner.copilot(ctx).await?;
+                    } else if lock(&inner.spare).is_none() {
+                        inner.make_ready(ctx, &id, &root).await?;
+                    }
+                }
+                Ok(json!({ "ok": true }))
+            }
+            "ai.suggest.stop" => {
+                let older = lock(&inner.suggesting).take();
+                if let Some((_, h)) = &older {
+                    h.notify_one();
+                }
+                Ok(json!({ "stopped": older.is_some() }))
+            }
+            "ai.suggest.taken" => {
+                let q: Taken = params(p)?;
+                if let Some(item) = &q.item {
+                    inner.copilot(ctx).await?.accepted(item, q.length).await?;
+                }
+                if let Some(p) = lock(&inner.paces).get_mut(&q.agent) {
+                    p.taken += 1;
+                }
+                // How much, never what: the ledger is for ever.
+                let told =
+                    json!({ "agent": q.agent, "model": q.model, "lines": q.lines, "path": q.path });
+                ctx.record("ai.suggest.taken", None, told).await?;
+                Ok(json!({ "ok": true }))
+            }
+            "ai.suggest.state" => {
+                let paces: serde_json::Map<String, Value> = lock(&inner.paces)
+                    .iter()
+                    .map(|(id, p)| {
+                        let mut t: Vec<u64> = p.times.iter().copied().collect();
+                        t.sort_unstable();
+                        let ms = t.get(t.len() / 2);
+                        (
+                            id.clone(),
+                            json!({ "ms": ms, "shown": p.shown, "taken": p.taken }),
+                        )
+                    })
+                    .collect();
+                let q: StateIn = params(p)?;
+                let ls = has_copilot_ls(ctx);
+                // For a file: who it would be, and whether it comes by itself there.
+                let here = match &q.path {
+                    Some(path) => match Inner::suggester(ctx, q.agent.as_deref()) {
+                        Ok(Some(id)) => {
+                            let own = ls
+                                && Inner::agent_provider(ctx, &id)
+                                    .is_ok_and(|p| p.vendor == Vendor::Copilot);
+                            let itself = by_itself(ctx, path, own) && !suggest::secret(path);
+                            json!({ "agent": id, "itself": itself })
+                        }
+                        _ => Value::Null,
+                    },
+                    None => Value::Null,
+                };
+                Ok(json!({
+                    "here": here, "words": suggest::WORDS, "form": suggest::FORM, "paces": paces,
+                    "copilot": has_copilot_ls(ctx),
+                }))
             }
             "ai.terminal.stop" => {
                 let q: TermRef = params(p)?;

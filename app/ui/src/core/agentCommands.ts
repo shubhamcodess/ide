@@ -16,7 +16,22 @@ import { notify } from "./notify";
 const agents = () => import("./agents");
 const pieces = () => import("./agentPieces");
 const AGENTS = "Agents";
+const suggest = (id: import("../editor/ghost").Step, title: string): Command => ({
+  id: `suggest.${id}`,
+  title: `Suggestion: ${title}`,
+  category: AGENTS,
+  run: () => {
+    if (!activeSurface()?.suggest(id))
+      notify({ kind: "info", text: "Open a file of a project first." });
+  },
+});
 export const agentCommands: Command[] = [
+  suggest("ask", "code at the cursor"),
+  suggest("all", "take all"),
+  suggest("word", "take a word"),
+  suggest("line", "take a line"),
+  suggest("next", "another one"),
+  suggest("previous", "the one before"),
   {
     id: "agents.open",
     title: "Agents",

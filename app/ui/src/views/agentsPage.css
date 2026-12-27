@@ -110,3 +110,11 @@
   line-height: 1.5;
   resize: vertical;
 }
+
+.suggest-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+}

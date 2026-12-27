@@ -366,6 +366,18 @@ export const MENUS: { label: string; rows: Row[] }[] = [
           ["agents.previous", "Previous session", F],
           ["agents.beside", "Open one beside", F],
           "-",
+          ["suggest.ask", "Suggest code here", E],
+          {
+            label: "The suggestion",
+            rows: [
+              ["suggest.all", "Take all", E],
+              ["suggest.word", "Take a word", E],
+              ["suggest.line", "Take a line", E],
+              ["suggest.next", "Another one", E],
+              ["suggest.previous", "The one before", E],
+            ],
+          },
+          "-",
           ["agents.here", "Ask about the lines", E],
           ["agents.addLines", "Add the selected lines", E],
           ["agents.addMethod", "Add the method", E],

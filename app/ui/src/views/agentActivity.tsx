@@ -30,7 +30,14 @@ import {
   watching,
 } from "../core/agents";
 import { type Deed, type Did, deedsOf, type Sort, titleOf } from "../core/agentText";
-import { asked, deedOf, type TermAsk, watchAsked } from "../core/termPast";
+import {
+  asked,
+  deedOf,
+  type Suggested,
+  suggestedCode,
+  type TermAsk,
+  watchAsked,
+} from "../core/termPast";
 import { FileIcon } from "../kit/fileIcons";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
@@ -122,9 +129,11 @@ export function Work(props: { head?: JSX.Element }) {
   const [only, setOnly] = createSignal("");
   const [most, setMost] = createSignal(PART);
   const [chosen, setChosen] = createSignal("");
+  const [code, setCode] = createSignal<Suggested>({});
   onMount(() => {
     onCleanup(watching());
     onCleanup(watchAsked());
+    void suggestedCode().then(setCode, () => undefined);
     void loadAccounts().catch(() => undefined);
   });
   const here = createMemo(() => sessions().filter((s) => isHere(s) && s.turns > 0));
@@ -178,6 +187,13 @@ export function Work(props: { head?: JSX.Element }) {
     else if (e.key === "Enter" && deed()) open(deed() as Deed);
     else return;
     e.preventDefault();
+  };
+  /** Suggested code is counted, not listed: there is too much of it. */
+  const wanted = () => {
+    const by = Object.entries(code()).filter(([, p]) => p.shown);
+    if (!by.length) return "";
+    const each = by.map(([id, p]) => `${nameOf(id)} ${p.shown}, ${p.taken} taken`);
+    return `Code suggested since the start: ${each.join("; ")}.`;
   };
   const nothing = () =>
     trouble() ||
@@ -248,6 +264,7 @@ export function Work(props: { head?: JSX.Element }) {
           </button>
         </Show>
       </div>
+      <Show when={wanted()}>{(t) => <p class="activity-code">{t()}</p>}</Show>
       <Show when={rows().length} fallback={<div class="view-empty">{nothing()}</div>}>
         <div class="activity-body">
           <VirtualList

@@ -352,6 +352,9 @@ pub(crate) struct Chat {
     pub(crate) terms: BTreeMap<String, Value>,
     /// A question of ours (a commit summary): no writes, not shown, not kept.
     pub(crate) read_only: bool,
+    /// Said in place of the agent's own beginnings, where it can be; it has no
+    /// tools then. For small questions that are to be answered soon.
+    pub(crate) bare: Option<String>,
     /// Files with changes when the turn began, by full path.
     pub(crate) dirty: HashMap<PathBuf, Option<String>>,
     /// The commit each repository was at.

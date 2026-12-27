@@ -3,16 +3,19 @@ import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
 import { offerOf, readOffer } from "../core/agentOffers";
 import {
   agentPrefs,
+  readSuggest,
   saveAgentPref,
   setCommitAgent,
   setGitAgent,
   setTermAgent,
   setTermOutput,
+  suggestPause,
 } from "../core/agentPrefs";
 import { accountFor, accounts, folderHere, nameOf, ready } from "../core/agents";
 import { valuesOf } from "../core/agentText";
 import { NOBODY } from "../core/commitAgent";
 import { call } from "../core/rpc";
+import { Keys } from "../kit/Keys";
 import { Select } from "../kit/Select";
 import { Group, Line, OnOff } from "./agentParts";
 import type { PageParts } from "./agentTools";
@@ -66,11 +69,23 @@ interface Ways {
   /** The quickest model of each account, as far as it is known. */
   quick: Record<string, string | null>;
 }
-/** One account in the terminal: its model, and what it is told. */
-function TermAccount(props: PageParts & { id: string; name: string; ways: Ways; off: boolean }) {
+interface QuickParts extends PageParts {
+  /** Where its settings are. */
+  by: string;
+  /** For what, as said to screen readers. */
+  where: string;
+  id: string;
+  name: string;
+  /** Beside its name. */
+  says?: string;
+  ways: Ways;
+  off: boolean;
+}
+/** One account for small questions: its model, and what it is told. */
+function QuickAccount(props: QuickParts) {
   const [open, setOpen] = createSignal(false);
-  const model = () => `${TERM_BY}.${props.id}.model`;
-  const words = () => `${TERM_BY}.${props.id}.words`;
+  const model = () => `${props.by}.${props.id}.model`;
+  const words = () => `${props.by}.${props.id}.words`;
   const text = (key: string) => String(props.read(key) ?? "");
   onMount(() => void readOffer(props.id, folderHere(), false));
   const models = () => {
@@ -94,7 +109,9 @@ function TermAccount(props: PageParts & { id: string; name: string; ways: Ways; 
     <>
       <Line
         title={props.name}
-        says={text(words()) ? "With your own instructions." : ""}
+        says={[props.says, text(words()) ? "With your own instructions." : ""]
+          .filter(Boolean)
+          .join(" ")}
         locked={props.locked(model())}
       >
         <button
@@ -107,7 +124,7 @@ function TermAccount(props: PageParts & { id: string; name: string; ways: Ways; 
           Instructions
         </button>
         <Select
-          label={`Model of ${props.name} in terminals`}
+          label={`Model of ${props.name} ${props.where}`}
           off={props.locked(model()) || props.off}
           value={text(model())}
           options={models()}
@@ -122,7 +139,7 @@ function TermAccount(props: PageParts & { id: string; name: string; ways: Ways; 
           <textarea
             class="input"
             rows={6}
-            aria-label={`Instructions for ${props.name} in terminals`}
+            aria-label={`Instructions for ${props.name} ${props.where}`}
             disabled={props.locked(words()) || props.off}
             value={text(words()) || props.ways.words}
             onChange={(e) => {
@@ -172,7 +189,17 @@ export function AgentTerminal(props: PageParts) {
         />
       </Line>
       <For each={(accounts() ?? []).filter(ready).map((x) => x.id)}>
-        {(id) => <TermAccount {...props} id={id} name={nameOf(id)} ways={ways()} off={none()} />}
+        {(id) => (
+          <QuickAccount
+            {...props}
+            by={TERM_BY}
+            where="in terminals"
+            id={id}
+            name={nameOf(id)}
+            ways={ways()}
+            off={none()}
+          />
+        )}
       </For>
       <Line
         title="Agent mode in new terminals"
@@ -226,6 +253,162 @@ export function AgentTerminal(props: PageParts) {
           off={own("terminal_hint") || none()}
           set={(v) => void saveAgentPref("terminal_hint", v)}
         />
+      </Line>
+    </Group>
+  );
+}
+
+interface Pace {
+  ms: number | null;
+  shown: number;
+  taken: number;
+}
+/** How fast it was here, measured, and how much of it was of use. */
+export const paceOf = (p?: Pace) =>
+  p?.ms
+    ? `Answers in ${p.ms < 950 ? `${Math.max(0.1, Math.round(p.ms / 100) / 10)}` : (p.ms / 1000).toFixed(1)} s here; ${p.shown} shown, ${p.taken} taken since the start.${
+        p.ms > 3000 ? " Slow for while you type: better by the key." : ""
+      }`
+    : "";
+
+/** Settings, Agents: code ahead of the cursor. */
+export function AgentSuggest(props: PageParts) {
+  const text = (key: string) => String(props.read(`ai.suggest.${key}`) ?? "");
+  const locked = (key: string) => props.locked(`ai.suggest.${key}`);
+  const save = async (key: string, v: unknown) => {
+    if (await props.save(`ai.suggest.${key}`, v)) readSuggest(props.read);
+  };
+  const none = () => text("agent") === NOBODY;
+  const [ways, setWays] = createSignal<Ways & { copilot?: boolean; paces?: Record<string, Pace> }>({
+    words: "",
+    form: "",
+    quick: {},
+  });
+  onMount(() => {
+    const quick = call<Ways>("ai.terminal.ways", {}).then(
+      (w) => w.quick,
+      () => ({}),
+    );
+    void call<Ways>("ai.suggest.state", {}).then(
+      async (s) => setWays({ ...s, quick: await quick }),
+      () => undefined,
+    );
+  });
+  const list = () => props.read("ai.suggest.not_in");
+  return (
+    <Group title="While you write code">
+      <Line
+        title="Suggested by"
+        says="Grey code ahead of the cursor. The text around the cursor is sent to the agent; files of keys and passwords never are."
+        locked={locked("agent")}
+      >
+        <Select
+          label="Code suggested by"
+          off={locked("agent")}
+          value={text("agent")}
+          options={[
+            { value: "", label: "The usual account" },
+            ...(accounts() ?? []).map((a) => ({ value: a.id, label: a.name })),
+            { value: NOBODY, label: "No agent, off" },
+          ]}
+          onChange={(v) => void save("agent", v)}
+        />
+      </Line>
+      <Line
+        title="When"
+        says="Copilot's own suggestion program is made to answer by itself. Other agents count every question against your plan, and their makers mean a sign-in for ordinary use by a person: ask them with the key, unless your terms allow more."
+        locked={locked("when")}
+      >
+        <Select
+          label="When code is suggested"
+          off={locked("when") || none()}
+          value={text("when")}
+          options={[
+            { value: "", label: ways().copilot ? "Copilot by itself, others by key" : "By key" },
+            { value: "key", label: "Only by key" },
+            { value: "pause", label: "By itself, after a pause" },
+          ]}
+          onChange={(v) => void save("when", v)}
+        />
+      </Line>
+      <Line
+        title="Pause before it comes by itself"
+        says="In milliseconds."
+        locked={locked("pause")}
+      >
+        <input
+          class="input mono num"
+          type="number"
+          min={100}
+          max={10000}
+          step={100}
+          aria-label="Pause before it comes by itself"
+          disabled={locked("pause") || none() || text("when") === "key"}
+          value={suggestPause()}
+          onChange={(e) => {
+            const n = Math.round(Number(e.currentTarget.value));
+            if (n >= 100 && n <= 10_000) void save("pause", n);
+            else e.currentTarget.value = String(suggestPause());
+          }}
+        />
+      </Line>
+      <Line
+        title="Not by itself in"
+        says="Endings of files, such as md, properties. The key works there all the same."
+        locked={locked("not_in")}
+      >
+        <input
+          class="input mono"
+          aria-label="Not by itself in"
+          disabled={locked("not_in") || none() || text("when") === "key"}
+          value={(Array.isArray(list()) ? (list() as unknown[]) : []).join(", ")}
+          onChange={(e) =>
+            void save(
+              "not_in",
+              e.currentTarget.value
+                .split(/[\s,]+/)
+                .map((x) => x.replace(/^\*?\./, ""))
+                .filter(Boolean),
+            )
+          }
+        />
+      </Line>
+      <For each={(accounts() ?? []).filter(ready).map((x) => x.id)}>
+        {(id) => (
+          <QuickAccount
+            {...props}
+            by="ai.suggest.by"
+            where="for suggestions"
+            id={id}
+            name={nameOf(id)}
+            says={paceOf(ways().paces?.[id])}
+            ways={ways()}
+            off={none()}
+          />
+        )}
+      </For>
+      <Line
+        title="Keys"
+        says="Change them in Settings, Keymap. Escape puts it away."
+        locked={false}
+      >
+        <span class="suggest-keys">
+          <For
+            each={[
+              ["suggest.ask", "ask"],
+              ["suggest.all", "all"],
+              ["suggest.word", "a word"],
+              ["suggest.line", "a line"],
+              ["suggest.next", "another"],
+            ]}
+          >
+            {([command, name]) => (
+              <span>
+                <Keys command={command} /> {name}
+              </span>
+            )}
+          </For>
+        </span>
       </Line>
     </Group>
   );

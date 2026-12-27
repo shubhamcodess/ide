@@ -44,6 +44,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { createEffect, createRoot, on } from "solid-js";
+import { suggestSet, used } from "../core/agentPrefs";
 import { bookmarks, marksOf } from "../core/bookmarks";
 import { followDisk, type Stamp } from "../core/disk";
 import { openContextMenu } from "../core/menu";
@@ -164,6 +165,8 @@ export interface EditorSurface {
   comment(suggest: boolean): boolean;
   /** Opens a box to ask an agent about the selected lines; false where that is not possible. */
   ask(): boolean;
+  /** Code of an agent ahead of the cursor: asks for it, takes it. False where that cannot be. */
+  suggest(step: import("./ghost").Step): boolean;
   /** Goes to the next lines an agent changed; false when there are none. */
   nextAgentChange(): boolean;
   /** The main selection's text ("" when empty). */
@@ -630,6 +633,7 @@ export async function openSurface(
   const stickySlot = new Compartment();
   const talkSlot = new Compartment();
   const agentSlot = new Compartment();
+  const ghostSlot = new Compartment();
   const completionSlot = new Compartment();
   /** Completion loads as its own chunk after the file shows; the index answers until the server is ready. */
   const enableCompletion = async () => {
@@ -819,6 +823,7 @@ export async function openSurface(
         who?.extension ?? [],
         talkSlot.of([]),
         agentSlot.of([]),
+        ghostSlot.of([]),
         highlightActiveLineGutter(),
         highlightSpecialChars(),
         history(),
@@ -985,6 +990,18 @@ export async function openSurface(
   let closed = false;
   /** Lines of an agent, and talking to one beside the code (agentCode.ts). */
   let agent: import("./agentCode").AgentCode | null = null;
+  /** Code an agent suggests (ghost.ts): comes when it may be wanted. */
+  let ghost: Promise<import("./ghost").Suggestions | null> | null = null;
+  let ghostNow: import("./ghost").Suggestions | null = null;
+  const withGhost = () => {
+    ghost ??= import("./ghost").then((m) => {
+      if (closed) return null;
+      ghostNow = new m.Suggestions(view, { root, path });
+      view.dispatch({ effects: ghostSlot.reconfigure(ghostNow.extension) });
+      return ghostNow;
+    });
+    return ghost;
+  };
   /** After a change by a button: saved, unless the person has unsaved text of their own. */
   const saveClean = async (was: string) => {
     if (saved.toString() === was) await saveNow().catch(failed);
@@ -1120,6 +1137,9 @@ export async function openSurface(
       agent = new m.AgentCode(view, { root, path }, saveClean);
       view.dispatch({ effects: agentSlot.reconfigure(agent.extension) });
       agent.start();
+      // Whether it comes by itself here is found out at the first pause.
+      if (used() && suggestSet().agent !== "rules" && suggestSet().when !== "key" && !paged())
+        void withGhost();
     });
   if (!isLibrary(root))
     void editorTalk(root, path, () => view).then((more) => {
@@ -1215,6 +1235,11 @@ export async function openSurface(
     text: () => view.state.doc.toString(),
     comment: (suggest) => commentHere(view, suggest),
     ask: () => agent?.ask() ?? false,
+    suggest(step) {
+      if (isLibrary(root) || paged()) return false;
+      void withGhost().then((g) => g?.run(step));
+      return true;
+    },
     nextAgentChange: () => agent?.next() ?? false,
     setText(text, history = true) {
       // Replace only what differs, so the cursor and scroll stay where they are.
@@ -1393,6 +1418,7 @@ export async function openSurface(
       dropGit();
       changes?.destroy();
       agent?.destroy();
+      ghostNow?.destroy();
       who?.destroy();
       arrows?.destroy();
       uses?.destroy();

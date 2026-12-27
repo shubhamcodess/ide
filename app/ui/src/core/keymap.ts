@@ -63,7 +63,15 @@ function inTree(id: PresetId, mac: boolean): Binding[] {
 /** Keys that only mean something while one is in the code. */
 function inCode(id: PresetId, mac: boolean): Binding[] {
   const c = (key: string, command: string) => b(key, command, "codeFocus");
+  const s = (key: string, command: string) => b(key, command, "suggestion");
   const both = [
+    // While code of an agent is shown, its keys come before their usual meaning.
+    s("tab", "suggest.all"),
+    s(mac ? "alt+arrowright" : "ctrl+arrowright", "suggest.word"),
+    s(mac ? "mod+arrowright" : "end", "suggest.line"),
+    s("alt+]", "suggest.next"),
+    s("alt+[", "suggest.previous"),
+    c("alt+\\", "suggest.ask"),
     c("mod+alt+arrowup", "edit.cursorAbove"),
     c("mod+alt+arrowdown", "edit.cursorBelow"),
     c("mod+/", "edit.comment"),
