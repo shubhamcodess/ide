@@ -318,20 +318,6 @@ export function Changes() {
                     <span class="meta num">{r().files.length}</span>
                   </Show>
                 </button>
-                <button
-                  type="button"
-                  class="icon-btn"
-                  title="More Git actions"
-                  aria-label={`More Git actions for ${short(r().root)}`}
-                  aria-haspopup="menu"
-                  onClick={(e) => {
-                    const el = e.currentTarget;
-                    const at = el.getBoundingClientRect();
-                    openContextMenu(at.right, at.bottom + 3, gitMenu(r()), { back: el });
-                  }}
-                >
-                  <Icon name="more" size={14} />
-                </button>
               </div>
               <div class="space-says">
                 <button
@@ -343,7 +329,11 @@ export function Changes() {
                   <Icon name="branch" size={12} />
                   <span class="truncate">{r().branch ?? "no branch"}</span>
                 </button>
-                <span class="truncate grow" title={standing(r())}>
+                <span
+                  class="truncate grow"
+                  classList={{ "said-by-signs": pressable(r()) && !COPY.test(r().root) }}
+                  title={standing(r())}
+                >
                   {COPY.test(r().root) && reviewOf(r().root)
                     ? `copy of pull request #${reviewOf(r().root)?.number}, changed by you`
                     : counted(r())
@@ -351,6 +341,20 @@ export function Changes() {
                       : standing(r())}
                 </span>
                 <SyncButtons at={r()} busy={!!busy()} />
+                <button
+                  type="button"
+                  class="git-act"
+                  title="More Git actions"
+                  aria-label={`More Git actions for ${short(r().root)}`}
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    const el = e.currentTarget;
+                    const at = el.getBoundingClientRect();
+                    openContextMenu(at.right, at.bottom + 3, gitMenu(r()), { back: el });
+                  }}
+                >
+                  <Icon name="more" size={14} />
+                </button>
               </div>
               <HalfDoneAt root={r().root} />
               <Show when={isOpen(r().root)}>

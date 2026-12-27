@@ -373,9 +373,11 @@ agent edits and pull requests. No screen draws its own.
   usages, all in one row. Never two rows above one method.
 - **Projects in Changes** are a plain list with room between them: no bands, cards or borders. The one
   at hand has a soft accent fill behind its head; ticked boxes are tinted, not filled.
-  Pull, push and sync stand in every project's second line as signs, always in the same place: with a
-  number and a fill where there is something to do, quiet otherwise. No Git action one needs daily is
-  only behind the dots. Say *Fetched 2 min ago*, *Up to date*; never that a server is asked.
+  Pull (down), push (up), sync (both ways) and the dots stand together in every project's second line,
+  flat: in the accent with a number where there is something to do, quiet otherwise, with their words
+  from 400 px. The round arrow only ever means fetch. In the top bar the same sign and number stand
+  beside the branch without a fill; its menu begins with *Open Git panel*. Say *Fetched 2 min ago*,
+  *Up to date*; never that a server is asked.
 - **Pages of Settings** are cards (`Group`): a title with its one *Add* at the right, then rows with
   what it is, a quiet line below, and the choice or the dots at the right edge. A form opens inside
   its card. Long lists are folded, found by name, and read only as far as they are seen.

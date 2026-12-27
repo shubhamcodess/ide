@@ -1,5 +1,5 @@
 /** Pull, push and both, for one project: always in the same place, with how many commits. */
-import { type JSX, Show } from "solid-js";
+import { Show } from "solid-js";
 import { doingOf } from "../core/gitNews";
 import { commits, type Doing, nextStep, pressable, STEP_ICON } from "../core/gitNext";
 import { takeStep } from "../core/gitSync";
@@ -11,17 +11,20 @@ function Act(props: {
   label: string;
   title: string;
   count?: number;
+  /** Beside the sign, where the panel is wide enough. */
+  word: string;
   /** This is what goes on now. */
   now: boolean;
   off: boolean;
+  /** The one thing there is to do: always with its word. */
+  strong?: boolean;
   run: () => void;
-  children?: JSX.Element;
 }) {
   return (
     <button
       type="button"
       class="git-act"
-      classList={{ has: !!props.count || !!props.children }}
+      classList={{ has: !!props.count || !!props.strong }}
       aria-label={props.label}
       aria-busy={props.now}
       title={props.title}
@@ -31,7 +34,9 @@ function Act(props: {
       <Show when={!props.now} fallback={<span class="busy-ring" aria-hidden="true" />}>
         <Icon name={props.icon} size={14} />
       </Show>
-      {props.children}
+      <span class="git-word" classList={{ always: props.strong }}>
+        {props.word}
+      </span>
       <Show when={props.count}>
         <span class="num">{props.count}</span>
       </Show>
@@ -61,14 +66,15 @@ export function SyncButtons(props: { at: Status; busy: boolean }) {
               title={other()?.title ?? ""}
               now={!!doing()}
               off={off()}
+              word={other()?.label ?? ""}
+              strong
               run={go(other()?.do ?? "push")}
-            >
-              <span>{other()?.label}</span>
-            </Act>
+            />
           }
         >
           <Act
             icon={STEP_ICON.pull}
+            word="Pull"
             label={props.at.behind ? `Pull ${props.at.behind}` : "Pull"}
             title={
               props.at.behind
@@ -82,6 +88,7 @@ export function SyncButtons(props: { at: Status; busy: boolean }) {
           />
           <Act
             icon={STEP_ICON.push}
+            word="Push"
             label={props.at.ahead ? `Push ${props.at.ahead}` : "Push"}
             title={props.at.ahead ? `Push ${commits(props.at.ahead)}` : "Nothing to push"}
             count={props.at.ahead}
@@ -91,8 +98,9 @@ export function SyncButtons(props: { at: Status; busy: boolean }) {
           />
           <Act
             icon={STEP_ICON.sync}
+            word="Sync"
             label="Sync"
-            title="Sync: pull, then push"
+            title="Pull, then push"
             now={doing() === "Syncing…"}
             off={off()}
             run={go("sync")}

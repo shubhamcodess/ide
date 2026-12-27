@@ -4344,6 +4344,9 @@ button.sv-place:hover {
   color: var(--c-fg-3);
   font-size: var(--fs-2);
 }
+.changes {
+  container-type: inline-size;
+}
 /* A plain list: room between the projects, and one soft fill for the one at hand. */
 .changes .space {
   padding: var(--sp-3);
@@ -4379,7 +4382,7 @@ button.sv-place:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 5px;
   min-width: 26px;
   height: 22px;
   padding: 0 var(--sp-2);
@@ -4390,14 +4393,29 @@ button.sv-place:hover {
   font: inherit;
   font-size: var(--fs-2);
 }
-/* There is something to do: it stands out from the quiet ones beside it. */
+/* There is something to do: it has the colour, the quiet ones beside it do not. */
 .git-act.has {
-  background: var(--c-control);
-  color: var(--c-fg);
+  color: var(--c-accent);
   font-weight: var(--w-label);
+}
+.git-word:not(.always) {
+  display: none;
+}
+/* Too narrow for words: the signs say it. The span keeps them at the right. */
+@container (max-width: 399px) {
+  .said-by-signs {
+    visibility: hidden;
+  }
+}
+@container (min-width: 400px) {
+  .git-word:not(.always) {
+    display: inline;
+  }
 }
 .git-act:hover:not(:disabled) {
   background: var(--c-control-hover);
+}
+.git-act:hover:not(:disabled, .has) {
   color: var(--c-fg);
 }
 .git-act:disabled:not([aria-busy="true"]) {

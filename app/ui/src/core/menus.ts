@@ -425,7 +425,7 @@ export const MENUS: { label: string; rows: Row[] }[] = [
   {
     label: "Git",
     rows: [
-      ["git.changes", "Commit…", F],
+      ["git.changes", "Git panel", F],
       ["git.agent", "Ask Git…", F],
       ["git.branches", "Branches…", F],
       ["git.log", "Log", F],

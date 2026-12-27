@@ -172,11 +172,12 @@
 }
 /* The next step for the branch: pull, push, both, or commit */
 .topbar .next-step {
-  gap: var(--sp-2);
+  gap: 4px;
   flex: none;
   height: 24px;
-  margin-left: var(--sp-1);
-  padding: 0 var(--sp-3);
+  margin-left: 0;
+  padding: 0 var(--sp-2);
+  color: var(--c-accent);
   font-size: var(--fs-2);
 }
 .run-pick .icon {

@@ -244,19 +244,22 @@ function NextStep(props: { at: Status }) {
           <button
             type="button"
             class="btn ghost next-step"
-            title={`${loose()} changed ${loose() === 1 ? "file" : "files"}: commit them`}
+            title={`${loose()} changed ${loose() === 1 ? "file" : "files"}: open the Git panel`}
+            aria-label={`${loose()} changed: open the Git panel`}
             onClick={() => runCommand("git.changes")}
           >
-            Commit <span class="num fg3">{loose()}</span>
+            <Icon name="commit" size={13} />
+            <span class="num">{loose()}</span>
           </button>
         </Show>
       }
     >
       <button
         type="button"
-        class="btn next-step"
+        class="btn ghost next-step"
         disabled={!!now()}
-        title={step()?.title}
+        aria-label={now() || step()?.label}
+        title={now() || step()?.title}
         onClick={async () => {
           const s = step();
           const { root } = props.at;
@@ -266,7 +269,20 @@ function NextStep(props: { at: Status }) {
         <Show when={!now()} fallback={<span class="busy-ring" aria-hidden="true" />}>
           <Icon name={STEP_ICON[step()?.do ?? "sync"]} size={13} />
         </Show>
-        {now() || step()?.label}
+        {/* Beside the branch the sign and the number are enough. */}
+        <Show
+          when={!!props.at.upstream && !props.at.rewritten}
+          fallback={<span>{step()?.label}</span>}
+        >
+          <Show when={props.at.behind && props.at.ahead}>
+            <span class="num">
+              ↓{props.at.behind} ↑{props.at.ahead}
+            </span>
+          </Show>
+          <Show when={!(props.at.behind && props.at.ahead)}>
+            <span class="num">{props.at.behind || props.at.ahead}</span>
+          </Show>
+        </Show>
       </button>
     </Show>
   );
@@ -291,7 +307,7 @@ export function BranchButton() {
     const button = e.currentTarget as HTMLElement;
     const { gitMenu } = await import("../core/gitSync");
     const r = button.getBoundingClientRect();
-    openContextMenu(r.left, r.bottom + 4, gitMenu(b, { commit: () => runCommand("git.changes") }));
+    openContextMenu(r.left, r.bottom + 4, gitMenu(b, { panel: () => runCommand("git.changes") }));
   };
   return (
     <Show when={gitHere()}>

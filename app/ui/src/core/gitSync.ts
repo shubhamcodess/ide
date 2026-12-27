@@ -249,25 +249,27 @@ export const takeStep = (root: string, what: Doing): void =>
   );
 
 /** Every Git action of one repository: under its name in the top bar and behind its dots. */
-export function gitMenu(s: Status, more: { commit?: () => void } = {}): MenuEntry[] {
+export function gitMenu(s: Status, more: { panel?: () => void } = {}): MenuEntry[] {
   const { root } = s;
   const none = s.branch ? undefined : "No branch is checked out";
   const alone = none ?? (s.upstream ? undefined : "This branch is not on the server yet");
   const commands = () => import("./commands");
   return [
     { label: short(root), heading: true },
-    ...(more.commit
+    ...(more.panel
       ? [
           {
-            label: "Commit…",
+            label: "Open Git panel",
+            icon: "panelLeft" as const,
             meta: s.files.length ? `${s.files.length} changed` : undefined,
-            run: more.commit,
+            run: more.panel,
           },
+          "-" as const,
         ]
       : []),
     {
       label: "Sync",
-      about: "Pull, then push",
+      meta: "pull, then push",
       icon: "sync",
       disabled: !!alone,
       reason: alone,
@@ -276,7 +278,7 @@ export function gitMenu(s: Status, more: { commit?: () => void } = {}): MenuEntr
     {
       label: "Pull",
       icon: "arrowDown",
-      meta: s.behind ? `${s.behind} to pull` : undefined,
+      meta: s.behind ? `${s.behind}` : undefined,
       disabled: !!alone,
       reason: alone,
       run: () => void pullNow(root),
@@ -284,7 +286,7 @@ export function gitMenu(s: Status, more: { commit?: () => void } = {}): MenuEntr
     {
       label: s.upstream || none ? "Push" : "Publish the branch",
       icon: "arrowUp",
-      meta: s.ahead ? `${s.ahead} to push` : undefined,
+      meta: s.ahead ? `${s.ahead}` : undefined,
       disabled: !!none,
       reason: none,
       run: () => void pushNow(root),
@@ -294,25 +296,33 @@ export function gitMenu(s: Status, more: { commit?: () => void } = {}): MenuEntr
     { label: "Branches…", icon: "branch", run: () => void openBranches(root) },
     {
       label: "New branch…",
+      icon: "plus",
       run: async () => (await import("../editor/branches")).newBranch(root),
     },
     {
       label: "New pull request…",
+      icon: "pull",
       run: () => void openNewPull(root, s.branch ?? undefined),
     },
     "-",
     {
-      label: "Log",
+      label: "History",
       icon: "commit",
       run: async () => (await import("../editor/branches")).openLog(root),
     },
     {
       label: "Stashes, tags, worktrees",
+      icon: "layers",
       run: async () => (await commands()).runCommand("git.page"),
     },
-    { label: "Pull requests", run: async () => (await commands()).runCommand("pulls.list") },
+    {
+      label: "Pull requests",
+      icon: "pull",
+      run: async () => (await commands()).runCommand("pulls.list"),
+    },
     {
       label: "Undo a Git action…",
+      icon: "back",
       run: async () => (await import("../editor/gitActions")).openUndoList(root),
     },
     { label: "Copy the path", icon: "copy", run: () => void copyText(root, "the path") },
