@@ -241,3 +241,14 @@ test("an agent answers with a panel, and what is pressed goes into the message b
     await page.evaluate(() => { document.documentElement.dataset.mode = "light"; });
   }
 });
+
+test("Up in the message box brings back what was said before", async ({ page }) => {
+  await open(page);
+  const box = page.getByLabel("Tell this session");
+  await box.fill("a draft");
+  await box.press("ArrowUp"); // to the start of the words
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("Change prices to cents");
+  await box.press("ArrowDown");
+  await expect(box).toHaveValue("a draft");
+});

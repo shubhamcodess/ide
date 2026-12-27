@@ -42,6 +42,7 @@ import {
   nameOf,
   openPage,
   send,
+  sessions,
   setDraft,
   setFolders,
   setLasting,
@@ -59,6 +60,7 @@ import {
   newsIn,
   type Piece,
   rootsOf,
+  type Said,
   type Session,
   sayProjects,
   wantsTo,
@@ -75,6 +77,7 @@ import { openWeb, pickFolder } from "../core/os";
 import { openPicker } from "../core/palette";
 import { here } from "../core/places";
 import { call } from "../core/rpc";
+import { pastOf, type Walk, walkOn } from "../core/said";
 import { shownAside } from "../core/sessionPanel";
 import {
   alwaysLocked,
@@ -207,9 +210,12 @@ export function WordsField(props: {
   /** After an @ that begins a word: which file. */
   name?: () => void;
   files?: (list: File[]) => void;
+  /** Earlier messages, the newest first: Up and Down lead through them. */
+  past?: () => string[];
   ref?: (el: HTMLTextAreaElement) => void;
 }) {
   let el: HTMLTextAreaElement | undefined;
+  let walk: Walk | null = null;
   const stretch = () => {
     if (!el) return;
     el.style.height = "auto";
@@ -264,6 +270,17 @@ export function WordsField(props: {
         } else if (e.key === "@" && props.name && /(^|\s)$/.test(before)) {
           e.preventDefault();
           props.name();
+        } else if (/^Arrow(Up|Down)$/.test(e.key) && props.past && !e.isComposing) {
+          if (mod || e.shiftKey || e.altKey || field.selectionStart !== field.selectionEnd) return;
+          const now = { text: field.value, caret: field.selectionStart, walk };
+          const to = walkOn(e.key, now, props.past());
+          if (!to) return;
+          e.preventDefault();
+          walk = to.walk;
+          field.value = to.text;
+          props.set(to.text);
+          stretch();
+          field.setSelectionRange(to.text.length, to.text.length);
         } else if (e.key === "Escape") {
           e.preventDefault();
           if (props.cancel) props.cancel();
@@ -498,6 +515,13 @@ export function Talk(props: { s?: Session }) {
       }),
     );
   });
+  /** What one said in this session; in a new one, what one said in the others. */
+  const past = () =>
+    pastOf(
+      (props.s ? [props.s] : sessions())
+        .flatMap((s) => stepsOf(s.chat) ?? [])
+        .filter((x): x is Said => x.kind === "said" && x.who === "person" && !newsIn(x.text)),
+    );
   const known = () => props.s?.commands ?? offer()?.commands ?? [];
   const picked = (name: string) => draft().pieces.some((p) => isSkill(p) && p.title === name);
   const flip = (name: string) =>
@@ -880,6 +904,7 @@ export function Talk(props: { s?: Session }) {
             set={(text) => setDraft(id(), { text })}
             send={() => void go()}
             slash={() => void commands()}
+            past={past}
             stop={props.s?.running ? () => void stop(id()) : undefined}
             name={nameFile}
             files={(list) => void take(list)}
