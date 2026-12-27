@@ -1,5 +1,5 @@
 /** Settings, Agents: who writes commit messages and plans for Git, and how. */
-import { createEffect, on } from "solid-js";
+import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
 import { offerOf, readOffer } from "../core/agentOffers";
 import {
   agentPrefs,
@@ -9,9 +9,10 @@ import {
   setTermAgent,
   setTermOutput,
 } from "../core/agentPrefs";
-import { accountFor, accounts, folderHere } from "../core/agents";
+import { accountFor, accounts, folderHere, nameOf, ready } from "../core/agents";
 import { valuesOf } from "../core/agentText";
 import { NOBODY } from "../core/commitAgent";
+import { call } from "../core/rpc";
 import { Select } from "../kit/Select";
 import { Group, Line, OnOff } from "./agentParts";
 import type { PageParts } from "./agentTools";
@@ -25,7 +26,8 @@ const GIT_MODEL = "ai.git.model";
 const GIT_PUSH = "ai.git.push";
 const GIT_FORCE = "ai.git.force";
 const TERM_AGENT = "ai.terminal.agent";
-const TERM_MODEL = "ai.terminal.model";
+const TERM_BY = "ai.terminal.by";
+const USUAL_MODEL = "=usual";
 const TERM_OUTPUT = "ai.terminal.output";
 
 /** An account for one task, and the models it is known to have. */
@@ -56,15 +58,102 @@ function chosen(props: PageParts, agent: string, model: string) {
   return { text, none, models };
 }
 
+interface Ways {
+  /** What every agent is told, unless the person says it otherwise. */
+  words: string;
+  /** What is always said before it. */
+  form: string;
+  /** The quickest model of each account, as far as it is known. */
+  quick: Record<string, string | null>;
+}
+/** One account in the terminal: its model, and what it is told. */
+function TermAccount(props: PageParts & { id: string; name: string; ways: Ways; off: boolean }) {
+  const [open, setOpen] = createSignal(false);
+  const model = () => `${TERM_BY}.${props.id}.model`;
+  const words = () => `${TERM_BY}.${props.id}.words`;
+  const text = (key: string) => String(props.read(key) ?? "");
+  onMount(() => void readOffer(props.id, folderHere(), false));
+  const models = () => {
+    const c = offerOf(props.id, folderHere())?.options.find((o) => o.category === "model");
+    const known = c ? valuesOf(c).map((v) => ({ value: v.value, label: v.name })) : [];
+    const quick = props.ways.quick[props.id];
+    const now = text(model());
+    return [
+      {
+        value: "",
+        label: quick ? `Quickest: ${quick}` : quick === null ? "Quickest: not told" : "Quickest",
+      },
+      { value: USUAL_MODEL, label: "Its usual one" },
+      ...known.filter((k, i) => known.findIndex((o) => o.value === k.value) === i),
+      ...(now && now !== USUAL_MODEL && !known.some((k) => k.value === now)
+        ? [{ value: now, label: now }]
+        : []),
+    ];
+  };
+  return (
+    <>
+      <Line
+        title={props.name}
+        says={text(words()) ? "With your own instructions." : ""}
+        locked={props.locked(model())}
+      >
+        <button
+          type="button"
+          class="btn ghost sm"
+          aria-expanded={open()}
+          disabled={props.off}
+          onClick={() => setOpen(!open())}
+        >
+          Instructions
+        </button>
+        <Select
+          label={`Model of ${props.name} in terminals`}
+          off={props.locked(model()) || props.off}
+          value={text(model())}
+          options={models()}
+          onChange={(v) => void props.save(model(), v)}
+        />
+      </Line>
+      <Show when={open()}>
+        <div class="term-words">
+          <p class="meta">Always said first, so that the answer can be used:</p>
+          <p class="term-words-form selectable">{props.ways.form}</p>
+          <p class="meta">Then this, which you can change:</p>
+          <textarea
+            class="input"
+            rows={6}
+            aria-label={`Instructions for ${props.name} in terminals`}
+            disabled={props.locked(words()) || props.off}
+            value={text(words()) || props.ways.words}
+            onChange={(e) => {
+              const now = e.currentTarget.value.trim();
+              if (!now) e.currentTarget.value = props.ways.words;
+              void props.save(words(), now === props.ways.words.trim() ? "" : now);
+            }}
+          />
+          <Show when={text(words()) && !props.locked(words())}>
+            <button type="button" class="btn ghost sm" onClick={() => void props.save(words(), "")}>
+              Back to the app's own
+            </button>
+          </Show>
+        </div>
+      </Show>
+    </>
+  );
+}
+
 /** Settings, Agents: plain words in the terminal. */
 export function AgentTerminal(props: PageParts) {
-  const { text, none, models } = chosen(props, TERM_AGENT, TERM_MODEL);
+  const text = (key: string) => String(props.read(key) ?? "");
+  const none = () => text(TERM_AGENT) === NOBODY;
+  const [ways, setWays] = createSignal<Ways>({ words: "", form: "", quick: {} });
+  onMount(() => void call<Ways>("ai.terminal.ways", {}).then(setWays, () => undefined));
   const own = (key: string) => props.locked(`ui.agents.${key}`);
   return (
     <Group title="In the terminal">
       <Line
         title="Understood by"
-        says="Turns plain words into a command on your line. It never runs one: Enter is yours."
+        says="Turns plain words into a command on your line. It never runs one: Enter is yours. Below, the model and the instructions of each account; the quickest is found in what its maker says of its models, and where it says nothing the usual one is taken."
         locked={props.locked(TERM_AGENT)}
       >
         <Select
@@ -79,23 +168,12 @@ export function AgentTerminal(props: PageParts) {
           onChange={async (v) => {
             if (!(await props.save(TERM_AGENT, v))) return;
             setTermAgent(v);
-            if (text(TERM_MODEL) && !props.locked(TERM_MODEL)) await props.save(TERM_MODEL, "");
           }}
         />
       </Line>
-      <Line
-        title="Model"
-        says="A small one answers sooner and is enough for most commands."
-        locked={props.locked(TERM_MODEL)}
-      >
-        <Select
-          label="Model for terminals"
-          off={props.locked(TERM_MODEL) || none()}
-          value={text(TERM_MODEL)}
-          options={models()}
-          onChange={(v) => void props.save(TERM_MODEL, v)}
-        />
-      </Line>
+      <For each={(accounts() ?? []).filter(ready).map((x) => x.id)}>
+        {(id) => <TermAccount {...props} id={id} name={nameOf(id)} ways={ways()} off={none()} />}
+      </For>
       <Line
         title="Agent mode in new terminals"
         says="Commands run as always, plain words are understood without a word before them."

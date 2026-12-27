@@ -87,3 +87,26 @@
   height: auto;
   resize: vertical;
 }
+
+/* What an account is told in terminals. */
+.term-words {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+.term-words > p {
+  margin: 0;
+}
+.term-words-form {
+  color: var(--c-fg-2);
+}
+.term-words > textarea {
+  width: 100%;
+  height: auto;
+  padding: var(--sp-2) var(--sp-3);
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}

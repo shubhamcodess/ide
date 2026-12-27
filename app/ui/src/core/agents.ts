@@ -111,10 +111,11 @@ export const current = (): Session | undefined => state.chats[chosen()];
 const under = (path: string, root: string) =>
   path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`);
 /** Those of the open folder, of a project in it, or of what it lies in. */
-export const isHere = (s: Session) => {
+export const isHereRoot = (r: string) => {
   const root = ws()?.root;
-  return !!root && rootsOf(s).some((r) => under(r, root) || under(root, r));
+  return !!root && (under(r, root) || under(root, r));
 };
+export const isHere = (s: Session) => rootsOf(s).some(isHereRoot);
 
 export const vendorOf = (id: string) => accounts()?.find((a) => a.id === id)?.vendor ?? id;
 export const nameOf = (id: string) => accounts()?.find((a) => a.id === id)?.name ?? id;

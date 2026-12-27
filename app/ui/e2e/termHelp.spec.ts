@@ -5,6 +5,7 @@ const PROMPT = "shop % ";
 /** A shell that writes back what is typed, and an agent with one answer. */
 async function openWith(page: Page, answer: Record<string, unknown>) {
   const asked: Record<string, unknown>[] = [];
+  const told: Record<string, unknown>[] = [];
   const ran: string[] = [];
   let out = PROMPT;
   let line = "";
@@ -36,6 +37,10 @@ async function openWith(page: Page, answer: Record<string, unknown>) {
       if (command === "ai.terminal.ask") {
         asked.push(p);
         return done(answer);
+      }
+      if (command === "ai.terminal.ran") {
+        told.push(p);
+        return done({ known: true });
       }
       if (command === "terminal.write") {
         for (const c of String(p.data)) {
@@ -70,7 +75,7 @@ async function openWith(page: Page, answer: Record<string, unknown>) {
     (await at("/src/core/layout.ts")).openFolder("/pretend/shop");
     (await at("/src/editor/terminal.ts")).openTerminalAt("/pretend/shop");
   });
-  return { asked, ran };
+  return { asked, ran, told };
 }
 
 test("plain words become a command that only Enter runs", async ({ page }) => {
@@ -116,4 +121,18 @@ test("what an agent asks back is shown, and the output goes only on a press", as
   await expect(bar).toContainText("Which port do you mean?");
   expect(s.asked[0]).toHaveProperty("output");
   expect(s.ran).toEqual([]);
+});
+
+test("what was run of an answer is told for the list of agents' work", async ({ page }) => {
+  const { ran, told } = await openWith(page, { command: "ls -S", about: "Sizes.", ask: "a-1" });
+  await expect(page.locator(".xterm-rows")).toContainText("shop %");
+  await page.keyboard.type("/t largest files");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".xterm-rows")).toContainText("ls -S");
+  await expect(page.locator(".term-help")).toContainText("Sizes.");
+  await page.keyboard.type("r");
+  await expect(page.locator(".xterm-rows")).toContainText("ls -Sr");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => ran).toEqual(["ls -Sr"]);
+  await expect.poll(() => told).toEqual([{ ask: "a-1", line: "ls -Sr" }]);
 });

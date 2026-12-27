@@ -160,14 +160,12 @@ async fn crash_restarts_with_backoff_then_gives_up() {
 #[tokio::test]
 async fn idle_policies_stop_and_freeze() {
     let (_dir, sup, _rec) = setup();
+    // Long enough for two programs to start on a busy computer.
+    let after = Duration::from_secs(2);
     let mut stop_spec = sh("idle-stop", "sleep 300");
-    stop_spec.idle = IdlePolicy::Stop {
-        after: Duration::from_millis(100),
-    };
+    stop_spec.idle = IdlePolicy::Stop { after };
     let mut freeze_spec = sh("idle-freeze", "sleep 300");
-    freeze_spec.idle = IdlePolicy::Freeze {
-        after: Duration::from_millis(100),
-    };
+    freeze_spec.idle = IdlePolicy::Freeze { after };
     sup.start(stop_spec).await.unwrap();
     sup.start(freeze_spec).await.unwrap();
 
@@ -177,7 +175,7 @@ async fn idle_policies_stop_and_freeze() {
         ProcessState::Running,
         "not idle long enough yet"
     );
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    tokio::time::sleep(Duration::from_millis(2100)).await;
     sup.tick_idle().await;
     assert_eq!(sup.info("idle-stop").unwrap().state, ProcessState::Stopped);
     assert_eq!(sup.info("idle-freeze").unwrap().state, ProcessState::Frozen);

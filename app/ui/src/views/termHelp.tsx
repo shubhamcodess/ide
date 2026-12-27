@@ -10,6 +10,7 @@ import { agentPrefs, saveAgentPref, termAgent, termOutput, used } from "../core/
 import { NOBODY } from "../core/commitAgent";
 import { isMac, keyFor, strokeOf } from "../core/keymap";
 import { call } from "../core/rpc";
+import { noteRan } from "../core/termPast";
 import { LineReader } from "../editor/termLine";
 import { askedWith, isWords, riskOf, safeText } from "../editor/termWords";
 import { Icon } from "../kit/icons";
@@ -38,12 +39,14 @@ interface Answer {
   says?: string;
   by?: string;
   stopped?: boolean;
+  /** Its name among all that were asked. */
+  ask?: string;
 }
 type State =
   | { kind: "idle" }
   /** The question is on its way; the words are still on the line. */
   | { kind: "thinking"; by: string }
-  | { kind: "put"; command: string; about: string; by: string }
+  | { kind: "put"; command: string; about: string; by: string; ask: string }
   | { kind: "says"; text: string; by?: string; setUp?: boolean };
 
 /** The assistants of the terminals on screen, for the key that asks. */
@@ -174,7 +177,7 @@ export function termHelp(o: {
       names?.add(command.split(/\s/)[0] ?? "");
       setState(
         stands
-          ? { kind: "put", command, about: a.about ?? "", by }
+          ? { kind: "put", command, about: a.about ?? "", by, ask: a.ask ?? "" }
           : { kind: "says", text: `The shell changed the command. It was: ${command}`, by },
       );
     } catch (e) {
@@ -243,6 +246,7 @@ export function termHelp(o: {
         void look(now, say ?? now);
         return true;
       }
+      if (s.kind === "put" && s.ask && now.trim()) noteRan(s.ask, now);
     }
     line.over();
     setState({ kind: "idle" });

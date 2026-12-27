@@ -39,6 +39,22 @@ async fn words_become_a_command_that_nobody_ran() {
     let chats = call(&k, "ai.chat.list", json!({})).await;
     assert_eq!(chats["chats"], json!([]));
 
+    // All of it is told to the person, with the model that the maker calls quick.
+    let past = call(&k, "ai.terminal.past", json!({})).await;
+    let past = past["asked"].as_array().unwrap();
+    assert_eq!(past.len(), 5, "{past:?}");
+    assert_eq!(past[0]["model"], "Small");
+    assert_eq!(past[0]["command"], "ls -S");
+    assert_eq!(past[2]["output"], true);
+    assert_eq!(past[3]["says"], "Which port?");
+    assert_eq!(past[4]["failed"], true);
+    let ran = json!({ "ask": a["ask"], "line": "ls -Sr" });
+    assert_eq!(call(&k, "ai.terminal.ran", ran).await["known"], true);
+    let past = call(&k, "ai.terminal.past", json!({})).await;
+    assert_eq!(past["asked"][3]["ran"], "ls -Sr");
+    let ways = call(&k, "ai.terminal.ways", json!({})).await;
+    assert_eq!(ways["quick"]["test"], "Small");
+
     // It is given up at once.
     let at = Instant::now();
     let (a, ()) = tokio::join!(call(&k, "ai.terminal.ask", ask("wait")), async {
@@ -48,6 +64,31 @@ async fn words_become_a_command_that_nobody_ran() {
     });
     assert_eq!(a["stopped"], true);
     assert!(at.elapsed() < Duration::from_secs(4));
+}
+
+/// Each account has its own model and its own words, and the usual model on request.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_has_its_model_and_its_words() {
+    for (set, name) in [("big", "Big"), ("=usual", "")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = canonical(tmp.path());
+        let by = format!(
+            "[settings.ai.terminal.by.test]\nmodel = \"{set}\"\nwords = \"the port is taken\"\n"
+        );
+        policy(&base, 0, &by);
+        let work = repo(&base, "svc");
+        let k = start(&base).await;
+        me(&k, &work).await;
+        let ask = json!({ "id": 1, "root": work, "say": "x", "agent": "test" });
+        // The stand-in answers so where it reads these words.
+        assert_eq!(
+            call(&k, "ai.terminal.ask", ask).await["command"],
+            "lsof -i :1"
+        );
+        let past = call(&k, "ai.terminal.past", json!({})).await;
+        let model = past["asked"][0]["model"].as_str().unwrap();
+        assert!(model == name || model == set, "{model}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

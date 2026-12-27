@@ -19,8 +19,10 @@ use crate::hooks::{self, On};
 use crate::instructions;
 use crate::kinds::{self, Vendor};
 use crate::line::{self, Line};
+use crate::past::{Asked, Past};
 use crate::peer::{fail, lock, millis};
 use crate::providers::{self, Kind, Provider};
+use crate::quick;
 use crate::reach;
 use crate::serve::{self, Asks};
 use crate::session::{About, Chat, Picture, Piece, Place, Say, Store, now, title_of};
@@ -90,6 +92,9 @@ pub const COMMANDS: &[&str] = &[
     "ai.pull.draft",
     "ai.terminal.ask",
     "ai.terminal.stop",
+    "ai.terminal.ran",
+    "ai.terminal.past",
+    "ai.terminal.ways",
 ];
 
 /// Idle stop for AI processes (northstar §7.2): 15 minutes, 5 in economy
@@ -141,7 +146,12 @@ const GIT_PUSH: &str = "ai.git.push";
 const GIT_FORCE: &str = "ai.git.force";
 /// Who turns words in a terminal into a command: an account, or `rules` for none.
 const TERM_AGENT: &str = "ai.terminal.agent";
-const TERM_MODEL: &str = "ai.terminal.model";
+/// For each account its `model` (nothing: the quickest, [`USUAL_MODEL`]: the
+/// account's own choice) and its `words`, how it is to help.
+const TERM_BY: &str = "ai.terminal.by";
+const USUAL_MODEL: &str = "=usual";
+/// A refusal that comes so soon is worth another try, in milliseconds.
+const SOON: u64 = 20_000;
 /// Whether the last output may go along when the person sends it.
 const TERM_OUTPUT: &str = "ai.terminal.output";
 /// Commits an agent sees when it plans, and the most of a change it reads.
@@ -180,6 +190,8 @@ struct Inner {
     texts: Mutex<Halts>,
     /// Words in terminals being turned into a command, by terminal.
     lines: Mutex<Halts>,
+    /// What was asked there.
+    past: Past,
     /// The program that lends them, where it is another than this one.
     bridge: Mutex<Option<Vec<String>>>,
     idle_override: Mutex<Option<Duration>>,
@@ -217,6 +229,7 @@ impl Default for AiModule {
                 thinking: Mutex::default(),
                 texts: Mutex::default(),
                 lines: Mutex::default(),
+                past: Past::default(),
                 drafts: Mutex::new(HashMap::new()),
                 bridge: Mutex::new(None),
                 idle_override: Mutex::new(None),
@@ -481,6 +494,12 @@ struct CommitRef {
 }
 
 /// `ai.git.plan`: words, goals, or one goal beside the root.
+#[derive(Debug, Deserialize)]
+struct LineRan {
+    ask: String,
+    line: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct TermRef {
     id: u64,
@@ -1595,7 +1614,7 @@ impl Inner {
                     ctx,
                     id,
                     root,
-                    COMMIT_MODEL,
+                    ctx.setting(COMMIT_MODEL),
                     commit::prompt(&text, &wish),
                     &halt,
                 )
@@ -1680,7 +1699,7 @@ impl Inner {
         ctx: &ModuleContext,
         agent_id: &str,
         root: PathBuf,
-        model: &str,
+        model: Option<Value>,
         question: String,
         halt: &tokio::sync::Notify,
     ) -> Result<Option<String>, PluginError> {
@@ -1696,10 +1715,7 @@ impl Inner {
             },
         );
         let mut want = provider.options.clone();
-        if let Some(m) = ctx
-            .setting(model)
-            .filter(|m| m.as_str().is_some_and(|m| !m.is_empty()))
-        {
+        if let Some(m) = model.filter(|m| m.as_str().is_some_and(|m| !m.is_empty())) {
             want.insert("model".to_owned(), m);
         }
         let chat = self.store.name("chat");
@@ -1753,22 +1769,121 @@ impl Inner {
         };
         let root = canonical(Path::new(&q.root))?;
         let (halt, _going) = Self::begin(&self.lines, &terminal(q.id), "it is thinking already")?;
-        let ask = line::question(&q, &root);
-        let Some(said) = self
-            .ask_once(ctx, &id, root, TERM_MODEL, ask, &halt)
-            .await?
-        else {
-            return Ok(json!({ "stopped": true }));
+        let at = now();
+        let mut model = tokio::select! {
+            m = self.line_model(ctx, &id, &root) => m,
+            () = halt.notified() => return Ok(json!({ "stopped": true })),
         };
-        match line::meant(&said) {
-            Some(Line::Command { command, about }) => {
-                Ok(json!({ "command": command, "about": about, "by": id }))
-            }
-            Some(Line::Says(t)) => Ok(json!({ "says": t, "by": id })),
-            None => Err(fail(format!(
-                "`{id}` gave no command that can be used; try other words"
-            ))),
+        let words = ctx
+            .setting(&format!("{TERM_BY}.{id}.words"))
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .filter(|w| !w.trim().is_empty())
+            .unwrap_or_else(|| line::WORDS.to_owned());
+        let ask = line::question(&q, &words, &root);
+        let mut said = self
+            .ask_once(
+                ctx,
+                &id,
+                root.clone(),
+                model.as_ref().map(|m| json!(m.0)),
+                ask.clone(),
+                &halt,
+            )
+            .await;
+        // The one we chose may not be in the person's plan: then their usual one.
+        let ours = ctx
+            .setting(&format!("{TERM_BY}.{id}.model"))
+            .is_none_or(|m| m == "");
+        if said.is_err() && ours && model.is_some() && now().saturating_sub(at) < SOON {
+            model = None;
+            said = self
+                .ask_once(ctx, &id, root.clone(), None, ask, &halt)
+                .await;
         }
+        let mut kept = Asked {
+            ask: self.store.name("ask"),
+            at,
+            ms: now().saturating_sub(at),
+            agent: id.clone(),
+            model: model.map(|m| m.1).unwrap_or_default(),
+            root: root.to_string_lossy().into_owned(),
+            say: q.say.trim().to_owned(),
+            output: q.output.is_some(),
+            ..Asked::default()
+        };
+        let answer = match said {
+            Ok(None) => {
+                kept.stopped = true;
+                Ok(json!({ "stopped": true }))
+            }
+            Ok(Some(said)) => match line::meant(&said) {
+                Some(Line::Command { command, about }) => {
+                    kept.command.clone_from(&command);
+                    kept.about.clone_from(&about);
+                    Ok(json!({ "command": command, "about": about, "by": id }))
+                }
+                Some(Line::Says(t)) => {
+                    kept.says.clone_from(&t);
+                    Ok(json!({ "says": t, "by": id }))
+                }
+                None => Err(fail(format!(
+                    "`{id}` gave no command that can be used; try other words"
+                ))),
+            },
+            Err(e) => Err(e),
+        };
+        if let Err(e) = &answer {
+            kept.failed = true;
+            kept.says = e.to_string();
+        }
+        // The ledger is for ever: it gets no words of the person and no command.
+        let told = json!({
+            "agent": kept.agent, "model": kept.model, "ms": kept.ms, "output": kept.output,
+            "failed": kept.failed, "stopped": kept.stopped,
+        });
+        let ask = kept.ask.clone();
+        self.past.add(kept);
+        if let Err(e) = ctx.record("ai.terminal.asked", None, told).await {
+            tracing::warn!("a question in a terminal is not in the ledger: {e}");
+        }
+        answer.map(|mut a| {
+            a["ask"] = json!(ask);
+            a
+        })
+    }
+
+    /// The model for questions in terminals: the value and its name. What the
+    /// person or the organisation chose, else the quickest the account offers;
+    /// `None` for the account's own choice.
+    async fn line_model(
+        &self,
+        ctx: &ModuleContext,
+        id: &str,
+        root: &Path,
+    ) -> Option<(String, String)> {
+        let set = ctx
+            .setting(&format!("{TERM_BY}.{id}.model"))
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        if set == USUAL_MODEL {
+            return None;
+        }
+        let ask = |ask| OptionsOf {
+            agent: id.to_owned(),
+            root: root.to_owned(),
+            want: serde_json::Map::new().into_iter().collect(),
+            ask,
+        };
+        let mut offer = self.options_of(ctx, ask(false)).await.unwrap_or_default();
+        if !set.is_empty() {
+            let name = named(&offer["options"], &set).unwrap_or_else(|| set.clone());
+            return Some((set, name));
+        }
+        // Never heard what it offers: asked once, then it is known.
+        if offer.is_null() {
+            offer = self.options_of(ctx, ask(true)).await.unwrap_or_default();
+        }
+        quick::quickest(offer["options"].as_array().map_or(&[], Vec::as_slice))
     }
 
     /// Words or goals become a plan to confirm (ADR-0106).
@@ -1816,7 +1931,7 @@ impl Inner {
             let last = Self::last(ctx, &q.root, PLAN_LAST).await;
             let ask = git_goals::question(say, &now, &last);
             let Some(said) = self
-                .ask_once(ctx, id, root.clone(), GIT_MODEL, ask, &halt)
+                .ask_once(ctx, id, root.clone(), ctx.setting(GIT_MODEL), ask, &halt)
                 .await?
             else {
                 return Ok(json!({ "stopped": true }));
@@ -1952,7 +2067,7 @@ impl Inner {
         let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
         let ask = git_goals::split_question(one, &paths, &change, &last, words.trim());
         let Some(said) = self
-            .ask_once(ctx, id, root.to_owned(), GIT_MODEL, ask, halt)
+            .ask_once(ctx, id, root.to_owned(), ctx.setting(GIT_MODEL), ask, halt)
             .await?
         else {
             return Ok(None);
@@ -2029,7 +2144,7 @@ impl Inner {
             &q.begun,
         );
         let Some(said) = self
-            .ask_once(ctx, &agent, root, GIT_MODEL, ask, &halt)
+            .ask_once(ctx, &agent, root, ctx.setting(GIT_MODEL), ask, &halt)
             .await?
         else {
             return Ok(json!({ "stopped": true }));
@@ -2060,6 +2175,23 @@ fn beginning(root: &Path, path: &str) -> Option<String> {
         return Some("(binary)".to_owned());
     }
     Some(String::from_utf8_lossy(&some).into_owned())
+}
+
+/// What a model of a list of choices is called.
+fn named(options: &Value, value: &str) -> Option<String> {
+    let models = options
+        .as_array()?
+        .iter()
+        .find(|o| o["category"] == "model")?;
+    let list = models["options"].as_array()?;
+    list.iter()
+        .chain(
+            list.iter()
+                .filter_map(|g| g["options"].as_array())
+                .flatten(),
+        )
+        .find(|m| m["value"] == value)
+        .and_then(|m| m["name"].as_str().map(str::to_owned))
 }
 
 /// The mark of a terminal among what is being asked.
@@ -2197,6 +2329,7 @@ impl Module for AiModule {
                     "ai.tool.called",
                     "ai.hook.ran",
                     "ai.plan.*",
+                    "ai.terminal.asked",
                 ]),
             },
         }
@@ -2212,6 +2345,9 @@ impl Module for AiModule {
             self.inner
                 .store
                 .begin(dir.join("sessions"), days.unwrap_or(DEFAULT_DAYS));
+            self.inner
+                .past
+                .begin(dir, days.unwrap_or(DEFAULT_DAYS), now());
         }
         let mut reaper = lock(&self.inner.reaper);
         if reaper.is_none() {
@@ -2594,6 +2730,26 @@ impl Module for AiModule {
                 inner.pull_text(ctx, q).await
             }
             "ai.terminal.ask" => inner.line(ctx, params(p)?).await,
+            "ai.terminal.ran" => {
+                let q: LineRan = params(p)?;
+                Ok(json!({ "known": inner.past.ran(&q.ask, q.line.trim()) }))
+            }
+            "ai.terminal.past" => Ok(json!({ "asked": inner.past.list() })),
+            "ai.terminal.ways" => {
+                // What "the quickest" is now, as far as it is known; no program is started.
+                let mut quick = serde_json::Map::new();
+                let known: Vec<(String, Value)> = inner.offers(ctx, |all| {
+                    let mut l: Vec<_> = all.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                    l.sort_by_key(|(_, v)| v["at"].as_u64());
+                    l
+                });
+                for (k, v) in known {
+                    let id = k.split('\n').next().unwrap_or_default().to_owned();
+                    let m = quick::quickest(v["options"].as_array().map_or(&[], Vec::as_slice));
+                    quick.insert(id, json!(m.map(|m| m.1)));
+                }
+                Ok(json!({ "words": line::WORDS, "form": line::FORM, "quick": quick }))
+            }
             "ai.terminal.stop" => {
                 let q: TermRef = params(p)?;
                 let halt = lock(&inner.lines).get(&terminal(q.id)).cloned();

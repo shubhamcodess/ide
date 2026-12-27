@@ -182,7 +182,7 @@ fn lsp() {
 
 fn model(now: &str) -> Value {
     json!([{"id":"the-model","name":"Model","category":"model","type":"select","currentValue":now,
-        "options":[{"value":"small","name":"Small"},{"value":"big","name":"Big"}]}])
+        "options":[{"value":"small","name":"Small","description":"Fastest for quick answers"},{"value":"big","name":"Big"}]}])
 }
 
 fn acp() {

@@ -17,6 +17,7 @@ import {
 } from "solid-js";
 import {
   isHere,
+  isHereRoot,
   loadAccounts,
   nameOf,
   openAt,
@@ -29,6 +30,7 @@ import {
   watching,
 } from "../core/agents";
 import { type Deed, type Did, deedsOf, type Sort, titleOf } from "../core/agentText";
+import { asked, deedOf, type TermAsk, watchAsked } from "../core/termPast";
 import { FileIcon } from "../kit/fileIcons";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
@@ -47,6 +49,7 @@ const SORTS: [Sort | "bad", string][] = [
   ["commands", "Commands"],
   ["reading", "Reading"],
   ["questions", "Questions"],
+  ["terminal", "In terminals"],
   ["bad", "Failed"],
 ];
 const [width, setWidth] = remembered("activity.detail", 460);
@@ -60,6 +63,7 @@ const fileOf = (d: Deed) =>
     ? (d.step.files[0] ?? d.step.out.find((o) => o.path) ?? undefined)
     : undefined;
 const open = (d: Deed) => {
+  if (d.asked) return;
   const f = fileOf(d);
   if (f?.path) openAt(d.chat, f.path, "line" in f ? (f.line as number | null) : undefined);
   else openSession(d.chat);
@@ -120,6 +124,7 @@ export function Work(props: { head?: JSX.Element }) {
   const [chosen, setChosen] = createSignal("");
   onMount(() => {
     onCleanup(watching());
+    onCleanup(watchAsked());
     void loadAccounts().catch(() => undefined);
   });
   const here = createMemo(() => sessions().filter((s) => isHere(s) && s.turns > 0));
@@ -136,6 +141,12 @@ export function Work(props: { head?: JSX.Element }) {
         const same = old && old.note === d.note && old.live === d.live && old.about === d.about;
         next.set(d.id, same ? old : d);
       }
+    for (const a of asked()) {
+      if (!isHereRoot(a.root)) continue;
+      const d = deedOf(a);
+      const old = was.get(d.id);
+      next.set(d.id, old && old.note === d.note ? old : d);
+    }
     return next;
   }, new Map());
   const newest = createMemo(() => [...all().values()].sort((a, b) => b.at - a.at));
@@ -145,7 +156,7 @@ export function Work(props: { head?: JSX.Element }) {
     return newest().filter(
       (d) =>
         (!only() || d.chat === only()) &&
-        (!q || `${d.verb} ${d.about} ${session(d.chat)?.title ?? ""}`.toLowerCase().includes(q)),
+        (!q || `${d.verb} ${d.about} ${fromOf(d)}`.toLowerCase().includes(q)),
     );
   });
   const rows = createMemo(() => found().filter((d) => fits(d, sort())));
@@ -170,7 +181,7 @@ export function Work(props: { head?: JSX.Element }) {
   };
   const nothing = () =>
     trouble() ||
-    (!here().length
+    (!here().length && !asked().length
       ? "No agent has worked here yet. What agents read, change and run is listed here."
       : words() || sort() || only()
         ? "Nothing matches the filter."
@@ -271,7 +282,7 @@ export function Work(props: { head?: JSX.Element }) {
                   {d.about}
                 </span>
                 <span class="meta num deed-note truncate">{d.note}</span>
-                <span class="meta truncate deed-from">{session(d.chat)?.title}</span>
+                <span class="meta truncate deed-from">{fromOf(d)}</span>
               </button>
             )}
           </VirtualList>
@@ -286,13 +297,46 @@ export function Work(props: { head?: JSX.Element }) {
                   grows="left"
                   set={setWidth}
                 />
-                <Detail d={d} width={width()} />
+                <Show when={d.asked} fallback={<Detail d={d} width={width()} />}>
+                  {(a) => <AskedDetail a={a()} width={width()} />}
+                </Show>
               </>
             )}
           </Show>
         </div>
       </Show>
     </div>
+  );
+}
+
+/** The session it was in, or the account that answered in a terminal. */
+const fromOf = (d: Deed) => (d.asked ? nameOf(d.asked.agent) : (session(d.chat)?.title ?? ""));
+
+function AskedDetail(props: { a: TermAsk; width: number }) {
+  const a = () => props.a;
+  return (
+    <aside class="activity-detail" style={{ width: `${props.width}px` }} aria-label="Details">
+      <div class="activity-detail-head">
+        <span class="strong grow">{a().say}</span>
+      </div>
+      <p class="meta">
+        <AgentMark agent={a().agent} size={13} /> {nameOf(a().agent)},{" "}
+        {a().model || "its usual model"}, {deedOf(a()).note}
+      </p>
+      <Show when={a().command}>
+        <pre class="act-out command selectable">{a().command}</pre>
+      </Show>
+      <Show when={a().about || a().says}>
+        <p class="act-note selectable">{a().about || a().says}</p>
+      </Show>
+      <Show when={a().ran && a().ran !== a().command}>
+        <p class="meta">You ran</p>
+        <pre class="act-out command selectable">{a().ran}</pre>
+      </Show>
+      <p class="meta">
+        In {a().root}. {a().output ? "The last output of the terminal went along." : ""}
+      </p>
+    </aside>
   );
 }
 
@@ -310,7 +354,9 @@ function Sign(props: { d: Deed }) {
                 ? "error"
                 : props.d.sort === "questions"
                   ? "shield"
-                  : (SIGN[tool()] ?? "evaluate")
+                  : props.d.sort === "terminal"
+                    ? "terminal"
+                    : (SIGN[tool()] ?? "evaluate")
             }
             size={14}
           />

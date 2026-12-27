@@ -1,4 +1,5 @@
 /** What the sessions of agents look like as data, and what is said of them. No calls here. */
+import type { TermAsk } from "./termPast";
 
 /** `[kind, from, to]`: what a session did when. */
 export type Span = [kind: string, from: number, to: number];
@@ -413,7 +414,7 @@ export function stepOf(d: Did): { verb: string; about: string; code: boolean } {
   }
 }
 
-export type Sort = "changes" | "commands" | "reading" | "questions";
+export type Sort = "changes" | "commands" | "reading" | "questions" | "terminal";
 /** One thing an agent did, among those of all sessions. */
 export interface Deed {
   id: string;
@@ -429,6 +430,8 @@ export interface Deed {
   /** The words after it: how it was allowed, or how it went. */
   note: string;
   step: Did | Asked;
+  /** A question of a terminal: it has no session. */
+  asked?: TermAsk;
 }
 const SORT: Record<string, Sort> = {
   edit: "changes",

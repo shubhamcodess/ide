@@ -57,18 +57,27 @@ fn names(root: &std::path::Path) -> Vec<String> {
     out
 }
 
-pub(crate) fn question(q: &Ask, root: &std::path::Path) -> String {
+/// How an agent is to help, unless the person says it otherwise.
+pub(crate) const WORDS: &str = "\
+Use what the system has already, and the project's own wrapper (such as ./mvnw or ./gradlew) where \
+there is one.
+Prefer a command that only shows over one that changes, unless a change is wished.
+No comments, and nothing to fill in unless there is no other way.
+Explain it in one short plain sentence, in the language of the person. Name what it deletes or changes.";
+
+/// What every question begins with: without it no answer could be used.
+pub(crate) const FORM: &str = "\
+Turn a person's words into one command for their terminal. You do not run anything: do not use any \
+tools. The command is put on their line, they read it and press Enter themselves.
+Answer with one JSON object and nothing else: {\"command\":\"…\",\"about\":\"…\"}. The command is a \
+single line, about says what it does. If no command helps, or it is not clear what is meant, answer \
+{\"say\":\"one or two short sentences\"} instead.";
+
+pub(crate) fn question(q: &Ask, words: &str, root: &std::path::Path) -> String {
     let shell = if q.shell.is_empty() { "sh" } else { &q.shell };
     let mut t = format!(
-        "Turn a person's words into one command for their terminal. You do not run anything: do not \
-use any tools. The command is put on their line, they read it and press Enter themselves.\n\
-Answer with one JSON object and nothing else: {{\"command\":\"…\",\"about\":\"…\"}}. The command is a \
-single line for {shell} on {}. Use what such a system has already, and the project's own wrapper \
-(such as ./mvnw or ./gradlew) where there is one. No comments, no placeholders to fill in unless \
-there is no other way. Prefer a command that only shows over one that changes, unless a change is \
-wished. \"about\" is one short plain sentence, in the language of the person, on what it does; name \
-what it deletes or changes. If no command helps, or it is not clear what is meant, answer \
-{{\"say\":\"one or two short sentences\"}} instead.\n",
+        "{FORM}\n{}\nThe shell: {shell} on {}\n",
+        words.trim(),
         system()
     );
     let _ = writeln!(t, "The folder: {}", root.display());
@@ -165,7 +174,8 @@ mod tests {
             "output": format!("{}ü```end", "ü".repeat(OUTPUT)),
         }))
         .unwrap();
-        let t = question(&q, std::path::Path::new("/nowhere"));
+        let t = question(&q, "Be kind.", std::path::Path::new("/nowhere"));
+        assert!(t.starts_with(FORM) && t.contains("\nBe kind.\nThe shell: zsh on "));
         assert!(t.len() < OUTPUT + 2500, "{}", t.len());
         assert!(t.contains("ü'''end\n```") && t.contains("- ls\n"));
         assert!(t.ends_with("The person says:\nwhy"));
