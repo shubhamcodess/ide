@@ -318,6 +318,8 @@ class Daemon {
           ...{ id: 1, version: 1, language: "java", tokens: [], issues: [], outline: [], folding: [] },
           ...{ root: p.root, path: p.path },
         };
+      case "ai.skills.read":
+        return { text: p.file === "SKILL.md" ? "---\nname: slides\n---\n# Slides\n\nHow to make them." : "print('made up')\n".repeat(60) };
       case "ai.skills.list": {
         const one = (name: string, about: string) => ({ name, about, from: "own", of: "", root: null, dir: `/s/${name}`, files: [], programs: [], problem: null, sum: name, stands: "on" });
         return { lent: true, skills: [one("release-notes", `Write release notes. ${"Use it for all that is told to others. ".repeat(20)}`), one("kafka-tests", "Tests of listeners in Java and Kotlin")] };
@@ -685,6 +687,40 @@ test("a skill goes along with a message, picked or typed", async ({ page }) => {
       { title: "release-notes", at: { kind: "skill" } },
     ],
   });
+});
+
+test("a skill an agent wants to add is read in its question", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.chat({
+    title: "Install a skill",
+    state: "asks",
+    running: true,
+    asks: [
+      {
+        ...{ kind: "asked", n: 3, at: 3, until: null, rev: 3, id: "q1", call: "t1", ours: true, answer: null, by: null },
+        title: "Add the skill slides from https://git.example/skills\nTo your own skills, for every project\n\nMakes slides",
+        skill: { dir: "/cache/slides", files: ["notes.md", ...Array.from({ length: 40 }, (_, i) => `schemas/part-${i}.xsd`), "scripts/make.py"], programs: ["scripts/make.py"] },
+        options: [
+          { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+          { optionId: "reject_once", name: "Refuse", kind: "reject_once" },
+        ],
+      },
+    ],
+  });
+  await openWith(page, daemon);
+  await expect(page.locator(".live-card").getByRole("button", { name: "Allow once" })).toHaveCount(0);
+  await page.getByRole("button", { name: "See the skill" }).click();
+  const ask = page.getByRole("group", { name: "The agent asks" });
+  await expect(ask).toContainText("for every project");
+  await expect(ask.getByRole("heading", { name: "Slides" })).toBeVisible();
+  await ask.getByRole("button", { name: "scripts/make.py" }).click();
+  await expect(ask.locator("pre", { hasText: "made up" })).toBeVisible();
+  const go = ask.getByRole("button", { name: "Allow once" });
+  await expect(go).toBeInViewport({ ratio: 1 });
+  if (process.env.SHOTS) {
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${process.env.SHOTS}/skill-ask.png` });
+  }
 });
 
 test("accounts and what is allowed are set in Settings", async ({ page }) => {

@@ -86,6 +86,7 @@ import { AgentMark } from "./agentMark";
 import { StillRuns } from "./agentTerminal";
 import { PieceChip } from "./agentWith";
 import { fileKind } from "./fileKinds";
+import { SkillFiles } from "./skillFiles";
 import { SwarmPlan } from "./swarm";
 
 /** What the agent wants to do, and the answers it takes. */
@@ -121,6 +122,21 @@ export function Question(props: { q: Asked; chat: string; agent: string }) {
       </p>
       <Show when={props.q.plan} fallback={<pre class="agent-ask-what selectable">{what()}</pre>}>
         <SwarmPlan chat={props.chat} title={props.q.title} />
+      </Show>
+      <Show when={props.q.skill}>
+        {(s) => (
+          <section class="agent-ask-skill scroll" aria-label="What is in the skill">
+            <Show when={s().programs.length}>
+              <p class="s-warn">
+                {s().programs.length === 1
+                  ? "One of its files is a program."
+                  : `${s().programs.length} of its files are programs.`}{" "}
+                An agent that runs one still asks as for any command.
+              </p>
+            </Show>
+            <SkillFiles dir={s().dir} files={s().files} programs={s().programs} />
+          </section>
+        )}
       </Show>
       <div class="agent-ask-foot">
         <For each={list()}>

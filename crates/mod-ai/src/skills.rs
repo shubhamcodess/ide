@@ -64,6 +64,8 @@ const PLAIN: &[&str] = &[
     "yml",
     "toml",
     "xml",
+    "xsd",
+    "xsl",
     "csv",
     "tsv",
     "html",
@@ -931,6 +933,17 @@ pub(crate) struct Offered {
     pub(crate) shown: String,
 }
 
+impl Offered {
+    /// For the question: all its files, to be read there.
+    pub(crate) fn look(&self) -> Value {
+        json!({
+            "dir": self.skill.dir,
+            "files": self.skill.files,
+            "programs": self.skill.programs,
+        })
+    }
+}
+
 /// Said with a message that has an address and is about skills: most agents
 /// would else copy it into a folder that only they look in.
 pub(crate) fn hint(ctx: &ModuleContext, text: &str) -> Option<&'static str> {
@@ -959,9 +972,6 @@ fn in_project(root: &Path, name: &str) -> R<PathBuf> {
     }
     Ok(to)
 }
-
-/// More than this nobody reads in a question.
-const MOST_SHOWN: usize = 60_000;
 
 /// Whether this is an address, not a folder of this computer.
 pub(crate) fn is_address(url: &str) -> bool {
@@ -1011,28 +1021,7 @@ pub(crate) async fn offered(
     if to.is_none() && own_one(ctx, &skill.name).is_ok() {
         shown.push_str("\nIt takes the place of your skill of this name.");
     }
-    if !skill.files.is_empty() {
-        shown.push_str(&format!("\nIts other files: {}", skill.files.join(", ")));
-    }
-    if !skill.programs.is_empty() {
-        shown.push_str(&format!(
-            "\nIt has programs, all shown below: {}",
-            skill.programs.join(", ")
-        ));
-    }
-    let programs = skill.programs.iter().map(String::as_str);
-    for f in std::iter::once(FILE).chain(programs.filter(|f| *f != FILE)) {
-        // Nobody can agree to a program that was not shown.
-        let text = text_of(&skill.dir, f);
-        match text.ok().filter(|t| shown.len() + t.len() <= MOST_SHOWN) {
-            Some(t) => shown.push_str(&format!("\n\n--- {f}\n{}", t.trim())),
-            None => {
-                return Err(format!(
-                    "`{f}` of it is too long or no text, so it cannot be shown in a question. The person can bring the skill in on the page Skills: New skill, Bring one in"
-                ));
-            }
-        }
-    }
+    shown.push_str(&format!("\n\n{}", skill.about.trim()));
     Ok(Offered { skill, to, shown })
 }
 

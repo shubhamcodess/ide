@@ -199,7 +199,7 @@ async fn skills_are_found_agreed_to_told_and_picked() {
         .await;
         let a = json!({ "id": q["id"], "option": pick });
         call(&k, "ai.chat.answer", a).await;
-        q["tool_call"]["title"].as_str().unwrap().to_owned()
+        q["tool_call"].to_string()
     };
     let several = add(&url, "").await.unwrap();
     assert!(
@@ -217,7 +217,7 @@ async fn skills_are_found_agreed_to_told_and_picked() {
     let work = add(&url, "sagas-kt");
     let title = asked("allow_once").await;
     assert!(
-        title.contains("See run.kts.") && title.contains("made up"),
+        title.contains("Sagas in Kotlin") && title.contains("\"programs\":[\"run.kts\"]"),
         "{title}"
     );
     let done = work.await.unwrap();

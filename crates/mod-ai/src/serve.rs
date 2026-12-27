@@ -380,7 +380,7 @@ impl Lent<'_> {
         });
         if !given {
             let title = format!("Fetch {url} to look for a skill. You did not give this address.");
-            if !self.ask(tool, args, step, &title, None).await? {
+            if !self.ask(tool, args, step, &title, None, None).await? {
                 return Err("The person does not want this address to be fetched.".to_owned());
             }
         }
@@ -404,6 +404,7 @@ impl Lent<'_> {
         step: Option<&str>,
         title: &str,
         keep: Option<(String, String)>,
+        look: Option<Value>,
     ) -> Result<bool, String> {
         let nobody = || {
             Err(format!(
@@ -425,6 +426,7 @@ impl Lent<'_> {
         options.push(option("reject_once", "Refuse"));
         let call = json!({
             "toolCallId": step, "title": title, "kind": tool.step(), "rawInput": args, "ours": true,
+            "skill": look,
         });
         let picked = self
             .asks
@@ -565,7 +567,14 @@ impl Lent<'_> {
             }
             let keep = keep.filter(|_| need != Need::Always && rules.says != Some(Does::Ask));
             if !self
-                .ask(tool, &args, q.step.as_deref(), &title, keep)
+                .ask(
+                    tool,
+                    &args,
+                    q.step.as_deref(),
+                    &title,
+                    keep,
+                    offered.as_ref().map(crate::skills::Offered::look),
+                )
                 .await?
             {
                 return Err("The person refused this. Do not try it in another way; go on without it or ask them what they want.".to_owned());

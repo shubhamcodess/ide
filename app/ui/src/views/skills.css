@@ -41,6 +41,8 @@
   overflow-wrap: anywhere;
 }
 .skills-files {
+  max-height: 128px;
+  overflow-y: auto;
   margin-bottom: var(--sp-3);
 }
 .skills-files > .btn.on {
@@ -85,4 +87,9 @@
 }
 .skills-edit > .skills-files {
   align-items: center;
+}
+.agent-ask-skill {
+  max-height: 340px;
+  margin-top: var(--sp-3);
+  overflow: auto;
 }

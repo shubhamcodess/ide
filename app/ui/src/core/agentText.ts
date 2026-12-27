@@ -107,6 +107,8 @@ export interface Asked extends Base {
   ours?: boolean;
   /** Whether several agents shall work on this; the parts are in the team. */
   plan?: boolean;
+  /** A skill to add: what is in it can be read before the answer. */
+  skill?: { dir: string; files: string[]; programs: string[] };
 }
 export interface Ended extends Base {
   kind: "ended";

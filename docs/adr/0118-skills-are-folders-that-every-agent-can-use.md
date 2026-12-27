@@ -38,8 +38,10 @@ written for one is not there for the next.
    built beside its place and put there whole; names that lead out of its
    folder are refused. What the person wrote or was shown needs no second yes.
    It can add one from an address (`skill_add`): the app fetches it, the
-   question shows its text, its files and its programs whole, and only the yes
-   adds it. What is too long to be shown is refused with a hint to the page. An
+   question says what it is for and where it goes, and has all its files to
+   read, programs first; only the yes adds it, for exactly these bytes. (All
+   programs in the words of the question was tried first: a real skill is too
+   long for that.) It cannot be agreed to where its files are not shown. An
    address the person did not type in that session is asked about before it is
    fetched, since an address can carry words away.
    A skill from an address goes to the person's own; into the project only when

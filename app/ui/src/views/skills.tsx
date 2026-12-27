@@ -26,10 +26,10 @@ import {
 import { VendorMark } from "../kit/agentMarks";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
-import { loaded } from "../kit/loaded";
 import { Markdown } from "../kit/Markdown";
 import { Rows } from "../kit/Rows";
 import { OnOff } from "./agentParts";
+import { bodyOf, SkillFiles } from "./skillFiles";
 import { Thing, ThingGroup, Things } from "./things";
 import "./agents.css";
 import "./kafka.css";
@@ -44,10 +44,6 @@ const roots = () => {
   const r = folderHere();
   return r ? [r] : [];
 };
-/** The words of a skill, without its head. */
-const bodyOf = (text: string) =>
-  text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, "");
-
 async function quietly(cmd: string, params: object): Promise<boolean> {
   try {
     await call(cmd, { roots: roots(), ...params }, 60_000);
@@ -469,15 +465,6 @@ function Detail(props: {
 }) {
   // The list may have lost it a moment ago.
   const s = createMemo<Skill>((was) => props.s ?? was, props.s);
-  const [file, setFile] = createSignal("SKILL.md");
-  const text = loaded(
-    () => `${s().dir}\n${file()}\n${s().sum}`,
-    () =>
-      call<{ text: string }>("ai.skills.read", { roots: roots(), dir: s().dir, file: file() }).then(
-        (r) => ({ text: r.text, why: "" }),
-        (e) => ({ text: "", why: saidOf(e) }),
-      ),
-  );
   const foreign = () => s().stands === "elsewhere";
   return (
     <aside
@@ -536,42 +523,7 @@ function Detail(props: {
           asks as for any command.
         </p>
       </Show>
-      <Show when={s().files.length}>
-        <div class="mcp-links skills-files">
-          <For each={["SKILL.md", ...s().files]}>
-            {(f) => (
-              <button
-                type="button"
-                class="btn ghost sm"
-                classList={{ on: file() === f }}
-                aria-pressed={file() === f}
-                onClick={() => setFile(f)}
-              >
-                <Icon name={s().programs.includes(f) ? "terminal" : "page"} size={12} />
-                <span class="truncate">{f}</span>
-              </button>
-            )}
-          </For>
-        </div>
-      </Show>
-      <Show when={text()}>
-        {(t) => (
-          <Show when={!t().why} fallback={<p class="meta">{t().why}</p>}>
-            <Show
-              when={/\.(md|markdown)$/i.test(file())}
-              fallback={<pre class="mcp-log selectable">{t().text}</pre>}
-            >
-              <div class="skills-text selectable">
-                <Markdown
-                  text={file() === "SKILL.md" ? bodyOf(t().text) : t().text}
-                  open={(u) => void openWeb(u)}
-                  code
-                />
-              </div>
-            </Show>
-          </Show>
-        )}
-      </Show>
+      <SkillFiles dir={s().dir} files={s().files} programs={s().programs} sum={s().sum} />
     </aside>
   );
 }

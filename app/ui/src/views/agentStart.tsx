@@ -145,7 +145,9 @@ function CardAsk(props: { s: Session; q: Asked }) {
   return (
     <div class="live-foot">
       {/* A plan is agreed to where its parts can be read. */}
-      <For each={props.q.plan ? [] : [of("allow_once") ?? of("allow"), of("reject")]}>
+      <For
+        each={props.q.plan || props.q.skill ? [] : [of("allow_once") ?? of("allow"), of("reject")]}
+      >
         {(o, i) => (
           <Show when={o}>
             {(x) => (
@@ -163,7 +165,7 @@ function CardAsk(props: { s: Session; q: Asked }) {
       </For>
       <span class="grow" />
       <button type="button" class="btn ghost sm" onClick={() => openSession(props.s.chat)}>
-        {props.q.plan ? "See the plan" : "Look at it"}
+        {props.q.plan ? "See the plan" : props.q.skill ? "See the skill" : "Look at it"}
       </button>
     </div>
   );

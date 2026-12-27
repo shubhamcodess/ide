@@ -195,6 +195,9 @@ pub enum What {
         /// Whether several agents shall work on this, with the parts beside it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         plan: bool,
+        /// A skill to add: its folder and files, to be read before the answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skill: Option<Value>,
     },
     /// A turn came to its end.
     Ended {
@@ -1621,6 +1624,7 @@ impl Store {
                     by: by.map(|(_, b)| b.to_owned()),
                     ours: call["ours"] == true,
                     plan: call["plan"] == true,
+                    skill: call.get("skill").filter(|s| s.is_object()).cloned(),
                 },
                 rev,
             );
