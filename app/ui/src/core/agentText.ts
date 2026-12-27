@@ -596,3 +596,8 @@ export const freeHand = (c: Choice) =>
   /bypass|allow.?all|autopilot|full.?access|yolo|dont.?ask/i.test(
     `${c.currentValue ?? ""} ${faceOf(c)}`,
   );
+/** The folder of a file in a few words, where it begins and where it ends: "pay/…/shop". */
+export function shortFolder(path: string): string {
+  const all = path.split("/").slice(0, -1);
+  return all.length > 2 ? `${all[0] || "/"}/…/${all.at(-1)}` : all.join("/");
+}

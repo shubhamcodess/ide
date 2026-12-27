@@ -30,6 +30,8 @@ class Daemon {
   chats: P[] = [];
   steps: Record<string, P[]> = {};
   changed = true;
+  /** More files that changed. */
+  also: P[] = [];
   terms: P[] = [];
   logs: Record<string, P[]> = {};
   /** An event, as the daemon tells one. */
@@ -227,6 +229,7 @@ class Daemon {
           files:
             this.changed && p.chat === "c1"
               ? [
+                  ...this.also,
                   {
                     path: "Prices.java",
                     file: "/pretend/shop/Prices.java",
@@ -238,6 +241,12 @@ class Daemon {
               : [],
         };
       case "ai.chat.keep":
+      case "ai.chat.undo":
+        if (p.path && this.also.length) {
+          this.also = this.also.filter((f) => f.path !== p.path);
+          this.tell(String(p.chat), {});
+          return {};
+        }
         this.changed = false;
         this.tell(String(p.chat), { files: [] });
         return {};
@@ -978,4 +987,49 @@ test("the model and what belongs to it are chosen in one place, at any width", a
   await expect
     .poll(() => daemon.of("ai.chat.start")[0])
     .toMatchObject({ options: { model: "deep", effort: "high" } });
+});
+
+test("each changed file is kept or undone where it stands, and the settings are at hand", async ({
+  page,
+}) => {
+  const daemon = new Daemon();
+  daemon.changed = true;
+  const of = (path: string, before: string | null, after: string | null) => ({
+    ...{ path, file: `/pretend/shop/${path}`, unreadable: false },
+    ...{ before, after },
+  });
+  daemon.also = [
+    of("pay/src/main/kotlin/shop/Till.kt", null, "class Till\n"),
+    of("pay/src/main/java/shop/Old.java", "class Old {}\n", null),
+  ];
+  daemon.chat({ chat: "c1", title: "Repair the total", files: ["Prices.java"] });
+  await openWith(page, daemon);
+  await page.evaluate(async () =>
+    (await import("/src/core/agents.ts" as string)).openSession("c1"),
+  );
+  const card = page.getByRole("region", { name: "What it changed" });
+  await expect(card).toContainText("3 files changed");
+  await expect(card).toContainText("Till.ktnewpay/…/shop");
+  await expect(card).toContainText("Old.javadeleted");
+  // Seen without pointing at the row.
+  await page.mouse.move(0, 0);
+  const undo = card.getByRole("button", { name: "Undo Till.kt" });
+  await expect(undo).toHaveCSS("opacity", "1");
+  await undo.click();
+  await expect.poll(() => daemon.of("ai.chat.undo")).toHaveLength(1);
+  await expect(card).toContainText("2 files changed");
+  await card.getByRole("button", { name: "Keep Old.java" }).click();
+
+  // One that is left is the card itself, with words in place of signs.
+  await expect(card).not.toContainText("files changed");
+  await expect(card).toContainText("Prices.java");
+  await card.getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(card).toBeHidden();
+  expect(daemon.of("ai.chat.keep").at(-1)).toMatchObject({ path: "Prices.java" });
+
+  await page.getByRole("button", { name: "More for this session" }).click();
+  await expect(page.getByRole("menuitem", { name: "Agent settings" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator(".agent-head").getByRole("button", { name: "Agent settings" }).click();
+  await expect(page.getByRole("heading", { name: "Agents", exact: true }).first()).toBeVisible();
 });

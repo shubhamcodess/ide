@@ -127,6 +127,9 @@ way a person would be, never as magic:
   strip joined to it below: whom one talks to, where it works, and how full its memory is. A mode that
   asks nothing any more wears the warning colour. When narrow it gives up, in this order: the
   words beside the model, arrows and the word of the permissions, the name of the agent; never a row.
+- **What a session changed** is a card of the same look over the box. One file is one row with *Undo* and
+  *Keep* in words; several have a line above with *Undo all* and *Keep all*, and each its two signs, always
+  in sight: what decides over a file never waits for the pointer. New and deleted are said in a word.
 - **How much is used** is a thin bar in the status line and a ring with its number below the box: accent, from 80 % warning,
   red when it is gone, always with its number in words on a click, one tab for each account. No figure when the program tells none.
 

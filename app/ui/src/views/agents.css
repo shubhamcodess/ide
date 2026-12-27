@@ -607,7 +607,7 @@ section.live,
   flex-direction: column;
   min-width: 0;
   border: var(--line-w) solid var(--c-line);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--c-raised);
 }
 .live-card:hover {
@@ -1280,8 +1280,9 @@ section.live,
 .shelf-line {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   min-width: 0;
+  min-height: 34px;
   padding-right: var(--sp-3);
 }
 .shelf-line > .btn {
@@ -1360,19 +1361,32 @@ section.live,
   stroke-width: 2.6;
 }
 .agent-files {
-  max-height: 156px;
-  padding-bottom: var(--sp-2);
+  max-height: 184px;
+  padding: var(--sp-1) 0;
+  border-top: var(--line-w) solid var(--c-line);
   overflow-y: auto;
 }
+.agent-files.one {
+  border-top: 0;
+}
 .agent-file .shelf-row {
-  min-height: 26px;
-  padding-left: calc(var(--sp-4) + 18px);
+  min-height: 30px;
 }
-.agent-file .btn {
-  opacity: 0;
+.agent-files:not(.one) .shelf-row {
+  padding-left: calc(var(--sp-4) + 12px + var(--sp-3));
 }
-.agent-file:is(:hover, :focus-within) .btn {
-  opacity: 1;
+.agent-file .meta {
+  color: var(--c-fg-3);
+}
+.agent-file .icon-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+/* Whether it is new or gone, in a word. */
+.agent-fate {
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
 }
 .agent-file .gone {
   text-decoration: line-through;
@@ -1769,6 +1783,15 @@ button.say-piece:hover {
 @container (max-width: 420px) {
   .agent-head > .agent-state {
     font-size: 0;
+  }
+  .agent-file .meta {
+    visibility: hidden;
+  }
+}
+/* Then the settings are only behind the dots. */
+@container (max-width: 340px) {
+  .agent-head > .to-settings {
+    display: none;
   }
 }
 /* The box gives up words before it gives up places: first what is as well in a menu. */

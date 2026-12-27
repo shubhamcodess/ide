@@ -60,6 +60,7 @@ import {
   rootsOf,
   type Said,
   type Session,
+  shortFolder,
   shownPath,
   stateWord,
   titleOf,
@@ -271,6 +272,7 @@ function Page() {
         <ToList />
         <h2 class="truncate grow">{now()[0]}</h2>
         <Anew />
+        <ToSettings />
         <button
           type="button"
           class="icon-btn"
@@ -296,6 +298,9 @@ function Begin(props: { at: number; first: boolean }) {
             <ToList />
           </Show>
           <h2 class="truncate grow">New session</h2>
+          <Show when={props.first}>
+            <ToSettings />
+          </Show>
           <Away at={props.at} />
         </header>
       </Show>
@@ -372,6 +377,21 @@ function Anew() {
         <Icon name="plus" size={15} />
       </button>
     </Show>
+  );
+}
+
+/** The settings of the agents, without the list. */
+function ToSettings() {
+  return (
+    <button
+      type="button"
+      class="icon-btn to-settings"
+      title="Agent settings"
+      aria-label="Agent settings"
+      onClick={() => openSettings("Agents")}
+    >
+      <Icon name="settings" size={15} />
+    </button>
   );
 }
 
@@ -464,6 +484,8 @@ function Open(props: { s: Session; at: number }) {
             }),
         },
         "-",
+        { label: "Agent settings", icon: "settings", run: () => openSettings("Agents") },
+        "-",
         { label: "Delete…", icon: "trash", danger: true, run: () => void remove(now) },
       ],
       { back: e.currentTarget },
@@ -509,6 +531,7 @@ function Open(props: { s: Session; at: number }) {
         </Show>
         <Show when={props.at === 0}>
           <Anew />
+          <ToSettings />
         </Show>
         <button
           type="button"
@@ -756,44 +779,45 @@ function Changes(props: { s: Session; files: Changed[] }) {
   });
   return (
     <section class="agent-changes" aria-label="What it changed">
-      <div class="shelf-line">
-        <button
-          type="button"
-          class="shelf-row"
-          aria-expanded={isOpen()}
-          onClick={() => setOpen(!isOpen())}
-        >
-          <Icon name="chevron" size={12} class={isOpen() ? "" : "turn-right"} />
-          <span class="strong truncate">
-            {props.files.length} {props.files.length === 1 ? "file" : "files"} changed
-          </span>
-          <span class="num act-size">
-            <Size {...all()} />
-          </span>
-        </button>
-        <Show when={!props.s.running}>
+      {/* One file needs no line above it that says the same again. */}
+      <Show when={props.files.length > 1}>
+        <div class="shelf-line">
           <button
             type="button"
-            class="btn ghost sm"
-            title="Put all files back"
-            onClick={() => void undo(props.s.chat)}
+            class="shelf-row"
+            aria-expanded={isOpen()}
+            onClick={() => setOpen(!isOpen())}
           >
-            Undo all
+            <Icon name="chevron" size={12} class={isOpen() ? "" : "turn-right"} />
+            <span class="strong truncate">{props.files.length} files changed</span>
+            <span class="num act-size">
+              <Size {...all()} />
+            </span>
           </button>
-          <button
-            type="button"
-            class="btn sm primary"
-            title="All of it is good"
-            onClick={() => void keep(props.s.chat)}
-          >
-            Keep all
-          </button>
-        </Show>
-      </div>
-      <Show when={isOpen()}>
-        <div class="agent-files">
+          <Show when={!props.s.running}>
+            <button
+              type="button"
+              class="btn ghost sm"
+              title="Put all files back"
+              onClick={() => void undo(props.s.chat)}
+            >
+              Undo all
+            </button>
+            <button
+              type="button"
+              class="btn sm"
+              title="All of it is good"
+              onClick={() => void keep(props.s.chat)}
+            >
+              Keep all
+            </button>
+          </Show>
+        </div>
+      </Show>
+      <Show when={isOpen() || props.files.length === 1}>
+        <div class="agent-files" classList={{ one: props.files.length === 1 }}>
           <Rows each={props.files} by={(f) => f.file}>
-            {(f) => <ChangedFile s={props.s} f={f()} />}
+            {(f) => <ChangedFile s={props.s} f={f()} alone={props.files.length === 1} />}
           </Rows>
         </div>
       </Show>
@@ -801,7 +825,7 @@ function Changes(props: { s: Session; files: Changed[] }) {
   );
 }
 
-function ChangedFile(props: { s: Session; f: Changed }) {
+function ChangedFile(props: { s: Session; f: Changed; alone: boolean }) {
   const n = createMemo(() => counts(props.f));
   const path = () => shownPath(props.s, props.f.path);
   const name = () => props.f.path.split("/").pop() ?? props.f.path;
@@ -809,6 +833,7 @@ function ChangedFile(props: { s: Session; f: Changed }) {
     const e = diffLines(lines(props.f.before), lines(props.f.after))[0];
     return e ? e.b[0] + 1 : 1;
   };
+  const fate = () => (props.f.after === null ? "deleted" : props.f.before === null ? "new" : "");
   return (
     <div class="shelf-line agent-file">
       <button
@@ -822,29 +847,58 @@ function ChangedFile(props: { s: Session; f: Changed }) {
         <span class="truncate" classList={{ gone: props.f.after === null }}>
           {name()}
         </span>
-        <span class="meta truncate grow">{path().split("/").slice(0, -1).join("/")}</span>
+        <Show when={fate()}>{(w) => <span class="agent-fate">{w()}</span>}</Show>
+        <span class="meta truncate grow">{shortFolder(path())}</span>
         <Show when={!props.f.unreadable} fallback={<span class="meta">not text</span>}>
           <span class="num act-size">
             <Size {...n()} />
           </span>
         </Show>
       </button>
-      <button
-        type="button"
-        class="btn ghost sm"
-        disabled={props.s.running}
-        onClick={() => void undo(props.s.chat, props.f.path)}
-      >
-        Undo
-      </button>
-      <button
-        type="button"
-        class="btn ghost sm"
-        disabled={props.s.running}
-        onClick={() => void keep(props.s.chat, props.f.path)}
-      >
-        Keep
-      </button>
+      <Show when={!props.s.running}>
+        <Show
+          when={props.alone}
+          fallback={
+            <>
+              <button
+                type="button"
+                class="icon-btn"
+                title="Undo: put this file back"
+                aria-label={`Undo ${name()}`}
+                onClick={() => void undo(props.s.chat, props.f.path)}
+              >
+                <Icon name="back" size={14} />
+              </button>
+              <button
+                type="button"
+                class="icon-btn"
+                title="Keep: this file is good"
+                aria-label={`Keep ${name()}`}
+                onClick={() => void keep(props.s.chat, props.f.path)}
+              >
+                <Icon name="check" size={14} />
+              </button>
+            </>
+          }
+        >
+          <button
+            type="button"
+            class="btn ghost sm"
+            title="Put this file back"
+            onClick={() => void undo(props.s.chat, props.f.path)}
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            class="btn sm"
+            title="This file is good"
+            onClick={() => void keep(props.s.chat, props.f.path)}
+          >
+            Keep
+          </button>
+        </Show>
+      </Show>
     </div>
   );
 }

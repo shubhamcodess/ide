@@ -22,6 +22,7 @@ import {
   type Step,
   sayProjects,
   shortAgo,
+  shortFolder,
   shownPath,
   sortOut,
   stateWord,
@@ -471,4 +472,10 @@ describe("the choices of an agent", () => {
     expect(freeHand({ ...mode, currentValue: "autopilot" })).toBe(true);
     expect(freeHand(one("mode", "Mode", "bypassPermissions", ["Plan"]))).toBe(true);
   });
+});
+
+it("says the folder of a file in a few words", () => {
+  expect(shortFolder("pay/src/main/java/shop/Till.kt")).toBe("pay/…/shop");
+  expect(shortFolder("pay/src/Till.kt")).toBe("pay/src");
+  expect(shortFolder("Till.kt")).toBe("");
 });

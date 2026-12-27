@@ -1990,6 +1990,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-327 | A terminal is given to the chat where one works with it: *Attach to chat* beside *Agent mode*, or by dragging its tab onto the chat; the window itself stays in its place. Logs in *Run* and the debugger can be dragged the same way (ADR-0112) | 6 |
 | D-328 | The bottom bar has the path of the file at the left and four places at the right (what goes on, the file, the project, the app); signs instead of words, the rest behind three dots; the person chooses what shows (`ui.status_bar`, lockable). The author of the line and the keymap are behind the dots at first, as both are shown elsewhere | 6 |
 | D-329 | The box of the agents is one frame: what it does and may do, its model and send are in the box, whom and where and its memory in a strip below. All that belongs to a model (effort, context size, switches of the agent) is in one sheet with the model, shown whatever an agent offers, by its category. A long path in the bottom bar scrolls under a thin bar in place of hiding folders (changes D-328) | 6 |
+| D-330 | Each changed file of a session has its undo and keep always in sight; one file alone is one row without a heading. The settings of the agents are also at the top of a session and behind its three dots | 6 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
