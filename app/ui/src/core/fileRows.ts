@@ -4,10 +4,10 @@ import { savePref } from "./prefs";
 
 export type FileView = "list" | "tree";
 export const VIEW_KEY = "git.files.view";
-const [view, setView] = createSignal<FileView>("list");
+const [view, setView] = createSignal<FileView>("tree");
 
 export { view as fileView };
-export const loadFileView = (v: unknown) => setView(v === "tree" ? "tree" : "list");
+export const loadFileView = (v: unknown) => setView(v === "list" ? "list" : "tree");
 export async function saveFileView(v: FileView) {
   const was = view();
   setView(v);

@@ -133,7 +133,10 @@ test("changes are put aside and brought back in the Git panel", async ({ page })
   await page.getByRole("button", { name: "Bring back Before switching to feature/tax" }).click();
   await expect.poll(() => done.at(-1)).toBe("pop 0 t1");
 
+  // Files stand in their folders in all four parts; a list is one click away, and kept.
   await tab("Local history").click();
+  await page.getByRole("button", { name: "Show files in their folders" }).click();
+  await expect.poll(() => done.at(-1)).toBe("set git.files.view list");
   await expect(page.locator(".past-row")).toHaveCount(3);
   // A long path is cut short: when it was, and the buttons, have their own room.
   const row = page.locator(".past-row").nth(1);
@@ -143,9 +146,7 @@ test("changes are put aside and brought back in the Git panel", async ({ page })
   await page.locator(".past-says").nth(1).click();
   await expect(page.getByRole("tab", { name: /Price.kt/ })).toBeVisible();
 
-  // The same files in their folders, in all four parts; the choice is kept.
   await page.getByRole("button", { name: "Show files in their folders" }).click();
-  await expect.poll(() => done.at(-1)).toBe("set git.files.view tree");
   await page.getByTitle("Every change in the project").click();
   await expect(page.getByTitle(`${shop}/src/Old.kt`, { exact: true })).toBeVisible();
   await page.getByTitle(`${shop}/src/Cart.java`, { exact: true }).click();
@@ -162,6 +163,7 @@ test("changes are put aside and brought back in the Git panel", async ({ page })
   await page.getByRole("button", { name: /^src 1$/ }).click();
   await expect(page.getByTitle("src/Price.kt", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Show files in their folders" }).click();
+  await expect.poll(() => done.at(-1)).toBe("set git.files.view list");
   await expect(page.getByTitle("src/Price.kt", { exact: true })).toBeVisible();
 
   // What was typed for the commit waited.
