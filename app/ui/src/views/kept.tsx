@@ -1,6 +1,7 @@
 /** The Shelf and Stash parts of the Git panel: what was put aside, and the ways back. */
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { ago } from "../core/estate";
+import { type FileRow, fileRows, fileView } from "../core/fileRows";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
@@ -23,6 +24,10 @@ import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
 import { fileKind } from "./fileKinds";
+import { FolderRow, indent } from "./folderRow";
+
+type DirRow = Extract<FileRow<KeptFile>, { kind: "dir" }>;
+type FileOnly = Extract<FileRow<KeptFile>, { kind: "file" }>;
 
 const WORD: Record<string, string> = {
   A: "new",
@@ -206,6 +211,81 @@ function One(props: { x: Item; open: boolean; toggle: () => void }): JSX.Element
       run: () => void bringBack(props.x, { paths: [f.path] }),
     },
   ];
+  const x = () => props.x;
+  const [shut, setShut] = createSignal<ReadonlySet<string>>(new Set());
+  const File = (props: { f: KeptFile; depth: number }) => (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the button beside it does the main thing
+    <div
+      class="row change-row"
+      style={indent(props.depth)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openContextMenu(e.clientX, e.clientY, fileMenu(props.f));
+      }}
+    >
+      <button
+        type="button"
+        class="change-name"
+        title={props.f.path}
+        onClick={() => showKept(x(), props.f)}
+      >
+        <FileIcon kind={fileKind(props.f.path)} />
+        <span class="truncate">{props.f.path.split("/").pop()}</span>
+        <Show when={fileView() === "list"}>
+          <span class="meta truncate">{props.f.path.split("/").slice(0, -1).join("/")}</span>
+        </Show>
+      </button>
+      <span
+        class="change-mark"
+        classList={{
+          "df-add": props.f.status === "A",
+          "df-del": props.f.status === "D",
+          fg3: props.f.status !== "A" && props.f.status !== "D",
+        }}
+      >
+        {WORD[props.f.status] ?? "changed"}
+      </span>
+      <button
+        type="button"
+        class="git-act"
+        title="Bring back this file only"
+        aria-label={`Bring back ${props.f.path}`}
+        onClick={() => void bringBack(x(), { paths: [props.f.path] })}
+      >
+        <Icon name="back" size={13} />
+      </button>
+    </div>
+  );
+  const Folder = (props: { row: DirRow }) => {
+    const back = () => void bringBack(x(), { paths: props.row.files.map((f) => f.path) });
+    return (
+      <FolderRow
+        name={props.row.name}
+        path={props.row.path}
+        depth={props.row.depth}
+        count={props.row.files.length}
+        open={props.row.open}
+        toggle={() => {
+          const next = new Set(shut());
+          if (!next.delete(props.row.path)) next.add(props.row.path);
+          setShut(next);
+        }}
+        onMenu={(at, y) =>
+          openContextMenu(at, y, [{ label: "Bring back this folder", icon: "back", run: back }])
+        }
+      >
+        <button
+          type="button"
+          class="git-act"
+          title="Bring back this folder only"
+          aria-label={`Bring back ${props.row.path}`}
+          onClick={back}
+        >
+          <Icon name="back" size={13} />
+        </button>
+      </FolderRow>
+    );
+  };
   return (
     <div class="kept">
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the dots open the same menu */}
@@ -259,48 +339,22 @@ function One(props: { x: Item; open: boolean; toggle: () => void }): JSX.Element
         </button>
       </div>
       <Show when={props.open}>
-        <For each={it().files}>
-          {(f) => (
-            // biome-ignore lint/a11y/noStaticElementInteractions: the button beside it does the main thing
-            <div
-              class="row change-row"
-              onContextMenu={(e) => {
-                e.preventDefault();
-                openContextMenu(e.clientX, e.clientY, fileMenu(f));
-              }}
-            >
-              <button
-                type="button"
-                class="change-name"
-                title={f.path}
-                onClick={() => showKept(props.x, f)}
-              >
-                <FileIcon kind={fileKind(f.path)} />
-                <span class="truncate">{f.path.split("/").pop()}</span>
-                <span class="meta truncate">{f.path.split("/").slice(0, -1).join("/")}</span>
-              </button>
-              <span
-                class="change-mark"
-                classList={{
-                  "df-add": f.status === "A",
-                  "df-del": f.status === "D",
-                  fg3: f.status !== "A" && f.status !== "D",
-                }}
-              >
-                {WORD[f.status] ?? "changed"}
-              </span>
-              <button
-                type="button"
-                class="git-act"
-                title="Bring back this file only"
-                aria-label={`Bring back ${f.path}`}
-                onClick={() => void bringBack(props.x, { paths: [f.path] })}
-              >
-                <Icon name="back" size={13} />
-              </button>
-            </div>
+        <Rows
+          each={fileRows(
+            it().files,
+            (f) => f.path,
+            (d) => !shut().has(d),
           )}
-        </For>
+          by={(r) => r.id}
+        >
+          {(r) =>
+            r().kind === "dir" ? (
+              <Folder row={r() as DirRow} />
+            ) : (
+              <File f={(r() as FileOnly).f} depth={r().depth} />
+            )
+          }
+        </Rows>
       </Show>
     </div>
   );

@@ -70,6 +70,16 @@ test("changes are put aside and brought back in the Git panel", async ({ page })
           case "git.stash.pop":
             done.push(`pop ${p.index} ${p.sha}`);
             return { conflicts: [] };
+          case "git.stage":
+          case "git.unstage":
+            done.push(`${command.slice(4)} ${p.paths}`);
+            return {};
+          case "settings.set":
+            done.push(`set ${p.key} ${p.value}`);
+            return {};
+          case "git.stash.apply":
+            done.push(`apply ${p.index} ${p.paths}`);
+            return { conflicts: [] };
           case "git.undo":
             done.push(`undo ${p.seq}`);
             return {};
@@ -132,6 +142,27 @@ test("changes are put aside and brought back in the Git panel", async ({ page })
   expect((when?.x ?? 0) + (when?.width ?? 0)).toBeLessThanOrEqual(act?.x ?? 0);
   await page.locator(".past-says").nth(1).click();
   await expect(page.getByRole("tab", { name: /Price.kt/ })).toBeVisible();
+
+  // The same files in their folders, in all four parts; the choice is kept.
+  await page.getByRole("button", { name: "Show files in their folders" }).click();
+  await expect.poll(() => done.at(-1)).toBe("set git.files.view tree");
+  await page.getByTitle("Every change in the project").click();
+  await expect(page.getByTitle(`${shop}/src/Old.kt`, { exact: true })).toBeVisible();
+  await page.getByTitle(`${shop}/src/Cart.java`, { exact: true }).click();
+  await expect(page.locator(".past-row")).toHaveCount(1);
+  await page.getByRole("button", { name: /^src 2$/ }).click();
+  await expect(page.locator(".past-row")).toHaveCount(0);
+  await tab("Stash").click();
+  await page.getByRole("button", { name: /Before switching.*2 files/ }).click();
+  await page.getByRole("button", { name: "Bring back src", exact: true }).click();
+  await expect.poll(() => done.at(-1)).toBe("apply 0 src/Tax.java");
+  await tab("Commit").click();
+  await page.getByRole("checkbox", { name: "Stage all in src" }).click();
+  await expect.poll(() => done.at(-1)).toBe("stage src/Price.kt");
+  await page.getByRole("button", { name: /^src 1$/ }).click();
+  await expect(page.getByTitle("src/Price.kt", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Show files in their folders" }).click();
+  await expect(page.getByTitle("src/Price.kt", { exact: true })).toBeVisible();
 
   // What was typed for the commit waited.
   await tab("Commit").click();

@@ -184,9 +184,6 @@ input[type="checkbox"]:indeterminate::before {
   color: var(--c-fg-2);
   font-size: var(--fs-2);
 }
-.changes .change-row {
-  padding-left: calc(var(--sp-5) + 18px);
-}
 :is(.change-row, .change-group) > input:not(:checked, :indeterminate, :focus-visible) {
   opacity: 0.45;
 }

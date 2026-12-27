@@ -151,7 +151,12 @@ export async function putAside(where: Where, root: string, only?: string[]) {
 
 /** Back into the files; `keep` leaves it where it is as well. */
 export const bringBack = (x: Item, how: { keep?: boolean; paths?: string[] } = {}) => {
-  const what = how.paths?.length === 1 ? how.paths[0]?.split("/").pop() : `“${x.it.name}”`;
+  const what =
+    how.paths?.length === 1
+      ? how.paths[0]?.split("/").pop()
+      : how.paths
+        ? `${how.paths.length} files of “${x.it.name}”`
+        : `“${x.it.name}”`;
   const done = () => `Brought back ${what}.`;
   if (x.kind === "shelf")
     return go(

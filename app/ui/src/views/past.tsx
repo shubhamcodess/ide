@@ -1,5 +1,7 @@
 /** The Local history part of the Git panel: what the app kept of the open file, or of the project. */
 import { createMemo, createSignal, For, Show } from "solid-js";
+import { ago } from "../core/estate";
+import { type FileRow, fileView, treeRows } from "../core/fileRows";
 import { openContextMenu } from "../core/menu";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
@@ -16,10 +18,20 @@ import {
   type Version,
 } from "../editor/localHistory";
 import { activeFile, filesTick, gitTick, savedAt, workTick } from "../editor/state";
+import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
+import { Rows } from "../kit/Rows";
+import { fileKind } from "./fileKinds";
+import { FolderRow, indent } from "./folderRow";
 import { bringVersion, pastMenu, RowText, time } from "./pastRows";
 
 const SHOWN = 150;
+interface Kept {
+  path: string;
+  versions: Version[];
+}
+type DirRow = Extract<FileRow<Kept>, { kind: "dir" }>;
+type FileOnly = Extract<FileRow<Kept>, { kind: "file" }>;
 
 export function Past(props: { root?: string }) {
   const [whole, setWhole] = createSignal(false);
@@ -61,13 +73,133 @@ export function Past(props: { root?: string }) {
     if (!next.delete(id)) next.add(id);
     setOpen(next);
   };
-  const version = (r: Row) =>
-    r.kind === "version" ? r.v : r.kind === "group" && !dir() ? r.of[0] : undefined;
+  const version = (r: Row, dir: boolean) =>
+    r.kind === "version" ? r.v : r.kind === "group" && !dir ? r.of[0] : undefined;
   /** To its page, on this row: what it changed, or all that is different since. */
-  const show = (r: Row, now = false) => {
-    const v = version(r);
+  const show = (r: Row, at: { path: string; dir: boolean }, now = false) => {
+    const v = version(r, at.dir);
     if (v) openLocalHistory(v.path, false, { pick: r.kind === "group" ? r.id : `v${v.id}`, now });
-    else openLocalHistory(path() ?? "", dir(), { pick: r.id, now });
+    else openLocalHistory(at.path, at.dir, { pick: r.id, now });
+  };
+  /** Every file with a kept change, newest version first. */
+  const files = createMemo(() => {
+    const by = new Map<string, Version[]>();
+    for (const v of known()?.versions ?? []) {
+      const of = by.get(v.path);
+      if (of) of.push(v);
+      else by.set(v.path, [v]);
+    }
+    return [...by].map(([path, versions]): Kept => ({ path, versions }));
+  });
+  const tree = createMemo(() => {
+    const from = (path()?.length ?? 0) + 1;
+    return treeRows(
+      files(),
+      (f) => f.path.slice(from),
+      (d) => !open().has(`d:${d}`),
+    );
+  });
+  const Line = (props: { r: Row; dir: boolean; path: string; depth?: number }) => (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the page of the history offers the same
+    <div
+      class="past-row"
+      classList={{ inside: props.r.kind === "version" && !!props.r.inside }}
+      style={indent(props.depth ?? 0)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openContextMenu(
+          e.clientX,
+          e.clientY,
+          pastMenu(props.r, {
+            path: props.path,
+            dir: props.dir,
+            again,
+            compare: () => show(props.r, props, true),
+          }),
+        );
+      }}
+    >
+      <button
+        type="button"
+        class="past-says"
+        title={
+          props.r.kind === "version" ? `${props.r.v.path}\n${time(props.r.at)}` : time(props.r.at)
+        }
+        onClick={() => show(props.r, props)}
+      >
+        <RowText r={props.r} dir={props.dir} toggle={() => toggle(props.r.id)} />
+      </button>
+      <Show when={version(props.r, props.dir) && !version(props.r, props.dir)?.gone}>
+        <button
+          type="button"
+          class="git-act"
+          title="Compare with the file as it is now"
+          aria-label="Compare with the file as it is now"
+          onClick={() => show(props.r, props, true)}
+        >
+          <Icon name="compare" size={14} />
+        </button>
+        <button
+          type="button"
+          class="git-act"
+          title="Bring this version back"
+          aria-label="Bring this version back"
+          onClick={() => {
+            const v = version(props.r, props.dir);
+            if (v) void bringVersion(v, again);
+          }}
+        >
+          <Icon name="back" size={14} />
+        </button>
+      </Show>
+    </div>
+  );
+  /** A file of the tree; its versions are below it when open. */
+  const FileOf = (props: { of: Kept; depth: number }) => {
+    const id = `f:${props.of.path}`;
+    const last = () => props.of.versions[0] as Version;
+    return (
+      <>
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: the button does the main thing */}
+        <div
+          class="row change-row"
+          style={indent(props.depth)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            openContextMenu(e.clientX, e.clientY, [
+              {
+                label: "Local history of the file",
+                icon: "clock",
+                run: () => openLocalHistory(props.of.path),
+              },
+            ]);
+          }}
+        >
+          <button
+            type="button"
+            class="space-toggle"
+            aria-expanded={open().has(id)}
+            title={props.of.path}
+            onClick={() => toggle(id)}
+          >
+            <Icon name="chevron" size={12} class={open().has(id) ? "" : "rot"} />
+            <FileIcon kind={fileKind(props.of.path)} />
+            <span class="truncate" classList={{ fg3: last().gone }}>
+              {nameOf(props.of.path)}
+            </span>
+            <span class="num fg3">{props.of.versions.length}</span>
+          </button>
+          <span class="num fg3 past-when" title={time(last().at)}>
+            {ago(new Date(last().at).toISOString())}
+          </span>
+        </div>
+        <Show when={open().has(id)}>
+          <For each={rowsOf(props.of.versions, [], true, open())}>
+            {(r) => <Line r={r} dir={false} path={props.of.path} depth={props.depth + 1} />}
+          </For>
+        </Show>
+      </>
+    );
   };
   return (
     <>
@@ -140,9 +272,9 @@ export function Past(props: { root?: string }) {
           <Icon name="more" size={14} />
         </button>
       </div>
-      <div class="scroll grow">
-        <For
-          each={rows()}
+      <div class="scroll grow past-tree">
+        <Show
+          when={rows().length}
           fallback={
             <div class="view-empty">
               {!path()
@@ -155,59 +287,40 @@ export function Past(props: { root?: string }) {
             </div>
           }
         >
-          {(r) => (
-            // biome-ignore lint/a11y/noStaticElementInteractions: the page of the history offers the same
-            <div
-              class="past-row"
-              classList={{ inside: r.kind === "version" && !!r.inside }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                openContextMenu(
-                  e.clientX,
-                  e.clientY,
-                  pastMenu(r, {
-                    path: path() ?? "",
-                    dir: dir(),
-                    again,
-                    compare: () => show(r, true),
-                  }),
-                );
-              }}
-            >
-              <button
-                type="button"
-                class="past-says"
-                title={r.kind === "version" ? `${r.v.path}\n${time(r.at)}` : time(r.at)}
-                onClick={() => show(r)}
-              >
-                <RowText r={r} dir={dir()} toggle={() => toggle(r.id)} />
-              </button>
-              <Show when={version(r) && !version(r)?.gone}>
-                <button
-                  type="button"
-                  class="git-act"
-                  title="Compare with the file as it is now"
-                  aria-label="Compare with the file as it is now"
-                  onClick={() => show(r, true)}
-                >
-                  <Icon name="compare" size={14} />
-                </button>
-                <button
-                  type="button"
-                  class="git-act"
-                  title="Bring this version back"
-                  aria-label="Bring this version back"
-                  onClick={() => {
-                    const v = version(r);
-                    if (v) void bringVersion(v, again);
-                  }}
-                >
-                  <Icon name="back" size={14} />
-                </button>
-              </Show>
-            </div>
-          )}
-        </For>
+          <Show
+            when={dir() && fileView() === "tree"}
+            fallback={
+              <For each={rows()}>{(r) => <Line r={r} dir={dir()} path={path() ?? ""} />}</For>
+            }
+          >
+            <Rows each={tree()} by={(x) => x.id}>
+              {(x) =>
+                x().kind === "dir" ? (
+                  <FolderRow
+                    name={(x() as DirRow).name}
+                    path={(x() as DirRow).path}
+                    depth={x().depth}
+                    count={(x() as DirRow).files.length}
+                    open={(x() as DirRow).open}
+                    toggle={() => toggle(x().id)}
+                    onMenu={(at, y) =>
+                      openContextMenu(at, y, [
+                        {
+                          label: "Local history of the folder",
+                          icon: "clock",
+                          run: () =>
+                            openLocalHistory(`${path() ?? ""}/${(x() as DirRow).path}`, true),
+                        },
+                      ])
+                    }
+                  />
+                ) : (
+                  <FileOf of={(x() as FileOnly).f} depth={x().depth} />
+                )
+              }
+            </Rows>
+          </Show>
+        </Show>
         <Show when={known()?.more}>
           <button
             type="button"

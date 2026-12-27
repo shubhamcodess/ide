@@ -4357,8 +4357,23 @@ button.sv-place:hover {
   padding-inline: var(--sp-3);
 }
 .changes .change-row {
-  padding-left: calc(var(--sp-3) + 18px);
+  padding-left: calc(var(--sp-5) + 18px + var(--depth, 0) * 14px);
   border-radius: var(--radius-item);
+}
+.changes .change-name > :first-child {
+  align-self: center;
+}
+.changes .past-tree .change-row {
+  padding-left: calc(var(--sp-5) + var(--depth, 0) * 14px);
+}
+.changes .folder-row > .space-toggle,
+.changes .change-row > .space-toggle {
+  flex: 1;
+  min-width: 0;
+}
+.past-when {
+  flex: none;
+  white-space: nowrap;
 }
 .changes .space-head {
   border-radius: var(--radius-item) var(--radius-item) 0 0;
@@ -4374,13 +4389,39 @@ button.sv-place:hover {
   background: color-mix(in oklab, var(--c-accent) 13%, transparent);
 }
 /* The parts of the Git panel: words, the chosen one with a soft fill. */
-.git-tabs {
+.git-top {
   display: flex;
   flex: none;
+  align-items: center;
+}
+.git-tabs {
+  display: flex;
+  min-width: 0;
   gap: 2px;
   padding: var(--sp-2) var(--sp-3);
   overflow-x: auto;
   scrollbar-width: none;
+}
+.view-pick {
+  display: grid;
+  flex: none;
+  margin: 0 var(--sp-3) 0 auto;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--c-fg-3);
+}
+.view-pick:hover {
+  color: var(--c-fg);
+  background: var(--c-control-hover);
+}
+.view-pick[aria-pressed="true"] {
+  color: var(--c-fg);
+  background: var(--c-control);
 }
 .git-tabs > button {
   flex: none;
@@ -4462,11 +4503,11 @@ button.sv-place:hover {
   gap: 2px;
   min-height: 40px;
   margin: 0 var(--sp-3);
-  padding: 0 var(--sp-2) 0 var(--sp-3);
+  padding: 0 var(--sp-2) 0 calc(var(--sp-3) + var(--depth, 0) * 14px);
   border-radius: var(--radius-item);
 }
 .past-row.inside {
-  padding-left: calc(var(--sp-3) + 18px);
+  padding-left: calc(var(--sp-3) + 18px + var(--depth, 0) * 14px);
 }
 .past-says {
   display: flex;

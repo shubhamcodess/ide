@@ -16,6 +16,7 @@ import {
 } from "solid-js";
 import { failed } from "../core/access";
 import { ago } from "../core/estate";
+import { type FileRow, fileRows, fileView } from "../core/fileRows";
 import { ask, askDue, askedOf, gitHere, LOOKED_AFTER } from "../core/gitNews";
 import { pressable, standing } from "../core/gitNext";
 import { gitMenu } from "../core/gitSync";
@@ -40,6 +41,7 @@ import { Mid } from "../kit/Mid";
 import { Rows } from "../kit/Rows";
 import { CommitBox, staged } from "./commitBox";
 import { fileKind } from "./fileKinds";
+import { FolderRow, indent, ViewPick } from "./folderRow";
 import { HalfDoneAt } from "./halfDone";
 import { KeptList } from "./kept";
 import { Past } from "./past";
@@ -85,6 +87,9 @@ export function groupsOf(files: Changed[]): Group[] {
     by("build", "Build output", built),
   ].filter((g) => g.files.length);
 }
+
+type DirRow = Extract<FileRow<Changed>, { kind: "dir" }>;
+type FileOnly = Extract<FileRow<Changed>, { kind: "file" }>;
 
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -226,16 +231,22 @@ export function Changes() {
     void stage(r, files, box.checked).then((ok) => {
       if (!ok) box.checked = !box.checked;
     });
-  const discard = async (r: Status, f: Changed) => {
-    const ask = { root: r.root, paths: [f.path] };
+  const discard = async (r: Status, files: Changed[], folder?: string) => {
+    const ask = { root: r.root, paths: files.map((f) => f.path) };
+    const n = files.length;
+    const what = folder ? `${folder} (${n} ${n === 1 ? "file" : "files"})` : (files[0]?.path ?? "");
     const first = await call<Reply>("git.discard", ask).catch((e) => {
       notify({ kind: "error", text: text(e) });
       return null;
     });
     if (!first?.confirm_required) return;
     openPicker({
-      title: `Discard the changes in ${f.path}?`,
-      placeholder: f.untracked ? "The new file is deleted" : "It goes back to the last commit",
+      title: `Discard the changes in ${what}?`,
+      placeholder: files.every((f) => f.untracked)
+        ? `The new ${n === 1 ? "file is" : "files are"} deleted`
+        : files.some((f) => f.untracked)
+          ? "New files are deleted, the others go back to the last commit"
+          : `${n === 1 ? "It goes" : "They go"} back to the last commit`,
       items: () => [
         {
           id: "go",
@@ -247,7 +258,7 @@ export function Changes() {
               setFilesTick(filesTick() + 1);
               notify({
                 kind: "success",
-                text: `Discarded the changes in ${f.path}.`,
+                text: `Discarded the changes in ${what}.`,
                 actions: done.seq
                   ? [
                       {
@@ -266,32 +277,174 @@ export function Changes() {
       ],
     });
   };
+  const File = (props: { r: Status; f: Changed; depth: number }) => (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the row's menu repeats what its button and checkbox do
+    <div
+      class="row change-row"
+      style={indent(props.depth)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openContextMenu(e.clientX, e.clientY, [
+          {
+            label: "Compare with HEAD",
+            run: () => compareWithHead(props.r.root, props.f.path),
+          },
+          {
+            label: "Local history",
+            icon: "clock",
+            run: () =>
+              void import("../editor/localHistory").then((m) =>
+                m.openLocalHistory(`${props.r.root}/${props.f.path}`, props.f.path.endsWith("/")),
+              ),
+          },
+          "-",
+          {
+            label: "Shelve…",
+            icon: "shelf",
+            run: () => void putAside("shelf", props.r.root, [props.f.path]),
+          },
+          {
+            label: "Stash…",
+            icon: "layers",
+            run: () => void putAside("stash", props.r.root, [props.f.path]),
+          },
+          "-",
+          {
+            label: "Discard changes…",
+            danger: true,
+            run: () => void discard(props.r, [props.f]),
+          },
+        ]);
+      }}
+    >
+      <input
+        type="checkbox"
+        aria-label={`Stage ${props.f.path}`}
+        checked={staged(props.f) === "all"}
+        ref={(el) => {
+          createRenderEffect(() => {
+            el.indeterminate = staged(props.f) === "part";
+          });
+        }}
+        onChange={(e) => tick(e.currentTarget, props.r, [props.f])}
+      />
+      <button
+        type="button"
+        class="change-name"
+        title={props.f.path}
+        onClick={() =>
+          props.f.conflicted
+            ? openConflicts(props.r.root, props.f.path)
+            : compareWithHead(props.r.root, props.f.path)
+        }
+      >
+        <FileIcon kind={fileKind(props.f.path)} />
+        <span class="truncate">{props.f.path.split("/").filter(Boolean).pop()}</span>
+        <Show when={fileView() === "list"}>
+          <span class="meta truncate">{props.f.path.split("/").slice(0, -1).join("/")}</span>
+        </Show>
+      </button>
+      <span
+        class="change-mark"
+        classList={{
+          "s-danger": props.f.conflicted,
+          "df-add": changeWord(props.f) === "new" || changeWord(props.f) === "added",
+          "df-del": changeWord(props.f) === "deleted",
+          fg3: changeWord(props.f) === "changed",
+        }}
+      >
+        {changeWord(props.f)}
+      </span>
+    </div>
+  );
+  /** Everything below a folder, as one. */
+  const Folder = (props: { r: Status; row: DirRow; at: string }) => {
+    const files = () => props.row.files;
+    const paths = () => files().map((f) => f.path);
+    return (
+      <FolderRow
+        name={props.row.name}
+        path={props.row.path}
+        depth={props.row.depth}
+        count={files().length}
+        open={props.row.open}
+        toggle={() => fold(`${props.at}|${props.row.path}`)}
+        onMenu={(x, y) =>
+          openContextMenu(x, y, [
+            {
+              label: "Local history",
+              icon: "clock",
+              run: () =>
+                void import("../editor/localHistory").then((m) =>
+                  m.openLocalHistory(`${props.r.root}/${props.row.path}`, true),
+                ),
+            },
+            "-",
+            {
+              label: "Shelve…",
+              icon: "shelf",
+              run: () => void putAside("shelf", props.r.root, paths()),
+            },
+            {
+              label: "Stash…",
+              icon: "layers",
+              run: () => void putAside("stash", props.r.root, paths()),
+            },
+            "-",
+            {
+              label: "Discard changes…",
+              danger: true,
+              run: () => void discard(props.r, files(), props.row.path),
+            },
+          ])
+        }
+        lead={
+          <input
+            type="checkbox"
+            aria-label={`Stage all in ${props.row.path}`}
+            checked={files().every((f) => staged(f) === "all")}
+            ref={(el) => {
+              createRenderEffect(() => {
+                el.indeterminate =
+                  files().some((f) => staged(f) !== "none") &&
+                  !files().every((f) => staged(f) === "all");
+              });
+            }}
+            onChange={(e) => tick(e.currentTarget, props.r, files())}
+          />
+        }
+      />
+    );
+  };
   return (
     <div class="home changes">
-      <div class="git-tabs" role="tablist" aria-label="Parts of the Git panel">
-        <For each={GIT_TABS}>
-          {(t, i) => (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={gitTab() === t.id}
-              tabIndex={gitTab() === t.id ? 0 : -1}
-              title={t.title}
-              onClick={() => setGitTab(t.id)}
-              onKeyDown={(e) => {
-                const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-                const to = GIT_TABS[(i() + by + GIT_TABS.length) % GIT_TABS.length];
-                if (!by || !to) return;
-                e.preventDefault();
-                setGitTab(to.id);
-                const all = e.currentTarget.parentElement?.querySelectorAll("button");
-                all?.[GIT_TABS.indexOf(to)]?.focus();
-              }}
-            >
-              {t.label}
-            </button>
-          )}
-        </For>
+      <div class="git-top">
+        <div class="git-tabs" role="tablist" aria-label="Parts of the Git panel">
+          <For each={GIT_TABS}>
+            {(t, i) => (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={gitTab() === t.id}
+                tabIndex={gitTab() === t.id ? 0 : -1}
+                title={t.title}
+                onClick={() => setGitTab(t.id)}
+                onKeyDown={(e) => {
+                  const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+                  const to = GIT_TABS[(i() + by + GIT_TABS.length) % GIT_TABS.length];
+                  if (!by || !to) return;
+                  e.preventDefault();
+                  setGitTab(to.id);
+                  const all = e.currentTarget.parentElement?.querySelectorAll("button");
+                  all?.[GIT_TABS.indexOf(to)]?.focus();
+                }}
+              >
+                {t.label}
+              </button>
+            )}
+          </For>
+        </div>
+        <ViewPick />
       </div>
       <Show when={gitTab() === "shelf"}>
         <KeptList
@@ -463,90 +616,21 @@ export function Changes() {
                             </button>
                           </div>
                           <Show when={isOpen(key, first)}>
-                            <Rows each={g().files} by={(f) => f.path}>
-                              {(f) => (
-                                // biome-ignore lint/a11y/noStaticElementInteractions: the row's menu repeats what its button and checkbox do
-                                <div
-                                  class="row change-row"
-                                  onContextMenu={(e) => {
-                                    e.preventDefault();
-                                    openContextMenu(e.clientX, e.clientY, [
-                                      {
-                                        label: "Compare with HEAD",
-                                        run: () => compareWithHead(r().root, f().path),
-                                      },
-                                      {
-                                        label: "Local history",
-                                        icon: "clock",
-                                        run: () =>
-                                          void import("../editor/localHistory").then((m) =>
-                                            m.openLocalHistory(
-                                              `${r().root}/${f().path}`,
-                                              f().path.endsWith("/"),
-                                            ),
-                                          ),
-                                      },
-                                      "-",
-                                      {
-                                        label: "Shelve…",
-                                        icon: "shelf",
-                                        run: () => void putAside("shelf", r().root, [f().path]),
-                                      },
-                                      {
-                                        label: "Stash…",
-                                        icon: "layers",
-                                        run: () => void putAside("stash", r().root, [f().path]),
-                                      },
-                                      "-",
-                                      {
-                                        label: "Discard changes…",
-                                        danger: true,
-                                        run: () => void discard(r(), f()),
-                                      },
-                                    ]);
-                                  }}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`Stage ${f().path}`}
-                                    checked={staged(f()) === "all"}
-                                    ref={(el) => {
-                                      createRenderEffect(() => {
-                                        el.indeterminate = staged(f()) === "part";
-                                      });
-                                    }}
-                                    onChange={(e) => tick(e.currentTarget, r(), [f()])}
-                                  />
-                                  <button
-                                    type="button"
-                                    class="change-name"
-                                    title={f().path}
-                                    onClick={() =>
-                                      f().conflicted
-                                        ? openConflicts(r().root, f().path)
-                                        : compareWithHead(r().root, f().path)
-                                    }
-                                  >
-                                    <FileIcon kind={fileKind(f().path)} />
-                                    <span class="truncate">{f().path.split("/").pop()}</span>
-                                    <span class="meta truncate">
-                                      {f().path.split("/").slice(0, -1).join("/")}
-                                    </span>
-                                  </button>
-                                  <span
-                                    class="change-mark"
-                                    classList={{
-                                      "s-danger": f().conflicted,
-                                      "df-add":
-                                        changeWord(f()) === "new" || changeWord(f()) === "added",
-                                      "df-del": changeWord(f()) === "deleted",
-                                      fg3: changeWord(f()) === "changed",
-                                    }}
-                                  >
-                                    {changeWord(f())}
-                                  </span>
-                                </div>
+                            <Rows
+                              each={fileRows(
+                                g().files,
+                                (f) => f.path,
+                                (d) => isOpen(`${key}|${d}`),
                               )}
+                              by={(x) => x.id}
+                            >
+                              {(x) => {
+                                return x().kind === "dir" ? (
+                                  <Folder r={r()} row={x() as DirRow} at={key} />
+                                ) : (
+                                  <File r={r()} f={(x() as FileOnly).f} depth={x().depth} />
+                                );
+                              }}
                             </Rows>
                           </Show>
                         </>

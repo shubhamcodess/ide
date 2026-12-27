@@ -380,7 +380,9 @@ agent edits and pull requests. No screen draws its own.
   *Up to date*; never that a server is asked.
 - **The Git panel** has parts, chosen by a row of words with a soft fill: Commit, Shelf, Stash, Local
   history. What was put aside is a name with a quiet line under it (files, branch, when); *Bring back*
-  is on the row, the rare things behind its dots, and each file opens to its difference.
+  is on the row, the rare things behind its dots, and each file opens to its difference. The sign at the
+  end of the words shows files as a list or in their folders, for all four parts at once; the tree has
+  only the files concerned, a lone folder joins the one above it, and what a file's row can do its folder can.
 - **Pages of Settings** are cards (`Group`): a title with its one *Add* at the right, then rows with
   what it is, a quiet line below, and the choice or the dots at the right edge. A form opens inside
   its card. Long lists are folded, found by name, and read only as far as they are seen.
