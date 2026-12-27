@@ -464,6 +464,7 @@ export function Sessions(props: { top?: JSX.Element }) {
 /** What belongs to all sessions. */
 const PAGES: [Exclude<AgentPage, "">, string, IconName, string][] = [
   ["mcp", "MCP servers", "cable", "Servers and their tools, for every agent"],
+  ["skills", "Skills", "skill", "Ways to do a kind of work, for every agent"],
   ["rules", "Instructions", "page", "What every agent is told"],
   ["work", "Activity", "activity", "What the agents did"],
 ];

@@ -31,6 +31,8 @@ export interface TeamPart {
   size?: "small" | "usual" | "hard";
   /** The command that shows whether it works. */
   check?: string | null;
+  /** Skills its agent has to work by. */
+  skills?: string[];
   state: PartState;
   /** Where it is while it works. */
   stage?: "writes" | "checks" | "reviews" | "mends";

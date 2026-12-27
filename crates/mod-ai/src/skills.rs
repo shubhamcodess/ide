@@ -1,0 +1,1014 @@
+//! Skills (ADR-0118): folders with a `SKILL.md` in the open format of Agent
+//! Skills, from the projects of a session or the person's own. Every agent
+//! can use every skill: it is told their names and what each is for, and reads
+//! one with a tool of ours when a task asks for it, or gets it when the person
+//! picks it. Nothing is written into the folders of the agents.
+
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+
+use plugin_sdk::{ModuleContext, PluginError};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use yaml_rust2::{Yaml, YamlLoader};
+
+use crate::kinds::Vendor;
+use crate::peer::fail;
+use crate::session::{Piece, own_dir, put_own};
+
+/// The tools of this group read skills.
+pub(crate) const GROUP: &str = "skills";
+/// Names of skills that agents do not get.
+const OFF: &str = "ai.skills.off";
+const CHANGED: &str = "ai.skills.changed";
+const FILE: &str = "SKILL.md";
+/// What the person agreed to: the sums of contents.
+const YES: &str = "skills.json";
+/// From a folder, an archive or an address the person named.
+const BROUGHT: &str = "brought";
+/// Where projects keep them.
+const PROJECT: &[&str] = &[".claude/skills", ".agents/skills", ".github/skills"];
+/// Where other tools keep the person's.
+const TOOLS: &[(&str, &str)] = &[
+    ("Claude Code", ".claude/skills"),
+    ("Copilot", ".copilot/skills"),
+    ("Codex", ".codex/skills"),
+    ("Several agents", ".agents/skills"),
+    ("Cursor", ".cursor/skills"),
+    ("Gemini", ".gemini/skills"),
+];
+/// What an agent finds by itself in the project it was started in: it is not
+/// told of these a second time.
+const fn finds(vendor: Vendor) -> &'static [&'static str] {
+    match vendor {
+        Vendor::Claude => &[".claude/skills"],
+        Vendor::Codex => &[".agents/skills"],
+        Vendor::Copilot => PROJECT,
+        _ => &[],
+    }
+}
+/// Bounds, so that a stray folder does not stop a session.
+const MOST_SKILLS: usize = 300;
+const MOST_FILES: usize = 500;
+const MOST_BYTES: u64 = 20 * 1024 * 1024;
+const MOST_TEXT: u64 = 256 * 1024;
+/// So many are told with their purpose; the rest is found with the tool.
+const TOLD: usize = 60;
+/// Files that are read, not run.
+const PLAIN: &[&str] = &[
+    "md",
+    "markdown",
+    "txt",
+    "json",
+    "yaml",
+    "yml",
+    "toml",
+    "xml",
+    "csv",
+    "tsv",
+    "html",
+    "css",
+    "svg",
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "webp",
+    "pdf",
+    "properties",
+    "tmpl",
+    "template",
+];
+
+type R<T> = Result<T, PluginError>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum From {
+    Project,
+    Own,
+    Tool,
+}
+
+/// How a skill stands for the sessions of these projects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Stands {
+    On,
+    Off,
+    /// It has programs the person has not agreed to, in just this form.
+    Asks,
+    /// Another one with the same name goes before it.
+    Behind,
+    /// It is only in another tool.
+    Elsewhere,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Skill {
+    /// The one word an agent and a person call it by.
+    pub(crate) name: String,
+    pub(crate) about: String,
+    pub(crate) from: From,
+    /// The tool it was found in.
+    of: &'static str,
+    root: Option<PathBuf>,
+    dir: PathBuf,
+    /// Its files beside `SKILL.md`, below its folder.
+    files: Vec<String>,
+    /// Some of them can be run.
+    programs: Vec<String>,
+    /// What is wrong with its form.
+    problem: Option<String>,
+    sum: String,
+    stands: Stands,
+}
+
+/// The head of a `SKILL.md` and the words below it.
+fn head(text: &str) -> Result<(Option<String>, Option<String>, &str), String> {
+    let text = text.trim_start_matches('\u{feff}');
+    let Some(rest) = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))
+    else {
+        return Err("it does not begin with a head between two lines of `---`".to_owned());
+    };
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end() == "---" {
+            let doc = YamlLoader::load_from_str(&rest[..at])
+                .map_err(|e| format!("its head cannot be read: {e}"))?;
+            let Some(Yaml::Hash(h)) = doc.into_iter().next() else {
+                return Err("its head is empty".to_owned());
+            };
+            let word = |k: &str| {
+                h.get(&Yaml::String(k.to_owned()))
+                    .and_then(Yaml::as_str)
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+            };
+            let body = &rest[at + line.len()..];
+            return Ok((word("name"), word("description"), body));
+        }
+        at += line.len();
+    }
+    Err("its head does not end: a line of `---` is missing".to_owned())
+}
+
+/// Whether a name is one of the format: small letters, digits and hyphens.
+fn good_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--")
+}
+
+fn problem(folder: &str, name: Option<&str>, about: Option<&str>) -> Option<String> {
+    let Some(name) = name else {
+        return Some("it has no `name`; its folder is taken for it".to_owned());
+    };
+    if !good_name(name) {
+        return Some(
+            "its name may have small letters, digits and single hyphens only, at most 64"
+                .to_owned(),
+        );
+    }
+    if name != folder {
+        return Some(format!("its folder is named `{folder}`, not `{name}`"));
+    }
+    match about {
+        None => Some("it has no `description`: an agent cannot know when it is of use".to_owned()),
+        Some(a) if a.chars().count() > 1024 => {
+            Some("its `description` is longer than 1024 letters".to_owned())
+        }
+        Some(_) => None,
+    }
+}
+
+/// Everything in a folder, below it. Links are not followed.
+fn files_in(dir: &Path) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    let mut bytes = 0;
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).map_err(|e| e.to_string())?.flatten() {
+            let path = e.path();
+            let Ok(kind) = e.file_type() else { continue };
+            if e.file_name() == ".git" || kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                todo.push(path);
+                continue;
+            }
+            bytes += e.metadata().map_or(0, |m| m.len());
+            if out.len() >= MOST_FILES || bytes > MOST_BYTES {
+                return Err(format!(
+                    "it is too large: at most {MOST_FILES} files and {} MB",
+                    MOST_BYTES / 1024 / 1024
+                ));
+            }
+            if let Ok(p) = path.strip_prefix(dir) {
+                out.push(p.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+fn runs(dir: &Path, file: &str) -> bool {
+    let at = dir.join(file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if std::fs::metadata(&at).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
+            return true;
+        }
+    }
+    match at.extension().and_then(|e| e.to_str()) {
+        Some(e) => !PLAIN.contains(&e.to_ascii_lowercase().as_str()),
+        // `LICENSE` and the like.
+        None => std::fs::read(&at).is_ok_and(|b| b.starts_with(b"#!") || b.contains(&0)),
+    }
+}
+
+/// One sum over names and contents: another byte is another skill.
+fn sum_of(dir: &Path, files: &[String]) -> std::io::Result<String> {
+    let mut all = String::new();
+    for f in files {
+        let sum = core_fetch::sha256_file(&dir.join(f))?;
+        all.push_str(&format!("{sum} {f}\n"));
+    }
+    Ok(core_fetch::sha256_bytes(all.as_bytes()))
+}
+
+/// Reads a skill; `None` when the folder is none.
+fn read(dir: &Path, from: From, of: &'static str, root: Option<&Path>) -> Option<Skill> {
+    let at = dir.join(FILE);
+    let size = std::fs::metadata(&at).ok().filter(|m| m.is_file())?.len();
+    let folder = dir.file_name()?.to_str()?.to_owned();
+    let mut s = Skill {
+        name: folder.clone(),
+        about: String::new(),
+        from,
+        of,
+        root: root.map(Path::to_path_buf),
+        dir: dir.to_path_buf(),
+        files: Vec::new(),
+        programs: Vec::new(),
+        problem: None,
+        sum: String::new(),
+        stands: Stands::On,
+    };
+    let done = (|| {
+        if size > MOST_TEXT {
+            return Err(format!("its {FILE} is larger than {} KB", MOST_TEXT / 1024));
+        }
+        let files = files_in(dir)?;
+        s.sum = sum_of(dir, &files).map_err(|e| e.to_string())?;
+        s.programs = files.iter().filter(|f| runs(dir, f)).cloned().collect();
+        s.files = files.into_iter().filter(|f| f != FILE).collect();
+        let text = std::fs::read_to_string(&at).map_err(|e| e.to_string())?;
+        let (name, about, _) = head(&text)?;
+        // One that is brought in gets a folder of its name.
+        let folder = name.as_deref().filter(|_| of == BROUGHT).unwrap_or(&folder);
+        s.problem = problem(folder, name.as_deref(), about.as_deref());
+        if let Some(n) = name.filter(|n| good_name(n)) {
+            s.name = n;
+        }
+        s.about = about.unwrap_or_default();
+        Ok(())
+    })();
+    if let Err(e) = done {
+        s.problem = Some(e);
+    }
+    Some(s)
+}
+
+fn all_in(at: &Path, from: From, of: &'static str, root: Option<&Path>, out: &mut Vec<Skill>) {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(at)
+        .into_iter()
+        .flatten()
+        .flatten()
+        // A link to a folder of skills is usual: `.claude/skills/x` to `.agents/skills/x`.
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    for d in dirs {
+        if out.len() >= MOST_SKILLS {
+            return;
+        }
+        // The same folder by a second way is one skill.
+        let real = d.canonicalize().unwrap_or(d.clone());
+        // A link of a project that leads out of it is not the project's.
+        let inside = root
+            .is_none_or(|r| real.starts_with(r.canonicalize().unwrap_or_else(|_| r.to_path_buf())));
+        if !inside || out.iter().any(|s| s.dir == real && s.from == from) {
+            continue;
+        }
+        out.extend(read(&real, from, of, root));
+    }
+}
+
+fn own_place(ctx: &ModuleContext) -> R<PathBuf> {
+    ctx.data_dir("settings")
+        .map(|d| d.join("skills"))
+        .ok_or_else(|| fail("there is no folder for skills"))
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Agreed {
+    #[serde(default)]
+    sums: BTreeSet<String>,
+}
+
+fn agreed(ctx: &ModuleContext) -> Agreed {
+    ctx.data_dir("agents")
+        .and_then(|d| std::fs::read(d.join(YES)).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn agree(ctx: &ModuleContext, sum: &str) -> R<()> {
+    let dir = ctx
+        .data_dir("agents")
+        .ok_or_else(|| fail("there is no folder for agents"))?;
+    let mut now = agreed(ctx);
+    now.sums.insert(sum.to_owned());
+    let kept = |e: std::io::Error| fail(format!("it could not be kept: {e}"));
+    own_dir(&dir).map_err(kept)?;
+    let bytes = serde_json::to_vec(&now).unwrap_or_default();
+    put_own(&dir.join(YES), &bytes).map_err(kept)
+}
+
+/// Gives each its standing: projects before one's own, in the order given.
+fn settle(all: &mut [Skill], off: &[String], agreed: &Agreed) {
+    let mut taken: Vec<String> = Vec::new();
+    for s in all {
+        s.stands = if s.from == From::Tool {
+            Stands::Elsewhere
+        } else if taken.contains(&s.name) {
+            Stands::Behind
+        } else {
+            taken.push(s.name.clone());
+            if off.contains(&s.name) {
+                Stands::Off
+            } else if !s.programs.is_empty() && !agreed.sums.contains(&s.sum) {
+                Stands::Asks
+            } else {
+                Stands::On
+            }
+        };
+    }
+}
+
+/// These folders, and the repositories inside one that only holds them.
+fn with_inner(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        let mut add = vec![root.clone()];
+        if !root.ancestors().any(|a| a.join(".git").exists()) {
+            let mut inner = crate::files::repos(root);
+            inner.sort();
+            add.append(&mut inner);
+        }
+        for a in add {
+            if !out.contains(&a) {
+                out.push(a);
+            }
+        }
+    }
+    out
+}
+
+/// The skills for sessions in these folders; with `others` those of other tools too.
+fn find(ctx: &ModuleContext, roots: &[PathBuf], others: bool) -> Vec<Skill> {
+    let mut all = Vec::new();
+    for root in with_inner(roots) {
+        for at in PROJECT {
+            all_in(&root.join(at), From::Project, "", Some(&root), &mut all);
+        }
+    }
+    if let Ok(own) = own_place(ctx) {
+        all_in(&own, From::Own, "", None, &mut all);
+    }
+    if let Some(home) = crate::reach::user_home().filter(|_| others) {
+        for (of, at) in TOOLS {
+            all_in(&home.join(at), From::Tool, of, None, &mut all);
+        }
+    }
+    let off: Vec<String> = ctx
+        .setting(OFF)
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    settle(&mut all, &off, &agreed(ctx));
+    all
+}
+
+/// Finds them off the threads that answer: it reads many small files.
+async fn found(ctx: &ModuleContext, roots: Vec<PathBuf>, others: bool) -> Vec<Skill> {
+    let ctx = ctx.clone();
+    tokio::task::spawn_blocking(move || find(&ctx, &roots, others))
+        .await
+        .unwrap_or_default()
+}
+
+/// What an agent is told of the skills it may use; empty for none.
+pub(crate) async fn told(ctx: &ModuleContext, vendor: Vendor, roots: Vec<PathBuf>) -> String {
+    if !crate::serve::group_on(ctx, GROUP) {
+        return String::new();
+    }
+    let first = roots.first().cloned().unwrap_or_default();
+    let mut all = found(ctx, roots, false).await;
+    all.retain(|s| {
+        !finds(vendor)
+            .iter()
+            .any(|p| s.dir.starts_with(first.join(p)))
+    });
+    lines(&all, TOLD)
+}
+
+fn lines(all: &[Skill], most: usize) -> String {
+    let on: Vec<&Skill> = all.iter().filter(|s| s.stands == Stands::On).collect();
+    let mut out: Vec<String> = on
+        .iter()
+        .take(most)
+        .map(|s| {
+            let about = s.about.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("- {}: {about}", s.name)
+        })
+        .collect();
+    if on.len() > most {
+        out.push(format!("and {} more: `skills` lists all", on.len() - most));
+    }
+    out.join("\n")
+}
+
+/// The words around the list.
+pub(crate) fn words(list: &str) -> String {
+    if list.is_empty() {
+        return "There are no skills any more.".to_owned();
+    }
+    format!(
+        "Skills you can use: tested ways to do a kind of work. When a task fits one, read it first \
+         with the IDE's tool `skill_read` and follow it; one that you know already from your own \
+         list of skills you need not read again. This list takes the place of an earlier one.\n\n{list}"
+    )
+}
+
+fn below(dir: &Path, file: &str) -> Result<PathBuf, String> {
+    let p = Path::new(file);
+    if !p.components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(format!("`{file}` is not a file of the skill"));
+    }
+    let at = dir
+        .join(p)
+        .canonicalize()
+        .map_err(|_| format!("the skill has no file `{file}`"))?;
+    let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+    if !at.starts_with(dir) || !at.is_file() {
+        return Err(format!("the skill has no file `{file}`"));
+    }
+    Ok(at)
+}
+
+fn text_of(dir: &Path, file: &str) -> Result<String, String> {
+    let at = below(dir, file)?;
+    let size = std::fs::metadata(&at).map_or(0, |m| m.len());
+    if size > MOST_TEXT {
+        return Err(format!(
+            "{} is larger than {} KB; read a part of it",
+            at.display(),
+            MOST_TEXT / 1024
+        ));
+    }
+    std::fs::read_to_string(&at).map_err(|_| format!("{} is no text", at.display()))
+}
+
+/// A skill in words, with where its other files are.
+fn whole(s: &Skill) -> Result<String, String> {
+    let text = text_of(&s.dir, FILE)?;
+    let body = head(&text).map_or(text.as_str(), |(_, _, b)| b).trim();
+    let mut out = format!("Its folder: {}\n", s.dir.display());
+    if !s.files.is_empty() {
+        out.push_str(&format!(
+            "Its other files, read with `file` when the text names them: {}\n",
+            s.files.join(", ")
+        ));
+    }
+    Ok(format!("{out}\n{body}"))
+}
+
+/// The tools `skills` and `skill_read`.
+pub(crate) async fn tool(
+    ctx: &ModuleContext,
+    roots: &[PathBuf],
+    name: &str,
+    args: &serde_json::Map<String, Value>,
+) -> Result<String, String> {
+    let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default();
+    if name == "skill_write" {
+        return write(ctx, text("name"), text("about"), text("text"));
+    }
+    let all = found(ctx, roots.to_vec(), false).await;
+    if name == "skills" {
+        let list = lines(&all, usize::MAX);
+        return Ok(if list.is_empty() {
+            "There are no skills.".to_owned()
+        } else {
+            list
+        });
+    }
+    let s = all
+        .iter()
+        .filter(|s| s.stands != Stands::Behind)
+        .find(|s| s.name == text("name"))
+        .ok_or_else(|| format!("there is no skill `{}`; `skills` lists them", text("name")))?;
+    match s.stands {
+        Stands::On => {}
+        Stands::Asks => {
+            return Err(format!(
+                "`{}` has programs the person has not agreed to yet; they can do so on the page Skills",
+                s.name
+            ));
+        }
+        _ => return Err(format!("the person has switched off `{}`", s.name)),
+    }
+    match text("file") {
+        "" => whole(s),
+        file => text_of(&s.dir, file),
+    }
+}
+
+/// Puts the words of each skill the person picked into the message.
+pub(crate) async fn fill(ctx: &ModuleContext, roots: Vec<PathBuf>, pieces: &mut [Piece]) -> R<()> {
+    let is = |p: &Piece| p.at.as_ref().is_some_and(|a| a.kind == "skill");
+    if !pieces.iter().any(is) {
+        return Ok(());
+    }
+    let all = found(ctx, roots, false).await;
+    for p in pieces.iter_mut().filter(|p| is(p)) {
+        let s = all
+            .iter()
+            .find(|s| s.name == p.title && s.stands != Stands::Behind)
+            .ok_or_else(|| fail(format!("there is no skill `{}` here any more", p.title)))?;
+        // One that is switched off can still be picked: that is a word of the person.
+        if s.stands == Stands::Asks {
+            return Err(fail(format!(
+                "`{}` has programs you have not agreed to yet: look at it on the page Skills",
+                s.name
+            )));
+        }
+        p.text = whole(s).map_err(fail)?;
+        if let Some(at) = &mut p.at {
+            at.path = s.dir.join(FILE).to_string_lossy().into_owned();
+        }
+    }
+    Ok(())
+}
+
+/// Which of these there are not, for one who names them.
+pub(crate) async fn unknown(
+    ctx: &ModuleContext,
+    roots: Vec<PathBuf>,
+    names: &[String],
+) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    let all = found(ctx, roots, false).await;
+    let on = |n: &String| all.iter().any(|s| s.name == *n && s.stands == Stands::On);
+    names.iter().find(|n| !on(n)).cloned()
+}
+
+pub(crate) fn picked(name: &str) -> Piece {
+    Piece {
+        title: name.to_owned(),
+        text: String::new(),
+        at: Some(crate::session::Spot {
+            kind: "skill".to_owned(),
+            path: String::new(),
+            from: None,
+            to: None,
+        }),
+    }
+}
+
+// ---- what the page does ----------------------------------------------------
+
+#[derive(Debug, Default, Deserialize)]
+struct Ask {
+    #[serde(default)]
+    roots: Vec<PathBuf>,
+    #[serde(default)]
+    dir: Option<PathBuf>,
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+    /// The name it had.
+    #[serde(default)]
+    was: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    sum: Option<String>,
+    #[serde(default)]
+    root: Option<PathBuf>,
+    #[serde(default)]
+    replace: bool,
+    /// A folder, an archive or the address of a repository.
+    #[serde(default)]
+    source: Option<String>,
+}
+
+/// Copies its files, without links and without what Git keeps.
+fn copy(from: &Skill, to: &Path) -> R<()> {
+    let e = |e: std::io::Error| fail(format!("{}: {e}", to.display()));
+    let parent = to.parent().ok_or_else(|| fail("no folder to copy to"))?;
+    std::fs::create_dir_all(parent).map_err(e)?;
+    // Whole or not at all.
+    let part = parent.join(format!(".{}.new", from.name));
+    if part.exists() {
+        std::fs::remove_dir_all(&part).map_err(e)?;
+    }
+    let done = (|| {
+        for f in from.files.iter().map(String::as_str).chain([FILE]) {
+            let at = part.join(f);
+            if let Some(d) = at.parent() {
+                std::fs::create_dir_all(d)?;
+            }
+            std::fs::copy(from.dir.join(f), &at)?;
+        }
+        if to.exists() {
+            std::fs::remove_dir_all(to)?;
+        }
+        std::fs::rename(&part, to)
+    })();
+    if done.is_err() {
+        let _ = std::fs::remove_dir_all(&part);
+    }
+    done.map_err(e)
+}
+
+fn must<T>(v: Option<T>, what: &str) -> R<T> {
+    v.ok_or_else(|| fail(format!("`{what}` is missing")))
+}
+
+fn changed(ctx: &ModuleContext) {
+    let _ = ctx.tell(CHANGED, json!({}));
+}
+
+/// The commands `ai.skills.*` of the window.
+pub(crate) async fn command(ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
+    let q: Ask = serde_json::from_value(p).map_err(|e| fail(e.to_string()))?;
+    if command == "ai.skills.fetch" {
+        return fetch(ctx, must(q.source.as_deref(), "source")?.trim()).await;
+    }
+    let (ctx, command) = (ctx.clone(), command.to_owned());
+    tokio::task::spawn_blocking(move || run(&ctx, &command, q))
+        .await
+        .map_err(|e| fail(e.to_string()))?
+}
+
+/// Repository, branch and folder of an address as one copies it from a page
+/// of the server: `https://host/team/repo/tree/main/skills/x`.
+fn parts_of(url: &str) -> (String, Option<String>, String) {
+    let cut = ["/-/tree/", "/tree/", "/-/blob/", "/blob/"]
+        .iter()
+        .find_map(|c| url.split_once(c))
+        .filter(|_| url.starts_with("http"));
+    let Some((repo, rest)) = cut else {
+        return (url.to_owned(), None, String::new());
+    };
+    let (branch, below) = rest.split_once('/').unwrap_or((rest, ""));
+    let below = below.trim_end_matches(FILE).trim_matches('/').to_owned();
+    (repo.to_owned(), Some(branch.to_owned()), below)
+}
+
+/// The folders with a `SKILL.md` in and below this one.
+fn within(dir: &Path) -> Vec<Skill> {
+    let mut out = Vec::new();
+    let mut todo = vec![(dir.to_path_buf(), 0)];
+    let mut seen = 0;
+    while let Some((d, deep)) = todo.pop() {
+        seen += 1;
+        if out.len() >= MOST_SKILLS || seen > 5000 {
+            break;
+        }
+        let real = d.canonicalize().unwrap_or_else(|_| d.clone());
+        if let Some(s) = read(&real, From::Tool, BROUGHT, None) {
+            out.push(Skill {
+                stands: Stands::Elsewhere,
+                ..s
+            });
+            continue;
+        }
+        if deep >= 6 {
+            continue;
+        }
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let name = e.file_name();
+            let skip = [".git", "node_modules", "target", "build"];
+            if e.file_type().is_ok_and(|t| t.is_dir()) && !skip.iter().any(|s| name == *s) {
+                todo.push((e.path(), deep + 1));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// Looks at what is in a folder, an archive or a repository. Nothing of it is
+/// used before the person takes it.
+async fn fetch(ctx: &ModuleContext, source: &str) -> R<Value> {
+    let here = PathBuf::from(source);
+    let archive = here.is_file();
+    let dir = if here.is_dir() && here.is_absolute() {
+        here
+    } else {
+        let place = ctx
+            .data_dir("cache")
+            .map(|d| d.join("skills-in"))
+            .ok_or_else(|| fail("there is no folder to look at it in"))?;
+        let e = |e: std::io::Error| fail(e.to_string());
+        if place.exists() {
+            std::fs::remove_dir_all(&place).map_err(e)?;
+        }
+        own_dir(&place).map_err(e)?;
+        let dest = place.join(crate::session::now().to_string());
+        if archive {
+            let format = core_fetch::Format::of(source)
+                .ok_or_else(|| fail("only zip and tar.gz archives can be read"))?;
+            let to = dest.clone();
+            tokio::task::spawn_blocking(move || {
+                let limits = core_fetch::Limits {
+                    max_bytes: 10 * MOST_BYTES,
+                    max_entries: 20_000,
+                };
+                core_fetch::install(&here, format, &to, limits)
+            })
+            .await
+            .map_err(|e| fail(e.to_string()))?
+            .map_err(|e| fail(e.to_string()))?;
+            dest
+        } else {
+            let (url, branch, below) = parts_of(source);
+            let q = json!({ "url": url, "dest": dest, "branch": branch, "shallow": true });
+            ctx.invoke("git.clone", q).await?;
+            let at = dest.join(&below);
+            // A folder that is no more, or an address that leads out.
+            let inside = at
+                .canonicalize()
+                .is_ok_and(|a| dest.canonicalize().is_ok_and(|d| a.starts_with(d)));
+            if !inside {
+                return Err(fail(format!("there is no folder `{below}` in it")));
+            }
+            at
+        }
+    };
+    let found = tokio::task::spawn_blocking(move || within(&dir))
+        .await
+        .map_err(|e| fail(e.to_string()))?;
+    if found.is_empty() {
+        return Err(fail(format!("there is no {FILE} in it")));
+    }
+    Ok(json!({ "skills": found }))
+}
+
+/// Keeps what an agent wrote and the person agreed to.
+fn write(ctx: &ModuleContext, name: &str, about: &str, body: &str) -> Result<String, String> {
+    let about = about.split_whitespace().collect::<Vec<_>>().join(" ");
+    let q = Ask {
+        // A text in JSON is one in YAML too.
+        text: Some(format!(
+            "---\nname: {name}\ndescription: {}\n---\n\n{}\n",
+            json!(about),
+            body.trim()
+        )),
+        was: own_one(ctx, name).ok().map(|s| s.name),
+        ..Ask::default()
+    };
+    run(ctx, "ai.skills.save", q).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "Kept as `{name}`; every agent can use it from the next message on."
+    ))
+}
+
+/// A skill of the list, or a folder the person chose.
+fn at(ctx: &ModuleContext, q: &Ask) -> R<Skill> {
+    let dir = must(q.dir.as_ref(), "dir")?;
+    find(ctx, &q.roots, true)
+        .into_iter()
+        .find(|s| s.dir == *dir)
+        .or_else(|| {
+            let dir = dir.canonicalize().ok()?;
+            read(&dir, From::Tool, BROUGHT, None).map(|s| Skill {
+                stands: Stands::Elsewhere,
+                ..s
+            })
+        })
+        .ok_or_else(|| fail(format!("there is no {FILE} in {}", dir.display())))
+}
+
+fn run(ctx: &ModuleContext, command: &str, q: Ask) -> R<Value> {
+    match command {
+        "ai.skills.list" => Ok(json!({
+            "lent": crate::serve::group_on(ctx, GROUP),
+            "skills": find(ctx, &q.roots, true),
+        })),
+        "ai.skills.look" => Ok(json!({ "skill": at(ctx, &q)? })),
+        "ai.skills.read" => {
+            let s = at(ctx, &q)?;
+            let file = q.file.as_deref().unwrap_or(FILE);
+            Ok(json!({ "text": text_of(&s.dir, file).map_err(fail)? }))
+        }
+        "ai.skills.save" => {
+            let text = must(q.text.as_ref(), "text")?;
+            let (name, about, _) = head(text).map_err(fail)?;
+            let name = must(name, "name")?;
+            if let Some(p) = problem(&name, Some(&name), about.as_deref()) {
+                return Err(fail(p));
+            }
+            let own = own_place(ctx)?;
+            let kept = |e: std::io::Error| fail(format!("it could not be kept: {e}"));
+            let to = own.join(&name);
+            let was = q.was.as_deref().filter(|w| *w != name);
+            if to.exists() && q.was.as_deref() != Some(name.as_str()) {
+                return Err(fail(format!("you have a skill `{name}` already")));
+            }
+            // What the person wrote is no new program.
+            let old = q.was.as_ref().and_then(|w| own_one(ctx, w).ok());
+            if let Some(o) = was.and(old.as_ref()) {
+                std::fs::rename(&o.dir, &to).map_err(kept)?;
+            }
+            own_dir(&to).map_err(kept)?;
+            put_own(&to.join(FILE), text.as_bytes()).map_err(kept)?;
+            if old.is_some_and(|o| agreed(ctx).sums.contains(&o.sum)) {
+                agree(ctx, &own_one(ctx, &name)?.sum)?;
+            }
+            changed(ctx);
+            Ok(json!({ "name": name }))
+        }
+        "ai.skills.take" => {
+            let s = at(ctx, &q)?;
+            // Exactly what the person was shown.
+            if q.sum.as_deref() != Some(s.sum.as_str()) || s.sum.is_empty() {
+                return Err(fail("it changed meanwhile: look at it again"));
+            }
+            if !good_name(&s.name) {
+                return Err(fail(s.problem.unwrap_or_default()));
+            }
+            let to = own_place(ctx)?.join(&s.name);
+            if to.exists() && !q.replace {
+                return Err(fail(format!("you have a skill `{}` already", s.name)));
+            }
+            copy(&s, &to)?;
+            agree(ctx, &own_one(ctx, &s.name)?.sum)?;
+            changed(ctx);
+            Ok(json!({ "name": s.name }))
+        }
+        "ai.skills.give" => {
+            let s = own_one(ctx, &must(q.name, "name")?)?;
+            let root = must(q.root, "root")?;
+            // Where the project has skills already, else where most agents look.
+            let place = PROJECT
+                .iter()
+                .find(|p| root.join(p).is_dir())
+                .unwrap_or(&".agents/skills");
+            let to = root.join(place).join(&s.name);
+            if to.exists() {
+                return Err(fail(format!(
+                    "the project has a skill `{}` already",
+                    s.name
+                )));
+            }
+            copy(&s, &to)?;
+            changed(ctx);
+            Ok(json!({ "path": to }))
+        }
+        "ai.skills.remove" => {
+            let s = own_one(ctx, &must(q.name, "name")?)?;
+            std::fs::remove_dir_all(&s.dir)
+                .map_err(|e| fail(format!("it could not be removed: {e}")))?;
+            changed(ctx);
+            Ok(json!({}))
+        }
+        "ai.skills.allow" => {
+            let s = at(ctx, &q)?;
+            if q.sum.as_deref() != Some(s.sum.as_str()) || s.sum.is_empty() {
+                return Err(fail("it changed meanwhile: look at it again"));
+            }
+            agree(ctx, &s.sum)?;
+            changed(ctx);
+            Ok(json!({}))
+        }
+        other => Err(fail(format!("unknown command `{other}`"))),
+    }
+}
+
+fn own_one(ctx: &ModuleContext, name: &str) -> R<Skill> {
+    let own = own_place(ctx)?;
+    let mut all = Vec::new();
+    all_in(&own, From::Own, "", None, &mut all);
+    all.into_iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| fail(format!("you have no skill `{name}`")))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn put(dir: &Path, name: &str, about: &str) -> PathBuf {
+        let at = dir.join(name);
+        std::fs::create_dir_all(&at).unwrap();
+        let text =
+            format!("---\nname: {name}\ndescription: >\n  {about}\n  and more\n---\n\n# Do it\n");
+        std::fs::write(at.join(FILE), text).unwrap();
+        at
+    }
+
+    #[test]
+    fn a_head_is_read_and_checked() {
+        let (n, d, b) = head("---\nname: a\ndescription: \"x: y\"\n---\nwords\n").unwrap();
+        assert_eq!(
+            (n.unwrap(), d.unwrap(), b),
+            ("a".into(), "x: y".into(), "words\n")
+        );
+        assert!(head("# no head").is_err());
+        assert!(head("---\nname: a\n").unwrap_err().contains("does not end"));
+        for bad in ["", "Big", "a--b", "-a", "a_b"] {
+            assert!(!good_name(bad), "{bad}");
+        }
+        assert!(
+            problem("b", Some("a"), Some("x"))
+                .unwrap()
+                .contains("folder")
+        );
+        assert!(
+            problem("a", Some("a"), None)
+                .unwrap()
+                .contains("description")
+        );
+    }
+
+    #[test]
+    fn an_address_of_a_page_is_taken_apart() {
+        let (u, b, d) = parts_of("https://git.example/a/b/tree/main/skills/x/SKILL.md");
+        assert_eq!(
+            (u.as_str(), d.as_str()),
+            ("https://git.example/a/b", "skills/x")
+        );
+        assert_eq!(b.as_deref(), Some("main"));
+        let plain = "git@git.example:a/tree/b.git";
+        assert_eq!(parts_of(plain), (plain.to_owned(), None, String::new()));
+    }
+
+    #[test]
+    fn a_projects_goes_first_and_programs_ask() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, own) = (tmp.path().join("shop"), tmp.path().join("own"));
+        put(&own, "release", "mine");
+        let theirs = root.join(".claude/skills");
+        put(&theirs, "release", "theirs");
+        let kt = put(&theirs, "kotlin-tests", "tests");
+        std::fs::write(kt.join("run.kts"), "println(1)").unwrap();
+        std::fs::write(kt.join("NOTES"), "words").unwrap();
+        let mut all = Vec::new();
+        all_in(&theirs, From::Project, "", Some(&root), &mut all);
+        all_in(&own, From::Own, "", None, &mut all);
+        settle(&mut all, &[], &Agreed::default());
+        let how: Vec<_> = all.iter().map(|s| (s.name.as_str(), s.stands)).collect();
+        assert_eq!(
+            how,
+            [
+                ("kotlin-tests", Stands::Asks),
+                ("release", Stands::On),
+                ("release", Stands::Behind)
+            ]
+        );
+        assert_eq!(all[0].programs, ["run.kts"]);
+        assert_eq!(all[0].files, ["NOTES", "run.kts"]);
+        assert_eq!(lines(&all, 9), "- release: theirs and more");
+        // A yes is for just this content.
+        let yes = Agreed {
+            sums: [all[0].sum.clone()].into(),
+        };
+        settle(&mut all, &["release".into()], &yes);
+        assert_eq!((all[0].stands, all[1].stands), (Stands::On, Stands::Off));
+        std::fs::write(kt.join("run.kts"), "println(2)").unwrap();
+        let mut again = vec![read(&kt, From::Project, "", Some(&root)).unwrap()];
+        settle(&mut again, &[], &yes);
+        assert_eq!(again[0].stands, Stands::Asks);
+        // No way out of its folder.
+        assert!(text_of(&kt, "../release/SKILL.md").is_err());
+        assert_eq!(text_of(&kt, "NOTES").unwrap(), "words");
+    }
+}

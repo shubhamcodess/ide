@@ -203,6 +203,11 @@ export function SwarmPlan(props: { chat: string; title: string }) {
                     .join(". ")}
                 </span>
               </Show>
+              <Show when={p().skills?.length}>
+                <span class="meta swarm-when truncate" title="Its agent works by these skills">
+                  Skills: {p().skills?.join(", ")}
+                </span>
+              </Show>
               <Show when={p().check}>
                 <span class="meta swarm-when truncate" title={`This is run: ${p().check}`}>
                   Checked with <span class="mono">{p().check}</span>

@@ -89,6 +89,7 @@ pub const COMMANDS: &[&str] = &[
     "git.worktree.remove",
     "git.branch.rename",
     "git.branch.delete",
+    "git.clone",
     "git.fetch",
     "git.fetch.pull",
     "git.remote.set",
@@ -656,6 +657,51 @@ where
     Ok(reply)
 }
 
+#[derive(Debug, serde::Deserialize)]
+struct CloneParams {
+    url: String,
+    /// A folder that is not there yet.
+    dest: PathBuf,
+    #[serde(default)]
+    branch: Option<String>,
+    /// Only the newest commit.
+    #[serde(default)]
+    shallow: bool,
+}
+
+/// Copies a repository from a server, with the access the person has to it.
+async fn clone(ctx: &ModuleContext, q: CloneParams) -> R<Value> {
+    let url = q.url.trim().to_owned();
+    let branch = q.branch.filter(|b| !b.is_empty());
+    let odd = |s: &str| s.starts_with('-') || s.contains(char::is_whitespace);
+    // `ext::` and the like run programs.
+    if url.is_empty() || odd(&url) || url.contains("::") || branch.as_deref().is_some_and(odd) {
+        return Err(fail("this is not the address of a Git repository"));
+    }
+    if q.dest.exists() {
+        return Err(fail(format!("{} is there already", q.dest.display())));
+    }
+    if let Some(host) = core_git::remote_parts(&url).host {
+        ctx.check_network(&host)?;
+    }
+    let (git, _) = git_with_access(ctx, None, &Place::default(), &url).await?;
+    let dest = q.dest.clone();
+    blocking(move || {
+        let mut args = vec!["clone".to_owned(), "--no-tags".to_owned()];
+        if q.shallow {
+            args.extend(["--depth".to_owned(), "1".to_owned()]);
+        }
+        if let Some(b) = branch {
+            args.extend(["--branch".to_owned(), b]);
+        }
+        args.extend(["--".to_owned(), url, dest.to_string_lossy().into_owned()]);
+        git.run(None, args).map_err(|e| fail(e.to_string()))?;
+        Ok(())
+    })
+    .await?;
+    Ok(json!({ "root": q.dest }))
+}
+
 /// Runs a read-only view.
 async fn view<F>(p: &Value, f: F) -> R<Value>
 where
@@ -908,6 +954,7 @@ impl Module for GitModule {
                 })
                 .await
             }
+            "git.clone" => clone(ctx, params(p)?).await,
             "git.fetch" => {
                 let q = p.clone();
                 if p.get("quiet") == Some(&json!(true)) {

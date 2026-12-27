@@ -23,6 +23,7 @@ use crate::module::{ChatStart, Inner};
 use crate::peer::{fail, lock};
 use crate::serve;
 use crate::session::{Say, now, own_dir, put_own};
+use crate::skills;
 use crate::tools::TEAM;
 
 /// For each size of a part, and for the review: `agent` (nothing: the one that
@@ -205,6 +206,9 @@ struct Part {
     /// The command that shows whether it works; the person agreed to it.
     #[serde(default)]
     check: Option<String>,
+    /// Skills its agent has to work by.
+    #[serde(default)]
+    skills: Vec<String>,
     state: State,
     #[serde(default)]
     stage: Stage,
@@ -395,6 +399,8 @@ struct Proposed {
     #[serde(default)]
     check: Option<String>,
     #[serde(default)]
+    skills: Vec<String>,
+    #[serde(default)]
     agent: Option<String>,
     #[serde(default)]
     model: Option<String>,
@@ -558,7 +564,7 @@ impl Inner {
             "dir": p.dir, "branch": p.branch, "base": p.base, "note": p.note, "began": p.began,
             "want": p.want, "size": p.size, "check": p.check, "stage": p.stage,
             "reviewer": p.reviewer, "checked": p.checked, "reviewed": p.reviewed, "rounds": p.rounds,
-            "held": p.held,
+            "held": p.held, "skills": p.skills,
         })
     }
 
@@ -749,6 +755,11 @@ impl Inner {
                 return Err("each part has a name, a title and a brief".to_owned());
             }
             let root = repository(&roots, g.folder.as_deref())?;
+            if let Some(n) = skills::unknown(ctx, vec![root.clone()], &g.skills).await {
+                return Err(format!(
+                    "there is no skill `{n}` for that folder; `skills` lists them"
+                ));
+            }
             // Where an account may not work, its copies are no way around it.
             if let Some(a) = &g.agent {
                 Self::may_work(ctx, a, &root)
@@ -777,6 +788,7 @@ impl Inner {
                     .check
                     .map(|c| c.trim().to_owned())
                     .filter(|c| !c.is_empty() && proof::may_check(ctx)),
+                skills: g.skills,
                 state: State::Planned,
                 stage: Stage::Writes,
                 chat: None,
@@ -1070,11 +1082,20 @@ impl Inner {
             ));
         }
         text.push_str("\n\nCheck your work. At the end say in a few lines what you did, what you checked and what is open.");
+        let mut pieces: Vec<_> = p.skills.iter().map(|n| skills::picked(n)).collect();
+        // One that went away since the plan was made: it is said, not passed over.
+        if let Err(e) = skills::fill(ctx, vec![dir.clone(), p.root.clone()], &mut pieces).await {
+            pieces.clear();
+            text.push_str(&format!(
+                "\n\nYou were to work by skills that cannot be read: {e}"
+            ));
+        }
         self.go(
             ctx,
             worker.clone(),
             Say {
                 text,
+                pieces,
                 ..Say::default()
             },
         );
@@ -1641,6 +1662,7 @@ mod tests {
             want: Want::new(),
             size: Size::Usual,
             check: None,
+            skills: Vec::new(),
             state,
             stage: Stage::Writes,
             chat: None,

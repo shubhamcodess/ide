@@ -299,6 +299,9 @@ pub(crate) struct About {
     pub(crate) team: bool,
     #[serde(default)]
     pub(crate) team_told: bool,
+    /// The list of skills it was told last.
+    #[serde(default)]
+    pub(crate) skills_told: String,
     /// A turn is running; still true after a crash.
     pub(crate) working: bool,
     /// Choices of the person, by the id or category of the option.

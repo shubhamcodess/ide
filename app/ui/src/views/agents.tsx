@@ -261,6 +261,7 @@ function Panes(props: { beside: boolean; phone?: boolean }) {
 }
 const PAGES = {
   mcp: ["MCP servers", lazy(() => import("./mcp").then((m) => ({ default: m.McpServers })))],
+  skills: ["Skills", lazy(() => import("./skills").then((m) => ({ default: m.Skills })))],
   rules: [
     "Instructions",
     lazy(() => import("./agentRules").then((m) => ({ default: m.AgentRules }))),

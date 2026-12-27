@@ -46,6 +46,7 @@ mod quick;
 pub mod reach;
 mod serve;
 pub mod session;
+mod skills;
 mod suggest;
 mod swarm;
 mod terms;

@@ -120,9 +120,18 @@ async fn parts_are_done_apart_and_brought_in_by_the_person() {
         json!([])
     );
 
+    // A skill it has to work by has to be there; this one is not committed yet.
+    let mut vat = part("vat", "put Vat.kt: class Vat(val rate: Int)", &["fee"]);
+    vat["skills"] = json!(["money"]);
+    let bad = json!({ "goal": "x", "parts": [vat.clone()] });
+    let (text, failed) = use_tool(&k, &chat, "propose_plan", bad).await;
+    assert!(failed && text.contains("no skill `money`"), "{text}");
+    let skill = "---\nname: money\ndescription: Amounts\n---\nWhole cents.\n";
+    write(&dir, ".claude/skills/money/SKILL.md", skill);
+
     write(&dir, "notes.txt", "mine\n");
     let parts = json!([
-        part("vat", "put Vat.kt: class Vat(val rate: Int)", &["fee"]),
+        vat,
         part("fee", "put Fee.java: class Fee { int cents; }", &[]),
         part("docs", "put README.md: more", &[]),
     ]);
@@ -134,6 +143,8 @@ async fn parts_are_done_apart_and_brought_in_by_the_person() {
     assert_eq!(fee["state"], "done", "{fee}");
     assert_eq!(fee["note"], Value::Null, "{fee}");
     assert_eq!(seen(&k, "docs").await, Value::Null);
+    let log = std::fs::read_to_string(base.join("server.log")).unwrap();
+    assert!(log.contains("Whole cents."));
 
     // Each on its own branch, the later one with the work of the first.
     let of = |p: &Value, f: &str| {

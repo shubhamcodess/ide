@@ -78,6 +78,11 @@ pub(crate) const GROUPS: &[Group] = &[
     ),
     group("history", "History", "What was done in the IDE, by whom"),
     group(
+        SKILLS,
+        "Skills",
+        "Read the skills of your projects and your own; without it agents know only their own",
+    ),
+    group(
         TEAM,
         "Swarm",
         "Lead other agents, in a session where you switch it on; you agree to each plan",
@@ -194,6 +199,7 @@ const fn on(at: &'static str, mut t: Tool) -> Tool {
     t
 }
 
+use crate::skills::GROUP as SKILLS;
 use Need::{Act, Always, Free, Look};
 
 /// The group of those who lead others (ADR-0115).
@@ -959,6 +965,46 @@ pub(crate) const TOOLS: &[Tool] = &[
     ),
     // --- team, only for a session that may lead one
     tool(
+        "skills",
+        SKILLS,
+        Free,
+        "List skills",
+        "All skills you can use, with what each is for.",
+        &[],
+    ),
+    tool(
+        "skill_read",
+        SKILLS,
+        Free,
+        "Read a skill",
+        "The words of a skill, or a file of it. Read one before you do work that it is for.",
+        &[
+            must("name", "Name of the skill"),
+            may(
+                "file",
+                "One of its other files, such as references/names.md",
+            ),
+        ],
+    ),
+    tool(
+        "skill_write",
+        SKILLS,
+        Always,
+        "Keep a skill",
+        "Writes a skill for the person, or a new text for one of theirs: only when they asked for one. They read it before it is kept. A good one is short, says when it is of use, and holds what cannot be guessed: the steps, the commands, the pitfalls.",
+        &[
+            must(
+                "name",
+                "Small letters, digits and hyphens, such as release-notes",
+            ),
+            must(
+                "about",
+                "What it does and when to use it, in one or two sentences: agents choose it by this",
+            ),
+            must("text", "The instructions, in Markdown, without a head"),
+        ],
+    ),
+    tool(
         "propose_plan",
         TEAM,
         Free,
@@ -1028,6 +1074,7 @@ impl Tool {
                             "folder": text("Which folder of this session, or which repository inside it, if there are several: its name or its path"),
                             "size": { "type": "string", "enum": ["small", "usual", "hard"], "description": "How heavy it is: `small` is simple and clear work for a quick model (texts, renames, plain tests), `hard` needs the best one (design, concurrency, subtle bugs)" },
                             "check": text("One command that shows whether this part works, run by the IDE in the part's folder once its agent is done, such as `./mvnw -q -pl orders test`. As narrow as it can be. Leave it out if nothing can check it"),
+                            "skills": { "type": "array", "items": { "type": "string" }, "description": "Names of skills its agent has to work by, from the list you were told" },
                             "agent": text("Id of another agent, only if the person named one"),
                             "model": text("Name of a model, only if the person named one"),
                         },
@@ -1202,6 +1249,9 @@ impl Tool {
                     .filter_map(Value::as_str)
                     .collect();
                 return Some(l.join(";\n"));
+            }
+            "skill_write" => {
+                return Some(format!("{}\n\n{}", text("about")?, text("text")?));
             }
             "git_commit" => "message",
             "kafka_send" => "value",

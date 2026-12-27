@@ -318,6 +318,10 @@ class Daemon {
           ...{ id: 1, version: 1, language: "java", tokens: [], issues: [], outline: [], folding: [] },
           ...{ root: p.root, path: p.path },
         };
+      case "ai.skills.list": {
+        const one = (name: string, about: string) => ({ name, about, from: "own", of: "", root: null, dir: `/s/${name}`, files: [], programs: [], problem: null, sum: name, stands: "on" });
+        return { lent: true, skills: [one("release-notes", "Write release notes"), one("kafka-tests", "Tests of listeners in Java and Kotlin")] };
+      }
       default:
         throw new Error("not in this test");
     }
@@ -651,6 +655,26 @@ test("files and pictures go along with a question", async ({ page }) => {
       pieces: [{ title: "notes.txt", text: "b is forgotten" }],
       pictures: [{ name: "screen.png", mime: "image/png", data: png }],
     });
+});
+
+test("a skill goes along with a message, picked or typed", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  await page.getByRole("button", { name: "Skills", exact: true }).last().click();
+  const pick = page.getByRole("dialog", { name: "Skills" });
+  await pick.getByText("kafka-tests").click();
+  const box = page.getByLabel("What a new session is to do");
+  await expect(page.locator(".say-piece", { hasText: "kafka-tests" })).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/skill-box.png` });
+  await box.fill("/release-notes since v2");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => daemon.of("ai.chat.start").at(-1)).toMatchObject({
+    text: "since v2",
+    pieces: [
+      { title: "kafka-tests", at: { kind: "skill" } },
+      { title: "release-notes", at: { kind: "skill" } },
+    ],
+  });
 });
 
 test("accounts and what is allowed are set in Settings", async ({ page }) => {

@@ -40,6 +40,7 @@ import {
   fileHere,
   folderHere,
   nameOf,
+  openPage,
   send,
   setDraft,
   setFolders,
@@ -73,6 +74,7 @@ import { openWeb, pickFolder } from "../core/os";
 import { openPicker } from "../core/palette";
 import { here } from "../core/places";
 import { call } from "../core/rpc";
+import { isSkill, type Skill, skillPiece, skillsFor, typedSkill } from "../core/skills";
 import { partOf, setLeads } from "../core/swarm";
 import { cursor } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
@@ -365,6 +367,19 @@ export function Talk(props: { s?: Session }) {
   const go = async () => {
     if (off()) return;
     setSending(true);
+    if (/^\/[a-z0-9]/.test(draft().text.trim())) {
+      const there = (await skillsFor(roots())).map((s) => s.name);
+      const t = typedSkill(
+        draft().text,
+        there,
+        known().map((c) => c.name),
+      );
+      if (t)
+        setDraft(id(), {
+          text: t.words,
+          pieces: withPieces(draft().pieces, [skillPiece(t.name)]),
+        });
+    }
     if (!props.s) setDraft("", { root: root(), also: roots().slice(1), agent: agent()?.id });
     await send(id());
     setSending(false);
@@ -433,14 +448,53 @@ export function Talk(props: { s?: Session }) {
     );
   });
   const known = () => props.s?.commands ?? offer()?.commands ?? [];
-  const commands = () => {
-    const list = known();
-    if (!list.length) return say("/");
+  const picked = (name: string) => draft().pieces.some((p) => isSkill(p) && p.title === name);
+  const flip = (name: string) =>
+    picked(name)
+      ? setDraft(id(), {
+          pieces: draft().pieces.filter((p) => !(isSkill(p) && p.title === name)),
+        })
+      : attach([skillPiece(name)]);
+  const skillRows = (list: Skill[]) =>
+    list.map((s) => ({
+      id: `skill:${s.name}`,
+      label: s.name,
+      description: s.about,
+      icon: picked(s.name) ? ("check" as const) : ("skill" as const),
+      group: "Skills",
+      run: () => {
+        flip(s.name);
+        focus();
+      },
+    }));
+  const pickSkill = async () => {
+    const list = await skillsFor(roots());
     openPicker({
-      title: "Commands of the agent",
-      placeholder: "Name of a command",
-      items: () =>
-        list.map((c) => ({
+      title: "Skills",
+      placeholder: "What the agent is to work by",
+      items: () => [
+        ...skillRows(list),
+        {
+          id: "all",
+          label: list.length ? "All skills…" : "No skills yet: write one, or bring one in",
+          icon: "settings",
+          run: () => openPage("skills"),
+        },
+      ],
+      onCancel: focus,
+    });
+  };
+  const commands = async () => {
+    const list = known();
+    const there = await skillsFor(roots());
+    if (!list.length && !there.length) return say("/");
+    openPicker({
+      title: "Commands and skills",
+      placeholder: "Name of a command or a skill",
+      items: () => [
+        ...skillRows(there),
+        ...list.map((c) => ({
+          group: "Commands of the agent",
           id: c.name,
           label: `/${c.name}`,
           description: c.description,
@@ -449,6 +503,7 @@ export function Talk(props: { s?: Session }) {
             focus();
           },
         })),
+      ],
       onCancel: focus,
     });
   };
@@ -537,7 +592,13 @@ export function Talk(props: { s?: Session }) {
           keys: "/",
           disabled: !known().length,
           reason: "The agent told of none yet",
-          run: commands,
+          run: () => void commands(),
+        },
+        {
+          label: "Skill…",
+          icon: "skill",
+          about: "A way to do a kind of work",
+          run: () => void pickSkill(),
         },
         {
           label: "Log of a running application…",
@@ -748,7 +809,7 @@ export function Talk(props: { s?: Session }) {
             value={draft().text}
             set={(text) => setDraft(id(), { text })}
             send={() => void go()}
-            slash={known().length ? commands : undefined}
+            slash={() => void commands()}
             stop={props.s?.running ? () => void stop(id()) : undefined}
             name={nameFile}
             files={(list) => void take(list)}
@@ -815,6 +876,17 @@ export function Talk(props: { s?: Session }) {
               <span class="truncate">Swarm</span>
             </button>
           </Show>
+          <button
+            type="button"
+            class="pick say-swarm"
+            classList={{ on: draft().pieces.some(isSkill) }}
+            aria-haspopup="dialog"
+            title="Skills: pick what the agent is to work by in this message. It also finds the ones that fit by itself."
+            onClick={() => void pickSkill()}
+          >
+            <Icon name="skill" size={13} />
+            <span class="truncate">Skills</span>
+          </button>
           <span class="grow" />
           <Show when={props.s}>{(s) => <Memory s={s()} />}</Show>
         </div>

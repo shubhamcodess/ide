@@ -114,7 +114,7 @@ way a person would be, never as magic:
   with its state in a word, what one does next as a button, the rest behind the dots. Its copies of the
   project are not listed among the changes, and a part that is done tells it there, not in a notice.
   What was tried together is the last line, under a rule (ADR-0117).
-- **A page of what one can add** (MCP servers; skills and plugins to come, D-348) is made of the parts in
+- **A page of what one can add** (MCP servers, skills; plugins to come, D-348) is made of the parts in
   `things.tsx`: groups in the look of Settings, first *Added by you* with the one button to add at its
   right, then what comes with the settings, then a group for each other tool it was found in, with its mark.
   A row has a sign for its state, name and kind, below them the state in words and where it is; at the

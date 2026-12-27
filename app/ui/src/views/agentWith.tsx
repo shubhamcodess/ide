@@ -21,6 +21,9 @@ export function PieceIcon(props: { p: Piece }) {
       <Match when={kind() === "folder"}>
         <Icon name="folder" size={13} />
       </Match>
+      <Match when={kind() === "skill"}>
+        <Icon name="skill" size={13} />
+      </Match>
       <Match when={kind() === "answer"}>
         <Icon name="markup" size={13} />
       </Match>
@@ -39,9 +42,14 @@ export function PieceChip(props: {
 }) {
   const at = () => props.p.at;
   const title = () =>
+    (isSkill() && `The agent works by the skill ${props.p.title}`) ||
     [at()?.path, linesOf(props.p) && `lines ${linesOf(props.p)}`].filter(Boolean).join(", ") ||
     props.p.text.slice(0, 1500);
-  const press = () => (at()?.path ? openPiece(props.p) : props.press?.());
+  const isSkill = () => at()?.kind === "skill";
+  const press = () => {
+    if (isSkill()) return void import("../core/skills").then((m) => m.openSkill(props.p.title));
+    return at()?.path ? openPiece(props.p) : props.press?.();
+  };
   const face = (
     <>
       <PieceIcon p={props.p} />
@@ -54,7 +62,7 @@ export function PieceChip(props: {
   );
   return (
     <span class="say-piece" title={title()}>
-      <Show when={at()?.path || props.press} fallback={face}>
+      <Show when={at()?.path || isSkill() || props.press} fallback={face}>
         <button
           type="button"
           class="say-piece-open"

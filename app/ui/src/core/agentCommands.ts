@@ -141,6 +141,12 @@ export const agentCommands: Command[] = [
     run: () => void agents().then((a) => a.openPage("mcp")),
   },
   {
+    id: "agents.skills",
+    title: "Skills for the agents",
+    category: AGENTS,
+    run: () => void agents().then((a) => a.openPage("skills")),
+  },
+  {
     id: "agents.rules",
     title: "Instructions given to the agents",
     category: AGENTS,

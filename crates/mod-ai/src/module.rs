@@ -27,6 +27,7 @@ use crate::quick;
 use crate::reach;
 use crate::serve::{self, Asks};
 use crate::session::{About, Chat, Picture, Piece, Place, Say, Store, now, title_of};
+use crate::skills;
 use crate::suggest;
 use crate::usage;
 
@@ -82,6 +83,15 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.cancel",
     "ai.chat.end",
     "ai.chat.list",
+    "ai.skills.list",
+    "ai.skills.look",
+    "ai.skills.read",
+    "ai.skills.save",
+    "ai.skills.take",
+    "ai.skills.give",
+    "ai.skills.remove",
+    "ai.skills.allow",
+    "ai.skills.fetch",
     "ai.swarm.list",
     "ai.swarm.switch",
     "ai.swarm.change",
@@ -2832,6 +2842,7 @@ impl Module for AiModule {
                     "ai.terminal.asked",
                     "ai.suggest.taken",
                     "ai.swarm.changed",
+                    "ai.skills.changed",
                 ]),
             },
         }
@@ -3067,7 +3078,10 @@ impl Module for AiModule {
             "ai.chat.start" => {
                 let mut q: ChatStart = params(p)?;
                 let text = q.text.take().filter(|t| !t.trim().is_empty());
-                let pieces = std::mem::take(&mut q.pieces);
+                let mut pieces = std::mem::take(&mut q.pieces);
+                let mut roots = vec![q.root.clone()];
+                roots.extend(q.also.iter().cloned());
+                skills::fill(ctx, roots, &mut pieces).await?;
                 let pictures = std::mem::take(&mut q.pictures);
                 let logs = std::mem::take(&mut q.logs);
                 let started = inner.start_chat(ctx, q).await?;
@@ -3098,7 +3112,9 @@ impl Module for AiModule {
                 Ok(started)
             }
             "ai.chat.send" => {
-                let q: ChatSend = params(p)?;
+                let mut q: ChatSend = params(p)?;
+                let roots = inner.store.see(&q.chat, |c| c.about.roots());
+                skills::fill(ctx, roots.unwrap_or_default(), &mut q.say.pieces).await?;
                 inner.asks.logs.spoke(&q.chat);
                 if !q.wait {
                     let waits = inner
@@ -3246,6 +3262,7 @@ impl Module for AiModule {
                 Ok(json!({ "ended": inner.store.forget(&q.chat) }))
             }
             "ai.chat.list" => Ok(json!({ "chats": inner.store.list() })),
+            c if c.starts_with("ai.skills.") => skills::command(ctx, c, p).await,
             "ai.swarm.list" => Ok(inner.teams_shown()),
             "ai.swarm.switch" => {
                 let q: TeamSwitch = params(p)?;

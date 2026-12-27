@@ -71,6 +71,9 @@ const PATHS = {
   /** All agents together, and one that has no mark of its own. */
   agent: [TESSERACT, INNER],
   split: [`${WINDOW}M12 4.5v15`, box(12, 4.25, 9, 15.5, 2.5)],
+  /** A book of ways to do things. */
+  skill:
+    "M19 17.5V3.5H7A2.5 2.5 0 0 0 4.5 6v12M19 17.5H6.75a2.25 2.25 0 0 0 0 4.5H19M19 17.5v3M9 7.5h6M9 11h4",
   cable: "M4.5 10V7.5a3.5 3.5 0 0 1 7 0v9a3.5 3.5 0 0 0 7 0V14M2.5 10h4v5h-4zM16.5 9h4v5h-4z",
   activity: "M3 12.5h4l3-7.5 4.5 14 2.8-6.5H21",
   list: "M4 6.5h16M4 12h16M4 17.5h10",

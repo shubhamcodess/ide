@@ -1,0 +1,131 @@
+/**
+ * Skills (ADR-0118): tested ways to do a kind of work, from the projects and
+ * the person's own. Every agent can use every skill that is on.
+ */
+import { createSignal } from "solid-js";
+import { draftOf, folderHere, openPage, setDraft } from "./agents";
+import type { Piece } from "./agentText";
+import { ws } from "./layout";
+import { lastPart } from "./places";
+import { savePref } from "./prefs";
+import { call, subscribe } from "./rpc";
+
+export type Stands = "on" | "off" | "asks" | "behind" | "elsewhere";
+export interface Skill {
+  name: string;
+  about: string;
+  from: "project" | "own" | "tool";
+  /** The tool it was found in. */
+  of: string;
+  root: string | null;
+  dir: string;
+  files: string[];
+  programs: string[];
+  problem: string | null;
+  sum: string;
+  stands: Stands;
+}
+
+export const saidOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const [skills, setSkills] = createSignal<Skill[] | null>(null);
+const [lent, setLent] = createSignal(true);
+const [trouble, setTrouble] = createSignal("");
+/** The one the page shows. */
+export const [shown, setShown] = createSignal("");
+export { lent, skills, trouble };
+
+/** The folders the page is about: the project one is in, and all that is open. */
+export const placesHere = () =>
+  [...new Set([folderHere(), ws()?.root ?? ""])].filter(Boolean) as string[];
+
+const list = (roots: string[]) =>
+  call<{ skills: Skill[]; lent: boolean }>("ai.skills.list", { roots }, 30_000);
+
+let turn = 0;
+export async function refresh() {
+  const mine = ++turn;
+  try {
+    const r = await list(placesHere());
+    if (mine !== turn) return;
+    setSkills(r.skills);
+    setLent(r.lent);
+    setTrouble("");
+  } catch (e) {
+    if (mine === turn) setTrouble(saidOf(e));
+  }
+}
+let watched = false;
+export function watchSkills() {
+  void refresh();
+  if (watched) return;
+  watched = true;
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  void subscribe(["ai.skills.", "settings.changed"], () => {
+    clearTimeout(soon);
+    soon = setTimeout(() => void refresh(), 120);
+  }).catch(() => {
+    watched = false;
+  });
+}
+
+/** What can be picked for a session in these folders; one that is switched off too. */
+export const skillsFor = (roots: string[]): Promise<Skill[]> =>
+  list(roots).then(
+    (r) => (r.lent ? r.skills.filter((s) => s.stands === "on" || s.stands === "off") : []),
+    () => [],
+  );
+
+export const skillPiece = (name: string): Piece => ({
+  title: name,
+  text: "",
+  at: { kind: "skill", path: "" },
+});
+export const isSkill = (p: Piece) => p.at?.kind === "skill";
+
+/**
+ * `/name and words` as a person types it: the skill, and what is left to say.
+ * A command of the agent with the same name goes first.
+ */
+export function typedSkill(text: string, names: string[], commands: string[]) {
+  const m = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  const name = m?.[1] ?? "";
+  if (!names.includes(name) || commands.includes(name)) return null;
+  return { name, words: m?.[2]?.trim() || `Do what the skill ${name} says.` };
+}
+
+export const setOn = (name: string, on: boolean, off: string[]) =>
+  savePref("ai.skills.off", on ? off.filter((n) => n !== name) : [...new Set([...off, name])]);
+
+/** Where one comes from, in a word. */
+export const whence = (s: Skill) =>
+  s.from === "project" ? lastPart(s.root ?? "") : s.from === "own" ? "yours" : s.of;
+
+export function openSkill(name = "") {
+  setShown(skills()?.find((s) => s.name === name && s.stands !== "behind")?.dir ?? "");
+  openPage("skills");
+  if (name && !shown())
+    void refresh().then(() =>
+      setShown(skills()?.find((s) => s.name === name && s.stands !== "behind")?.dir ?? ""),
+    );
+}
+
+/** An agent writes it, and the person reads it before it is kept. */
+export function askForOne() {
+  const d = draftOf("");
+  setDraft("", {
+    text:
+      d.text ||
+      "Write a skill for me and keep it with `skill_write`. Look at how this project does it first, and ask me what you cannot find out. It is for: ",
+  });
+  openPage("");
+}
+
+export const TEMPLATE = `---
+name: my-skill
+description: What it does, and when to use it. Agents choose it by this line.
+---
+
+# Steps
+
+1. 
+`;

@@ -421,6 +421,9 @@ impl Lent<'_> {
                 .team_tool(self.ctx, chat, tool.name, args, q.step)
                 .await;
         }
+        if tool.group == crate::skills::GROUP && tool.need == Need::Free {
+            return crate::skills::tool(self.ctx, &self.who.roots, tool.name, &args).await;
+        }
         let mut attribution = Attribution::new(&self.who.agent, self.who.chat.as_deref());
         if !attribution.is_valid() {
             attribution.agent = "outside".to_owned();
@@ -520,6 +523,9 @@ impl Lent<'_> {
         {
             self.asks.logs.add(chat, One::new(l.which, l.name, true))?;
             self.asks.logs.told(self.ctx);
+        }
+        if tool.group == crate::skills::GROUP {
+            return crate::skills::tool(self.ctx, &self.who.roots, tool.name, &args).await;
         }
         work.run(tool.name, at.as_ref(), asked).await
     }

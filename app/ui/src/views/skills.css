@@ -1,0 +1,70 @@
+/* The page of the skills; its frame is that of the servers */
+.skills-search {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: var(--sp-4) var(--sp-4) 0;
+  color: var(--c-fg-3);
+}
+.skills-search > input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--sp-2) 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-fg);
+  font: inherit;
+}
+.skills-search > input:focus {
+  outline: 0;
+}
+.skills-search:focus-within {
+  color: var(--c-fg);
+}
+.skills-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.skills-line > .input {
+  min-width: 200px;
+}
+.skills-bring {
+  margin: var(--sp-4);
+  padding: var(--sp-4);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius);
+}
+.skills-bring > p {
+  margin: var(--sp-3) 0 0;
+  overflow-wrap: anywhere;
+}
+.skills-files {
+  margin-bottom: var(--sp-3);
+}
+.skills-files > .btn.on {
+  background: var(--c-control);
+}
+.skills-text {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.skills-edit {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-3);
+  height: 100%;
+  min-height: 0;
+  padding: var(--sp-5);
+}
+.skills-edit > :is(p, .skills-line > h3) {
+  margin: 0;
+}
+.skills-edit > :is(textarea, .skills-text) {
+  flex: 1;
+  min-height: 160px;
+  resize: none;
+  line-height: 1.55;
+}

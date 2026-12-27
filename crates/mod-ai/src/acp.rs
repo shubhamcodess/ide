@@ -1052,6 +1052,7 @@ impl Agent {
             c.about.fork = None;
             c.about.instructed = false;
             c.about.team_told = false;
+            c.about.skills_told.clear();
             c.about.told.clear();
             c.carry = (c.about.turns > 0).then(|| c.transcript(CARRY));
         });
@@ -1185,6 +1186,15 @@ impl Agent {
         } else {
             Vec::new()
         };
+        let roots = self
+            .shared
+            .store
+            .need(chat, |c| (!c.read_only).then(|| c.about.roots()))?;
+        // What only answers a question of the app has no tools to read one.
+        let skills = match roots {
+            Some(r) => crate::skills::told(&self.shared.ctx, self.vendor, r).await,
+            None => String::new(),
+        };
         let (session, mut blocks) = self
             .shared
             .store
@@ -1199,6 +1209,10 @@ impl Agent {
                 }
                 if c.about.team && !std::mem::replace(&mut c.about.team_told, true) {
                     add(format!("{RULES} (from the IDE):\n\n{}", crate::swarm::LEADS));
+                }
+                if c.about.skills_told != skills {
+                    add(format!("{RULES} (from the IDE):\n\n{}", crate::skills::words(&skills)));
+                    c.about.skills_told.clone_from(&skills);
                 }
                 for text in from_hooks {
                     add(format!("{RULES} (from a hook of the user):\n\n{text}"));
@@ -1445,6 +1459,13 @@ fn piece(p: &Piece) -> Value {
     if let Some(a) = at.filter(|_| p.text.is_empty()) {
         let uri = core_lsp::path_to_uri(Path::new(&a.path));
         return json!({ "type": "resource_link", "uri": uri, "name": p.title });
+    }
+    if at.is_some_and(|a| a.kind == "skill") {
+        let text = format!(
+            "The person wants you to work by the skill `{}` now. {}",
+            p.title, p.text
+        );
+        return json!({ "type": "text", "text": text });
     }
     let title = match at {
         Some(Spot {

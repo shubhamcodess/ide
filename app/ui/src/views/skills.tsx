@@ -1,0 +1,661 @@
+/** Skills in one place: which there are, where they come from, which count, and what is in them. */
+import { createEffect, createMemo, createSignal, For, on, onMount, Show } from "solid-js";
+import { folderHere } from "../core/agents";
+import { askConfirm } from "../core/confirm";
+import { type MenuEntry, openContextMenu } from "../core/menu";
+import { notify } from "../core/notify";
+import { openWeb, pickFile, pickFolder } from "../core/os";
+import { lastPart, tidy } from "../core/places";
+import { locked } from "../core/prefs";
+import { call } from "../core/rpc";
+import {
+  askForOne,
+  lent,
+  refresh,
+  type Skill,
+  saidOf,
+  setOn,
+  setShown,
+  shown,
+  skills,
+  TEMPLATE,
+  trouble,
+  watchSkills,
+  whence,
+} from "../core/skills";
+import { VendorMark } from "../kit/agentMarks";
+import { Grip, remembered } from "../kit/Grip";
+import { Icon } from "../kit/icons";
+import { loaded } from "../kit/loaded";
+import { Markdown } from "../kit/Markdown";
+import { Rows } from "../kit/Rows";
+import { OnOff } from "./agentParts";
+import { Thing, ThingGroup, Things } from "./things";
+import "./agents.css";
+import "./kafka.css";
+import "./toolsPage.css";
+import "./mcp.css";
+import "./skills.css";
+
+const [width, setWidth] = remembered("skills.detail", 520);
+const OFF = "ai.skills.off";
+const vendorNamed = (of: string) => (/claude/i.test(of) ? "claude" : of.toLowerCase());
+const roots = () => {
+  const r = folderHere();
+  return r ? [r] : [];
+};
+/** The words of a skill, without its head. */
+const bodyOf = (text: string) =>
+  text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, "");
+
+async function quietly(cmd: string, params: object): Promise<boolean> {
+  try {
+    await call(cmd, { roots: roots(), ...params }, 60_000);
+    await refresh();
+    return true;
+  } catch (e) {
+    notify({ kind: "error", text: saidOf(e) });
+    return false;
+  }
+}
+async function take(s: Skill, replace = false) {
+  const had = skills()?.some((x) => x.from === "own" && x.name === s.name);
+  if (had && !replace) {
+    const yes = await askConfirm({
+      title: `Replace your ${s.name}?`,
+      body: "You have a skill of this name. What is in it now is deleted.",
+      action: "Replace",
+    });
+    if (!yes) return;
+  }
+  if (await quietly("ai.skills.take", { dir: s.dir, sum: s.sum, replace: !!had }))
+    setShown(skills()?.find((x) => x.from === "own" && x.name === s.name)?.dir ?? "");
+}
+async function remove(s: Skill) {
+  const yes = await askConfirm({
+    title: `Delete ${s.name}?`,
+    body: "Its folder is deleted from this computer, and agents get it no more.",
+    action: "Delete",
+  });
+  if (yes) await quietly("ai.skills.remove", { name: s.name });
+}
+const switchable = (s: Skill) => s.stands === "on" || s.stands === "off";
+/** What is to know about it beside its purpose. */
+const word = (s: Skill): [string, string] | null =>
+  s.problem
+    ? ["bad", s.problem]
+    : s.stands === "asks"
+      ? ["warn", "Has programs: look at it once before agents get it"]
+      : s.stands === "behind"
+        ? ["", "Not used: another one of this name goes first"]
+        : null;
+
+export function Skills() {
+  const [words, setWords] = createSignal("");
+  const [form, setForm] = createSignal<{ of?: Skill; text: string } | null>(null);
+  const [bring, setBring] = createSignal(false);
+  const [brought, setBrought] = createSignal<{ from: string; list: Skill[] } | null>(null);
+  onMount(watchSkills);
+  createEffect(on(folderHere, () => void refresh(), { defer: true }));
+  const fits = (s: Skill) => {
+    const w = words().trim().toLowerCase();
+    return !w || `${s.name} ${s.about}`.toLowerCase().includes(w);
+  };
+  const all = createMemo(() => (skills() ?? []).filter(fits));
+  const own = () => all().filter((s) => s.from === "own");
+  const projects = () => [
+    ...new Set(
+      all()
+        .filter((s) => s.from === "project")
+        .map((s) => s.root ?? ""),
+    ),
+  ];
+  const tools = () => [
+    ...new Set(
+      all()
+        .filter((s) => s.from === "tool")
+        .map((s) => s.of),
+    ),
+  ];
+  const one = createMemo(() =>
+    [...(skills() ?? []), ...(brought()?.list ?? [])].find((s) => s.dir === shown()),
+  );
+  const edit = async (s: Skill) => {
+    try {
+      const r = await call<{ text: string }>("ai.skills.read", { roots: roots(), dir: s.dir });
+      setForm({ of: s, text: r.text });
+    } catch (e) {
+      notify({ kind: "error", text: saidOf(e) });
+    }
+  };
+  const menu = (s: Skill): MenuEntry[] =>
+    s.from === "own"
+      ? [
+          { label: "Change it…", icon: "edit", run: () => void edit(s) },
+          {
+            label: folderHere() ? `Copy to ${lastPart(folderHere())}` : "Copy to the project",
+            about: "Whoever has the project gets it too",
+            disabled: !folderHere(),
+            reason: "Open a project first",
+            run: () => void quietly("ai.skills.give", { name: s.name, root: folderHere() }),
+          },
+          "-",
+          { label: "Delete…", danger: true, run: () => void remove(s) },
+        ]
+      : [{ label: "Copy to yours", icon: "plus", run: () => void take(s) }];
+  const row = (s: () => Skill) => (
+    <Thing
+      name={s().name}
+      sign={<Icon name="skill" size={14} />}
+      says={
+        <Show when={word(s())} fallback={s().about}>
+          {(w) => <span class={`mcp-word ${w()[0]}`}>{w()[1]}</span>}
+        </Show>
+      }
+      hint={[word(s())?.[1], s().about, tidy(s().dir)].filter(Boolean).join("\n")}
+      dim={s().stands === "off" || s().stands === "behind"}
+      chosen={shown() === s().dir}
+      open={() => setShown(shown() === s().dir ? "" : s().dir)}
+      remove={s().from === "own" ? () => void remove(s()) : undefined}
+      menu={
+        s().from === "tool"
+          ? undefined
+          : (x, y, by) => openContextMenu(x, y, menu(s()), by ? { back: by } : undefined)
+      }
+    >
+      <Show when={s().stands === "elsewhere"}>
+        <button
+          type="button"
+          class="btn sm"
+          aria-label={`Look at ${s().name}`}
+          onClick={() => setShown(s().dir)}
+        >
+          Look…
+        </button>
+      </Show>
+      <Show when={s().stands === "asks"}>
+        <button type="button" class="btn sm" onClick={() => setShown(s().dir)}>
+          Look…
+        </button>
+      </Show>
+      <Show when={switchable(s())}>
+        <OnOff
+          label={`${s().name} for agents`}
+          on={s().stands === "on"}
+          off={locked().includes(OFF)}
+          set={(on) =>
+            void setOn(
+              s().name,
+              on,
+              (skills() ?? []).filter((x) => x.stands === "off").map((x) => x.name),
+            ).then(refresh)
+          }
+        />
+      </Show>
+    </Thing>
+  );
+  const rows = (list: Skill[]) => (
+    <Rows each={list} by={(s) => s.dir}>
+      {(s) => row(s)}
+    </Rows>
+  );
+  const anew = (by: HTMLElement) => {
+    const r = by.getBoundingClientRect();
+    openContextMenu(
+      r.left,
+      r.bottom + 3,
+      [
+        { label: "Write one", icon: "edit", run: () => setForm({ text: TEMPLATE }) },
+        {
+          label: "Let an agent write one",
+          icon: "agent",
+          about: "You read it before it is kept",
+          run: askForOne,
+        },
+        {
+          label: "Bring one in…",
+          icon: "folder",
+          about: "From a folder, an archive or a Git address",
+          run: () => setBring(true),
+        },
+      ],
+      { back: by },
+    );
+  };
+  return (
+    <Show
+      when={form()}
+      keyed
+      fallback={
+        <div class="mcp">
+          <div class="mcp-in">
+            <div class="mcp-list scroll">
+              <Show when={trouble()}>
+                <p class="view-empty s-danger">{trouble()}</p>
+              </Show>
+              <Show when={!lent()}>
+                <p class="view-empty">
+                  Skills are switched off for agents in Settings, Agents, at the tools they get.
+                </p>
+              </Show>
+              <div class="skills-search">
+                <Icon name="search" size={14} />
+                <input
+                  aria-label="Search the skills"
+                  placeholder="Search the skills"
+                  spellcheck={false}
+                  value={words()}
+                  onInput={(e) => setWords(e.currentTarget.value)}
+                />
+              </div>
+              <Show when={bring()}>
+                <Bring
+                  found={(from, list) => {
+                    setBrought({ from, list });
+                    setShown(list.length === 1 ? (list[0]?.dir ?? "") : "");
+                  }}
+                  close={() => {
+                    setBring(false);
+                    setBrought(null);
+                  }}
+                />
+              </Show>
+              <Things label="Skills">
+                <Show when={brought()}>
+                  {(b) => (
+                    <ThingGroup
+                      title={`In ${lastPart(b().from) || b().from}`}
+                      says="Nothing of it is used before you look at one and take it."
+                      count={b().list.length}
+                    >
+                      {rows(b().list)}
+                    </ThingGroup>
+                  )}
+                </Show>
+                <ThingGroup
+                  title="Yours"
+                  says="Every agent can use these, in every project."
+                  count={own().length}
+                  add={{ label: "New skill", run: anew, menu: true }}
+                >
+                  <Show
+                    when={own().length}
+                    fallback={
+                      <Show when={skills()}>
+                        <p class="thing-none">
+                          {words()
+                            ? "None with these words."
+                            : "None yet. A skill tells agents once how you do a kind of work: a release note, a migration, a test of a Kafka listener in Java or Kotlin."}
+                        </p>
+                      </Show>
+                    }
+                  >
+                    {rows(own())}
+                  </Show>
+                </ThingGroup>
+                <For each={projects()}>
+                  {(root) => {
+                    const its = () => all().filter((s) => s.root === root && s.from === "project");
+                    return (
+                      <ThingGroup
+                        title={`In ${lastPart(root)}`}
+                        says="They come with the project, and go before yours of the same name."
+                        count={its().length}
+                      >
+                        {rows(its())}
+                      </ThingGroup>
+                    );
+                  }}
+                </For>
+                <For each={tools()}>
+                  {(of) => {
+                    const its = () => all().filter((s) => s.of === of && s.from === "tool");
+                    return (
+                      <ThingGroup
+                        title={of === "Several agents" ? "In ~/.agents" : `In ${of}`}
+                        says={
+                          of === "Several agents"
+                            ? "Some agents read these by themselves. Take one to give it to every agent."
+                            : `Only ${of} has these. Take one to give it to every agent.`
+                        }
+                        sign={
+                          of === "Several agents" ? undefined : (
+                            <VendorMark vendor={vendorNamed(of)} size={14} />
+                          )
+                        }
+                        count={its().length}
+                      >
+                        {rows(its())}
+                      </ThingGroup>
+                    );
+                  }}
+                </For>
+              </Things>
+            </div>
+            <Show when={one()?.dir} keyed>
+              <Grip
+                label="Width of the details"
+                size={width()}
+                min={300}
+                max={900}
+                grows="left"
+                set={setWidth}
+              />
+              <Detail
+                s={one() as Skill}
+                width={width()}
+                edit={() => void edit(one() as Skill)}
+                menu={menu}
+              />
+            </Show>
+          </div>
+        </div>
+      }
+    >
+      {(f) => (
+        <Edit
+          of={f.of}
+          text={f.text}
+          done={(name) => {
+            setForm(null);
+            if (name)
+              void refresh().then(() =>
+                setShown(skills()?.find((s) => s.from === "own" && s.name === name)?.dir ?? ""),
+              );
+          }}
+        />
+      )}
+    </Show>
+  );
+}
+
+/** A folder, an archive or an address; what is in it is shown, nothing is used yet. */
+function Bring(props: { found: (from: string, list: Skill[]) => void; close: () => void }) {
+  const [from, setFrom] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
+  const [why, setWhy] = createSignal("");
+  const look = async (source: string) => {
+    if (!source.trim() || busy()) return;
+    setFrom(source);
+    setBusy(true);
+    setWhy("");
+    try {
+      const r = await call<{ skills: Skill[] }>("ai.skills.fetch", { source }, 180_000);
+      props.found(source, r.skills);
+    } catch (e) {
+      setWhy(saidOf(e));
+    }
+    setBusy(false);
+  };
+  const pick = async (what: typeof pickFile) => {
+    const p = await what();
+    if (p) void look(p);
+  };
+  return (
+    <form
+      class="skills-bring"
+      aria-label="Bring a skill in"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void look(from());
+      }}
+    >
+      <div class="skills-line">
+        <input
+          class="input grow"
+          aria-label="Address or path"
+          placeholder="https://github.com/team/skills, or a path"
+          spellcheck={false}
+          autofocus
+          value={from()}
+          onInput={(e) => setFrom(e.currentTarget.value)}
+        />
+        <button type="submit" class="btn primary" disabled={busy() || !from().trim()}>
+          {busy() ? "Looking…" : "Look"}
+        </button>
+        <button type="button" class="btn" disabled={busy()} onClick={() => void pick(pickFolder)}>
+          Folder…
+        </button>
+        <button type="button" class="btn" disabled={busy()} onClick={() => void pick(pickFile)}>
+          Archive…
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="Close"
+          title="Close"
+          onClick={props.close}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      </div>
+      <Show
+        when={why()}
+        fallback={<p class="meta">You see what is in it before anything is used.</p>}
+      >
+        <p class="s-danger selectable">{why()}</p>
+      </Show>
+    </form>
+  );
+}
+
+function Detail(props: {
+  s: Skill;
+  width: number;
+  edit: () => void;
+  menu: (s: Skill) => MenuEntry[];
+}) {
+  // The list may have lost it a moment ago.
+  const s = createMemo<Skill>((was) => props.s ?? was, props.s);
+  const [file, setFile] = createSignal("SKILL.md");
+  const text = loaded(
+    () => `${s().dir}\n${file()}\n${s().sum}`,
+    () =>
+      call<{ text: string }>("ai.skills.read", { roots: roots(), dir: s().dir, file: file() }).then(
+        (r) => ({ text: r.text, why: "" }),
+        (e) => ({ text: "", why: saidOf(e) }),
+      ),
+  );
+  const foreign = () => s().stands === "elsewhere";
+  return (
+    <aside
+      class="activity-detail mcp-detail"
+      style={{ "--wide": `${props.width}px` }}
+      aria-label={s().name}
+    >
+      <div class="activity-detail-head">
+        <span class="strong truncate grow">
+          {s().name} <span class="meta">{whence(s()) === "brought" ? "" : whence(s())}</span>
+        </span>
+        <Show when={s().from === "own"}>
+          <button type="button" class="btn sm" onClick={props.edit}>
+            Change
+          </button>
+        </Show>
+        <Show when={foreign()}>
+          <button type="button" class="btn primary sm" onClick={() => void take(s())}>
+            Take it
+          </button>
+        </Show>
+        <Show when={s().stands === "asks"}>
+          <button
+            type="button"
+            class="btn primary sm"
+            title="Agents may use it as it is now. When it changes you are asked again."
+            onClick={() => void quietly("ai.skills.allow", { dir: s().dir, sum: s().sum })}
+          >
+            Allow it
+          </button>
+        </Show>
+        <Show when={!foreign()}>
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="More"
+            title="More"
+            aria-haspopup="menu"
+            onClick={(e) => {
+              const b = e.currentTarget.getBoundingClientRect();
+              openContextMenu(b.right, b.bottom, props.menu(s()), { back: e.currentTarget });
+            }}
+          >
+            <Icon name="more" size={14} />
+          </button>
+        </Show>
+      </div>
+      <p>{s().about}</p>
+      <p class="meta selectable">{tidy(s().dir)}</p>
+      <Show when={s().problem}>
+        <p class="s-danger">Its form is not right: {s().problem}</p>
+      </Show>
+      <Show when={s().programs.length && (foreign() || s().stands === "asks")}>
+        <p class="s-warn">
+          It has programs: {s().programs.join(", ")}. Read them first. An agent that runs one still
+          asks as for any command.
+        </p>
+      </Show>
+      <Show when={s().files.length}>
+        <div class="mcp-links skills-files">
+          <For each={["SKILL.md", ...s().files]}>
+            {(f) => (
+              <button
+                type="button"
+                class="btn ghost sm"
+                classList={{ on: file() === f }}
+                aria-pressed={file() === f}
+                onClick={() => setFile(f)}
+              >
+                <Icon name={s().programs.includes(f) ? "terminal" : "page"} size={12} />
+                <span class="truncate">{f}</span>
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={text()}>
+        {(t) => (
+          <Show when={!t().why} fallback={<p class="meta">{t().why}</p>}>
+            <Show
+              when={/\.(md|markdown)$/i.test(file())}
+              fallback={<pre class="mcp-log selectable">{t().text}</pre>}
+            >
+              <div class="skills-text selectable">
+                <Markdown
+                  text={file() === "SKILL.md" ? bodyOf(t().text) : t().text}
+                  open={(u) => void openWeb(u)}
+                  code
+                />
+              </div>
+            </Show>
+          </Show>
+        )}
+      </Show>
+    </aside>
+  );
+}
+
+/** One's own, as the file it is: whatever else stands in its head stays. */
+function Edit(props: { of?: Skill; text: string; done: (name?: string) => void }) {
+  const [text, setText] = createSignal(props.text);
+  const [look, setLook] = createSignal(false);
+  const [why, setWhy] = createSignal("");
+  const save = async () => {
+    try {
+      const r = await call<{ name: string }>("ai.skills.save", {
+        text: text(),
+        was: props.of?.name,
+      });
+      props.done(r.name);
+    } catch (e) {
+      setWhy(saidOf(e));
+    }
+  };
+  const leave = async () => {
+    if (text() !== props.text) {
+      const yes = await askConfirm({
+        title: "Leave without keeping it?",
+        body: "What you wrote is lost.",
+        action: "Leave",
+      });
+      if (!yes) return;
+    }
+    props.done();
+  };
+  return (
+    <form
+      class="skills-edit"
+      aria-label={props.of ? `Change ${props.of.name}` : "New skill"}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "s" && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          e.stopPropagation();
+          void save();
+        }
+      }}
+    >
+      <div class="skills-line">
+        <h3 class="grow truncate">{props.of ? props.of.name : "New skill"}</h3>
+        <div class="segmented">
+          <button
+            type="button"
+            class="btn sm"
+            classList={{ on: !look() }}
+            aria-pressed={!look()}
+            onClick={() => setLook(false)}
+          >
+            Text
+          </button>
+          <button
+            type="button"
+            class="btn sm"
+            classList={{ on: look() }}
+            aria-pressed={look()}
+            onClick={() => setLook(true)}
+          >
+            Preview
+          </button>
+        </div>
+      </div>
+      <p class="meta">
+        The description is all an agent sees until the skill fits its task: say what it does and
+        when to use it. The name has small letters, digits and hyphens.
+      </p>
+      <Show
+        when={look()}
+        fallback={
+          <textarea
+            class="input mono"
+            aria-label="Text of the skill"
+            spellcheck={false}
+            value={text()}
+            onInput={(e) => {
+              setText(e.currentTarget.value);
+              setWhy("");
+            }}
+          />
+        }
+      >
+        <div class="skills-text scroll">
+          <Markdown text={bodyOf(text())} open={(u) => void openWeb(u)} code />
+        </div>
+      </Show>
+      <Show when={why()}>
+        <p class="s-danger" role="alert">
+          It cannot be kept: {why()}
+        </p>
+      </Show>
+      <div class="mcp-links">
+        <button type="submit" class="btn primary">
+          Keep it
+        </button>
+        <button type="button" class="btn ghost" onClick={() => void leave()}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}

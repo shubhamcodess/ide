@@ -32,7 +32,7 @@ export interface Note {
 }
 /** Where something that goes along is from. */
 export interface Spot {
-  kind: "file" | "folder" | "lines" | "method" | "answer";
+  kind: "file" | "folder" | "lines" | "method" | "answer" | "skill";
   /** Full path; none for a part of an answer. */
   path?: string;
   from?: number | null;
@@ -226,7 +226,7 @@ const samePiece = (a: Piece, b: Piece) =>
   a.at?.path === b.at?.path &&
   a.at?.from === b.at?.from &&
   a.at?.to === b.at?.to &&
-  (!!a.at?.path || a.text === b.text);
+  (a.at?.kind === "skill" ? a.title === b.title : !!a.at?.path || a.text === b.text);
 /** One thing goes along once; the newer version of it. */
 export const withPieces = (had: readonly Piece[], more: readonly Piece[]): Piece[] => [
   ...had.filter((p) => !more.some((m) => samePiece(p, m))),
