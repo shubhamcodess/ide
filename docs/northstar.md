@@ -1990,6 +1990,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-322 | The log of an app that runs from here (run, debug or terminal) can be attached to an agent's session, by the person or found by the agent itself, and is read in parts on request; it comes before the swarm (product owner, 2026-12-27) | 6 |
 | D-323 | A switch in the bottom bar turns suggestions that come by themselves on or off for the file in front and is remembered; Tab takes the grey code, Enter the list; an organisation that sets *when* takes the switch away (product owner, 2026-12-27) | 6 |
 | D-324 | Problems are a thin solid line below the range, with the message of the cursor's line in the bottom bar; the wash and the coloured strip beside the code are gone (product owner, 2026-12-27; in place of the look of 2026-12-20) | 6 |
+| D-325 | The wash over a problem's range is back and there is no underline; the message of the cursor's line stands beside the code again, as quiet grey words without a box, in the bottom bar only when chosen (product owner, 2026-12-27; in place of D-324) | 6 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

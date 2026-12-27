@@ -442,15 +442,15 @@ export function Settings() {
       section: "Editor",
       title: "Message of a problem",
       description:
-        "For the line the cursor is on, once you stop typing. The problem itself is always underlined; hover it for everything.",
+        "For the line the cursor is on, once you stop typing. The word itself is always highlighted; hover it for everything.",
       control: () => (
         <Select
           label="Message of a problem"
           off={isLocked("ui.editor.issue_words")}
           value={issueWords()}
           options={[
-            { value: "bar", label: "In the bottom bar" },
             { value: "code", label: "Beside the code" },
+            { value: "bar", label: "In the bottom bar" },
             { value: "off", label: "Only when I hover" },
           ]}
           onChange={(v) => setIssueWords(issueWordsFrom(v))}

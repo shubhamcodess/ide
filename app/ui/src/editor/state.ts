@@ -73,7 +73,7 @@ export const [issueHere, setIssueHere] = createSignal<IssueHere | null>(null);
 /** Where the message of the cursor's line is said. */
 export type IssueWords = "bar" | "code" | "off";
 const WORDS_KEY = "ui.editor.issue_words";
-export const issueWordsFrom = (v: unknown): IssueWords => (v === "code" || v === "off" ? v : "bar");
+export const issueWordsFrom = (v: unknown): IssueWords => (v === "bar" || v === "off" ? v : "code");
 export const [issueWords, setIssueWordsSignal] = createSignal(
   issueWordsFrom(localStorage.getItem(WORDS_KEY)),
 );

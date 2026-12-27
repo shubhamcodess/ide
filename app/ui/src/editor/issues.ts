@@ -122,8 +122,7 @@ function marksOf(state: EditorState, issues: Issue[]): DecorationSet {
       source: i.source ?? "syntax",
       fix: i.fix,
     };
-    const tiny = to - from < 3 ? " tiny" : "";
-    out.push(Decoration.mark({ class: `cm-issue ${severity}${tiny}`, issue }).range(from, to));
+    out.push(Decoration.mark({ class: `cm-issue ${severity}`, issue }).range(from, to));
   }
   return Decoration.set(out, true);
 }

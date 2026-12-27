@@ -503,11 +503,10 @@
  * Problems on their line (docs/ui.md §2): a pale wash of the problem's colour,
  * never a wavy line. While the server checks an edit again the wash fades.
  */
-/* A crisp line below the exact range; the code keeps its own colours. */
 .cm-host .cm-issue {
-  text-decoration: underline solid var(--issue) 1.5px;
-  text-decoration-skip-ink: none;
-  text-underline-offset: 4px;
+  background: var(--issue-wash);
+  border-radius: 2px;
+  transition: opacity var(--dur) var(--ease);
 }
 .cm-issue.error,
 .cm-issue-line.error,
@@ -515,6 +514,7 @@
 .cm-issue-tick.error,
 .st-issue.error {
   --issue: var(--c-danger);
+  --issue-wash: color-mix(in oklab, var(--c-danger) 38%, transparent);
 }
 .cm-issue.warning,
 .cm-issue-line.warning,
@@ -522,6 +522,7 @@
 .cm-issue-tick.warning,
 .st-issue.warning {
   --issue: var(--c-warn);
+  --issue-wash: color-mix(in oklab, var(--c-warn) 36%, transparent);
 }
 .cm-issue.unresolved,
 .cm-issue-line.unresolved,
@@ -529,20 +530,31 @@
 .cm-issue-tick.unresolved,
 .st-issue.unresolved {
   --issue: var(--c-fg-3);
+  --issue-wash: color-mix(in oklab, var(--c-fg-3) 32%, transparent);
 }
-.cm-host .cm-issue.info {
-  text-decoration: none;
+.cm-issue.info {
+  --issue: var(--c-fg-3);
+  --issue-wash: transparent;
 }
-/* Being checked again: still there, quieter. */
-[data-issues="stale"] .cm-issue:not(.info) {
-  text-decoration-color: color-mix(in oklab, var(--issue) 55%, transparent);
+[data-issues="stale"] .cm-issue.error {
+  --issue-wash: color-mix(in oklab, var(--c-danger) 26%, transparent);
 }
+[data-issues="stale"] .cm-issue.warning {
+  --issue-wash: color-mix(in oklab, var(--c-warn) 24%, transparent);
+}
+/* In the light theme the syntax colours are too weak on the wash: plain text colour. */
+[data-mode="light"] .cm-host .cm-issue:is(.error, .warning, .unresolved),
+[data-mode="light"] .cm-host .cm-issue:is(.error, .warning, .unresolved) * {
+  color: var(--c-fg);
+}
+/* In the contrast theme any wash is too faint. */
 [data-mode="contrast"] .cm-host .cm-issue:not(.info) {
-  text-decoration-thickness: 2px;
+  box-shadow: inset 0 -1px 0 var(--issue);
 }
 /* The line one types in is not finished: nothing is marked wrong there yet. */
-.cm-typing .cm-activeLine .cm-issue {
-  text-decoration-color: transparent;
+.cm-host .cm-typing .cm-activeLine .cm-issue {
+  background: transparent;
+  box-shadow: none;
 }
 /* The line's number in the problem's colour; errors also bold, not told by colour alone. */
 .cm-host .cm-lineNumbers .cm-issue-line {
@@ -1961,7 +1973,7 @@
 
 /* Where values are, they are what is looked for. */
 .cm-line:has(.cm-values) .cm-uses,
-.cm-editor:has(.cm-stopped) .cm-issue-note {
+.cm-editor:has(.cm-stopped, .cm-ghost) .cm-issue-note {
   display: none;
 }
 .cm-values > span + span {
