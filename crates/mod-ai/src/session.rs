@@ -192,6 +192,9 @@ pub enum What {
         /// About a tool of the IDE.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ours: bool,
+        /// Whether several agents shall work on this, with the parts beside it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        plan: bool,
     },
     /// A turn came to its end.
     Ended {
@@ -291,6 +294,11 @@ pub(crate) struct About {
     pub(crate) error: Option<String>,
     /// The instructions were sent.
     pub(crate) instructed: bool,
+    /// It may lead other agents (ADR-0115), and was told how.
+    #[serde(default)]
+    pub(crate) team: bool,
+    #[serde(default)]
+    pub(crate) team_told: bool,
     /// A turn is running; still true after a crash.
     pub(crate) working: bool,
     /// Choices of the person, by the id or category of the option.
@@ -484,6 +492,7 @@ impl Chat {
             "used": a.used,
             "parent": a.parent,
             "group": a.group,
+            "team": a.team,
             "at": a.at,
             "turns": a.turns,
             "running": self.running,
@@ -1601,6 +1610,7 @@ impl Store {
                     answer: by.map(|(a, _)| a.to_owned()),
                     by: by.map(|(_, b)| b.to_owned()),
                     ours: call["ours"] == true,
+                    plan: call["plan"] == true,
                 },
                 rev,
             );

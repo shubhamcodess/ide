@@ -39,6 +39,7 @@ import {
   openAt,
   openBeside,
   openPage,
+  openSession,
   page,
   panes,
   remove,
@@ -52,6 +53,7 @@ import {
   wantSteps,
   watching,
 } from "../core/agents";
+import { followTeams, partOf, teamOf } from "../core/agentTeam";
 import {
   lasted,
   type Note,
@@ -85,6 +87,7 @@ import { PickedBar } from "./agentPicked";
 import { Fresh } from "./agentStart";
 import { Size, Steps } from "./agentSteps";
 import { Talk } from "./agentTalk";
+import { Team } from "./agentTeam";
 import { fileKind } from "./fileKinds";
 import "./agents.css";
 
@@ -179,6 +182,7 @@ function Panes(props: { beside: boolean; phone?: boolean }) {
   const [px, setPx] = createSignal(0);
   onMount(() => {
     onCleanup(watching());
+    followTeams();
     void loadAccounts().catch(() => undefined);
   });
   onMount(() => {
@@ -405,6 +409,7 @@ function Open(props: { s: Session; at: number }) {
   const steps = () => stepsOf(s().chat);
   const plan = createMemo(() => planOf(steps() ?? []));
   const files = () => changesOf(s().chat);
+  const team = () => teamOf(s().chat);
   /** Where it stood last: only one's own way up ends the following. */
   let top = 0;
   /** The message that was gone to, however far up. */
@@ -508,6 +513,18 @@ function Open(props: { s: Session; at: number }) {
           <StateSign s={s()} /> {stateWord(s())}
         </span>
         <span class="grow" />
+        <Show when={partOf(s().chat) && s().parent}>
+          {(up) => (
+            <button
+              type="button"
+              class="btn ghost sm"
+              title="Back to the session that leads the team"
+              onClick={() => openSession(up())}
+            >
+              <Icon name="team" size={14} /> Team
+            </button>
+          )}
+        </Show>
         <Show when={s().running}>
           <button
             type="button"
@@ -606,7 +623,7 @@ function Open(props: { s: Session; at: number }) {
         </Show>
       </div>
       <div class="agent-low">
-        <Show when={(plan() && (s().running || !done(plan()?.steps))) || files().length}>
+        <Show when={(plan() && (s().running || !done(plan()?.steps))) || team() || files().length}>
           <div class="shelf">
             <Show when={plan()} keyed={false}>
               {(p) => (
@@ -615,6 +632,7 @@ function Open(props: { s: Session; at: number }) {
                 </Show>
               )}
             </Show>
+            <Show when={team()}>{(t) => <Team t={t()} />}</Show>
             <Show when={files().length}>
               <Changes s={s()} files={files()} />
             </Show>

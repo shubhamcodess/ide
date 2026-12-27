@@ -52,6 +52,20 @@ const MAY: [string, string, string][] = [
 /** The settings of the daemon that are one number. */
 const NUMBERS: [string, string, string, number, number][] = [
   ["ai.sessions.at_once", "Sessions at work at once", "The next ones wait for their turn.", 4, 1],
+  [
+    "ai.team.workers",
+    "Agents of a team at work at once",
+    "Each works in a copy of the project of its own.",
+    3,
+    1,
+  ],
+  [
+    "ai.team.minutes",
+    "Minutes a part of a team may take",
+    "Then it is stopped and you can go on with it. 0: no limit.",
+    60,
+    0,
+  ],
   ["ai.sessions.days", "Days a session is kept", "0 keeps them for ever.", 90, 0],
   [
     "ai.idle_minutes",

@@ -27,7 +27,7 @@ import {
   methodHere,
   symbolPiece,
 } from "../core/agentPieces";
-import { agentPrefs, logs } from "../core/agentPrefs";
+import { agentPrefs, logs, teamsOn } from "../core/agentPrefs";
 import {
   type Account,
   accountFor,
@@ -48,11 +48,13 @@ import {
   talkTick,
   unqueue,
 } from "../core/agents";
+import { partOf, setLeads } from "../core/agentTeam";
 import {
   type Asked,
   type Did,
   lastPart,
   linesOf,
+  newsIn,
   type Piece,
   rootsOf,
   type Session,
@@ -77,6 +79,7 @@ import { Select } from "../kit/Select";
 import { Memory, ModelPick, Modes } from "./agentChoice";
 import { LogChips } from "./agentLogs";
 import { AgentMark } from "./agentMark";
+import { TeamPlan } from "./agentTeam";
 import { StillRuns } from "./agentTerminal";
 import { PieceChip } from "./agentWith";
 import { fileKind } from "./fileKinds";
@@ -105,10 +108,16 @@ export function Question(props: { q: Asked; chat: string; agent: string }) {
         <AgentMark agent={props.agent} size={15} />
         <span>
           <span class="strong">{nameOf(props.agent)}</span>{" "}
-          {props.q.ours ? "wants to use this app" : wantsTo(step()?.tool)}
+          {props.q.plan
+            ? "wants help from others"
+            : props.q.ours
+              ? "wants to use this app"
+              : wantsTo(step()?.tool)}
         </span>
       </p>
-      <pre class="agent-ask-what selectable">{what()}</pre>
+      <Show when={props.q.plan} fallback={<pre class="agent-ask-what selectable">{what()}</pre>}>
+        <TeamPlan chat={props.chat} title={props.q.title} />
+      </Show>
       <div class="agent-ask-foot">
         <For each={list()}>
           {(o) => (
@@ -522,6 +531,7 @@ export function Talk(props: { s?: Session }) {
   };
   const attached = () => logs()[id()] ?? [];
   followLogs();
+  const leads = () => (props.s ? !!props.s.team : !!draft().team);
   const whom = () => (props.s ? nameOf(props.s.agent) : agent()?.name);
   return (
     <div class="agent-talk" ref={box} onFocusIn={() => setWarm(true)}>
@@ -533,7 +543,7 @@ export function Talk(props: { s?: Session }) {
         {(q, i) => (
           <div class="agent-next">
             <Icon name="clock" size={13} />
-            <span class="grow truncate">{q}</span>
+            <span class="grow truncate">{newsIn(q) ? "It hears next what its team did" : q}</span>
             <button
               type="button"
               class="icon-btn"
@@ -724,6 +734,28 @@ export function Talk(props: { s?: Session }) {
             )}
           </Show>
           <Projects roots={roots()} fixed={props.s} set={setRoots} />
+          <Show when={(teamsOn() || leads()) && !(props.s && partOf(props.s.chat))}>
+            <button
+              type="button"
+              class="pick say-team"
+              classList={{ on: leads() }}
+              aria-pressed={leads()}
+              disabled={props.s?.running}
+              title={
+                props.s?.running
+                  ? "It works; once it is done"
+                  : leads()
+                    ? "It may hand parts of a big task to other agents, once you agree to the plan"
+                    : "Let it hand parts of a big task to other agents"
+              }
+              onClick={() =>
+                props.s ? void setLeads(props.s.chat, !leads()) : setDraft("", { team: !leads() })
+              }
+            >
+              <Icon name="team" size={13} />
+              <span class="truncate">Team</span>
+            </button>
+          </Show>
           <span class="grow" />
           <Show when={props.s}>{(s) => <Memory s={s()} />}</Show>
         </div>

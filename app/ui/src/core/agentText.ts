@@ -105,6 +105,8 @@ export interface Asked extends Base {
   by: string | null;
   /** About a tool of this app. */
   ours?: boolean;
+  /** Whether several agents shall work on this; the parts are in the team. */
+  plan?: boolean;
 }
 export interface Ended extends Base {
   kind: "ended";
@@ -134,6 +136,8 @@ export interface Session {
   created: number;
   used: number;
   parent: string | null;
+  /** It may hand parts of its task to other agents. */
+  team?: boolean;
   /** The person's own group of sessions of its project. */
   group?: string | null;
   at: Place | null;
@@ -157,6 +161,13 @@ export interface Session {
   note?: Note | null;
   spot?: At | null;
   rev: number;
+}
+
+const NEWS = "This is the IDE, not the person. News of your team:\n";
+/** What the app told the one that leads of its team, in place of the person. */
+export function newsIn(text: string): string | undefined {
+  if (!text.startsWith(NEWS)) return undefined;
+  return (text.slice(NEWS.length).split("\n\n")[0] ?? "").replace(/^- \S+ \((.*?)\) /gm, "$1 ");
 }
 
 /** What a session does now, or how it ended, in a word. */
@@ -195,7 +206,7 @@ export function lineOf(lines: readonly string[], a: Pick<At, "line" | "text">): 
 }
 
 export const lastPart = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-const nameAt = lastPart;
+export const nameAt = lastPart;
 
 const samePiece = (a: Piece, b: Piece) =>
   a.at?.kind === b.at?.kind &&

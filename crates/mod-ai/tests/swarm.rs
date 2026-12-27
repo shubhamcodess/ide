@@ -1,0 +1,309 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Several agents on one task (ADR-0115), through the kernel: the person
+//! agrees, each part has its own copy, and nothing reaches the person's
+//! branch before they say so.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use common::*;
+use core_kernel::Kernel;
+use serde_json::{Value, json};
+
+async fn lead(k: &Kernel, repo: &Path) -> String {
+    let q = json!({ "agent": "test", "root": repo, "team": true });
+    let c = call(k, "ai.chat.start", q).await;
+    c["chat"].as_str().unwrap().to_owned()
+}
+
+async fn use_tool(k: &Kernel, chat: &str, name: &str, args: Value) -> (String, bool) {
+    let q = json!({ "session": chat, "name": name, "arguments": args });
+    let v = call(k, "ai.tools.call", q).await;
+    (v["text"].as_str().unwrap().to_owned(), v["failed"] == true)
+}
+
+fn part(name: &str, brief: &str, after: &[&str]) -> Value {
+    json!({ "name": name, "title": format!("Do {name}"), "brief": brief, "after": after })
+}
+
+/// The part as the window sees it.
+async fn seen(k: &Kernel, name: &str) -> Value {
+    let t = call(k, "ai.team.list", json!({})).await;
+    let parts = t["teams"][0]["parts"].as_array().cloned();
+    parts
+        .into_iter()
+        .flatten()
+        .find(|p| p["name"] == name)
+        .unwrap_or_default()
+}
+
+async fn stands(k: &Kernel, name: &str, state: &str) -> Value {
+    for _ in 0..1000 {
+        let p = seen(k, name).await;
+        if p["state"] == state {
+            return p;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("{name} is not {state}: {}", seen(k, name).await);
+}
+
+/// Proposes parts; `before` may change the plan, then it is answered.
+async fn plan(k: &Kernel, chat: &str, parts: Value, change: Option<Value>, pick: &str) -> String {
+    let handle = k.handle();
+    let args = json!({ "goal": "Tax and fees", "parts": parts });
+    let q = json!({ "session": chat, "name": "propose_plan", "arguments": args });
+    let work =
+        tokio::spawn(async move { handle.plugins().invoke("ai.tools.call", q).await.unwrap() });
+    let q = wait_for("the plan", || async {
+        assert!(!work.is_finished(), "it did not ask");
+        let q = call(k, "ai.chat.questions", json!({ "chat": chat })).await;
+        q["questions"].as_array().unwrap().first().cloned()
+    })
+    .await;
+    assert_eq!(q["tool_call"]["plan"], true);
+    if let Some(c) = change {
+        call(k, "ai.team.change", c).await;
+    }
+    call(
+        k,
+        "ai.chat.answer",
+        json!({ "id": q["id"], "option": pick }),
+    )
+    .await;
+    work.await.unwrap()["text"].as_str().unwrap().to_owned()
+}
+
+fn setup(base: &Path, extra: &str) -> PathBuf {
+    policy(base, 0, extra);
+    let dir = repo(base, "shop");
+    commit(&dir, "Fee.java", "class Fee {}\n", "fee");
+    commit(&dir, "Vat.kt", "class Vat\n", "vat");
+    dir
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parts_are_done_apart_and_brought_in_by_the_person() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let dir = setup(&base, "");
+    let k = start(&base).await;
+    me(&k, &dir).await;
+
+    // Without the switch there are no such tools.
+    let c = call(&k, "ai.chat.start", json!({ "agent": "test", "root": dir })).await;
+    let plain = c["chat"].as_str().unwrap();
+    let (text, failed) = use_tool(&k, plain, "check_workers", json!({})).await;
+    assert!(failed && text.contains("does not lead"), "{text}");
+    let has = |l: &Value| l.to_string().contains("propose_plan");
+    let list = json!({ "session": plain });
+    assert!(!has(&call(&k, "ai.tools.list", list.clone()).await));
+    call(&k, "ai.team.switch", json!({ "chat": plain, "on": true })).await;
+    assert!(has(&call(&k, "ai.tools.list", list).await));
+
+    let chat = lead(&k, &dir).await;
+    let bad = json!({ "goal": "x", "parts": [part("a", "x", &["b"]), part("b", "x", &["a"])] });
+    let (text, failed) = use_tool(&k, &chat, "propose_plan", bad).await;
+    assert!(failed && text.contains("circle"), "{text}");
+    let text = plan(
+        &k,
+        &chat,
+        json!([part("no", "x", &[])]),
+        None,
+        "reject_once",
+    )
+    .await;
+    assert!(text.contains("does not want"), "{text}");
+    assert_eq!(
+        call(&k, "ai.team.list", json!({})).await["teams"],
+        json!([])
+    );
+
+    write(&dir, "notes.txt", "mine\n");
+    let parts = json!([
+        part("vat", "put Vat.kt: class Vat(val rate: Int)", &["fee"]),
+        part("fee", "put Fee.java: class Fee { int cents; }", &[]),
+        part("docs", "put README.md: more", &[]),
+    ]);
+    let without = json!({ "chat": chat, "part": "docs", "leave_out": true });
+    let text = plan(&k, &chat, parts, Some(without), "allow_once").await;
+    assert!(text.contains("2 of 3"), "{text}");
+    let vat = stands(&k, "vat", "done").await;
+    let fee = seen(&k, "fee").await;
+    assert_eq!(fee["state"], "done", "{fee}");
+    assert_eq!(fee["note"], Value::Null, "{fee}");
+    assert_eq!(seen(&k, "docs").await, Value::Null);
+
+    // Each on its own branch, the later one with the work of the first.
+    let of = |p: &Value, f: &str| {
+        let b = p["branch"].as_str().unwrap();
+        git(&dir, &["show", &format!("{b}:{f}")])
+    };
+    assert!(of(&fee, "Fee.java").contains("cents"));
+    assert!(!of(&fee, "Vat.kt").contains("rate"));
+    assert!(of(&vat, "Fee.java").contains("cents") && of(&vat, "Vat.kt").contains("rate"));
+    assert!(
+        !std::fs::read_to_string(dir.join("Vat.kt"))
+            .unwrap()
+            .contains("rate")
+    );
+    // What is a part's own begins after the parts before it.
+    let own = format!(
+        "{}..{}",
+        vat["base"].as_str().unwrap(),
+        vat["branch"].as_str().unwrap()
+    );
+    assert_eq!(git(&dir, &["diff", "--name-only", &own]).trim(), "Vat.kt");
+    let l = call(&k, "ai.chat.list", json!({})).await;
+    let worker = l["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["chat"] == vat["chat"]);
+    assert_eq!(worker.unwrap()["parent"], json!(chat));
+    let on = json!({ "chat": vat["chat"], "on": true });
+    assert!(err(&k, "ai.team.switch", on).await.contains("for another"));
+
+    // The lead hears of it by itself and can read what came of it.
+    wait_for("the news", || async {
+        let t = call(&k, "ai.chat.transcript", json!({ "chat": chat })).await;
+        let t = t["text"].as_str().unwrap().to_owned();
+        (t.contains("News of your team") && t.contains("Heard.")).then_some(())
+    })
+    .await;
+    let (text, failed) = use_tool(&k, &chat, "get_result", json!({ "part": "vat" })).await;
+    assert!(
+        !failed && text.contains("I did my part.") && text.contains("Vat.kt"),
+        "{text}"
+    );
+
+    // Sent back once more: the work goes on in the same copy.
+    let at = fee["dir"].as_str().unwrap();
+    let more = format!("Again:\nput {at}/Fee.java: class Fee {{ long cents; }}");
+    let again = json!({ "part": "fee", "text": more });
+    let (text, failed) = use_tool(&k, &chat, "message_worker", again).await;
+    assert!(!failed, "{text}");
+    wait_for("the change", || async {
+        of(&fee, "Fee.java").contains("long").then_some(())
+    })
+    .await;
+    stands(&k, "fee", "done").await;
+
+    // Brought in one after the other; the person's own change stays.
+    let q = json!({ "chat": chat, "part": "vat" });
+    call(&k, "ai.team.bring", q).await;
+    assert!(
+        std::fs::read_to_string(dir.join("Vat.kt"))
+            .unwrap()
+            .contains("rate")
+    );
+    let q = json!({ "chat": chat, "part": "fee", "uncommitted": true });
+    let before = git(&dir, &["rev-parse", "HEAD"]);
+    call(&k, "ai.team.bring", q).await;
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), before);
+    assert!(
+        std::fs::read_to_string(dir.join("Fee.java"))
+            .unwrap()
+            .contains("long")
+    );
+    assert!(dir.join("notes.txt").exists());
+    let fee = seen(&k, "fee").await;
+    assert_eq!(
+        (&fee["state"], &fee["dir"]),
+        (&json!("brought"), &Value::Null),
+        "{fee}"
+    );
+    assert_eq!(git(&dir, &["worktree", "list"]).lines().count(), 1);
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_goes_wrong_is_said_and_a_restart_spends_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let rules = "[settings.git.commit_rules]\ntitle = \"{branch.ticket}: {summary}\"\n\
+                 summary_source = [\"summary\", \"diff.summary\"]\nticket_pattern = \"[A-Z]+-\\\\d+\"\n\
+                 require_ticket = true\nenforce = true\n";
+    let dir = setup(&base, rules);
+    git(&dir, &["checkout", "-q", "-b", "feature/ABC-12-tax"]);
+    let k = start(&base).await;
+    me(&k, &dir).await;
+    let chat = lead(&k, &dir).await;
+    let parts = json!([
+        part("one", "put Fee.java: class Fee { int a; }", &[]),
+        part("two", "put Fee.java: class Fee { int b; }", &[]),
+        part("both", "put Vat.kt: class Vat(val x: Int)", &["one", "two"]),
+        part("bad", "\ncrash\n", &[]),
+        part("long", "\nhang\n", &[]),
+    ]);
+    plan(&k, &chat, parts, None, "allow_once").await;
+    let one = stands(&k, "one", "done").await;
+    // The message follows the rules of the repository.
+    let title = git(
+        &dir,
+        &["log", "-1", "--format=%s", one["branch"].as_str().unwrap()],
+    );
+    assert_eq!(title.trim(), "ABC-12: Do one");
+    let both = stands(&k, "both", "failed").await;
+    assert!(
+        both["note"].as_str().unwrap().contains("same lines"),
+        "{both}"
+    );
+    // It is taken back whole: neither a copy nor half a merge is left.
+    assert_eq!(both["dir"], Value::Null, "{both}");
+    let kept = format!("{}:Fee.java", both["branch"].as_str().unwrap());
+    assert!(git(&dir, &["show", &kept]).contains("int a"));
+    let bad = stands(&k, "bad", "failed").await;
+    assert!(
+        bad["note"].as_str().unwrap().contains("out of luck"),
+        "{bad}"
+    );
+    let long = stands(&k, "long", "works").await;
+    assert!(
+        err(&k, "ai.team.bring", json!({ "chat": chat, "part": "long" }))
+            .await
+            .contains("not done")
+    );
+    // Both changed the same line: the person solves it, the branch stays.
+    let bring = |part: &str| json!({ "chat": chat, "part": part });
+    call(&k, "ai.team.bring", bring("one")).await;
+    let r = call(&k, "ai.team.bring", bring("two")).await;
+    assert_eq!(r["stopped"], true, "{r}");
+    let two = seen(&k, "two").await;
+    assert_eq!(two["state"], "done");
+    assert!(two["note"].as_str().unwrap().contains("conflicts"), "{two}");
+    git(&dir, &["checkout", "--theirs", "Fee.java"]);
+    git(&dir, &["commit", "-qam", "ABC-12: both"]);
+    call(&k, "ai.team.drop", bring("two")).await;
+    let copy = PathBuf::from(long["dir"].as_str().unwrap());
+    write(&copy, "Half.kt", "class Half\n");
+    k.shutdown().await.unwrap();
+
+    let k = start(&base).await;
+    let long = stands(&k, "long", "stopped").await;
+    assert!(long["note"].as_str().unwrap().contains("closed"), "{long}");
+    assert!(
+        copy.join("Half.kt").exists(),
+        "half a work is not thrown away"
+    );
+    let on = json!({ "chat": chat, "part": "long", "text": "Again: enough" });
+    call(&k, "ai.team.go_on", on).await;
+    stands(&k, "long", "done").await;
+
+    // Put away: the copy goes, the branch keeps all of it.
+    call(&k, "ai.team.drop", json!({ "chat": chat, "part": "long" })).await;
+    assert!(!copy.exists());
+    let half = format!("{}:Half.kt", long["branch"].as_str().unwrap());
+    assert_eq!(git(&dir, &["show", &half]), "class Half\n");
+
+    // Gone with its lead.
+    call(&k, "ai.chat.end", json!({ "chat": chat })).await;
+    assert_eq!(
+        call(&k, "ai.team.list", json!({})).await["teams"],
+        json!([])
+    );
+    assert_eq!(git(&dir, &["worktree", "list"]).lines().count(), 1);
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    k.shutdown().await.unwrap();
+}

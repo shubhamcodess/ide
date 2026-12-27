@@ -1383,6 +1383,108 @@ section.live,
   width: 24px;
   height: 24px;
 }
+/* ---- A team of agents: its plan, and how each part stands */
+.team-plan {
+  max-height: 260px;
+  margin: var(--sp-3) 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.team-plan li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0 var(--sp-2);
+  align-items: start;
+  padding: var(--sp-2) 0;
+}
+.team-plan li + li {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.team-plan summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: 26px;
+  cursor: default;
+  list-style: none;
+}
+.team-plan summary::-webkit-details-marker {
+  display: none;
+}
+.team-plan summary > .icon {
+  flex: none;
+  color: var(--c-fg-3);
+  transform: rotate(-90deg);
+}
+.team-plan details[open] > summary > .icon {
+  transform: none;
+}
+.team-brief {
+  margin: 0 0 var(--sp-2);
+  padding-left: calc(12px + var(--sp-3));
+  color: var(--c-fg-2);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.team-when {
+  grid-column: 1 / -1;
+  padding-left: calc(12px + var(--sp-3));
+}
+.team-when,
+.team-say {
+  color: var(--c-fg-3);
+}
+.team-plan .agent-mark,
+.team-plan .mark {
+  margin-right: var(--sp-1);
+}
+.say-team {
+  gap: var(--sp-2);
+}
+.team-say {
+  margin: var(--sp-3) 0 0;
+  line-height: 1.5;
+}
+.team-word {
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+}
+.team-word.done {
+  color: var(--c-ok);
+}
+.team-word.failed {
+  color: var(--c-danger);
+}
+.team-word.asks {
+  color: var(--c-warn);
+}
+.team-word:is(.brought, .dropped) {
+  color: var(--c-fg-3);
+}
+.team-news {
+  display: flex;
+  gap: var(--sp-3);
+  margin: var(--sp-4) 0;
+  color: var(--c-fg-3);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.team-news > .icon {
+  flex: none;
+  margin-top: 2px;
+}
+.team-part .btn {
+  flex: none;
+}
+.say-team {
+  color: var(--c-fg-3);
+}
+.say-team.on {
+  color: var(--c-accent);
+}
 /* Whether it is new or gone, in a word. */
 .agent-fate {
   color: var(--c-fg-3);

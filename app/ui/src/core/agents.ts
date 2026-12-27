@@ -19,8 +19,10 @@ import {
   nowUsed,
   setLogs,
   setSessionAt,
+  teamsOn,
   workShown,
 } from "./agentPrefs";
+import { partOf } from "./agentTeam";
 import {
   type Asked,
   type By,
@@ -217,7 +219,12 @@ const seen = () => !!document.querySelector(".agents-view")?.getClientRects().le
 /** An agent that waits, or is done, while one looks elsewhere. */
 function tell(c: Session) {
   const p = agentPrefs();
-  const near = seen() && panes().includes(c.chat) && document.visibilityState === "visible";
+  // A part of a team is told by the team, above the box of the one that leads.
+  const lead = partOf(c.chat) && c.parent;
+  const near =
+    seen() &&
+    panes().some((x) => x === c.chat || (!!lead && x === lead)) &&
+    document.visibilityState === "visible";
   // The list and the start tell it already; a notice would only lie over the box.
   const told = isHere(c) && document.querySelector(".agents-rail, .agents-place .live");
   if (told && document.visibilityState === "visible") return;
@@ -225,7 +232,7 @@ function tell(c: Session) {
   const show = { label: "Show", run: () => openSession(c.chat) };
   if (c.state === "asks" && p.tell_asks)
     notify({ text: `${c.title}: ${c.asks[0]?.title ?? "it has a question"}`, actions: [show] });
-  else if (c.state === "done" && p.tell_done)
+  else if (c.state === "done" && p.tell_done && !lead)
     notify({ kind: "success", text: `${c.title}: done.`, actions: [show] });
   else if (c.state === "failed")
     notify({ kind: "error", text: `${c.title}: ${c.error ?? "it failed"}`, actions: [show] });
@@ -443,6 +450,8 @@ export interface Draft {
   root?: string;
   also?: string[];
   agent?: string;
+  /** It may hand parts of its task to other agents. */
+  team?: boolean;
 }
 const EMPTY: Draft = { text: "", pieces: [], pictures: [] };
 const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
@@ -636,6 +645,7 @@ export async function start(q: {
   agent?: string;
   at?: Place;
   logs?: AgentLog[];
+  team?: boolean;
 }): Promise<string | null> {
   if (!accounts()) await loadAccounts().catch(() => undefined);
   const root = q.root || folderHere();
@@ -662,6 +672,7 @@ export async function start(q: {
         also: q.also ?? [],
         workspace: ws()?.root,
         at: q.at,
+        team: !!q.team && teamsOn(),
         text: q.text,
         pieces: q.pieces ?? [],
         pictures: q.pictures ?? [],

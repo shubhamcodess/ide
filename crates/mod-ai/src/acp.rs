@@ -1051,6 +1051,7 @@ impl Agent {
             c.about.session = Some(session.clone());
             c.about.fork = None;
             c.about.instructed = false;
+            c.about.team_told = false;
             c.about.told.clear();
             c.carry = (c.about.turns > 0).then(|| c.transcript(CARRY));
         });
@@ -1195,6 +1196,9 @@ impl Agent {
                 }
                 if !c.about.instructed && !c.instructions.trim().is_empty() {
                     add(format!("{RULES} (from the user's organisation, workspace and repository; follow them):\n\n{}", c.instructions));
+                }
+                if c.about.team && !std::mem::replace(&mut c.about.team_told, true) {
+                    add(format!("{RULES} (from the IDE):\n\n{}", crate::swarm::LEADS));
                 }
                 for text in from_hooks {
                     add(format!("{RULES} (from a hook of the user):\n\n{text}"));

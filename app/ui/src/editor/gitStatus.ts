@@ -36,6 +36,9 @@ export const BUILD = /(^|\/)(target|build|out|bin|dist|node_modules|\.gradle)\//
 /** The folder of a pull request opened to read (ADR-0058). */
 export const COPY = /\.worktrees[\\/]pr-\d+[\\/]?$/;
 
+/** The copy an agent of a team works in (ADR-0115): it is seen with its team. */
+const PART = /\.worktrees[\\/]agents-[^\\/]*-\d+[\\/]?$/;
+
 /** The clean ones of the last look: nothing to show, but their server may go on. */
 const [calm, setCalm] = createSignal<string[]>([]);
 
@@ -45,7 +48,9 @@ export async function workIn(w: { root: string; space?: string | null }): Promis
   const found = w.space
     ? await call<{ repos: RepoState[] }>("repo.dashboard", { ws: w.space }, 60_000)
     : await call<{ repos: RepoState[] }>("repo.scan", { path: w.root }, 60_000);
-  const all = found.repos.flatMap((r) => r.worktrees);
+  const all = found.repos
+    .flatMap((r) => r.worktrees)
+    .filter((c) => !PART.test(c.path) || c.path === w.root);
   const busy = all.filter(
     ({ status: s, path }) =>
       s.dirty || s.ahead || s.behind || s.unpushed || (s.exists !== false && COPY.test(path)),

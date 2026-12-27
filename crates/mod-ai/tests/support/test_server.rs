@@ -318,6 +318,49 @@ fn acp() {
                             json!({"sessionUpdate":"cursor_update","cursorId":format!("before:{text}"),"capabilities":{"fork":{}}}),
                         );
                     }
+                    // An agent of a team: lines `put <file>: <text>` are done,
+                    // `hang` never ends, `crash` fails.
+                    let part = text.starts_with("You are one of several agents");
+                    if part || text.starts_with("This is the IDE") || text.starts_with("Again:") {
+                        let own = text.split_once("repository of your own: ");
+                        let dir = own
+                            .and_then(|(_, t)| t.split_once(" (branch"))
+                            .map_or("", |(d, _)| d);
+                        for l in text.lines().filter_map(|l| l.strip_prefix("put ")) {
+                            let (file, what) = l.split_once(": ").unwrap();
+                            std::fs::write(
+                                std::path::Path::new(dir).join(file),
+                                format!("{what}\n"),
+                            )
+                            .unwrap();
+                        }
+                        if text.contains("\nhang\n") {
+                            while !cancelled.lock().unwrap().remove(&session) {
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            send_line(
+                                &out,
+                                &json!({"jsonrpc":"2.0","id":msg["id"],"result":{"stopReason":"cancelled"}}),
+                            );
+                            return;
+                        }
+                        if text.contains("\ncrash\n") {
+                            send_line(
+                                &out,
+                                &json!({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-32000 - 1,"message":"out of luck"}}),
+                            );
+                            return;
+                        }
+                        let said = if part { "I did my part." } else { "Heard." };
+                        update(
+                            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":said}}),
+                        );
+                        send_line(
+                            &out,
+                            &json!({"jsonrpc":"2.0","id":msg["id"],"result":{"stopReason":"end_turn"}}),
+                        );
+                        return;
+                    }
                     if text.contains("write") {
                         let root = text.split_whitespace().last().unwrap().to_owned();
                         let call = json!({"toolCallId":"t1","title":"Write out.txt","kind":"edit","status":"pending"});

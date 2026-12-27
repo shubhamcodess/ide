@@ -41,6 +41,7 @@ class Daemon {
   only = false;
   inside = false;
   settings: Record<string, unknown> = {};
+  teams: P[] = [];
   rev = 1;
   of = (command: string) => this.asked.filter(([c]) => c === command).map(([, p]) => p);
   chat(more: P) {
@@ -240,6 +241,28 @@ class Daemon {
                 ]
               : [],
         };
+      case "ai.team.list":
+        return { teams: this.teams };
+      case "ai.team.switch":
+        this.tell(String(p.chat), { team: p.on });
+        return { teams: this.teams };
+      case "ai.team.change": {
+        const parts = this.teams[0]?.parts as P[];
+        const at = parts.findIndex((x) => x.name === p.part);
+        if (p.leave_out) parts.splice(at, 1);
+        else Object.assign(parts[at] as P, { agent: p.agent });
+        return { teams: this.teams };
+      }
+      case "ai.team.bring":
+      case "ai.team.go_on":
+      case "ai.team.stop":
+      case "ai.team.drop": {
+        const part = (this.teams[0]?.parts as P[]).find((x) => x.name === p.part);
+        const to = { bring: "brought", go_on: "works", stop: "stopped", drop: "dropped" };
+        if (part) part.state = to[command.slice(8) as keyof typeof to];
+        this.event("ai.team.changed", { chat: "c1" });
+        return command === "ai.team.bring" ? {} : { teams: this.teams };
+      }
       case "ai.chat.keep":
       case "ai.chat.undo":
         if (p.path && this.also.length) {
@@ -1032,4 +1055,110 @@ test("each changed file is kept or undone where it stands, and the settings are 
   await page.keyboard.press("Escape");
   await page.locator(".agent-head").getByRole("button", { name: "Agent settings" }).click();
   await expect(page.getByRole("heading", { name: "Agents", exact: true }).first()).toBeVisible();
+});
+
+test("a session leads a team: the plan is agreed to, and its parts are brought in", async ({
+  page,
+}) => {
+  const daemon = new Daemon();
+  daemon.changed = false;
+  const part = (name: string, title: string, more: P = {}) => ({
+    ...{ name, title, brief: `Change ${name}.`, root: "/pretend/shop", after: [], agent: "claude" },
+    ...{ state: "planned", chat: null, dir: null, branch: null, note: null },
+    ...more,
+  });
+  daemon.teams = [
+    {
+      chat: "c1",
+      goal: "Tax and fees",
+      parts: [
+        part("fee", "Count fees in Java"),
+        part("vat", "Count tax in Kotlin", { after: ["fee"] }),
+        part("docs", "Write it down"),
+      ],
+    },
+  ];
+  daemon.chat({
+    title: "Tax and fees",
+    state: "asks",
+    running: true,
+    team: true,
+    asks: [
+      {
+        ...{ kind: "asked", n: 3, at: 3, until: null, rev: 3, id: "q1", call: "t1" },
+        ...{ title: "Let 3 agents work on this?", ours: true, plan: true, answer: null, by: null },
+        options: [
+          { optionId: "allow_once", name: "Start", kind: "allow_once" },
+          { optionId: "reject_once", name: "Not like this", kind: "reject_once" },
+        ],
+      },
+    ],
+  });
+  await openWith(page, daemon);
+  // Where all sessions are seen it is not agreed to unread.
+  await expect(page.locator(".live-card").getByRole("button", { name: "Start" })).toHaveCount(0);
+  await page.getByRole("button", { name: "See the plan" }).click();
+
+  const plan = page.getByRole("group", { name: "The agent asks" });
+  await expect(plan.getByText("Let 3 agents work on this?")).toBeVisible();
+  await expect(plan.getByText("After Count fees in Java")).toBeVisible();
+  await plan.getByText("Count fees in Java", { exact: true }).click();
+  await expect(plan.getByText("Change fee.")).toBeVisible();
+  await plan.getByRole("button", { name: "Who does Count tax in Kotlin" }).click();
+  await page.getByRole("menuitemradio", { name: /Claude, company/ }).click();
+  await expect.poll(() => daemon.of("ai.team.change")).toEqual([
+    { chat: "c1", part: "vat", agent: "claude-company" },
+  ]);
+  await plan.getByRole("button", { name: "Leave out Write it down" }).click();
+  await expect(plan.getByText("Write it down")).toHaveCount(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/team-plan.png` });
+  await plan.getByRole("button", { name: "Start" }).click();
+  await expect(plan).toHaveCount(0);
+
+  daemon.chat({ title: "Count tax", parent: "c1", state: "works", running: true });
+  daemon.teams = [
+    {
+      chat: "c1",
+      goal: "Tax and fees",
+      parts: [
+        part("fee", "Count fees in Java", { state: "done", chat: "c9", branch: "agents/fee-1" }),
+        part("vat", "Count tax in Kotlin", { state: "works", chat: "c2", branch: "agents/vat-1" }),
+        part("docs", "Write it down", { state: "failed", chat: "c8", note: "Out of luck" }),
+      ],
+    },
+  ];
+  daemon.event("ai.team.changed", { chat: "c1" });
+  const team = page.getByRole("region", { name: "The team" });
+  await expect(team.getByText("1 at work, 1 failed, 1 ready to bring in")).toBeVisible();
+  await expect(team.getByText("Out of luck")).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/team.png` });
+  await team.getByRole("button", { name: "Go on" }).click();
+  await expect.poll(() => daemon.of("ai.team.go_on")).toEqual([{ chat: "c1", part: "docs" }]);
+  await team.getByRole("button", { name: "Bring in", exact: true }).click();
+  await expect.poll(() => daemon.of("ai.team.bring")).toEqual([
+    { chat: "c1", part: "fee", uncommitted: false },
+  ]);
+  await expect(team.getByText("brought in", { exact: true })).toBeVisible();
+
+  // What the app told the one that leads does not look like the person's words.
+  daemon.steps.c1 = [
+    {
+      ...{ kind: "said", who: "person", n: 9, at: 9, until: 9, rev: ++daemon.rev },
+      text: "This is the IDE, not the person. News of your team:\n- fee (Count fees in Java) is done\n\nRead each.",
+    },
+  ];
+  daemon.tell("c1", {});
+  await expect(page.getByText("Count fees in Java is done", { exact: true })).toBeVisible();
+  await expect(page.getByText("Read each.")).toHaveCount(0);
+
+  // To the one at work, and back to the one that leads.
+  await team.getByRole("button", { name: "Open the session of Count tax in Kotlin" }).click();
+  await expect(page.getByRole("heading", { name: "Count tax" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Team", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await expect(team).toBeVisible();
+
+  // The switch, for a session that is there already.
+  await page.getByRole("button", { name: "Team", exact: true, pressed: true }).click();
+  await expect.poll(() => daemon.of("ai.team.switch")).toEqual([{ chat: "c1", on: false }]);
 });

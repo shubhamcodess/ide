@@ -82,6 +82,13 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.cancel",
     "ai.chat.end",
     "ai.chat.list",
+    "ai.team.list",
+    "ai.team.switch",
+    "ai.team.change",
+    "ai.team.go_on",
+    "ai.team.stop",
+    "ai.team.bring",
+    "ai.team.drop",
     "ai.commit.draft",
     "ai.commit.stop",
     "ai.git.plan",
@@ -186,12 +193,13 @@ const SUMMARY_TIMEOUT: Duration = Duration::from_secs(120);
 /// What is being asked, by repository, to stop it.
 type Halts = HashMap<PathBuf, Arc<tokio::sync::Notify>>;
 
-struct Inner {
+pub(crate) struct Inner {
+    pub(crate) teams: crate::swarm::Teams,
     ctx: OnceLock<ModuleContext>,
     copilot: tokio::sync::Mutex<Option<Arc<copilot::Server>>>,
     agents: Mutex<HashMap<String, Arc<Agent>>>,
     agent_start: tokio::sync::Mutex<()>,
-    store: Arc<Store>,
+    pub(crate) store: Arc<Store>,
     getting: tokio::sync::Mutex<()>,
     /// Choices and commands of a new session, by account, folder and model.
     offers: Mutex<Option<std::collections::BTreeMap<String, Value>>>,
@@ -202,7 +210,7 @@ struct Inner {
     asking: tokio::sync::Mutex<()>,
     plans: Plans,
     /// Questions about tools of the IDE.
-    asks: Asks,
+    pub(crate) asks: Asks,
     /// Commit messages being written, by repository, to stop them.
     drafts: Mutex<Halts>,
     /// Plans being thought of, the same way.
@@ -246,6 +254,7 @@ impl Default for AiModule {
     fn default() -> Self {
         Self {
             inner: Arc::new(Inner {
+                teams: crate::swarm::Teams::default(),
                 ctx: OnceLock::new(),
                 copilot: tokio::sync::Mutex::new(None),
                 agents: Mutex::new(HashMap::new()),
@@ -331,41 +340,50 @@ struct AgentParams {
     method: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct ChatStart {
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ChatStart {
     #[serde(default)]
-    agent: Option<String>,
-    root: PathBuf,
+    pub(crate) agent: Option<String>,
+    pub(crate) root: PathBuf,
+    /// It may lead other agents.
+    #[serde(default)]
+    pub(crate) team: bool,
     /// Folders it works in besides `root`.
     #[serde(default)]
-    also: Vec<PathBuf>,
+    pub(crate) also: Vec<PathBuf>,
     #[serde(default)]
-    workspace: Option<PathBuf>,
+    pub(crate) workspace: Option<PathBuf>,
     /// Session-layer instructions.
     #[serde(default)]
-    instructions: Option<String>,
+    pub(crate) instructions: Option<String>,
     #[serde(default)]
-    title: Option<String>,
+    pub(crate) title: Option<String>,
     /// The session that starts this one.
     #[serde(default)]
-    parent: Option<String>,
+    pub(crate) parent: Option<String>,
     /// The lines it is about.
     #[serde(default)]
-    at: Option<Place>,
+    pub(crate) at: Option<Place>,
     /// Choices, by id or category.
     #[serde(default)]
-    options: std::collections::BTreeMap<String, Value>,
+    pub(crate) options: std::collections::BTreeMap<String, Value>,
     /// The first words. With them the call returns at once and everything
     /// else, errors too, is told by `ai.chat.watch`.
     #[serde(default)]
-    text: Option<String>,
+    pub(crate) text: Option<String>,
     #[serde(default)]
-    pieces: Vec<Piece>,
+    pub(crate) pieces: Vec<Piece>,
     #[serde(default)]
-    pictures: Vec<Picture>,
+    pub(crate) pictures: Vec<Picture>,
     /// Logs it may read from its first words on.
     #[serde(default)]
-    logs: Vec<Named>,
+    pub(crate) logs: Vec<Named>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TeamSwitch {
+    chat: String,
+    on: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -647,7 +665,7 @@ impl Inner {
         (mb > 0).then(|| mb.saturating_mul(1024 * 1024))
     }
 
-    fn agent_provider(ctx: &ModuleContext, id: &str) -> Result<Provider, PluginError> {
+    pub(crate) fn agent_provider(ctx: &ModuleContext, id: &str) -> Result<Provider, PluginError> {
         providers::agents(|k| ctx.setting(k))
             .into_iter()
             .find(|p| p.id == id)
@@ -769,13 +787,13 @@ impl Inner {
     }
 
     /// The process that holds a session, if it runs.
-    fn chat_agent(&self, chat: &str) -> Result<Option<Arc<Agent>>, PluginError> {
+    pub(crate) fn chat_agent(&self, chat: &str) -> Result<Option<Arc<Agent>>, PluginError> {
         let id = self.store.need(chat, |c| c.about.agent.clone())?;
         Ok(lock(&self.agents).get(&id).cloned())
     }
 
     /// Refuses an account outside of the places it is meant for.
-    async fn check_place(
+    pub(crate) async fn check_place(
         ctx: &ModuleContext,
         provider: &Provider,
         root: &Path,
@@ -788,7 +806,9 @@ impl Inner {
             .as_ref()
             .and_then(|w| w["repo"].as_str())
             .and_then(|r| r.split('/').next());
-        if providers::fits(&provider.only_in, root, owner) {
+        // A copy of a repository is where its repository is.
+        let home = crate::swarm::home_of(root);
+        if providers::fits(&provider.only_in, home.as_deref().unwrap_or(root), owner) {
             return Ok(());
         }
         Err(fail(format!(
@@ -1049,7 +1069,11 @@ impl Inner {
         Ok(json!({ "said": said, "files": files }))
     }
 
-    async fn start_chat(&self, ctx: &ModuleContext, q: ChatStart) -> Result<Value, PluginError> {
+    pub(crate) async fn start_chat(
+        &self,
+        ctx: &ModuleContext,
+        q: ChatStart,
+    ) -> Result<Value, PluginError> {
         let id = q
             .agent
             .or_else(|| {
@@ -1092,6 +1116,7 @@ impl Inner {
                 created: now(),
                 used: now(),
                 parent: q.parent,
+                team: q.team && serve::group_on(ctx, crate::tools::TEAM),
                 at: q.at,
                 want,
                 ..About::default()
@@ -1107,8 +1132,15 @@ impl Inner {
         }))
     }
 
+    /// Whether one more session may work now.
+    pub(crate) fn room(&self, ctx: &ModuleContext) -> bool {
+        let most = ctx.setting(AT_ONCE).and_then(|v| v.as_u64());
+        let most = most.filter(|n| *n > 0).unwrap_or(DEFAULT_AT_ONCE);
+        (self.store.running() as u64) < most
+    }
+
     /// Takes a session for a turn; an old one is made ready first.
-    fn take(&self, ctx: &ModuleContext, chat: &str) -> Result<(), PluginError> {
+    pub(crate) fn take(&self, ctx: &ModuleContext, chat: &str) -> Result<(), PluginError> {
         let most = ctx
             .setting(AT_ONCE)
             .and_then(|v| v.as_u64())
@@ -1307,14 +1339,14 @@ impl Inner {
     }
 
     /// Turns that nobody waits for: this one and those that queue behind it.
-    fn go(self: &Arc<Self>, ctx: &ModuleContext, chat: String, say: Say) {
+    pub(crate) fn go(self: &Arc<Self>, ctx: &ModuleContext, chat: String, say: Say) {
         let (me, ctx) = (Arc::clone(self), ctx.clone());
         tokio::spawn(async move {
             let mut next = Some(say);
             while let Some(say) = next.take() {
                 if let Err(e) = me.turn(&ctx, &chat, &say).await {
                     tracing::info!(error = %e, "a turn of an agent failed");
-                    return;
+                    break;
                 }
                 next = me
                     .store
@@ -1328,6 +1360,7 @@ impl Inner {
                     })
                     .flatten();
             }
+            me.rested(&ctx, &chat).await;
         });
     }
 
@@ -1360,7 +1393,7 @@ impl Inner {
         *lock(&self.watcher) = Some(work);
     }
 
-    fn cancel(&self, chat: &str) -> Result<Value, PluginError> {
+    pub(crate) fn cancel(&self, chat: &str) -> Result<Value, PluginError> {
         let back: Vec<Say> = self
             .store
             .with(chat, |c, _| {
@@ -2761,6 +2794,7 @@ impl Module for AiModule {
                     "ai.plan.*",
                     "ai.terminal.asked",
                     "ai.suggest.taken",
+                    "ai.team.changed",
                 ]),
             },
         }
@@ -2769,6 +2803,10 @@ impl Module for AiModule {
     async fn activate(&self, ctx: &ModuleContext) -> Result<(), PluginError> {
         ctx.check_process()?;
         let _ = self.inner.ctx.set(ctx.clone());
+        self.inner
+            .teams
+            .closing
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         if ctx.setting(KEEP) != Some(Value::Bool(false))
             && let Some(dir) = ctx.data_dir("agents")
         {
@@ -2776,6 +2814,7 @@ impl Module for AiModule {
             self.inner
                 .store
                 .begin(dir.join("sessions"), days.unwrap_or(DEFAULT_DAYS));
+            self.inner.teams.begin(dir.join("teams"));
             self.inner
                 .past
                 .begin(dir, days.unwrap_or(DEFAULT_DAYS), now());
@@ -2907,7 +2946,7 @@ impl Module for AiModule {
             "ai.terminal.lent" => Ok(inner.asks.logs.lent()),
             "ai.tools.call" => {
                 let was = inner.asks.logs.all();
-                let v = serve::call(ctx, &inner.store, &inner.asks, params(p)?).await;
+                let v = serve::call(inner, ctx, params(p)?).await;
                 // What it has read is not new any more.
                 if inner.asks.logs.all() != was {
                     inner.asks.logs.told(ctx);
@@ -3041,7 +3080,9 @@ impl Module for AiModule {
                     return Ok(json!({ "queued": waits }));
                 }
                 inner.take(ctx, &q.chat)?;
-                inner.turn(ctx, &q.chat, &q.say).await
+                let r = inner.turn(ctx, &q.chat, &q.say).await;
+                inner.rested(ctx, &q.chat).await;
+                r
             }
             "ai.chat.watch" => {
                 let q: Watch = params(p)?;
@@ -3159,6 +3200,7 @@ impl Module for AiModule {
                 if let Ok(Some(a)) = inner.chat_agent(&q.chat) {
                     a.end(&q.chat);
                 }
+                inner.team_forget(ctx, &q.chat).await;
                 inner.asks.forget(&inner.store, &q.chat);
                 for id in inner.asks.opened(&q.chat) {
                     let _ = ctx.invoke("terminal.close", json!({ "id": id })).await;
@@ -3167,6 +3209,16 @@ impl Module for AiModule {
                 Ok(json!({ "ended": inner.store.forget(&q.chat) }))
             }
             "ai.chat.list" => Ok(json!({ "chats": inner.store.list() })),
+            "ai.team.list" => Ok(inner.teams_shown()),
+            "ai.team.switch" => {
+                let q: TeamSwitch = params(p)?;
+                inner.team_switch(ctx, &q.chat, q.on)
+            }
+            "ai.team.change" => inner.team_change(ctx, params(p)?).await,
+            "ai.team.go_on" => inner.team_go_on(ctx, &params(p)?).await,
+            "ai.team.stop" => inner.team_stop(ctx, &params(p)?),
+            "ai.team.bring" => inner.team_bring(ctx, &params(p)?).await,
+            "ai.team.drop" => inner.team_drop(ctx, &params(p)?).await,
             "ai.commit.draft" => {
                 let d: Draft = params(p)?;
                 inner.draft(ctx, d).await
@@ -3324,6 +3376,10 @@ impl Module for AiModule {
     }
 
     async fn deactivate(&self) {
+        self.inner
+            .teams
+            .closing
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(r) = lock(&self.inner.reaper).take() {
             r.abort();
         }

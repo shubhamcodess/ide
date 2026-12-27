@@ -77,6 +77,11 @@ pub(crate) const GROUPS: &[Group] = &[
         "Workloads, events, logs and settings of your clusters, only to read",
     ),
     group("history", "History", "What was done in the IDE, by whom"),
+    group(
+        TEAM,
+        "Team",
+        "Lead other agents, in a session where you switch it on; you agree to each plan",
+    ),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +93,8 @@ pub(crate) enum Kind {
     List,
     /// Names with texts.
     Names,
+    /// The parts of a plan for a team.
+    Parts,
 }
 
 /// A parameter.
@@ -188,6 +195,9 @@ const fn on(at: &'static str, mut t: Tool) -> Tool {
 }
 
 use Need::{Act, Always, Free, Look};
+
+/// The group of those who lead others (ADR-0115).
+pub(crate) const TEAM: &str = "team";
 
 /// All tools.
 pub(crate) const TOOLS: &[Tool] = &[
@@ -947,6 +957,45 @@ pub(crate) const TOOLS: &[Tool] = &[
             LIMIT,
         ],
     ),
+    // --- team, only for a session that may lead one
+    tool(
+        "propose_plan",
+        TEAM,
+        Free,
+        "Propose a plan",
+        "Proposes parts of the task for other agents. The person agrees or not; then each part is begun by itself, in its order, in a copy of the repository of its own.",
+        &[
+            must("goal", "The whole task in one or two sentences"),
+            arg("parts", Kind::Parts, true, "The parts", &[]),
+        ],
+    ),
+    tool(
+        "check_workers",
+        TEAM,
+        Free,
+        "Look at the team",
+        "How each part stands. You are told when they are done: do not call this again and again.",
+        &[],
+    ),
+    tool(
+        "get_result",
+        TEAM,
+        Free,
+        "Read a result",
+        "What came of a part: its branch, its files and what its agent said at the end.",
+        &[must("part", "Name of the part")],
+    ),
+    tool(
+        "message_worker",
+        TEAM,
+        Free,
+        "Write to the team",
+        "Sends the agent of a part more words: a correction, an answer, or what is missing. It goes on with them.",
+        &[
+            must("part", "Name of the part"),
+            must("text", "What to say to it"),
+        ],
+    ),
 ];
 
 /// A tool by its name.
@@ -966,6 +1015,22 @@ impl Tool {
                 Kind::List => json!({ "type": "array", "items": { "type": "string" } }),
                 Kind::Names => {
                     json!({ "type": "object", "additionalProperties": { "type": "string" } })
+                }
+                Kind::Parts => {
+                    let text = |about: &str| json!({ "type": "string", "description": about });
+                    json!({ "type": "array", "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": text("Short and unique, such as api"),
+                            "title": text("What it does, in a few words"),
+                            "brief": text("All its agent has to know: it sees nothing of this session. What to do, where, what done looks like, how to check it"),
+                            "after": { "type": "array", "items": { "type": "string" }, "description": "Names of parts whose work it builds on" },
+                            "folder": text("Which folder of this session, if it has several"),
+                            "agent": text("Id of another agent, only if the person named one"),
+                        },
+                        "required": ["name", "title", "brief"],
+                        "additionalProperties": false,
+                    } })
                 }
             };
             p["description"] = json!(a.about);
@@ -1028,6 +1093,12 @@ impl Tool {
                 }
                 (Kind::List, Value::String(s)) => json!([s]),
                 (Kind::List, Value::Array(l)) if l.iter().all(Value::is_string) => json!(l),
+                (Kind::Parts, v @ Value::Array(_)) => v,
+                // Some agents write a list as its text.
+                (Kind::Parts, Value::String(s)) => serde_json::from_str(&s)
+                    .ok()
+                    .filter(Value::is_array)
+                    .ok_or_else(|| format!("`{}` is a list", a.name))?,
                 (Kind::Names, Value::Object(m)) => Value::Object(
                     m.into_iter()
                         .map(|(k, v)| match v {
@@ -1062,6 +1133,7 @@ impl Tool {
     /// What a call is about, in one line: "Read messages: orders".
     pub(crate) fn says(&self, args: &Map<String, Value>) -> String {
         const SHOWN: &[&str] = &[
+            "goal",
             "do",
             "how",
             "method",

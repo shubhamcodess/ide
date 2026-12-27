@@ -15,6 +15,7 @@ use tokio::sync::oneshot;
 use crate::does::{At, Do, Log};
 use crate::hooks::{self, Deed, Does, On};
 use crate::logs::{Logs, May, One, Which};
+use crate::module::Inner;
 use crate::peer::{fail, lock, millis};
 use crate::session::Store;
 use crate::terms::TERMINALS;
@@ -110,6 +111,36 @@ impl Asks {
         lock(&self.waiting).contains_key(id)
     }
 
+    /// Puts a question of ours to the person and waits for their choice.
+    pub(crate) async fn put(
+        &self,
+        ctx: &ModuleContext,
+        store: &Arc<Store>,
+        chat: &str,
+        agent: &str,
+        call: &Value,
+        options: &[Value],
+    ) -> Result<String, String> {
+        let id = store.name("ask");
+        let (reply, answer) = oneshot::channel();
+        lock(&self.waiting).insert(
+            id.clone(),
+            Ask {
+                chat: chat.to_owned(),
+                agent: agent.to_owned(),
+                call: call.clone(),
+                options: options.to_vec(),
+                reply,
+            },
+        );
+        store.asked(chat, &id, call, options, None);
+        let about = json!({ "question": call["title"] });
+        hooks::tell(ctx, store, chat, On::Waits, about);
+        answer
+            .await
+            .map_err(|_| "the question was withdrawn".to_owned())
+    }
+
     /// The person's answer.
     pub(crate) async fn answer(
         &self,
@@ -196,6 +227,8 @@ pub(crate) struct Call {
 }
 
 struct Who {
+    /// It may lead others.
+    leads: bool,
     chat: Option<String>,
     agent: String,
     roots: Vec<PathBuf>,
@@ -213,6 +246,7 @@ fn who(ctx: &ModuleContext, store: &Store, s: &Speaker) -> Result<Who, String> {
         return store
             .see(chat, |c| {
                 (!c.read_only).then(|| Who {
+                    leads: c.about.team,
                     chat: Some(chat.clone()),
                     agent: c.about.agent.clone(),
                     roots: c.about.roots(),
@@ -227,6 +261,7 @@ fn who(ctx: &ModuleContext, store: &Store, s: &Speaker) -> Result<Who, String> {
     let folder = s.folder.as_deref().and_then(|f| f.canonicalize().ok());
     let folder = folder.map(|f| PathBuf::from(core_lsp::strip_verbatim(&f.to_string_lossy())));
     Ok(Who {
+        leads: false,
         chat: None,
         agent: "outside".to_owned(),
         // The whole disk is no project.
@@ -235,6 +270,11 @@ fn who(ctx: &ModuleContext, store: &Store, s: &Speaker) -> Result<Who, String> {
             .into_iter()
             .collect(),
     })
+}
+
+/// Whether a group of tools is lent.
+pub(crate) fn group_on(ctx: &ModuleContext, key: &str) -> bool {
+    on(ctx, ENABLED, true) && Mode::of(ctx, key) != Mode::Off
 }
 
 /// Whether anything is lent at all.
@@ -253,7 +293,9 @@ pub(crate) fn list(ctx: &ModuleContext, store: &Store, s: &Speaker) -> Value {
     let there = |t: &&Tool| {
         let mode = Mode::of(ctx, t.group);
         // Without a session there is nobody to ask.
-        mode != Mode::Off && (w.chat.is_some() || mode.lets(t.need))
+        (t.group != tools::TEAM || w.leads)
+            && mode != Mode::Off
+            && (w.chat.is_some() || mode.lets(t.need))
     };
     let list: Vec<Value> = tools::TOOLS.iter().filter(there).map(Tool::told).collect();
     json!({ "tools": list })
@@ -306,6 +348,7 @@ struct Note {
 }
 
 struct Lent<'a> {
+    inner: &'a Arc<Inner>,
     ctx: &'a ModuleContext,
     store: &'a Arc<Store>,
     asks: &'a Asks,
@@ -343,36 +386,19 @@ impl Lent<'_> {
         let call = json!({
             "toolCallId": step, "title": title, "kind": tool.step(), "rawInput": args, "ours": true,
         });
-        let id = self.store.name("ask");
-        let (reply, answer) = oneshot::channel();
-        lock(&self.asks.waiting).insert(
-            id.clone(),
-            Ask {
-                chat: chat.clone(),
-                agent: self.who.agent.clone(),
-                call: call.clone(),
-                options: options.clone(),
-                reply,
-            },
-        );
-        self.store.asked(chat, &id, &call, &options, None);
-        hooks::tell(
-            self.ctx,
-            self.store,
-            chat,
-            On::Waits,
-            json!({ "question": title }),
-        );
-        match answer.await.as_deref() {
-            Ok("allow_once") => Ok(true),
-            Ok("allow_always") => {
+        let picked = self
+            .asks
+            .put(self.ctx, self.store, chat, &self.who.agent, &call, &options)
+            .await?;
+        match picked.as_str() {
+            "allow_once" => Ok(true),
+            "allow_always" => {
                 if let Some(k) = keep {
                     lock(&self.asks.kept).insert(k);
                 }
                 Ok(true)
             }
-            Ok(_) => Ok(false),
-            Err(_) => Err("the question was withdrawn".to_owned()),
+            _ => Ok(false),
         }
     }
 
@@ -387,6 +413,14 @@ impl Lent<'_> {
         }
         let args = tool.take(q.arguments)?;
         note.says = tool.says(&args);
+        if tool.group == tools::TEAM {
+            let chat = self.who.chat.as_deref().filter(|_| self.who.leads);
+            let chat = chat.ok_or("this session does not lead a team")?;
+            return self
+                .inner
+                .team_tool(self.ctx, chat, tool.name, args, q.step)
+                .await;
+        }
         let mut attribution = Attribution::new(&self.who.agent, self.who.chat.as_deref());
         if !attribution.is_valid() {
             attribution.agent = "outside".to_owned();
@@ -566,7 +600,8 @@ fn host_line(at: &str) -> String {
 }
 
 /// Does what an agent asks for. A failure is told to the agent, not thrown.
-pub(crate) async fn call(ctx: &ModuleContext, store: &Arc<Store>, asks: &Asks, q: Call) -> Value {
+pub(crate) async fn call(inner: &Arc<Inner>, ctx: &ModuleContext, q: Call) -> Value {
+    let (store, asks) = (&inner.store, &inner.asks);
     let told = |text: String, failed: bool| json!({ "text": text, "failed": failed });
     let who = match who(ctx, store, &q.who) {
         Ok(w) => w,
@@ -575,6 +610,7 @@ pub(crate) async fn call(ctx: &ModuleContext, store: &Arc<Store>, asks: &Asks, q
     let (name, began) = (q.name.clone(), Instant::now());
     let mut note = Note::default();
     let lent = Lent {
+        inner,
         ctx,
         store,
         asks,

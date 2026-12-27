@@ -23,6 +23,7 @@ import {
   type Asked,
   type Did,
   lasted,
+  newsIn,
   type Out,
   type Piece,
   type Said,
@@ -318,6 +319,14 @@ async function pictureOn(chat: string, path: string) {
 export function Words(props: { s: Said; chat: string; whole: boolean; live?: boolean }) {
   return (
     <Switch>
+      <Match when={props.s.who === "person" && newsIn(props.s.text)}>
+        {(news) => (
+          <div class="team-news">
+            <Icon name="team" size={14} />
+            <span class="selectable">{news()}</span>
+          </div>
+        )}
+      </Match>
       <Match when={props.s.who === "person"}>
         <Mine s={props.s} chat={props.chat} />
       </Match>

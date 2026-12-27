@@ -47,6 +47,7 @@ pub mod reach;
 mod serve;
 pub mod session;
 mod suggest;
+mod swarm;
 mod terms;
 mod tools;
 pub mod usage;
