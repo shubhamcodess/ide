@@ -263,7 +263,7 @@ export function IdentityList(props: {
             <div class="meta truncate">
               {i.name}
               {i.signing_format ? " · signed" : ""}
-              {usedBy(i) ? ` · for ${usedBy(i)}` : ""}
+              {usedBy(i) ? ` · for ${usedBy(i)}` : " · no organisation uses it yet"}
             </div>
           </div>
           <button

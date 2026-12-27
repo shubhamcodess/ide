@@ -26,6 +26,13 @@
   padding: 0 var(--sp-4);
   background: var(--c-panel);
 }
+.tools-group header p {
+  margin: 0 0 var(--sp-3);
+  color: var(--c-fg-2);
+}
+.tools-group header:has(p) h3 {
+  margin-top: var(--sp-3);
+}
 .tools-group h3 {
   margin: 0;
   font-size: var(--fs-3);

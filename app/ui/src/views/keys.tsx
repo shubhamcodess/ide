@@ -406,7 +406,7 @@ export function KeysPage() {
   const opens = (k: Key) => {
     if (!named().length) return "";
     const org = named().find((o) => o.id === k.org);
-    return org ? `for ${org.name}` : "for any without one of its own";
+    return org ? `for ${org.name}` : "for any repository";
   };
   const KeyRow = (p: { k: Key }) => {
     const k = () => p.k;
@@ -589,10 +589,7 @@ export function KeysPage() {
   return (
     <div class="tools-page">
       <div class="tools-top">
-        <p class="pref-desc grow">
-          An account opens your repositories. A Git identity is the name and e-mail on your commits.
-          An organisation gives a company's repositories both at once.
-        </p>
+        <p class="pref-desc grow">Set up once; each repository then takes what is chosen for it.</p>
         <Show when={ws()?.root}>
           <button type="button" class="btn ghost sm" disabled={here.loading} onClick={lookAgain}>
             {here.loading ? "Looking…" : "Look again"}
@@ -601,6 +598,7 @@ export function KeysPage() {
       </div>
       <Group
         title="Accounts"
+        says="Sign-ins to GitHub and other servers. They decide what you can open and push."
         end={
           <button type="button" class="btn sm" disabled={!!asked()} onClick={() => setAdding({})}>
             <Icon name="plus" size={12} /> Add an account
@@ -644,6 +642,7 @@ export function KeysPage() {
       </Group>
       <Group
         title="Git identities"
+        says="The name and e-mail written on your commits. Only text: nothing is signed in."
         end={
           <button type="button" class="btn sm" disabled={!!naming()} onClick={() => setNaming({})}>
             <Icon name="plus" size={12} /> Add an identity
@@ -676,6 +675,7 @@ export function KeysPage() {
       </Group>
       <Group
         title="Organisations and repositories"
+        says="Which account opens a company's repositories, and which identity its commits get."
         end={
           <button
             type="button"

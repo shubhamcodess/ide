@@ -20,11 +20,22 @@ export function OnOff(props: {
     />
   );
 }
-export function Group(props: { title: string; end?: JSX.Element; children: JSX.Element }) {
+export function Group(props: {
+  title: string;
+  /** What it is, in a line under the title. */
+  says?: string;
+  end?: JSX.Element;
+  children: JSX.Element;
+}) {
   return (
     <section class="tools-group" aria-label={props.title}>
       <header>
-        <h3 class="grow">{props.title}</h3>
+        <div class="grow">
+          <h3>{props.title}</h3>
+          <Show when={props.says}>
+            <p class="meta">{props.says}</p>
+          </Show>
+        </div>
         {props.end}
       </header>
       {props.children}
