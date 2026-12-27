@@ -35,6 +35,7 @@
   --scrollbar: 10px;
   --hit: 6px; /* invisible grab area around a 1 px resize line */
   --min-stack: 200px;
+  --min-row: 90px;
 
   /* Type (docs/ui.md §7): system fonts only. */
   --font-ui:

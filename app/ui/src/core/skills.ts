@@ -3,18 +3,20 @@
  * the person's own. Every agent can use every skill that is on.
  */
 import { createSignal } from "solid-js";
+import { filePiece } from "./agentPieces";
 import {
   accounts,
-  accountsFor,
+  current,
   draftOf,
   folderHere,
   loadAccounts,
-  newSession,
   openPage,
   setDraft,
+  setTalkTick,
 } from "./agents";
-import type { Piece } from "./agentText";
+import { type Piece, rootsOf, withPieces } from "./agentText";
 import { ws } from "./layout";
+import { notify } from "./notify";
 import { lastPart } from "./places";
 import { savePref } from "./prefs";
 import { call, subscribe } from "./rpc";
@@ -124,20 +126,39 @@ export function openSkill(name = "") {
     );
 }
 
-/** Git by an agent that has our skill for it; without an agent, by plain words. */
-export async function askGit(root: string) {
-  const [has] = await Promise.all([
-    skillsFor([root]).then((l) => l.some((s) => s.name === "git")),
-    accounts() ?? loadAccounts().catch(() => []),
-  ]);
-  if (!has || !accountsFor(root).length) return (await import("./gitAgent")).openGitAgent(root);
-  const pieces = draftOf("").pieces;
-  const piece = skillPiece("git");
-  setDraft("", {
-    root,
-    pieces: pieces.some((p) => isSkill(p) && p.title === "git") ? pieces : [...pieces, piece],
+/** The conversation that was just made ready for Git, until it is spoken in or the word closed. */
+export const [gitReady, setGitReady] = createSignal<string | undefined>();
+
+/**
+ * Makes the conversation one is in ready for Git: the skill goes along with the
+ * next message, and a word above the box says what can be asked. Without a
+ * conversation it is a new one.
+ */
+export async function askGit(root = "") {
+  await (accounts() ?? loadAccounts().catch(() => []));
+  const now = current();
+  const id = now?.chat ?? "";
+  const roots = now ? rootsOf(now) : [root || draftOf("").root || folderHere()];
+  const has = (await skillsFor(roots)).find((s) => s.name === "git");
+  openPage("");
+  if (has?.stands !== "on") {
+    notify({
+      kind: "info",
+      text: "The skill for Git is switched off, so an agent knows less of what this app can do.",
+      actions: [{ label: "Look at skills", run: () => openSkill("git") }],
+    });
+    return;
+  }
+  const more = [skillPiece("git")];
+  // Asked from another repository than the ones it works in: that one goes along by name.
+  const inside = roots.some((r) => root === r || root.startsWith(`${r}/`));
+  if (now && root && !inside) more.push(filePiece(root, true));
+  setDraft(id, {
+    ...(now ? {} : { root: roots[0] }),
+    pieces: withPieces(draftOf(id).pieces, more),
   });
-  newSession();
+  setGitReady(id);
+  setTalkTick((n) => n + 1);
 }
 
 /** An agent writes it, and the person reads it before it is kept. */

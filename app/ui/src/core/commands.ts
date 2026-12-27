@@ -4,6 +4,7 @@ import { quickDefinition } from "../editor/quickDefinition";
 import { agentCommands } from "./agentCommands";
 import { canRestart, reloadWindow, restartApp } from "./app";
 import { setShowJobs } from "./background";
+import { gitHere } from "./gitNews";
 import { openGitTab } from "./gitTab";
 import { setAboutOpen } from "./statusBar";
 
@@ -971,16 +972,9 @@ export function commands(): Command[] {
     },
     {
       id: "git.agent",
-      title: "Ask Git: say what is to happen",
+      title: "Ask Git: an agent does it",
       category: "Git",
-      run: () => void withRepo((root) => void import("./skills").then((s) => void s.askGit(root))),
-    },
-    {
-      id: "git.words",
-      title: "Plan Git steps without an agent",
-      category: "Git",
-      run: () =>
-        void withRepo((root) => void import("./gitAgent").then((g) => g.openGitAgent(root))),
+      run: () => void import("./skills").then((s) => void s.askGit(gitHere()?.root)),
     },
     {
       id: "pulls.list",

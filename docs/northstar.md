@@ -2047,6 +2047,8 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-352 | An agent changes Git through one plan of goals that the person sees with its commands and agrees to once; what would lose something on the way is asked again (`git_plan`, ADR-0119) | 1 |
 | D-353 | An agent may read other worktrees of its repositories; another repository of the workspace or of the same owner after one question for the session; no others | 1 |
 | D-354 | The Git skill comes with the app and takes the place of *Ask Git*; the panel stays only as the way without an agent | 1 |
+| D-355 | 2026-12-28 | *Ask Git* has no panel of its own: it makes the session one is in ready for Git, from the Git menu, the Git panel and an operation that is stuck (ADR-0120). | The agent does more, in one place |
+| D-356 | 2026-12-28 | The parts of the window give way before anything leaves it: a kept width is a wish, the least of a pane is never more than its share, and an edge moves only as far as its neighbour can give. | A wide panel beside the agents pushed the rest out of the window |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

@@ -112,6 +112,7 @@ const railed = () => listed() && (roomy() || !workShown());
  */
 export function Agents(props: { side?: "left" | "right"; phone?: boolean }) {
   const right = () => props.side === "right";
+  let view: HTMLDivElement | undefined;
   onMount(() => {
     const see = () => setRoomy(window.innerWidth >= ROOM && !props.phone);
     see();
@@ -126,6 +127,7 @@ export function Agents(props: { side?: "left" | "right"; phone?: boolean }) {
       <Grip
         label="Width of the conversation"
         size={wide()}
+        seen={() => Math.round(view?.offsetWidth ?? 0)}
         min={beside() ? 2 * HALF : 320}
         max={beside() ? 1600 : 1000}
         grows={right() ? "left" : "right"}
@@ -151,6 +153,7 @@ export function Agents(props: { side?: "left" | "right"; phone?: boolean }) {
       </Show>
       <div
         class="agents-view"
+        ref={view}
         style={workShown() && !props.phone ? { flex: `0 1 ${wide()}px` } : { flex: "1 1 0" }}
       >
         <Panes beside={beside()} phone={props.phone} />

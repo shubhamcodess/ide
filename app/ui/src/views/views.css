@@ -4443,6 +4443,15 @@ button.sv-place:hover {
   background: var(--c-control);
   font-weight: var(--w-label);
 }
+.git-stuck {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--sp-4) 0 var(--sp-5);
+}
 .git-commit {
   display: flex;
   flex: 1;

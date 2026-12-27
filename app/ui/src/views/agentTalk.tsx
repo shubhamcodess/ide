@@ -74,7 +74,15 @@ import { openWeb, pickFolder } from "../core/os";
 import { openPicker } from "../core/palette";
 import { here } from "../core/places";
 import { call } from "../core/rpc";
-import { isSkill, type Skill, skillPiece, skillsFor, typedSkill } from "../core/skills";
+import {
+  gitReady,
+  isSkill,
+  type Skill,
+  setGitReady,
+  skillPiece,
+  skillsFor,
+  typedSkill,
+} from "../core/skills";
 import { partOf, setLeads } from "../core/swarm";
 import { cursor } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
@@ -417,7 +425,9 @@ export function Talk(props: { s?: Session }) {
         });
     }
     if (!props.s) setDraft("", { root: root(), also: roots().slice(1), agent: agent()?.id });
-    await send(id());
+    const at = id();
+    if (gitReady() === at) setGitReady(undefined);
+    await send(at);
     setSending(false);
     field?.focus();
   };
@@ -744,6 +754,15 @@ export function Talk(props: { s?: Session }) {
         }}
       >
         <Nearly agent={props.s?.agent ?? agent()?.id ?? ""} />
+        <Show when={gitReady() === id() && !nobody() && draft().pieces.some(isGit)}>
+          <GitReady
+            typed={!!draft().text.trim()}
+            say={(text) => {
+              setDraft(id(), { text });
+              focus();
+            }}
+          />
+        </Show>
         <TalkBox
           top={
             <Show
@@ -938,6 +957,44 @@ export function Talk(props: { s?: Session }) {
           if (list.length) void take(list);
         }}
       />
+    </div>
+  );
+}
+
+const isGit = (p: Piece) => isSkill(p) && p.title === "git";
+const GIT_ASKS = [
+  "Commit my changes in sensible parts",
+  "Bring my branch up to date with main",
+  "Take back my last commit, keep the changes",
+];
+/** Says that the agent is ready for Git, and what one can ask. */
+function GitReady(props: { typed: boolean; say: (text: string) => void }) {
+  return (
+    <div class="git-ready" role="status">
+      <p>
+        <span class="strong">Ready for Git.</span> Ask anything about this repository, or say what
+        is to be done. You see a plan before anything changes.
+      </p>
+      <button
+        type="button"
+        class="icon-btn"
+        title="Close"
+        aria-label="Close"
+        onClick={() => setGitReady(undefined)}
+      >
+        <Icon name="close" size={12} />
+      </button>
+      <Show when={!props.typed}>
+        <div class="git-ready-asks">
+          <For each={GIT_ASKS}>
+            {(t) => (
+              <button type="button" class="btn sm" onClick={() => props.say(t)}>
+                {t}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
     </div>
   );
 }

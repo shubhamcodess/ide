@@ -382,7 +382,7 @@
 }
 .agent-panes.two:not(.below) > .agent-one {
   flex: 1 1 0;
-  min-width: 300px;
+  min-width: min(300px, 50%);
 }
 .agent-panes.below > .agent-one + .agent-one {
   border-top: var(--line-w) solid var(--c-line);
@@ -1605,6 +1605,30 @@ section.live,
   border: var(--line-w) solid var(--c-line);
   border-radius: 10px;
   background: var(--c-panel);
+}
+/* Above the box, as the one word that it is ready for Git. */
+.git-ready {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  align-items: start;
+  padding: var(--sp-4) var(--sp-3) var(--sp-4) var(--sp-5);
+  font-size: var(--fs-2);
+  line-height: 1.5;
+}
+.git-ready > p {
+  margin: 0;
+  color: var(--c-fg-2);
+}
+.git-ready-asks {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.git-ready-asks > .btn {
+  max-width: 100%;
+  font-weight: 400;
 }
 .say-near {
   display: flex;

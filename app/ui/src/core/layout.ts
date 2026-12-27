@@ -92,8 +92,9 @@ function load(): { workspaces: Workspace[]; active: string } {
       for (const w of was.workspaces)
         for (const v of Object.values(w.views)) {
           if (v.type === "keymap") Object.assign(v, { type: "settings", title: "Settings" });
-          // The agents were a tool in a panel; they have a place of the window now.
-          if (v.type !== "agents") continue;
+          // The agents were a tool in a panel and have a place of the window now;
+          // Ask Git is a part of their conversation.
+          if (v.type !== "agents" && v.type !== "gitask") continue;
           detach(w, v.id);
           delete w.views[v.id];
         }
@@ -486,18 +487,28 @@ export function toggleStack(id: string) {
   });
 }
 
-/** Drag a gutter between visible children a and b of a split. */
-export function resize(splitId: string, a: number, b: number, deltaPx: number) {
+const NARROW = 200;
+const LOW = 90;
+/**
+ * Drag a gutter between visible children a and b of a split. `was` is how large
+ * they were on screen as it began: one grows by what the other gives, no more.
+ */
+export function resize(
+  splitId: string,
+  a: number,
+  b: number,
+  was: { a: number; b: number },
+  deltaPx: number,
+) {
   update((w) => {
     const find = (n: LayoutNode): SplitNode | undefined =>
       n.kind === "stack" ? undefined : n.id === splitId ? n : n.children.map(find).find(Boolean);
     const s = find(w.layout);
     if (!s) return;
-    const clamp = (v: number) => Math.max(200, Math.min(900, v));
-    const sa = s.sizes[a];
-    const sb = s.sizes[b];
-    if (sa != null) s.sizes[a] = clamp(sa + deltaPx);
-    else if (sb != null) s.sizes[b] = clamp(sb - deltaPx);
+    const least = Math.min(s.dir === "row" ? NARROW : LOW, was.a, was.b);
+    const by = Math.max(least - was.a, Math.min(was.b - least, deltaPx));
+    if (s.sizes[a] != null) s.sizes[a] = was.a + by;
+    if (s.sizes[b] != null) s.sizes[b] = was.b - by;
   });
 }
 

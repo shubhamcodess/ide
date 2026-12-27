@@ -21,6 +21,7 @@ import {
   stopBisect,
 } from "../editor/replay";
 import { gitTick, setGitTick } from "../editor/state";
+import { Icon } from "../kit/icons";
 
 const files = (n: number) => `${n} ${n === 1 ? "file clashes" : "files clash"}`;
 /** Lines of a rebase list that stand for a commit. */
@@ -91,6 +92,7 @@ function Stopped(props: { root: string; at: RepoState; solving?: boolean }) {
       >
         Take it back
       </button>
+      <AskGit root={props.root} />
     </div>
   );
 }
@@ -226,6 +228,21 @@ export function HalfDone(props: { root: string; at: RepoState; solving?: boolean
         <Detached root={props.root} at={props.at} />
       </Match>
     </Switch>
+  );
+}
+
+/** The way out for who is stuck: the agent one talks with, made ready for Git. */
+export function AskGit(props: { root?: string }) {
+  return (
+    <button
+      type="button"
+      class="btn ghost sm"
+      title="Ask the agent of your session to do it. It knows the Git tools of this app and shows a plan before it changes anything."
+      onClick={() => void import("../core/skills").then((s) => s.askGit(props.root))}
+    >
+      <Icon name="agent" size={13} />
+      Ask Git
+    </button>
   );
 }
 

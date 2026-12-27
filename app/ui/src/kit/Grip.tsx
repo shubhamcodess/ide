@@ -35,6 +35,8 @@ export function Grip(props: {
   min: number;
   max: number;
   grows: "right" | "left";
+  /** As wide as it is on screen, where the room can be less than what was wished. */
+  seen?: () => number;
   set: (px: number) => void;
 }) {
   let from = 0;
@@ -54,7 +56,7 @@ export function Grip(props: {
       tabIndex={0}
       onPointerDown={(e) => {
         from = e.clientX;
-        size = props.size;
+        size = Math.min(props.size, props.seen?.() || props.size);
         e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={(e) => {

@@ -2,7 +2,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { markOf, type Step } from "../core/gitAgent";
 import { Icon } from "../kit/icons";
-import "./gitAsk.css";
+import "./gitSteps.css";
 
 const SHOWN = 6;
 

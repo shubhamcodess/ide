@@ -766,15 +766,85 @@ test("a plan for Git is read step by step before the answer", async ({ page }) =
   }
 });
 
-test("Ask Git begins a session with the skill for it", async ({ page }) => {
+test("Ask Git makes the session one is in ready for Git", async ({ page }) => {
   const daemon = new Daemon();
+  const { chat } = daemon.chat({});
+  await openWith(page, daemon);
+  const ask = (root: string) =>
+    page.evaluate(async (r) => {
+      const { askGit } = await import("/src/core/skills.ts" as string);
+      await askGit(r);
+    }, root);
+  const ready = page.locator(".git-ready");
+  // Without a session it is a new one.
+  await ask("/pretend/shop");
+  await expect(page.getByLabel("What a new session is to do")).toBeFocused();
+  await expect(ready).toContainText("Ready for Git");
+  await ready.getByRole("button", { name: "Close" }).click();
+  await expect(ready).toHaveCount(0);
+
+  await page.evaluate(
+    async (id) => (await import("/src/core/agents.ts" as string)).select(id),
+    chat,
+  );
+  await ask("/pretend/elsewhere");
+  const box = page.getByLabel("Tell this session");
+  await expect(box).toBeFocused();
+  await expect(page.locator(".say-piece", { hasText: "git" })).toBeVisible();
+  await expect(page.locator(".say-piece", { hasText: "elsewhere" })).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ask-git.png` });
+  await ready.getByRole("button", { name: "Commit my changes in sensible parts" }).click();
+  await expect(box).toHaveValue("Commit my changes in sensible parts");
+  await box.press("Enter");
+  await expect(ready).toHaveCount(0);
+});
+
+test("a wide panel gives way to the agents and never leaves the window", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.chat({});
+  await page.setViewportSize({ width: 1240, height: 800 });
   await openWith(page, daemon);
   await page.evaluate(async () => {
-    const { askGit } = await import("/src/core/skills.ts" as string);
-    await askGit("/pretend/shop");
+    const { openTool } = await import("/src/core/tools.ts" as string);
+    const { resize, ws } = await import("/src/core/layout.ts" as string);
+    const { openPage } = await import("/src/core/agents.ts" as string);
+    openTool("changes");
+    resize(ws().layout.id, 0, 1, { a: 260, b: 1200 }, 700);
+    openPage("");
+    openTool("changes");
   });
-  await expect(page.locator(".say-piece", { hasText: "git" })).toBeVisible();
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ask-git.png` });
+  const inside = async () => {
+    const edge = (await page.locator(".dock.right").boundingBox())?.x ?? 0;
+    for (const box of await page.locator(".desk-main .stack").all()) {
+      const b = await box.boundingBox();
+      if (b) expect(b.x + b.width).toBeLessThanOrEqual(edge + 1);
+    }
+  };
+  await expect(page.locator(".agents-view")).toBeVisible();
+  await expect(page.locator(".changes")).toBeVisible();
+  await inside();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/wide-panel.png` });
+  // Dragged far to the right it stops where the next one needs its room, and comes back at once.
+  const grip = page.locator(".desk-main .gutter.dir-row").first();
+  const at = await grip.boundingBox();
+  if (!at) throw new Error("no edge to drag");
+  await page.mouse.move(at.x, 300);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 900, 300);
+  await inside();
+  await page.mouse.move(at.x - 60, 300);
+  await page.mouse.up();
+  await inside();
+  const now = (await grip.boundingBox())?.x ?? 0;
+  expect(Math.abs(now - (at.x - 60))).toBeLessThan(4);
+  const talk = page.getByRole("separator", { name: "Width of the conversation" });
+  const t = await talk.boundingBox();
+  if (!t) throw new Error("no edge of the conversation");
+  await page.mouse.move(t.x, 300);
+  await page.mouse.down();
+  await page.mouse.move(t.x + 600, 300);
+  await page.mouse.up();
+  await inside();
 });
 
 test("accounts and what is allowed are set in Settings", async ({ page }) => {

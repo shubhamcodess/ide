@@ -121,13 +121,6 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(() => import("./changes"), "Changes"),
   },
-  gitask: {
-    title: "Ask Git",
-    icon: "commit",
-    home: "left",
-    singleton: true,
-    component: pick(() => import("./gitAsk"), "GitAsk"),
-  },
   pulls: {
     title: "Pull requests",
     icon: "pull",

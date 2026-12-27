@@ -418,20 +418,20 @@ export function AgentSuggest(props: PageParts) {
 export function AgentGit(props: PageParts) {
   const { text, none, models } = chosen(props, GIT_AGENT, GIT_MODEL);
   return (
-    <Group title="Ask Git">
+    <Group title="Pull requests and Git plans">
       <Line
-        title="Understood by"
-        says="Turns your words into a plan, sorts changes into commits and writes pull requests. It never runs Git itself."
+        title="Written by"
+        says="Writes the title and text of a new pull request. Ask Git works in your session, with the agent there."
         locked={props.locked(GIT_AGENT)}
       >
         <Select
-          label="Understood by"
+          label="Written by"
           off={props.locked(GIT_AGENT)}
           value={text(GIT_AGENT)}
           options={[
             { value: "", label: "The usual account" },
             ...(accounts() ?? []).map((a) => ({ value: a.id, label: a.name })),
-            { value: NOBODY, label: "No agent, plain words only" },
+            { value: NOBODY, label: "No agent" },
           ]}
           onChange={async (v) => {
             if (!(await props.save(GIT_AGENT, v))) return;

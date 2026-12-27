@@ -188,6 +188,13 @@ export function NodeView(props: { node: LayoutNode; ws: Workspace }): JSX.Elemen
   );
 }
 
+/** How many panes stand side by side (or one below the other) in this part. */
+function across(n: LayoutNode, ws: Workspace, dir: "row" | "col"): number {
+  if (n.kind !== "split") return 1;
+  const all = n.children.filter((c) => visible(c, ws)).map((c) => across(c, ws, dir));
+  return Math.max(1, n.dir === dir ? all.reduce((a, b) => a + b, 0) : Math.max(...all, 1));
+}
+
 function SplitView(props: { split: SplitNode; ws: Workspace }) {
   const shown = () =>
     props.split.children
@@ -201,7 +208,16 @@ function SplitView(props: { split: SplitNode; ws: Workspace }) {
     const anyFill = ids.some((j) => props.split.sizes[j] == null);
     const size = props.split.sizes[i];
     if (size == null || (!anyFill && i === ids[ids.length - 1])) return "1 1 0";
-    return `0 0 ${size}px`;
+    // Its size as far as there is room: it gives way before anything leaves the window.
+    return `0 1 ${size}px`;
+  };
+  /** The least a part gets: enough for its panes, and never more than its share of the room. */
+  const leastOf = (i: number): JSX.CSSProperties => {
+    const { dir } = props.split;
+    const n = (j: number) => across(props.split.children[j] as LayoutNode, props.ws, dir);
+    const share = (100 * n(i)) / shown().reduce((sum, j) => sum + n(j), 0);
+    const least = `min(${n(i)} * var(${dir === "row" ? "--min-stack" : "--min-row"}), ${share}%)`;
+    return dir === "row" ? { "min-width": least } : { "min-height": least };
   };
   return (
     <div class={`split dir-${props.split.dir}`}>
@@ -211,7 +227,7 @@ function SplitView(props: { split: SplitNode; ws: Workspace }) {
             <Show when={k() > 0}>
               <Gutter split={props.split} a={shown()[k() - 1] ?? 0} b={i} />
             </Show>
-            <div class="cell" style={{ flex: flexOf(i) }}>
+            <div class="cell" style={{ flex: flexOf(i), ...leastOf(i) }}>
               <NodeView node={props.split.children[i] as LayoutNode} ws={props.ws} />
             </div>
           </>
@@ -222,17 +238,24 @@ function SplitView(props: { split: SplitNode; ws: Workspace }) {
 }
 
 function Gutter(props: { split: SplitNode; a: number; b: number }) {
-  let last = 0;
+  let from = 0;
+  /** As they are on screen, which can be less than what was wished. */
+  let was = { a: 0, b: 0 };
   const row = () => props.split.dir === "row";
+  const sizeOf = (el: Element | null) => {
+    const r = el?.getBoundingClientRect();
+    return Math.round((row() ? r?.width : r?.height) ?? 0);
+  };
   const down = (e: PointerEvent) => {
-    last = row() ? e.clientX : e.clientY;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const el = e.currentTarget as HTMLElement;
+    from = row() ? e.clientX : e.clientY;
+    was = { a: sizeOf(el.previousElementSibling), b: sizeOf(el.nextElementSibling) };
+    el.setPointerCapture(e.pointerId);
   };
   const move = (e: PointerEvent) => {
     if (!(e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) return;
     const now = row() ? e.clientX : e.clientY;
-    resize(props.split.id, props.a, props.b, now - last);
-    last = now;
+    resize(props.split.id, props.a, props.b, was, now - from);
   };
   return <div class={`gutter dir-${props.split.dir}`} onPointerDown={down} onPointerMove={move} />;
 }

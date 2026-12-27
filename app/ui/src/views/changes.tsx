@@ -29,6 +29,7 @@ import { createRead } from "../core/read";
 import { reviewFor, reviewOf } from "../core/review";
 import { removeCopy, busy as removing } from "../core/reviewWork";
 import { call } from "../core/rpc";
+import { isOn } from "../core/tools";
 import { openBranches, short } from "../editor/branches";
 import { compareWithHead } from "../editor/compare";
 import { BUILD, type Changed, COPY, calm, type Status, workIn } from "../editor/gitStatus";
@@ -42,7 +43,7 @@ import { Rows } from "../kit/Rows";
 import { CommitBox, staged } from "./commitBox";
 import { fileKind } from "./fileKinds";
 import { FolderRow, indent, ViewPick } from "./folderRow";
-import { HalfDoneAt } from "./halfDone";
+import { AskGit, HalfDoneAt } from "./halfDone";
 import { KeptList } from "./kept";
 import { Past } from "./past";
 import { SyncButtons } from "./syncButtons";
@@ -679,6 +680,12 @@ export function Changes() {
             </section>
           </Show>
         </div>
+        <Show when={current() && isOn("agents")}>
+          <div class="git-stuck">
+            <span class="meta truncate grow">Stuck in a Git operation?</span>
+            <AskGit root={current()?.root} />
+          </div>
+        </Show>
         <Show when={current()}>
           {(r) => (
             <CommitBox

@@ -269,6 +269,13 @@ export function gitMenu(s: Status, more: { panel?: () => void } = {}): MenuEntry
         ]
       : []),
     {
+      label: "Ask Git…",
+      icon: "agent",
+      meta: "an agent does it",
+      run: async () => (await import("./skills")).askGit(root),
+    },
+    "-",
+    {
       label: "Sync",
       meta: "pull, then push",
       icon: "sync",
