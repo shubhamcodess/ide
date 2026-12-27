@@ -4344,9 +4344,45 @@ button.sv-place:hover {
   color: var(--c-fg-3);
   font-size: var(--fs-2);
 }
+/* Each project is a card of its own; the one at hand has a thin line and a breath of colour. */
+.changes .space {
+  margin: var(--sp-3) var(--sp-3) 0;
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius);
+  background: var(--c-canvas);
+  overflow: hidden;
+}
+.changes .space:last-of-type {
+  margin-bottom: var(--sp-3);
+}
+.changes .space:has(> .space-head.on) {
+  border-color: color-mix(in oklab, var(--c-accent) 38%, var(--c-line));
+}
+.changes .space-head,
+.changes .change-group,
+.changes .change-row {
+  padding-inline: var(--sp-4);
+}
+.changes .change-row {
+  padding-left: calc(var(--sp-4) + 18px);
+}
+.changes .space-says {
+  padding-inline: calc(var(--sp-4) + 14px + var(--sp-3) + 12px) var(--sp-4);
+}
+.changes .space > .space-says + * {
+  border-top: var(--line-w) solid var(--c-line);
+}
 .changes .space-head.on,
 .changes .space-head.on + .space-says {
-  background: var(--c-accent-soft);
+  background: color-mix(in oklab, var(--c-accent) 7%, var(--c-panel));
+}
+/* Ticked is the usual state here: many at once, so they are tinted and not filled. */
+.changes .space input[type="checkbox"]:is(:checked, :indeterminate) {
+  border-color: color-mix(in oklab, var(--c-accent) 55%, var(--c-line-strong));
+  background: color-mix(in oklab, var(--c-accent) 14%, transparent);
+}
+.changes .space input[type="checkbox"]::before {
+  background: color-mix(in oklab, var(--c-accent) 75%, var(--c-fg));
 }
 .copies {
   padding: var(--sp-5) 0;

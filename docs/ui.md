@@ -371,6 +371,8 @@ agent edits and pull requests. No screen draws its own.
   control keeps its colour. Run and debug icons have the accent everywhere. Green and red
   only say how something ended or that it lives. Behind it, in this order: how it ended (opens the result), then the author and the
   usages, all in one row. Never two rows above one method.
+- **Projects in Changes** are cards with a gap between them. The one at hand has a thin accent line
+  and 7% of the accent in its head, never a filled band; ticked boxes are tinted, not filled.
 - **Pages of Settings** are cards (`Group`): a title with its one *Add* at the right, then rows with
   what it is, a quiet line below, and the choice or the dots at the right edge. A form opens inside
   its card. Long lists are folded, found by name, and read only as far as they are seen.
