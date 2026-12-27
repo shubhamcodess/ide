@@ -1,6 +1,7 @@
 /** The Run window: what runs, its output with places that open, start and stop. */
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { addressEntries, nearOf, openAddress } from "../core/address";
+import { openTerminalOf } from "../core/agentTerminal";
 import { setShowJobs } from "../core/background";
 import { openView } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
@@ -168,7 +169,9 @@ export function RunView() {
     onCleanup(() => clearInterval(t));
   });
 
-  const log = createRunLog(shownRun);
+  /** Started in a terminal or by another program: its output is there. */
+  const outside = () => (preparing()[shownRun()] ? undefined : run()?.outside);
+  const log = createRunLog(() => (outside() ? "" : shownRun()));
   const { lines, out, before, setBefore, openTell } = log;
 
   const failure = () => {
@@ -213,8 +216,8 @@ export function RunView() {
       "-",
       {
         label: "Tell the program something",
-        disabled: !alive(r),
-        reason: "It does not run",
+        disabled: !alive(r) || !!r?.outside,
+        reason: r?.outside ? "Type it in its terminal" : "It does not run",
         run: () => openTell(),
       },
       {
@@ -230,7 +233,7 @@ export function RunView() {
       },
       {
         label: "Threads, memory and time",
-        disabled: !alive(r),
+        disabled: !alive(r) || !!r?.outside,
         run: () => openView("performance", { singleton: true, where: "bottom" }),
       },
       {
@@ -254,7 +257,8 @@ export function RunView() {
   /** A Spring application that runs can be looked into; once it ends its log is left. */
   const spring = createMemo(() => {
     const c = now();
-    return c?.kind === "spring_boot" && alive(run()) && !preparing()[c.run] ? c : undefined;
+    const lives = alive(run()) && !outside();
+    return c?.kind === "spring_boot" && lives && !preparing()[c.run] ? c : undefined;
   });
   const part = () => (spring() ? inside() : "log");
   const act = (f: (c: Config) => void) => () => {
@@ -422,7 +426,7 @@ export function RunView() {
               )}
             </Show>
             <span class="meta truncate grow">{more()}</span>
-            <Show when={part() === "log"}>
+            <Show when={part() === "log" && !outside()}>
               <out.Tools />
             </Show>
           </div>
@@ -458,7 +462,33 @@ export function RunView() {
             <SqlSent run={shownRun()} />
           </Show>
           {/* It stays in the page, so that one finds it as one left it. */}
-          <div class="run-log" hidden={part() !== "log"}>
+          <Show when={outside()}>
+            {(o) => (
+              <div class="run-outside">
+                <p>
+                  {o().term
+                    ? "It was started in a terminal, and its output is there."
+                    : "It was started outside this app, so its output is where it was started."}
+                </p>
+                <p class="fg2">
+                  Run or Debug starts it again from here, with its output, the debugger and what is
+                  inside.
+                </p>
+                <Show when={o().term}>
+                  {(t) => (
+                    <button
+                      type="button"
+                      class="btn sm"
+                      onClick={() => void openTerminalOf(t(), true)}
+                    >
+                      Show the terminal
+                    </button>
+                  )}
+                </Show>
+              </div>
+            )}
+          </Show>
+          <div class="run-log" hidden={part() !== "log" || !!outside()}>
             <out.Lines />
             <log.Tell />
           </div>

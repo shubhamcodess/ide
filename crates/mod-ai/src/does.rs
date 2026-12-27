@@ -17,6 +17,7 @@ const SERVER_WAIT_MS: u64 = 60_000;
 /// How long an application may take to its port once it runs.
 const PORT_WAIT: Duration = Duration::from_secs(90);
 /// Last lines that say why an application ended.
+const OUTSIDE: &str = "outside the IDE, in a terminal or by another program";
 const LAST_LINES: usize = 15;
 /// How long a program that was told to go on may take to its next stop.
 const STEP_WAIT_MS: u64 = 15_000;
@@ -751,13 +752,20 @@ impl Do<'_> {
     }
 
     async fn runs(&self) -> R<String> {
-        let (profiles, live) = tokio::join!(self.profiles(), self.running());
+        let (profiles, live, outside) =
+            tokio::join!(self.profiles(), self.running(), self.outside());
         let live = live?;
-        let list: Vec<Value> = profiles?
+        let mut list: Vec<Value> = profiles?
             .iter()
             .map(|p| {
                 let run = live.iter().find(|r| r["run"] == p["run"]);
                 let run = run.cloned().unwrap_or_default();
+                if let Some(o) = outside.iter().find(|o| o["run"] == p["run"]) {
+                    return json!({
+                        "name": p["name"], "project": self.shown(s(p, "root")), "main": p["main"],
+                        "status": "running", "started": OUTSIDE, "open_ports": o["ports"],
+                    });
+                }
                 json!({
                     "name": p["name"], "project": self.shown(s(p, "root")), "kind": p["kind"],
                     "main": p["main"], "module": p["module"], "status": p["status"],
@@ -767,6 +775,12 @@ impl Do<'_> {
                 })
             })
             .collect();
+        list.extend(outside.iter().filter(|o| o["run"].is_null()).map(|o| {
+            json!({
+                "main": o["name"], "project": self.shown(s(o, "root")), "module": o["module"],
+                "status": "running", "started": OUTSIDE, "open_ports": o["ports"],
+            })
+        }));
         Ok(if list.is_empty() {
             "No run settings in these projects yet.".to_owned()
         } else {
@@ -776,6 +790,12 @@ impl Do<'_> {
 
     async fn run_start(&self) -> R<String> {
         let p = self.profile(self.text("name")).await?;
+        if let Some(o) = self.outside().await.iter().find(|o| o["run"] == p["run"]) {
+            return Err(format!(
+                "it runs already, {OUTSIDE}, on ports {}. Stop it with run_stop first if it is to run from the IDE.",
+                o["ports"]
+            ));
+        }
         let v = self
             .ask(
                 "run.start",
@@ -951,6 +971,23 @@ impl Do<'_> {
             .await?;
         // The window finds the terminal by this line.
         Ok(format!("[terminal {id}]\n{said}"))
+    }
+
+    pub(crate) fn first_root(&self) -> Option<&PathBuf> {
+        self.roots.first()
+    }
+
+    /// Applications of these projects that were started in a terminal or by another program.
+    async fn outside(&self) -> Vec<Value> {
+        let v = self
+            .ask("run.outside", json!({ "roots": self.roots }))
+            .await;
+        let mine = |o: &&Value| {
+            let root = Path::new(s(o, "root"));
+            self.roots.iter().any(|r| root.starts_with(r))
+        };
+        let v = v.unwrap_or_default();
+        rows(&v, "outside").iter().filter(mine).cloned().collect()
     }
 
     /// A terminal of the session's own, in its folder.
@@ -1897,6 +1934,10 @@ impl Do<'_> {
             "run_start" => self.run_start().await,
             "run_stop" => {
                 let p = self.profile(self.text("name")).await?;
+                if let Some(o) = self.outside().await.iter().find(|o| o["run"] == p["run"]) {
+                    let v = json!({ "pid": o["pid"], "roots": self.roots });
+                    return Ok(Self::told(self.ask("run.outside.stop", v).await?));
+                }
                 let v = json!({ "run": p["run"], "name": p["name"], "ws": p["ws"] });
                 Ok(Self::told(self.ask("run.stop", v).await?))
             }

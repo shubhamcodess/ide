@@ -112,7 +112,7 @@ function Tool(props: { group: ToolGroup; ws: Workspace }) {
       "-",
       {
         label: "Move to",
-        items: PLACES.map(([label, p]) => ({
+        items: PLACES.filter(([, p]) => !agents() || p.group === "top").map(([label, p]) => ({
           label,
           checked: p.side === place().side && p.group === place().group,
           run: () => void moveGroup(props.group.id, p),

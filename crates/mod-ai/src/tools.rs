@@ -363,7 +363,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         "run",
         Free,
         "List runs",
-        "The run settings of the projects (applications, their main class) and which of them run, with port and state.",
+        "The run settings of the projects (applications, their main class) and which of them run, with port and state, also those started in a terminal.",
         &[],
     ),
     tool(
@@ -371,7 +371,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         "run",
         Act,
         "Start",
-        "Start an application by the name of its run setting and wait until it is ready. Builds what it needs.",
+        "Start an application by the name of its run setting and wait until it is ready. The way to start a service of the project: the person sees it with its output, port and Stop in the IDE. Builds what it needs.",
         &[
             must("name", "Name from `runs`"),
             yes("debug", "With the debugger"),
@@ -416,7 +416,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         "terminal",
         Always,
         "Type a command",
-        "Types a command into a terminal that the person sees and can stop, with Enter, and answers with its output: one they lent to this session, or a new one where there is none. For servers and watchers that go on running, and for what the person wants to see. Use your own shell for everything else.",
+        "Types a command into a terminal that the person sees and can stop, with Enter, and answers with its output: one they lent to this session, or a new one where there is none. For servers and watchers that go on running, and for what the person wants to see. An application of the project is started with `run_start` where `runs` has it, also when they want to see it: its output shows in the IDE. Here only when they ask for a terminal or it has no run setting. Use your own shell for everything else.",
         &[
             must("command", "The command"),
             number(

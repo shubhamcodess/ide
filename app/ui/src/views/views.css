@@ -2337,6 +2337,16 @@
 .run-wait > .busy-ring {
   flex: none;
 }
+.run-outside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-5) var(--sp-4);
+}
+.run-outside p {
+  margin: 0;
+}
 .run-how {
   max-width: 560px;
   line-height: 1.6;

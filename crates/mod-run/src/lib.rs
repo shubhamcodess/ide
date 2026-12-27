@@ -79,6 +79,8 @@ pub const COMMANDS: &[&str] = &[
     "run.address",
     "run.processes",
     "run.process.debug",
+    "run.outside",
+    "run.outside.stop",
     "run.group.save",
     "run.group.remove",
     "run.group.list",

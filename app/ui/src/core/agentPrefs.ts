@@ -3,7 +3,7 @@
  * daemon itself goes by (`ai.*`) is read there. Small: it comes with the start.
  */
 import { createSignal } from "solid-js";
-import { folded, foldWork, tuck } from "./layout";
+import { folded, foldWork, frontIn, tuck } from "./layout";
 
 export interface AgentPrefs {
   /** What an agent changed is marked in the editor, with Keep and Undo. */
@@ -124,7 +124,7 @@ if (open() && localStorage.getItem(FOLDED)) foldWork(true);
 
 /** Below this the code beside the agents is too narrow to work in. */
 const LEAST = 620;
-/** The panel at the left went to make room; it comes back with it. */
+/** The panel at the left went to make room. */
 let tucked = false;
 export function showAgents(on: boolean, takes = 0) {
   if (on === open()) return;
@@ -136,7 +136,8 @@ export function showAgents(on: boolean, takes = 0) {
   }
   foldWork(false);
   keep(FOLDED, false);
-  if (tucked) tuck("left", false);
+  // Only the project comes back: another tool there is not what one closes the agents for.
+  if (tucked && frontIn("left") === "files") tuck("left", false);
   tucked = false;
 }
 /** The code and the tools beside the agents, or the agents alone. */

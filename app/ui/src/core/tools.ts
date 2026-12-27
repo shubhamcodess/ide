@@ -20,6 +20,13 @@ export interface ToolGroup {
 }
 export const GROUPS: ToolGroup[] = [
   {
+    id: "agents",
+    title: "Agents",
+    icon: "agent",
+    place: { side: "left", group: "top" },
+    tools: ["agents"],
+  },
+  {
     id: "project",
     title: "Project",
     icon: "folder",
@@ -88,13 +95,6 @@ export const GROUPS: ToolGroup[] = [
     icon: "outline",
     place: { side: "right", group: "top" },
     tools: ["structure"],
-  },
-  {
-    id: "agents",
-    title: "Agents",
-    icon: "agent",
-    place: { side: "left", group: "top" },
-    tools: ["agents"],
   },
   {
     id: "spring",
@@ -185,7 +185,11 @@ export function groupOf(type: string): ToolGroup | undefined {
   if (!g || !t || !hasOwn(type)) return g;
   return { id: type, title: t.title, icon: t.icon, place: placeOf(g), tools: [type] };
 }
-export const placeOf = (g: ToolGroup): DockPlace => choice().places[g.id] ?? g.place;
+export function placeOf(g: ToolGroup): DockPlace {
+  const at = choice().places[g.id] ?? g.place;
+  // The agents are always the first icon, at whichever side.
+  return g.id === "agents" ? { ...at, group: "top" } : at;
+}
 
 /** The tools of a group that have a tab: switched on, and with something to show. */
 export function toolsOf(g: ToolGroup): string[] {

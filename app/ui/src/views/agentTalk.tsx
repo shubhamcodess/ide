@@ -684,6 +684,14 @@ export function Talk(props: { s?: Session }) {
         </TalkBox>
       </div>
       <div class="say-line">
+        <Show when={props.s}>
+          {(s) => (
+            <span class="say-whom" title={`This session is with ${nameOf(s().agent)}`}>
+              <AgentMark agent={s().agent} size={16} />
+              <span class="truncate">{nameOf(s().agent)}</span>
+            </span>
+          )}
+        </Show>
         <Projects roots={roots()} fixed={props.s} set={setRoots} />
         <span class="say-choices">
           <Show

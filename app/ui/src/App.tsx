@@ -189,6 +189,8 @@ export default function App() {
   });
   useMenus();
   onMount(() => {
+    // Not among the first things: what runs elsewhere may show a moment later.
+    setTimeout(() => void import("./core/outside").then((m) => m.watchOutside()), 2500);
     if (!ws() && !localStorage.getItem("ui.started")) setPage("start");
     window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("dragover", onDrop);

@@ -455,6 +455,13 @@ export function splitView(viewId: string, dir: "row" | "col") {
   });
 }
 
+/** The kind of view that is in front at a side, also while it is folded. */
+export function frontIn(id: string): string | undefined {
+  const w = ws();
+  const s = w ? areaOf(w.layout, id).find((x) => x.active) : undefined;
+  return s?.active ? w?.views[s.active]?.type : undefined;
+}
+
 /** Folds a side to make room, or brings it back; what one works in stays where it is. */
 export function tuck(id: string, away: boolean): boolean {
   const w = ws();

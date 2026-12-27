@@ -82,6 +82,24 @@ export interface Running {
   recording_ms?: number | null;
   /** The last line of the output before this start. */
   began?: number;
+  /** Not started here: by a terminal, an agent or another program. */
+  outside?: Outside;
+}
+/** An application of a project that runs without having been started here. */
+export interface Outside {
+  pid: number;
+  /** Main class or the name of its jar. */
+  name: string;
+  root: string;
+  module?: string | null;
+  up_ms?: number | null;
+  started_ms?: number;
+  ports: number[];
+  above?: number[];
+  /** The run setting that starts it otherwise. */
+  run?: string | null;
+  /** The terminal of this app it runs in. */
+  term?: number;
 }
 export interface Counts {
   total: number;
@@ -342,6 +360,74 @@ export const stoppable = (c: Config | undefined): boolean =>
       ? groupLives(c).live > 0 || groupLives(c).starting
       : alive(runningOf(c)) || !!preparing()[c.run]);
 
+/** What the service told last, without what runs elsewhere. */
+let told: { configs: Config[]; runs: Running[] } = { configs: [], runs: [] };
+const [outside, tellOutside] = createSignal<Outside[]>([]);
+
+export { outside };
+
+const OUT = "outside:";
+const isOut = (c: Config) => c.run.startsWith(OUT);
+
+/** What runs elsewhere, as a run of its setting; without one it gets an entry for as long as it runs. */
+export function withOutside(
+  t: { configs: Config[]; runs: Running[] },
+  list: Outside[],
+): { configs: Config[]; runs: Running[] } {
+  const configs = [...t.configs];
+  const runs = [...t.runs];
+  for (const o of list) {
+    const at = runs.findIndex((r) => r.run === o.run);
+    let c = configs.find((x) => x.run === o.run);
+    if (!c || (at >= 0 && (runs[at]?.outside || alive(runs[at])))) {
+      const cls = /\.jar$/.test(o.name) ? null : o.name;
+      let run = `${OUT}${o.root}:${o.name}`;
+      if (configs.some((x) => x.run === run)) run += `:${o.pid}`;
+      const name = cls ? (cls.split(/[.$]/).pop() ?? cls) : (o.module ?? o.name);
+      c = { run, ws: "", name, root: o.root, kind: "main", main: cls, module: o.module };
+      configs.push(c);
+    }
+    const mine = c.run;
+    const live: Running = {
+      ...{ run: mine, name: c.name, status: "running", pid: o.pid, outside: o },
+      started_ms: o.started_ms ?? Date.now(),
+      ports: Object.fromEntries(
+        o.ports.map((p, i) => [i ? `also${i > 1 ? ` ${i}` : ""}` : "http", p]),
+      ),
+    };
+    const old = runs.findIndex((r) => r.run === mine);
+    if (old >= 0) runs[old] = live;
+    else runs.push(live);
+  }
+  return { configs, runs };
+}
+function showAll() {
+  const all = withOutside(told, outside());
+  setConfigs(all.configs);
+  setRuns(all.runs);
+}
+export function setOutside(list: Outside[]) {
+  if (JSON.stringify(list) === JSON.stringify(outside())) return;
+  tellOutside(list);
+  showAll();
+}
+/** Ends one that was not started here. */
+async function endOutside(o: Outside, name: string, force = false): Promise<boolean> {
+  const r = await call<{ stopped: boolean }>(
+    "run.outside.stop",
+    { pid: o.pid, roots: [o.root], force },
+    40_000,
+  );
+  if (r.stopped) setOutside(outside().filter((x) => x.pid !== o.pid));
+  else
+    notify({
+      kind: "error",
+      text: `${name} was asked to stop and still runs.`,
+      actions: [{ label: "End it by force", run: () => void endOutside(o, name, true) }],
+    });
+  return r.stopped;
+}
+
 let hearing = false;
 export async function refreshRuns() {
   if (!hearing) {
@@ -358,8 +444,8 @@ export async function refreshRuns() {
       .then((l) => l?.groups ?? [])
       .catch(() => [] as Group[]),
   ]);
-  setConfigs(p.profiles);
-  setRuns(r.runs);
+  told = { configs: p.profiles, runs: r.runs };
+  showAll();
   setGovernor(r.governor ?? null);
   const debugged = r.runs.filter((x) => x.debug_port && alive(x));
   if (debugged.length)
@@ -396,7 +482,11 @@ export function freeName(want: string, except = ""): string {
       .replace(/[^A-Za-z0-9._-]+/g, "-")
       .replace(/^[-.]+|[-.]+$/g, "")
       .slice(0, 58) || "run";
-  const taken = new Set(configs().map((c) => c.name));
+  const taken = new Set(
+    configs()
+      .filter((c) => !isOut(c))
+      .map((c) => c.name),
+  );
   taken.delete(except);
   let name = base;
   for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
@@ -443,23 +533,32 @@ export async function saveProfile(profile: Profile): Promise<Config> {
   return c;
 }
 
+/** The setting for one that runs without: made now, when its class can be found. */
+async function settingFor(run: string): Promise<Config | undefined> {
+  const c = configs().find((x) => x.run === run);
+  if (!c?.main) return undefined;
+  return configFor(c.root, c.main).catch(() => undefined);
+}
+
 /** The setting that starts this class; made when there is none. */
 export async function configFor(root: string, main: string): Promise<Config> {
   await refreshRuns();
-  const known = configsOf(root).find((c) => c.main === main && c.kind !== "tests");
+  const known = configsOf(root).find((c) => c.main === main && c.kind !== "tests" && !isOut(c));
   if (known) return known;
   const c = (await candidates(root)).find((x) => x.main === main);
   if (!c) throw new Error(`${main} was not found in ${repoName(root)}.`);
   return saveProfile(profileFor(root, c));
 }
 
-export const editConfigs = (root: string, run = "") =>
-  run.startsWith("group:")
-    ? openGroups(run)
-    : openView("runconfigs", {
-        singleton: true,
-        props: { root, run, show: "", shared: "", group: "" },
-      });
+export const editConfigs = (root: string, run = ""): void =>
+  run.startsWith(OUT)
+    ? void settingFor(run).then((c) => editConfigs(root, c?.run))
+    : run.startsWith("group:")
+      ? openGroups(run)
+      : openView("runconfigs", {
+          singleton: true,
+          props: { root, run, show: "", shared: "", group: "" },
+        });
 /** What it starts with and where each value is set, on its own or for a group. */
 export const showStartValues = (c: Config, group = "") =>
   openView("runconfigs", {
@@ -563,6 +662,18 @@ export async function start(
   }
   if (c.kind === "group") return (await import("./groups")).startGroup(c.run, debug, force);
   if (preparing()[c.run]) return;
+  if (isOut(c)) {
+    const o = runningOf(c)?.outside;
+    const own = await settingFor(c.run);
+    if (!own)
+      return void notify({
+        kind: "info",
+        text: `${c.name} has no run setting yet, and its main class was not found.`,
+        actions: [{ label: "Add one", run: () => editConfigs(c.root) }],
+      });
+    if (o && !(await endOutside(o, c.name))) return;
+    return start(own, debug, force, props, record, forGroup);
+  }
   pick(c);
   setShownRun(c.run);
   givenUp.delete(c.run);
@@ -575,7 +686,8 @@ export async function start(
     const group = forGroup ?? (alive(was) ? was?.group : undefined);
     if (alive(was)) {
       tellRun(c.run, "Stopping");
-      await call("run.stop", { run: c.run }, 40_000);
+      if (!was?.outside) await call("run.stop", { run: c.run }, 40_000);
+      else if (!(await endOutside(was.outside, c.name))) return;
     }
     await newLibraries(c.root, c.run);
     if (givenUp.has(c.run)) return;
@@ -685,8 +797,10 @@ export async function stop(c: Config) {
       return;
     }
     if (preparing()[c.run]) givenUp.add(c.run);
+    const o = runningOf(c)?.outside;
     tellRun(c.run, "Stopping");
-    await call("run.stop", { run: c.run }, 40_000);
+    if (o) await endOutside(o, c.name);
+    else await call("run.stop", { run: c.run }, 40_000);
   } catch (e) {
     notify({ kind: "error", text: `${c.name} could not be stopped: ${message(e)}` });
   } finally {

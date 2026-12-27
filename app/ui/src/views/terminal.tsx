@@ -258,7 +258,8 @@ export function TerminalView(props: ViewProps) {
       } else {
         void call("terminal.resize", { id, cols: term.cols, rows: term.rows }).catch(() => {});
       }
-      term.focus();
+      if (props.view.props?.quiet) setViewProps(props.view.id, { ...props.view.props, quiet: "" });
+      else term.focus();
       void pump();
     };
     void start().catch((e) =>

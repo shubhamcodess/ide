@@ -393,6 +393,10 @@ match = ["git push*"]
     assert!(text.contains("one-2") && text.contains("svc"), "{text}");
     let lent = call(&k, "ai.terminal.lent", json!({})).await;
     assert_eq!(lent[&chat].as_array().unwrap().len(), 1);
+    // The window is told, to show it.
+    let told = events(&k, "ai").await;
+    let opened = told.iter().find(|e| e.0 == "ai.agent.terminal");
+    assert!(opened.is_some(), "{told:?}");
     // The same one again, then another.
     run(json!({ "command": "echo two" })).await;
     run(json!({ "command": "echo three", "new": true })).await;

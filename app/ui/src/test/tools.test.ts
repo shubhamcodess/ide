@@ -17,6 +17,7 @@ import {
   GROUPS,
   groupOf,
   loadTools,
+  placeOf,
   stackFor,
   strip,
   type ToolGroup,
@@ -46,16 +47,33 @@ describe("tools in their groups", () => {
 
   it("are few icons, whatever there is", () => {
     expect(ids()).toEqual([
-      ...["project", "git", "run", "services", "log", "activity", "mcp", "checks", "shell"],
-      ...["structure", "agents", "spring", "database", "request"],
+      ...[
+        "agents",
+        "project",
+        "git",
+        "run",
+        "services",
+        "log",
+        "activity",
+        "mcp",
+        "checks",
+        "shell",
+      ],
+      ...["structure", "spring", "database", "request"],
     ]);
     loadTools({ off: ["containers", "kube", "kafka", "database", "request"], own: ["tests"] });
     expect(ids()).toEqual([
-      ...["project", "git", "run", "tests", "log", "activity", "mcp", "checks", "shell"],
-      ...["structure", "agents", "spring"],
+      ...["agents", "project", "git", "run", "tests", "log", "activity", "mcp", "checks", "shell"],
+      ...["structure", "spring"],
     ]);
     expect(groupOf("tests")?.tools).toEqual(["tests"]);
     expect(toolsOf(group("run"))).not.toContain("tests");
+  });
+
+  it("have the agents first, wherever one moves them", () => {
+    loadTools({ places: { agents: { side: "left", group: "bottom" } } });
+    expect(ids()[0]).toBe("agents");
+    expect(placeOf(group("agents"))).toEqual({ side: "left", group: "top" });
   });
 
   it("open where their group is, also when it was moved", () => {

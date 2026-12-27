@@ -898,3 +898,54 @@ async fn jvms_of_this_computer_and_who_can_join_them() {
     call(&k, "run.stop", json!({ "run": "/mine" })).await;
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_application_from_a_terminal_is_known_with_its_setting_and_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let mut mine = profile("mine");
+    // A project of its own, so that other tests' programs are not found.
+    let root = tmp.path().join("shop");
+    std::fs::create_dir(&root).unwrap();
+    let out = std::path::Path::new(mine["root"].as_str().unwrap()).join("out");
+    mine["root"] = json!(root);
+    call(&k, "run.profile.save", json!({ "profile": mine })).await;
+    let mut c = std::process::Command::new("java");
+    c.arg("-Dserver.port=0")
+        .arg("-cp")
+        .arg(&out)
+        .arg("demo.Svc")
+        .current_dir(&root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut svc = Stranger(c.spawn().unwrap());
+    let mut found = json!(null);
+    for _ in 0..100 {
+        let v = call(&k, "run.outside", json!({})).await;
+        found = v["outside"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["pid"] == svc.0.id())
+            .cloned()
+            .unwrap_or_default();
+        if found["ports"].as_array().is_some_and(|p| !p.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(!found["ports"].as_array().unwrap().is_empty(), "{found}");
+    assert_eq!(found["name"], "demo.Svc");
+    assert!(found["run"].as_str().unwrap().ends_with("mine"), "{found}");
+    // The process that started it is told, for the terminal to be found.
+    let above = found["above"].as_array().unwrap();
+    assert!(above.contains(&json!(std::process::id())), "{found}");
+
+    // Only such a one is ended: this test is none.
+    let me = json!({ "pid": std::process::id() });
+    assert_eq!(call(&k, "run.outside.stop", me).await["gone"], true);
+    let it = json!({ "pid": svc.0.id() });
+    assert_eq!(call(&k, "run.outside.stop", it).await["stopped"], true);
+    assert!(svc.0.try_wait().unwrap().is_some());
+    k.shutdown().await.unwrap();
+}

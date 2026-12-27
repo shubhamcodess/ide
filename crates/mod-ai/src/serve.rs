@@ -529,6 +529,11 @@ impl Lent<'_> {
             .or_default()
             .push(id);
         work.terminals.push(id);
+        // The window shows it at once, not only when the command has answered.
+        let seen = json!({ "chat": chat, "terminal": id, "root": work.first_root() });
+        if let Err(e) = self.ctx.emit("ai.agent.terminal", seen) {
+            tracing::debug!("the terminal is not told: {e}");
+        }
         work.args.insert("terminal".to_owned(), json!(id));
         Ok(())
     }

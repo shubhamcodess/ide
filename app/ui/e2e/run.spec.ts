@@ -9,7 +9,12 @@ const LINES = Array.from({ length: 400 }, (_, i) => ({
   level: i === 9 ? "ERROR" : "INFO",
 }));
 
-async function openWith(page: Page, answers: boolean, asked: string[] = []) {
+async function openWith(
+  page: Page,
+  answers: boolean,
+  asked: string[] = [],
+  more: Record<string, unknown> = {},
+) {
   await page.route("**/__daemon", (r) =>
     r.fulfill({ json: { url: "ws://127.0.0.1:9/pretend", token: "x" } }),
   );
@@ -43,6 +48,7 @@ async function openWith(page: Page, answers: boolean, asked: string[] = []) {
         "run.address": {
           addresses: [{ ip: "192.168.1.7", name: "en0", vpn: false, answers }],
         },
+        ...more,
       };
       const reply =
         command in known
@@ -66,7 +72,8 @@ async function openWith(page: Page, answers: boolean, asked: string[] = []) {
     setShownRun("r1");
     openView("run", { singleton: true, where: "bottom" });
   });
-  await expect(page.locator(".run-out")).toContainText("order 400 is paid");
+  if (!more["run.list"])
+    await expect(page.locator(".run-out")).toContainText("order 400 is paid");
 }
 const copied = (page: Page) =>
   page.evaluate(() => (window as unknown as { copied: string }).copied ?? "");
@@ -122,4 +129,37 @@ test("lines are chosen beyond what is on screen, copied and saved", async ({ pag
   const saved = await file;
   expect(saved.suggestedFilename()).toMatch(/^shop \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.log$/);
   expect(readFileSync(await saved.path(), "utf8").trimEnd().split("\n")).toHaveLength(400);
+});
+
+test("what was started in a terminal runs here as well, and is stopped", async ({ page }) => {
+  const asked: string[] = [];
+  const more: Record<string, unknown> = {
+    "run.list": { runs: [] },
+    "terminal.list": {
+      terminals: [{ id: 4, pid: 40, title: "shop", cwd: "/pretend/shop", busy: true }],
+    },
+    "run.outside": {
+      outside: [
+        {
+          ...{ pid: 41, name: "shop.App", root: "/pretend/shop", module: null, up_ms: 5000 },
+          ...{ ports: [18081], above: [40, 1], run: "r1" },
+        },
+      ],
+    },
+    "run.outside.stop": { stopped: true },
+  };
+  await openWith(page, true, asked, more);
+  const run = page.locator(".run-view");
+  await expect(run.getByText("It was started in a terminal")).toBeVisible({ timeout: 10_000 });
+  await expect(run.locator(".run-address")).toHaveText("localhost:18081");
+  // No output of a start before passes for its own.
+  await expect(page.locator(".run-out")).toBeHidden();
+  await run.getByRole("button", { name: "Show the terminal" }).click();
+  await expect(page.getByRole("tab", { name: /^shop/ })).toBeVisible();
+  await page.getByRole("button", { name: "Run and test" }).click();
+  more["run.outside"] = { outside: [] };
+  await run.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(run.locator(".run-address")).toHaveCount(0);
+  expect(asked).toContain("run.outside.stop");
+  expect(asked).not.toContain("run.stop");
 });

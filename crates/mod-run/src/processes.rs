@@ -55,6 +55,169 @@ pub struct Jvm {
     pub tool: bool,
     /// The run that is this process.
     pub run: Option<String>,
+    /// All it listens on, without the debugger's port.
+    #[serde(skip)]
+    open: Vec<u16>,
+    /// The build module its code is from: the name of its folder.
+    #[serde(skip)]
+    module: Option<String>,
+    /// What started it, and what started that: a terminal is one of these.
+    #[serde(skip)]
+    above: Vec<u32>,
+}
+
+/// An application of a project that was not started here: in a terminal, by an
+/// agent or by another program.
+#[derive(Debug, Clone, Serialize)]
+pub struct Outside {
+    pub pid: u32,
+    /// Main class or the name of its jar.
+    pub name: String,
+    pub root: String,
+    pub module: Option<String>,
+    pub up_ms: Option<u64>,
+    pub ports: Vec<u16>,
+    pub above: Vec<u32>,
+    /// The run setting it is started by otherwise.
+    pub run: Option<String>,
+}
+
+/// What a run setting starts.
+#[derive(Debug, Clone, Default)]
+pub struct Starts {
+    pub run: String,
+    pub root: String,
+    pub main: Option<String>,
+    pub module: Option<String>,
+}
+
+/// The run setting for a program: by its main class, or for a jar by its module.
+fn setting_of<'a>(j: &Jvm, all: &'a [Starts]) -> Option<&'a Starts> {
+    let mut mine = all.iter().filter(|s| j.root.as_ref() == Some(&s.root));
+    if let Some(jar) = j.name.strip_suffix(".jar") {
+        return mine.find(|s| {
+            let Some(m) = s.module.as_deref() else {
+                return false;
+            };
+            let m = m.rsplit([':', '/', '\\']).next().unwrap_or(m);
+            // `payments-1.4`, but not `payments-api-1.4`.
+            let versioned = jar.strip_prefix(m).is_some_and(|rest| {
+                rest.is_empty()
+                    || rest
+                        .strip_prefix('-')
+                        .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+            });
+            j.module.as_deref() == Some(m) || versioned
+        });
+    }
+    mine.find(|s| s.main.as_deref() == Some(&j.name))
+}
+
+/// The applications of these projects that run without having been started here.
+/// One without a port counts only when a run setting knows it: a tool or a test
+/// is none.
+pub fn outside(
+    runs: &[(u32, String, String)],
+    roots: &[String],
+    settings: &[Starts],
+) -> Vec<Outside> {
+    look(runs, roots, None, false)
+        .into_iter()
+        .filter(|j| j.run.is_none() && !j.tool && !is_test(&j.name))
+        .filter_map(|j| {
+            let run = setting_of(&j, settings).map(|s| s.run.clone());
+            if run.is_none() && j.open.is_empty() {
+                return None;
+            }
+            Some(Outside {
+                pid: j.pid,
+                name: j.name,
+                root: j.root?,
+                module: j.module,
+                up_ms: j.up_ms,
+                ports: j.open,
+                above: j.above,
+                run,
+            })
+        })
+        .collect()
+}
+
+/// Asks a process to end, or ends it.
+///
+/// # Errors
+/// It cannot be told.
+pub fn end(pid: u32, force: bool) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use nix::sys::signal::{Signal, kill};
+        let s = if force {
+            Signal::SIGKILL
+        } else {
+            Signal::SIGTERM
+        };
+        let pid = i32::try_from(pid).map_err(|e| e.to_string())?;
+        match kill(nix::unistd::Pid::from_raw(pid), s) {
+            Ok(()) | Err(nix::errno::Errno::ESRCH) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // A program without a window hears no request to end.
+        let _ = force;
+        let said = Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if said.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&said.stderr).trim().to_owned())
+        }
+    }
+}
+
+/// Whether a process is there.
+pub fn lives(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        // One that ended and that nobody asked about yet is not there.
+        let state = out("ps", &["-o", "stat=", "-p", &pid.to_string()]);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
+    }
+    #[cfg(not(unix))]
+    {
+        out("tasklist", &["/NH", "/FI", &format!("PID eq {pid}")]).contains(&pid.to_string())
+    }
+}
+
+/// `…/shop/payments/target/classes`: the folder before what a build makes.
+fn module_of(command: &str, cwd: Option<&Path>, root: &str) -> Option<String> {
+    let real = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+    let real = real.to_string_lossy();
+    let folder = |path: &str| {
+        path.rsplit(['/', '\\'])
+            .next()
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+    };
+    for r in [root, &real] {
+        for (i, _) in command.match_indices(r) {
+            let rest = &command[i + r.len()..];
+            let end = rest.find([':', ';', ' ', '"']).unwrap_or(rest.len());
+            let rest = &rest[..end];
+            let made = ["/target/", "/build/", "\\target\\", "\\build\\"]
+                .iter()
+                .filter_map(|m| rest.find(m))
+                .min();
+            if let Some(n) = made.and_then(|at| folder(&rest[..at])) {
+                return Some(n);
+            }
+        }
+    }
+    let within = cwd?.strip_prefix(&*real).ok()?;
+    folder(&within.to_string_lossy())
 }
 
 /// What the start of a JVM says of the debugger.
@@ -207,6 +370,18 @@ fn is_tool(name: &str) -> bool {
     ]
     .iter()
     .any(|t| name.starts_with(t))
+}
+
+/// What tests run in; their ports are their own.
+fn is_test(name: &str) -> bool {
+    [
+        "surefire",
+        "worker.org.gradle.",
+        "org.junit.",
+        "JUnitStarter",
+    ]
+    .iter()
+    .any(|t| name.contains(t))
 }
 
 /// A Java that an extension of an editor brought along runs that extension.
@@ -493,6 +668,16 @@ fn state(agent: Option<Agent>, ports: &[u16]) -> (Debug, Option<u16>) {
 /// Every JVM of the person on this computer. `runs` are the processes of the
 /// run manager, each with its project.
 pub fn list(runs: &[(u32, String, String)], roots: &[String], jcmd: Option<&Path>) -> Vec<Jvm> {
+    look(runs, roots, jcmd, true)
+}
+
+/// Without `tools`, build tools and IDEs are passed over before more is asked of the system.
+fn look(
+    runs: &[(u32, String, String)],
+    roots: &[String],
+    jcmd: Option<&Path>,
+    tools: bool,
+) -> Vec<Jvm> {
     let mut all = all();
     for r in &mut all {
         if java(&r.command).is_some() {
@@ -507,7 +692,13 @@ pub fn list(runs: &[(u32, String, String)], roots: &[String], jcmd: Option<&Path
         .iter()
         .filter(|r| !elsewhere(r.pid))
         .filter_map(|r| java(&r.command).map(|(program, rest)| (r, program, rest)))
+        .filter(|(_, program, rest)| {
+            tools || !(of_editor(program) || main_of(rest).is_some_and(|n| is_tool(&n)))
+        })
         .collect();
+    if found.is_empty() {
+        return Vec::new();
+    }
     let pids: Vec<u32> = found.iter().map(|(r, _, _)| r.pid).collect();
     let quiet: Vec<u32> = found
         .iter()
@@ -547,7 +738,16 @@ pub fn list(runs: &[(u32, String, String)], roots: &[String], jcmd: Option<&Path
             let mine = ports.get(&r.pid).map_or(&[][..], Vec::as_slice);
             let (debug, port) = state(agent, mine);
             let tool = is_tool(&name) || of_editor(program);
+            let cwd = cwds.get(&r.pid).map(PathBuf::as_path);
+            let root = run
+                .map(|(_, _, root)| root.clone())
+                .or_else(|| root_of(&r.command, cwd, &roots));
             Jvm {
+                open: mine.iter().copied().filter(|p| Some(*p) != port).collect(),
+                module: root
+                    .as_ref()
+                    .and_then(|root| module_of(&r.command, cwd, root)),
+                above: above(r.pid).skip(1).collect(),
                 pid: r.pid,
                 up_ms: r.up_ms,
                 debug,
@@ -557,9 +757,7 @@ pub fn list(runs: &[(u32, String, String)], roots: &[String], jcmd: Option<&Path
                 } else {
                     Vec::new()
                 },
-                root: run.map(|(_, _, root)| root.clone()).or_else(|| {
-                    root_of(&r.command, cwds.get(&r.pid).map(PathBuf::as_path), &roots)
-                }),
+                root,
                 // The build tool above an application is not that application.
                 run: run.filter(|_| !tool).map(|(_, key, _)| key.clone()),
                 tool,
@@ -759,5 +957,61 @@ mod tests {
             Some(5005)
         );
         assert_eq!(parse_wake("12:\nNo debug option specified"), None);
+    }
+
+    #[test]
+    fn a_program_from_elsewhere_finds_its_run_setting() {
+        let jvm = |name: &str, module: Option<&str>| Jvm {
+            pid: 1,
+            name: name.into(),
+            up_ms: None,
+            debug: Debug::Off,
+            port: None,
+            ports: Vec::new(),
+            root: Some("/pretend/shop".into()),
+            tool: false,
+            run: None,
+            open: Vec::new(),
+            module: module.map(Into::into),
+            above: Vec::new(),
+        };
+        let one = |run: &str, root: &str, main: &str, module: &str| Starts {
+            run: run.into(),
+            root: root.into(),
+            main: Some(main.into()),
+            module: Some(module.into()),
+        };
+        let all = [
+            one("other", "/pretend/bank", "shop.App", "payments"),
+            one("pay", "/pretend/shop", "shop.App", ":payments"),
+            one("till", "/pretend/shop", "shop.till.TillKt", "till"),
+        ];
+        let is = |j: Jvm| setting_of(&j, &all).map(|s| s.run.clone());
+        assert_eq!(is(jvm("shop.App", None)).as_deref(), Some("pay"));
+        assert_eq!(is(jvm("shop.till.TillKt", None)).as_deref(), Some("till"));
+        assert_eq!(is(jvm("app.jar", Some("till"))).as_deref(), Some("till"));
+        assert_eq!(is(jvm("payments-1.4.jar", None)).as_deref(), Some("pay"));
+        assert_eq!(is(jvm("payments-api-1.4.jar", None)), None);
+        assert_eq!(is(jvm("shop.Other", None)), None);
+        assert!(is_test("surefirebooter-2026.jar"));
+        assert!(is_test(
+            "worker.org.gradle.process.internal.worker.GradleWorkerMain"
+        ));
+        assert!(!is_test("shop.App"));
+    }
+
+    #[test]
+    fn the_module_is_the_folder_before_what_a_build_makes() {
+        let of = |c: &str| module_of(c, None, "/pretend/shop");
+        let maven = "java -cp /pretend/lib.jar:/pretend/shop/svc/pay/target/classes:/x shop.App";
+        assert_eq!(of(maven).as_deref(), Some("pay"));
+        let gradle = "java -jar /pretend/shop/till/build/libs/till.jar";
+        assert_eq!(of(gradle).as_deref(), Some("till"));
+        assert_eq!(of("java -jar /pretend/shop/target/shop.jar"), None);
+        let at = Path::new("/pretend/shop/till");
+        assert_eq!(
+            module_of("java App", Some(at), "/pretend/shop").as_deref(),
+            Some("till")
+        );
     }
 }

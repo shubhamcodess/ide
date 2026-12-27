@@ -593,7 +593,7 @@
 .agent-start .agent-field {
   min-height: 76px;
 }
-.live,
+section.live,
 .recent {
   margin: var(--sp-6) var(--sp-5) 0;
 }
@@ -1442,6 +1442,17 @@
   min-width: 0;
   margin: calc(-1 * var(--sp-1)) 0 calc(-1 * var(--sp-3));
   padding: 0 var(--sp-1);
+}
+.say-whom {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 180px;
+  color: var(--c-fg-2);
+}
+.say-whom > :first-child {
+  flex: none;
 }
 .say-projects,
 .say-choices {

@@ -114,7 +114,7 @@ const [found, setFound] = createSignal<Jvm[] | null>(null);
 const EVERY_MS = 3000;
 
 /** The projects one of them may be from. */
-const roots = () => [
+export const roots = () => [
   ...new Set(
     [
       repoHere()?.root,

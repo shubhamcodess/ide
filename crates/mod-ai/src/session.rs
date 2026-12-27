@@ -718,9 +718,17 @@ pub(crate) const WHERE: &str = "This session works in these folders";
 
 fn ours_in(title: &str) -> bool {
     let t = title.trim_start_matches(|c: char| !c.is_alphanumeric());
-    [RULES, PAST, INSIDE, WHERE]
-        .iter()
-        .any(|o| t.starts_with(&o[..o.len().min(24)]))
+    // What was attached, as some agents write it before the words.
+    [
+        RULES,
+        PAST,
+        INSIDE,
+        WHERE,
+        "Resource link: ",
+        "Embedded resource",
+    ]
+    .iter()
+    .any(|o| t.starts_with(&o[..o.len().min(24)]))
 }
 
 /// The first line of what was asked, as a title.
@@ -2045,6 +2053,9 @@ mod tests {
     fn our_own_words_are_no_title_and_old_pictures_are_read() {
         assert!(ours_in("The person asks from inside the file `Prices…"));
         assert!(ours_in("**Instructions for this session** (from"));
+        assert!(ours_in(
+            "[Resource link: file:///pretend/shop/Prices.java] rep"
+        ));
         assert!(!ours_in("Repair the prices"));
         let s: Shot = serde_json::from_value(json!("a.png")).unwrap();
         assert_eq!((s.name.as_str(), s.file.as_str()), ("a.png", ""));

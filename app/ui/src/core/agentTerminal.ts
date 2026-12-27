@@ -8,8 +8,8 @@ import { call } from "./rpc";
 /** Ends the command; what it printed stays. */
 export const stopCommand = (term: number) => call("terminal.stop", { id: term }).catch(failed);
 
-/** Shows a terminal beside the conversation, in the tab it has or in a new one. */
-export async function openTerminalOf(term: number, own: boolean) {
+/** Shows a terminal beside the conversation, in the tab it has or in a new one; `quiet` leaves the cursor where it is. */
+export async function openTerminalOf(term: number, own: boolean, quiet = false) {
   const open = Object.values(ws()?.views ?? {}).find(
     (v) => v.type === "terminal" && v.props?.term === String(term),
   );
@@ -24,7 +24,10 @@ export async function openTerminalOf(term: number, own: boolean) {
     if (!t) throw new Error("This terminal is closed.");
     openView("terminal", {
       // Closing the tab of a command does not end the command: the agent waits for it.
-      props: { title: t.title, cwd: t.cwd, key: uid(), term: String(term), kept: own ? "" : "1" },
+      props: {
+        ...{ title: t.title, cwd: t.cwd, key: uid(), term: String(term), kept: own ? "" : "1" },
+        ...(quiet ? { quiet: "1" } : {}),
+      },
       where: "bottom",
     });
   } catch (e) {

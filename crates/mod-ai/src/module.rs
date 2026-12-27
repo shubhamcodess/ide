@@ -2133,6 +2133,7 @@ impl Module for AiModule {
                 ledger_events: strings(&[
                     "ai.agent.wrote",
                     "ai.agent.ran",
+                    "ai.agent.terminal",
                     "ai.agent.tool",
                     "ai.agent.permission",
                     "ai.agent.kept",

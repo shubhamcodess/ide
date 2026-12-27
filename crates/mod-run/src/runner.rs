@@ -338,6 +338,11 @@ pub(crate) async fn invoke(
             Ok(json!({ "addresses": crate::network::addresses(p.port).await }))
         }
         "run.processes" => jvms(r, ctx, p).await,
+        "run.outside" => {
+            let p: Roots = params(p)?;
+            Ok(json!({ "outside": outside(r, ctx, p.roots).await? }))
+        }
+        "run.outside.stop" => stop_outside(r, ctx, p).await,
         "run.process.debug" => {
             #[derive(Deserialize)]
             struct P {
@@ -2353,26 +2358,104 @@ fn jcmd(r: &Runner, ctx: &ModuleContext) -> Option<PathBuf> {
 /// The JVMs of this computer, whoever started them. `roots` are the projects
 /// one of them may belong to.
 async fn jvms(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
-    #[derive(Deserialize)]
-    struct P {
-        #[serde(default)]
-        roots: Vec<String>,
-    }
-    let p: P = params(p)?;
+    let p: Roots = params(p)?;
     ctx.check_process()?;
     let jcmd = jcmd(r, ctx);
-    let runs: Vec<(u32, String, String)> = lock(&r.runs)
+    let runs = ours(r);
+    let found = blocking(move || processes::list(&runs, &p.roots, jcmd.as_deref())).await?;
+    Ok(json!({ "processes": found }))
+}
+
+/// Projects an application may belong to.
+#[derive(Deserialize)]
+struct Roots {
+    #[serde(default)]
+    roots: Vec<String>,
+}
+
+/// The processes that were started here: process, run and project.
+fn ours(r: &Runner) -> Vec<(u32, String, String)> {
+    lock(&r.runs)
         .values()
         .filter_map(|run| {
             let st = lock(&run.st);
             let pid = st.pid.filter(|_| st.status.alive())?;
             Some((pid, run.key.clone(), st.profile.root.clone()))
         })
-        .collect();
-    let found = blocking(move || processes::list(&runs, &p.roots, jcmd.as_deref())).await?;
-    Ok(json!({ "processes": found }))
+        .collect()
 }
 
+/// Applications of the projects that were started elsewhere (ADR-0108).
+async fn outside(
+    r: &Runner,
+    ctx: &ModuleContext,
+    mut roots: Vec<String>,
+) -> R<Vec<processes::Outside>> {
+    ctx.check_process()?;
+    let rows = ctx
+        .query("SELECT ws, body FROM run_profiles", Vec::new())
+        .await?;
+    let settings: Vec<processes::Starts> = rows
+        .iter()
+        .filter_map(|row| {
+            let body = row.get("body").and_then(Value::as_str)?;
+            let prof = parse_profile(body).ok()?;
+            let ws = row.get("ws").and_then(Value::as_str).unwrap_or_default();
+            (prof.kind != Kind::Tests).then(|| processes::Starts {
+                run: key_of(ws, &prof.name),
+                root: prof.root,
+                main: prof.main,
+                module: prof.module,
+            })
+        })
+        .collect();
+    roots.extend(settings.iter().map(|s| s.root.clone()));
+    roots.sort();
+    roots.dedup();
+    let runs = ours(r);
+    blocking(move || processes::outside(&runs, &roots, &settings)).await
+}
+
+/// Ends one of those, and no other process.
+async fn stop_outside(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        pid: u32,
+        #[serde(default)]
+        roots: Vec<String>,
+        #[serde(default)]
+        force: bool,
+    }
+    const PATIENCE: Duration = Duration::from_secs(10);
+    let p: P = params(p)?;
+    let all = outside(r, ctx, p.roots).await?;
+    let Some(one) = all.into_iter().find(|o| o.pid == p.pid) else {
+        return Ok(json!({ "stopped": true, "gone": true }));
+    };
+    let (pid, force) = (p.pid, p.force);
+    let ended = blocking(move || {
+        processes::end(pid, force)?;
+        let began = Instant::now();
+        while processes::lives(pid) {
+            if began.elapsed() > PATIENCE {
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        Ok::<bool, String>(true)
+    })
+    .await?
+    .map_err(fail)?;
+    if ended {
+        ctx.record(
+            "run.outside.stopped",
+            None,
+            json!({ "run": one.run, "pid": pid, "name": one.name, "summary": format!("Stopped {}", one.name) }),
+        )
+        .await?;
+    }
+    Ok(json!({ "stopped": ended }))
+}
 fn list(r: &Runner, ctx: &ModuleContext) -> Value {
     let runs: Vec<Arc<Run>> = lock(&r.runs).values().cloned().collect();
     let states: Vec<State> = runs.iter().map(|run| lock(&run.st).clone()).collect();
