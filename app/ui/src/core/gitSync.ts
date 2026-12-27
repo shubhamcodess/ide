@@ -228,11 +228,11 @@ export const syncNow = async (root: string, sure = false) =>
     const now = await statusOf(root);
     const got = count ? `Pulled ${commits(count)}. ` : "";
     if (now.ahead || !now.upstream) return push(root, sure, got);
-    notify({ kind: "success", text: `${got}${short(root)} is in step with the server.` });
+    notify({ kind: "success", text: `${got}${short(root)} is up to date.` });
   });
 /** Only looks what is new. */
 export const lookNow = (root: string) =>
-  busy(root, "Asking the server…", async () => {
+  busy(root, "Fetching…", async () => {
     await fetchNow(root, () => void lookNow(root));
     const s = await statusOf(root);
     notify({
@@ -266,27 +266,30 @@ export function gitMenu(s: Status, more: { commit?: () => void } = {}): MenuEntr
         ]
       : []),
     {
-      label: "Pull, then push",
-      about: "Everything in step with the server",
+      label: "Sync",
+      about: "Pull, then push",
+      icon: "sync",
       disabled: !!alone,
       reason: alone,
       run: () => void syncNow(root),
     },
     {
       label: "Pull",
-      meta: s.behind ? `${s.behind} newer` : undefined,
+      icon: "arrowDown",
+      meta: s.behind ? `${s.behind} to pull` : undefined,
       disabled: !!alone,
       reason: alone,
       run: () => void pullNow(root),
     },
     {
       label: s.upstream || none ? "Push" : "Publish the branch",
+      icon: "arrowUp",
       meta: s.ahead ? `${s.ahead} to push` : undefined,
       disabled: !!none,
       reason: none,
       run: () => void pushNow(root),
     },
-    { label: "See what is new (fetch)", run: () => void lookNow(root) },
+    { label: "Fetch", icon: "reload", run: () => void lookNow(root) },
     "-",
     { label: "Branches…", icon: "branch", run: () => void openBranches(root) },
     {

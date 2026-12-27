@@ -15,12 +15,23 @@ export interface Step {
 type Standing = Pick<Status, "branch" | "upstream" | "ahead" | "behind"> &
   Partial<Pick<Status, "state" | "rewritten" | "gone" | "remote">>;
 
+/** The sign of each, wherever it is offered. */
+export const STEP_ICON = {
+  pull: "arrowDown",
+  push: "arrowUp",
+  publish: "arrowUp",
+  replace: "arrowUp",
+  sync: "sync",
+} as const;
+
 export const commits = (n: number) => `${n} ${n === 1 ? "commit" : "commits"}`;
+
+/** Whether there is a server to pull from or push to. */
+export const pressable = (s: Standing) => !!s.branch && !s.state && !s.gone && s.remote !== false;
 
 /** What to do with the server; nothing while a merge is half way or no branch is there. */
 export function nextStep(s: Standing): Step | undefined {
-  if (!s.branch || s.state) return undefined;
-  if (s.gone || s.remote === false) return undefined;
+  if (!pressable(s)) return undefined;
   if (!s.upstream)
     return { do: "publish", label: "Publish", title: `Put ${s.branch} on the server` };
   if (s.ahead && s.behind) {
@@ -56,13 +67,13 @@ export function standing(s: Standing): string {
   if (s.state) return `${s.state} half way`;
   if (!s.branch) return "at a commit, not on a branch";
   if (s.remote === false) return "has no server";
-  if (!s.upstream) return "only on this computer";
+  if (!s.upstream) return "Not published";
   if (s.gone) return "its branch on the server was removed";
   if (s.rewritten && s.ahead && s.behind) return "not as on the server: you changed its commits";
-  if (s.behind && s.ahead) return `${s.behind} newer, ${s.ahead} to push`;
-  if (s.behind) return `${s.behind} newer on the server`;
+  if (s.behind && s.ahead) return `${s.behind} to pull, ${s.ahead} to push`;
+  if (s.behind) return `${s.behind} to pull`;
   if (s.ahead) return `${s.ahead} to push`;
-  return "in step with the server";
+  return "Up to date";
 }
 
 /** Files that are work: not what a build left behind. */

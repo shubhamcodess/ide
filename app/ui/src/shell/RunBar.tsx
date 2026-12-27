@@ -6,7 +6,7 @@
 import { createEffect, on, onCleanup, Show } from "solid-js";
 import { runCommand } from "../core/commands";
 import { doingOf, followNews, gitHere, setGitHere } from "../core/gitNews";
-import { nextStep, work } from "../core/gitNext";
+import { nextStep, STEP_ICON, work } from "../core/gitNext";
 import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -263,6 +263,9 @@ function NextStep(props: { at: Status }) {
           if (s) (await import("../core/gitSync")).takeStep(root, s.do);
         }}
       >
+        <Show when={!now()} fallback={<span class="busy-ring" aria-hidden="true" />}>
+          <Icon name={STEP_ICON[step()?.do ?? "sync"]} size={13} />
+        </Show>
         {now() || step()?.label}
       </button>
     </Show>

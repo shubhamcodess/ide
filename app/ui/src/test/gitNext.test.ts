@@ -37,9 +37,9 @@ it("knows the one next step with the server", () => {
 });
 
 it("says where a branch stands in words", () => {
-  expect(standing(at())).toBe("in step with the server");
-  expect(standing(at({ ahead: 2, behind: 1 }))).toBe("1 newer, 2 to push");
-  expect(standing(at({ upstream: null }))).toBe("only on this computer");
+  expect(standing(at())).toBe("Up to date");
+  expect(standing(at({ ahead: 2, behind: 1 }))).toBe("1 to pull, 2 to push");
+  expect(standing(at({ upstream: null }))).toBe("Not published");
   expect(standing(at({ upstream: null, remote: false }))).toBe("has no server");
   expect(standing(at({ gone: true }))).toBe("its branch on the server was removed");
   expect(standing(at({ state: "merge" }))).toBe("merge half way");

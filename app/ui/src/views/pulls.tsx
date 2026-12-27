@@ -354,7 +354,7 @@ export function Pulls() {
             fallback={
               <div class="view-empty">
                 {fresh.loading && !fresh.latest
-                  ? "Asking the server…"
+                  ? "Loading…"
                   : filter().trim()
                     ? "Nothing matches."
                     : TABS[shown()][1]}

@@ -471,7 +471,7 @@ export function PullView(props: ViewProps) {
           </button>
         </div>
         <div class="pull-under">
-          <Show when={pull()} fallback={<span>{said.loading ? "Asking the server…" : ""}</span>}>
+          <Show when={pull()} fallback={<span>{said.loading ? "Loading…" : ""}</span>}>
             {(p) => (
               <>
                 <span class={`pull-state ${waits(p()).tone}`}>{waits(p()).text}</span>
@@ -533,7 +533,7 @@ export function PullView(props: ViewProps) {
               fallback={
                 <div class="view-empty">
                   {said.loading
-                    ? "Asking the server…"
+                    ? "Loading…"
                     : answer()?.problem?.kind === "gone"
                       ? ""
                       : "The text and the checks are on the server. Files and commits are here all the same."}
@@ -716,7 +716,7 @@ export function PullView(props: ViewProps) {
               each={runs()}
               fallback={
                 <div class="pull-none">
-                  {said.loading ? "Asking the server…" : pull() ? "No checks ran." : "Not known."}
+                  {said.loading ? "Loading…" : pull() ? "No checks ran." : "Not known."}
                 </div>
               }
             >

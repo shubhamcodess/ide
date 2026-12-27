@@ -198,6 +198,8 @@ const PATHS = {
   fold: "M4.5 12h15M8.5 4.5L12 8l3.5-3.5M8.5 19.5L12 16l3.5 3.5",
   unfold: "M4.5 12h15M8.5 7.5L12 4l3.5 3.5M8.5 16.5L12 20l3.5-3.5",
   up: "M6.5 14.5L12 9l5.5 5.5",
+  arrowDown: "M12 5v13.5M6 12.5l6 6 6-6",
+  sync: "M19 10.2A7.3 7.3 0 0 0 5.9 8M5.4 4v4.2h4.2M5 13.8A7.3 7.3 0 0 0 18.1 16M18.6 20v-4.2h-4.2",
   arrowUp: "M12 19V5.5M6 11.5l6-6 6 6",
   /** Code that comes ahead of the cursor. */
   suggest: "M5 5v14M3 5h4M3 19h4M11 9h9M11 14h3M17 14h3",

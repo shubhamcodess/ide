@@ -488,7 +488,7 @@ export function NewPull(props: ViewProps) {
         when={form()}
         fallback={
           <Show when={asked.loading || branches.loading}>
-            <div class="view-empty">Asking the server…</div>
+            <div class="view-empty">Loading…</div>
           </Show>
         }
       >

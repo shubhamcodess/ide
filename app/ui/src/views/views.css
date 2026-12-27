@@ -4370,6 +4370,39 @@ button.sv-place:hover {
 .changes .space-head.on + .space-says {
   background: color-mix(in oklab, var(--c-accent) 13%, transparent);
 }
+.git-acts {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.git-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--c-fg-2);
+  font: inherit;
+  font-size: var(--fs-2);
+}
+/* There is something to do: it stands out from the quiet ones beside it. */
+.git-act.has {
+  background: var(--c-control);
+  color: var(--c-fg);
+  font-weight: var(--w-label);
+}
+.git-act:hover:not(:disabled) {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+.git-act:disabled:not([aria-busy="true"]) {
+  opacity: 0.4;
+}
 /* Ticked is the usual state here: many at once, so they are tinted and not filled. */
 .changes .space input[type="checkbox"]:is(:checked, :indeterminate) {
   border-color: color-mix(in oklab, var(--c-accent) 55%, var(--c-line-strong));

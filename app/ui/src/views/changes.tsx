@@ -16,9 +16,9 @@ import {
 } from "solid-js";
 import { failed } from "../core/access";
 import { ago } from "../core/estate";
-import { ask, askDue, askedOf, doingOf, gitHere, LOOKED_AFTER } from "../core/gitNews";
-import { nextStep, standing } from "../core/gitNext";
-import { gitMenu, takeStep } from "../core/gitSync";
+import { ask, askDue, askedOf, gitHere, LOOKED_AFTER } from "../core/gitNews";
+import { pressable, standing } from "../core/gitNext";
+import { gitMenu } from "../core/gitSync";
 import { openFolder, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -39,6 +39,7 @@ import { Rows } from "../kit/Rows";
 import { CommitBox, staged } from "./commitBox";
 import { fileKind } from "./fileKinds";
 import { HalfDoneAt } from "./halfDone";
+import { SyncButtons } from "./syncButtons";
 
 interface Reply {
   seq?: number;
@@ -86,28 +87,9 @@ const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const within = (folder: string, root: string) =>
   `${root}/`.startsWith(`${folder.replace(/[\\/]+$/, "")}/`);
 
-/** What to do with the server for one project, in one click. */
-function Step(props: { at: Status; busy: string }) {
-  const now = () => doingOf(props.at.root);
-  return (
-    <Show
-      when={nextStep(props.at)}
-      fallback={<Show when={now()}>{(w) => <span class="meta">{w()}</span>}</Show>}
-    >
-      {(s) => (
-        <button
-          type="button"
-          class="btn sm"
-          disabled={!!now() || !!props.busy}
-          title={s().title}
-          onClick={() => takeStep(props.at.root, s().do)}
-        >
-          {now() || s().label}
-        </button>
-      )}
-    </Show>
-  );
-}
+/** The buttons say it already, with their numbers. */
+const counted = (s: Status) =>
+  pressable(s) && !!s.upstream && !s.rewritten && !!(s.ahead || s.behind);
 
 export function Changes() {
   const [repos, { refetch, mutate }] = createRead(() => {
@@ -182,14 +164,14 @@ export function Changes() {
   };
   /** When the servers were asked, or which of them did not answer. */
   const news = () => {
-    if (asking()) return "Asking the servers…";
+    if (asking()) return "Fetching…";
     const list = served().map((r) => ({ name: short(r.root), a: askedOf(r.root) }));
     const mute = list.filter((x) => x.a?.failed).map((x) => x.name);
     if (mute.length)
-      return `No answer from the server of ${mute[0]}${mute.length > 1 ? ` and ${mute.length - 1} more` : ""}`;
+      return `Could not fetch ${mute[0]}${mute.length > 1 ? ` and ${mute.length - 1} more` : ""}`;
     const times = list.flatMap((x) => (x.a ? [x.a.at] : []));
-    if (!times.length || times.length < list.length) return "Servers not asked yet";
-    return `Servers asked ${ago(Math.min(...times) / 1000, Math.max(clock(), Date.now()))}`;
+    if (!times.length || times.length < list.length) return "Not fetched yet";
+    return `Fetched ${ago(Math.min(...times) / 1000, Math.max(clock(), Date.now()))}`;
   };
 
   onMount(() => {
@@ -281,12 +263,15 @@ export function Changes() {
           <button
             type="button"
             class="icon-btn"
-            title="See what is new on the servers now"
-            aria-label="See what is new on the servers"
+            title="Fetch all projects"
+            aria-label="Fetch all projects"
+            aria-busy={asking()}
             disabled={asking()}
             onClick={() => void askAll()}
           >
-            <Icon name="reload" size={13} />
+            <Show when={!asking()} fallback={<span class="busy-ring" aria-hidden="true" />}>
+              <Icon name="reload" size={13} />
+            </Show>
           </button>
         </div>
       </Show>
@@ -333,7 +318,6 @@ export function Changes() {
                     <span class="meta num">{r().files.length}</span>
                   </Show>
                 </button>
-                <Step at={r()} busy={busy()} />
                 <button
                   type="button"
                   class="icon-btn"
@@ -359,15 +343,14 @@ export function Changes() {
                   <Icon name="branch" size={12} />
                   <span class="truncate">{r().branch ?? "no branch"}</span>
                 </button>
-                <span
-                  class="truncate"
-                  classList={{ "key-warn": !!r().behind && !r().rewritten }}
-                  title={standing(r())}
-                >
+                <span class="truncate grow" title={standing(r())}>
                   {COPY.test(r().root) && reviewOf(r().root)
                     ? `copy of pull request #${reviewOf(r().root)?.number}, changed by you`
-                    : standing(r())}
+                    : counted(r())
+                      ? ""
+                      : standing(r())}
                 </span>
+                <SyncButtons at={r()} busy={!!busy()} />
               </div>
               <HalfDoneAt root={r().root} />
               <Show when={isOpen(r().root)}>

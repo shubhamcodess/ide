@@ -121,10 +121,13 @@ test("what is to do with the server is one click, and a pull request to read can
   const project = (name: string) =>
     page.locator(".changes .space").filter({ has: page.locator(".space-head", { hasText: name }) });
   // A project nobody touched here is listed as soon as its server went on.
-  await expect(project("billing")).toContainText("2 newer on the server");
   await project("billing").getByRole("button", { name: "Pull 2" }).click();
   await expect.poll(() => done).toEqual(["pull ff"]);
-  await expect(project("billing")).toContainText("in step");
+  // The three are always there; what has nothing to do is off.
+  await expect(project("billing").getByRole("button", { name: "Pull", exact: true })).toBeEnabled();
+  await expect(project("billing").getByRole("button", { name: "Push", exact: true })).toBeDisabled();
+  await expect(project("billing").getByRole("button", { name: "Sync", exact: true })).toBeEnabled();
+  await expect(project("billing")).toContainText("Up to date");
 
   // The box says where one is and what comes next; a message stays with its project.
   const box = page.locator(".commit-box");

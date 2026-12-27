@@ -172,6 +172,7 @@
 }
 /* The next step for the branch: pull, push, both, or commit */
 .topbar .next-step {
+  gap: var(--sp-2);
   flex: none;
   height: 24px;
   margin-left: var(--sp-1);
