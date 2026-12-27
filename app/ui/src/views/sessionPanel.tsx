@@ -21,7 +21,6 @@ import {
   folderHere,
   keep,
   openAt,
-  openPage,
   setDraft,
   setTalkTick,
   stepsOf,
@@ -75,7 +74,6 @@ import { ChangedFile, counts, TaskList } from "./agentShelf";
 import { Size, web } from "./agentSteps";
 import { StillRuns } from "./agentTerminal";
 import { fileKind } from "./fileKinds";
-import { AskGit } from "./halfDone";
 import { Swarm } from "./swarm";
 import "./sessionPanel.css";
 
@@ -98,7 +96,7 @@ export function PanelToggle(props: { inside?: boolean }) {
         aria-label={says()}
         onClick={() => setPanelOpen(!panelOpen())}
       >
-        <Icon name="panelRight" size={15} />
+        <Icon name="overview" size={16} />
       </button>
     </Show>
   );
@@ -324,7 +322,10 @@ function partsFor(session: () => Session | undefined): () => Part[] {
       ),
     },
     context: {
-      has: () => !!session(),
+      has: () => {
+        const list = steps();
+        return full() !== undefined || readIn(list).length + skillsIn(list).length > 0;
+      },
       sign: () => (full() === undefined ? "" : `${Math.round(full() ?? 0)} %`),
       body: () => <Context s={session()} full={full()} />,
     },
@@ -382,14 +383,21 @@ function Context(props: { s?: Session; full?: number }) {
   return (
     <>
       <Show when={props.full !== undefined}>
-        <div class="sp-full">
-          <div class="sp-bar" classList={{ low: (props.full ?? 0) >= 80 }}>
-            <i style={{ width: `${props.full}%` }} />
-          </div>
-          <span class="meta num">
+        <div class="sp-row" title="What the agent holds in mind of this session">
+          <Icon name="layers" size={14} />
+          <span class="truncate grow">
             {tokens(u()?.used ?? 0)} of {tokens(u()?.size ?? 0)} tokens
-            {cost() ? `, ${cost()}` : ""}
           </span>
+          <span class="meta num" classList={{ "sp-warn": (props.full ?? 0) >= 80 }}>
+            {Math.round(props.full ?? 0)} %
+          </span>
+        </div>
+      </Show>
+      <Show when={cost()}>
+        <div class="sp-row">
+          <Icon name="activity" size={14} />
+          <span class="truncate grow">{cost()}</span>
+          <span class="meta">so far</span>
         </div>
       </Show>
       <Show when={skills().length}>
@@ -430,17 +438,6 @@ function Context(props: { s?: Session; full?: number }) {
           </For>
         </Show>
       </Show>
-      <div class="sp-links">
-        <button type="button" class="btn ghost sm" onClick={() => openPage("skills")}>
-          Skills
-        </button>
-        <button type="button" class="btn ghost sm" onClick={() => openPage("mcp")}>
-          MCP servers
-        </button>
-        <button type="button" class="btn ghost sm" onClick={() => openPage("rules")}>
-          Instructions
-        </button>
-      </div>
     </>
   );
 }
@@ -448,47 +445,50 @@ function Context(props: { s?: Session; full?: number }) {
 function Place(props: { r: Status }) {
   const r = () => props.r;
   const stands = () =>
-    [
-      r().files.length ? `${r().files.length} not committed` : "all committed",
-      r().ahead ? `${r().ahead} to push` : "",
-      r().behind ? `${r().behind} to pull` : "",
-    ]
+    [r().ahead ? `${r().ahead} to push` : "", r().behind ? `${r().behind} to pull` : ""]
       .filter(Boolean)
       .join(", ");
+  const git = () => void import("../core/gitTab").then((g) => g.openGitTab("commit"));
   return (
     <div class="sp-place">
-      <div class="sp-row">
+      <div class="sp-row" title={r().root}>
         <Icon name="folder" size={14} />
-        <span class="truncate grow" title={r().root}>
-          {lastPart(r().root)}
-        </span>
+        <span class="truncate grow">{lastPart(r().root)}</span>
+      </div>
+      <button
+        type="button"
+        class="sp-row sp-go"
+        title="Every Git action for this repository"
+        aria-haspopup="menu"
+        onClick={async (e) => {
+          const el = e.currentTarget;
+          const at = el.getBoundingClientRect();
+          const { gitMenu } = await import("../core/gitSync");
+          openContextMenu(at.left, at.bottom + 3, gitMenu(r(), { panel: git }), { back: el });
+        }}
+      >
+        <Icon name="branch" size={14} />
+        <span class="truncate grow">{r().branch ?? "no branch"}</span>
         <span class="meta">{stands()}</span>
-      </div>
-      <div class="sp-links">
-        <button
-          type="button"
-          class="btn ghost sm"
-          title="Every Git action for this repository"
-          aria-haspopup="menu"
-          onClick={async (e) => {
-            const el = e.currentTarget;
-            const at = el.getBoundingClientRect();
-            const { gitMenu } = await import("../core/gitSync");
-            const { openGitTab } = await import("../core/gitTab");
-            openContextMenu(
-              at.left,
-              at.bottom + 3,
-              gitMenu(r(), { panel: () => openGitTab("commit") }),
-              { back: el },
-            );
-          }}
-        >
-          <Icon name="branch" size={13} />
-          <span class="truncate">{r().branch ?? "no branch"}</span>
-          <Icon name="chevron" size={11} />
+        <Icon name="chevron" size={12} />
+      </button>
+      <Show when={r().files.length}>
+        <button type="button" class="sp-row sp-go" title="Open the Git panel" onClick={git}>
+          <Icon name="commit" size={14} />
+          <span class="truncate grow">
+            {r().files.length} {r().files.length === 1 ? "file" : "files"} not committed
+          </span>
         </button>
-        <AskGit root={r().root} />
-      </div>
+      </Show>
+      <button
+        type="button"
+        class="sp-row sp-go"
+        title="Make this session ready for Git"
+        onClick={() => void import("../core/skills").then((m) => m.askGit(r().root))}
+      >
+        <Icon name="agent" size={14} />
+        <span class="truncate grow">Ask Git</span>
+      </button>
     </div>
   );
 }
@@ -504,6 +504,7 @@ export function SessionPanel() {
   return (
     <>
       <Grip
+        quiet={!big()}
         label="Width of the session panel"
         size={size()}
         min={big() ? 380 : 260}
@@ -513,6 +514,7 @@ export function SessionPanel() {
       />
       <aside
         class="session-panel"
+        classList={{ large: !!big() }}
         aria-label="This session"
         style={{ flex: `0 1 ${size()}px` }}
         onKeyDown={(e) => {
@@ -526,11 +528,10 @@ export function SessionPanel() {
           keyed
           fallback={
             <>
-              <header class="sp-top">
-                <h2 class="grow truncate">{current() ? "This session" : "This project"}</h2>
+              <header class="sp-lid" classList={{ alone: !current() }}>
                 <button
                   type="button"
-                  class="icon-btn"
+                  class="icon-btn sp-choose"
                   title="Choose what is shown here"
                   aria-label="Choose what is shown here"
                   aria-haspopup="menu"
@@ -576,10 +577,12 @@ function Card(props: { part: Part }) {
         aria-expanded={open()}
         onClick={() => setShut(open() ? [...shut(), id] : shut().filter((x) => x !== id))}
       >
-        <Icon name={faceOf(id).icon} size={14} />
-        <span class="strong">{faceOf(id).title}</span>
-        <span class="sp-sign num">{sign()}</span>
+        <span>{faceOf(id).title}</span>
         <Icon name="chevron" size={12} class={open() ? "" : "turn-right"} />
+        {/* Those two say it in their rows. */}
+        <Show when={id !== "place" && id !== "context"}>
+          <span class="sp-sign num">{sign()}</span>
+        </Show>
       </button>
       <Show when={open()}>
         <div class="sp-body">{body()}</div>

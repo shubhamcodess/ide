@@ -38,6 +38,8 @@ export function Grip(props: {
   /** As wide as it is on screen, where the room can be less than what was wished. */
   seen?: () => number;
   set: (px: number) => void;
+  /** Both sides are one surface: the edge is seen only when it is used. */
+  quiet?: boolean;
 }) {
   let from = 0;
   let size = 0;
@@ -47,6 +49,7 @@ export function Grip(props: {
     // biome-ignore lint/a11y/useSemanticElements: an <hr> cannot be dragged or hold a hit area
     <div
       class="gutter dir-row"
+      classList={{ quiet: !!props.quiet }}
       role="separator"
       aria-orientation="vertical"
       aria-label={props.label}

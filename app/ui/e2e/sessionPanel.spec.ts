@@ -136,7 +136,6 @@ test("a new session has the project beside it", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 });
   await open(page);
   await page.evaluate(async () => (await import("/src/core/agents.ts" as string)).newSession());
-  await expect(page.getByRole("heading", { name: "This project" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Project" })).toContainText("2 not committed, 1 to push");
+  await expect(page.getByRole("region", { name: "Project" })).toContainText("2 files not committed");
   await shot(page, "panel-new");
 });

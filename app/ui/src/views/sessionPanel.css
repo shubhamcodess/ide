@@ -5,8 +5,32 @@
   min-width: 240px;
   min-height: 0;
   overflow: clip;
-  background: color-mix(in oklab, var(--c-panel) 55%, var(--c-canvas));
-  font-size: var(--fs-2);
+  background: var(--c-canvas);
+}
+.gutter.quiet:not(:hover, :active, :focus-visible) {
+  background: transparent;
+}
+/* It goes on the head of the session: one line over both, no name of its own. */
+.sp-lid {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  height: var(--tabbar-h);
+  padding: 0 var(--sp-3);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.sp-lid.alone {
+  border-bottom-color: transparent;
+}
+.sp-choose {
+  opacity: 0;
+}
+.session-panel:hover .sp-choose,
+.sp-choose:focus-visible,
+.sp-choose[aria-expanded="true"] {
+  opacity: 1;
 }
 .sp-top {
   display: flex;
@@ -27,35 +51,45 @@
   flex: none;
 }
 .sp-parts {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 20px;
   min-height: 0;
+  padding: var(--sp-5) var(--sp-4) 20px;
   overflow: hidden auto;
 }
 .sp-card {
-  padding: var(--sp-2) 0 var(--sp-4);
-  border-bottom: var(--line-w) solid var(--c-line);
+  flex: none;
 }
-.sp-card:last-child {
-  border-bottom: 0;
-}
+/* A quiet word over its rows. */
 .sp-head {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   width: 100%;
-  height: 32px;
-  padding: 0 var(--sp-4) 0 var(--sp-5);
+  height: 26px;
+  padding: 0 var(--sp-3);
   border: 0;
   background: none;
-  color: var(--c-fg);
-  font: inherit;
+  color: var(--c-fg-3);
+  font: var(--w-label) var(--fs-2) / 1 var(--font-ui);
   text-align: left;
 }
+.sp-head:hover {
+  color: var(--c-fg-2);
+}
 .sp-head > .icon {
-  flex: none;
-  color: var(--c-fg-3);
+  opacity: 0;
+}
+.sp-head:is(:hover, :focus-visible, [aria-expanded="false"]) > .icon {
+  opacity: 1;
 }
 .sp-head > .sp-sign {
+  flex: 1;
+  justify-content: flex-end;
+}
+.sp-sign {
   flex: 1;
   justify-content: flex-end;
 }
@@ -67,6 +101,9 @@
 }
 .sp-body {
   min-width: 0;
+  font-size: var(--fs-body);
+}
+.sp-drawer > .sp-body {
   padding: 0 var(--sp-3);
 }
 .sp-body .agent-files,
@@ -85,15 +122,20 @@
 .sp-body .agent-next {
   margin: 0;
 }
+.sp-body .agent-next {
+  min-height: 30px;
+  padding: 0 0 0 var(--sp-3);
+  border: 0;
+}
 .sp-row {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
   width: 100%;
   min-width: 0;
-  min-height: 28px;
+  min-height: 30px;
   padding: 0 var(--sp-3);
-  color: var(--c-fg-2);
+  color: var(--c-fg);
 }
 .sp-row > :not(.truncate, .grow) {
   flex: none;
@@ -108,9 +150,16 @@
   border: 0;
   border-radius: var(--radius-control);
   background: none;
-  color: var(--c-fg-2);
+  color: var(--c-fg);
   font: inherit;
   text-align: left;
+}
+.sp-row > .icon,
+.sp-go > .icon {
+  color: var(--c-fg-3);
+}
+.sp-warn {
+  color: var(--c-warn);
 }
 .sp-row > .sp-go {
   flex: 1 1 0;
@@ -130,39 +179,14 @@
   border-radius: 50%;
   background: var(--c-ok);
 }
-.sp-links,
 .sp-acts {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2);
-  min-width: 0;
-  padding: var(--sp-2) var(--sp-1) 0;
-}
-.sp-links > .btn {
-  max-width: 100%;
-}
-.sp-acts {
   padding: var(--sp-3) var(--sp-3) 0;
 }
-.sp-full {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3) var(--sp-3);
-}
-.sp-bar {
-  height: 4px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: var(--c-control);
-}
-.sp-bar > i {
-  display: block;
-  height: 100%;
-  background: var(--c-fg-3);
-}
-.sp-bar.low > i {
-  background: var(--c-warn);
+.sp-place + .sp-place {
+  margin-top: var(--sp-4);
 }
 /* ---- As tabs above the conversation */
 .sp-tabs {
@@ -276,4 +300,21 @@
   margin: 0;
   padding: var(--sp-5);
   color: var(--c-fg-3);
+}
+.session-panel .sp-row > .meta:not(.sp-warn, .n-del) {
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.sp-head .sp-sign,
+.sp-head .sp-sign * {
+  font-weight: 400;
+}
+/* The line of the head goes on over the edge between them. */
+.gutter.quiet:has(+ .session-panel > .sp-lid:not(.alone))::after {
+  position: absolute;
+  top: calc(var(--tabbar-h) - var(--line-w));
+  width: 100%;
+  height: var(--line-w);
+  background: var(--c-line);
+  content: "";
 }

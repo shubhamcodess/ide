@@ -31,6 +31,8 @@ const TILES = [
 const PLAY =
   "M7.5 5.6a1.6 1.6 0 0 1 2.4-1.4l9.6 6.4a1.6 1.6 0 0 1 0 2.8l-9.6 6.4a1.6 1.6 0 0 1-2.4-1.4z";
 const WINDOW = box(3, 4.25, 18, 15.5, 2.5);
+/** A pane with a bar at the side it opens. */
+const PANE = box(2.75, 4.5, 18.5, 15, 4.25);
 const SHIELD =
   "M11.3 3.2a2 2 0 0 1 1.4 0l5.5 2a1.7 1.7 0 0 1 1.1 1.6v4.9c0 4.4-2.9 7.4-6.6 8.9a2 2 0 0 1-1.4 0c-3.7-1.5-6.6-4.5-6.6-8.9V6.8a1.7 1.7 0 0 1 1.1-1.6z";
 const BELL =
@@ -134,18 +136,12 @@ const PATHS = {
     "M9 3.5h6l-.8 6.3 3.3 3.2a.6.6 0 0 1-.4 1H6.9a.6.6 0 0 1-.4-1l3.3-3.2zM12 14v6.5",
     "M9 3.5h6l-.8 6.3 3.3 3.2a.6.6 0 0 1-.4 1H6.9a.6.6 0 0 1-.4-1l3.3-3.2z",
   ],
-  panelLeft: [
-    `${WINDOW}M9 4.25v15.5`,
-    "M5.5 4.25H9v15.5H5.5A2.5 2.5 0 0 1 3 17.25V6.75a2.5 2.5 0 0 1 2.5-2.5z",
-  ],
-  panelRight: [
-    `${WINDOW}M15 4.25v15.5`,
-    "M18.5 4.25H15v15.5h3.5a2.5 2.5 0 0 0 2.5-2.5V6.75a2.5 2.5 0 0 0-2.5-2.5z",
-  ],
-  panelBottom: [
-    `${WINDOW}M3 14.5h18`,
-    "M3 14.5h18v2.75a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.25z",
-  ],
+  // The soft tone makes the bar a full pill where the pane is open.
+  panelLeft: [`${PANE}M7.25 8.75v6.5`, box(5.4, 7.4, 3.9, 9.2, 1.9)],
+  panelRight: [`${PANE}M16.75 8.75v6.5`, box(14.7, 7.4, 3.9, 9.2, 1.9)],
+  panelBottom: [`${PANE}M8.75 15.25h6.5`, box(7.4, 13.2, 9.2, 3.9, 1.9)],
+  /** What goes on in a session, a few things under each other. */
+  overview: `${ring(5, 5.75, 0.6)}${ring(5, 12, 0.6)}${ring(5, 18.25, 0.6)}M10 5.75h10M10 12h10M10 18.25h6`,
   bell: [`${BELL}M10 20.5h4`, BELL],
   check: "M5 12.5l4.5 4.5L19 7.5",
   memory: [
