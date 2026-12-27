@@ -39,7 +39,7 @@ async fn seen(k: &Kernel, name: &str) -> Value {
 }
 
 async fn stands(k: &Kernel, name: &str, state: &str) -> Value {
-    for _ in 0..2000 {
+    for _ in 0..6000 {
         let p = seen(k, name).await;
         if p["state"] == state {
             return p;
@@ -444,5 +444,111 @@ async fn what_goes_wrong_is_said_and_a_restart_spends_nothing() {
     );
     assert_eq!(git(&dir, &["worktree", "list"]).lines().count(), 1);
     assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    k.shutdown().await.unwrap();
+}
+
+/// The copy with all parts once its checks are through.
+async fn together(k: &Kernel) -> Value {
+    wait_for("the checks of all parts", || async {
+        let t = call(k, "ai.swarm.list", json!({})).await;
+        let t = t["teams"][0]["trials"][0].clone();
+        (t["state"] == "done").then_some(t)
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parts_are_tried_together_and_a_full_plan_holds_new_ones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    // The made-up account `many` has used 40 % of its plan.
+    let extra = format!(
+        "[settings.ai.swarm]\nusage = 40\n[settings.ai.agents.many]\ncommand = [{}, \"acp\", \"resume\"]\n",
+        serde_json::to_string(SERVER).unwrap()
+    );
+    let dir = setup(&base, &extra);
+    let k = start(&base).await;
+    me(&k, &dir).await;
+    let chat = lead(&k, &dir).await;
+    // Each is right alone; the two are not right together.
+    let not_both = "! { test -f Net.kt && test -f Gross.java; }";
+    let one = |name: &str, brief: &str, check: &str| json!({ "name": name, "title": format!("Do {name}"), "brief": brief, "check": check, "agent": "many" });
+    let parts = json!([
+        one("net", "put Net.kt: class Net", not_both),
+        one("gross", "put Gross.java: class Gross {}", not_both),
+        one("same", "put Net.kt: class Other", "true"),
+    ]);
+    plan(&k, &chat, parts, None, "allow_once").await;
+    // Nothing is begun by itself, and it says why.
+    let held = wait_for("the plan to hold them", || async {
+        let p = seen(&k, "same").await;
+        (!p["held"].is_null()).then_some(p)
+    })
+    .await;
+    assert_eq!(held["state"], "waits");
+    assert_eq!(
+        (&held["held"]["percent"], &held["held"]["label"]),
+        (&json!(40), &json!("5-hour limit"))
+    );
+    let early = json!({ "chat": chat });
+    assert!(
+        err(&k, "ai.swarm.try", early.clone())
+            .await
+            .contains("ready")
+    );
+    for name in ["net", "gross", "same"] {
+        call(&k, "ai.swarm.go_on", json!({ "chat": chat, "part": name })).await;
+    }
+    for name in ["net", "gross", "same"] {
+        stands(&k, name, "done").await;
+    }
+
+    let before = git(&dir, &["rev-parse", "HEAD"]);
+    call(&k, "ai.swarm.try", early.clone()).await;
+    let t = together(&k).await;
+    assert_eq!(
+        (&t["parts"], &t["clash"]),
+        (&json!(["net", "gross"]), &json!(["same"])),
+        "{t}"
+    );
+    assert_eq!(
+        (&t["old"], &t["checks"][0]["ok"]),
+        (&json!(false), &json!(false)),
+        "{t}"
+    );
+    assert_eq!(
+        t["checks"].as_array().unwrap().len(),
+        1,
+        "the same check runs once"
+    );
+    let copy = PathBuf::from(t["dir"].as_str().unwrap());
+    assert!(copy.join("Net.kt").exists() && copy.join("Gross.java").exists());
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), before);
+    assert!(!dir.join("Net.kt").exists());
+
+    // What the person wrote there is not thrown away.
+    write(&copy, "Mine.kt", "class Mine\n");
+    assert!(
+        err(&k, "ai.swarm.untry", early.clone())
+            .await
+            .contains("not committed")
+    );
+    std::fs::remove_file(copy.join("Mine.kt")).unwrap();
+    // Without the one that clashes it is another try; the old one goes away.
+    call(&k, "ai.swarm.drop", json!({ "chat": chat, "part": "same" })).await;
+    let old = call(&k, "ai.swarm.list", json!({})).await;
+    assert_eq!(old["teams"][0]["trials"][0]["old"], true);
+    call(&k, "ai.swarm.try", early.clone()).await;
+    let t = together(&k).await;
+    assert_eq!(t["clash"], json!([]), "{t}");
+    assert!(!copy.exists());
+    // Brought in, there is nothing left to try and nothing of it stays.
+    for name in ["net", "gross"] {
+        call(&k, "ai.swarm.bring", json!({ "chat": chat, "part": name })).await;
+    }
+    let l = call(&k, "ai.swarm.list", json!({})).await;
+    assert_eq!(l["teams"][0]["trials"], json!([]));
+    assert!(!git(&dir, &["branch", "--list"]).contains("together"));
+    assert!(dir.join("Net.kt").exists() && dir.join("Gross.java").exists());
     k.shutdown().await.unwrap();
 }

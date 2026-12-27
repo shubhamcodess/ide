@@ -25,13 +25,24 @@ export function Group(props: {
   /** What it is, in a line under the title. */
   says?: string;
   end?: JSX.Element;
+  /** A mark before the title. */
+  sign?: JSX.Element;
+  count?: number;
   children: JSX.Element;
 }) {
   return (
     <section class="tools-group" aria-label={props.title}>
       <header>
+        <Show when={props.sign}>
+          <span class="thing-mark">{props.sign}</span>
+        </Show>
         <div class="grow">
-          <h3>{props.title}</h3>
+          <h3>
+            {props.title}
+            <Show when={props.count}>
+              <span class="thing-count num">{props.count}</span>
+            </Show>
+          </h3>
           <Show when={props.says}>
             <p class="meta">{props.says}</p>
           </Show>

@@ -89,6 +89,8 @@ pub const COMMANDS: &[&str] = &[
     "ai.swarm.stop",
     "ai.swarm.bring",
     "ai.swarm.drop",
+    "ai.swarm.try",
+    "ai.swarm.untry",
     "ai.commit.draft",
     "ai.commit.stop",
     "ai.git.plan",
@@ -459,12 +461,12 @@ pub(crate) struct OptionsOf {
 }
 
 #[derive(Debug, Deserialize)]
-struct UsageOf {
-    agent: String,
+pub(crate) struct UsageOf {
+    pub(crate) agent: String,
     /// A program may be started to find out. Without, only what is known or
     /// can be asked of one that runs.
     #[serde(default)]
-    ask: bool,
+    pub(crate) ask: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -892,7 +894,11 @@ impl Inner {
     }
 
     /// How much of an account's plan is used.
-    async fn usage(&self, ctx: &ModuleContext, q: UsageOf) -> Result<Value, PluginError> {
+    pub(crate) async fn usage(
+        &self,
+        ctx: &ModuleContext,
+        q: UsageOf,
+    ) -> Result<Value, PluginError> {
         let known = |u: &HashMap<String, (Instant, Value)>| u.get(&q.agent).cloned();
         let provider = Self::agent_provider(ctx, &q.agent)?;
         providers::check(ctx, &q.agent, provider.vendor)?;
@@ -3249,6 +3255,8 @@ impl Module for AiModule {
             "ai.swarm.go_on" => inner.team_go_on(ctx, &params(p)?).await,
             "ai.swarm.stop" => inner.team_stop(ctx, &params(p)?).await,
             "ai.swarm.bring" => inner.team_bring(ctx, &params(p)?).await,
+            "ai.swarm.try" => inner.team_try(ctx, &params(p)?).await,
+            "ai.swarm.untry" => inner.team_untry(ctx, &params(p)?).await,
             "ai.swarm.drop" => inner.team_drop(ctx, &params(p)?).await,
             "ai.commit.draft" => {
                 let d: Draft = params(p)?;

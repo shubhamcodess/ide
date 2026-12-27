@@ -46,6 +46,25 @@ export interface TeamPart {
   /** The commit it began at, with the parts before it. */
   base?: string | null;
   note: string | null;
+  /** It is its turn, but the plan of its account is nearly used. */
+  held?: { percent: number; label: string; resets: number | null } | null;
+}
+/** What is ready, all together in a copy of its own: one for each repository. */
+export interface Trial {
+  id: string;
+  root: string;
+  dir: string;
+  branch: string;
+  base: string;
+  head: string;
+  parts: string[];
+  /** Those that changed the same lines as one before them. */
+  clash: string[];
+  state: "checks" | "done" | "stopped";
+  checks: { command: string; ok: boolean; said: string }[];
+  note: string | null;
+  /** The parts went on since, or others are ready. */
+  old: boolean;
 }
 export interface TeamOf {
   chat: string;
@@ -53,6 +72,7 @@ export interface TeamOf {
   /** Who reviews; nobody when not given. */
   review?: Who | null;
   parts: TeamPart[];
+  trials?: Trial[];
 }
 type Answer = { teams: TeamOf[] };
 
@@ -120,6 +140,34 @@ export const leaveOut = (chat: string, part: string) =>
 export const stopPart = (chat: string, part?: string) => tell("ai.swarm.stop", { chat, part });
 export const goOn = (chat: string, part: string) => tell("ai.swarm.go_on", { chat, part });
 export const putAway = (chat: string, part: string) => tell("ai.swarm.drop", { chat, part });
+
+/** Merges what is ready in a copy and runs the checks there once more. */
+export const tryAll = (chat: string) => tell("ai.swarm.try", { chat });
+export const putTrialAway = (chat: string) => tell("ai.swarm.untry", { chat });
+/** Whether there is something to try: two that are ready in one repository. */
+export function worthTrying(t: TeamOf): boolean {
+  const ready = t.parts.filter((p) => p.state === "done" && p.branch).map((p) => p.root);
+  if (!ready.some((r, i) => ready.indexOf(r) !== i)) return false;
+  return !t.trials?.length || t.trials.some((x) => x.old || x.state === "stopped");
+}
+export const fine = (t: Trial) =>
+  t.state === "done" && !t.old && !t.note && !t.clash.length && t.checks.every((c) => c.ok);
+/** What does not go together, as the person would tell the one that leads. */
+export function askToMend(t: Trial, titles: (names: readonly string[]) => string): string {
+  const out = [
+    `I tried the parts that are ready together, in the copy ${t.dir}. They do not go together yet.`,
+  ];
+  if (t.clash.length)
+    out.push(
+      `${titles(t.clash)}: changed the same lines as the parts before it (${titles(t.parts)}).`,
+    );
+  for (const c of t.checks.filter((x) => !x.ok))
+    out.push(`\`${c.command}\` fails there. The end of its output:\n\n${c.said.slice(-3000)}`);
+  out.push(
+    "Find out which part has to change and send it back with `message_worker`. Do not change the copy.",
+  );
+  return out.join("\n\n");
+}
 
 /** Merges a part into the branch one is on, or only its changes, not committed. */
 export async function bringIn(chat: string, p: TeamPart, uncommitted = false): Promise<boolean> {

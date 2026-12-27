@@ -36,6 +36,13 @@ const NUMBERS: [string, string, string, number, number][] = [
     60,
     0,
   ],
+  [
+    "ai.swarm.usage",
+    "Percent of a plan a swarm may use",
+    "From there on no new part is begun with that account; what is at work ends. It goes on when the plan is new, or when you say so. 0: no limit.",
+    90,
+    0,
+  ],
 ];
 
 function Role(props: PageParts & { role: string; title: string; says: string }) {
@@ -126,7 +133,13 @@ export function AgentSwarm(props: PageParts) {
               onChange={(e) => {
                 const typed = e.currentTarget.value.trim();
                 const n = Number(typed);
-                if (typed && Number.isInteger(n) && n >= least) void props.save(key, n);
+                if (
+                  typed &&
+                  Number.isInteger(n) &&
+                  n >= least &&
+                  (key !== "ai.swarm.usage" || n <= 100)
+                )
+                  void props.save(key, n);
                 else e.currentTarget.value = String(props.read(key) ?? usually);
               }}
             />

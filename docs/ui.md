@@ -113,6 +113,13 @@ way a person would be, never as magic:
   and model, its check and a way to leave it out, and one line for who reviews; then one line for each part
   with its state in a word, what one does next as a button, the rest behind the dots. Its copies of the
   project are not listed among the changes, and a part that is done tells it there, not in a notice.
+  What was tried together is the last line, under a rule (ADR-0117).
+- **A page of what one can add** (MCP servers; skills and plugins to come, D-348) is made of the parts in
+  `things.tsx`: groups in the look of Settings, first *Added by you* with the one button to add at its
+  right, then what comes with the settings, then a group for each other tool it was found in, with its mark.
+  A row has a sign for its state, name and kind, below them the state in words and where it is; at the
+  right what one does with it, the switch, the dots. Rows are keyed (`Rows`): a list that is read again
+  never rebuilds the row under the pointer.
 - **A limit that is near** is a strip on top of the box, on the same surface as the line below it (D-344):
   only what the account's own program tells, with its own page as the button, and a way to close it.
 - **Talk in the code** is the same card as a comment (`.talk-card`), below the lines it is about.

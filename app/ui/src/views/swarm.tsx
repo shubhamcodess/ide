@@ -3,30 +3,37 @@
  * the person agrees, and after that how each one stands and what one can do
  * with it.
  */
-import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import type { Offer } from "../core/agentOffers";
-import { accountsFor, nameOf, openSession, session } from "../core/agents";
+import { accountsFor, nameOf, openSession, say, session } from "../core/agents";
 import { type Choice, nameAt, stateWord } from "../core/agentText";
 import { askConfirm } from "../core/confirm";
+import { openFolder } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { call } from "../core/rpc";
 import {
+  askToMend,
   bringAll,
   bringIn,
   changePart,
+  fine,
   goOn,
   leaveOut,
   openIn,
   plannedOf,
   putAway,
+  putTrialAway,
   readyOf,
   reviewOf,
   setReview,
   stopPart,
   type TeamOf,
   type TeamPart,
+  type Trial,
   teamWords,
+  tryAll,
   type Want,
+  worthTrying,
 } from "../core/swarm";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
@@ -241,9 +248,11 @@ const WORDS = {
 
 export function Swarm(props: { t: TeamOf }) {
   const parts = () => props.t.parts.filter((p) => p.state !== "planned");
-  const busy = () => parts().some((p) => p.state === "works" || p.state === "waits");
+  // One that waits for a new plan may do so for days: it holds up nothing.
+  const busy = () => parts().some((p) => p.state === "works" || (p.state === "waits" && !p.held));
   const [open, setOpen] = createSignal(true);
   const [joins, setJoins] = createSignal(false);
+  const [tries, setTries] = createSignal(false);
   return (
     <section class="agent-swarm" aria-label="The swarm">
       <div class="shelf-line">
@@ -258,6 +267,20 @@ export function Swarm(props: { t: TeamOf }) {
           <span class="strong">Swarm</span>
           <span class="meta truncate grow">{teamWords(parts())}</span>
         </button>
+        <Show when={worthTrying(props.t)}>
+          <button
+            type="button"
+            class="btn sm"
+            title="Merge what is ready in a copy of its own and run the checks there. Your files stay as they are."
+            disabled={tries()}
+            onClick={() => {
+              setTries(true);
+              void tryAll(props.t.chat).finally(() => setTries(false));
+            }}
+          >
+            Try together
+          </button>
+        </Show>
         <Show when={!busy() && readyOf(parts()).length > 1}>
           <button
             type="button"
@@ -288,9 +311,152 @@ export function Swarm(props: { t: TeamOf }) {
           <Rows each={parts()} by={(p) => p.name}>
             {(p) => <Part t={props.t} p={p()} />}
           </Rows>
+          <Rows each={props.t.trials ?? []} by={(t) => t.id}>
+            {(t) => <Together t={props.t} all={t()} />}
+          </Rows>
         </div>
       </Show>
     </section>
+  );
+}
+
+const CLOCK = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const heldWords = (h: NonNullable<TeamPart["held"]>) =>
+  `${h.percent} % of ${h.label} used${h.resets ? `, new ${CLOCK.format(h.resets)}` : ""}`;
+
+/** All that is ready in one copy: whether it goes together, before it reaches one's files. */
+function Together(props: { t: TeamOf; all: Trial }) {
+  const all = () => props.all;
+  const named = (names: readonly string[]) => titles(props.t.parts, names);
+  const bad = () => all().checks.filter((c) => !c.ok);
+  const wrong = () => !!all().clash.length || !!bad().length;
+  const word = (): [string, string] => {
+    if (all().state === "checks") return ["checking", ""];
+    if (all().state === "stopped") return ["stopped", ""];
+    if (all().old) return ["out of date", ""];
+    if (wrong()) return ["do not go together", "failed"];
+    if (all().note) return ["to look at", "asks"];
+    return ["go together", "done"];
+  };
+  const about = () => {
+    if (all().note) return all().note as string;
+    if (all().clash.length) return `${named(all().clash)}: changed the same lines as the others`;
+    if (bad().length)
+      return `Fails: ${bad()
+        .map((c) => c.command)
+        .join(", ")}`;
+    if (all().state === "checks") return named(all().parts);
+    const n = all().checks.length;
+    const checked = n ? `${n} ${n === 1 ? "check" : "checks"} passed` : "nothing was checked";
+    return fine(all()) ? `${all().parts.length} parts, ${checked}` : named(all().parts);
+  };
+  const [output, setOutput] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  const by = async (job: Promise<unknown>) => {
+    setBusy(true);
+    await job;
+    setBusy(false);
+  };
+  const compare = async () =>
+    (await import("../editor/gitActions")).compareOnPage(all().root, all().base, all().branch);
+  const more = (e: MouseEvent & { currentTarget: HTMLElement }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const items: MenuEntry[] = [
+      {
+        label: output() ? "Hide the output of the checks" : "Show the output of the checks",
+        icon: "terminal",
+        disabled: !all().checks.length,
+        reason: "Nothing was checked",
+        run: () => setOutput(!output()),
+      },
+      {
+        label: "Open this copy as a project",
+        icon: "folder",
+        about: "To run and debug all of it",
+        run: () => openFolder(all().dir),
+      },
+      {
+        label: "Open a terminal in it",
+        icon: "terminal",
+        run: () => void import("../editor/terminal").then((m) => m.openTerminalAt(all().dir)),
+      },
+      "-",
+      {
+        label: "Try again",
+        icon: "reload",
+        run: () => void by(tryAll(props.t.chat)),
+      },
+      {
+        label: "Put the copy away",
+        icon: "close",
+        about: "The parts and their branches stay",
+        run: () => void by(putTrialAway(props.t.chat)),
+      },
+    ];
+    openContextMenu(r.left, r.bottom + 3, items, { above: r.top - 3, back: e.currentTarget });
+  };
+  return (
+    <>
+      <div class="shelf-line agent-file swarm-part swarm-all">
+        <button
+          type="button"
+          class="shelf-row"
+          title={[about(), `In ${all().dir}`].join("\n\n")}
+          aria-expanded={output()}
+          aria-label="All parts together"
+          disabled={!all().checks.length}
+          onClick={() => setOutput(!output())}
+        >
+          <Icon name="layers" size={14} />
+          <span class="truncate">All together</span>
+          <span class={`swarm-word ${word()[1]}`}>{word()[0]}</span>
+          <span class="meta truncate grow">{about()}</span>
+        </button>
+        <Show when={wrong() && !all().old && all().state === "done"}>
+          <button
+            type="button"
+            class="btn sm"
+            title="Tell the agent that leads what does not go together; it sends the part back that has to change"
+            disabled={busy()}
+            onClick={() => void by(say(props.t.chat, askToMend(all(), named)))}
+          >
+            Have it mended
+          </button>
+        </Show>
+        <button
+          type="button"
+          class="icon-btn"
+          title="See all that changes"
+          aria-label="What all parts change together"
+          onClick={() => void compare()}
+        >
+          <Icon name="compare" size={14} />
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          title="More for all together"
+          aria-label="More for all together"
+          aria-haspopup="menu"
+          onClick={more}
+        >
+          <Icon name="more" size={14} />
+        </button>
+      </div>
+      <Show when={output()}>
+        <For each={all().checks}>
+          {(c) => (
+            <pre class="swarm-output selectable">
+              {`${c.command}: ${c.ok ? "passed" : "failed"}\n${c.said || "It said nothing."}`}
+            </pre>
+          )}
+        </For>
+      </Show>
+    </>
   );
 }
 
@@ -309,6 +475,7 @@ function Part(props: { t: TeamOf; p: TeamPart }) {
   const look = () => p().state === "done" && openIn(p());
   const word = () => {
     if (look()) return "to look at";
+    if (p().held) return "held";
     if (p().state !== "works") return WORDS[p().state];
     if (asks()) return "asks you";
     const s = its();
@@ -325,6 +492,7 @@ function Part(props: { t: TeamOf; p: TeamPart }) {
   };
   const about = () => {
     if (p().note) return p().note as string;
+    if (p().held) return heldWords(p().held as NonNullable<TeamPart["held"]>);
     const before = props.t.parts.filter(
       (x) => p().after.includes(x.name) && !["done", "brought"].includes(x.state),
     );
@@ -432,7 +600,9 @@ function Part(props: { t: TeamOf; p: TeamPart }) {
           <span class="truncate" classList={{ gone: p().state === "dropped" }}>
             {p().title}
           </span>
-          <span class={`swarm-word ${asks() || look() ? "asks" : p().state}`}>{word()}</span>
+          <span class={`swarm-word ${asks() || look() || p().held ? "asks" : p().state}`}>
+            {word()}
+          </span>
           <span class="meta truncate grow">{about()}</span>
         </button>
         <Show when={asks()}>
@@ -470,6 +640,17 @@ function Part(props: { t: TeamOf; p: TeamPart }) {
             onClick={() => void by(bringIn(props.t.chat, p()))}
           >
             Bring in
+          </button>
+        </Show>
+        <Show when={p().held && p().state === "waits"}>
+          <button
+            type="button"
+            class="btn sm"
+            title="Begin it now, however much of the plan is used"
+            disabled={busy()}
+            onClick={() => void by(goOn(props.t.chat, p().name))}
+          >
+            Begin
           </button>
         </Show>
         <Show when={still()}>

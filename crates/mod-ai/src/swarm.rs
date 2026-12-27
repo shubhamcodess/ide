@@ -4,7 +4,9 @@
 //! its own and a session below the one that leads. Nothing reaches the
 //! person's branch without their word.
 
+mod limit;
 mod proof;
+mod together;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -231,6 +233,12 @@ struct Part {
     began: u64,
     /// The lead knows how it ended.
     told: bool,
+    /// The plan of its account is nearly used: it is not begun yet.
+    #[serde(default)]
+    held: Option<limit::Held>,
+    /// The person wants it begun however much is used.
+    #[serde(default)]
+    anyway: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -243,6 +251,12 @@ struct Swarm {
     #[serde(default)]
     review: Option<Who>,
     parts: Vec<Part>,
+    /// What is ready, all together in a copy: one for each repository.
+    #[serde(default)]
+    trials: Vec<together::Trial>,
+    /// How many there were.
+    #[serde(default)]
+    tried: u64,
 }
 
 impl Swarm {
@@ -251,14 +265,14 @@ impl Swarm {
     }
 
     /// The first part whose turn it is.
-    fn ready(&self) -> Option<&Part> {
+    fn ready(&self, free: impl Fn(&Part) -> bool) -> Option<&Part> {
         let there = |n: &String| {
             self.part(n)
                 .is_none_or(|p| matches!(p.state, State::Done | State::Brought))
         };
         self.parts
             .iter()
-            .find(|p| p.state == State::Waits && p.after.iter().all(there))
+            .find(|p| p.state == State::Waits && free(p) && p.after.iter().all(there))
     }
 
     fn at_work(&self) -> usize {
@@ -278,6 +292,8 @@ pub(crate) struct Teams {
     turn: tokio::sync::Mutex<()>,
     /// The program is being closed: what works stands as it is.
     pub(crate) closing: std::sync::atomic::AtomicBool,
+    /// Somebody looks again once a plan is new.
+    looks: std::sync::atomic::AtomicBool,
 }
 
 impl Teams {
@@ -300,6 +316,11 @@ impl Teams {
             for p in s.parts.iter_mut().filter(|p| p.state == State::Works) {
                 p.state = State::Stopped;
                 p.note = Some("The program was closed while it worked.".to_owned());
+            }
+            for t in &mut s.trials {
+                if t.state == together::Stands::Checks {
+                    t.state = together::Stands::Stopped;
+                }
             }
             all.entry(s.chat.clone()).or_insert(s);
         }
@@ -503,7 +524,6 @@ impl Inner {
         let _ = ctx.tell(CHANGED, json!({ "chat": chat }));
     }
 
-    /// All swarms as the window shows them.
     /// It does a part, or leads parts that are not brought in or put away.
     pub(crate) fn in_swarm(&self, chat: &str) -> bool {
         self.teams.of(chat).is_some()
@@ -514,13 +534,18 @@ impl Inner {
             }) == Some(true)
     }
 
+    /// All swarms as the window shows them.
     pub(crate) fn teams_shown(&self) -> Value {
         let all: Vec<Swarm> = lock(&self.teams.all).values().cloned().collect();
         let shown: Vec<Value> = all
             .iter()
             .map(|s| {
                 let parts: Vec<Value> = s.parts.iter().map(|p| self.part_shown(p)).collect();
-                json!({ "chat": s.chat, "goal": s.goal, "created": s.created, "review": s.review, "parts": parts })
+                let trials: Vec<Value> = s.trials.iter().map(|t| t.shown(&s.parts)).collect();
+                json!({
+                    "chat": s.chat, "goal": s.goal, "created": s.created, "review": s.review,
+                    "parts": parts, "trials": trials,
+                })
             })
             .collect();
         json!({ "teams": shown })
@@ -533,6 +558,7 @@ impl Inner {
             "dir": p.dir, "branch": p.branch, "base": p.base, "note": p.note, "began": p.began,
             "want": p.want, "size": p.size, "check": p.check, "stage": p.stage,
             "reviewer": p.reviewer, "checked": p.checked, "reviewed": p.reviewed, "rounds": p.rounds,
+            "held": p.held,
         })
     }
 
@@ -766,6 +792,8 @@ impl Inner {
                 note: None,
                 began: 0,
                 told: false,
+                held: None,
+                anyway: false,
             });
         }
         let mut loose = 0;
@@ -794,6 +822,8 @@ impl Inner {
                 created: now(),
                 review,
                 parts: Vec::new(),
+                trials: Vec::new(),
+                tried: 0,
             });
             // A plan that was never answered makes room for the new one.
             s.parts.retain(|p| p.state != State::Planned);
@@ -930,15 +960,31 @@ impl Inner {
             let most = most.unwrap_or(1);
             let chats: Vec<String> = lock(&self.teams.all).keys().cloned().collect();
             for chat in chats {
+                let mut held: Vec<String> = Vec::new();
                 loop {
                     let next = self.teams.see(&chat, |s| {
-                        (s.at_work() < most).then(|| s.ready().cloned()).flatten()
+                        (s.at_work() < most)
+                            .then(|| s.ready(|p| !held.contains(&p.name)).cloned())
+                            .flatten()
                     });
                     let Some(p) = next.flatten() else { break };
                     // The person's own sessions take room too; it is tried
                     // again when one of them rests.
                     if !self.room(ctx) {
                         break;
+                    }
+                    let full = if p.anyway {
+                        None
+                    } else {
+                        self.held(ctx, &p.agent, p.held.clone()).await
+                    };
+                    if full != p.held {
+                        self.teams.put(&chat, &p.name, |p| p.held.clone_from(&full));
+                        self.team_news(ctx, &chat);
+                    }
+                    if full.is_some() {
+                        held.push(p.name);
+                        continue;
                     }
                     if let Err(e) = self.start_part(ctx, &chat, &p).await {
                         let why = e.to_string();
@@ -951,6 +997,7 @@ impl Inner {
                 }
                 self.tell_lead(ctx, &chat);
             }
+            self.look_again();
         })
     }
 
@@ -1249,7 +1296,7 @@ impl Inner {
                 .cloned()
                 .collect();
             let wrong = fresh.iter().any(|p| p.state != State::Done);
-            let busy = s.at_work() > 0 || s.ready().is_some();
+            let busy = s.at_work() > 0 || s.ready(|p| p.held.is_none()).is_some();
             if fresh.is_empty() || (busy && !wrong) {
                 return;
             }
@@ -1408,6 +1455,7 @@ impl Inner {
             match p.state {
                 State::Works => self.halt(ctx, &q.chat, &p.name, None).await,
                 State::Waits => self.teams.put(&q.chat, &p.name, |p| {
+                    p.held = None;
                     p.state = State::Stopped;
                     p.told = true;
                 }),
@@ -1425,6 +1473,11 @@ impl Inner {
         q: &PartRef,
     ) -> Result<Value, PluginError> {
         let p = self.part_of(q)?;
+        if p.state == State::Waits && p.held.is_some() {
+            self.teams.put(&q.chat, &p.name, |p| p.anyway = true);
+            self.advance(ctx).await;
+            return Ok(self.teams_shown());
+        }
         self.go_on(ctx, &q.chat, &p.name, q.text.as_deref().unwrap_or_default())
             .await?;
         Ok(self.teams_shown())
@@ -1471,6 +1524,7 @@ impl Inner {
             p.note = None;
         });
         self.put_copy_away(ctx, &q.chat, &p).await;
+        self.trial_through(ctx, &q.chat, &p.root).await;
         self.team_news(ctx, &q.chat);
         Ok(r)
     }
@@ -1494,6 +1548,7 @@ impl Inner {
             p.note = None;
         });
         self.put_copy_away(ctx, &q.chat, &p).await;
+        self.trial_through(ctx, &q.chat, &p.root).await;
         self.team_news(ctx, &q.chat);
         Ok(self.teams_shown())
     }
@@ -1557,6 +1612,13 @@ impl Inner {
                 tracing::warn!(error = %e, "a part of a swarm could not be put away");
             }
         }
+        let q = PartRef {
+            chat: chat.to_owned(),
+            ..PartRef::default()
+        };
+        if let Err(e) = self.team_untry(ctx, &q).await {
+            tracing::warn!(error = %e, "a copy with all parts of a swarm stays");
+        }
         lock(&self.teams.all).remove(chat);
         self.teams.save(chat);
         self.team_news(ctx, chat);
@@ -1594,6 +1656,8 @@ mod tests {
             note: None,
             began: 0,
             told: false,
+            held: None,
+            anyway: false,
         }
     }
 
@@ -1621,16 +1685,18 @@ mod tests {
             goal: String::new(),
             created: 0,
             review: None,
+            trials: Vec::new(),
+            tried: 0,
             parts: vec![
                 part("ui", &["api"], State::Waits),
                 part("api", &[], State::Works),
             ],
         };
-        assert!(s.ready().is_none());
+        assert!(s.ready(|_| true).is_none());
         s.parts[1].state = State::Failed;
-        assert!(s.ready().is_none());
+        assert!(s.ready(|_| true).is_none());
         s.parts[1].state = State::Brought;
-        assert_eq!(s.ready().unwrap().name, "ui");
+        assert_eq!(s.ready(|_| true).unwrap().name, "ui");
     }
 
     #[test]

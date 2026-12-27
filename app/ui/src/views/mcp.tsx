@@ -23,11 +23,14 @@ import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { tidy } from "../core/places";
 import { call } from "../core/rpc";
+import { VendorMark } from "../kit/agentMarks";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
+import { Rows } from "../kit/Rows";
 import { AgentMark } from "./agentMark";
 import { OnOff } from "./agentParts";
 import { McpForm } from "./mcpForm";
+import { Thing, ThingGroup, Things } from "./things";
 import "./agents.css";
 import "./kafka.css";
 import "./toolsPage.css";
@@ -64,22 +67,15 @@ async function remove(k: Known) {
   if (yes) await quietly("mcp.remove", { name: k.server.name });
 }
 
-/** Nobody has to look at a colour: the word beside it says the same. */
-function State(props: { k: Known }) {
-  const look = () =>
-    props.k.refused || props.k.is === "failed"
-      ? "bad"
-      : props.k.is === "sign_in"
-        ? "warn"
-        : props.k.is === "on"
-          ? "on"
-          : "";
+const lookOf = (k: Known) =>
+  k.refused || k.is === "failed" ? "bad" : k.is === "sign_in" ? "warn" : k.is === "on" ? "on" : "";
+/** Nobody has to look at a colour: the line under the name says the same. */
+function Sign(props: { k: Known }) {
   return (
-    <span class={`mcp-state ${look()}`}>
+    <span class={`mcp-state ${lookOf(props.k)}`}>
       <Show when={props.k.is === "starting" || props.k.signing} fallback={<i aria-hidden="true" />}>
         <span class="busy-ring" aria-hidden="true" />
       </Show>
-      {doing(props.k)}
     </span>
   );
 }
@@ -119,9 +115,16 @@ export function McpServers() {
     void loadAccounts().catch(() => undefined);
   });
   const [found, setFound] = createSignal<Found[]>([]);
+  // What others have changes only with what one has oneself: not each time a
+  // server says how it does.
+  const names = createMemo(() =>
+    servers()
+      ?.map((k) => k.server.name)
+      .join("\n"),
+  );
   createEffect(
-    on([servers, folderHere], ([list, root]) => {
-      if (!list) return;
+    on([names, folderHere], ([list, root]) => {
+      if (list === undefined) return;
       call<{ found: Found[] }>("mcp.found", { roots: root ? [root] : [] }).then(
         (r) => setFound(r.found.filter((f) => !f.known)),
         () => setFound([]),
@@ -129,7 +132,9 @@ export function McpServers() {
     }),
   );
   const one = createMemo(() => servers()?.find((k) => k.server.name === chosen()));
-  const users = (k: Known) => [...new Set(here(k).map((l) => l.agent))].filter(Boolean);
+  const own = () => (servers() ?? []).filter((k) => !k.settings);
+  const given = () => (servers() ?? []).filter((k) => k.settings);
+  const tools = () => [...new Set(found().map((f) => f.of))];
   return (
     <Show
       when={form()}
@@ -144,80 +149,74 @@ export function McpServers() {
               <Show when={!enabled()}>
                 <p class="view-empty">MCP servers are switched off in Settings, MCP servers.</p>
               </Show>
-              <Show when={servers()?.length === 0}>
-                <p class="view-empty">
-                  No server yet. One that you add here is there for every agent, whether it is a
-                  program, HTTP or SSE.
-                </p>
-              </Show>
-              <div role="listbox" aria-label="MCP servers">
-                <For each={servers() ?? []}>
-                  {(k) => (
-                    <div
-                      role="option"
-                      tabIndex={0}
-                      aria-selected={chosen() === k.server.name}
-                      class="row box-row mcp-row"
-                      classList={{ on: chosen() === k.server.name, dim: !!k.server.off }}
-                      onClick={() => setChosen(k.server.name)}
-                      onKeyDown={(e) => {
-                        if (e.target !== e.currentTarget) return;
-                        const el = e.currentTarget;
-                        if (e.key === "Enter" || e.key === " ") setChosen(k.server.name);
-                        else if (e.key === "ArrowDown" || e.key === "ArrowUp")
-                          (
-                            (e.key === "ArrowDown"
-                              ? el.nextElementSibling
-                              : el.previousElementSibling) as HTMLElement | null
-                          )?.focus();
-                        else if ((e.key === "Delete" || e.key === "Backspace") && !k.settings)
-                          void remove(k);
-                        else return;
-                        e.preventDefault();
-                      }}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        openContextMenu(e.clientX, e.clientY, menuOf(k, change));
-                      }}
-                    >
-                      <State k={k} />
-                      <span class="truncate mcp-name">{k.server.name}</span>
-                      <span class="meta mcp-kind">{WAY[k.server.type]}</span>
-                      <span class="meta mono truncate grow" title={whereOf(k.server)}>
-                        {whereOf(k.server)}
-                      </span>
-                      <span class="mcp-users">
-                        <For each={users(k)}>{(a) => <AgentMark agent={a} size={13} />}</For>
-                      </span>
-                      <span class="meta num mcp-num">
-                        {k.told ? many(k.told.tools, "tool") : ""}
-                      </span>
-                      <span class="meta num mcp-num">
-                        {k.calls.n ? many(k.calls.n, "call") : ""}
-                      </span>
-                      <Show when={k.settings}>
-                        <span title="It comes with the settings">
-                          <Icon name="lock" size={12} />
-                        </span>
+              <Things label="MCP servers">
+                <ThingGroup
+                  title="Added by you"
+                  says="Every agent gets these, unless you say otherwise at a server."
+                  count={own().length}
+                  add={{ label: "Add a server", run: () => setForm({}) }}
+                >
+                  <Rows
+                    each={own()}
+                    by={(k) => k.server.name}
+                    fallback={
+                      <Show when={servers()}>
+                        <p class="thing-none">
+                          None yet. A server gives agents more tools: tickets, documents, a browser.
+                        </p>
                       </Show>
-                      <OnOff
-                        label={`${k.server.name} for agents`}
-                        on={!k.server.off && !k.refused}
-                        off={k.settings || !!k.refused}
-                        set={(on) => void quietly("mcp.set", { name: k.server.name, off: !on })}
+                    }
+                  >
+                    {(k) => (
+                      <Mine
+                        k={k()}
+                        chosen={chosen() === k().server.name}
+                        choose={() =>
+                          setChosen(chosen() === k().server.name ? "" : k().server.name)
+                        }
+                        change={change}
                       />
-                    </div>
-                  )}
+                    )}
+                  </Rows>
+                </ThingGroup>
+                <Show when={given().length}>
+                  <ThingGroup
+                    title="From the settings"
+                    says="They come with the settings of this project or your organisation, and are changed there."
+                    count={given().length}
+                  >
+                    <Rows each={given()} by={(k) => k.server.name}>
+                      {(k) => (
+                        <Mine
+                          k={k()}
+                          chosen={chosen() === k().server.name}
+                          choose={() =>
+                            setChosen(chosen() === k().server.name ? "" : k().server.name)
+                          }
+                          change={change}
+                        />
+                      )}
+                    </Rows>
+                  </ThingGroup>
+                </Show>
+                <For each={tools()}>
+                  {(of) => {
+                    const its = () => found().filter((f) => f.of === of);
+                    return (
+                      <ThingGroup
+                        title={`In ${of}`}
+                        says={`Only ${of} has these. Add one to give it to every agent.`}
+                        sign={<VendorMark vendor={vendorNamed(of)} size={14} />}
+                        count={its().length}
+                      >
+                        <Rows each={its()} by={(f) => `${f.file}\n${f.project}\n${f.name}`}>
+                          {(f) => <Theirs f={f()} done={setChosen} />}
+                        </Rows>
+                      </ThingGroup>
+                    );
+                  }}
                 </For>
-              </div>
-              <button type="button" class="row kafka-more" onClick={() => setForm({})}>
-                <Icon name="plus" size={13} />
-                Add a server
-              </button>
-              <Show when={found().length}>
-                <h3 class="mcp-head">Agents have these for themselves</h3>
-                <For each={found()}>{(f) => <Theirs f={f} done={setChosen} />}</For>
-              </Show>
+              </Things>
             </div>
             <Show when={one()?.server.name} keyed>
               <Grip
@@ -247,6 +246,66 @@ export function McpServers() {
   );
 }
 
+/** The mark of a tool that has servers of its own. */
+const vendorNamed = (of: string) => (/claude/i.test(of) ? "claude" : of.toLowerCase());
+
+function Mine(props: {
+  k: Known;
+  chosen: boolean;
+  choose: () => void;
+  change: (k: Known) => void;
+}) {
+  const k = () => props.k;
+  const s = () => k().server;
+  const users = () => [...new Set(here(k()).map((l) => l.agent))].filter(Boolean);
+  const facts = () =>
+    [k().told && many(k().told?.tools ?? 0, "tool"), k().calls.n && many(k().calls.n, "call")]
+      .filter(Boolean)
+      .join(", ");
+  return (
+    <Thing
+      name={s().name}
+      kind={WAY[s().type]}
+      sign={<Sign k={k()} />}
+      says={
+        <>
+          <span class={`mcp-word ${lookOf(k())}`}>{doing(k())}</span>
+          <Show when={facts()}>, {facts()}</Show>
+          <span class="mono mcp-where">{whereOf(s())}</span>
+        </>
+      }
+      hint={whereOf(s())}
+      dim={!!s().off}
+      chosen={props.chosen}
+      open={props.choose}
+      remove={k().settings ? undefined : () => void remove(k())}
+      menu={(x, y, by) =>
+        openContextMenu(x, y, menuOf(k(), props.change), by ? { back: by } : undefined)
+      }
+    >
+      <span class="mcp-users">
+        <For each={users()}>{(a) => <AgentMark agent={a} size={13} />}</For>
+      </span>
+      <Show when={k().is === "sign_in" && !k().signing}>
+        <button type="button" class="btn sm" onClick={() => void signIn(s().name)}>
+          Sign in
+        </button>
+      </Show>
+      <Show when={k().settings}>
+        <span title="It comes with the settings">
+          <Icon name="lock" size={12} />
+        </span>
+      </Show>
+      <OnOff
+        label={`${s().name} for agents`}
+        on={!s().off && !k().refused}
+        off={k().settings || !!k().refused}
+        set={(on) => void quietly("mcp.set", { name: s().name, off: !on })}
+      />
+    </Thing>
+  );
+}
+
 /** One that an agent has in its own settings; it can be taken for all. */
 function Theirs(props: { f: Found; done: (name: string) => void }) {
   const f = () => props.f;
@@ -272,23 +331,29 @@ function Theirs(props: { f: Found; done: (name: string) => void }) {
   const kept = () => [...(f().server?.env ?? []), ...(f().server?.headers ?? [])];
   return (
     <>
-      <div class="row mcp-row mcp-theirs">
-        <span class="truncate mcp-name">{f().name}</span>
+      <Thing
+        name={f().name}
+        kind={f().server?.type ? WAY[f().server?.type as Known["server"]["type"]] : undefined}
+        sign={<Icon name="plug" size={13} />}
+        says={no() || <span class="mono">{whereOf(f().server ?? {})}</span>}
+        hint={[whereOf(f().server ?? {}), no()].filter(Boolean).join("\n")}
+        dim={!!no()}
+      >
         <span class="meta truncate mcp-of" title={f().file}>
-          {f().of}, {tidy(f().file)}
+          {tidy(f().project ?? f().file)}
         </span>
-        <span class="meta mono truncate grow">{whereOf(f().server ?? {}) || no()}</span>
         <button
           type="button"
           class="btn sm"
           disabled={!!no()}
-          title={no()}
+          title={no() || "Use it for all agents"}
+          aria-label={`Add ${f().name}`}
           aria-expanded={asked()}
           onClick={() => setAsked(!asked())}
         >
-          Use for all agents…
+          Add…
         </button>
-      </div>
+      </Thing>
       <Show when={asked()}>
         {/* All of it is shown: nobody can agree to a command that is cut. */}
         <fieldset class="mcp-ask" aria-label={`Use ${f().name} for all agents?`}>

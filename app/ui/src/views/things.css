@@ -1,0 +1,79 @@
+/* Pages of what one can add for the agents: servers, skills, plugins */
+.things {
+  width: 100%;
+  margin: 0 auto;
+}
+.thing {
+  min-width: 0;
+  min-height: 48px;
+  margin: 0;
+  border-width: var(--line-w) 0 0;
+  padding-inline: 0 var(--sp-4);
+}
+.thing.opens:hover {
+  background: var(--c-control);
+}
+.thing.on,
+.thing.on:hover {
+  background: var(--c-accent-soft);
+}
+.thing-main {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-2) 0 var(--sp-2) var(--sp-4);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.thing-main:focus-visible {
+  outline-offset: -2px;
+}
+.thing.dim .thing-main {
+  opacity: 0.55;
+}
+.thing-sign {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 14px;
+}
+.thing-text,
+.thing-name {
+  display: flex;
+  min-width: 0;
+}
+.thing-text {
+  flex: 1;
+  flex-direction: column;
+}
+.thing-name {
+  align-items: baseline;
+  gap: var(--sp-3);
+}
+.thing-name > .meta {
+  flex: none;
+}
+.thing .meta {
+  color: var(--c-fg-2);
+}
+.thing-none {
+  margin: 0;
+  padding: var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+  color: var(--c-fg-2);
+}
+.tools-group h3 > .thing-count {
+  margin-left: var(--sp-2);
+  color: var(--c-fg-3);
+  font-weight: 400;
+}
+.tools-group .thing-mark {
+  display: inline-flex;
+  flex: none;
+}

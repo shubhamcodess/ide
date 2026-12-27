@@ -270,6 +270,16 @@ class Daemon {
         }
         return { teams: this.teams };
       }
+      case "ai.swarm.try":
+        (this.teams[0] as P).trials = [
+          {
+            ...{ id: "1", root: "/pretend/shop", dir: "/pretend/together", branch: "agents/together-1" },
+            ...{ base: "a", head: "b", parts: ["fee", "vat"], clash: [], state: "done", note: null },
+            checks: [{ command: "./gradlew test", ok: false, said: "TaxTest: 2 is not 3" }],
+            old: false,
+          },
+        ];
+        return { teams: this.teams };
       case "ai.swarm.bring":
       case "ai.swarm.go_on":
       case "ai.swarm.stop":
@@ -1235,6 +1245,9 @@ test("a session leads a swarm: the plan is agreed to, and its parts are brought 
         part("more", "More tests", {
           ...{ state: "stopped", stage: "checks", chat: "c6", check: "./gradlew test" },
         }),
+        part("late", "A late part", {
+          ...{ state: "waits", held: { percent: 93, label: "5-hour limit", resets: null } },
+        }),
       ],
     },
   ];
@@ -1244,7 +1257,22 @@ test("a session leads a swarm: the plan is agreed to, and its parts are brought 
   await team.getByRole("button", { name: "More for Write it down" }).click();
   await page.getByRole("menuitem", { name: "Show the output of its check" }).click();
   await expect(team.getByText("3 tests ran")).toBeVisible();
+  // One that waits for a new plan is begun by the person all the same.
+  await expect(team.getByText("93 % of 5-hour limit used")).toBeVisible();
+  await team.getByRole("button", { name: "Begin", exact: true }).click();
+  await expect.poll(() => daemon.of("ai.swarm.go_on").at(-1)).toEqual({ chat: "c1", part: "late" });
+  // All that is ready, tried together before it reaches one's files.
+  await team.getByRole("button", { name: "Try together" }).click();
+  await expect(team.getByText("do not go together")).toBeVisible();
+  await expect(team.getByRole("button", { name: "Try together" })).toHaveCount(0);
+  await team.getByRole("button", { name: "All parts together", exact: true }).click();
+  await expect(team.getByText("TaxTest: 2 is not 3")).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/swarm-done.png` });
+  await team.getByRole("button", { name: "Have it mended" }).click();
+  await expect.poll(() => daemon.of("ai.chat.send").at(-1)).toMatchObject({ chat: "c1" });
+  expect(String(daemon.of("ai.chat.send").at(-1)?.text)).toContain("TaxTest: 2 is not 3");
+  (daemon.teams[0]?.parts as P[]).pop();
+  daemon.event("ai.swarm.changed", { chat: "c1" });
   await team.getByRole("button", { name: "Bring all in" }).click();
   await expect
     .poll(() =>

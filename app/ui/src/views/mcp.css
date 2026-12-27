@@ -9,24 +9,13 @@
   flex: 1;
   min-width: 0;
 }
-.mcp-row {
-  gap: var(--sp-3);
-  min-height: 30px;
-}
-.mcp-row.dim > :not(.switch),
 .mcp-tool.dim > .grow {
   opacity: 0.55;
-}
-.mcp-theirs {
-  cursor: default;
 }
 .mcp-state {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: var(--sp-2);
-  width: 104px;
-  color: var(--c-fg-2);
 }
 .mcp-state > i {
   width: 7px;
@@ -39,30 +28,23 @@
   border-color: var(--c-ok);
   background: var(--c-ok);
 }
-.mcp-state.bad {
+:is(.mcp-state, .mcp-word).bad {
   color: var(--c-danger);
 }
-.mcp-state.warn {
+:is(.mcp-state, .mcp-word).warn {
   color: var(--c-warn);
 }
 .mcp-state:is(.bad, .warn) > i {
   border-color: currentcolor;
   background: currentcolor;
 }
-.mcp-name {
-  flex: none;
-  width: 130px;
-}
-.mcp-row > .grow {
-  flex: 1 1 0;
-  min-width: 40px;
-}
-.mcp-kind {
-  flex: none;
-  width: 56px;
+.mcp-where {
+  margin-left: var(--sp-4);
+  color: var(--c-fg-3);
 }
 .mcp-of {
-  flex: 0 1 230px;
+  flex: 0 1 auto;
+  max-width: 34%;
 }
 .mcp-users {
   display: inline-flex;
@@ -70,17 +52,6 @@
   justify-content: flex-end;
   min-width: 32px;
   gap: var(--sp-1);
-}
-.mcp-num {
-  flex: none;
-  min-width: 56px;
-  text-align: right;
-}
-.mcp-head {
-  margin: var(--sp-5) var(--sp-6) var(--sp-2);
-  font-size: var(--fs-2);
-  font-weight: 600;
-  color: var(--c-fg-2);
 }
 .mcp-why,
 .mcp-log {
@@ -212,9 +183,7 @@
     width: auto;
     border-top: var(--line-w) solid var(--c-line);
   }
-  .mcp-kind,
-  .mcp-of,
-  .mcp-row .mcp-num:nth-last-of-type(2) {
+  .mcp-of {
     display: none;
   }
 }

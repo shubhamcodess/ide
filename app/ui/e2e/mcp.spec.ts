@@ -101,7 +101,7 @@ async function openWith(page: Page, daemon: Daemon) {
 test("a line of a terminal adds a server; its tools, history and changes", async ({ page }) => {
   const daemon = new Daemon();
   await openWith(page, daemon);
-  await page.getByText("Add a server", { exact: true }).click();
+  await page.getByRole("button", { name: "Add a server" }).click();
   const paste = page.getByLabel(/Paste a command/);
   await paste.fill("what is this");
   await expect(page.getByText("This is no server.")).toBeVisible();
@@ -117,7 +117,12 @@ test("a line of a terminal adds a server; its tools, history and changes", async
   await page.getByLabel("Address", { exact: true }).fill("https://mcp.example.com/mcp");
   expect(daemon.of("mcp.save")).toHaveLength(0);
   await page.getByRole("button", { name: "Add this server" }).click();
-  await expect(page.getByRole("option", { name: /Connected\s*tickets/ })).toContainText("2 tools");
+  const row = page.getByRole("group", { name: "tickets", exact: true });
+  await expect(row).toContainText("Connected, 2 tools");
+  // A row stays the same element when the list is read again: nothing under the pointer twitches.
+  await row.evaluate((el) => el.setAttribute("data-same", "yes"));
+  await page.evaluate(async () => (await import("/src/core/mcp.ts" as string)).refresh());
+  await expect(row).toHaveAttribute("data-same", "yes");
   expect(daemon.of("mcp.save")[0]).toMatchObject({
     server: { name: "tickets", type: "http", headers: { "X-Key": "made-up" } },
   });
@@ -127,7 +132,7 @@ test("a line of a terminal adds a server; its tools, history and changes", async
   await expect(page.getByText("No such ticket")).toBeVisible();
   await expect(page.getByText("1.3 s")).toBeVisible();
   // Its value is not shown again, and stays when nobody touches it.
-  await page.getByRole("option", { name: /tickets/ }).click({ button: "right" });
+  await row.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Change it…" }).click();
   await expect(page.getByLabel("Value of X-Key")).toHaveAttribute("placeholder", "Kept in your keychain");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -145,12 +150,15 @@ test("a server of one agent is taken for all after its whole command was shown",
     { of: "Cursor", file: "/home/.cursor/mcp.json", project: null, name: "bad", known: false, refused: "your organisation does not allow it", server: { name: "bad", type: "stdio", command: "x" } },
   ];
   await openWith(page, daemon);
-  await expect(page.getByRole("button", { name: "Use for all agents…" }).nth(1)).toBeDisabled();
-  await page.getByRole("button", { name: "Use for all agents…" }).first().click();
+  // A group for each tool they are found in.
+  const cursor = page.getByRole("region", { name: "In Cursor" });
+  await expect(cursor.getByRole("button", { name: "Add bad" })).toBeDisabled();
+  await page.getByRole("region", { name: "In Claude Code" }).getByRole("button", { name: "Add files" }).click();
   const ask = page.getByRole("group", { name: "Use files for all agents?" });
   await expect(ask).toContainText(args.join(" "));
   await expect(ask).toContainText("FILES_KEY");
   expect(daemon.of("mcp.take")).toHaveLength(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/mcp.png` });
   await ask.getByRole("button", { name: "Use it" }).click();
   await expect.poll(() => daemon.of("mcp.take")[0]).toMatchObject({ file: "/home/.claude.json", name: "files" });
 });
@@ -169,7 +177,7 @@ test("what agents are told, where it comes from, and what is locked", async ({ p
   await expect(security).toBeHidden();
   // The same servers from the edge of the window, below.
   await page.locator(".dock").getByRole("button", { name: "MCP servers" }).click();
-  await expect(page.getByText("Add a server", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a server" })).toBeVisible();
 });
 
 test("several servers of one JSON are looked over, tried and added together, in Settings too", async ({ page }) => {
@@ -178,7 +186,7 @@ test("several servers of one JSON are looked over, tried and added together, in 
   await openWith(page, daemon);
   await page.evaluate(async () => (await import("/src/core/commands.ts" as string)).openSettings("MCP servers"));
   const settings = page.locator(".mcp-page");
-  await settings.getByText("Add a server", { exact: true }).click();
+  await settings.getByRole("button", { name: "Add a server" }).click();
   const args = ["-y", "a-server", "--folder", "/a/very/long/place/".repeat(8)];
   await settings.getByLabel(/Paste a command/).fill(
     JSON.stringify({
@@ -203,7 +211,8 @@ test("several servers of one JSON are looked over, tried and added together, in 
   await list.getByRole("checkbox", { name: "Add old" }).uncheck();
   expect(daemon.of("mcp.save")).toHaveLength(0);
   await settings.getByRole("button", { name: "Add 2 servers" }).click();
-  await expect(settings.getByRole("option")).toHaveCount(3);
+  await expect(settings.locator(".thing")).toHaveCount(3);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/mcp-settings.png` });
   expect(daemon.of("mcp.save")).toMatchObject([
     { server: { name: "files", command: "npx", args, env: { FILES_KEY: "made-up" } } },
     { server: { name: "wiki2", url: "https://other.example.com/mcp" } },
@@ -211,5 +220,5 @@ test("several servers of one JSON are looked over, tried and added together, in 
   // What is set for all of them stands beside the list.
   await settings.getByRole("button", { name: "Limits" }).click();
   await expect(settings.getByRole("switch", { name: "Agents may use MCP servers" })).toBeVisible();
-  await expect(settings.getByRole("option")).toHaveCount(0);
+  await expect(settings.locator(".thing")).toHaveCount(0);
 });

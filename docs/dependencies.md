@@ -11,7 +11,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | tracing, tracing-subscriber | structured logs (rule: no println) | MIT |
 | rusqlite (bundled) | derived state store; bundled SQLite avoids system lib drift | MIT |
 | crc32c | fast hardware-accelerated record checksums | MIT/Apache-2.0 |
-| time | UTC clock for ledger timestamps; local-day windows for the daily update (`macros` feature in `mod-history`); the `date` token in commit templates | MIT/Apache-2.0 |
+| time | UTC clock for ledger timestamps; local-day windows for the daily update (`macros` feature in `mod-history`); the `date` token in commit templates; when the limit of a plan begins anew (`mod-ai`) | MIT/Apache-2.0 |
 | toml | settings, policy and plugin manifests; run profiles shared as files (`run.profile.export`); a repository's `.ide/commit.toml`; problems in TOML files; Gradle version catalogs | MIT/Apache-2.0 |
 | dirs | per-OS data directory | MIT/Apache-2.0 |
 | semver | plugin API compatibility | MIT/Apache-2.0 |
