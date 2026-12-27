@@ -49,7 +49,7 @@ import { PersonWords, PieceChip, SentPicture } from "./agentWith";
 import { fileKind } from "./fileKinds";
 import "../kit/diff.css";
 
-const web = (url: string) =>
+export const web = (url: string) =>
   void openWeb(url).catch((e) => notify({ kind: "error", text: text(e) }));
 
 /** The end of a turn: how long it took, what it said, and what went wrong. */

@@ -25,6 +25,7 @@ import { notify } from "../core/notify";
 import { tidy } from "../core/places";
 import { savePref } from "../core/prefs";
 import { call } from "../core/rpc";
+import { choosePanelParts, PARTS, partsOff } from "../core/sessionPanel";
 import { VendorMark } from "../kit/agentMarks";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
@@ -599,6 +600,22 @@ export function AgentsPage(props: {
             </Line>
           )}
         </For>
+        <Line
+          title="Parts of the session panel"
+          says="Each shows only while there is something in it."
+          locked={props.locked("ui.agents.panel_off")}
+        >
+          <button
+            type="button"
+            class="btn sm"
+            disabled={props.locked("ui.agents.panel_off")}
+            aria-haspopup="menu"
+            onClick={(e) => choosePanelParts(e.currentTarget)}
+          >
+            {PARTS.length - partsOff().length} of {PARTS.length}
+            <Icon name="chevron" size={12} />
+          </button>
+        </Line>
         <Line title="What sends" says="" locked={props.locked("ui.agents.send")}>
           <Select
             label="What sends"

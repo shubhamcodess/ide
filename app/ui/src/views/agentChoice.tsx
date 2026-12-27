@@ -78,7 +78,9 @@ export function ModelPick(props: { list: Choice[]; change: Change }) {
       >
         <span class="truncate">{face()}</span>
         <Show when={quiet().length}>
-          <span class="say-extra truncate">{quiet().join(" · ")}</span>
+          <span class="say-extra">
+            <For each={quiet()}>{(x) => <span>{x}</span>}</For>
+          </span>
         </Show>
         <Icon name="chevron" size={12} />
       </button>

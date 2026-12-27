@@ -1704,16 +1704,30 @@ span.say-whom {
 .say-mode.free {
   color: var(--c-warn);
 }
-.say-foot > .say-model {
+.agent-talk :is(.say-foot, .say-tray) .say-model {
   flex: 0 1 auto;
   gap: var(--sp-2);
   min-width: 40px;
-  max-width: 320px;
+  max-width: 460px;
   color: var(--c-fg);
 }
+/* The name of the model stays whole; what goes with it gives way part by part. */
+.say-model > .truncate:first-child {
+  flex: 0 1 auto;
+}
 .say-extra {
-  flex: 0 2 auto;
+  display: inline-flex;
+  flex: 0 100000 auto;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+  min-width: 0;
+  height: 16px;
+  overflow: hidden;
   color: var(--c-fg-3);
+  line-height: 16px;
+}
+.say-extra > span {
+  white-space: nowrap;
 }
 .memory {
   gap: var(--sp-3);

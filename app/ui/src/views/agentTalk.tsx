@@ -74,6 +74,7 @@ import { openWeb, pickFolder } from "../core/os";
 import { openPicker } from "../core/palette";
 import { here } from "../core/places";
 import { call } from "../core/rpc";
+import { shownAside } from "../core/sessionPanel";
 import {
   gitReady,
   isSkill,
@@ -703,7 +704,7 @@ export function Talk(props: { s?: Session }) {
       <For each={props.s?.asks ?? []}>
         {(q) => <Question q={q} chat={id()} agent={props.s?.agent ?? ""} />}
       </For>
-      <Show when={props.s}>{(s) => <StillRuns s={s()} />}</Show>
+      <Show when={!shownAside(id(), "running") && props.s}>{(s) => <StillRuns s={s()} />}</Show>
       <For each={props.s?.queue ?? []}>
         {(q, i) => (
           <div class="agent-next">

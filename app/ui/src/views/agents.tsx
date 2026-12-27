@@ -7,7 +7,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  For,
   Index,
   lazy,
   on,
@@ -23,7 +22,6 @@ import { agentPrefs, saveAgentPref, showWork, workShown } from "../core/agentPre
 import {
   accounts,
   askBeside,
-  type Changed,
   changesOf,
   chosen,
   closePane,
@@ -31,12 +29,10 @@ import {
   followIt,
   front,
   goPane,
-  keep,
   listOver,
   loadAccounts,
   nameOf,
   newSession,
-  openAt,
   openBeside,
   openPage,
   openSession,
@@ -49,7 +45,6 @@ import {
   stepsOf,
   stop,
   transcript,
-  undo,
   wantSteps,
   watching,
 } from "../core/agents";
@@ -61,8 +56,6 @@ import {
   rootsOf,
   type Said,
   type Session,
-  shortFolder,
-  shownPath,
   stateWord,
   titleOf,
 } from "../core/agentText";
@@ -72,22 +65,21 @@ import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { saveText } from "../core/os";
 import { tidy } from "../core/places";
+import { panelFits, panelOpen, panelShown, shownAside } from "../core/sessionPanel";
 import { followTeams, partOf, teamOf } from "../core/swarm";
 import { copyText } from "../editor/gitActions";
-import { diffLines } from "../editor/lineDiff";
-import { FileIcon } from "../kit/fileIcons";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
-import { Rows } from "../kit/Rows";
 import { keyWords } from "../shell/RunPanel";
 import { Sessions, StateSign } from "./agentList";
 import { AgentMark } from "./agentMark";
 import { Passes } from "./agentPasses";
 import { PickedBar } from "./agentPicked";
+import { Changes, done, Tasks } from "./agentShelf";
 import { Fresh } from "./agentStart";
-import { Size, Steps } from "./agentSteps";
+import { Steps } from "./agentSteps";
 import { Talk } from "./agentTalk";
-import { fileKind } from "./fileKinds";
+import { PanelTabs, PanelToggle, SessionPanel } from "./sessionPanel";
 import { Swarm } from "./swarm";
 import "./agents.css";
 
@@ -159,6 +151,9 @@ export function Agents(props: { side?: "left" | "right"; phone?: boolean }) {
         <Panes beside={beside()} phone={props.phone} />
       </div>
       <Show when={!right()}>{edge()}</Show>
+      <Show when={panelShown() && !props.phone}>
+        <SessionPanel />
+      </Show>
     </div>
   );
 }
@@ -300,7 +295,7 @@ function Page() {
 function Begin(props: { at: number; first: boolean }) {
   return (
     <>
-      <Show when={(props.first && !railed()) || two()}>
+      <Show when={(props.first && (!railed() || (panelFits() && !panelOpen()))) || two()}>
         <header class="agent-head">
           <Show when={props.first}>
             <ToList />
@@ -308,6 +303,7 @@ function Begin(props: { at: number; first: boolean }) {
           <h2 class="truncate grow">New session</h2>
           <Show when={props.first}>
             <ToSettings />
+            <PanelToggle />
           </Show>
           <Away at={props.at} />
         </header>
@@ -414,6 +410,13 @@ function Open(props: { s: Session; at: number }) {
   const plan = createMemo(() => planOf(steps() ?? []));
   const files = () => changesOf(s().chat);
   const team = () => teamOf(s().chat);
+  // What the session panel or an open tab shows is not said a second time.
+  const tasks = () => {
+    const p = plan();
+    return p && (s().running || !done(p.steps)) && !shownAside(s().chat, "plan") ? p : undefined;
+  };
+  const swarm = () => (shownAside(s().chat, "helpers") ? undefined : team());
+  const changed = () => files().length > 0 && !shownAside(s().chat, "changes");
   /** Where it stood last: only one's own way up ends the following. */
   let top = 0;
   /** The message that was gone to, however far up. */
@@ -563,8 +566,14 @@ function Open(props: { s: Session; at: number }) {
         >
           <Icon name="more" size={15} />
         </button>
+        <Show when={props.at === 0}>
+          <PanelToggle />
+        </Show>
         <Away at={props.at} />
       </header>
+      <Show when={!panelShown()}>
+        <PanelTabs s={s()} />
+      </Show>
       <div class="agent-scroll">
         <div
           class="agent-steps"
@@ -627,17 +636,13 @@ function Open(props: { s: Session; at: number }) {
         </Show>
       </div>
       <div class="agent-low">
-        <Show when={(plan() && (s().running || !done(plan()?.steps))) || team() || files().length}>
+        <Show when={tasks() || swarm() || changed()}>
           <div class="shelf">
-            <Show when={plan()} keyed={false}>
-              {(p) => (
-                <Show when={s().running || !done(p().steps)}>
-                  <Tasks steps={p().steps} live={s().running} />
-                </Show>
-              )}
+            <Show when={tasks()} keyed={false}>
+              {(p) => <Tasks steps={p().steps} live={s().running} />}
             </Show>
-            <Show when={team()}>{(t) => <Swarm t={t()} />}</Show>
-            <Show when={files().length}>
+            <Show when={swarm()}>{(t) => <Swarm t={t()} />}</Show>
+            <Show when={changed()}>
               <Changes s={s()} files={files()} />
             </Show>
           </div>
@@ -719,208 +724,6 @@ function Silent(props: { s: Session; note: Note }) {
           Use another account…
         </button>
       </div>
-    </div>
-  );
-}
-
-const done = (steps?: readonly { status: string }[]) =>
-  !!steps?.length && steps.every((x) => x.status === "completed");
-
-/** What the agent means to do, and how far it is. */
-function Tasks(props: { steps: { content: string; status: string }[]; live: boolean }) {
-  const [open, setOpen] = createSignal<boolean>();
-  const isOpen = () => open() ?? props.steps.length <= 6;
-  const ready = () => props.steps.filter((x) => x.status === "completed").length;
-  const now = () =>
-    props.steps.find((x) => x.status === "in_progress") ??
-    props.steps.find((x) => x.status !== "completed");
-  return (
-    <section class="tasks" aria-label="Tasks">
-      <button
-        type="button"
-        class="shelf-row"
-        aria-expanded={isOpen()}
-        onClick={() => setOpen(!isOpen())}
-      >
-        <Icon name="chevron" size={12} class={isOpen() ? "" : "turn-right"} />
-        <span class="strong">Tasks</span>
-        <span class="num fg2">
-          {ready()} of {props.steps.length}
-        </span>
-        <span class="grow truncate fg2">{isOpen() ? "" : (now()?.content ?? "")}</span>
-      </button>
-      <Show when={isOpen()}>
-        <ol>
-          <For each={props.steps}>
-            {(x) => (
-              <li class={x.status}>
-                <Show
-                  when={x.status === "in_progress" && props.live}
-                  fallback={
-                    <i class="task-sign" aria-hidden="true">
-                      <Show when={x.status === "completed"}>
-                        <Icon name="check" size={10} />
-                      </Show>
-                    </i>
-                  }
-                >
-                  <span class="busy-ring" />
-                </Show>
-                <span>{x.content}</span>
-              </li>
-            )}
-          </For>
-        </ol>
-      </Show>
-    </section>
-  );
-}
-
-const lines = (t: string | null) => (t ? t.replace(/\n$/, "").split("\n") : []);
-export function counts(f: Changed): { added: number; removed: number } {
-  let added = 0;
-  let removed = 0;
-  for (const e of diffLines(lines(f.before), lines(f.after))) {
-    removed += e.a[1] - e.a[0];
-    added += e.b[1] - e.b[0];
-  }
-  return { added, removed };
-}
-
-function Changes(props: { s: Session; files: Changed[] }) {
-  const [open, setOpen] = createSignal<boolean>();
-  const isOpen = () => open() ?? (!props.s.running && props.files.length <= 5);
-  const all = createMemo(() => {
-    const sum = { added: 0, removed: 0 };
-    for (const f of props.files) {
-      const n = counts(f);
-      sum.added += n.added;
-      sum.removed += n.removed;
-    }
-    return sum;
-  });
-  return (
-    <section class="agent-changes" aria-label="What it changed">
-      {/* One file needs no line above it that says the same again. */}
-      <Show when={props.files.length > 1}>
-        <div class="shelf-line">
-          <button
-            type="button"
-            class="shelf-row"
-            aria-expanded={isOpen()}
-            onClick={() => setOpen(!isOpen())}
-          >
-            <Icon name="chevron" size={12} class={isOpen() ? "" : "turn-right"} />
-            <span class="strong truncate">{props.files.length} files changed</span>
-            <span class="num act-size">
-              <Size {...all()} />
-            </span>
-          </button>
-          <Show when={!props.s.running}>
-            <button
-              type="button"
-              class="btn ghost sm"
-              title="Put all files back"
-              onClick={() => void undo(props.s.chat)}
-            >
-              Undo all
-            </button>
-            <button
-              type="button"
-              class="btn sm"
-              title="All of it is good"
-              onClick={() => void keep(props.s.chat)}
-            >
-              Keep all
-            </button>
-          </Show>
-        </div>
-      </Show>
-      <Show when={isOpen() || props.files.length === 1}>
-        <div class="agent-files" classList={{ one: props.files.length === 1 }}>
-          <Rows each={props.files} by={(f) => f.file}>
-            {(f) => <ChangedFile s={props.s} f={f()} alone={props.files.length === 1} />}
-          </Rows>
-        </div>
-      </Show>
-    </section>
-  );
-}
-
-function ChangedFile(props: { s: Session; f: Changed; alone: boolean }) {
-  const n = createMemo(() => counts(props.f));
-  const path = () => shownPath(props.s, props.f.path);
-  const name = () => props.f.path.split("/").pop() ?? props.f.path;
-  const first = () => {
-    const e = diffLines(lines(props.f.before), lines(props.f.after))[0];
-    return e ? e.b[0] + 1 : 1;
-  };
-  const fate = () => (props.f.after === null ? "deleted" : props.f.before === null ? "new" : "");
-  return (
-    <div class="shelf-line agent-file">
-      <button
-        type="button"
-        class="shelf-row"
-        title={path()}
-        disabled={props.f.after === null}
-        onClick={() => openAt(props.s.chat, props.f.path, first())}
-      >
-        <FileIcon kind={fileKind(name())} />
-        <span class="truncate" classList={{ gone: props.f.after === null }}>
-          {name()}
-        </span>
-        <Show when={fate()}>{(w) => <span class="agent-fate">{w()}</span>}</Show>
-        <span class="meta truncate grow">{shortFolder(path())}</span>
-        <Show when={!props.f.unreadable} fallback={<span class="meta">not text</span>}>
-          <span class="num act-size">
-            <Size {...n()} />
-          </span>
-        </Show>
-      </button>
-      <Show when={!props.s.running}>
-        <Show
-          when={props.alone}
-          fallback={
-            <>
-              <button
-                type="button"
-                class="icon-btn"
-                title="Undo: put this file back"
-                aria-label={`Undo ${name()}`}
-                onClick={() => void undo(props.s.chat, props.f.path)}
-              >
-                <Icon name="back" size={14} />
-              </button>
-              <button
-                type="button"
-                class="icon-btn"
-                title="Keep: this file is good"
-                aria-label={`Keep ${name()}`}
-                onClick={() => void keep(props.s.chat, props.f.path)}
-              >
-                <Icon name="check" size={14} />
-              </button>
-            </>
-          }
-        >
-          <button
-            type="button"
-            class="btn ghost sm"
-            title="Put this file back"
-            onClick={() => void undo(props.s.chat, props.f.path)}
-          >
-            Undo
-          </button>
-          <button
-            type="button"
-            class="btn sm"
-            title="This file is good"
-            onClick={() => void keep(props.s.chat, props.f.path)}
-          >
-            Keep
-          </button>
-        </Show>
-      </Show>
     </div>
   );
 }

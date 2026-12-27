@@ -1,0 +1,142 @@
+import { expect, type Page, test } from "@playwright/test";
+
+type P = Record<string, unknown>;
+const t = Date.now();
+const said = (n: number, who: string, text: string, more: P = {}) => ({
+  n, at: t - 60_000 + n, until: null, rev: n, kind: "said", who, text, ...more,
+});
+const did = (n: number, tool: string, title: string, more: P = {}) => ({
+  n, at: t - 60_000 + n, until: t - 50_000, rev: n, kind: "did", call: `k${n}`, title, tool,
+  status: "completed", files: [], out: [], ...more,
+});
+const java = "class Price {\n  long cents;\n}\n";
+const changes = [
+  { path: "src/Price.java", file: "/pretend/shop/src/Price.java", before: java.replace("long", "double"), after: java, unreadable: false },
+  { path: "src/Total.kt", file: "/pretend/shop/src/Total.kt", before: null, after: "class Total(val cents: Long)\n", unreadable: false },
+];
+const chat = {
+  chat: "c1", agent: "copilot", root: "/pretend/shop", title: "Prices in cents", created: t - 60_000,
+  used: t, parent: null, at: null, turns: 1, running: true, state: "works", ended: null, error: null,
+  files: changes.map((c) => c.path), edits: 2, want: {}, commands: [], line: [], queue: [], asks: [],
+  options: [
+    { id: "model", name: "Model", category: "model", type: "select", currentValue: "s", options: [{ value: "s", name: "Claude Sonnet 5.6 (Preview)" }, { value: "h", name: "Claude Haiku" }] },
+    { id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: "medium", options: [{ value: "medium", name: "medium" }, { value: "high", name: "high" }] },
+    { id: "context", name: "Context", type: "select", currentValue: "200k", options: [{ value: "200k", name: "200K" }, { value: "1m", name: "1M" }] },
+  ],
+  usage: { used: 76_000, size: 200_000 }, terminals: [{ term: 4, title: "./gradlew test" }], rev: 9,
+};
+const steps = [
+  said(1, "person", "Change prices to cents", { pieces: [{ title: "git", text: "", at: { kind: "skill", path: "" } }] }),
+  did(2, "read", "Order.java", { files: [{ path: "src/Order.java" }] }),
+  did(3, "other", "Look for uses", { input: { subagent_type: "Explore", description: "Find every use of the price" }, status: "in_progress" }),
+  did(4, "edit", "NOTES.md", { files: [{ path: "NOTES.md" }], out: [{ path: "NOTES.md", old: null, new: "# Notes" }] }),
+  { n: 5, at: t - 40_000, until: null, rev: 5, kind: "plan", steps: [
+    { content: "Find the prices", status: "completed" }, { content: "Change Price.java", status: "in_progress" }, { content: "Run the tests", status: "pending" } ] },
+  said(6, "agent", "The order service is done. Now I change the Kotlin side."),
+];
+async function open(page: Page, more: P = {}) {
+  const asked: [string, P][] = [];
+  await page.route("**/__daemon", (r) => r.fulfill({ json: { url: "ws://127.0.0.1:9/pretend", token: "x" } }));
+  await page.routeWebSocket(/pretend/, (ws) => {
+    ws.onMessage(async (text) => {
+      const m = JSON.parse(String(text));
+      const c = String(m.params?.command ?? m.method);
+      const p = (m.params?.params ?? m.params ?? {}) as P;
+      asked.push([c, p]);
+      if (c === "ai.chat.watch" && Number(p.rev) >= 9) await new Promise((r) => setTimeout(r, 3000));
+      const known: P = {
+        "settings.get": { effective: {}, locked: [] },
+        "ai.accounts": { accounts: [{ id: "copilot", name: "GitHub Copilot", vendor: "copilot", vendor_title: "GitHub Copilot", allowed: true, program: "/x", sign_in: true,
+              only_in: [],
+              own_sign_in: false }], default: "copilot" },
+        "ai.chat.watch": { rev: 9, chats: [{ ...chat, ...more }], items: { c1: steps }, gone: [], all: true },
+        "ai.swarm.list": { teams: [] },
+        "ai.logs": { logs: {} },
+        "ai.skills.list": { skills: [], lent: true },
+        "repo.scan": { repos: [] },
+        "ai.chat.changes": { files: changes },
+        "file.here": { files: ((p.paths as string[]) ?? []).map(() => ({ size: 9, dir: false, modified: t })) },
+        "file.read": { text: "# Notes\n\nPrices are **cents** now.\n", version: "1" },
+        "git.status": { root: "/pretend/shop", branch: "feature/cents", upstream: "origin/feature/cents", ahead: 1, behind: 0, files: changes.map((x) => ({ path: x.path })), head: "a" },
+      };
+      const result = c === "file.here" ? ((p.paths as string[]) ?? []).map(() => ({ size: 9, dir: false, modified: t })) : (known[c] ?? {});
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+    });
+  });
+  await page.goto("/");
+  await expect(page.locator(".statusbar")).toBeVisible();
+  await page.evaluate(async () => {
+    (await import("/src/core/layout.ts" as string)).openFolder("/pretend/shop");
+    const a = await import("/src/core/agents.ts" as string);
+    a.openAgents();
+    (await import("/src/core/agentPrefs.ts" as string)).showWork(false);
+  });
+  await page.getByText("Prices in cents").first().click();
+  return asked;
+}
+const shot = (page: Page, name: string) =>
+  process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }) : undefined;
+
+test("the session panel shows what belongs to the session, and one of it at full size", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await open(page, { running: false, state: "done" });
+  const panel = page.getByRole("complementary", { name: "This session" });
+  const card = (name: string) => panel.getByRole("region", { name, exact: true });
+  await expect(card("Plan")).toContainText("1/3");
+  await expect(card("Changes")).toContainText("Total.kt");
+  await expect(card("Made")).toContainText("NOTES.md");
+  await expect(card("Running")).toContainText("./gradlew test");
+  await expect(card("Helpers")).toContainText("Find every use of the price");
+  await expect(card("Context")).toContainText("76k of 200k tokens");
+  await expect(card("Project")).toContainText("feature/cents");
+  // Not a second time above the box.
+  await expect(page.locator(".shelf")).toHaveCount(0);
+  await shot(page, "panel");
+
+  await card("Changes").getByText("Price.java").click();
+  await expect(panel.getByText("1 of 2")).toBeVisible();
+  await panel.locator(".cm-line", { hasText: "long cents" }).click();
+  await shot(page, "panel-change");
+  await panel.getByLabel("About line 2").fill("Use BigDecimal");
+  await page.keyboard.press("Enter");
+  const box = page.getByLabel("Tell this session");
+  await expect(box).toHaveValue("Price.java, line 2: Use BigDecimal");
+  await expect(page.locator(".say-piece", { hasText: "Price.java" })).toBeVisible();
+  await panel.getByRole("button", { name: "Back to the session panel" }).click();
+  await card("Made").getByText("NOTES.md").click();
+  await expect(panel.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+  await shot(page, "panel-doc");
+  await page.keyboard.press("Escape");
+  await expect(card("Plan")).toBeVisible();
+
+  await panel.getByRole("button", { name: "Choose what is shown here" }).click();
+  await page.getByRole("menuitemradio", { name: "Helpers" }).click();
+  await expect(card("Helpers")).toHaveCount(0);
+});
+
+test("with the code open the same parts are tabs that never cover the talk", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await open(page);
+  await page.evaluate(async () => (await import("/src/core/agentPrefs.ts" as string)).showWork(true));
+  const tabs = page.getByRole("toolbar", { name: "This session" });
+  await tabs.getByRole("button", { name: "Changes" }).click();
+  const drawer = page.locator(".sp-drawer");
+  await expect(drawer).toContainText("Price.java");
+  const [d, talk] = [await drawer.boundingBox(), await page.locator(".agent-scroll").boundingBox()];
+  expect((d?.y ?? 0) + (d?.height ?? 0)).toBeLessThanOrEqual((talk?.y ?? 0) + 1);
+  // The model is said whole.
+  const name = page.locator(".say-model > .truncate").first();
+  expect(await name.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await shot(page, "panel-tabs");
+  await tabs.getByRole("button", { name: "Changes" }).click();
+  await expect(drawer).toHaveCount(0);
+});
+
+test("a new session has the project beside it", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await open(page);
+  await page.evaluate(async () => (await import("/src/core/agents.ts" as string)).newSession());
+  await expect(page.getByRole("heading", { name: "This project" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Project" })).toContainText("2 not committed, 1 to push");
+  await shot(page, "panel-new");
+});

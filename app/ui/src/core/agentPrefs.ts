@@ -36,6 +36,8 @@ export interface AgentPrefs {
   terminal_mode: boolean;
   /** A new terminal says that it can help. */
   terminal_hint: boolean;
+  /** Parts of the session panel that are left out, by their names. */
+  panel_off: string;
 }
 export const USUAL: AgentPrefs = {
   marks: true,
@@ -53,6 +55,7 @@ export const USUAL: AgentPrefs = {
   terminal_word: "/t",
   terminal_mode: false,
   terminal_hint: true,
+  panel_off: "",
 };
 
 const [prefs, setPrefs] = createSignal<AgentPrefs>(USUAL);

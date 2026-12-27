@@ -391,6 +391,11 @@ agent edits and pull requests. No screen draws its own.
   from 400 px. The round arrow only ever means fetch. In the top bar the same sign and number stand
   beside the branch without a fill; its menu begins with *Open Git panel*. Say *Fetched 2 min ago*,
   *Up to date*; never that a server is asked.
+- **The session panel** has flat parts parted by a line, no boxes in boxes: a head with its sign, name and
+  one number, then rows of 28 px. A part with nothing in it is not there. As tabs it is a row of signs with
+  their number; only the open one has its name when there is little room. It pushes the talk down, never
+  over it, and closes by its tab, the cross or Esc. What it shows is not said again above the message box.
+- **The model** in the message box: its name is whole; effort and size beside it give way first.
 - **Ask Git** is no panel: it makes the open session ready for Git and says so above the message box, once.
 - **The Git panel** has parts, chosen by a row of words with a soft fill: Commit, Shelf, Stash, Local
   history. What was put aside is a name with a quiet line under it (files, branch, when); *Bring back*

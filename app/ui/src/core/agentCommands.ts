@@ -52,6 +52,16 @@ export const agentCommands: Command[] = [
       agentsOpen() ? showAgents(false) : void import("./tools").then((t) => t.openTool("agents")),
   },
   {
+    id: "agents.panel",
+    title: "Show or hide the session panel",
+    category: AGENTS,
+    run: () =>
+      void import("./sessionPanel").then((p) => {
+        if (workShown() || !agentsOpen()) showWork(false);
+        else p.setPanelOpen(!p.panelOpen());
+      }),
+  },
+  {
     id: "agents.work",
     title: "Show or hide the code beside the agents",
     category: AGENTS,

@@ -37,8 +37,8 @@ import { cutMiddle } from "../core/askAgent";
 import { fitInto } from "../core/attach";
 import { findQuote, ownEdit } from "../editor/agentCode";
 import { fileIn } from "../kit/Markdown";
+import { counts } from "../views/agentShelf";
 import { shownSteps } from "../views/agentSteps";
-import { counts } from "../views/agents";
 import { idFor, listOf } from "../views/agentsPage";
 
 const session = (more: Partial<Session>): Session => ({
