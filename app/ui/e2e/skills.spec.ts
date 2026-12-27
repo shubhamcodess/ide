@@ -141,7 +141,26 @@ test("skills are looked at, allowed, switched, taken and written", async ({ page
   await page.getByRole("button", { name: "Keep it" }).click();
   await expect(page.getByRole("alert")).toContainText("small letters");
   await text.fill("---\nname: kafka-tests\ndescription: x\n---\nwords");
+  // A script goes with it.
+  await page.getByRole("button", { name: "Add a file" }).click();
+  await page.getByRole("menuitem", { name: /New file/ }).click();
+  const name = page.getByLabel("Name of the file in the skill");
+  await name.fill("scripts/check.sh");
+  await name.press("Enter");
+  const script = page.getByLabel("Text of scripts/check.sh");
+  await expect(script).toHaveValue(/^#!/);
+  await script.fill("#!/bin/sh\n./gradlew test\n");
+  await page.getByRole("button", { name: "Add a file" }).click();
+  await page.getByRole("menuitem", { name: /New file/ }).click();
+  await name.fill("notes.md");
+  await name.press("Enter");
+  await page.getByRole("button", { name: "Remove notes.md" }).click();
+  await page.getByRole("button", { name: "scripts/check.sh", exact: true }).click();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/skill-new.png` });
   await page.getByRole("button", { name: "Keep it" }).click();
   await expect(row(page, "kafka-tests")).toBeVisible();
+  expect(daemon.of("ai.skills.save").at(-1)).toMatchObject({
+    files: [{ path: "scripts/check.sh", text: "#!/bin/sh\n./gradlew test\n" }],
+    gone: [],
+  });
 });

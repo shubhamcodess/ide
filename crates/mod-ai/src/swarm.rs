@@ -530,6 +530,11 @@ impl Inner {
         let _ = ctx.tell(CHANGED, json!({ "chat": chat }));
     }
 
+    /// Whether messages of this session may be the words of other agents.
+    pub(crate) fn hears_agents(&self, chat: &str) -> bool {
+        self.teams.of(chat).is_some() || self.teams.see(chat, |_| ()).is_some()
+    }
+
     /// It does a part, or leads parts that are not brought in or put away.
     pub(crate) fn in_swarm(&self, chat: &str) -> bool {
         self.teams.of(chat).is_some()

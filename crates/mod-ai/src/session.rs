@@ -538,6 +538,13 @@ impl Chat {
         self.terms.iter().filter(runs).map(told).collect()
     }
 
+    /// Whether these words stand in what the person typed.
+    pub(crate) fn person_wrote(&self, words: &str) -> bool {
+        self.items.iter().any(|i| {
+            matches!(&i.what, What::Said { who, text, .. } if who == "person" && text.contains(words))
+        })
+    }
+
     /// What the agent said and how many tools it used since the person spoke.
     pub(crate) fn answer(&self) -> (String, u64) {
         let from = self

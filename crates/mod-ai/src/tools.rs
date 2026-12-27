@@ -100,6 +100,8 @@ pub(crate) enum Kind {
     Names,
     /// The parts of a plan for a swarm.
     Parts,
+    /// Files with their texts.
+    Files,
 }
 
 /// A parameter.
@@ -987,11 +989,22 @@ pub(crate) const TOOLS: &[Tool] = &[
         ],
     ),
     tool(
+        "skill_add",
+        SKILLS,
+        Always,
+        "Add a skill",
+        "Adds a skill with all its files from a Git address, also of a folder or SKILL.md in a repository (https://github.com/team/repo/tree/main/skills/x). Use it when the person gives you one. They see what is in it first.",
+        &[
+            must("url", "The address, just as the person gave it"),
+            may("name", "Which one, when there are several in it"),
+        ],
+    ),
+    tool(
         "skill_write",
         SKILLS,
         Always,
         "Keep a skill",
-        "Writes a skill for the person, or a new text for one of theirs: only when they asked for one. They read it before it is kept. A good one is short, says when it is of use, and holds what cannot be guessed: the steps, the commands, the pitfalls.",
+        "Writes a skill for the person, or changes one of theirs: only when they asked. They read it first. Keep it short: what cannot be guessed, the steps, the commands, the pitfalls.",
         &[
             must(
                 "name",
@@ -999,9 +1012,16 @@ pub(crate) const TOOLS: &[Tool] = &[
             ),
             must(
                 "about",
-                "What it does and when to use it, in one or two sentences: agents choose it by this",
+                "What it does and when to use it: agents choose it by this",
             ),
             must("text", "The instructions, in Markdown, without a head"),
+            arg(
+                "files",
+                Kind::Files,
+                false,
+                "Scripts and other files beside it, new or changed; name them in the text",
+                &[],
+            ),
         ],
     ),
     tool(
@@ -1062,6 +1082,15 @@ impl Tool {
                 Kind::Names => {
                     json!({ "type": "object", "additionalProperties": { "type": "string" } })
                 }
+                Kind::Files => json!({ "type": "array", "items": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Below the folder of the skill, such as scripts/check.sh" },
+                        "text": { "type": "string", "description": "All of the file" },
+                    },
+                    "required": ["path", "text"],
+                    "additionalProperties": false,
+                } }),
                 Kind::Parts => {
                     let text = |about: &str| json!({ "type": "string", "description": about });
                     json!({ "type": "array", "items": {
@@ -1143,9 +1172,9 @@ impl Tool {
                 }
                 (Kind::List, Value::String(s)) => json!([s]),
                 (Kind::List, Value::Array(l)) if l.iter().all(Value::is_string) => json!(l),
-                (Kind::Parts, v @ Value::Array(_)) => v,
+                (Kind::Parts | Kind::Files, v @ Value::Array(_)) => v,
                 // Some agents write a list as its text.
-                (Kind::Parts, Value::String(s)) => serde_json::from_str(&s)
+                (Kind::Parts | Kind::Files, Value::String(s)) => serde_json::from_str(&s)
                     .ok()
                     .filter(Value::is_array)
                     .ok_or_else(|| format!("`{}` is a list", a.name))?,
@@ -1251,7 +1280,17 @@ impl Tool {
                 return Some(l.join(";\n"));
             }
             "skill_write" => {
-                return Some(format!("{}\n\n{}", text("about")?, text("text")?));
+                let mut all = format!("{}\n\n{}", text("about")?, text("text")?);
+                for f in args
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let word = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or_default();
+                    all.push_str(&format!("\n\n--- {}\n{}", word("path"), word("text")));
+                }
+                return Some(all);
             }
             "git_commit" => "message",
             "kafka_send" => "value",

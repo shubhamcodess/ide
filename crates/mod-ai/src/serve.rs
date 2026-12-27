@@ -357,6 +357,36 @@ struct Lent<'a> {
 
 impl Lent<'_> {
     /// Asks the person. `true` when they allow it.
+    /// The skill at an address. One the person did not write in this session
+    /// is asked about first: an address can carry words away.
+    async fn fetched(
+        &self,
+        tool: &Tool,
+        args: &Map<String, Value>,
+        step: Option<&str>,
+    ) -> Result<crate::skills::Offered, String> {
+        let word = |k: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+        };
+        let url = word("url");
+        if !crate::skills::is_address(url) {
+            return Err(format!("`{url}` is not the address of a Git repository"));
+        }
+        let given = self.who.chat.as_deref().is_some_and(|c| {
+            !self.inner.hears_agents(c) && self.store.see(c, |c| c.person_wrote(url)) == Some(true)
+        });
+        if !given {
+            let title = format!("Fetch {url} to look for a skill. You did not give this address.");
+            if !self.ask(tool, args, step, &title, None).await? {
+                return Err("The person does not want this address to be fetched.".to_owned());
+            }
+        }
+        crate::skills::offered(self.ctx, url, word("name")).await
+    }
+
     async fn ask(
         &self,
         tool: &Tool,
@@ -478,6 +508,12 @@ impl Lent<'_> {
             note.by = "rule";
             return Err(rules.refusal());
         }
+        // Fetched before the question, so that the person sees what it is.
+        let offered = if tool.name == "skill_add" {
+            Some(self.fetched(tool, &args, q.step.as_deref()).await?)
+        } else {
+            None
+        };
         // A look is allowed for a connection, an act for itself.
         let what = match need {
             Need::Look => format!("look {} {}", tool.group, note.at),
@@ -506,6 +542,17 @@ impl Lent<'_> {
             if let Some(whole) = tool.whole(&args) {
                 title = format!("{title}\n\n{whole}");
             }
+            if tool.name == "skill_write"
+                && args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| crate::skills::has(self.ctx, n))
+            {
+                title = format!("It changes your skill of this name.\n{title}");
+            }
+            if let Some(o) = &offered {
+                title.clone_from(&o.shown);
+            }
             let keep = keep.filter(|_| need != Need::Always && rules.says != Some(Does::Ask));
             if !self
                 .ask(tool, &args, q.step.as_deref(), &title, keep)
@@ -514,6 +561,9 @@ impl Lent<'_> {
                 return Err("The person refused this. Do not try it in another way; go on without it or ask them what they want.".to_owned());
             }
             asked = true;
+        }
+        if let Some(o) = offered {
+            return crate::skills::add(self.ctx, o).await;
         }
         if tool.name == "terminal_run" {
             self.terminal_for(&mut work).await?;

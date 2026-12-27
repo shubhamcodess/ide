@@ -32,8 +32,16 @@ written for one is not there for the next.
    asks again. One from a folder, an archive or a Git address is only looked
    at until it is taken. Whether a program then runs is still asked as for
    every command.
-6. An agent can write a skill (`skill_write`) only through a question that
-   shows all of it.
+6. An agent can write a skill (`skill_write`) with its scripts and other files
+   only through a question that shows all of it. The person does the same by
+   hand on the page: a new file, or a copy of one of this computer. A skill is
+   built beside its place and put there whole; names that lead out of its
+   folder are refused. What the person wrote or was shown needs no second yes.
+   It can add one from an address (`skill_add`): the app fetches it, the
+   question shows its text, its files and its programs whole, and only the yes
+   adds it. What is too long to be shown is refused with a hint to the page. An
+   address the person did not type in that session is asked about before it is
+   fetched, since an address can carry words away.
 7. The plan of a swarm can name skills for a part.
 8. `git.clone` is new in the Git module, with the person's access to that
    server; addresses that run programs (`ext::`) are refused.

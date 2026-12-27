@@ -68,3 +68,21 @@
   resize: none;
   line-height: 1.55;
 }
+.skills-edit > fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.skills-file {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border-radius: var(--radius);
+}
+.skills-file.on {
+  background: var(--c-control);
+}
+.skills-edit > .skills-files {
+  align-items: center;
+}

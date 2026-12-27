@@ -166,8 +166,69 @@ async fn skills_are_found_agreed_to_told_and_picked() {
     )
     .await;
 
+    // By an address, from an agent: with all files, after what is in it was shown.
+    let saga = text("sagas-kt", "Sagas in Kotlin", "See run.kts.");
+    write(&far, "skills/sagas-kt/run.kts", "println(\"made up\")\n");
+    commit(&far, "skills/sagas-kt/SKILL.md", &saga, "s2");
+    let (h, turn) = (
+        k.handle(),
+        json!({ "chat": chat, "text": format!("wait {url}") }),
+    );
+    let turn = tokio::spawn(async move { h.plugins().invoke("ai.chat.send", turn).await });
+    let running = || async {
+        let l = call(&k, "ai.chat.list", json!({})).await.to_string();
+        l.contains("\"running\":true").then_some(())
+    };
+    wait_for("the turn", running).await;
+    let add = |url: &str, name: &str| {
+        let args = json!({ "url": url, "name": name });
+        let q = json!({ "session": chat, "name": "skill_add", "arguments": args });
+        let h = k.handle();
+        tokio::spawn(async move { h.plugins().invoke("ai.tools.call", q).await.unwrap() })
+    };
+    let asked = async |pick: &str| {
+        let q = wait_for("a question", || async {
+            let q = call(&k, "ai.chat.questions", json!({ "chat": chat })).await;
+            q["questions"].as_array().unwrap().first().cloned()
+        })
+        .await;
+        let a = json!({ "id": q["id"], "option": pick });
+        call(&k, "ai.chat.answer", a).await;
+        q["tool_call"]["title"].as_str().unwrap().to_owned()
+    };
+    let several = add(&url, "").await.unwrap();
+    assert!(
+        several["text"]
+            .as_str()
+            .unwrap()
+            .contains("flyway, sagas-kt"),
+        "{several}"
+    );
+    // An address the person did not give is not even asked for before a yes.
+    let other = add("https://git.invalid/words/of/a/session", "");
+    let title = asked("reject_once").await;
+    assert!(title.contains("You did not give"), "{title}");
+    assert_eq!(other.await.unwrap()["failed"], true);
+    let work = add(&url, "sagas-kt");
+    let title = asked("allow_once").await;
+    assert!(
+        title.contains("See run.kts.") && title.contains("made up"),
+        "{title}"
+    );
+    let done = work.await.unwrap();
+    assert_eq!(done["failed"], false, "{done}");
+    let l = all(&k, &dir).await;
+    let s = l.iter().find(|s| s["name"] == "sagas-kt").unwrap();
+    assert_eq!(
+        (&s["stands"], &s["files"]),
+        (&json!("on"), &json!(["run.kts"]))
+    );
+    call(&k, "ai.chat.cancel", json!({ "chat": chat })).await;
+    let _ = turn.await.unwrap();
+
     // Written by an agent: the person sees all of it first.
-    let args = json!({ "name": "sagas", "about": "Sagas: \"when\" to use", "text": "Kotlin body" });
+    let args = json!({ "name": "sagas", "about": "Sagas: \"when\" to use", "text": "Kotlin body",
+        "files": [{ "path": "scripts/check.sh", "text": "#!/bin/sh\necho made-up\n" }] });
     let q = json!({ "session": chat, "name": "skill_write", "arguments": args });
     // Only an agent at work asks.
     let (h, turn) = (k.handle(), json!({ "chat": chat, "text": "wait" }));
@@ -189,7 +250,7 @@ async fn skills_are_found_agreed_to_told_and_picked() {
         q["tool_call"]["title"]
             .as_str()
             .unwrap()
-            .contains("Kotlin body"),
+            .contains("echo made-up"),
         "{q}"
     );
     let yes = json!({ "id": q["id"], "option": "allow_once" });
@@ -201,5 +262,32 @@ async fn skills_are_found_agreed_to_told_and_picked() {
     let l = all(&k, &dir).await;
     let s = l.iter().find(|s| s["name"] == "sagas").unwrap();
     assert_eq!(s["about"], "Sagas: \"when\" to use");
+    // Shown with the question, so it needs no second yes.
+    assert_eq!(
+        (&s["programs"], &s["stands"]),
+        (&json!(["scripts/check.sh"]), &json!("on"))
+    );
+
+    // By hand: one more file from this computer, one changed, one gone, a new name.
+    std::fs::write(base.join("Fee.java"), "class Fee {}\n").unwrap();
+    let files = json!([
+        { "path": "templates/Fee.java", "from": base.join("Fee.java") },
+        { "path": "notes.md", "text": "words" },
+    ]);
+    let new = text("saga-tests", "Tests of sagas", "See notes.md.");
+    let q = json!({ "text": new, "was": "sagas", "files": files, "gone": ["scripts/check.sh"] });
+    call(&k, "ai.skills.save", q).await;
+    let l = all(&k, &dir).await;
+    assert!(!l.iter().any(|s| s["name"] == "sagas"));
+    let s = l.iter().find(|s| s["name"] == "saga-tests").unwrap();
+    assert_eq!(s["files"], json!(["notes.md", "templates/Fee.java"]));
+    assert_eq!(s["stands"], "on");
+    // A name that leads out changes nothing.
+    let bad =
+        json!({ "text": new, "was": "saga-tests", "files": [{ "path": "../x", "text": "" }] });
+    assert!(err(&k, "ai.skills.save", bad).await.contains("no name"));
+    let l = all(&k, &dir).await;
+    let s = l.iter().find(|s| s["name"] == "saga-tests").unwrap();
+    assert_eq!(s["files"], json!(["notes.md", "templates/Fee.java"]));
     k.shutdown().await.unwrap();
 }

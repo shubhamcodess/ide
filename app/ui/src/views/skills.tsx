@@ -554,16 +554,88 @@ function Detail(props: {
   );
 }
 
-/** One's own, as the file it is: whatever else stands in its head stays. */
+interface Beside {
+  path: string;
+  /** Its text, once it was read or written. */
+  text?: string;
+  /** A file of this computer that is copied when the skill is kept. */
+  from?: string;
+  /** It is not kept as it is now. */
+  fresh?: boolean;
+  /** It cannot be shown as text. */
+  why?: string;
+}
+const MAIN = "SKILL.md";
+const isWords = (path: string) => /\.(md|markdown)$/i.test(path);
+const isProgram = (path: string) =>
+  /\.(sh|bash|zsh|ps1|bat|cmd|py|rb|m?[jt]s|kts|java|groovy)$/i.test(path);
+
+/** One's own, as the files it is: whatever else stands in its head stays. */
 function Edit(props: { of?: Skill; text: string; done: (name?: string) => void }) {
   const [text, setText] = createSignal(props.text);
+  const [files, setFiles] = createSignal<Beside[]>(
+    (props.of?.files ?? []).map((path) => ({ path })),
+  );
+  const [gone, setGone] = createSignal<string[]>([]);
+  const [at, setAt] = createSignal(MAIN);
+  /** The name of a file that is about to be added; `from` when it is copied. */
+  const [adding, setAdding] = createSignal<{ path: string; from?: string } | null>(null);
   const [look, setLook] = createSignal(false);
   const [why, setWhy] = createSignal("");
+  const file = () => files().find((f) => f.path === at());
+  const now = () => (at() === MAIN ? text() : file()?.text);
+  const put = (path: string, more: Partial<Beside>) =>
+    setFiles((l) => l.map((f) => (f.path === path ? { ...f, ...more } : f)));
+  const open = (path: string) => {
+    setAt(path);
+    if (!isWords(path)) setLook(false);
+    const f = files().find((x) => x.path === path);
+    if (!f || f.text !== undefined || f.from || !props.of) return;
+    call<{ text: string }>("ai.skills.read", {
+      roots: roots(),
+      dir: props.of.dir,
+      file: path,
+    }).then(
+      (r) => put(path, { text: r.text }),
+      (e) => put(path, { why: saidOf(e) }),
+    );
+  };
+  const pick = async () => {
+    const from = await pickFile();
+    if (!from) return;
+    const name = from.split(/[\\/]/).pop() ?? "";
+    setAdding({ path: isProgram(name) ? `scripts/${name}` : name, from });
+  };
+  const add = () => {
+    const a = adding();
+    const path = a?.path.trim() ?? "";
+    if (!a || !path) return;
+    if (path === MAIN || files().some((f) => f.path === path))
+      return setWhy(`There is a file ${path} already`);
+    const text = a.from
+      ? undefined
+      : /\.(sh|bash)$/.test(path)
+        ? "#!/usr/bin/env bash\nset -euo pipefail\n\n"
+        : "";
+    setFiles((l) => [...l, { path, from: a.from, text, fresh: true }]);
+    setAdding(null);
+    setWhy("");
+    open(path);
+  };
+  const drop = (path: string) => {
+    if (props.of?.files.includes(path)) setGone((l) => [...new Set([...l, path])]);
+    setFiles((l) => l.filter((f) => f.path !== path));
+    if (at() === path) setAt(MAIN);
+  };
   const save = async () => {
     try {
       const r = await call<{ name: string }>("ai.skills.save", {
         text: text(),
         was: props.of?.name,
+        files: files()
+          .filter((f) => f.fresh)
+          .map(({ path, text, from }) => ({ path, text, from })),
+        gone: gone(),
       });
       props.done(r.name);
     } catch (e) {
@@ -571,7 +643,7 @@ function Edit(props: { of?: Skill; text: string; done: (name?: string) => void }
     }
   };
   const leave = async () => {
-    if (text() !== props.text) {
+    if (text() !== props.text || gone().length || files().some((f) => f.fresh)) {
       const yes = await askConfirm({
         title: "Leave without keeping it?",
         body: "What you wrote is lost.",
@@ -580,6 +652,28 @@ function Edit(props: { of?: Skill; text: string; done: (name?: string) => void }
       if (!yes) return;
     }
     props.done();
+  };
+  const more = (by: HTMLElement) => {
+    const r = by.getBoundingClientRect();
+    openContextMenu(
+      r.left,
+      r.bottom + 3,
+      [
+        {
+          label: "New file…",
+          icon: "plus",
+          about: "A script, a template, more words",
+          run: () => setAdding({ path: "scripts/" }),
+        },
+        {
+          label: "From this computer…",
+          icon: "attach",
+          about: "It is copied into the skill",
+          run: () => void pick(),
+        },
+      ],
+      { back: by },
+    );
   };
   return (
     <form
@@ -599,49 +693,138 @@ function Edit(props: { of?: Skill; text: string; done: (name?: string) => void }
     >
       <div class="skills-line">
         <h3 class="grow truncate">{props.of ? props.of.name : "New skill"}</h3>
-        <div class="segmented">
-          <button
-            type="button"
-            class="btn sm"
-            classList={{ on: !look() }}
-            aria-pressed={!look()}
-            onClick={() => setLook(false)}
-          >
-            Text
-          </button>
-          <button
-            type="button"
-            class="btn sm"
-            classList={{ on: look() }}
-            aria-pressed={look()}
-            onClick={() => setLook(true)}
-          >
-            Preview
-          </button>
-        </div>
+        <Show when={isWords(at())}>
+          <div class="segmented">
+            <button
+              type="button"
+              class="btn sm"
+              classList={{ on: !look() }}
+              aria-pressed={!look()}
+              onClick={() => setLook(false)}
+            >
+              Text
+            </button>
+            <button
+              type="button"
+              class="btn sm"
+              classList={{ on: look() }}
+              aria-pressed={look()}
+              onClick={() => setLook(true)}
+            >
+              Preview
+            </button>
+          </div>
+        </Show>
       </div>
+      <fieldset class="mcp-links skills-files" aria-label="Files of the skill">
+        <For each={[MAIN, ...files().map((f) => f.path)]}>
+          {(f) => (
+            <span class="skills-file" classList={{ on: at() === f }}>
+              <button
+                type="button"
+                class="btn ghost sm"
+                aria-pressed={at() === f}
+                onClick={() => open(f)}
+              >
+                <Icon name={isProgram(f) ? "terminal" : "page"} size={12} />
+                <span class="truncate">{f}</span>
+              </button>
+              <Show when={f !== MAIN}>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title="Take it out of the skill"
+                  aria-label={`Remove ${f}`}
+                  onClick={() => drop(f)}
+                >
+                  <Icon name="close" size={10} />
+                </button>
+              </Show>
+            </span>
+          )}
+        </For>
+        <button
+          type="button"
+          class="btn ghost sm"
+          aria-haspopup="menu"
+          onClick={(e) => more(e.currentTarget)}
+        >
+          <Icon name="plus" size={12} />
+          Add a file
+        </button>
+      </fieldset>
+      <Show when={adding()}>
+        {(a) => (
+          <div class="skills-line">
+            <input
+              class="input mono grow"
+              aria-label="Name of the file in the skill"
+              placeholder="scripts/check.sh"
+              spellcheck={false}
+              ref={(el) => requestAnimationFrame(() => el.focus())}
+              value={a().path}
+              onInput={(e) => setAdding({ ...a(), path: e.currentTarget.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") add();
+                else if (e.key === "Escape") setAdding(null);
+                else return;
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+            />
+            <button type="button" class="btn" onClick={add}>
+              Add
+            </button>
+            <button type="button" class="btn ghost" onClick={() => setAdding(null)}>
+              Cancel
+            </button>
+          </div>
+        )}
+      </Show>
       <p class="meta">
-        The description is all an agent sees until the skill fits its task: say what it does and
-        when to use it. The name has small letters, digits and hyphens.
+        {at() === MAIN
+          ? files().length
+            ? "Name each file in the text, and say when it is of use: an agent reads or runs it only then."
+            : "The description is all an agent sees until the skill fits its task: say what it does and when to use it. The name has small letters, digits and hyphens."
+          : isProgram(at())
+            ? "An agent that runs it asks you, as for any command."
+            : "An agent reads it when the text of the skill names it."}
       </p>
       <Show
-        when={look()}
+        when={now() !== undefined}
         fallback={
-          <textarea
-            class="input mono"
-            aria-label="Text of the skill"
-            spellcheck={false}
-            value={text()}
-            onInput={(e) => {
-              setText(e.currentTarget.value);
-              setWhy("");
-            }}
-          />
+          <p class="meta grow selectable">
+            {file()?.from
+              ? `${tidy(file()?.from ?? "")} is copied when you keep the skill.`
+              : file()?.why}
+          </p>
         }
       >
-        <div class="skills-text scroll">
-          <Markdown text={bodyOf(text())} open={(u) => void openWeb(u)} code />
-        </div>
+        <Show
+          when={look() && isWords(at())}
+          fallback={
+            <textarea
+              class="input mono"
+              aria-label={at() === MAIN ? "Text of the skill" : `Text of ${at()}`}
+              spellcheck={false}
+              value={now()}
+              onInput={(e) => {
+                const t = e.currentTarget.value;
+                if (at() === MAIN) setText(t);
+                else put(at(), { text: t, fresh: true });
+                setWhy("");
+              }}
+            />
+          }
+        >
+          <div class="skills-text scroll">
+            <Markdown
+              text={at() === MAIN ? bodyOf(text()) : (now() ?? "")}
+              open={(u) => void openWeb(u)}
+              code
+            />
+          </div>
+        </Show>
       </Show>
       <Show when={why()}>
         <p class="s-danger" role="alert">
