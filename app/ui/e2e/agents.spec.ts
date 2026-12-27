@@ -174,6 +174,14 @@ class Daemon {
                 { value: "deep", name: "Deep" },
               ],
             },
+            {
+              ...{ id: "effort", name: "Effort", category: "thought_level", type: "select" },
+              currentValue: (p.want as P)?.effort ?? "normal",
+              options: [
+                { value: "normal", name: "Default" },
+                { value: "high", name: "High" },
+              ],
+            },
           ],
           commands: [{ name: "review", description: "Reads what changed" }],
           fresh: true,
@@ -368,10 +376,11 @@ test("a session works in several projects, and says what is used", async ({ page
       projects: [at("orders"), at("prices")],
     });
   });
-  const add = page.locator(".say-line").getByRole("button", { name: "Project" });
+  const add = page.locator(".say-tray").getByRole("button", { name: "Projects:" });
   await add.click();
   await page.getByText("orders", { exact: true }).first().click();
-  await page.getByRole("button", { name: "Leave out shop" }).click();
+  await add.click();
+  await page.getByRole("menuitemradio", { name: /^shop/ }).click();
   await add.click();
   await page.getByText("prices", { exact: true }).first().click();
   await page.getByLabel("What a new session is to do").fill("Both of them");
@@ -933,4 +942,40 @@ test("a new session is begun from the top, without the list", async ({ page }) =
   await one.getByRole("button", { name: "New session" }).click();
   await expect(one.getByRole("heading", { name: "Repair the prices" })).toHaveCount(0);
   await expect(page.getByText("What shall be done?")).toBeVisible();
+});
+
+test("the model and what belongs to it are chosen in one place, at any width", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  const field = page.getByLabel("What a new session is to do");
+  await field.click();
+  const model = page.getByRole("button", { name: /^Model: / });
+  await expect(model).toHaveAccessibleName("Model: Fast");
+  await model.click();
+  const sheet = page.getByRole("dialog", { name: "Model" });
+  await sheet.getByRole("button", { name: "High", exact: true }).click();
+  // It stays open for the next choice; a model closes it.
+  await expect(model).toHaveAccessibleName("Model: Fast, High");
+  await sheet.getByRole("radio", { name: "Fast" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(sheet).toBeHidden();
+  await expect(model).toHaveAccessibleName("Model: Deep, High");
+  await expect(model).toBeFocused();
+
+  // Nothing is pushed out of the box when the panel is narrow.
+  for (const width of [420, 340, 280]) {
+    await page.addStyleTag({ content: `.agent-talk { width: ${width}px !important; }` });
+    for (const row of [".say-foot", ".say-tray"])
+      await expect
+        .poll(() => page.locator(row).evaluate((n) => n.scrollWidth - n.clientWidth))
+        .toBeLessThanOrEqual(0);
+    await expect(model).toBeVisible();
+  }
+
+  await field.fill("Round it up");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => daemon.of("ai.chat.start")[0])
+    .toMatchObject({ options: { model: "deep", effort: "high" } });
 });

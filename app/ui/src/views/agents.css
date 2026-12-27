@@ -1380,6 +1380,7 @@ section.live,
 
 /* ---- The box one writes in */
 .agent-talk {
+  container: talk / inline-size;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -1434,51 +1435,155 @@ section.live,
 .say-foot > * {
   flex: none;
 }
-/* Below the box: where it works at the left, how it works at the right. */
-.say-line {
+/* One frame: the box, and joined to it below a quiet strip with whom and where. */
+.say-drop {
+  border: var(--line-w) solid var(--c-line);
+  border-radius: 10px;
+  background: var(--c-panel);
+}
+.say-drop > .say-in {
+  margin: calc(-1 * var(--line-w));
+}
+.say-tray {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 2px var(--sp-4);
+  gap: var(--sp-2);
   min-width: 0;
-  margin: calc(-1 * var(--sp-1)) 0 calc(-1 * var(--sp-3));
-  padding: 0 var(--sp-1);
+  height: 32px;
+  padding: 0 var(--sp-3);
+}
+.say-tray > * {
+  flex: none;
+}
+.say-tray > .grow {
+  flex: 1 1 0;
 }
 .say-whom {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-  max-width: 180px;
+  gap: var(--sp-3);
   color: var(--c-fg-2);
 }
-.say-whom > :first-child {
+span.say-whom {
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-2);
+}
+.say-tray > .say-whom,
+.say-tray > .say-projects {
+  flex: 0 1 auto;
+  gap: var(--sp-3);
+  min-width: 24px;
+  max-width: 240px;
+}
+.say-whom > .agent-mark,
+.say-whom > :first-child:not(.truncate) {
   flex: none;
 }
-.say-projects,
-.say-choices {
+.say-tray .pick,
+.say-foot > .pick {
+  font-size: var(--fs-2);
+}
+.say-tray .pick > .icon:last-child,
+.say-foot .pick > .icon:last-child {
+  color: var(--c-fg-3);
+}
+.say-mode > .icon:first-child {
+  margin-right: var(--sp-1);
+}
+/* It asks nothing any more: that is seen without reading. */
+.say-mode.free {
+  color: var(--c-warn);
+}
+.say-foot > .say-model {
+  flex: 0 1 auto;
+  gap: var(--sp-2);
+  min-width: 40px;
+  max-width: 320px;
+  color: var(--c-fg);
+}
+.say-extra {
+  flex: 0 2 auto;
+  color: var(--c-fg-3);
+}
+.memory {
+  gap: var(--sp-3);
+  color: var(--c-fg-3);
+}
+.memory.low {
+  color: var(--c-warn);
+}
+
+/* The model, and what belongs to it */
+.models {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+}
+.models-list {
+  display: grid;
+  max-height: 260px;
+  margin: 0 calc(-1 * var(--sp-3));
+  overflow-y: auto;
+}
+.models-list > p {
+  margin: var(--sp-3);
+}
+.models-list > button {
   display: flex;
   align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--c-fg);
+  font: inherit;
+  text-align: left;
+}
+.models-list > button:is(:hover, :focus-visible) {
+  background: var(--glass-hover);
+}
+.models-list > button > .grow {
+  display: grid;
   min-width: 0;
 }
-.say-projects {
-  flex: 0 1 auto;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
+.models-list .meta {
+  color: var(--c-fg-3);
 }
-.say-choices {
-  flex: 0 1 auto;
-  margin-left: auto;
-}
-.say-line .pick {
-  display: inline-flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-.say-line .pick > .icon {
+.models-list > button > .icon {
   flex: none;
+  color: var(--c-accent);
+}
+.model-extra {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-4) 0;
+  border-top: var(--line-w) solid var(--c-line);
+}
+.model-extra:first-child {
+  border-top: 0;
+}
+.model-extra > h4 {
+  margin: 0;
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  font-weight: var(--w-label);
+}
+.model-extra > .segmented {
+  display: flex;
+}
+.model-extra > .segmented .btn {
+  flex: 1 1 auto;
+  justify-content: center;
+  padding: 0 var(--sp-2);
+}
+.model-extra.beside {
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+}
+.model-extra.beside > .segmented .btn {
+  min-width: 44px;
 }
 .memory > svg {
   display: block;
@@ -1665,8 +1770,27 @@ button.say-piece:hover {
   .agent-head > .agent-state {
     font-size: 0;
   }
-  .say-choices > .pick {
-    padding: 0 0 0 var(--sp-2);
+}
+/* The box gives up words before it gives up places: first what is as well in a menu. */
+@container talk (max-width: 400px) {
+  .say-extra {
+    display: none;
+  }
+}
+@container talk (max-width: 380px) {
+  .say-mode.allows > .truncate,
+  .say-mode > .icon:last-child,
+  .say-tray .icon:last-child:not(:first-child) {
+    display: none;
+  }
+  .say-foot > .pick {
+    padding: 0 var(--sp-2);
+  }
+}
+@container talk (max-width: 300px) {
+  .say-whom > .truncate,
+  .say-mode.free > .truncate {
+    display: none;
   }
 }
 

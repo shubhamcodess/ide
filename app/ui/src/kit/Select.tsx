@@ -35,6 +35,8 @@ export function Select(props: {
   quiet?: boolean;
   /** Shown in place of the chosen words. */
   face?: string;
+  /** A sign of the choice itself, before what is chosen. */
+  sign?: () => JSX.Element;
   /** It cannot be changed here. */
   off?: boolean;
 }) {
@@ -67,7 +69,7 @@ export function Select(props: {
         open(e.currentTarget);
       }}
     >
-      {now()?.sign?.()}
+      {(props.sign ?? now()?.sign)?.()}
       <span class="truncate grow">{props.face ?? now()?.label ?? props.empty ?? ""}</span>
       <Show when={!props.quiet && now()?.meta}>
         <span class="meta truncate">{now()?.meta}</span>

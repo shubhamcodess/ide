@@ -573,3 +573,26 @@ export function joinSteps(was: readonly Step[], more: readonly Step[]): Step[] {
   for (const s of more) if ((by.get(s.n)?.rev ?? -1) <= s.rev) by.set(s.n, s);
   return [...by.values()].sort((a, b) => a.n - b.n);
 }
+
+/** Where each choice of an agent has its place: at the left what it does and may, at the right its model. */
+export function sortOut(list: readonly Choice[]) {
+  const some = list.filter((c) => valuesOf(c).length > 1);
+  const at = (what: string) => some.filter((c) => (c.category ?? c.id) === what);
+  const left = [...at("mode"), ...at("permissions")];
+  const [model] = at("model");
+  const rest = some.filter((c) => c !== model && !left.includes(c));
+  const effort = (c: Choice) => ((c.category ?? c.id) === "thought_level" ? 0 : 1);
+  return { left, model, rest: rest.sort((a, b) => effort(a) - effort(b)) };
+}
+/** What was chosen beside the model, in a word each; what is as usual is not said. */
+export const extrasOf = (list: readonly Choice[]): string[] =>
+  list.flatMap((c) => {
+    if (c.type === "boolean") return c.currentValue === true ? [c.name] : [];
+    const face = faceOf(c);
+    return face.startsWith(`${c.name}: `) ? [] : [face];
+  });
+/** It goes on without asking the person anything. */
+export const freeHand = (c: Choice) =>
+  /bypass|allow.?all|autopilot|full.?access|yolo|dont.?ask/i.test(
+    `${c.currentValue ?? ""} ${faceOf(c)}`,
+  );

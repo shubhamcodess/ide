@@ -5,8 +5,10 @@ import {
   type Choice,
   cutWords,
   type Did,
+  extrasOf,
   faceOf,
   fits,
+  freeHand,
   groupsOf,
   inOrder,
   joinSteps,
@@ -21,6 +23,7 @@ import {
   sayProjects,
   shortAgo,
   shownPath,
+  sortOut,
   stateWord,
   stepOf,
   sumOf,
@@ -430,5 +433,42 @@ describe("what is used of a plan", () => {
     expect(anewAt({ resets: "2026-12-26T12:00:00Z" })).toBe(now);
     expect(anewAt({ resets: now / 1000 })).toBe(now);
     expect(anewAt({ resets: "soon" })).toBeNull();
+  });
+});
+
+describe("the choices of an agent", () => {
+  const one = (category: string, name: string, now: unknown, values: string[]): Choice => ({
+    id: name.toLowerCase(),
+    name,
+    category,
+    type: values.length ? "select" : "boolean",
+    currentValue: now,
+    options: values.map((v) => ({ value: v.toLowerCase(), name: v })),
+  });
+  const mode = one("mode", "Mode", "agent", ["Agent", "Autopilot"]);
+  const may = one("permissions", "Permissions", "allow all", ["Manual", "Allow all"]);
+  const model = one("model", "Model", "deep", ["Fast", "Deep"]);
+  const effort = one("thought_level", "Effort", "high", ["Default", "High"]);
+  const size = one("model_config", "Context", "200k", ["200K", "1M"]);
+  it("puts what it may do at the left, and all of its model together", () => {
+    const only = one("model_config", "Alone", "x", ["X"]);
+    const out = sortOut([size, may, effort, only, model, mode]);
+    expect(out.left).toEqual([mode, may]);
+    expect(out.model).toBe(model);
+    expect(out.rest).toEqual([effort, size]);
+    expect(sortOut([])).toEqual({ left: [], model: undefined, rest: [] });
+  });
+  it("says beside the model only what is not as usual", () => {
+    expect(extrasOf([effort, size])).toEqual(["High", "200K"]);
+    expect(extrasOf([{ ...effort, currentValue: "default" }])).toEqual([]);
+    expect(extrasOf([one("model_config", "Ultra", true, [])])).toEqual(["Ultra"]);
+    expect(extrasOf([one("model_config", "Ultra", false, [])])).toEqual([]);
+  });
+  it("knows when nothing is asked any more", () => {
+    expect(freeHand(may)).toBe(true);
+    expect(freeHand({ ...may, currentValue: "manual" })).toBe(false);
+    expect(freeHand(mode)).toBe(false);
+    expect(freeHand({ ...mode, currentValue: "autopilot" })).toBe(true);
+    expect(freeHand(one("mode", "Mode", "bypassPermissions", ["Plan"]))).toBe(true);
   });
 });

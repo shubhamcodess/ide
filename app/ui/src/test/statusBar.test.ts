@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { barFrom, barShows, loadBar } from "../core/statusBar";
-import { beyondFile, crumbsOf, hideFor } from "../shell/wayTo";
+import { beyondFile, crumbsOf } from "../shell/wayTo";
 
 describe("the way to a file", () => {
   it("goes from the repository over its folders to the file", () => {
@@ -18,12 +18,6 @@ describe("the way to a file", () => {
     const names = (file: string) => beyondFile(file, [{ name: "Till" }, { name: "pay" }]);
     expect(names("Till.kt")).toEqual([{ name: "pay" }]);
     expect(names("Shop.kt").length).toBe(2);
-  });
-  it("hides only as many folders as it must", () => {
-    expect(hideFor([30, 40, 50], 0, 20)).toBe(0);
-    expect(hideFor([30, 40, 50], 10, 20)).toBe(1);
-    expect(hideFor([30, 40, 50], 30, 20)).toBe(2);
-    expect(hideFor([30, 40, 50], 500, 20)).toBe(3);
   });
 });
 

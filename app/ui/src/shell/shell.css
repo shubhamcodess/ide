@@ -1190,19 +1190,45 @@ body.dragging {
   align-items: center;
   align-self: stretch;
   min-width: 0;
-  overflow: hidden;
+  overflow: auto hidden;
+  overscroll-behavior: contain;
+}
+.crumbs::-webkit-scrollbar {
+  height: 3px;
+}
+.crumbs::-webkit-scrollbar-thumb {
+  border: 0;
+  border-radius: 2px;
+  background: var(--c-line-strong);
+}
+.crumbs:hover::-webkit-scrollbar-thumb {
+  background: var(--c-fg-3);
+}
+/* The words keep their height over the thin bar. */
+.crumbs.long {
+  padding-top: 3px;
+}
+.crumbs.before {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 20px);
+  mask-image: linear-gradient(to right, transparent, #000 20px);
+}
+.crumbs.after {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 20px);
+  mask-image: linear-gradient(to left, transparent, #000 20px);
+}
+.crumbs.before.after {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 20px calc(100% - 20px),
+    transparent
+  );
+  mask-image: linear-gradient(to right, transparent, #000 20px calc(100% - 20px), transparent);
 }
 .crumb-piece {
   display: flex;
   flex: none;
   align-items: center;
-}
-.tight .crumb-piece.symbol {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.crumb-piece[hidden] {
-  display: none;
 }
 .statusbar .crumb {
   display: inline-flex;

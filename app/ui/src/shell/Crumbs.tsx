@@ -1,7 +1,7 @@
 /**
  * Where one is, at the left of the bottom bar: the repository, the folders, the
- * file, then the class and method of the cursor. Without room the folders next to
- * the repository go behind "…"; the file and what is close to it stay.
+ * file, then the class and method of the cursor. A long way scrolls under a very
+ * thin bar, with its end in sight.
  */
 import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from "solid-js";
 import { openView } from "../core/layout";
@@ -17,7 +17,7 @@ import { scopeChain } from "../editor/sticky";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { fileKind } from "../views/fileKinds";
-import { beyondFile, type Crumb, crumbsOf, hideFor } from "./wayTo";
+import { beyondFile, type Crumb, crumbsOf } from "./wayTo";
 
 type At = { root: string; path: string };
 
@@ -47,7 +47,6 @@ async function pickIn(at: At) {
 
 export function Crumbs() {
   let nav!: HTMLElement;
-  let dots: HTMLSpanElement | undefined;
   const file = createMemo(activeFile, null, {
     equals: (a, b) => a?.root === b?.root && a?.path === b?.path,
   });
@@ -65,43 +64,30 @@ export function Crumbs() {
     const all = scopeChain(activeOutline(), c.line - 1);
     return pieces().length ? beyondFile(f.path.split("/").pop() ?? "", all) : all;
   };
-  const folders = () => [...nav.querySelectorAll<HTMLElement>("[data-folder]")];
-
-  const squeeze = () => {
-    const all = folders();
-    for (const el of all) el.hidden = false;
-    nav.classList.remove("tight");
-    if (!dots) return;
-    dots.hidden = true;
-    const over = nav.scrollWidth - nav.clientWidth;
-    if (over <= 0) return;
-    if (!all.length) return void nav.classList.add("tight");
-    dots.hidden = false;
-    const n = hideFor(
-      all.map((el) => el.offsetWidth),
-      over,
-      dots.offsetWidth,
-    );
-    for (const el of all.slice(0, n)) el.hidden = true;
-    // Only now the names of the class and method give way.
-    nav.classList.toggle("tight", nav.scrollWidth > nav.clientWidth);
+  /** The end is what one looks at: the file and the method stay in sight. */
+  const toEnd = () => {
+    const long = nav.scrollWidth > nav.clientWidth;
+    nav.classList.toggle("long", long);
+    if (long) nav.scrollLeft = nav.scrollWidth;
+    edges();
+  };
+  /** A side fades where there is more. */
+  const edges = () => {
+    const more = nav.scrollWidth - nav.clientWidth;
+    nav.classList.toggle("before", nav.scrollLeft > 1);
+    nav.classList.toggle("after", nav.scrollLeft < more - 1);
   };
   onMount(() => {
-    const watch = new ResizeObserver(squeeze);
+    const watch = new ResizeObserver(() => requestAnimationFrame(toEnd));
     watch.observe(nav);
     onCleanup(() => watch.disconnect());
   });
-  createEffect(
-    on(
-      () => [
-        pieces(),
-        chain()
-          .map((s) => s.name)
-          .join(),
-      ],
-      () => requestAnimationFrame(() => nav.isConnected && squeeze()),
-    ),
-  );
+  const words = createMemo(() => [...pieces(), ...chain()].map((x) => x.name).join("/"));
+  createEffect(on(words, () => requestAnimationFrame(() => nav.isConnected && toEnd())));
+  const wheel = (e: WheelEvent) => {
+    if (!nav.classList.contains("long") || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    nav.scrollLeft += e.deltaY;
+  };
 
   const menu = (e: MouseEvent, c: Crumb) => {
     const f = file();
@@ -141,11 +127,11 @@ export function Crumbs() {
   const Sep = () => <Icon name="chevron" size={10} class="crumb-sep rot" />;
 
   return (
-    <nav class="crumbs" aria-label="Where you are" ref={nav}>
+    <nav class="crumbs" aria-label="Where you are" ref={nav} onScroll={edges} onWheel={wheel}>
       <For each={pieces()}>
         {(c, i) => (
           <>
-            <span class="crumb-piece" data-folder={c.kind === "folder" ? "" : undefined}>
+            <span class="crumb-piece">
               <Show when={i() > 0}>
                 <Sep />
               </Show>
@@ -163,35 +149,6 @@ export function Crumbs() {
                 {c.name}
               </button>
             </span>
-            <Show when={i() === 0}>
-              <span class="crumb-piece" ref={dots} hidden>
-                <Sep />
-                <button
-                  type="button"
-                  class="crumb"
-                  aria-label="Folders without room"
-                  title="Folders without room"
-                  onClick={(e) => {
-                    const r = e.currentTarget.getBoundingClientRect();
-                    const n = folders().filter((el) => el.hidden).length;
-                    openContextMenu(
-                      r.left,
-                      r.bottom,
-                      pieces()
-                        .slice(1, n + 1)
-                        .map((x) => ({
-                          label: x.name,
-                          icon: "folder" as const,
-                          run: () => click(x),
-                        })),
-                      { above: r.top - 4, back: e.currentTarget },
-                    );
-                  }}
-                >
-                  …
-                </button>
-              </span>
-            </Show>
           </>
         )}
       </For>

@@ -54,7 +54,7 @@ async function openWith(page: import("@playwright/test").Page, path: string, set
 
 const LONG = "src/main/kotlin/com/example/shop/orders/payments/internal/till/Till.kt";
 
-test("the bottom bar says where one is, and gives up folders without room", async ({ page }) => {
+test("the bottom bar says where one is, and scrolls when it is long", async ({ page }) => {
   await openWith(page, LONG);
   const way = page.getByRole("navigation", { name: "Where you are" });
   await expect(way).toContainText("shop");
@@ -62,17 +62,18 @@ test("the bottom bar says where one is, and gives up folders without room", asyn
   // The class has the name of its file and is not said twice.
   await expect(way.getByRole("button", { name: "pay", exact: true })).toBeVisible();
   await expect(way.getByRole("button", { name: "Till", exact: true })).toHaveCount(0);
-  const dots = way.getByRole("button", { name: "Folders without room" });
-  await expect(dots).toBeHidden();
-
+  const scrolled = () => way.evaluate((n) => [n.scrollLeft > 0, n.classList.contains("long")]);
+  await page.setViewportSize({ width: 1700, height: 700 });
+  await expect.poll(scrolled).toEqual([false, false]);
+  // Without room it scrolls, with the file and the method in sight.
   await page.setViewportSize({ width: 820, height: 700 });
-  await expect(dots).toBeVisible();
-  await expect(way.getByRole("button", { name: "Till.kt" })).toBeInViewport({ ratio: 1 });
-  await dots.click();
-  await expect(page.getByRole("menuitem", { name: "src" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await page.setViewportSize({ width: 1500, height: 700 });
-  await expect(dots).toBeHidden();
+  await expect.poll(scrolled).toEqual([true, true]);
+  await expect(way.getByRole("button", { name: "pay", exact: true })).toBeInViewport({ ratio: 1 });
+  await way.hover();
+  await page.mouse.wheel(0, -2000);
+  await expect.poll(scrolled).toEqual([false, true]);
+  await page.setViewportSize({ width: 1700, height: 700 });
+  await expect.poll(scrolled).toEqual([false, false]);
 
   await way.getByRole("button", { name: "till", exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Open something in here…" }).click();

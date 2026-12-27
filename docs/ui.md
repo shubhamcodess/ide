@@ -121,7 +121,13 @@ way a person would be, never as magic:
   in the words.
 - **What can be done with words** stands below them as icon buttons: the person's appear on hover or focus,
   those of the last answer stay. A selection in the conversation brings a small bar with *Add to chat* and *Copy*.
-- **How much is used** is a thin bar in the status line and a ring below the box: accent, from 80 % warning,
+- **The box one writes in** is one frame of two parts. In the box, below the words: what is added and
+  what the agent does and may do at the left; at the right one button for its model, with effort,
+  context size and the like in the same sheet and in quiet words beside its name, then send. In the
+  strip joined to it below: whom one talks to, where it works, and how full its memory is. A mode that
+  asks nothing any more wears the warning colour. When narrow it gives up, in this order: the
+  words beside the model, arrows and the word of the permissions, the name of the agent; never a row.
+- **How much is used** is a thin bar in the status line and a ring with its number below the box: accent, from 80 % warning,
   red when it is gone, always with its number in words on a click, one tab for each account. No figure when the program tells none.
 
 ## 4. Colour
@@ -336,7 +342,7 @@ agent edits and pull requests. No screen draws its own.
 | Comment box | Under the lines it is about, `raised` with one line around it, at most 720 px and never wider than what is seen. The + shows only on the line under the pointer. What is not sent yet carries the chip *Not sent*. No avatars, no bubbles. |
 | Agent changes | A review list above the agent's reply box: files to review with +/− counts, per-file Accept and Reject, and Accept all / Reject all for long sessions. |
 | kbd | Mono 10 px, 1 px `line`, 2 px radius. |
-| Status line (the bottom bar) | 24 px on `panel`, 11 px text, clickable parts get hover fill. **Left: where one is** — repository, folders, file with its icon, then class and method of the cursor; without room the folders next to the repository go behind "…", the file stays whole; a click shows it in the files, a right-click opens something in it or copies its path. **Right: four places**, a thin line between those that show something: what goes on (only while it does), the file, the project, the app. Signs with tooltips; words only when they say something new (`Java`, but `Java: starting`; an encoding only when it is not UTF-8; the connection only when it is lost). The last sign, three dots, holds everything else; a right-click on the bar or *Settings, Appearance* chooses what shows, and what is switched off comes back while it needs the person. A new entry goes into one of the four places or behind the dots, never simply at the end. No product names. |
+| Status line (the bottom bar) | 24 px on `panel`, 11 px text, clickable parts get hover fill. **Left: where one is** — repository, folders, file with its icon, then class and method of the cursor; a long way scrolls under a 3 px bar with its end in sight, and fades at the side where there is more. a click shows it in the files, a right-click opens something in it or copies its path. **Right: four places**, a thin line between those that show something: what goes on (only while it does), the file, the project, the app. Signs with tooltips; words only when they say something new (`Java`, but `Java: starting`; an encoding only when it is not UTF-8; the connection only when it is lost). The last sign, three dots, holds everything else; a right-click on the bar or *Settings, Appearance* chooses what shows, and what is switched off comes back while it needs the person. A new entry goes into one of the four places or behind the dots, never simply at the end. No product names. |
 | Toast | Bottom right above the status line, at most three, `raised` with a 1 px line (`danger` line for errors), text and at most one or two actions, a close button. Info and success hide after 5 s; errors stay. History in the palette. |
 | Hover card | One box (`raised`, 1 px `line-strong`, overlay shadow, no radius). Sections divided by a 1 px line: problems at the pointer first (severity word in its colour, message, source such as "Java"), then the signature in mono, then docs in `fg-2`. Never the browser's native tooltip. |
 | Scrollbar | 10 px (`--scrollbar`), no border, track or arrows; thumb `control-hover`, `line-strong` on hover, `fg-3` while dragged; follows the theme. |

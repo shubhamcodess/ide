@@ -22,12 +22,3 @@ export function crumbsOf(root: string, path: string): Crumb[] {
 /** A class with the name of its file is not said twice. */
 export const beyondFile = <T extends { name: string }>(file: string, chain: T[]): T[] =>
   chain[0] && file.replace(/\.[^.]+$/, "") === chain[0].name ? chain.slice(1) : chain;
-
-/** How many folders, from the root on, have to go so that the rest fits. */
-export function hideFor(folders: number[], over: number, dots: number): number {
-  if (over <= 0) return 0;
-  let left = over + dots;
-  let n = 0;
-  while (n < folders.length && left > 0) left -= folders[n++] ?? 0;
-  return n;
-}

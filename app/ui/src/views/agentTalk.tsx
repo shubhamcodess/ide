@@ -50,16 +50,13 @@ import {
 } from "../core/agents";
 import {
   type Asked,
-  type Choice,
   type Did,
-  faceOf,
   lastPart,
   linesOf,
   type Piece,
   rootsOf,
   type Session,
   sayProjects,
-  valuesOf,
   wantsTo,
   withPieces,
 } from "../core/agentText";
@@ -76,8 +73,8 @@ import { call } from "../core/rpc";
 import { cursor } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
-import { Popover } from "../kit/Popover";
 import { Select } from "../kit/Select";
+import { Memory, ModelPick, Modes } from "./agentChoice";
 import { LogChips } from "./agentLogs";
 import { AgentMark } from "./agentMark";
 import { StillRuns } from "./agentTerminal";
@@ -216,33 +213,6 @@ export function WordsField(props: {
   );
 }
 
-/** Mode first, then model and the rest, each only its value until one points at it. */
-const ORDER = ["mode", "model", "thought_level"];
-export function Choices(props: { list: Choice[]; change: (id: string, value: unknown) => void }) {
-  const some = createMemo(() => {
-    const at = (c: Choice) => (ORDER.indexOf(c.category ?? c.id) + 1 || 9) - 1;
-    return props.list.filter((c) => valuesOf(c).length > 1).sort((a, b) => at(a) - at(b));
-  });
-  return (
-    <For each={some()}>
-      {(c) => (
-        <Select
-          quiet
-          label={c.name}
-          face={faceOf(c)}
-          value={String(c.currentValue ?? "")}
-          options={valuesOf(c).map((v) => ({
-            value: v.value,
-            label: v.name,
-            about: v.description ?? undefined,
-          }))}
-          onChange={(v) => props.change(c.id, c.type === "boolean" ? v === "true" : v)}
-        />
-      )}
-    </For>
-  );
-}
-
 /** The frame round the words: what goes along above, the choices and the button below. */
 export function TalkBox(props: { children: JSX.Element; foot: JSX.Element; top?: JSX.Element }) {
   let box: HTMLDivElement | undefined;
@@ -352,6 +322,13 @@ export function Talk(props: { s?: Session }) {
       },
     ),
   );
+  const choices = () => props.s?.options ?? offer()?.options ?? [];
+  const change = (what: string, value: unknown) => {
+    if (props.s) return void choose(props.s.chat, what, value);
+    const c = choices().find((x) => x.id === what);
+    const a = agent();
+    if (c && a) wantIt(a.id, root(), c, value);
+  };
   /** Puts words where the cursor is. */
   const say = (more: string) => {
     const t = draft().text;
@@ -671,7 +648,21 @@ export function Talk(props: { s?: Session }) {
               >
                 <Icon name="attach" size={16} />
               </button>
+              <Modes list={choices()} change={change} />
               <span class="grow" />
+              <Show when={!props.s && agent()}>
+                {(a) => (
+                  <Before
+                    agent={a().id}
+                    root={root()}
+                    ask={() => {
+                      setWarm(true);
+                      void readOffer(a().id, root(), true);
+                    }}
+                  />
+                )}
+              </Show>
+              <ModelPick list={choices()} change={change} />
               <SendButton
                 label={props.s?.running ? "Say it next" : props.s ? "Send" : "Start"}
                 off={off()}
@@ -702,64 +693,40 @@ export function Talk(props: { s?: Session }) {
             }
           />
         </TalkBox>
-      </div>
-      <div class="say-line">
-        <Show when={props.s}>
-          {(s) => (
-            <span class="say-whom" title={`This session is with ${nameOf(s().agent)}`}>
-              <AgentMark agent={s().agent} size={16} />
-              <span class="truncate">{nameOf(s().agent)}</span>
-            </span>
-          )}
-        </Show>
-        <Projects roots={roots()} fixed={props.s} set={setRoots} />
-        <span class="say-choices">
+        <div class="say-tray">
           <Show
             when={props.s}
             fallback={
-              <>
-                <Select
-                  quiet
-                  label="Account"
-                  empty="No agent"
-                  value={agent()?.id ?? ""}
-                  options={accountsFor(...roots()).map((a) => ({
-                    value: a.id,
-                    label: a.name,
-                    sign: () => <AgentMark agent={a.id} />,
-                    about: a.sign_in ? standing(a, who()[a.id]) : undefined,
-                  }))}
-                  onChange={(v) => {
-                    setDraft("", { agent: v });
-                    setWarm(true);
-                  }}
-                />
-                <Show when={agent()}>
-                  {(a) => (
-                    <Before
-                      agent={a().id}
-                      root={root()}
-                      ask={() => {
-                        setWarm(true);
-                        void readOffer(a().id, root(), true);
-                      }}
-                    />
-                  )}
-                </Show>
-              </>
+              <Select
+                quiet
+                class="say-whom"
+                label="Account"
+                empty="No agent"
+                value={agent()?.id ?? ""}
+                options={accountsFor(...roots()).map((a) => ({
+                  value: a.id,
+                  label: a.name,
+                  sign: () => <AgentMark agent={a.id} size={15} />,
+                  about: a.sign_in ? standing(a, who()[a.id]) : undefined,
+                }))}
+                onChange={(v) => {
+                  setDraft("", { agent: v });
+                  setWarm(true);
+                }}
+              />
             }
           >
             {(s) => (
-              <>
-                <Choices
-                  list={s().options}
-                  change={(option, value) => void choose(s().chat, option, value)}
-                />
-                <Memory s={s()} />
-              </>
+              <span class="say-whom" title={`This session is with ${nameOf(s().agent)}`}>
+                <AgentMark agent={s().agent} size={15} />
+                <span class="truncate">{nameOf(s().agent)}</span>
+              </span>
             )}
           </Show>
-        </span>
+          <Projects roots={roots()} fixed={props.s} set={setRoots} />
+          <span class="grow" />
+          <Show when={props.s}>{(s) => <Memory s={s()} />}</Show>
+        </div>
       </div>
       <input
         ref={input}
@@ -776,46 +743,37 @@ export function Talk(props: { s?: Session }) {
   );
 }
 
-/** The choices of a session that is not there yet. */
+/** What stands in the place of the model while that is not known. */
 function Before(props: { agent: string; root: string; ask: () => void }) {
   const offer = () => offerOf(props.agent, props.root);
   const why = () => refused()[props.agent];
   return (
-    <>
-      <Choices
-        list={offer()?.options ?? []}
-        change={(id, value) => {
-          const c = offer()?.options.find((x) => x.id === id);
-          if (c) wantIt(props.agent, props.root, c, value);
-        }}
-      />
-      <Switch>
-        <Match when={isAsking(props.agent)}>
-          <span class="say-asking" role="status" aria-label="Asks what it offers">
-            <span class="busy-ring" aria-hidden="true" />
-          </span>
-        </Match>
-        <Match when={why()?.startsWith("Not signed in")}>
-          <button type="button" class="pick" onClick={() => void signIn(props.agent)}>
-            Sign in
-          </button>
-        </Match>
-        <Match when={why() || !offer()}>
-          <button
-            type="button"
-            class="pick"
-            title={why() || "Ask the agent what it offers"}
-            onClick={props.ask}
-          >
-            {why() ? "Its choices are not known" : "Model and mode"}
-          </button>
-        </Match>
-      </Switch>
-    </>
+    <Switch>
+      <Match when={isAsking(props.agent)}>
+        <span class="say-asking" role="status" aria-label="Asks what it offers">
+          <span class="busy-ring" aria-hidden="true" />
+        </span>
+      </Match>
+      <Match when={why()?.startsWith("Not signed in")}>
+        <button type="button" class="pick" onClick={() => void signIn(props.agent)}>
+          Sign in
+        </button>
+      </Match>
+      <Match when={why() || !offer()}>
+        <button
+          type="button"
+          class="pick"
+          title={why() || "Ask the agent what it offers"}
+          onClick={props.ask}
+        >
+          {why() ? "Its choices are not known" : "Model and mode"}
+        </button>
+      </Match>
+    </Switch>
   );
 }
 
-/** The projects a session works in. A new one shows each; one that goes on, them all in a word. */
+/** The projects a session works in, in a word; its menu adds one or takes one away. */
 function Projects(props: { roots: string[]; fixed?: Session; set: (list: string[]) => void }) {
   const known = createMemo(() => {
     const list = (here()?.projects ?? []).map((p) => p.path);
@@ -854,118 +812,17 @@ function Projects(props: { roots: string[]; fixed?: Session; set: (list: string[
     );
   };
   return (
-    <span class="say-projects">
-      <Show
-        when={!props.fixed}
-        fallback={
-          <button
-            type="button"
-            class="pick"
-            title={`Works in ${props.roots.join(", ")}`}
-            aria-haspopup="menu"
-            aria-label={`Projects: ${props.roots.map(lastOf).join(", ")}`}
-            onClick={(e) => open(e.currentTarget)}
-          >
-            <Icon name="folder" size={13} />
-            <span class="truncate">{sayProjects(props.roots.map(lastOf))}</span>
-          </button>
-        }
-      >
-        <For each={props.roots}>
-          {(f) => (
-            <span class="say-piece" title={f}>
-              <Icon name="folder" size={13} />
-              <span class="truncate">{lastOf(f)}</span>
-              <Show when={props.roots.length > 1}>
-                <button
-                  type="button"
-                  title="Leave it out"
-                  aria-label={`Leave out ${lastOf(f)}`}
-                  onClick={() => flip(f)}
-                >
-                  <Icon name="close" size={10} />
-                </button>
-              </Show>
-            </span>
-          )}
-        </For>
-        <button
-          type="button"
-          class="pick"
-          title="Work in more projects at once"
-          aria-haspopup="menu"
-          onClick={(e) => open(e.currentTarget)}
-        >
-          <Icon name="plus" size={12} /> Project
-        </button>
-      </Show>
-    </span>
-  );
-}
-
-const thousands = (n: number) =>
-  n >= 1e6
-    ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)} M`
-    : n >= 1000
-      ? `${Math.round(n / 1000)} k`
-      : `${n}`;
-const ROUND = 2 * Math.PI * 5.5;
-/** How full the agent's memory of the session is, as a ring; more on a click. */
-function Memory(props: { s: Session }) {
-  let button!: HTMLButtonElement;
-  const [open, setOpen] = createSignal(false);
-  const full = () => {
-    const u = props.s.usage;
-    return u?.used !== undefined && u.size ? Math.min(100, (u.used / u.size) * 100) : null;
-  };
-  const cost = () => {
-    const c = props.s.usage?.cost;
-    if (!c?.amount) return "";
-    const currency = c.currency ?? "USD";
-    return c.amount.toLocaleString([], { style: "currency", currency });
-  };
-  return (
-    <Show when={full() !== null}>
-      <button
-        type="button"
-        class="pick memory"
-        ref={button}
-        classList={{ low: (full() ?? 0) >= 80 }}
-        title="How full its memory of this session is"
-        aria-label={`Its memory is ${Math.round(full() ?? 0)} % full`}
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-      >
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-          <circle cx="7" cy="7" r="5.5" />
-          <circle
-            class="is"
-            cx="7"
-            cy="7"
-            r="5.5"
-            stroke-dasharray={`${(ROUND * (full() ?? 0)) / 100} ${ROUND}`}
-          />
-        </svg>
-      </button>
-      <Show when={open()}>
-        <Popover label="Its memory" at={button} width={270} close={() => setOpen(false)}>
-          <section class="plan">
-            <header>
-              <span class="strong grow">Memory of this session</span>
-              <span class="num fg2">{Math.round(full() ?? 0)} %</span>
-            </header>
-            <i class={`plan-bar ${(full() ?? 0) >= 80 ? "low" : ""}`} aria-hidden="true">
-              <i style={{ width: `${full()}%` }} />
-            </i>
-            <p class="num">
-              {thousands(props.s.usage?.used ?? 0)} of {thousands(props.s.usage?.size ?? 0)} tokens
-            </p>
-            <Show when={cost()}>
-              <p class="num">Worth {cost()} so far, by the agent's own count</p>
-            </Show>
-          </section>
-        </Popover>
-      </Show>
-    </Show>
+    <button
+      type="button"
+      class="pick say-projects"
+      title={`Works in ${props.roots.join(", ")}\nClick to work in more projects at once`}
+      aria-haspopup="menu"
+      aria-label={`Projects: ${props.roots.map(lastOf).join(", ")}`}
+      onClick={(e) => open(e.currentTarget)}
+    >
+      <Icon name="folder" size={13} />
+      <span class="truncate">{sayProjects(props.roots.map(lastOf))}</span>
+      <Icon name="chevron" size={12} />
+    </button>
   );
 }
