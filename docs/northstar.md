@@ -2063,6 +2063,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-361 | A session's own agent gives it its name, asked beside the first turn with the quickest model; switched off by a setting (ADR-0122) | The first words say little in a list |
 | D-362 | As code or a tool opens beside the full-screen agents, the list of sessions folds away and returns with the full screen (product owner, 2026-12-28) | Four columns at once leave none of them room |
 | D-363 | A skill can count for every message, by a setting or for one session: told once, then one line each time, kept as `metadata.reminder` in the open format; Telegraph is the first (ADR-0123) | An agent drifts back after a few turns; the skill stays readable for other programs |
+| D-364 | Back and Forward are one trail for code, tabs, sessions and the agents' pages, for each open folder, with buttons and keys in the top bar (product owner, 2026-12-28) | Two histories would leave one guessing which of them a button means |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

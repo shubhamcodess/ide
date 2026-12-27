@@ -160,3 +160,43 @@ test("a new session has the project beside it", async ({ page }) => {
   await expect(page.getByRole("complementary", { name: "This session" })).toHaveCount(0);
   await expect(page.getByRole("toolbar", { name: "This session" })).toHaveCount(0);
 });
+
+test("Back and Forward lead through sessions, pages and tabs", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await open(page);
+  const back = page.getByRole("button", { name: "Back", exact: true });
+  const forward = page.getByRole("button", { name: "Forward", exact: true });
+  const talk = page.getByRole("heading", { name: "Prices in cents" });
+  const rail = page.locator(".agents-rail");
+  await expect(talk).toBeVisible();
+  while (await back.isEnabled()) await back.click();
+  await page.getByText("Prices in cents").first().click();
+  await expect(talk).toBeVisible();
+
+  await rail.getByRole("button", { name: "Skills", exact: true }).click();
+  await expect(talk).toBeHidden();
+  await rail.getByRole("button", { name: "Agent settings" }).click();
+  const settings = page.locator(".desk-main");
+  await expect(settings).toBeVisible();
+  await expect(forward).toBeDisabled();
+  await shot(page, "ways");
+
+  await back.click();
+  await expect(settings).toBeHidden();
+  await expect(page.getByLabel("Search the skills")).toBeVisible();
+  await back.click();
+  await expect(talk).toBeVisible();
+  await forward.click();
+  await expect(page.getByLabel("Search the skills")).toBeVisible();
+  // By its keys too.
+  await page.keyboard.press("Meta+]");
+  await expect(settings).toBeVisible();
+  await expect(forward).toBeDisabled();
+  // Elsewhere from here: what was ahead is gone.
+  await back.click();
+  await back.click();
+  await rail.getByRole("button", { name: "New session" }).click();
+  await expect(forward).toBeDisabled();
+  await back.click();
+  await expect(talk).toBeVisible();
+});

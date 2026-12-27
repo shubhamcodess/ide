@@ -90,6 +90,35 @@
   height: 14px;
   background: var(--c-accent);
 }
+.bar-ways {
+  display: flex;
+  flex: none;
+  gap: 1px;
+}
+.bar-way {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--control-h);
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--c-fg-2);
+}
+.bar-way:hover:enabled {
+  background: var(--c-control-hover);
+  color: var(--c-fg);
+}
+.bar-way:disabled {
+  opacity: 0.4;
+}
+/* The keys go first where the bar is short. */
+@media (max-width: 1300px) {
+  .bar-way .keys {
+    display: none;
+  }
+}
 .ws-switch {
   position: relative;
   flex: none;

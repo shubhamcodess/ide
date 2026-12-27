@@ -36,7 +36,6 @@ import {
 import { openFind } from "../editor/find";
 import { createGist } from "../editor/gist";
 import { openLost, openRules, openUndoList, startWork } from "../editor/gitActions";
-import { goBack, goForward } from "../editor/goto";
 import { showHierarchy } from "../editor/hierarchy";
 import { methodAt, openHistory, openTimeline, openTimelineOf } from "../editor/history";
 import {
@@ -91,6 +90,7 @@ import {
 } from "../editor/state";
 import { newTerminal, toggleTerminal } from "../editor/terminal";
 import { isJava, toKotlin } from "../editor/toKotlin";
+import { goBack, goForward } from "../editor/trail";
 import {
   type Appearance,
   applyTheme,

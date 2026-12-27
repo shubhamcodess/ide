@@ -202,6 +202,8 @@ const PATHS = {
   unfold: "M4.5 12h15M8.5 7.5L12 4l3.5 3.5M8.5 16.5L12 20l3.5-3.5",
   up: "M6.5 14.5L12 9l5.5 5.5",
   shelf: "M4 13.5h4.6l1.4 2.5h4l1.4-2.5H20M4 13.5L6.6 5.5h10.8L20 13.5v5H4z",
+  arrowLeft: "M19 12H5.5M11.5 6l-6 6 6 6",
+  arrowRight: "M5 12h13.5M12.5 6l6 6-6 6",
   arrowDown: "M12 5v13.5M6 12.5l6 6 6-6",
   sync: "M8 19.5V5M4 9l4-4 4 4M16 4.5V19M12 15l4 4 4-4",
   arrowUp: "M12 19V5.5M6 11.5l6-6 6 6",

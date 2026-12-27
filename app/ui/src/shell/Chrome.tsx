@@ -6,6 +6,7 @@ import { state, switchWorkspace, ws } from "../core/layout";
 import { openSearch } from "../core/palette";
 import { closedBefore, openPlace, orgHere, tidy } from "../core/places";
 import { groupOf, isOn, placeOf } from "../core/tools";
+import { canBack, canForward, watchTrail } from "../editor/trail";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { WindowButtons } from "./frame";
@@ -56,6 +57,30 @@ function Halves() {
   );
 }
 
+/** Back and Forward, wherever one was: code, a page, a session. */
+function Ways() {
+  watchTrail();
+  const one = (id: string, name: string, icon: "arrowLeft" | "arrowRight", can: () => boolean) => (
+    <button
+      type="button"
+      class="bar-way"
+      aria-label={name}
+      title={`${name}${keyWords(id)}`}
+      disabled={!can()}
+      onClick={() => runCommand(id)}
+    >
+      <Icon name={icon} size={15} />
+      <Keys command={id} />
+    </button>
+  );
+  return (
+    <div class="bar-ways">
+      {one("nav.back", "Back", "arrowLeft", canBack)}
+      {one("nav.forward", "Forward", "arrowRight", canForward)}
+    </div>
+  );
+}
+
 export function TopStrip(props: { phone: boolean }) {
   const [wsMenu, setWsMenu] = createSignal(false);
 
@@ -82,6 +107,9 @@ export function TopStrip(props: { phone: boolean }) {
         >
           <Icon name="menu" size={18} />
         </button>
+      </Show>
+      <Show when={!props.phone && ws()}>
+        <Ways />
       </Show>
       <div class="ws-switch">
         <button type="button" class="btn ghost ws-btn" onClick={() => setWsMenu(!wsMenu())}>

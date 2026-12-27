@@ -96,6 +96,8 @@ way a person would be, never as magic:
   as wide as they are. The agent's words: plain text, 13 px at 1.62, nothing around them, code in a
   frame with its language and *Copy*. A step: one 26 px line in the second text colour with the sign of
   its kind; quiet ones in a row are one line. Only a change has a frame: its file, `+` and `−`.
+- **Back and Forward** stand first in the top bar with their keys (the keys go below 1300 px). They lead through
+  files, tabs, sessions and the pages of the agents alike; a panel at the side is no place of its own.
 - **Skills that are always on** stand as words beside *Skills* in the message box, in the accent colour, with a
   cross that takes them off for the session.
 - **Room for the code**: as code or a tool comes beside the full-screen agents, the list of sessions folds
