@@ -542,9 +542,11 @@ test("files and pictures go along with a question", async ({ page }) => {
 test("accounts and what is allowed are set in Settings", async ({ page }) => {
   const daemon = new Daemon();
   await openWith(page, daemon);
+  // The way there from the pane of the agents.
   await page.evaluate(async () =>
-    (await import("/src/core/commands.ts" as string)).openSettings("Agents"),
+    (await import("/src/core/agents.ts" as string)).openPage(""),
   );
+  await page.getByRole("button", { name: "Agent settings", exact: true }).click();
   const accounts = page.getByRole("region", { name: "Accounts" });
   await expect(accounts).toContainText("Claude, company");
   await expect(accounts).toContainText("Signed in as someone@example.com, team");

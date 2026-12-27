@@ -467,18 +467,18 @@ const PAGES: [Exclude<AgentPage, "">, string, IconName, string][] = [
   ["rules", "Instructions", "page", "What every agent is told"],
   ["work", "Activity", "activity", "What the agents did"],
 ];
-/** Whose agents they are. */
+/** Whose agents they are, and how they work. */
 function Foot() {
   return (
     <div class="rail-foot">
       <button
         type="button"
         class="rail-row"
-        title="Accounts and rules of the agents"
+        title="Accounts, models, instructions and rules of the agents"
         onClick={() => openSettings("Agents")}
       >
-        <Icon name="user" size={15} />
-        <span class="grow">Accounts</span>
+        <Icon name="settings" size={15} />
+        <span class="grow">Agent settings</span>
       </button>
       <button
         type="button"
