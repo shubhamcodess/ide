@@ -4373,6 +4373,136 @@ button.sv-place:hover {
 .changes .space-head.on + .space-says {
   background: color-mix(in oklab, var(--c-accent) 13%, transparent);
 }
+/* The parts of the Git panel: words, the chosen one with a soft fill. */
+.git-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: var(--sp-2) var(--sp-3);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.git-tabs > button {
+  flex: none;
+  height: 24px;
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--c-fg-2);
+  font: inherit;
+  font-size: var(--fs-2);
+}
+.git-tabs > button:hover {
+  color: var(--c-fg);
+  background: var(--c-control-hover);
+}
+.git-tabs > button[aria-selected="true"] {
+  color: var(--c-fg);
+  background: var(--c-control);
+  font-weight: var(--w-label);
+}
+.git-commit {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.git-commit[hidden] {
+  display: none;
+}
+.kept-of {
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+}
+.kept-of + .kept-of {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.kept-of > h3 {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-2);
+  font-weight: var(--w-label);
+}
+.kept-of > .space-toggle {
+  width: 100%;
+  height: 26px;
+  padding-inline: var(--sp-3);
+  color: var(--c-fg-2);
+}
+.kept-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 40px;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-radius: var(--radius-item);
+}
+.kept-head:hover,
+.past-row:hover {
+  background: var(--c-control);
+}
+.kept-head > .space-toggle {
+  flex: 1;
+  min-width: 0;
+}
+.kept-says {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 17px;
+  text-align: left;
+}
+.went .kept-says > .truncate:not(.meta) {
+  color: var(--c-fg-2);
+}
+.past-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 40px;
+  margin: 0 var(--sp-3);
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-radius: var(--radius-item);
+}
+.past-row.inside {
+  padding-left: calc(var(--sp-3) + 18px);
+}
+.past-says {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.past-says > span {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  line-height: 17px;
+}
+.kept-says .meta {
+  color: var(--c-fg-3);
+}
+.past-says .num {
+  flex: none;
+  white-space: nowrap;
+}
+.sync-bar:has(> .segmented) {
+  height: 36px;
+}
+.past-says .hist-twist {
+  display: inline-flex;
+}
+.past-more {
+  margin: var(--sp-3) var(--sp-5);
+}
 .git-acts {
   display: flex;
   flex: none;

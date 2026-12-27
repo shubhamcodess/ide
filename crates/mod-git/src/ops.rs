@@ -1131,6 +1131,9 @@ struct StashP {
     paths: Vec<String>,
     #[serde(default)]
     index: Option<u32>,
+    /// The one that is meant: the numbers move when another is made or goes.
+    #[serde(default)]
+    sha: Option<String>,
     #[serde(default)]
     restore_index: bool,
     #[serde(default)]
@@ -1165,7 +1168,30 @@ fn stash_message(repo: &Repo, n: u32) -> R<String> {
 pub(crate) fn stash(repo: &Repo, cmd: &str, p: Value) -> R<Outcome> {
     let q: StashP = params(p)?;
     let branch = repo.branch()?;
+    if let Some(sha) = &q.sha
+        && stash_sha(repo, q.index.unwrap_or(0))? != *sha
+    {
+        return Err(fail("the stashes changed meanwhile; look again"));
+    }
     match cmd {
+        // Git's own takes what is staged of the other files along.
+        "git.stash.push" if !q.paths.is_empty() => {
+            let words = q.message.unwrap_or_else(|| "some files".to_owned());
+            let msg = format!("On {}: {words}", branch.as_deref().unwrap_or("(no branch)"));
+            let put = crate::shelf::put_aside(repo, &q.paths, &msg, |sha| {
+                repo.run(["stash", "store", "--message", &msg, sha])
+                    .map(|_| ())
+            })?;
+            let Some((after, _)) = put else {
+                return Ok(Outcome::reply(json!({ "stashed": false })));
+            };
+            Ok(Outcome::with(
+                json!({ "stashed": true, "sha": after }),
+                "git.stashed",
+                json!({ "branch": branch, "after": after, "summary": format!("Stashed: {msg}"),
+                        "undo": { "pop_stash": after } }),
+            ))
+        }
         "git.stash.push" => {
             let before = repo.sha("refs/stash")?;
             let mut args = vec!["stash".to_owned(), "push".to_owned(), "--quiet".to_owned()];
@@ -1175,13 +1201,6 @@ pub(crate) fn stash(repo: &Repo, cmd: &str, p: Value) -> R<Outcome> {
             if let Some(m) = &q.message {
                 args.push("--message".into());
                 args.push(m.clone());
-            }
-            if !q.paths.is_empty() {
-                args.push("--".into());
-                for p in &q.paths {
-                    repo.file(p)?;
-                    args.push(p.clone());
-                }
             }
             repo.run(&args)?;
             let after = repo.sha("refs/stash")?;
@@ -1196,11 +1215,24 @@ pub(crate) fn stash(repo: &Repo, cmd: &str, p: Value) -> R<Outcome> {
                         "undo": { "pop_stash": after } }),
             ))
         }
+        "git.stash.apply" if !q.paths.is_empty() => {
+            let n = q.index.unwrap_or(0);
+            let sha = stash_sha(repo, n)?;
+            let msg = stash_message(repo, n)?;
+            let conflicts = crate::shelf::bring_some(repo, &sha, &q.paths)?;
+            Ok(Outcome::with(
+                json!({ "applied": sha, "conflicts": conflicts, "dropped": false }),
+                "git.stash.applied",
+                json!({ "branch": branch, "before": sha,
+                        "summary": format!("Applied files of the stash: {msg}"), "undo": Value::Null }),
+            ))
+        }
         "git.stash.apply" | "git.stash.pop" => {
             let n = q.index.unwrap_or(0);
             let sha = stash_sha(repo, n)?;
             let msg = stash_message(repo, n)?;
             let pop = cmd == "git.stash.pop";
+            let new = crate::shelf::loose(repo, &sha)?;
             let mut args = vec![
                 "stash".to_owned(),
                 if pop { "pop" } else { "apply" }.into(),
@@ -1214,6 +1246,9 @@ pub(crate) fn stash(repo: &Repo, cmd: &str, p: Value) -> R<Outcome> {
             let conflicts = repo.conflicted()?;
             if !out.ok() && conflicts.is_empty() {
                 return Err(fail(out.stderr));
+            }
+            if conflicts.is_empty() && !q.restore_index {
+                crate::shelf::untick(repo, &new)?;
             }
             // A pop that conflicts keeps the stash.
             let dropped = pop && conflicts.is_empty();

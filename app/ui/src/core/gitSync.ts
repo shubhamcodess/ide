@@ -13,6 +13,7 @@ import { failed, remote, text } from "./access";
 import { askConfirm } from "./confirm";
 import { ask, doingOf, noteAsked, setDoing, settled, way } from "./gitNews";
 import { commits, type Doing, inTheWay } from "./gitNext";
+import { openGitTab } from "./gitTab";
 import type { MenuEntry } from "./menu";
 import { openNewPull } from "./newPull";
 import { notify } from "./notify";
@@ -311,8 +312,25 @@ export function gitMenu(s: Status, more: { panel?: () => void } = {}): MenuEntry
       run: async () => (await import("../editor/branches")).openLog(root),
     },
     {
-      label: "Stashes, tags, worktrees",
+      label: "Shelve changes…",
+      icon: "shelf",
+      disabled: !s.files.length,
+      reason: "Nothing is changed",
+      run: async () => (await import("../editor/shelf")).putAside("shelf", root),
+    },
+    {
+      label: "Stash changes…",
       icon: "layers",
+      disabled: !s.files.length,
+      reason: "Nothing is changed",
+      run: async () => (await import("../editor/shelf")).putAside("stash", root),
+    },
+    { label: "Shelf", icon: "shelf", run: () => openGitTab("shelf") },
+    { label: "Stashes", icon: "layers", run: () => openGitTab("stash") },
+    "-",
+    {
+      label: "Tags and worktrees",
+      icon: "bookmark",
       run: async () => (await commands()).runCommand("git.page"),
     },
     {

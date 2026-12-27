@@ -96,9 +96,20 @@ export function rowsOf(
   return rows;
 }
 
-export function openLocalHistory(path: string, dir = false) {
+/** `row.pick` is the row to stand on; `row.now` compares it with the file as it is now. */
+export function openLocalHistory(
+  path: string,
+  dir = false,
+  row: { pick?: string; now?: boolean } = {},
+) {
   const at = path.replace(/\/$/, "");
-  const props = { path: at, dir: dir ? "1" : "", title: `${nameOf(at)} (local history)` };
+  const props = {
+    path: at,
+    dir: dir ? "1" : "",
+    title: `${nameOf(at)} (local history)`,
+    pick: row.pick ?? "",
+    now: row.now ? "1" : "",
+  };
   const open = Object.values(ws()?.views ?? {}).find(
     (v) => v.type === "localhistory" && v.props?.path === at,
   );

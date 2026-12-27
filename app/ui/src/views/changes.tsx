@@ -19,6 +19,7 @@ import { ago } from "../core/estate";
 import { ask, askDue, askedOf, gitHere, LOOKED_AFTER } from "../core/gitNews";
 import { pressable, standing } from "../core/gitNext";
 import { gitMenu } from "../core/gitSync";
+import { GIT_TABS, gitTab, setGitTab } from "../core/gitTab";
 import { openFolder, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -31,6 +32,7 @@ import { openBranches, short } from "../editor/branches";
 import { compareWithHead } from "../editor/compare";
 import { BUILD, type Changed, COPY, calm, type Status, workIn } from "../editor/gitStatus";
 import { openConflicts } from "../editor/replay";
+import { putAside } from "../editor/shelf";
 import { filesTick, gitTick, setFilesTick, setGitTick } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
@@ -39,6 +41,8 @@ import { Rows } from "../kit/Rows";
 import { CommitBox, staged } from "./commitBox";
 import { fileKind } from "./fileKinds";
 import { HalfDoneAt } from "./halfDone";
+import { KeptList } from "./kept";
+import { Past } from "./past";
 import { SyncButtons } from "./syncButtons";
 
 interface Reply {
@@ -174,6 +178,13 @@ export function Changes() {
     return `Fetched ${ago(Math.min(...times) / 1000, Math.max(clock(), Date.now()))}`;
   };
 
+  /** Every project, the ones with work first. */
+  const roots = createMemo(
+    () => [...new Set([...projects().map((r) => r.root), ...calm()])].filter((r) => !COPY.test(r)),
+    [],
+    { equals: (a, b) => a.join("\n") === b.join("\n") },
+  );
+
   onMount(() => {
     const again = () => void refetch();
     window.addEventListener("focus", again);
@@ -257,268 +268,349 @@ export function Changes() {
   };
   return (
     <div class="home changes">
-      <Show when={served().length || calm().length}>
-        <div class="sync-bar">
-          <span class="meta truncate grow">{news()}</span>
-          <button
-            type="button"
-            class="icon-btn"
-            title="Fetch all projects"
-            aria-label="Fetch all projects"
-            aria-busy={asking()}
-            disabled={asking()}
-            onClick={() => void askAll()}
-          >
-            <Show when={!asking()} fallback={<span class="busy-ring" aria-hidden="true" />}>
-              <Icon name="reload" size={13} />
-            </Show>
-          </button>
-        </div>
-      </Show>
-      <div class="scroll grow">
-        <Rows
-          each={projects()}
-          by={(r) => r.root}
-          fallback={
-            <div class="view-empty">
-              {repos.loading ? "Looking for changes…" : "Nothing changed and nothing to push."}
-            </div>
-          }
-        >
-          {(r) => (
-            <section class="space">
-              <div
-                class="space-head"
-                classList={{ on: projects().length > 1 && current()?.root === r().root }}
-              >
-                <Show when={sources(r()).length} fallback={<span class="no-tick" />}>
-                  <input
-                    type="checkbox"
-                    aria-label="Stage all"
-                    title="Stage all or none (not build output)"
-                    checked={
-                      sources(r()).length > 0 && sources(r()).every((f) => staged(f) === "all")
-                    }
-                    onChange={(e) => tick(e.currentTarget, r(), sources(r()))}
-                  />
-                </Show>
-                <button
-                  type="button"
-                  class="space-toggle"
-                  aria-expanded={isOpen(r().root)}
-                  onClick={() => {
-                    // The first click on another repository chooses it; the next folds it.
-                    if (current()?.root === r().root || !isOpen(r().root)) fold(r().root);
-                    setPicked(r().root);
-                  }}
-                >
-                  <Icon name="chevron" size={12} class={isOpen(r().root) ? "" : "rot"} />
-                  <Mid text={short(r().root)} class="strong" />
-                  <Show when={!isOpen(r().root) && r().files.length}>
-                    <span class="meta num">{r().files.length}</span>
-                  </Show>
-                </button>
-              </div>
-              <div class="space-says">
-                <button
-                  type="button"
-                  class="fbox-btn words change-branch"
-                  title="Branches"
-                  onClick={() => void openBranches(r().root)}
-                >
-                  <Icon name="branch" size={12} />
-                  <span class="truncate">{r().branch ?? "no branch"}</span>
-                </button>
-                <span
-                  class="truncate grow"
-                  classList={{ "said-by-signs": pressable(r()) && !COPY.test(r().root) }}
-                  title={standing(r())}
-                >
-                  {COPY.test(r().root) && reviewOf(r().root)
-                    ? `copy of pull request #${reviewOf(r().root)?.number}, changed by you`
-                    : counted(r())
-                      ? ""
-                      : standing(r())}
-                </span>
-                <SyncButtons at={r()} busy={!!busy()} />
-                <button
-                  type="button"
-                  class="git-act"
-                  title="More Git actions"
-                  aria-label={`More Git actions for ${short(r().root)}`}
-                  aria-haspopup="menu"
-                  onClick={(e) => {
-                    const el = e.currentTarget;
-                    const at = el.getBoundingClientRect();
-                    openContextMenu(at.right, at.bottom + 3, gitMenu(r()), { back: el });
-                  }}
-                >
-                  <Icon name="more" size={14} />
-                </button>
-              </div>
-              <HalfDoneAt root={r().root} />
-              <Show when={isOpen(r().root)}>
-                <Rows each={groupsOf(r().files)} by={(g) => g.id}>
-                  {(g) => {
-                    const key = `${r().root}|${g().id}`;
-                    const first = g().id !== "build";
-                    return (
-                      <>
-                        <div class="change-group">
-                          <input
-                            type="checkbox"
-                            aria-label={`Stage ${g().title.toLowerCase()}`}
-                            checked={g().files.every((f) => staged(f) === "all")}
-                            ref={(el) => {
-                              createRenderEffect(() => {
-                                el.indeterminate =
-                                  g().files.some((f) => staged(f) !== "none") &&
-                                  !g().files.every((f) => staged(f) === "all");
-                              });
-                            }}
-                            onChange={(e) => tick(e.currentTarget, r(), g().files)}
-                          />
-                          <button
-                            type="button"
-                            class="space-toggle"
-                            aria-expanded={isOpen(key, first)}
-                            onClick={() => fold(key, first)}
-                          >
-                            <Icon
-                              name="chevron"
-                              size={12}
-                              class={isOpen(key, first) ? "" : "rot"}
-                            />
-                            <span>{g().title}</span>
-                            <span class="num fg3">{g().files.length}</span>
-                          </button>
-                        </div>
-                        <Show when={isOpen(key, first)}>
-                          <Rows each={g().files} by={(f) => f.path}>
-                            {(f) => (
-                              // biome-ignore lint/a11y/noStaticElementInteractions: the row's menu repeats what its button and checkbox do
-                              <div
-                                class="row change-row"
-                                onContextMenu={(e) => {
-                                  e.preventDefault();
-                                  openContextMenu(e.clientX, e.clientY, [
-                                    {
-                                      label: "Compare with HEAD",
-                                      run: () => compareWithHead(r().root, f().path),
-                                    },
-                                    "-",
-                                    {
-                                      label: "Discard changes…",
-                                      danger: true,
-                                      run: () => void discard(r(), f()),
-                                    },
-                                  ]);
-                                }}
-                              >
-                                <input
-                                  type="checkbox"
-                                  aria-label={`Stage ${f().path}`}
-                                  checked={staged(f()) === "all"}
-                                  ref={(el) => {
-                                    createRenderEffect(() => {
-                                      el.indeterminate = staged(f()) === "part";
-                                    });
-                                  }}
-                                  onChange={(e) => tick(e.currentTarget, r(), [f()])}
-                                />
-                                <button
-                                  type="button"
-                                  class="change-name"
-                                  title={f().path}
-                                  onClick={() =>
-                                    f().conflicted
-                                      ? openConflicts(r().root, f().path)
-                                      : compareWithHead(r().root, f().path)
-                                  }
-                                >
-                                  <FileIcon kind={fileKind(f().path)} />
-                                  <span class="truncate">{f().path.split("/").pop()}</span>
-                                  <span class="meta truncate">
-                                    {f().path.split("/").slice(0, -1).join("/")}
-                                  </span>
-                                </button>
-                                <span
-                                  class="change-mark"
-                                  classList={{
-                                    "s-danger": f().conflicted,
-                                    "df-add":
-                                      changeWord(f()) === "new" || changeWord(f()) === "added",
-                                    "df-del": changeWord(f()) === "deleted",
-                                    fg3: changeWord(f()) === "changed",
-                                  }}
-                                >
-                                  {changeWord(f())}
-                                </span>
-                              </div>
-                            )}
-                          </Rows>
-                        </Show>
-                      </>
-                    );
-                  }}
-                </Rows>
-              </Show>
-            </section>
+      <div class="git-tabs" role="tablist" aria-label="Parts of the Git panel">
+        <For each={GIT_TABS}>
+          {(t, i) => (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={gitTab() === t.id}
+              tabIndex={gitTab() === t.id ? 0 : -1}
+              title={t.title}
+              onClick={() => setGitTab(t.id)}
+              onKeyDown={(e) => {
+                const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+                const to = GIT_TABS[(i() + by + GIT_TABS.length) % GIT_TABS.length];
+                if (!by || !to) return;
+                e.preventDefault();
+                setGitTab(to.id);
+                const all = e.currentTarget.parentElement?.querySelectorAll("button");
+                all?.[GIT_TABS.indexOf(to)]?.focus();
+              }}
+            >
+              {t.label}
+            </button>
           )}
-        </Rows>
-        <Show when={copies().length}>
-          <section class="copies">
-            <h3 title="The app made these folders when you opened a pull request to read. Your own work is not in them.">
-              Pull requests opened to read
-            </h3>
-            <For each={copies()}>
-              {(c) => (
-                <div class="copy-row">
-                  <Icon name="pull" size={13} />
-                  <span class="grow">
-                    <span class="truncate" title={c.p.title}>
-                      <span class="num">#{c.p.number}</span> {c.p.title}
-                    </span>
-                    <span class="meta truncate" title={c.root}>
-                      {short(c.p.home)}, a folder apart from your work
-                    </span>
-                  </span>
-                  <button type="button" class="btn ghost sm" onClick={() => openFolder(c.root)}>
-                    Open
-                  </button>
+        </For>
+      </div>
+      <Show when={gitTab() === "shelf"}>
+        <KeptList
+          kind="shelf"
+          roots={roots()}
+          at={current()?.root ?? gitHere()?.root ?? roots()[0]}
+        />
+      </Show>
+      <Show when={gitTab() === "stash"}>
+        <KeptList
+          kind="stash"
+          roots={roots()}
+          at={current()?.root ?? gitHere()?.root ?? roots()[0]}
+        />
+      </Show>
+      <Show when={gitTab() === "past"}>
+        <Past root={ws()?.root} />
+      </Show>
+      {/* Kept while another part is looked at: what was typed and folded stays. */}
+      <div class="git-commit" hidden={gitTab() !== "commit"}>
+        <Show when={served().length || calm().length || current()}>
+          <div class="sync-bar">
+            <span class="meta truncate grow">{news()}</span>
+            <Show when={current()}>
+              {(r) => (
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title={`Shelve changes of ${short(r().root)}…`}
+                  aria-label={`Shelve changes of ${short(r().root)}`}
+                  disabled={!sources(r()).length}
+                  onClick={() => void putAside("shelf", r().root)}
+                >
+                  <Icon name="shelf" size={14} />
+                </button>
+              )}
+            </Show>
+            <button
+              type="button"
+              class="icon-btn"
+              title="Fetch all projects"
+              aria-label="Fetch all projects"
+              aria-busy={asking()}
+              disabled={asking()}
+              onClick={() => void askAll()}
+            >
+              <Show when={!asking()} fallback={<span class="busy-ring" aria-hidden="true" />}>
+                <Icon name="reload" size={13} />
+              </Show>
+            </button>
+          </div>
+        </Show>
+        <div class="scroll grow">
+          <Rows
+            each={projects()}
+            by={(r) => r.root}
+            fallback={
+              <div class="view-empty">
+                {repos.loading ? "Looking for changes…" : "Nothing changed and nothing to push."}
+              </div>
+            }
+          >
+            {(r) => (
+              <section class="space">
+                <div
+                  class="space-head"
+                  classList={{ on: projects().length > 1 && current()?.root === r().root }}
+                >
+                  <Show when={sources(r()).length} fallback={<span class="no-tick" />}>
+                    <input
+                      type="checkbox"
+                      aria-label="Stage all"
+                      title="Stage all or none (not build output)"
+                      checked={
+                        sources(r()).length > 0 && sources(r()).every((f) => staged(f) === "all")
+                      }
+                      onChange={(e) => tick(e.currentTarget, r(), sources(r()))}
+                    />
+                  </Show>
                   <button
                     type="button"
-                    class="btn ghost sm"
-                    disabled={removing()}
-                    title="Removes this folder from your computer. The pull request stays as it is."
-                    onClick={async () => {
-                      await removeCopy(c.root);
-                      setGitTick(gitTick() + 1);
+                    class="space-toggle"
+                    aria-expanded={isOpen(r().root)}
+                    onClick={() => {
+                      // The first click on another repository chooses it; the next folds it.
+                      if (current()?.root === r().root || !isOpen(r().root)) fold(r().root);
+                      setPicked(r().root);
                     }}
                   >
-                    Remove
+                    <Icon name="chevron" size={12} class={isOpen(r().root) ? "" : "rot"} />
+                    <Mid text={short(r().root)} class="strong" />
+                    <Show when={!isOpen(r().root) && r().files.length}>
+                      <span class="meta num">{r().files.length}</span>
+                    </Show>
                   </button>
                 </div>
-              )}
-            </For>
-          </section>
+                <div class="space-says">
+                  <button
+                    type="button"
+                    class="fbox-btn words change-branch"
+                    title="Branches"
+                    onClick={() => void openBranches(r().root)}
+                  >
+                    <Icon name="branch" size={12} />
+                    <span class="truncate">{r().branch ?? "no branch"}</span>
+                  </button>
+                  <span
+                    class="truncate grow"
+                    classList={{ "said-by-signs": pressable(r()) && !COPY.test(r().root) }}
+                    title={standing(r())}
+                  >
+                    {COPY.test(r().root) && reviewOf(r().root)
+                      ? `copy of pull request #${reviewOf(r().root)?.number}, changed by you`
+                      : counted(r())
+                        ? ""
+                        : standing(r())}
+                  </span>
+                  <SyncButtons at={r()} busy={!!busy()} />
+                  <button
+                    type="button"
+                    class="git-act"
+                    title="More Git actions"
+                    aria-label={`More Git actions for ${short(r().root)}`}
+                    aria-haspopup="menu"
+                    onClick={(e) => {
+                      const el = e.currentTarget;
+                      const at = el.getBoundingClientRect();
+                      openContextMenu(at.right, at.bottom + 3, gitMenu(r()), { back: el });
+                    }}
+                  >
+                    <Icon name="more" size={14} />
+                  </button>
+                </div>
+                <HalfDoneAt root={r().root} />
+                <Show when={isOpen(r().root)}>
+                  <Rows each={groupsOf(r().files)} by={(g) => g.id}>
+                    {(g) => {
+                      const key = `${r().root}|${g().id}`;
+                      const first = g().id !== "build";
+                      return (
+                        <>
+                          <div class="change-group">
+                            <input
+                              type="checkbox"
+                              aria-label={`Stage ${g().title.toLowerCase()}`}
+                              checked={g().files.every((f) => staged(f) === "all")}
+                              ref={(el) => {
+                                createRenderEffect(() => {
+                                  el.indeterminate =
+                                    g().files.some((f) => staged(f) !== "none") &&
+                                    !g().files.every((f) => staged(f) === "all");
+                                });
+                              }}
+                              onChange={(e) => tick(e.currentTarget, r(), g().files)}
+                            />
+                            <button
+                              type="button"
+                              class="space-toggle"
+                              aria-expanded={isOpen(key, first)}
+                              onClick={() => fold(key, first)}
+                            >
+                              <Icon
+                                name="chevron"
+                                size={12}
+                                class={isOpen(key, first) ? "" : "rot"}
+                              />
+                              <span>{g().title}</span>
+                              <span class="num fg3">{g().files.length}</span>
+                            </button>
+                          </div>
+                          <Show when={isOpen(key, first)}>
+                            <Rows each={g().files} by={(f) => f.path}>
+                              {(f) => (
+                                // biome-ignore lint/a11y/noStaticElementInteractions: the row's menu repeats what its button and checkbox do
+                                <div
+                                  class="row change-row"
+                                  onContextMenu={(e) => {
+                                    e.preventDefault();
+                                    openContextMenu(e.clientX, e.clientY, [
+                                      {
+                                        label: "Compare with HEAD",
+                                        run: () => compareWithHead(r().root, f().path),
+                                      },
+                                      {
+                                        label: "Local history",
+                                        icon: "clock",
+                                        run: () =>
+                                          void import("../editor/localHistory").then((m) =>
+                                            m.openLocalHistory(
+                                              `${r().root}/${f().path}`,
+                                              f().path.endsWith("/"),
+                                            ),
+                                          ),
+                                      },
+                                      "-",
+                                      {
+                                        label: "Shelve…",
+                                        icon: "shelf",
+                                        run: () => void putAside("shelf", r().root, [f().path]),
+                                      },
+                                      {
+                                        label: "Stash…",
+                                        icon: "layers",
+                                        run: () => void putAside("stash", r().root, [f().path]),
+                                      },
+                                      "-",
+                                      {
+                                        label: "Discard changes…",
+                                        danger: true,
+                                        run: () => void discard(r(), f()),
+                                      },
+                                    ]);
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`Stage ${f().path}`}
+                                    checked={staged(f()) === "all"}
+                                    ref={(el) => {
+                                      createRenderEffect(() => {
+                                        el.indeterminate = staged(f()) === "part";
+                                      });
+                                    }}
+                                    onChange={(e) => tick(e.currentTarget, r(), [f()])}
+                                  />
+                                  <button
+                                    type="button"
+                                    class="change-name"
+                                    title={f().path}
+                                    onClick={() =>
+                                      f().conflicted
+                                        ? openConflicts(r().root, f().path)
+                                        : compareWithHead(r().root, f().path)
+                                    }
+                                  >
+                                    <FileIcon kind={fileKind(f().path)} />
+                                    <span class="truncate">{f().path.split("/").pop()}</span>
+                                    <span class="meta truncate">
+                                      {f().path.split("/").slice(0, -1).join("/")}
+                                    </span>
+                                  </button>
+                                  <span
+                                    class="change-mark"
+                                    classList={{
+                                      "s-danger": f().conflicted,
+                                      "df-add":
+                                        changeWord(f()) === "new" || changeWord(f()) === "added",
+                                      "df-del": changeWord(f()) === "deleted",
+                                      fg3: changeWord(f()) === "changed",
+                                    }}
+                                  >
+                                    {changeWord(f())}
+                                  </span>
+                                </div>
+                              )}
+                            </Rows>
+                          </Show>
+                        </>
+                      );
+                    }}
+                  </Rows>
+                </Show>
+              </section>
+            )}
+          </Rows>
+          <Show when={copies().length}>
+            <section class="copies">
+              <h3 title="The app made these folders when you opened a pull request to read. Your own work is not in them.">
+                Pull requests opened to read
+              </h3>
+              <For each={copies()}>
+                {(c) => (
+                  <div class="copy-row">
+                    <Icon name="pull" size={13} />
+                    <span class="grow">
+                      <span class="truncate" title={c.p.title}>
+                        <span class="num">#{c.p.number}</span> {c.p.title}
+                      </span>
+                      <span class="meta truncate" title={c.root}>
+                        {short(c.p.home)}, a folder apart from your work
+                      </span>
+                    </span>
+                    <button type="button" class="btn ghost sm" onClick={() => openFolder(c.root)}>
+                      Open
+                    </button>
+                    <button
+                      type="button"
+                      class="btn ghost sm"
+                      disabled={removing()}
+                      title="Removes this folder from your computer. The pull request stays as it is."
+                      onClick={async () => {
+                        await removeCopy(c.root);
+                        setGitTick(gitTick() + 1);
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </For>
+            </section>
+          </Show>
+        </div>
+        <Show when={current()}>
+          {(r) => (
+            <CommitBox
+              at={r()}
+              all={projects()}
+              busy={busy()}
+              run={run}
+              onPick={(root) => {
+                setPicked(root);
+                if (!isOpen(root)) fold(root);
+              }}
+              onTickAll={() => void stage(r(), sources(r()), true)}
+            />
+          )}
         </Show>
       </div>
-      <Show when={current()}>
-        {(r) => (
-          <CommitBox
-            at={r()}
-            all={projects()}
-            busy={busy()}
-            run={run}
-            onPick={(root) => {
-              setPicked(root);
-              if (!isOpen(root)) fold(root);
-            }}
-            onTickAll={() => void stage(r(), sources(r()), true)}
-          />
-        )}
-      </Show>
     </div>
   );
 }

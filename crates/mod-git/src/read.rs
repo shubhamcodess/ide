@@ -434,6 +434,8 @@ pub(crate) fn log(repo: &Repo, q: &LogQuery) -> R<Value> {
         args.push("--exclude=refs/stash".into());
         // Nor what was fetched to look at a pull request.
         args.push("--exclude=refs/pulls/*".into());
+        // Nor what lies on the shelf.
+        args.push("--exclude=refs/shelf/*".into());
         args.push("--all".into());
     } else if let Some(rev) = &q.rev {
         reject_option(rev)?;

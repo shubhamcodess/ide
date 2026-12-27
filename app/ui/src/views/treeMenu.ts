@@ -9,7 +9,13 @@ import { type MarkAs, markFolder, markOf } from "../core/marks";
 import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
 import { copyToClipboard, fileManager, inShell, showFile } from "../core/os";
-import { compareBase, compareFiles, compareWithHead, setCompareBase } from "../editor/compare";
+import {
+  compareBase,
+  compareFiles,
+  compareWithHead,
+  headOf,
+  setCompareBase,
+} from "../editor/compare";
 import type { FileInfo } from "../editor/fileActions";
 import { createGist } from "../editor/gist";
 import { openHistory, openTimelineOf } from "../editor/history";
@@ -179,6 +185,13 @@ export function treeMenu(
         label: t.dir ? "Timeline of the folder" : "Timeline of the file",
         run: () => void openTimelineOf(at, t.dir),
       },
+      ...(t.dir
+        ? []
+        : [
+            "-" as const,
+            { label: "Shelve…", icon: "shelf" as const, run: () => void aside("shelf", at) },
+            { label: "Stash…", icon: "layers" as const, run: () => void aside("stash", at) },
+          ]),
     ],
   });
   items.push(
@@ -204,4 +217,11 @@ export function treeMenu(
     ...(t.path ? [{ label: "Copy relative path", run: () => void copy(t.path) }] : []),
   );
   return items;
+}
+
+/** The changes of one file, in whichever repository it is. */
+async function aside(where: "shelf" | "stash", file: string) {
+  const { repo } = await headOf(file).catch(() => ({ repo: undefined }));
+  if (!repo) return notify({ kind: "info", text: "This file is in no Git repository." });
+  await (await import("../editor/shelf")).putAside(where, repo.root, [repo.path]);
 }

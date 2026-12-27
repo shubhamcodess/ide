@@ -4,6 +4,7 @@ import { quickDefinition } from "../editor/quickDefinition";
 import { agentCommands } from "./agentCommands";
 import { canRestart, reloadWindow, restartApp } from "./app";
 import { setShowJobs } from "./background";
+import { openGitTab } from "./gitTab";
 import { setAboutOpen } from "./statusBar";
 
 /**
@@ -966,7 +967,7 @@ export function commands(): Command[] {
       id: "git.changes",
       title: "Changes: stage, commit, push",
       category: "Git",
-      run: () => openView("changes", { singleton: true, where: "left" }),
+      run: () => openGitTab("commit"),
     },
     {
       id: "git.agent",
@@ -1034,6 +1035,38 @@ export function commands(): Command[] {
       title: "Put my commits in order: join, reword, leave out (rebase)",
       category: "Git",
       run: () => void withRepo((r) => void rebaseMine(r)),
+    },
+    {
+      id: "git.shelve",
+      title: "Shelve changes",
+      category: "Git",
+      run: () =>
+        void withRepo((r) => void import("../editor/shelf").then((m) => m.putAside("shelf", r))),
+    },
+    {
+      id: "git.stash",
+      title: "Stash changes",
+      category: "Git",
+      run: () =>
+        void withRepo((r) => void import("../editor/shelf").then((m) => m.putAside("stash", r))),
+    },
+    {
+      id: "git.shelf",
+      title: "Shelf: bring changes back",
+      category: "Git",
+      run: () => openGitTab("shelf"),
+    },
+    {
+      id: "git.stashList",
+      title: "Stashes: bring changes back",
+      category: "Git",
+      run: () => openGitTab("stash"),
+    },
+    {
+      id: "git.past",
+      title: "Local history in the Git panel",
+      category: "Git",
+      run: () => openGitTab("past"),
     },
     {
       id: "git.undoList",

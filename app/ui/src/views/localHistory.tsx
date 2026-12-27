@@ -4,7 +4,6 @@
  */
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js";
 import { askConfirm } from "../core/confirm";
-import { ago } from "../core/estate";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { createRead } from "../core/read";
@@ -13,15 +12,10 @@ import { said } from "../editor/branches";
 import { type DiffHandle, showDiff } from "../editor/diffKit";
 import { unix } from "../editor/doc";
 import {
-  backBefore,
-  backTo,
-  bringBack,
-  causeOf,
   exportHistory,
   importHistory,
   type Label,
   nameOf,
-  openLocalHistory,
   putLabel,
   type Row,
   restoreDeleted,
@@ -29,15 +23,13 @@ import {
   textNow,
   type Version,
 } from "../editor/localHistory";
-import { relative } from "../editor/navigate";
 import { revertBlock } from "../editor/revertBlock";
 import { filesTick, gitTick, savedAt } from "../editor/state";
-import { FileIcon } from "../kit/fileIcons";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { revealRow, VirtualList } from "../kit/VirtualList";
 import { DiffLayout, unified } from "./diff";
-import { fileKind } from "./fileKinds";
+import { bringVersion, pastMenu, RowText, time } from "./pastRows";
 import type { ViewProps } from "./registry";
 
 const ROW = 40;
@@ -49,9 +41,6 @@ interface Sides {
   before: string;
   after: string;
 }
-const time = (at: number) =>
-  new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" });
-
 export function LocalHistory(props: ViewProps) {
   let list: HTMLDivElement | undefined;
   let host: HTMLDivElement | undefined;
@@ -99,6 +88,19 @@ export function LocalHistory(props: ViewProps) {
   createEffect(() => {
     if (rows().length && at() < 0)
       setChosen((rows().find((r) => r.kind !== "label") ?? rows()[0])?.id ?? "");
+  });
+  // Opened at one version, perhaps inside saves that are one row here.
+  let picked = "";
+  createEffect(() => {
+    const p = props.view.props ?? {};
+    const list = rows();
+    const key = `${p.path} ${p.pick} ${p.now}`;
+    if (!p.pick || !list.length || picked === key) return;
+    picked = key;
+    const inside = list.find((r) => r.kind === "group" && r.of.some((v) => `v${v.id}` === p.pick));
+    if (inside && !list.some((r) => r.id === p.pick)) toggle(inside.id, true);
+    if (inside || list.some((r) => r.id === p.pick)) setChosen(String(p.pick));
+    setToNow(!!p.now);
   });
   const move = (i: number) => {
     const to = Math.max(0, Math.min(rows().length - 1, i));
@@ -174,68 +176,16 @@ export function LocalHistory(props: ViewProps) {
   });
   onCleanup(() => diff()?.destroy());
 
-  const back = async (v: Version) => {
-    if (v.gone) return;
-    const t = new Date(v.at).toLocaleTimeString([], { timeStyle: "short" });
-    if (
-      await bringBack(
-        [{ path: v.path, id: v.id }],
-        "Bring a version back",
-        `${nameOf(v.path)} is as it was at ${t}.`,
-      )
-    )
-      again();
-  };
-  const menu = (r: Row): MenuEntry[] => {
-    if (r.kind === "label")
-      return [
-        { label: "Bring all back to this label", run: () => void backTo(path(), r.at) },
-        {
-          label: "Remove the label",
-          run: () =>
-            void call("localhistory.unlabel", { id: r.label.id }).then(again, (e) =>
-              notify({ kind: "error", text: said(e) }),
-            ),
-        },
-      ];
-    const v = (r.kind === "version" ? r.v : r.of[0]) as Version;
-    const one = r.kind === "version" || !dir();
-    return [
-      ...(one
-        ? [
-            {
-              label: "Bring this version back",
-              disabled: v.gone,
-              reason: "The file was deleted here; take the version before",
-              run: () => void back(v),
-            },
-            {
-              label: "Compare with the file as it is now",
-              run: () => {
-                setChosen(r.id);
-                setToNow(true);
-              },
-            },
-          ]
-        : []),
-      ...(v.action
-        ? [
-            {
-              label: `Take back all of “${causeOf(v)}”`,
-              run: () => void backBefore(v.action ?? "", causeOf(v)),
-            },
-          ]
-        : []),
-      ...(dir()
-        ? [
-            { label: "Bring the folder back to this time", run: () => void backTo(path(), r.at) },
-            ...(one
-              ? [{ label: "Local history of the file", run: () => openLocalHistory(v.path) }]
-              : []),
-          ]
-        : []),
-    ];
-  };
+  const menu = (r: Row) =>
+    pastMenu(r, {
+      path: path(),
+      dir: dir(),
+      again,
+      compare: () => {
+        setChosen(r.id);
+        setToNow(true);
+      },
+    });
   const forget = async () => {
     const yes = await askConfirm({
       title: `Delete the local history of ${nameOf(path())}?`,
@@ -257,7 +207,6 @@ export function LocalHistory(props: ViewProps) {
     "-",
     { label: "Delete this history…", danger: true, run: () => void forget() },
   ];
-  const place = (p: string) => (relative(p)?.path ?? p).split("/").slice(0, -1).join("/");
 
   return (
     <div class="diff-view">
@@ -276,7 +225,7 @@ export function LocalHistory(props: ViewProps) {
           title="Bring the chosen version of the file back"
           onClick={() => {
             const v = shown();
-            if (v) void back(v);
+            if (v) void bringVersion(v, again);
           }}
         >
           Bring back
@@ -396,7 +345,7 @@ export function LocalHistory(props: ViewProps) {
                     openContextMenu(e.clientX, e.clientY, menu(r));
                   }}
                 >
-                  <RowText r={r} dir={dir()} place={place} toggle={() => toggle(r.id)} />
+                  <RowText r={r} dir={dir()} toggle={() => toggle(r.id)} />
                 </button>
               )}
             </VirtualList>
@@ -426,79 +375,3 @@ export function LocalHistory(props: ViewProps) {
     </div>
   );
 }
-
-function RowText(props: {
-  r: Row;
-  dir: boolean;
-  place: (p: string) => string;
-  toggle: () => void;
-}) {
-  const when = () => (
-    <span class="num" title={time(props.r.at)}>
-      {ago(new Date(props.r.at).toISOString())}
-    </span>
-  );
-  const r = props.r;
-  if (r.kind === "label")
-    return (
-      <>
-        <span class="hist-top">
-          <Icon name="bookmark" size={14} />
-          <span class="grow truncate strong">{r.label.name}</span>
-        </span>
-        <span class="hist-by meta">
-          <span class="grow">Label</span>
-          {when()}
-        </span>
-      </>
-    );
-  if (r.kind === "group") {
-    const count = new Set(r.of.map((v) => v.path)).size;
-    const first = r.of[0] as Version;
-    return (
-      <>
-        <span class="hist-top">
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: the arrow keys do the same */}
-          {/* biome-ignore lint/a11y/useKeyWithClickEvents: the arrow keys do the same */}
-          <span
-            class="hist-twist"
-            onClick={(e) => {
-              e.stopPropagation();
-              props.toggle();
-            }}
-          >
-            <Icon name="chevron" size={12} class={r.open ? "" : "turn-right"} />
-          </span>
-          <span class="grow truncate">{causeOf(first)}</span>
-        </span>
-        <span class="hist-by meta">
-          <span class="grow">{props.dir ? `${count} files` : `${r.of.length} times`}</span>
-          {when()}
-        </span>
-      </>
-    );
-  }
-  const v = r.v;
-  return (
-    <>
-      <span class="hist-top">
-        <Show when={props.dir}>
-          <FileIcon kind={fileKind(v.path)} />
-        </Show>
-        <span class="grow truncate">{props.dir ? nameOf(v.path) : causeOf(v)}</span>
-      </span>
-      <span class="hist-by meta">
-        <span class="grow truncate">
-          {props.dir
-            ? [causeOf(v), props.place(v.path)].filter(Boolean).join(", ")
-            : v.gone
-              ? ""
-              : sizeOf(v.size)}
-        </span>
-        {when()}
-      </span>
-    </>
-  );
-}
-
-const sizeOf = (n: number) => (n < 1024 ? `${n} bytes` : `${Math.round(n / 1024)} KB`);

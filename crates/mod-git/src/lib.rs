@@ -31,6 +31,7 @@ mod read;
 mod replay;
 mod repo;
 mod review;
+mod shelf;
 mod travel;
 mod undo;
 mod who;
@@ -105,6 +106,12 @@ pub const COMMANDS: &[&str] = &[
     "git.stash.apply",
     "git.stash.pop",
     "git.stash.drop",
+    "git.kept",
+    "git.shelve",
+    "git.unshelve",
+    "git.shelf.rename",
+    "git.shelf.remove",
+    "git.shelf.restore",
     "git.cherry_pick",
     "git.revert",
     "git.merge",
@@ -744,6 +751,7 @@ impl Module for GitModule {
             "git.branches" => view(&p, read::branches).await,
             "git.tags" => view(&p, read::tags).await,
             "git.stashes" => view(&p, read::stashes).await,
+            "git.kept" => view(&p, shelf::list).await,
             "git.submodules" => view(&p, read::submodules).await,
             "git.conflicts" => view(&p, read::conflicts).await,
             "git.state" => view(&p, read::state).await,
@@ -951,6 +959,15 @@ impl Module for GitModule {
                 let q = p.clone();
                 run(self, ctx, &p, Check::None, false, move |r, _| {
                     ops::stash(r, &cmd, q)
+                })
+                .await
+            }
+            "git.shelve" | "git.unshelve" | "git.shelf.rename" | "git.shelf.remove"
+            | "git.shelf.restore" => {
+                let cmd = command.to_owned();
+                let q = p.clone();
+                run(self, ctx, &p, Check::None, false, move |r, _| {
+                    shelf::run(r, &cmd, q)
                 })
                 .await
             }

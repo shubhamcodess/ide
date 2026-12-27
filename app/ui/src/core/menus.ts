@@ -434,6 +434,12 @@ export const MENUS: { label: string; rows: Row[] }[] = [
       ["git.rebase", "Rebase my commits…", F],
       ["git.undoList", "Undo a Git action…", F],
       "-",
+      ["git.shelve", "Shelve changes…", F],
+      ["git.shelf", "Shelf", F],
+      ["git.stash", "Stash changes…", F],
+      ["git.stashList", "Stashes", F],
+      ["git.past", "Local history", F],
+      "-",
       {
         label: "The file",
         rows: [

@@ -2,6 +2,7 @@
 //! undo runs only while the worktree is still where the operation left it,
 //! so it never throws away later work.
 
+use crate::shelf;
 use plugin_sdk::ModuleContext;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -194,6 +195,13 @@ fn perform(repo: &Repo, row: &Value, undo: &Value) -> R<(Option<String>, Option<
             return Err(fail(out.stderr));
         }
         return Ok((Some(sha.to_owned()), None));
+    }
+    if let Some(id) = s(undo, "unshelve") {
+        return Ok((Some(shelf::take_back(repo, id)?), None));
+    }
+    if let Some(id) = s(undo, "reshelve") {
+        shelf::revive(repo, id)?;
+        return Ok((after.clone(), after));
     }
     if let Some(files) = undo.get("files").and_then(Value::as_array) {
         let mut moved = Vec::new();
