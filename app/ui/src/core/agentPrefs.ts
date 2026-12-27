@@ -63,7 +63,7 @@ const [awake, setAwake] = createSignal(true);
 /** The computer does not fall asleep while an agent works; the daemon sees to it. */
 export { awake };
 
-/** Sessions may lead a team of agents (ADR-0115): an organisation can say no. */
+/** Sessions may lead a swarm (ADR-0115): an organisation can say no. */
 export const [teamsOn, setTeamsOn] = createSignal(true);
 
 /** The account that writes commit messages; "" for the usual one, "rules" for none. */
@@ -112,7 +112,7 @@ export const loadAgentPrefs = (read: (key: string) => unknown) => {
   const helps = read("ai.terminal.agent");
   setTermAgent(typeof helps === "string" ? helps : "");
   setTermOutput(read("ai.terminal.output") !== false);
-  setTeamsOn(read("ai.tools.enabled") !== false && read("ai.tools.team") !== "off");
+  setTeamsOn(read("ai.tools.enabled") !== false && read("ai.tools.swarm") !== "off");
   readSuggest(read);
   // Sessions of before may have left changes to look at, or still be at work.
   if (localStorage.getItem(USED))

@@ -36,7 +36,7 @@ export const BUILD = /(^|\/)(target|build|out|bin|dist|node_modules|\.gradle)\//
 /** The folder of a pull request opened to read (ADR-0058). */
 export const COPY = /\.worktrees[\\/]pr-\d+[\\/]?$/;
 
-/** The copy an agent of a team works in (ADR-0115): it is seen with its team. */
+/** The copy an agent of a swarm works in (ADR-0115): it is seen with its swarm. */
 const PART = /\.worktrees[\\/]agents-[^\\/]*-\d+[\\/]?$/;
 
 /** The clean ones of the last look: nothing to show, but their server may go on. */

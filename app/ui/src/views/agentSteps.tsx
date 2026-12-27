@@ -30,6 +30,7 @@ import {
   type Step,
   stepOf,
   sumOf,
+  unfenced,
 } from "../core/agentText";
 import { notify } from "../core/notify";
 import { copyToClipboard, openWeb } from "../core/os";
@@ -321,7 +322,7 @@ export function Words(props: { s: Said; chat: string; whole: boolean; live?: boo
     <Switch>
       <Match when={props.s.who === "person" && newsIn(props.s.text)}>
         {(news) => (
-          <div class="team-news">
+          <div class="swarm-news">
             <Icon name="team" size={14} />
             <span class="selectable">{news()}</span>
           </div>
@@ -706,7 +707,7 @@ export function Inside(props: { s: Did; brief?: boolean }) {
         )}
       </For>
       <For each={s().out.filter((o) => !o.path && !o.terminal && o.text?.trim())}>
-        {(o) => <pre class="act-out selectable">{o.text?.replace(/\n+$/, "")}</pre>}
+        {(o) => <pre class="act-out selectable">{unfenced(o.text ?? "").replace(/\n+$/, "")}</pre>}
       </For>
     </>
   );

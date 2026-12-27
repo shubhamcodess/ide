@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use plugin_sdk::{ModuleContext, PluginError};
 use serde::Deserialize;
@@ -306,6 +307,61 @@ pub(crate) struct Ran {
     pub(crate) output: String,
 }
 
+/// Runs a command as a supervised job of the shell and gives the end of its output.
+pub(crate) async fn shell(
+    ctx: &ModuleContext,
+    name: &str,
+    command: &str,
+    dir: &Path,
+    time: Duration,
+    lines: usize,
+) -> Ran {
+    shell_with(ctx, name, command, dir, time, lines, BTreeMap::new()).await
+}
+
+async fn shell_with(
+    ctx: &ModuleContext,
+    name: &str,
+    command: &str,
+    dir: &Path,
+    time: Duration,
+    lines: usize,
+    mut env: BTreeMap<String, String>,
+) -> Ran {
+    let (program, args) = if cfg!(windows) {
+        ("cmd", vec!["/C".to_owned(), command.to_owned()])
+    } else {
+        ("/bin/sh", vec!["-c".to_owned(), command.to_owned()])
+    };
+    env.insert("PATH".to_owned(), crate::kinds::path_with(&[]));
+    let r = ctx
+        .run_job(plugin_sdk::JobSpec {
+            name: name.to_owned(),
+            program: program.into(),
+            args,
+            cwd: Some(dir.to_path_buf()),
+            env,
+            timeout_ms: u64::try_from(time.as_millis()).unwrap_or(u64::MAX),
+            memory_bytes: None,
+            tail_lines: lines,
+        })
+        .await;
+    match r {
+        Ok(r) if r.timed_out => Ran {
+            code: None,
+            output: "it took too long and was stopped".to_owned(),
+        },
+        Ok(r) => Ran {
+            code: r.exit_code,
+            output: r.output.join("\n"),
+        },
+        Err(e) => Ran {
+            code: None,
+            output: e.to_string(),
+        },
+    }
+}
+
 /// Runs the program of a hook in the session's folder.
 async fn run(ctx: &ModuleContext, h: &Hook, t: &Told<'_>) -> Ran {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -344,41 +400,11 @@ async fn run(ctx: &ModuleContext, h: &Hook, t: &Told<'_>) -> Ran {
             env.insert(var("FILE"), file.to_string_lossy().into_owned());
         }
     }
-    let (program, args) = if cfg!(windows) {
-        ("cmd", vec!["/C".to_owned(), h.run.clone()])
-    } else {
-        ("/bin/sh", vec!["-c".to_owned(), h.run.clone()])
-    };
-    env.insert("PATH".to_owned(), crate::kinds::path_with(&[]));
-    let r = ctx
-        .run_job(plugin_sdk::JobSpec {
-            name: format!("hook-{n}"),
-            program: program.into(),
-            args,
-            cwd: Some(t.root.to_path_buf()),
-            env,
-            timeout_ms: h.seconds.unwrap_or(SECONDS).clamp(1, MOST_SECONDS) * 1000,
-            memory_bytes: None,
-            tail_lines: LINES,
-        })
-        .await;
+    let time = Duration::from_secs(h.seconds.unwrap_or(SECONDS).clamp(1, MOST_SECONDS));
+    let ran = shell_with(ctx, &format!("hook-{n}"), &h.run, t.root, time, LINES, env).await;
     if let Some((file, _)) = &file {
         let _ = std::fs::remove_file(file);
     }
-    let ran = match r {
-        Ok(r) if r.timed_out => Ran {
-            code: None,
-            output: "it took too long and was stopped".to_owned(),
-        },
-        Ok(r) => Ran {
-            code: r.exit_code,
-            output: r.output.join("\n"),
-        },
-        Err(e) => Ran {
-            code: None,
-            output: e.to_string(),
-        },
-    };
     let event = json!({ "chat": t.chat, "hook": h.name, "on": t.on.word(), "exit_code": ran.code });
     if let Err(e) = ctx.record("ai.hook.ran", None, event).await {
         tracing::warn!(error = %e, "could not record a hook");

@@ -79,7 +79,7 @@ pub(crate) const GROUPS: &[Group] = &[
     group("history", "History", "What was done in the IDE, by whom"),
     group(
         TEAM,
-        "Team",
+        "Swarm",
         "Lead other agents, in a session where you switch it on; you agree to each plan",
     ),
 ];
@@ -93,7 +93,7 @@ pub(crate) enum Kind {
     List,
     /// Names with texts.
     Names,
-    /// The parts of a plan for a team.
+    /// The parts of a plan for a swarm.
     Parts,
 }
 
@@ -197,7 +197,7 @@ const fn on(at: &'static str, mut t: Tool) -> Tool {
 use Need::{Act, Always, Free, Look};
 
 /// The group of those who lead others (ADR-0115).
-pub(crate) const TEAM: &str = "team";
+pub(crate) const TEAM: &str = "swarm";
 
 /// All tools.
 pub(crate) const TOOLS: &[Tool] = &[
@@ -973,7 +973,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         "check_workers",
         TEAM,
         Free,
-        "Look at the team",
+        "Look at the swarm",
         "How each part stands. You are told when they are done: do not call this again and again.",
         &[],
     ),
@@ -989,7 +989,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         "message_worker",
         TEAM,
         Free,
-        "Write to the team",
+        "Write to the swarm",
         "Sends the agent of a part more words: a correction, an answer, or what is missing. It goes on with them.",
         &[
             must("part", "Name of the part"),
@@ -1026,7 +1026,10 @@ impl Tool {
                             "brief": text("All its agent has to know: it sees nothing of this session. What to do, where, what done looks like, how to check it"),
                             "after": { "type": "array", "items": { "type": "string" }, "description": "Names of parts whose work it builds on" },
                             "folder": text("Which folder of this session, if it has several"),
+                            "size": { "type": "string", "enum": ["small", "usual", "hard"], "description": "How heavy it is: `small` is simple and clear work for a quick model (texts, renames, plain tests), `hard` needs the best one (design, concurrency, subtle bugs)" },
+                            "check": text("One command that shows whether this part works, run by the IDE in the part's folder once its agent is done, such as `./mvnw -q -pl orders test`. As narrow as it can be. Leave it out if nothing can check it"),
                             "agent": text("Id of another agent, only if the person named one"),
+                            "model": text("Name of a model, only if the person named one"),
                         },
                         "required": ["name", "title", "brief"],
                         "additionalProperties": false,

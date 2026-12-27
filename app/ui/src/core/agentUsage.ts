@@ -27,7 +27,16 @@ export interface Usage {
   at: number;
   /** The program can tell it at all. */
   says: boolean;
-  pools: { id: string; label: string | null; note: string | null; meters: Meter[] }[];
+  pools: Pool[];
+}
+export interface Pool {
+  id: string;
+  label: string | null;
+  /** What the program says of it, in its own words. */
+  note: string | null;
+  /** The maker's own page about it. */
+  url?: string | null;
+  meters: Meter[];
 }
 
 const KEY = "agents.usage";
@@ -93,6 +102,40 @@ export function tightest(u: Usage | undefined, now: number): Meter | undefined {
     undefined,
   );
 }
+/** A limit that is reached or nearly so, as the account's own program tells it. */
+export interface Near {
+  meter: Meter;
+  pool: Pool;
+  gone: boolean;
+  /** What a person closes: this limit at this step, until it starts anew. */
+  key: string;
+}
+export function nearing(u: Usage | undefined, now: number): Near | undefined {
+  const all = (u?.pools ?? []).flatMap((pool) =>
+    pool.meters.flatMap((meter): Near[] => {
+      const p = meter.percent ?? 0;
+      const gone = meter.state === "exceeded" || p >= 100;
+      if (isOld(meter, now) || !(gone || meter.state === "warning" || p >= 80)) return [];
+      const step = gone ? "gone" : p >= 95 ? "last" : "near";
+      // The minute, not the second: some programs tell the time a little differently each time.
+      const anew = Math.round((anewAt(meter) ?? 0) / 600_000);
+      return [{ meter, pool, gone, key: [u?.agent, meter.id, anew, step].join(" ") }];
+    }),
+  );
+  const rank = (n: Near) => (n.gone ? 1000 : 0) + (n.meter.percent ?? 0);
+  return all.sort((a, b) => rank(b) - rank(a))[0];
+}
+const CLOSED = "agents.usage.closed";
+const [closed, setClosed] = createSignal<string[]>(
+  (localStorage.getItem(CLOSED) ?? "").split("\n").filter(Boolean),
+);
+
+export { closed };
+export function closeNear(key: string) {
+  setClosed((l) => [...l, key].slice(-30));
+  localStorage.setItem(CLOSED, closed().join("\n"));
+}
+
 /** "18:40" today, "Mon 09:00" this week, "1 Jan" later. */
 export function sayWhen(at: number, now: number): string {
   const d = new Date(at);

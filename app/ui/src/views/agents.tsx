@@ -53,7 +53,6 @@ import {
   wantSteps,
   watching,
 } from "../core/agents";
-import { followTeams, partOf, teamOf } from "../core/agentTeam";
 import {
   lasted,
   type Note,
@@ -73,6 +72,7 @@ import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { saveText } from "../core/os";
 import { tidy } from "../core/places";
+import { followTeams, partOf, teamOf } from "../core/swarm";
 import { copyText } from "../editor/gitActions";
 import { diffLines } from "../editor/lineDiff";
 import { FileIcon } from "../kit/fileIcons";
@@ -87,8 +87,8 @@ import { PickedBar } from "./agentPicked";
 import { Fresh } from "./agentStart";
 import { Size, Steps } from "./agentSteps";
 import { Talk } from "./agentTalk";
-import { Team } from "./agentTeam";
 import { fileKind } from "./fileKinds";
+import { Swarm } from "./swarm";
 import "./agents.css";
 
 const [listed, setListed] = remembered("agents.listed", true);
@@ -518,10 +518,10 @@ function Open(props: { s: Session; at: number }) {
             <button
               type="button"
               class="btn ghost sm"
-              title="Back to the session that leads the team"
+              title="Back to the session that leads the swarm"
               onClick={() => openSession(up())}
             >
-              <Icon name="team" size={14} /> Team
+              <Icon name="team" size={14} /> Swarm
             </button>
           )}
         </Show>
@@ -632,7 +632,7 @@ function Open(props: { s: Session; at: number }) {
                 </Show>
               )}
             </Show>
-            <Show when={team()}>{(t) => <Team t={t()} />}</Show>
+            <Show when={team()}>{(t) => <Swarm t={t()} />}</Show>
             <Show when={files().length}>
               <Changes s={s()} files={files()} />
             </Show>

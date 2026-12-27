@@ -30,6 +30,7 @@ class Daemon {
   chats: P[] = [];
   steps: Record<string, P[]> = {};
   changed = true;
+  used = 41;
   /** More files that changed. */
   also: P[] = [];
   terms: P[] = [];
@@ -217,8 +218,11 @@ class Daemon {
           ...{ agent: p.agent, at: Date.now(), says: true },
           pools: [
             {
-              ...{ id: "plan", label: "Plan", note: null },
-              meters: [{ id: "five", label: "5-hour limit", percent: 41, resets: null }],
+              ...{ id: "plan", label: "Plan usage", note: null, url: "https://example.com/usage" },
+              meters: [
+                { id: "five", label: "5-hour limit", percent: this.used, resets: null },
+                { id: "week", label: "Weekly limit", percent: 12, resets: null },
+              ],
             },
           ],
         };
@@ -241,27 +245,40 @@ class Daemon {
                 ]
               : [],
         };
-      case "ai.team.list":
+      case "ai.swarm.list":
         return { teams: this.teams };
-      case "ai.team.switch":
+      case "ai.swarm.switch":
         this.tell(String(p.chat), { team: p.on });
         return { teams: this.teams };
-      case "ai.team.change": {
+      case "ai.swarm.change": {
         const parts = this.teams[0]?.parts as P[];
+        if (p.reviewer) {
+          const who = p.reviewer as P;
+          const swarm = this.teams[0] as P;
+          const old = swarm.review as P | null;
+          swarm.review = who.agent
+            ? { agent: who.agent, want: { ...(old?.want as P), ...(who.want as P) } }
+            : null;
+          return { teams: this.teams };
+        }
         const at = parts.findIndex((x) => x.name === p.part);
         if (p.leave_out) parts.splice(at, 1);
-        else Object.assign(parts[at] as P, { agent: p.agent });
+        else {
+          const { chat: _, part: __, want, ...rest } = p;
+          const old = parts[at] as P;
+          Object.assign(old, rest, want ? { want: { ...(old.want as P), ...(want as P) } } : {});
+        }
         return { teams: this.teams };
       }
-      case "ai.team.bring":
-      case "ai.team.go_on":
-      case "ai.team.stop":
-      case "ai.team.drop": {
+      case "ai.swarm.bring":
+      case "ai.swarm.go_on":
+      case "ai.swarm.stop":
+      case "ai.swarm.drop": {
         const part = (this.teams[0]?.parts as P[]).find((x) => x.name === p.part);
         const to = { bring: "brought", go_on: "works", stop: "stopped", drop: "dropped" };
-        if (part) part.state = to[command.slice(8) as keyof typeof to];
-        this.event("ai.team.changed", { chat: "c1" });
-        return command === "ai.team.bring" ? {} : { teams: this.teams };
+        if (part) part.state = to[command.slice(9) as keyof typeof to];
+        this.event("ai.swarm.changed", { chat: "c1" });
+        return command === "ai.swarm.bring" ? {} : { teams: this.teams };
       }
       case "ai.chat.keep":
       case "ai.chat.undo":
@@ -438,6 +455,31 @@ test("a session works in several projects, and says what is used", async ({ page
   await page.keyboard.press("Escape");
   await expect(plans).toBeHidden();
   await expect(page.locator(".plan-left")).toHaveAttribute("aria-label", /41 % of the 5-hour limit/);
+
+  // Near its end it stands above the field, until one closes it.
+  const near = page.locator(".say-near");
+  await expect(near).toHaveCount(0);
+  daemon.used = 84;
+  const read = () =>
+    page.evaluate(async () => {
+      const u = await import("/src/core/agentUsage.ts" as string);
+      await u.readUsage("claude", true);
+    });
+  await read();
+  await expect(near).toContainText("5-hour limit at 84 %");
+  await expect(near.getByRole("button", { name: "Plan usage" })).toHaveAttribute(
+    "title",
+    "Open https://example.com/usage",
+  );
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/near.png` });
+  await near.getByRole("button", { name: "Close" }).click();
+  await expect(near).toBeHidden();
+  daemon.used = 86;
+  await read();
+  await expect(near).toBeHidden();
+  daemon.used = 97;
+  await read();
+  await expect(near).toContainText("97 %");
 
   // Each project of the session has its own instructions.
   await page.getByRole("button", { name: "Instructions", exact: true }).click();
@@ -1057,7 +1099,7 @@ test("each changed file is kept or undone where it stands, and the settings are 
   await expect(page.getByRole("heading", { name: "Agents", exact: true }).first()).toBeVisible();
 });
 
-test("a session leads a team: the plan is agreed to, and its parts are brought in", async ({
+test("a session leads a swarm: the plan is agreed to, and its parts are brought in", async ({
   page,
 }) => {
   const daemon = new Daemon();
@@ -1071,8 +1113,11 @@ test("a session leads a team: the plan is agreed to, and its parts are brought i
     {
       chat: "c1",
       goal: "Tax and fees",
+      review: { agent: "claude", want: { model: "deep" } },
       parts: [
-        part("fee", "Count fees in Java"),
+        part("fee", "Count fees in Java", {
+          ...{ size: "small", want: { model: "fast" }, check: "./mvnw -q test" },
+        }),
         part("vat", "Count tax in Kotlin", { after: ["fee"] }),
         part("docs", "Write it down"),
       ],
@@ -1103,15 +1148,40 @@ test("a session leads a team: the plan is agreed to, and its parts are brought i
   await expect(plan.getByText("Let 3 agents work on this?")).toBeVisible();
   await expect(plan.getByText("After Count fees in Java")).toBeVisible();
   await plan.getByText("Count fees in Java", { exact: true }).click();
-  await expect(plan.getByText("Change fee.")).toBeVisible();
+  const told = plan.getByRole("textbox", { name: "What the agent of Count fees in Java is told" });
+  await expect(told).toHaveValue("Change fee.");
+  await told.fill("Change the fee, and test it.");
+  const check = plan.getByRole("textbox", { name: "Command that checks Count fees in Java" });
+  await check.fill("./mvnw -q -pl fees test");
+  await check.blur();
+  await expect(plan.getByText("Checked with ./mvnw -q -pl fees test")).toBeVisible();
+  await plan.getByText("Count fees in Java", { exact: true }).click();
+  // Small work goes to a small model; the person has the last word.
+  const row = plan.getByRole("listitem").filter({ hasText: "Count fees in Java" }).first();
+  await row.getByRole("button", { name: "Model: Fast" }).click();
+  await page.getByRole("radio", { name: "Deep" }).click();
+  await expect(row.getByRole("button", { name: "Model: Deep" })).toBeVisible();
+  const review = plan.locator(".swarm-review");
+  await expect(review.getByRole("button", { name: "Model: Deep" })).toBeVisible();
+  await review.getByRole("button", { name: "Who reviews the parts" }).click();
+  await page.getByRole("menuitemradio", { name: "Nobody" }).click();
+  await expect(review.getByRole("button", { name: /^Model/ })).toHaveCount(0);
+  await expect
+    .poll(() => daemon.of("ai.swarm.change"))
+    .toEqual([
+      { chat: "c1", part: "fee", brief: "Change the fee, and test it." },
+      { chat: "c1", part: "fee", check: "./mvnw -q -pl fees test" },
+      { chat: "c1", part: "fee", want: { model: "deep" } },
+      { chat: "c1", reviewer: { agent: "", want: {} } },
+    ]);
   await plan.getByRole("button", { name: "Who does Count tax in Kotlin" }).click();
   await page.getByRole("menuitemradio", { name: /Claude, company/ }).click();
-  await expect.poll(() => daemon.of("ai.team.change")).toEqual([
-    { chat: "c1", part: "vat", agent: "claude-company" },
-  ]);
+  await expect
+    .poll(() => daemon.of("ai.swarm.change").at(-1))
+    .toEqual({ chat: "c1", part: "vat", agent: "claude-company" });
   await plan.getByRole("button", { name: "Leave out Write it down" }).click();
   await expect(plan.getByText("Write it down")).toHaveCount(0);
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/team-plan.png` });
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/swarm-plan.png` });
   await plan.getByRole("button", { name: "Start" }).click();
   await expect(plan).toHaveCount(0);
 
@@ -1127,24 +1197,73 @@ test("a session leads a team: the plan is agreed to, and its parts are brought i
       ],
     },
   ];
-  daemon.event("ai.team.changed", { chat: "c1" });
-  const team = page.getByRole("region", { name: "The team" });
+  daemon.event("ai.swarm.changed", { chat: "c1" });
+  const team = page.getByRole("region", { name: "The swarm" });
   await expect(team.getByText("1 at work, 1 failed, 1 ready to bring in")).toBeVisible();
   await expect(team.getByText("Out of luck")).toBeVisible();
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/team.png` });
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/swarm.png` });
   await team.getByRole("button", { name: "Go on" }).click();
-  await expect.poll(() => daemon.of("ai.team.go_on")).toEqual([{ chat: "c1", part: "docs" }]);
+  await expect.poll(() => daemon.of("ai.swarm.go_on")).toEqual([{ chat: "c1", part: "docs" }]);
   await team.getByRole("button", { name: "Bring in", exact: true }).click();
-  await expect.poll(() => daemon.of("ai.team.bring")).toEqual([
+  await expect.poll(() => daemon.of("ai.swarm.bring")).toEqual([
     { chat: "c1", part: "fee", uncommitted: false },
   ]);
   await expect(team.getByText("brought in", { exact: true })).toBeVisible();
+
+  // Checked and reviewed by others, as one sees; what is ready goes in at once.
+  const good = { ok: true, said: "" };
+  daemon.teams = [
+    {
+      chat: "c1",
+      goal: "Tax and fees",
+      parts: [
+        part("vat", "Count tax in Kotlin", {
+          ...{ state: "done", chat: "c2", branch: "agents/vat-1", after: ["fee"] },
+          ...{ checked: good, reviewed: good },
+        }),
+        part("fee", "Count fees in Java", { state: "done", chat: "c9", branch: "agents/fee-1" }),
+        part("docs", "Write it down", {
+          ...{ state: "done", chat: "c8", branch: "agents/docs-1", reviewer: "c7" },
+          ...{ reviewed: { ok: false, said: "No" }, checked: { ok: true, said: "3 tests ran" } },
+          note: "The reviewer still wants changes",
+        }),
+        part("more", "More tests", {
+          ...{ state: "stopped", stage: "checks", chat: "c6", check: "./gradlew test" },
+        }),
+      ],
+    },
+  ];
+  daemon.event("ai.swarm.changed", { chat: "c1" });
+  await expect(team.getByText("Claude Code, checked and reviewed")).toBeVisible();
+  await expect(team.getByText("to look at", { exact: true })).toBeVisible();
+  await team.getByRole("button", { name: "More for Write it down" }).click();
+  await page.getByRole("menuitem", { name: "Show the output of its check" }).click();
+  await expect(team.getByText("3 tests ran")).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/swarm-done.png` });
+  await team.getByRole("button", { name: "Bring all in" }).click();
+  await expect
+    .poll(() =>
+      daemon
+        .of("ai.swarm.bring")
+        .slice(1)
+        .map((x) => x.part),
+    )
+    .toEqual(["fee", "vat"]);
+  daemon.teams = [
+    {
+      chat: "c1",
+      goal: "Tax and fees",
+      parts: [part("vat", "Count tax in Kotlin", { state: "works", stage: "reviews", chat: "c2" })],
+    },
+  ];
+  daemon.event("ai.swarm.changed", { chat: "c1" });
+  await expect(team.getByText("in review", { exact: true })).toBeVisible();
 
   // What the app told the one that leads does not look like the person's words.
   daemon.steps.c1 = [
     {
       ...{ kind: "said", who: "person", n: 9, at: 9, until: 9, rev: ++daemon.rev },
-      text: "This is the IDE, not the person. News of your team:\n- fee (Count fees in Java) is done\n\nRead each.",
+      text: "This is the IDE, not the person. News of your swarm:\n- fee (Count fees in Java) is done\n\nRead each.",
     },
   ];
   daemon.tell("c1", {});
@@ -1154,11 +1273,11 @@ test("a session leads a team: the plan is agreed to, and its parts are brought i
   // To the one at work, and back to the one that leads.
   await team.getByRole("button", { name: "Open the session of Count tax in Kotlin" }).click();
   await expect(page.getByRole("heading", { name: "Count tax" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Team", exact: true })).toHaveCount(1);
-  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Swarm", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Swarm", exact: true }).click();
   await expect(team).toBeVisible();
 
   // The switch, for a session that is there already.
-  await page.getByRole("button", { name: "Team", exact: true, pressed: true }).click();
-  await expect.poll(() => daemon.of("ai.team.switch")).toEqual([{ chat: "c1", on: false }]);
+  await page.getByRole("button", { name: "Swarm", exact: true, pressed: true }).click();
+  await expect.poll(() => daemon.of("ai.swarm.switch")).toEqual([{ chat: "c1", on: false }]);
 });

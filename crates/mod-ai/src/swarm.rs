@@ -1,8 +1,10 @@
-//! Several agents on one task (ADR-0115). There is no agent of ours: the
+//! A swarm: several agents on one task (ADR-0115, ADR-0116). There is no agent of ours: the
 //! person's own agent leads and proposes parts, the person agrees, and plain
 //! code does the rest. Each part gets a copy of the repository on a branch of
 //! its own and a session below the one that leads. Nothing reaches the
 //! person's branch without their word.
+
+mod proof;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -17,31 +19,39 @@ use serde_json::{Map, Value, json};
 
 use crate::module::{ChatStart, Inner};
 use crate::peer::{fail, lock};
-use crate::providers;
 use crate::serve;
 use crate::session::{Say, now, own_dir, put_own};
 use crate::tools::TEAM;
 
-/// Agents of a team that work at the same time.
-const WORKERS: &str = "ai.team.workers";
+/// For each size of a part, and for the review: `agent` (nothing: the one that
+/// leads) and `model` (nothing: see [`Inner::who_for`]).
+const WHO: &str = "ai.swarm";
+/// No agent: nobody reviews.
+const NOBODY: &str = "rules";
+/// The account's own model.
+const USUAL_MODEL: &str = "=usual";
+/// Agents of a swarm that work at the same time.
+const WORKERS: &str = "ai.swarm.workers";
 const DEFAULT_WORKERS: u64 = 3;
 /// Minutes after which a part is stopped; 0 is never.
-const MINUTES: &str = "ai.team.minutes";
+const MINUTES: &str = "ai.swarm.minutes";
 const DEFAULT_MINUTES: u64 = 60;
 /// How often the lead may send a part back.
-const TRIES: &str = "ai.team.tries";
+const TRIES: &str = "ai.swarm.tries";
 const DEFAULT_TRIES: u64 = 3;
 const MOST_PARTS: usize = 12;
-const CHANGED: &str = "ai.team.changed";
+const CHANGED: &str = "ai.swarm.changed";
 
 /// Said to the lead once, before the person's next words.
-pub(crate) const LEADS: &str = "The person switched on a team for this session: you may lead other agents. \
+pub(crate) const LEADS: &str = "The person switched on a swarm for this session: you may lead other agents. \
 When the task has parts that can be done apart from each other, look at the code first, then call `propose_plan` \
 with those parts; the person agrees to it or not. Each part is done by an agent in a copy of the repository of its \
-own, so give parts that touch different files, and say in `after` what must be done before. A small task you do \
-yourself. After the plan is agreed, end your turn: you are told when the parts are done, so do not wait or ask \
-again and again. Then read what came of them, send a part back if something is missing, and tell the person in a \
-few lines what is ready to bring in. Bringing it in is up to the person.";
+own, so give parts that touch different files, and say in `after` what must be done before. Say in `size` how heavy \
+each is, honestly: small ones go to a quicker model. Give in `check` one command that shows whether the part works; \
+the IDE runs it and sends the part back by itself when it fails. Another agent may review each part the same way, so \
+do not plan parts for reviewing. A small task you do yourself. After the plan is agreed, end your turn: you are told \
+when the parts are done, so do not wait or ask again and again. Then read what came of them, send a part back if \
+something is missing, and tell the person in a few lines what is ready to bring in. Bringing it in is up to the person.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -60,6 +70,57 @@ enum State {
     Dropped,
 }
 
+/// How heavy a part is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Size {
+    Small,
+    #[default]
+    Usual,
+    Hard,
+}
+
+impl Size {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Usual => "usual",
+            Self::Hard => "hard",
+        }
+    }
+}
+
+/// Where a part is that works.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Stage {
+    #[default]
+    Writes,
+    Checks,
+    Reviews,
+    /// What the check or the review found.
+    Mends,
+}
+
+/// What was chosen of an account, by category or id: its model, its effort.
+type Want = BTreeMap<String, Value>;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Who {
+    agent: String,
+    #[serde(default)]
+    want: Want,
+}
+
+/// What a check or a review said.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Verdict {
+    ok: bool,
+    said: String,
+    /// The commit it is about.
+    at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Part {
     name: String,
@@ -69,8 +130,30 @@ struct Part {
     root: PathBuf,
     after: Vec<String>,
     agent: String,
+    #[serde(default)]
+    want: Want,
+    #[serde(default)]
+    size: Size,
+    /// The command that shows whether it works; the person agreed to it.
+    #[serde(default)]
+    check: Option<String>,
     state: State,
+    #[serde(default)]
+    stage: Stage,
     chat: Option<String>,
+    /// The session that reviews it.
+    #[serde(default)]
+    reviewer: Option<String>,
+    #[serde(default)]
+    checked: Option<Verdict>,
+    #[serde(default)]
+    reviewed: Option<Verdict>,
+    /// How often it was sent back by a check or a review.
+    #[serde(default)]
+    rounds: u64,
+    /// Which look at its work this is.
+    #[serde(default)]
+    turn: u64,
     dir: Option<PathBuf>,
     branch: Option<String>,
     /// The commit it began at, with the parts before it.
@@ -90,6 +173,9 @@ struct Swarm {
     chat: String,
     goal: String,
     created: u64,
+    /// Who reviews the parts; nobody when not given.
+    #[serde(default)]
+    review: Option<Who>,
     parts: Vec<Part>,
 }
 
@@ -117,7 +203,7 @@ impl Swarm {
     }
 }
 
-/// The teams, by the session that leads.
+/// The swarms, by the session that leads.
 #[derive(Debug, Default)]
 pub(crate) struct Teams {
     dir: Mutex<Option<PathBuf>>,
@@ -133,7 +219,7 @@ impl Teams {
     /// still: going on costs money, so the person says when.
     pub(crate) fn begin(&self, dir: PathBuf) {
         if let Err(e) = own_dir(&dir) {
-            tracing::warn!(error = %e, "teams of agents cannot be kept");
+            tracing::warn!(error = %e, "swarms cannot be kept");
             return;
         }
         let mut all = lock(&self.all);
@@ -171,7 +257,7 @@ impl Teams {
         if let Err(e) = done
             && e.kind() != std::io::ErrorKind::NotFound
         {
-            tracing::warn!(error = %e, "a team of agents could not be kept");
+            tracing::warn!(error = %e, "a swarm could not be kept");
         }
     }
 
@@ -190,12 +276,12 @@ impl Teams {
         self.save(chat);
     }
 
-    /// Whose part a session does: the lead's session and the part's name.
+    /// Whose part a session does or reviews: the lead's session and the part's name.
     fn of(&self, worker: &str) -> Option<(String, String)> {
         lock(&self.all).values().find_map(|s| {
             s.parts
                 .iter()
-                .find(|p| p.chat.as_deref() == Some(worker))
+                .find(|p| [&p.chat, &p.reviewer].contains(&&Some(worker.to_owned())))
                 .map(|p| (s.chat.clone(), p.name.clone()))
         })
     }
@@ -218,10 +304,16 @@ struct Proposed {
     #[serde(default)]
     folder: Option<String>,
     #[serde(default)]
+    size: Size,
+    #[serde(default)]
+    check: Option<String>,
+    #[serde(default)]
     agent: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub(crate) struct PartRef {
     chat: String,
     #[serde(default)]
@@ -229,6 +321,17 @@ pub(crate) struct PartRef {
     /// For a part that is only planned: another agent does it.
     #[serde(default)]
     agent: Option<String>,
+    /// Choices of that agent, such as its model.
+    #[serde(default)]
+    want: Option<Want>,
+    #[serde(default)]
+    brief: Option<String>,
+    /// Another check; empty for none.
+    #[serde(default)]
+    check: Option<String>,
+    /// Without a part: who reviews. An empty agent is nobody.
+    #[serde(default)]
+    reviewer: Option<Who>,
     /// It is left out of the plan.
     #[serde(default)]
     leave_out: bool,
@@ -334,14 +437,14 @@ impl Inner {
         let _ = ctx.tell(CHANGED, json!({ "chat": chat }));
     }
 
-    /// All teams as the window shows them.
+    /// All swarms as the window shows them.
     pub(crate) fn teams_shown(&self) -> Value {
         let all: Vec<Swarm> = lock(&self.teams.all).values().cloned().collect();
         let shown: Vec<Value> = all
             .iter()
             .map(|s| {
                 let parts: Vec<Value> = s.parts.iter().map(|p| self.part_shown(p)).collect();
-                json!({ "chat": s.chat, "goal": s.goal, "created": s.created, "parts": parts })
+                json!({ "chat": s.chat, "goal": s.goal, "created": s.created, "review": s.review, "parts": parts })
             })
             .collect();
         json!({ "teams": shown })
@@ -352,6 +455,8 @@ impl Inner {
             "name": p.name, "title": p.title, "brief": p.brief, "root": p.root,
             "after": p.after, "agent": p.agent, "state": p.state, "chat": p.chat,
             "dir": p.dir, "branch": p.branch, "base": p.base, "note": p.note, "began": p.began,
+            "want": p.want, "size": p.size, "check": p.check, "stage": p.stage,
+            "reviewer": p.reviewer, "checked": p.checked, "reviewed": p.reviewed, "rounds": p.rounds,
         })
     }
 
@@ -363,7 +468,7 @@ impl Inner {
         on: bool,
     ) -> Result<Value, PluginError> {
         if on && !serve::group_on(ctx, TEAM) {
-            return Err(fail("teams of agents are switched off in Settings, Agents"));
+            return Err(fail("swarms are switched off in Settings, Agents"));
         }
         if on && self.teams.works_for_another(chat) {
             return Err(fail("this session does a part for another one"));
@@ -445,8 +550,14 @@ impl Inner {
                     State::Works if asks == Some(true) => {
                         "waits for an answer of the person".into()
                     }
-                    State::Works => "works".to_owned(),
-                    State::Done => "done".to_owned(),
+                    State::Works => match p.stage {
+                        Stage::Writes => "works",
+                        Stage::Checks => "is checked",
+                        Stage::Reviews => "is reviewed",
+                        Stage::Mends => "mends what the check or the review found",
+                    }
+                    .to_owned(),
+                    State::Done => format!("done{}", proof::in_words(p)),
                     State::Failed => "failed".to_owned(),
                     State::Stopped => "stopped".to_owned(),
                     State::Brought => "brought in by the person".to_owned(),
@@ -497,6 +608,16 @@ impl Inner {
         if let Some(n) = &p.note {
             out.push(format!("Note: {n}"));
         }
+        if let Some(v) = &p.checked {
+            let how = if v.ok { "passed" } else { "failed" };
+            out.push(format!(
+                "Check `{}`: {how}",
+                p.check.as_deref().unwrap_or_default()
+            ));
+        }
+        if let Some(v) = &p.reviewed {
+            out.push(format!("The review:\n{}", end_of(&v.said, 4000)));
+        }
         out.push(format!("What it said at the end:\n{}", end_of(&said, 8000)));
         Ok(out.join("\n"))
     }
@@ -538,22 +659,42 @@ impl Inner {
                     g.folder.unwrap_or_default()
                 )
             })?;
-            let agent = g.agent.unwrap_or_else(|| lead.clone());
-            let known = Self::agent_provider(ctx, &agent).map_err(|e| e.to_string())?;
-            providers::check(ctx, &agent, known.vendor).map_err(|e| e.to_string())?;
             // Where an account may not work, its copies are no way around it.
-            Self::check_place(ctx, &known, &root)
+            if let Some(a) = &g.agent {
+                Self::may_work(ctx, a, &root)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            let size = g.size.word();
+            let mut who = self
+                .who_for(ctx, chat, size, &root, g.agent.as_deref())
                 .await
-                .map_err(|e| e.to_string())?;
+                .ok_or("no account may work in this folder")?;
+            if let Some(m) = g.model.as_deref().filter(|m| !m.trim().is_empty()) {
+                let m = self.model_named(ctx, &who.agent, &root, m).await?;
+                who.want.insert("model".to_owned(), json!(m));
+            }
             parts.push(Part {
                 name: g.name,
                 title: g.title,
                 brief: g.brief,
                 root,
                 after: g.after,
-                agent,
+                agent: who.agent,
+                want: who.want,
+                size: g.size,
+                check: g
+                    .check
+                    .map(|c| c.trim().to_owned())
+                    .filter(|c| !c.is_empty() && proof::may_check(ctx)),
                 state: State::Planned,
+                stage: Stage::Writes,
                 chat: None,
+                reviewer: None,
+                checked: None,
+                reviewed: None,
+                rounds: 0,
+                turn: 0,
                 dir: None,
                 branch: None,
                 base: None,
@@ -573,23 +714,28 @@ impl Inner {
             let st = ctx
                 .invoke("git.status", json!({ "root": r }))
                 .await
-                .map_err(|e| format!("{} cannot be worked on by a team: {e}", r.display()))?;
+                .map_err(|e| format!("{} cannot be worked on by a swarm: {e}", r.display()))?;
             loose += st["files"].as_array().map_or(0, Vec::len);
         }
         let count = parts.len();
+        let review = match roots.first() {
+            Some(root) => self.who_for(ctx, chat, "review", root, None).await,
+            None => None,
+        };
         {
             let mut all = lock(&self.teams.all);
             let mut s = all.get(chat).cloned().unwrap_or_else(|| Swarm {
                 chat: chat.to_owned(),
                 goal: goal.to_owned(),
                 created: now(),
+                review,
                 parts: Vec::new(),
             });
             // A plan that was never answered makes room for the new one.
             s.parts.retain(|p| p.state != State::Planned);
             s.parts.extend(parts);
             if s.parts.len() > MOST_PARTS {
-                return Err(format!("a team has at most {MOST_PARTS} parts"));
+                return Err(format!("a swarm has at most {MOST_PARTS} parts"));
             }
             sound(&s.parts)?;
             goal.clone_into(&mut s.goal);
@@ -660,16 +806,35 @@ impl Inner {
         ctx: &ModuleContext,
         q: PartRef,
     ) -> Result<Value, PluginError> {
+        if let Some(who) = &q.reviewer {
+            return self.change_review(ctx, &q.chat, who).await;
+        }
         let p = self.part_of(&q)?;
         if p.state != State::Planned {
             return Err(fail("the plan is agreed already"));
         }
         if let Some(a) = &q.agent {
-            let known = Self::agent_provider(ctx, a)?;
-            providers::check(ctx, a, known.vendor)?;
-            Self::check_place(ctx, &known, &p.root).await?;
-            self.teams.put(&q.chat, &p.name, |p| p.agent.clone_from(a));
+            Self::may_work(ctx, a, &p.root).await?;
+            // Its models are others; the choice begins anew.
+            let who = self
+                .who_for(ctx, &q.chat, p.size.word(), &p.root, Some(a))
+                .await
+                .unwrap_or_default();
+            self.teams.put(&q.chat, &p.name, |p| {
+                p.agent.clone_from(a);
+                p.want = who.want;
+            });
         }
+        self.teams.put(&q.chat, &p.name, |p| {
+            p.want.extend(q.want.clone().unwrap_or_default());
+            if let Some(b) = q.brief.as_ref().filter(|b| !b.trim().is_empty()) {
+                p.brief.clone_from(b);
+            }
+            if let Some(c) = &q.check {
+                let c = c.trim();
+                p.check = (!c.is_empty() && proof::may_check(ctx)).then(|| c.to_owned());
+            }
+        });
         if q.leave_out {
             let mut all = lock(&self.teams.all);
             if let Some(s) = all.get_mut(&q.chat) {
@@ -750,7 +915,7 @@ impl Inner {
                     .collect();
                 (s.goal.clone(), others, before)
             })
-            .ok_or_else(|| fail("the team is gone"))?;
+            .ok_or_else(|| fail("the swarm is gone"))?;
         let (dir, branch) = match (&p.dir, &p.branch) {
             (Some(d), Some(b)) if d.exists() => (d.clone(), b.clone()),
             _ => self.copy_for(ctx, lead, p, &before).await?,
@@ -760,6 +925,7 @@ impl Inner {
             root: dir.clone(),
             title: Some(p.title.clone()),
             parent: Some(lead.to_owned()),
+            options: p.want.clone(),
             ..ChatStart::default()
         };
         let started = self.start_chat(ctx, q).await?;
@@ -767,6 +933,7 @@ impl Inner {
         self.take(ctx, &worker)?;
         self.teams.put(lead, &p.name, |p| {
             p.state = State::Works;
+            p.stage = Stage::Writes;
             p.chat = Some(worker.clone());
             p.note = None;
             p.began = now();
@@ -786,6 +953,11 @@ impl Inner {
                 others.join("\n")
             ));
         }
+        if let Some(c) = &p.check {
+            text.push_str(&format!(
+                "\n\nWhen you are done, this is run in your copy and has to pass: `{c}`"
+            ));
+        }
         text.push_str("\n\nCheck your work. At the end say in a few lines what you did, what you checked and what is open.");
         self.go(
             ctx,
@@ -795,7 +967,7 @@ impl Inner {
                 ..Say::default()
             },
         );
-        self.mind_time(ctx, lead, &p.name, &worker);
+        self.mind_time(ctx, lead, &p.name);
         Ok(())
     }
 
@@ -860,24 +1032,25 @@ impl Inner {
     }
 
     /// Stops a part that takes too long.
-    fn mind_time(self: &Arc<Self>, ctx: &ModuleContext, lead: &str, name: &str, worker: &str) {
+    fn mind_time(self: &Arc<Self>, ctx: &ModuleContext, lead: &str, name: &str) {
         let minutes = number(ctx, MINUTES, DEFAULT_MINUTES);
         if minutes == 0 {
             return;
         }
         let began = self.teams.see(lead, |s| s.part(name).map(|p| p.began));
         let (me, lead) = (Arc::downgrade(self), lead.to_owned());
-        let (name, worker) = (name.to_owned(), worker.to_owned());
+        let name = name.to_owned();
+        // It holds nothing while it waits: the kernel could not end meanwhile.
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(minutes.saturating_mul(60))).await;
             let Some(me) = me.upgrade() else { return };
+            let Ok(ctx) = me.ctx() else { return };
             let same = me.teams.see(&lead, |s| s.part(&name).map(|p| p.began)) == began;
             let works = me.teams.see(&lead, |s| s.part(&name).map(|p| p.state));
             if same && works == Some(Some(State::Works)) {
-                me.teams.put(&lead, &name, |p| {
-                    p.note = Some(format!("It took longer than {minutes} minutes."));
-                });
-                let _ = me.cancel(&worker);
+                let note = format!("It took longer than {minutes} minutes.");
+                me.halt(ctx, &lead, &name, Some(note)).await;
+                me.team_news(ctx, &lead);
             }
         });
     }
@@ -906,10 +1079,19 @@ impl Inner {
         })
     }
 
-    async fn part_over(&self, ctx: &ModuleContext, lead: &str, name: &str, worker: &str) {
+    async fn part_over(
+        self: &Arc<Self>,
+        ctx: &ModuleContext,
+        lead: &str,
+        name: &str,
+        worker: &str,
+    ) {
         let Some(p) = self.teams.see(lead, |s| s.part(name).cloned()).flatten() else {
             return;
         };
+        if p.reviewer.as_deref() == Some(worker) {
+            return self.review_over(ctx, lead, &p, worker).await;
+        }
         // The person may say more to one that was done; put away is put away.
         if matches!(p.state, State::Brought | State::Dropped | State::Planned) {
             return;
@@ -920,6 +1102,12 @@ impl Inner {
         let (ended, error) = how.unwrap_or_default();
         let ended = ended.as_deref().unwrap_or("cancelled");
         let kept = self.keep_work(ctx, &p).await;
+        if kept.is_ok() && !matches!(ended, "cancelled" | "failed" | "sign_in" | "refusal") {
+            if p.state == State::Works && matches!(p.stage, Stage::Checks | Stage::Reviews) {
+                self.leave_proof(ctx, lead, &p).await;
+            }
+            return self.prove(ctx, lead, name);
+        }
         self.teams.put(lead, name, |p| {
             match ended {
                 "cancelled" => {
@@ -1015,12 +1203,17 @@ impl Inner {
                     .note
                     .as_deref()
                     .map_or(String::new(), |n| format!(": {n}"));
-                format!("- {} ({}) {how}{note}", p.name, p.title)
+                format!(
+                    "- {} ({}) {how}{}{note}",
+                    p.name,
+                    p.title,
+                    proof::in_words(p)
+                )
             })
             .collect();
         let say = Say {
             text: format!(
-                "This is the IDE, not the person. News of your team:\n{}\n\nRead each with `get_result`. Send one back with `message_worker` if something is missing; else tell the person in a few lines what is ready to bring in and what is not.",
+                "This is the IDE, not the person. News of your swarm:\n{}\n\nRead each with `get_result`. Send one back with `message_worker` if something is missing; else tell the person in a few lines what is ready to bring in and what is not.",
                 lines.join("\n")
             ),
             ..Say::default()
@@ -1071,6 +1264,23 @@ impl Inner {
             State::Waits => return Err(fail("it has not begun")),
             State::Works | State::Done | State::Failed | State::Stopped => {}
         }
+        if p.state == State::Works && matches!(p.stage, Stage::Checks | Stage::Reviews) {
+            // New words come first; what it was tested for may change.
+            self.leave_proof(ctx, lead, &p).await;
+        } else if text.trim().is_empty() && proof::was_tested(&p) {
+            // Its work is done; it stood still while it was looked at.
+            self.teams.put(lead, name, |p| {
+                p.state = State::Works;
+                p.note = None;
+                p.told = false;
+                p.rounds = 0;
+                p.began = now();
+            });
+            self.mind_time(ctx, lead, name);
+            self.prove(ctx, lead, name);
+            self.team_news(ctx, lead);
+            return Ok(());
+        }
         let Some(worker) = p
             .chat
             .clone()
@@ -1104,33 +1314,35 @@ impl Inner {
             self.take(ctx, &worker)?;
             self.teams.put(lead, name, |p| {
                 p.state = State::Works;
+                p.stage = Stage::Writes;
+                p.rounds = 0;
                 p.note = None;
                 p.told = false;
                 p.began = now();
             });
             self.go(ctx, worker.clone(), say);
-            self.mind_time(ctx, lead, name, &worker);
+            self.mind_time(ctx, lead, name);
         }
         self.team_news(ctx, lead);
         Ok(())
     }
 
     /// The person says to a part, or to all: stop.
-    pub(crate) fn team_stop(&self, ctx: &ModuleContext, q: &PartRef) -> Result<Value, PluginError> {
+    pub(crate) async fn team_stop(
+        &self,
+        ctx: &ModuleContext,
+        q: &PartRef,
+    ) -> Result<Value, PluginError> {
         let parts = self
             .teams
             .see(&q.chat, |s| s.parts.clone())
-            .ok_or_else(|| fail("there is no team"))?;
+            .ok_or_else(|| fail("there is no swarm"))?;
         for p in parts {
             if q.part.as_ref().is_some_and(|n| *n != p.name) {
                 continue;
             }
             match p.state {
-                State::Works => {
-                    if let Some(c) = &p.chat {
-                        self.cancel(c)?;
-                    }
-                }
+                State::Works => self.halt(ctx, &q.chat, &p.name, None).await,
                 State::Waits => self.teams.put(&q.chat, &p.name, |p| {
                     p.state = State::Stopped;
                     p.told = true;
@@ -1206,7 +1418,8 @@ impl Inner {
         q: &PartRef,
     ) -> Result<Value, PluginError> {
         let p = self.part_of(q)?;
-        if let Some(c) = &p.chat {
+        self.halt(ctx, &q.chat, &p.name, None).await;
+        for c in [&p.chat, &p.reviewer].into_iter().flatten() {
             let _ = self.cancel(c);
             self.at_rest(c).await?;
         }
@@ -1250,7 +1463,14 @@ impl Inner {
     pub(crate) async fn team_forget(self: &Arc<Self>, ctx: &ModuleContext, chat: &str) {
         if let Some((lead, name)) = self.teams.of(chat) {
             self.teams.put(&lead, &name, |p| {
-                p.chat = None;
+                if p.reviewer.as_deref() == Some(chat) {
+                    p.reviewer = None;
+                    if p.stage != Stage::Reviews {
+                        return;
+                    }
+                } else {
+                    p.chat = None;
+                }
                 if p.state == State::Works {
                     p.state = State::Stopped;
                     p.told = true;
@@ -1265,15 +1485,12 @@ impl Inner {
             let q = PartRef {
                 chat: chat.to_owned(),
                 part: Some(p.name.clone()),
-                agent: None,
-                leave_out: false,
-                text: None,
-                uncommitted: false,
+                ..PartRef::default()
             };
             if p.dir.is_some()
                 && let Err(e) = self.team_drop(ctx, &q).await
             {
-                tracing::warn!(error = %e, "a part of a team could not be put away");
+                tracing::warn!(error = %e, "a part of a swarm could not be put away");
             }
         }
         lock(&self.teams.all).remove(chat);
@@ -1295,8 +1512,17 @@ mod tests {
             root: PathBuf::new(),
             after: after.iter().map(|s| (*s).to_owned()).collect(),
             agent: String::new(),
+            want: Want::new(),
+            size: Size::Usual,
+            check: None,
             state,
+            stage: Stage::Writes,
             chat: None,
+            reviewer: None,
+            checked: None,
+            reviewed: None,
+            rounds: 0,
+            turn: 0,
             dir: None,
             branch: None,
             base: None,
@@ -1330,6 +1556,7 @@ mod tests {
             chat: String::new(),
             goal: String::new(),
             created: 0,
+            review: None,
             parts: vec![
                 part("ui", &["api"], State::Waits),
                 part("api", &[], State::Works),

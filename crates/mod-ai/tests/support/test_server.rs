@@ -320,6 +320,33 @@ fn acp() {
                     }
                     // An agent of a team: lines `put <file>: <text>` are done,
                     // `hang` never ends, `crash` fails.
+                    // A reviewer finds `BUG` in the changes and says what to put.
+                    let looks = text.contains("You review the work of another")
+                        || text.contains("worked on what you found");
+                    if looks {
+                        let own = text
+                            .split_once("its copy of the repository: ")
+                            .and_then(|(_, t)| t.split_once(" . Change"))
+                            .map_or("", |(d, _)| d);
+                        let bad = text
+                            .lines()
+                            .any(|l| l.starts_with('+') && l.contains("BUG"));
+                        let said = if bad {
+                            format!(
+                                "put {own}/Fee.java: class Fee {{ int fine; }}\n\nVERDICT: changes"
+                            )
+                        } else {
+                            "Nothing to change.\n\n**VERDICT: ok**".to_owned()
+                        };
+                        update(
+                            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":said}}),
+                        );
+                        send_line(
+                            &out,
+                            &json!({"jsonrpc":"2.0","id":msg["id"],"result":{"stopReason":"end_turn"}}),
+                        );
+                        return;
+                    }
                     let part = text.starts_with("You are one of several agents");
                     if part || text.starts_with("This is the IDE") || text.starts_with("Again:") {
                         let own = text.split_once("repository of your own: ");

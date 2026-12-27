@@ -48,6 +48,8 @@ pub fn of_acp(answer: &Value) -> Vec<Value> {
                 "id": p["poolId"],
                 "label": p["label"],
                 "note": p["description"],
+                // The maker's own page about it, where the program names one.
+                "url": p["url"].as_str().filter(|u| u.starts_with("https://")),
                 "state": p["state"],
                 "meters": meters,
             })
@@ -127,15 +129,17 @@ mod tests {
 
     #[test]
     fn plans_read_alike() {
-        let a = of_acp(
-            &json!({ "pools": [{ "poolId": "plan", "label": "Plan", "meters": [
-                { "meterId": "five_hour", "label": "5-hour limit", "usedPercent": 41.5,
-                  "resetsAt": "2026-12-26T20:00:00Z" },
-                { "meterId": "own", "used": 5, "limit": 20 },
-                { "meterId": "odd", "used": 5, "limit": 0 },
-            ]}]}),
-        );
+        let a = of_acp(&json!({ "pools": [{ "poolId": "plan", "label": "Plan",
+            "url": "https://example.com/usage", "meters": [
+            { "meterId": "five_hour", "label": "5-hour limit", "usedPercent": 41.5,
+              "resetsAt": "2026-12-26T20:00:00Z" },
+            { "meterId": "own", "used": 5, "limit": 20 },
+            { "meterId": "odd", "used": 5, "limit": 0 },
+        ]}]}));
         assert_eq!(a[0]["meters"][0]["percent"], 41.5);
+        assert_eq!(a[0]["url"], "https://example.com/usage");
+        let odd = of_acp(&json!({ "pools": [{ "url": "file:///etc" }] }));
+        assert_eq!(odd[0]["url"], Value::Null);
         assert_eq!(a[0]["meters"][1]["percent"], 25.0);
         assert_eq!(a[0]["meters"][2]["percent"], Value::Null);
         assert!(of_acp(&Value::Null).is_empty());

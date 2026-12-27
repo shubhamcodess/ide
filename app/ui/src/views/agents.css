@@ -1383,25 +1383,25 @@ section.live,
   width: 24px;
   height: 24px;
 }
-/* ---- A team of agents: its plan, and how each part stands */
-.team-plan {
+/* ---- A swarm: its plan, and how each part stands */
+.swarm-plan {
   max-height: 260px;
   margin: var(--sp-3) 0 0;
   padding: 0;
   overflow-y: auto;
   list-style: none;
 }
-.team-plan li {
+.swarm-plan li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 0 var(--sp-2);
   align-items: start;
   padding: var(--sp-2) 0;
 }
-.team-plan li + li {
+.swarm-plan li + li {
   border-top: var(--line-w) solid var(--c-line);
 }
-.team-plan summary {
+.swarm-plan summary {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
@@ -1409,61 +1409,107 @@ section.live,
   cursor: default;
   list-style: none;
 }
-.team-plan summary::-webkit-details-marker {
+.swarm-plan summary::-webkit-details-marker {
   display: none;
 }
-.team-plan summary > .icon {
+.swarm-plan summary > .icon {
   flex: none;
   color: var(--c-fg-3);
   transform: rotate(-90deg);
 }
-.team-plan details[open] > summary > .icon {
+.swarm-plan details[open] > summary > .icon {
   transform: none;
 }
-.team-brief {
-  margin: 0 0 var(--sp-2);
-  padding-left: calc(12px + var(--sp-3));
-  color: var(--c-fg-2);
+.swarm-more {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-1) 0 var(--sp-3) calc(12px + var(--sp-3));
+}
+.swarm-more .input {
+  width: 100%;
+}
+.swarm-more textarea {
   line-height: 1.5;
+  resize: vertical;
+}
+.swarm-more label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-3);
+  align-items: center;
+}
+.swarm-plan li:has(details[open]) details {
+  grid-column: 1 / -1;
+}
+.swarm-size {
+  flex: none;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.swarm-who {
+  display: flex;
+  gap: var(--sp-1);
+  align-items: center;
+  min-width: 0;
+}
+.swarm-who .say-model {
+  gap: var(--sp-2);
+  max-width: 180px;
+}
+.swarm-review {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+  padding-top: var(--sp-2);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.swarm-output {
+  max-height: 180px;
+  margin: 0;
+  padding: var(--sp-1) var(--sp-4) var(--sp-3) 46px;
+  overflow: auto;
+  color: var(--c-fg-2);
+  font-family: var(--f-mono);
+  font-size: var(--fs-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.team-when {
+.swarm-when {
   grid-column: 1 / -1;
   padding-left: calc(12px + var(--sp-3));
 }
-.team-when,
-.team-say {
+.swarm-when,
+.swarm-say {
   color: var(--c-fg-3);
 }
-.team-plan .agent-mark,
-.team-plan .mark {
+.swarm-plan .agent-mark,
+.swarm-plan .mark {
   margin-right: var(--sp-1);
 }
-.say-team {
+.say-swarm {
   gap: var(--sp-2);
 }
-.team-say {
+.swarm-say {
   margin: var(--sp-3) 0 0;
   line-height: 1.5;
 }
-.team-word {
+.swarm-word {
   color: var(--c-fg-2);
   font-size: var(--fs-2);
 }
-.team-word.done {
+.swarm-word.done {
   color: var(--c-ok);
 }
-.team-word.failed {
+.swarm-word.failed {
   color: var(--c-danger);
 }
-.team-word.asks {
+.swarm-word.asks {
   color: var(--c-warn);
 }
-.team-word:is(.brought, .dropped) {
+.swarm-word:is(.brought, .dropped) {
   color: var(--c-fg-3);
 }
-.team-news {
+.swarm-news {
   display: flex;
   gap: var(--sp-3);
   margin: var(--sp-4) 0;
@@ -1472,17 +1518,17 @@ section.live,
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.team-news > .icon {
+.swarm-news > .icon {
   flex: none;
   margin-top: 2px;
 }
-.team-part .btn {
+.swarm-part .btn {
   flex: none;
 }
-.say-team {
+.say-swarm {
   color: var(--c-fg-3);
 }
-.say-team.on {
+.say-swarm.on {
   color: var(--c-accent);
 }
 /* Whether it is new or gone, in a word. */
@@ -1556,6 +1602,27 @@ section.live,
   border: var(--line-w) solid var(--c-line);
   border-radius: 10px;
   background: var(--c-panel);
+}
+.say-near {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  height: 36px;
+  padding: 0 var(--sp-3) 0 var(--sp-5);
+  font-size: var(--fs-2);
+}
+.say-near > * {
+  flex: none;
+}
+.say-near > .grow {
+  flex: 1 1 0;
+}
+.say-near > .icon {
+  color: var(--c-warn);
+}
+.say-near.gone > .icon {
+  color: var(--c-danger);
 }
 .say-drop > .say-in {
   margin: calc(-1 * var(--line-w));

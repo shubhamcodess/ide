@@ -29,7 +29,7 @@ fn part(name: &str, brief: &str, after: &[&str]) -> Value {
 
 /// The part as the window sees it.
 async fn seen(k: &Kernel, name: &str) -> Value {
-    let t = call(k, "ai.team.list", json!({})).await;
+    let t = call(k, "ai.swarm.list", json!({})).await;
     let parts = t["teams"][0]["parts"].as_array().cloned();
     parts
         .into_iter()
@@ -39,7 +39,7 @@ async fn seen(k: &Kernel, name: &str) -> Value {
 }
 
 async fn stands(k: &Kernel, name: &str, state: &str) -> Value {
-    for _ in 0..1000 {
+    for _ in 0..2000 {
         let p = seen(k, name).await;
         if p["state"] == state {
             return p;
@@ -64,7 +64,7 @@ async fn plan(k: &Kernel, chat: &str, parts: Value, change: Option<Value>, pick:
     .await;
     assert_eq!(q["tool_call"]["plan"], true);
     if let Some(c) = change {
-        call(k, "ai.team.change", c).await;
+        call(k, "ai.swarm.change", c).await;
     }
     call(
         k,
@@ -99,7 +99,7 @@ async fn parts_are_done_apart_and_brought_in_by_the_person() {
     let has = |l: &Value| l.to_string().contains("propose_plan");
     let list = json!({ "session": plain });
     assert!(!has(&call(&k, "ai.tools.list", list.clone()).await));
-    call(&k, "ai.team.switch", json!({ "chat": plain, "on": true })).await;
+    call(&k, "ai.swarm.switch", json!({ "chat": plain, "on": true })).await;
     assert!(has(&call(&k, "ai.tools.list", list).await));
 
     let chat = lead(&k, &dir).await;
@@ -116,7 +116,7 @@ async fn parts_are_done_apart_and_brought_in_by_the_person() {
     .await;
     assert!(text.contains("does not want"), "{text}");
     assert_eq!(
-        call(&k, "ai.team.list", json!({})).await["teams"],
+        call(&k, "ai.swarm.list", json!({})).await["teams"],
         json!([])
     );
 
@@ -163,13 +163,13 @@ async fn parts_are_done_apart_and_brought_in_by_the_person() {
         .find(|c| c["chat"] == vat["chat"]);
     assert_eq!(worker.unwrap()["parent"], json!(chat));
     let on = json!({ "chat": vat["chat"], "on": true });
-    assert!(err(&k, "ai.team.switch", on).await.contains("for another"));
+    assert!(err(&k, "ai.swarm.switch", on).await.contains("for another"));
 
     // The lead hears of it by itself and can read what came of it.
     wait_for("the news", || async {
         let t = call(&k, "ai.chat.transcript", json!({ "chat": chat })).await;
         let t = t["text"].as_str().unwrap().to_owned();
-        (t.contains("News of your team") && t.contains("Heard.")).then_some(())
+        (t.contains("News of your swarm") && t.contains("Heard.")).then_some(())
     })
     .await;
     let (text, failed) = use_tool(&k, &chat, "get_result", json!({ "part": "vat" })).await;
@@ -192,7 +192,7 @@ async fn parts_are_done_apart_and_brought_in_by_the_person() {
 
     // Brought in one after the other; the person's own change stays.
     let q = json!({ "chat": chat, "part": "vat" });
-    call(&k, "ai.team.bring", q).await;
+    call(&k, "ai.swarm.bring", q).await;
     assert!(
         std::fs::read_to_string(dir.join("Vat.kt"))
             .unwrap()
@@ -200,7 +200,7 @@ async fn parts_are_done_apart_and_brought_in_by_the_person() {
     );
     let q = json!({ "chat": chat, "part": "fee", "uncommitted": true });
     let before = git(&dir, &["rev-parse", "HEAD"]);
-    call(&k, "ai.team.bring", q).await;
+    call(&k, "ai.swarm.bring", q).await;
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), before);
     assert!(
         std::fs::read_to_string(dir.join("Fee.java"))
@@ -215,6 +215,141 @@ async fn parts_are_done_apart_and_brought_in_by_the_person() {
         "{fee}"
     );
     assert_eq!(git(&dir, &["worktree", "list"]).lines().count(), 1);
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_has_its_model_and_is_checked_and_reviewed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let dir = setup(&base, "");
+    let k = start(&base).await;
+    me(&k, &dir).await;
+    let q = json!({ "agent": "test", "root": dir, "team": true, "options": { "model": "big" } });
+    let c = call(&k, "ai.chat.start", q).await;
+    let chat = c["chat"].as_str().unwrap().to_owned();
+    // One word, so that its program has said what it offers.
+    call(&k, "ai.chat.send", json!({ "chat": chat, "text": "hello" })).await;
+    let nope = json!({ "goal": "x", "parts": [
+        { "name": "a", "title": "A", "brief": "x", "model": "huge" },
+    ] });
+    let (text, failed) = use_tool(&k, &chat, "propose_plan", nope).await;
+    assert!(failed && text.contains("Small, Big"), "{text}");
+
+    // The check of the Kotlin part fails at first and says what is missing;
+    // the Java part has a bug that only the reviewer sees.
+    let check =
+        "grep -q rate Vat.kt || { echo \"put $PWD/Vat.kt: class Vat(val rate: Int)\"; exit 3; }";
+    let handle = k.handle();
+    let args = json!({ "goal": "Tax and fees", "parts": [
+        { "name": "vat", "title": "Tax", "brief": "put Vat.kt: class Vat(val r: Int)",
+          "size": "small", "check": check },
+        { "name": "fee", "title": "Fees", "brief": "put Fee.java: class Fee { int BUG; }",
+          "size": "hard", "check": "nonsense" },
+        { "name": "bad", "title": "Never", "brief": "put Bad.kt: class Bad", "check": "echo no; exit 1" },
+    ] });
+    let q = json!({ "session": chat, "name": "propose_plan", "arguments": args });
+    let work =
+        tokio::spawn(async move { handle.plugins().invoke("ai.tools.call", q).await.unwrap() });
+    let q = wait_for("the plan", || async {
+        let q = call(&k, "ai.chat.questions", json!({ "chat": chat })).await;
+        q["questions"].as_array().unwrap().first().cloned()
+    })
+    .await;
+    let vat = seen(&k, "vat").await;
+    assert_eq!(vat["want"], json!({ "model": "small" }), "{vat}");
+    let fee = seen(&k, "fee").await;
+    assert_eq!(fee["want"], json!({ "model": "big" }), "{fee}");
+    let t = call(&k, "ai.swarm.list", json!({})).await;
+    assert_eq!(
+        t["teams"][0]["review"],
+        json!({ "agent": "test", "want": { "model": "big" } })
+    );
+    // The person has the last word on all of it.
+    let of = |more: Value| {
+        let mut q = json!({ "chat": chat });
+        q.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        q
+    };
+    let change = |more: Value| call(&k, "ai.swarm.change", of(more));
+    change(json!({ "part": "fee", "check": " ", "want": { "model": "small" } })).await;
+    let fee = seen(&k, "fee").await;
+    assert_eq!(
+        (&fee["check"], &fee["want"]["model"]),
+        (&Value::Null, &json!("small"))
+    );
+    let t = change(json!({ "reviewer": { "agent": "" } })).await;
+    assert_eq!(t["teams"][0]["review"], Value::Null);
+    let who = json!({ "reviewer": { "agent": "test", "want": { "model": "small" } } });
+    let t = change(who).await;
+    assert_eq!(t["teams"][0]["review"]["want"]["model"], "small");
+    let yes = json!({ "id": q["id"], "option": "allow_once" });
+    call(&k, "ai.chat.answer", yes).await;
+    work.await.unwrap();
+
+    let vat = stands(&k, "vat", "done").await;
+    assert_eq!(
+        (
+            &vat["checked"]["ok"],
+            &vat["reviewed"]["ok"],
+            &vat["rounds"]
+        ),
+        (&json!(true), &json!(true), &json!(1)),
+        "{vat}"
+    );
+    let fee = stands(&k, "fee", "done").await;
+    assert_eq!(fee["checked"], Value::Null);
+    assert_eq!(
+        (&fee["reviewed"]["ok"], &fee["rounds"]),
+        (&json!(true), &json!(1)),
+        "{fee}"
+    );
+    let b = fee["branch"].as_str().unwrap();
+    assert!(git(&dir, &["show", &format!("{b}:Fee.java")]).contains("fine"));
+    // What never passes is not sent back for ever.
+    let bad = stands(&k, "bad", "failed").await;
+    assert_eq!(
+        (&bad["rounds"], &bad["checked"]["said"]),
+        (&json!(2), &json!("no")),
+        "{bad}"
+    );
+    assert_eq!(
+        bad["reviewer"],
+        Value::Null,
+        "what does not work is not reviewed"
+    );
+    // The one session reviewed twice, and does not count as the part's own.
+    let l = call(&k, "ai.chat.list", json!({})).await;
+    let looks = l["chats"].as_array().unwrap().iter();
+    let looks: Vec<_> = looks
+        .filter(|c| c["title"].as_str().unwrap().starts_with("Review: Fees"))
+        .collect();
+    assert_eq!(looks.len(), 1);
+    assert_eq!(looks[0]["chat"], fee["reviewer"]);
+    let (text, _) = use_tool(&k, &chat, "get_result", json!({ "part": "vat" })).await;
+    assert!(
+        text.contains(": passed") && text.contains("Nothing to change"),
+        "{text}"
+    );
+
+    // A check that goes on is stopped with its part, and begins again with it.
+    let slow = json!([{ "name": "slow", "title": "Slow", "brief": "put Slow.kt: class Slow",
+        "check": "test -f ../go || sleep 60" }]);
+    plan(&k, &chat, slow, None, "allow_once").await;
+    wait_for("the check", || async {
+        (seen(&k, "slow").await["stage"] == "checks").then_some(())
+    })
+    .await;
+    let one = json!({ "chat": chat, "part": "slow" });
+    call(&k, "ai.swarm.stop", one.clone()).await;
+    let slow = stands(&k, "slow", "stopped").await;
+    let copy = PathBuf::from(slow["dir"].as_str().unwrap());
+    write(copy.parent().unwrap(), "go", "");
+    call(&k, "ai.swarm.go_on", one).await;
+    let slow = stands(&k, "slow", "done").await;
+    assert_eq!(slow["checked"]["ok"], true, "{slow}");
     k.shutdown().await.unwrap();
 }
 
@@ -261,21 +396,25 @@ async fn what_goes_wrong_is_said_and_a_restart_spends_nothing() {
     );
     let long = stands(&k, "long", "works").await;
     assert!(
-        err(&k, "ai.team.bring", json!({ "chat": chat, "part": "long" }))
-            .await
-            .contains("not done")
+        err(
+            &k,
+            "ai.swarm.bring",
+            json!({ "chat": chat, "part": "long" })
+        )
+        .await
+        .contains("not done")
     );
     // Both changed the same line: the person solves it, the branch stays.
     let bring = |part: &str| json!({ "chat": chat, "part": part });
-    call(&k, "ai.team.bring", bring("one")).await;
-    let r = call(&k, "ai.team.bring", bring("two")).await;
+    call(&k, "ai.swarm.bring", bring("one")).await;
+    let r = call(&k, "ai.swarm.bring", bring("two")).await;
     assert_eq!(r["stopped"], true, "{r}");
     let two = seen(&k, "two").await;
     assert_eq!(two["state"], "done");
     assert!(two["note"].as_str().unwrap().contains("conflicts"), "{two}");
     git(&dir, &["checkout", "--theirs", "Fee.java"]);
     git(&dir, &["commit", "-qam", "ABC-12: both"]);
-    call(&k, "ai.team.drop", bring("two")).await;
+    call(&k, "ai.swarm.drop", bring("two")).await;
     let copy = PathBuf::from(long["dir"].as_str().unwrap());
     write(&copy, "Half.kt", "class Half\n");
     k.shutdown().await.unwrap();
@@ -288,11 +427,11 @@ async fn what_goes_wrong_is_said_and_a_restart_spends_nothing() {
         "half a work is not thrown away"
     );
     let on = json!({ "chat": chat, "part": "long", "text": "Again: enough" });
-    call(&k, "ai.team.go_on", on).await;
+    call(&k, "ai.swarm.go_on", on).await;
     stands(&k, "long", "done").await;
 
     // Put away: the copy goes, the branch keeps all of it.
-    call(&k, "ai.team.drop", json!({ "chat": chat, "part": "long" })).await;
+    call(&k, "ai.swarm.drop", json!({ "chat": chat, "part": "long" })).await;
     assert!(!copy.exists());
     let half = format!("{}:Half.kt", long["branch"].as_str().unwrap());
     assert_eq!(git(&dir, &["show", &half]), "class Half\n");
@@ -300,7 +439,7 @@ async fn what_goes_wrong_is_said_and_a_restart_spends_nothing() {
     // Gone with its lead.
     call(&k, "ai.chat.end", json!({ "chat": chat })).await;
     assert_eq!(
-        call(&k, "ai.team.list", json!({})).await["teams"],
+        call(&k, "ai.swarm.list", json!({})).await["teams"],
         json!([])
     );
     assert_eq!(git(&dir, &["worktree", "list"]).lines().count(), 1);

@@ -32,7 +32,7 @@ import {
   valuesOf,
   withPieces,
 } from "../core/agentText";
-import { anewAt, tightest } from "../core/agentUsage";
+import { anewAt, nearing, tightest } from "../core/agentUsage";
 import { cutMiddle } from "../core/askAgent";
 import { fitInto } from "../core/attach";
 import { findQuote, ownEdit } from "../editor/agentCode";
@@ -478,4 +478,29 @@ it("says the folder of a file in a few words", () => {
   expect(shortFolder("pay/src/main/java/shop/Till.kt")).toBe("pay/…/shop");
   expect(shortFolder("pay/src/Till.kt")).toBe("pay/src");
   expect(shortFolder("Till.kt")).toBe("");
+});
+
+describe("what a tool said, and a limit that is near", () => {
+  it("takes the fence off when it is around all of it", async () => {
+    const { unfenced } = await import("../core/agentText");
+    expect(unfenced("```\nNo.\n```")).toBe("No.");
+    expect(unfenced("```console\nls\n```\n")).toBe("ls");
+    expect(unfenced("a\n```\nb\n```")).toBe("a\n```\nb\n```");
+    expect(unfenced("```\na\n```\nand\n```\nb\n```")).toContain("```\nand");
+  });
+  it("tells the limit that is most used, and only when it is near", () => {
+    const u = (...of: [string, number, string?][]) => ({
+      ...{ agent: "a", at: 0, says: true },
+      pools: [
+        {
+          ...{ id: "p", label: "Plan", note: null },
+          meters: of.map(([id, percent, state]) => ({ id, label: id, percent, state })),
+        },
+      ],
+    });
+    expect(nearing(u(["five", 79]), 0)).toBeUndefined();
+    expect(nearing(u(["five", 81], ["week", 84]), 0)?.meter.id).toBe("week");
+    expect(nearing(u(["five", 60, "warning"]), 0)?.gone).toBe(false);
+    expect(nearing(u(["five", 99], ["week", 90, "exceeded"]), 0)?.meter.id).toBe("week");
+  });
 });

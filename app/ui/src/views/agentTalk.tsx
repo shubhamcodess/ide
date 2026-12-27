@@ -48,7 +48,6 @@ import {
   talkTick,
   unqueue,
 } from "../core/agents";
-import { partOf, setLeads } from "../core/agentTeam";
 import {
   type Asked,
   type Did,
@@ -62,16 +61,18 @@ import {
   wantsTo,
   withPieces,
 } from "../core/agentText";
+import { anewAt, closed, closeNear, type Near, nearing, sayWhen, used } from "../core/agentUsage";
 import { readFiles } from "../core/attach";
 import { openSettings } from "../core/commands";
 import { dropTarget } from "../core/drag";
 import { isMac } from "../core/keymap";
 import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
-import { pickFolder } from "../core/os";
+import { openWeb, pickFolder } from "../core/os";
 import { openPicker } from "../core/palette";
 import { here } from "../core/places";
 import { call } from "../core/rpc";
+import { partOf, setLeads } from "../core/swarm";
 import { cursor } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
@@ -79,10 +80,10 @@ import { Select } from "../kit/Select";
 import { Memory, ModelPick, Modes } from "./agentChoice";
 import { LogChips } from "./agentLogs";
 import { AgentMark } from "./agentMark";
-import { TeamPlan } from "./agentTeam";
 import { StillRuns } from "./agentTerminal";
 import { PieceChip } from "./agentWith";
 import { fileKind } from "./fileKinds";
+import { SwarmPlan } from "./swarm";
 
 /** What the agent wants to do, and the answers it takes. */
 export function Question(props: { q: Asked; chat: string; agent: string }) {
@@ -109,14 +110,14 @@ export function Question(props: { q: Asked; chat: string; agent: string }) {
         <span>
           <span class="strong">{nameOf(props.agent)}</span>{" "}
           {props.q.plan
-            ? "wants help from others"
+            ? "has a plan for a swarm"
             : props.q.ours
               ? "wants to use this app"
               : wantsTo(step()?.tool)}
         </span>
       </p>
       <Show when={props.q.plan} fallback={<pre class="agent-ask-what selectable">{what()}</pre>}>
-        <TeamPlan chat={props.chat} title={props.q.title} />
+        <SwarmPlan chat={props.chat} title={props.q.title} />
       </Show>
       <div class="agent-ask-foot">
         <For each={list()}>
@@ -278,6 +279,62 @@ export function SendButton(props: {
         </button>
       </Show>
     </>
+  );
+}
+
+/** A limit is near or reached: what the account's own program tells of it, and no more. */
+function Nearly(props: { agent: string }) {
+  const [now, setNow] = createSignal(Date.now());
+  const t = setInterval(() => setNow(Date.now()), 60_000);
+  onCleanup(() => clearInterval(t));
+  const near = createMemo(() => {
+    const n = agentPrefs().usage ? nearing(used()[props.agent], now()) : undefined;
+    return n && !closed().includes(n.key) ? n : undefined;
+  });
+  const anew = () => {
+    const at = near() && anewAt((near() as Near).meter);
+    return at ? `Resets ${sayWhen(at, now())}` : "";
+  };
+  return (
+    <Show when={near()}>
+      {(n) => (
+        <div class="say-near" classList={{ gone: n().gone }} role="status">
+          <Icon name="gauge" size={14} />
+          <span class="strong">
+            {n().meter.label ?? n().pool.label ?? "Limit"}{" "}
+            {typeof n().meter.percent === "number"
+              ? `at ${Math.floor(n().meter.percent as number)} %`
+              : n().gone
+                ? "reached"
+                : "is near"}
+          </span>
+          <span class="meta grow truncate" title={n().pool.note ?? undefined}>
+            {[anew(), n().pool.note].filter(Boolean).join(". ")}
+          </span>
+          <Show when={n().pool.url}>
+            {(url) => (
+              <button
+                type="button"
+                class="btn sm"
+                title={`Open ${url()}`}
+                onClick={() => void openWeb(url())}
+              >
+                {n().pool.label ?? "See the usage"}
+              </button>
+            )}
+          </Show>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Close. It comes back when more is used"
+            aria-label="Close"
+            onClick={() => closeNear(n().key)}
+          >
+            <Icon name="close" size={12} />
+          </button>
+        </div>
+      )}
+    </Show>
   );
 }
 
@@ -543,7 +600,7 @@ export function Talk(props: { s?: Session }) {
         {(q, i) => (
           <div class="agent-next">
             <Icon name="clock" size={13} />
-            <span class="grow truncate">{newsIn(q) ? "It hears next what its team did" : q}</span>
+            <span class="grow truncate">{newsIn(q) ? "It hears next what its swarm did" : q}</span>
             <button
               type="button"
               class="icon-btn"
@@ -588,6 +645,7 @@ export function Talk(props: { s?: Session }) {
           void take(list);
         }}
       >
+        <Nearly agent={props.s?.agent ?? agent()?.id ?? ""} />
         <TalkBox
           top={
             <Show
@@ -737,23 +795,23 @@ export function Talk(props: { s?: Session }) {
           <Show when={(teamsOn() || leads()) && !(props.s && partOf(props.s.chat))}>
             <button
               type="button"
-              class="pick say-team"
+              class="pick say-swarm"
               classList={{ on: leads() }}
               aria-pressed={leads()}
               disabled={props.s?.running}
               title={
                 props.s?.running
-                  ? "It works; once it is done"
+                  ? `Swarm is ${leads() ? "on" : "off"}. You can switch it when the agent has finished answering.`
                   : leads()
-                    ? "It may hand parts of a big task to other agents, once you agree to the plan"
-                    : "Let it hand parts of a big task to other agents"
+                    ? "Swarm is on: for a big task the agent proposes a plan, and several agents do the parts at the same time. Nothing starts before you agree."
+                    : "Swarm: several agents share a big task. Switch it on, say the task, and agree to the plan."
               }
               onClick={() =>
                 props.s ? void setLeads(props.s.chat, !leads()) : setDraft("", { team: !leads() })
               }
             >
               <Icon name="team" size={13} />
-              <span class="truncate">Team</span>
+              <span class="truncate">Swarm</span>
             </button>
           </Show>
           <span class="grow" />

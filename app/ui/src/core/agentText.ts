@@ -163,11 +163,24 @@ export interface Session {
   rev: number;
 }
 
-const NEWS = "This is the IDE, not the person. News of your team:\n";
-/** What the app told the one that leads of its team, in place of the person. */
-export function newsIn(text: string): string | undefined {
-  if (!text.startsWith(NEWS)) return undefined;
-  return (text.slice(NEWS.length).split("\n\n")[0] ?? "").replace(/^- \S+ \((.*?)\) /gm, "$1 ");
+const IDE = "This is the IDE, not the person. ";
+const NEWS = /^News of your (?:team|swarm):\n/;
+/** What the app told an agent of a swarm in place of the person, for the person. */
+export function newsIn(whole: string): string | undefined {
+  if (!whole.startsWith(IDE)) return undefined;
+  const text = whole.slice(IDE.length);
+  if (text.startsWith("You review")) return "The app gave it the part to review";
+  if (text.startsWith("The agent worked on")) return "The part came back; it looks again";
+  if (text.startsWith("The check of")) {
+    const [, said] = text.split("The end of its output:\n\n");
+    return `Its check failed, so it goes on\n${said?.split("\n\nFind out why")[0] ?? ""}`.trim();
+  }
+  if (text.startsWith("Another agent reviewed")) {
+    const said = text.slice(text.indexOf("\n\n") + 2).split("\n\nMake those that")[0];
+    return `The reviewer asks for changes, so it goes on\n${said ?? ""}`.trim();
+  }
+  if (!NEWS.test(text)) return undefined;
+  return (text.replace(NEWS, "").split("\n\n")[0] ?? "").replace(/^- \S+ \((.*?)\) /gm, "$1 ");
 }
 
 /** What a session does now, or how it ended, in a word. */
@@ -262,6 +275,11 @@ export function cutWords(text: string): Word[] {
   }
   plain(rest);
   return out;
+}
+/** What came out of a tool, without the fence some programs put around all of it. */
+export function unfenced(text: string): string {
+  const m = /^\s*(`{3,})[^\n`]*\n([\s\S]*?)\n?\1[ \t]*\s*$/.exec(text);
+  return m && !(m[2] ?? "").includes(m[1] as string) ? (m[2] ?? "") : text;
 }
 /** Every folder it works in, the first one first. */
 export const rootsOf = (s: Pick<Session, "root" | "also">) => [s.root, ...(s.also ?? [])];

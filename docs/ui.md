@@ -109,10 +109,12 @@ way a person would be, never as magic:
   changed files. **The field** is one box: words, then a row with *add*, the choices as quiet words
   (`Select quiet`), and one filled button that sends or stops.
 - **A question stands above the field** where one types, with the agent's own answers as buttons.
-- **A team stands above the field too** (ADR-0115): first its plan, each part with its agent and a way to
-  leave it out; then one line for each part with its state in a word, what one does next as a button, the
-  rest behind the dots. Its copies of the project are not listed among the changes, and a part that is done
-  tells it there, not in a notice.
+- **A swarm stands above the field too** (ADR-0115, ADR-0116): first its plan, each part with its account
+  and model, its check and a way to leave it out, and one line for who reviews; then one line for each part
+  with its state in a word, what one does next as a button, the rest behind the dots. Its copies of the
+  project are not listed among the changes, and a part that is done tells it there, not in a notice.
+- **A limit that is near** is a strip on top of the box, on the same surface as the line below it (D-344):
+  only what the account's own program tells, with its own page as the button, and a way to close it.
 - **Talk in the code** is the same card as a comment (`.talk-card`), below the lines it is about.
 - **The halves** (ADR-0098): agents and code stand side by side, each put away by its own button in the
   title bar, never by one beside the conversation. The list of sessions has the surface of the panels, the

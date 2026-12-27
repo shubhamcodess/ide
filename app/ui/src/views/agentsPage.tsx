@@ -31,6 +31,7 @@ import { Select } from "../kit/Select";
 import { AgentCommit, AgentGit, AgentSuggest, AgentTerminal } from "./agentCommit";
 import { AgentHooks } from "./agentHooks";
 import { Group, Line, OnOff } from "./agentParts";
+import { AgentSwarm } from "./agentSwarm";
 import { AgentTools } from "./agentTools";
 import "./toolsPage.css";
 import "./agentsPage.css";
@@ -52,20 +53,6 @@ const MAY: [string, string, string][] = [
 /** The settings of the daemon that are one number. */
 const NUMBERS: [string, string, string, number, number][] = [
   ["ai.sessions.at_once", "Sessions at work at once", "The next ones wait for their turn.", 4, 1],
-  [
-    "ai.team.workers",
-    "Agents of a team at work at once",
-    "Each works in a copy of the project of its own.",
-    3,
-    1,
-  ],
-  [
-    "ai.team.minutes",
-    "Minutes a part of a team may take",
-    "Then it is stopped and you can go on with it. 0: no limit.",
-    60,
-    0,
-  ],
   ["ai.sessions.days", "Days a session is kept", "0 keeps them for ever.", 90, 0],
   [
     "ai.idle_minutes",
@@ -597,6 +584,7 @@ export function AgentsPage(props: {
       <AgentGit read={props.read} locked={props.locked} save={save} />
       <AgentSuggest read={props.read} locked={props.locked} save={save} />
       <AgentTerminal read={props.read} locked={props.locked} save={save} />
+      <AgentSwarm read={props.read} locked={props.locked} save={save} />
 
       <Group title="Window and editor">
         <For each={WINDOW}>

@@ -22,7 +22,6 @@ import {
   teamsOn,
   workShown,
 } from "./agentPrefs";
-import { partOf } from "./agentTeam";
 import {
   type Asked,
   type By,
@@ -51,6 +50,7 @@ import { inShell, openFile, showFile } from "./os";
 import { openPicker } from "./palette";
 import { call } from "./rpc";
 import { repoHere } from "./running";
+import { partOf } from "./swarm";
 import { openTool } from "./tools";
 
 export interface Account {

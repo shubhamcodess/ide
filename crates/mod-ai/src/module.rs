@@ -82,13 +82,13 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.cancel",
     "ai.chat.end",
     "ai.chat.list",
-    "ai.team.list",
-    "ai.team.switch",
-    "ai.team.change",
-    "ai.team.go_on",
-    "ai.team.stop",
-    "ai.team.bring",
-    "ai.team.drop",
+    "ai.swarm.list",
+    "ai.swarm.switch",
+    "ai.swarm.change",
+    "ai.swarm.go_on",
+    "ai.swarm.stop",
+    "ai.swarm.bring",
+    "ai.swarm.drop",
     "ai.commit.draft",
     "ai.commit.stop",
     "ai.git.plan",
@@ -445,14 +445,14 @@ struct PictureRef {
 }
 
 #[derive(Debug, Deserialize)]
-struct OptionsOf {
-    agent: String,
-    root: PathBuf,
+pub(crate) struct OptionsOf {
+    pub(crate) agent: String,
+    pub(crate) root: PathBuf,
     #[serde(default)]
-    want: std::collections::BTreeMap<String, Value>,
+    pub(crate) want: std::collections::BTreeMap<String, Value>,
     /// The program may be started to find out.
     #[serde(default)]
-    ask: bool,
+    pub(crate) ask: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -636,7 +636,7 @@ struct Configure {
 }
 
 impl Inner {
-    fn ctx(&self) -> Result<&ModuleContext, PluginError> {
+    pub(crate) fn ctx(&self) -> Result<&ModuleContext, PluginError> {
         self.ctx
             .get()
             .ok_or_else(|| fail("the AI module is not active"))
@@ -962,7 +962,11 @@ impl Inner {
 
     /// What a new session with an account offers: its models, modes and
     /// commands. From what is known, or, with `ask`, from the agent itself.
-    async fn options_of(&self, ctx: &ModuleContext, q: OptionsOf) -> Result<Value, PluginError> {
+    pub(crate) async fn options_of(
+        &self,
+        ctx: &ModuleContext,
+        q: OptionsOf,
+    ) -> Result<Value, PluginError> {
         let provider = Self::agent_provider(ctx, &q.agent)?;
         providers::check(ctx, &q.agent, provider.vendor)?;
         let root = canonical(&q.root)?;
@@ -2001,7 +2005,7 @@ impl Inner {
     /// The model for small questions: the value and its name. What the
     /// person or the organisation chose, else the quickest the account offers;
     /// `None` for the account's own choice.
-    async fn quick_model(
+    pub(crate) async fn quick_model(
         &self,
         ctx: &ModuleContext,
         by: &str,
@@ -2794,7 +2798,7 @@ impl Module for AiModule {
                     "ai.plan.*",
                     "ai.terminal.asked",
                     "ai.suggest.taken",
-                    "ai.team.changed",
+                    "ai.swarm.changed",
                 ]),
             },
         }
@@ -3209,16 +3213,16 @@ impl Module for AiModule {
                 Ok(json!({ "ended": inner.store.forget(&q.chat) }))
             }
             "ai.chat.list" => Ok(json!({ "chats": inner.store.list() })),
-            "ai.team.list" => Ok(inner.teams_shown()),
-            "ai.team.switch" => {
+            "ai.swarm.list" => Ok(inner.teams_shown()),
+            "ai.swarm.switch" => {
                 let q: TeamSwitch = params(p)?;
                 inner.team_switch(ctx, &q.chat, q.on)
             }
-            "ai.team.change" => inner.team_change(ctx, params(p)?).await,
-            "ai.team.go_on" => inner.team_go_on(ctx, &params(p)?).await,
-            "ai.team.stop" => inner.team_stop(ctx, &params(p)?),
-            "ai.team.bring" => inner.team_bring(ctx, &params(p)?).await,
-            "ai.team.drop" => inner.team_drop(ctx, &params(p)?).await,
+            "ai.swarm.change" => inner.team_change(ctx, params(p)?).await,
+            "ai.swarm.go_on" => inner.team_go_on(ctx, &params(p)?).await,
+            "ai.swarm.stop" => inner.team_stop(ctx, &params(p)?).await,
+            "ai.swarm.bring" => inner.team_bring(ctx, &params(p)?).await,
+            "ai.swarm.drop" => inner.team_drop(ctx, &params(p)?).await,
             "ai.commit.draft" => {
                 let d: Draft = params(p)?;
                 inner.draft(ctx, d).await
