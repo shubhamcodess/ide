@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { Changed } from "../editor/gitStatus";
-import { changeWord, groupsOf, staged } from "../views/changes";
+import { changeWord, groupsOf } from "../views/changes";
+import { staged } from "../views/commitBox";
 
 it("tells what is staged and what happened to a file", () => {
   const f = (index: string, worktree: string, more: Partial<Changed> = {}): Changed => ({

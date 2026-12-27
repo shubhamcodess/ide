@@ -688,6 +688,75 @@ struct RemoteP {
     confirm: bool,
     #[serde(default)]
     tag: Option<String>,
+    /// Asked by the app itself while the person works: never asks anything,
+    /// gives up soon, takes nothing away and leaves no trace in the history.
+    #[serde(default)]
+    quiet: bool,
+}
+
+/// Settings kept in the repository's own folder that make `git fetch` start a
+/// program. A folder that came from elsewhere may hold any of them.
+pub(crate) fn names_programs(repo: &Repo) -> R<bool> {
+    let ext = ["remote.origin.url", "remote.origin.pushurl"]
+        .iter()
+        .any(|k| {
+            repo.try_run(["config", "--get", k])
+                .ok()
+                .flatten()
+                .is_some_and(|u| u.trim_start().starts_with("ext::"))
+        });
+    Ok(ext
+        || repo
+            .try_run([
+                "config",
+                "--local",
+                "--includes",
+                "--name-only",
+                "--get-regexp",
+                r"^(core\.(sshcommand|gitproxy|askpass|fsmonitor|alternaterefscommand)|credential\..*helper|credential\.helper|remote\..*\.(uploadpack|vcs)|url\..*|protocol\..*)$",
+            ])?
+            .is_some_and(|l| !l.trim().is_empty()))
+}
+
+/// `git fetch` that nobody waits for.
+fn fetch_quietly(repo: &Repo, remote: &str) -> R<()> {
+    // The person's own way to call ssh stays theirs.
+    let own_ssh = std::env::var_os("GIT_SSH_COMMAND").is_some()
+        || repo
+            .try_run(["config", "--get", "core.sshCommand"])?
+            .is_some();
+    let ssh = std::ffi::OsString::from("ssh -o BatchMode=yes -o ConnectTimeout=10");
+    let never = std::ffi::OsString::from("never");
+    let mut env: Vec<(&str, &std::ffi::OsStr)> = vec![
+        ("GCM_INTERACTIVE", never.as_os_str()),
+        ("SSH_ASKPASS_REQUIRE", never.as_os_str()),
+    ];
+    if !own_ssh && !repo.has_key() {
+        env.push(("GIT_SSH_COMMAND", ssh.as_os_str()));
+    }
+    repo.exec(
+        [
+            "-c",
+            "http.lowSpeedLimit=1",
+            "-c",
+            "http.lowSpeedTime=15",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "fetch",
+            "--quiet",
+            "--no-recurse-submodules",
+            remote,
+        ],
+        &env,
+        None,
+    )?
+    .into_result()
+    .map_err(g)?;
+    Ok(())
 }
 
 fn remote_name(q: &RemoteP) -> R<String> {
@@ -738,6 +807,8 @@ fn remote_refs(repo: &Repo, remote: &str) -> R<Vec<String>> {
             &format!("refs/remotes/{remote}/"),
         ])?
         .lines()
+        // Another name of the default branch, not one more.
+        .filter(|l| !l.contains("/HEAD "))
         .map(str::to_owned)
         .collect())
 }
@@ -746,9 +817,13 @@ pub(crate) fn fetch(repo: &Repo, p: Value) -> R<Outcome> {
     let q: RemoteP = params(p)?;
     let remote = remote_name(&q)?;
     let before = remote_refs(repo, &remote)?;
-    repo.exec(["fetch", "--prune", "--quiet", &remote], &[], None)?
-        .into_result()
-        .map_err(g)?;
+    if q.quiet {
+        fetch_quietly(repo, &remote)?;
+    } else {
+        repo.exec(["fetch", "--prune", "--quiet", &remote], &[], None)?
+            .into_result()
+            .map_err(g)?;
+    }
     let after = remote_refs(repo, &remote)?;
     let changed = after.iter().filter(|r| !before.contains(r)).count()
         + before
@@ -759,7 +834,7 @@ pub(crate) fn fetch(repo: &Repo, p: Value) -> R<Outcome> {
             })
             .count();
     let reply = json!({ "remote": remote, "updated": changed });
-    if changed == 0 {
+    if changed == 0 || q.quiet {
         return Ok(Outcome::reply(reply));
     }
     Ok(Outcome::with(

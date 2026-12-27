@@ -170,6 +170,14 @@
 .topbar .branch-pick {
   max-width: calc(50vw - 100px - var(--frame-inset-left, 40px) - 120px);
 }
+/* The next step for the branch: pull, push, both, or commit */
+.topbar .next-step {
+  flex: none;
+  height: 24px;
+  margin-left: var(--sp-1);
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-2);
+}
 .run-pick .icon {
   flex: none;
 }

@@ -459,16 +459,19 @@ export async function remote<T>(
     refused(r, { root: params.root }, again);
     throw new Told(r.message);
   }
-  const found = (r as { access?: KeyBrief } | null)?.access;
-  if (found) {
-    keysChanged();
-    notify({
-      kind: "info",
-      text: `Signed in with ${found.name}: the key that can see this repository.`,
-      actions: [{ label: "Change", run: () => void pickKey({ root: params.root }) }],
-    });
-  }
+  foundKey(r, params.root);
   return r as T;
+}
+/** A key that was found by itself is told once. */
+export function foundKey(r: unknown, root: string) {
+  const found = (r as { access?: KeyBrief } | null)?.access;
+  if (!found) return;
+  keysChanged();
+  notify({
+    kind: "info",
+    text: `Signed in with ${found.name}: the key that can see this repository.`,
+    actions: [{ label: "Change", run: () => void pickKey({ root }) }],
+  });
 }
 
 /** What a key may do, in words; GitHub lists it only for classic tokens. */

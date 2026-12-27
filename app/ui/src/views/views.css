@@ -4200,23 +4200,160 @@ button.sv-place:hover {
   background: transparent;
   text-align: left;
 }
-.changes .space-head.on .strong {
-  color: var(--c-accent);
-}
 .commit-box {
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-5);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
   border-top: var(--line-w) solid var(--c-line);
+  container: commit / inline-size;
+}
+/* One frame, like the agents' box: the message, and joined below where it goes. */
+.commit-frame {
+  border: var(--line-w) solid var(--c-line);
+  border-radius: 10px;
   background: var(--c-panel);
 }
+.commit-in {
+  display: flex;
+  flex-direction: column;
+  margin: calc(-1 * var(--line-w));
+  border: var(--line-w) solid var(--c-line-strong);
+  border-radius: 10px;
+  background: var(--c-raised);
+  transition: border-color var(--dur) var(--ease);
+}
+.commit-in:focus-within {
+  border-color: var(--c-accent);
+}
 .commit-message {
-  height: auto;
-  padding: var(--sp-3) var(--sp-4);
+  width: 100%;
+  padding: var(--sp-4) var(--sp-5) var(--sp-2);
+  border: 0;
+  outline: 0;
+  background: transparent;
   font: var(--fs-3) / 1.5 var(--font-ui);
   color: var(--c-fg);
   resize: none;
+}
+.commit-message::placeholder {
+  color: var(--c-fg-3);
+}
+.commit-foot,
+.commit-tray {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 0 var(--sp-3) var(--sp-3);
+}
+.commit-foot > *,
+.commit-tray > * {
+  flex: none;
+}
+.commit-tray {
+  height: 32px;
+  padding: 0 var(--sp-4) 0 var(--sp-2);
+}
+.commit-foot > .grow,
+.commit-tray > .grow {
+  flex: 1 1 0;
+}
+.commit-tray > .commit-where {
+  flex: 0 1 auto;
+  gap: var(--sp-2);
+  min-width: 40px;
+  font-size: var(--fs-2);
+}
+.commit-where:disabled {
+  opacity: 1;
+}
+.commit-where > .strong {
+  flex: 0 1 auto;
+  margin-right: var(--sp-2);
+  color: var(--c-fg);
+}
+.commit-line {
+  min-height: 22px;
+  padding: 0 var(--sp-2);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+}
+.commit-who {
+  padding: 0 var(--sp-2);
+}
+.commit-who > .meta {
+  color: var(--c-fg-3);
+}
+/* The place of a tick where there is nothing to tick: the names stay in line. */
+.no-tick {
+  width: 14px;
+}
+@container commit (max-width: 300px) {
+  .commit-foot > .btn {
+    padding: 0 var(--sp-2);
+  }
+  .commit-foot {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+/* In the narrow panel the words come first, the buttons under them. */
+.changes .log-note {
+  flex-wrap: wrap;
+}
+.changes .log-note > .grow {
+  flex: 1 1 100%;
+}
+/* When the servers were asked */
+.sync-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 28px;
+  padding: 0 var(--sp-3) 0 var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+/* Branch and where it stands, under the project's name */
+.space-says {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: 0 var(--sp-5) var(--sp-3) calc(var(--sp-5) + 14px + var(--sp-3) + 12px);
+  background: var(--c-panel);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.changes .space-head.on,
+.changes .space-head.on + .space-says {
+  background: var(--c-accent-soft);
+}
+.copies {
+  padding: var(--sp-5) 0;
+}
+.copies > h3 {
+  margin: 0;
+  padding: 0 var(--sp-5) var(--sp-2);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  font-weight: var(--w-label);
+}
+.copy-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-5);
+}
+.copy-row > .icon,
+.copy-row > .btn {
+  flex: none;
+}
+.copy-row > .grow {
+  display: grid;
+  min-width: 0;
+  padding-left: var(--sp-2);
 }
 .commit-row {
   display: flex;
@@ -4226,17 +4363,17 @@ button.sv-place:hover {
 
 .change-branch {
   display: flex;
-  flex: 0 1 auto;
+  flex: none;
   gap: var(--sp-2);
   min-width: 0;
-  max-width: 60%;
+  max-width: 62%;
 }
-/* The repository's name stays whole; a long branch name gives way. */
-.changes .space-head .space-toggle {
-  flex: 1 0 auto;
-  max-width: 55%;
+/* The file's name is read first: its folder gives way. */
+.changes .change-name > .truncate:not(.meta) {
+  flex: 0 0 auto;
+  max-width: 100%;
 }
-.changes .space-head > :not(.change-branch):not(.space-toggle) {
+.changes .space-head > :not(.space-toggle) {
   flex: none;
 }
 .change-branch span {
@@ -4246,7 +4383,7 @@ button.sv-place:hover {
   display: grid;
   gap: var(--sp-1);
   margin: 0;
-  padding: 0;
+  padding: 0 var(--sp-5) var(--sp-3);
   color: var(--c-fg-2);
   font-size: var(--fs-2);
   list-style: none;
@@ -4259,9 +4396,6 @@ button.sv-place:hover {
 .commit-ways {
   width: 18px;
   margin-left: calc(-1 * var(--sp-2));
-}
-.commit-row.end {
-  justify-content: flex-end;
 }
 .commit-amend {
   display: flex;

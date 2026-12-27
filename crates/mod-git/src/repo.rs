@@ -192,6 +192,11 @@ impl Repo {
             .filter(|s| !s.is_empty()))
     }
 
+    /// Whether a certain SSH key was given to this repository's git.
+    pub(crate) fn has_key(&self) -> bool {
+        self.git.has_ssh_key()
+    }
+
     /// This worktree's private git directory.
     pub(crate) fn git_dir(&self) -> R<PathBuf> {
         Ok(PathBuf::from(

@@ -3288,6 +3288,7 @@ dependencies = [
  "core-secrets",
  "core-settings",
  "core-state",
+ "mod-toolchains",
  "plugin-sdk",
  "regex",
  "semver",

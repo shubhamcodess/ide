@@ -225,6 +225,12 @@ impl Git {
         self
     }
 
+    /// Whether [`Git::with_ssh_key`] named one.
+    #[must_use]
+    pub fn has_ssh_key(&self) -> bool {
+        self.ssh_key.is_some()
+    }
+
     fn command(&self, dir: Option<&Path>) -> Command {
         let mut cmd = Command::new(&self.program);
         if let Some(dir) = dir {

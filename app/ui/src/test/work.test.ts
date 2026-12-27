@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { movedOwners, newId, sharedBy } from "../core/identity";
 import { byDay, dayName, dayOf, shift } from "../core/work";
-import { fitted, ownWords } from "../views/changes";
+import { fitted, ownWords } from "../views/commitBox";
 
 const rule = (value: string, identity: string) => ({ scope: "org", value, identity });
 

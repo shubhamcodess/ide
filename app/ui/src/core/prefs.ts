@@ -9,6 +9,7 @@ import { marksFrom, setMarks, USUAL_MARKS } from "../editor/todos";
 import { type Appearance, applyTheme, loadAppearance, saveAppearance } from "../kit/theme";
 import { loadAgentPrefs } from "./agentPrefs";
 import { loadBookmarks } from "./bookmarks";
+import { loadSync } from "./gitNews";
 import { type Binding, overrides, type PresetId, preset, setKeymap } from "./keymap";
 import { notify } from "./notify";
 import { type Own, ownFrom, setOwn } from "./ownTemplates";
@@ -43,6 +44,7 @@ export async function loadPrefs() {
     if (said.length) setMarks(said);
     loadAgentPrefs((key) => read(s.effective, key));
     loadTools(read(s.effective, "ui.tools"));
+    loadSync(read(s.effective, "git.sync.minutes"), read(s.effective, "git.sync.way"));
     loadBar(read(s.effective, "ui.status_bar"));
     setOwn(ownFrom(read(s.effective, "editor.templates")));
     loadBookmarks(read(s.effective, "editor.bookmarks"));

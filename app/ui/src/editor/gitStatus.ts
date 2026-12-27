@@ -1,4 +1,5 @@
 /** What Git says about every repository of the workspace that has work in it. */
+import { createSignal } from "solid-js";
 import type { RepoState } from "../core/estate";
 import { call } from "../core/rpc";
 
@@ -16,18 +17,45 @@ export interface Status {
   ahead: number;
   behind: number;
   files: Changed[];
+  /** The commit that is checked out. */
+  head?: string | null;
+  /** A merge, a rebase… that is half way. */
+  state?: string | null;
+  stashes?: number;
+  /** Commits that are on the server were changed here. */
+  rewritten?: boolean;
+  /** The branch it follows is not on the server any more. */
+  gone?: boolean;
+  /** There is a server at all. */
+  remote?: boolean;
 }
 
 /** Files builds leave behind, when a repository does not ignore them. */
 export const BUILD = /(^|\/)(target|build|out|bin|dist|node_modules|\.gradle)\//;
 
+/** The folder of a pull request opened to read (ADR-0058). */
+export const COPY = /\.worktrees[\\/]pr-\d+[\\/]?$/;
+
+/** The clean ones of the last look: nothing to show, but their server may go on. */
+const [calm, setCalm] = createSignal<string[]>([]);
+
+export { calm };
+
 export async function workIn(w: { root: string; space?: string | null }): Promise<Status[]> {
   const found = w.space
     ? await call<{ repos: RepoState[] }>("repo.dashboard", { ws: w.space }, 60_000)
     : await call<{ repos: RepoState[] }>("repo.scan", { path: w.root }, 60_000);
-  const busy = found.repos
-    .flatMap((r) => r.worktrees)
-    .filter((c) => c.status.dirty || c.status.ahead || c.status.unpushed);
+  const all = found.repos.flatMap((r) => r.worktrees);
+  const busy = all.filter(
+    ({ status: s, path }) =>
+      s.dirty || s.ahead || s.behind || s.unpushed || (s.exists !== false && COPY.test(path)),
+  );
+  const paths = new Set(busy.map((c) => c.path));
+  setCalm(
+    all
+      .filter((c) => c.status.exists !== false && !c.status.error && !paths.has(c.path))
+      .map((c) => c.path),
+  );
   return Promise.all(busy.map((c) => call<Status>("git.status", { root: c.path })));
 }
 

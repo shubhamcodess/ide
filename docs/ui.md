@@ -130,6 +130,10 @@ way a person would be, never as magic:
 - **What a session changed** is a card of the same look over the box. One file is one row with *Undo* and
   *Keep* in words; several have a line above with *Undo all* and *Keep all*, and each its two signs, always
   in sight: what decides over a file never waits for the pointer. New and deleted are said in a word.
+- **Changes** has one head for each project: name, the one next step with the server as a button, more behind
+  the dots; below, branch and where it stands in words. The project one is in is tinted. The commit box is one
+  frame like the agents' box, with project and branch in the strip below and a line above that says what to do
+  from here. Pull requests opened to read are a group of their own at the end.
 - **How much is used** is a thin bar in the status line and a ring with its number below the box: accent, from 80 % warning,
   red when it is gone, always with its number in words on a click, one tab for each account. No figure when the program tells none.
 

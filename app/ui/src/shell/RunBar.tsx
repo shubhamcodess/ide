@@ -3,9 +3,10 @@
  * every Git action, and what it runs, with Run, Debug and Stop (IntelliJ has
  * them in the same place). They follow the file that is open.
  */
-import { createEffect, createSignal, on, Show } from "solid-js";
-import { remote, Told } from "../core/access";
+import { createEffect, on, onCleanup, Show } from "solid-js";
 import { runCommand } from "../core/commands";
+import { doingOf, followNews, gitHere, setGitHere } from "../core/gitNews";
+import { nextStep, work } from "../core/gitNext";
 import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -44,8 +45,6 @@ import type { Status } from "../editor/gitStatus";
 import { activeFile, gitTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { iconFor, keyWords, lookOf, RunPanel } from "./RunPanel";
-
-const [branch, setBranch] = createSignal<Status | null>(null);
 
 /** Where a menu opens: under the button that asked. */
 const under = (e: MouseEvent, items: MenuEntry[]) => {
@@ -232,104 +231,84 @@ export function RunBar() {
   );
 }
 
+/** The one thing to do next for the branch, in one click: pull, push, both, or commit. */
+function NextStep(props: { at: Status }) {
+  const step = () => nextStep(props.at);
+  const loose = () => (reviewOf(props.at.root) || props.at.state ? 0 : work(props.at).length);
+  const now = () => doingOf(props.at.root);
+  return (
+    <Show
+      when={step() || now()}
+      fallback={
+        <Show when={loose()}>
+          <button
+            type="button"
+            class="btn ghost next-step"
+            title={`${loose()} changed ${loose() === 1 ? "file" : "files"}: commit them`}
+            onClick={() => runCommand("git.changes")}
+          >
+            Commit <span class="num fg3">{loose()}</span>
+          </button>
+        </Show>
+      }
+    >
+      <button
+        type="button"
+        class="btn next-step"
+        disabled={!!now()}
+        title={step()?.title}
+        onClick={async () => {
+          const s = step();
+          const { root } = props.at;
+          if (s) (await import("../core/gitSync")).takeStep(root, s.do);
+        }}
+      >
+        {now() || step()?.label}
+      </button>
+    </Show>
+  );
+}
+
 /** The branch of the open file's repository; a click gives every Git action for it. */
 export function BranchButton() {
   createEffect(
     on([activeFile, repoHere, gitTick], async ([f, r]) => {
       const at = f ? `${f.root.replace(/[\\/]+$/, "")}/${f.path}` : r ? `${r.root}/_` : "";
-      if (!at) return setBranch(null);
+      if (!at) return setGitHere(null);
       const h = await headOf(at).catch(() => null);
       const s = h?.repo
         ? await call<Status>("git.status", { root: h.repo.root }).catch(() => null)
         : null;
       if (activeFile() !== f) return;
-      setBranch(s && h?.repo ? { ...s, root: h.repo.root } : null);
+      setGitHere(s && h?.repo ? { ...s, root: h.repo.root } : null);
     }),
   );
-  const talk = async (cmd: string, root: string, done: string): Promise<void> => {
-    try {
-      await remote(cmd, { root }, () => void talk(cmd, root, done));
-      notify({ kind: "success", text: done });
-    } catch (e) {
-      // A refused key has told its own repairs.
-      if (!(e instanceof Told)) notify({ kind: "error", text: message(e) });
-    }
-  };
-  const menu = (e: MouseEvent, b: Status) => {
-    const { root } = b;
-    const name = repoName(root);
-    under(e, [
-      { label: name, heading: true },
-      {
-        label: "Branches…",
-        run: async () => (await import("../editor/branches")).openBranches(root),
-      },
-      {
-        label: "New branch…",
-        run: async () => (await import("../editor/branches")).newBranch(root),
-      },
-      "-",
-      {
-        label: "Get news (fetch)",
-        run: () => void talk("git.fetch", root, `The news of ${name} is here.`),
-      },
-      {
-        label: "Pull",
-        meta: b.behind ? `${b.behind} behind` : undefined,
-        disabled: !b.upstream,
-        reason: "This branch is not on the server yet.",
-        run: () => void talk("git.pull", root, `${name} is up to date.`),
-      },
-      {
-        label: "Commit and push…",
-        meta: [
-          b.files.length ? `${b.files.length} changed` : "",
-          b.ahead ? `${b.ahead} to push` : "",
-        ]
-          .filter(Boolean)
-          .join(", "),
-        run: () => runCommand("git.changes"),
-      },
-      "-",
-      {
-        label: "Log",
-        run: async () => (await import("../editor/branches")).openLog(root),
-      },
-      { label: "Stashes, tags, worktrees", run: () => runCommand("git.page") },
-      { label: "Pull requests", run: () => runCommand("pulls.list") },
-      {
-        label: "New pull request…",
-        run: async () => (await import("../core/newPull")).openNewPull(root, b.branch ?? undefined),
-      },
-      {
-        label: "Undo a Git action…",
-        run: async () => (await import("../editor/gitActions")).openUndoList(root),
-      },
-    ]);
+  onCleanup(followNews());
+  const menu = async (e: MouseEvent, b: Status) => {
+    const button = e.currentTarget as HTMLElement;
+    const { gitMenu } = await import("../core/gitSync");
+    const r = button.getBoundingClientRect();
+    openContextMenu(r.left, r.bottom + 4, gitMenu(b, { commit: () => runCommand("git.changes") }));
   };
   return (
-    <Show when={branch()}>
+    <Show when={gitHere()}>
       {(b) => (
-        <button
-          type="button"
-          class="btn ghost run-pick branch-pick"
-          title={`${repoName(b().root)} is on ${b().branch ?? "no branch"}: Git actions`}
-          onClick={(e) => menu(e, b())}
-        >
-          <span class="truncate fg2">{repoName(b().root)}</span>
-          <Icon name="branch" size={13} />
-          <span class="truncate mono">
-            {b().branch ?? (reviewOf(b().root) ? `#${reviewOf(b().root)?.number}` : "no branch")}
-          </span>
-          <Show when={b().behind || b().ahead}>
-            <span class="meta num">
-              {[b().behind ? `↓${b().behind}` : "", b().ahead ? `↑${b().ahead}` : ""]
-                .filter(Boolean)
-                .join(" ")}
+        <>
+          <button
+            type="button"
+            class="btn ghost run-pick branch-pick"
+            title={`${repoName(b().root)} is on ${b().branch ?? "no branch"}: Git actions`}
+            onClick={(e) => void menu(e, b())}
+          >
+            <span class="truncate fg2">{repoName(b().root)}</span>
+            <Icon name="branch" size={13} />
+            <span class="truncate mono">
+              {b().branch ?? (reviewOf(b().root) ? `#${reviewOf(b().root)?.number}` : "no branch")}
             </span>
-          </Show>
-          <Icon name="chevron" size={12} />
-        </button>
+            <Icon name="chevron" size={12} />
+          </button>
+          <NextStep at={b()} />
+        </>
       )}
     </Show>
   );

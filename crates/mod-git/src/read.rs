@@ -38,6 +38,8 @@ pub(crate) struct Status {
     pub(crate) upstream: Option<String>,
     pub(crate) ahead: u32,
     pub(crate) behind: u32,
+    /// It follows a branch that is not on the server any more.
+    pub(crate) gone: bool,
     pub(crate) files: Vec<StatusFile>,
 }
 
@@ -56,8 +58,12 @@ pub(crate) fn parse_status(out: &str) -> Status {
             match k {
                 "branch.oid" if v != "(initial)" => st.head = Some(v.to_owned()),
                 "branch.head" if v != "(detached)" => st.branch = Some(v.to_owned()),
-                "branch.upstream" => st.upstream = Some(v.to_owned()),
+                "branch.upstream" => {
+                    st.upstream = Some(v.to_owned());
+                    st.gone = true;
+                }
                 "branch.ab" => {
+                    st.gone = false;
                     for part in v.split(' ') {
                         if let Some(n) = part.strip_prefix('+') {
                             st.ahead = n.parse().unwrap_or(0);
@@ -165,8 +171,49 @@ pub(crate) fn status(repo: &Repo) -> R<Value> {
             json!(st.files.iter().filter(|f| f.conflicted).count()),
         );
         map.insert("stashes".into(), json!(stashes));
+        map.insert("rewritten".into(), json!(rewritten(repo, &st)?));
+        // Only asked when there is nowhere to push to yet.
+        let remote = st.upstream.is_some()
+            || repo
+                .try_run(["remote"])?
+                .is_some_and(|r| !r.trim().is_empty());
+        map.insert("remote".into(), json!(remote));
     }
     Ok(v)
+}
+
+/// Whether the newest commit of the server was made here, on this branch: the
+/// person changed commits that were pushed, and nobody added to them since.
+/// One that came by a pull does not count: it is somebody else's work.
+fn rewritten(repo: &Repo, st: &Status) -> R<bool> {
+    let (Some(branch), Some(upstream)) = (&st.branch, &st.upstream) else {
+        return Ok(false);
+    };
+    if st.ahead == 0 || st.behind == 0 {
+        return Ok(false);
+    }
+    let Some(theirs) = repo.sha(&format!("refs/remotes/{upstream}"))? else {
+        return Ok(false);
+    };
+    Ok(repo
+        .try_run([
+            "log",
+            "-g",
+            "--format=%H %gs",
+            &format!("refs/heads/{branch}"),
+            "--",
+        ])?
+        .is_some_and(|l| {
+            l.lines()
+                .filter_map(|l| l.split_once(' '))
+                .any(|(sha, did)| {
+                    sha == theirs
+                        && (did.starts_with("commit")
+                        || did.starts_with("rebase")
+                        // One's own, put on top by a pull; a plain pull brings others'.
+                        || (did.starts_with("pull") && did.contains("(finish)")))
+                })
+        }))
 }
 
 /// One commit of the log.

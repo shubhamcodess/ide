@@ -14,76 +14,36 @@ import {
   onMount,
   Show,
 } from "solid-js";
-import { failed, keysTick, type RepoAccess, remote } from "../core/access";
-import { commitAgent, used } from "../core/agentPrefs";
-import { openAccounts, openSettings } from "../core/commands";
-import { NOBODY, stopWriting, type Writer, writersFor } from "../core/commitAgent";
-import { type IdCheck, idTick, setIdTick, whoText } from "../core/identity";
-import { openView, ws } from "../core/layout";
+import { failed } from "../core/access";
+import { ago } from "../core/estate";
+import { ask, askDue, askedOf, doingOf, gitHere, LOOKED_AFTER } from "../core/gitNews";
+import { nextStep, standing } from "../core/gitNext";
+import { gitMenu, takeStep } from "../core/gitSync";
+import { openFolder, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
-import { openNewPull } from "../core/newPull";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
 import { createRead } from "../core/read";
+import { reviewFor, reviewOf } from "../core/review";
+import { removeCopy, busy as removing } from "../core/reviewWork";
 import { call } from "../core/rpc";
 import { openBranches, short } from "../editor/branches";
 import { compareWithHead } from "../editor/compare";
-import { startWork } from "../editor/gitActions";
-import { BUILD, type Changed, type Status, workIn } from "../editor/gitStatus";
+import { BUILD, type Changed, COPY, calm, type Status, workIn } from "../editor/gitStatus";
 import { openConflicts } from "../editor/replay";
 import { filesTick, gitTick, setFilesTick, setGitTick } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
 import { Rows } from "../kit/Rows";
+import { CommitBox, staged } from "./commitBox";
 import { fileKind } from "./fileKinds";
 import { HalfDoneAt } from "./halfDone";
 
-interface Problem {
-  level: "error" | "warning";
-  message: string;
-}
-/** The words of a title without the ticket in front, which the rules put there again. */
-export const ownWords = (message: string) =>
-  (message.trim().split("\n")[0] ?? "").replace(/^\[?[A-Z][A-Z0-9]*-\d+\]?[\s:–-]*/, "").trim();
-
-interface Drafted {
-  message: string;
-  title: string;
-  trailers: string[];
-  note?: string;
-  /** The person did not want to wait. */
-  stopped?: boolean;
-  summary_source?: string;
-}
-/** The drafted title over the person's own text, with the trailers that the rules want. */
-export function fitted(before: string, d: Omit<Drafted, "note">): string {
-  const own = before.trim().split("\n").slice(1).join("\n").trim();
-  if (!own) return d.message.trim();
-  const missing = d.trailers.filter((t) => !own.includes(t));
-  // Trailers are one block: a new one joins those that are there.
-  const block = /(^|\n\n)([\w-]+: .+\n?)+$/.test(own);
-  return (
-    [d.title, own].join("\n\n") +
-    (missing.length ? (block ? "\n" : "\n\n") : "") +
-    missing.join("\n")
-  );
-}
-
 interface Reply {
-  protected?: string;
   seq?: number;
-  subject?: string;
-  blocked?: string;
-  problems?: Problem[];
   confirm_required?: boolean;
-  reason?: string;
-  will_lose?: { path: string }[];
 }
-
-/** How much of a file is staged: all, none, or part of it. */
-export const staged = (f: Changed): "all" | "none" | "part" =>
-  f.untracked || f.index === "." ? "none" : f.worktree === "." ? "all" : "part";
 
 const WORD: Record<string, string> = {
   A: "added",
@@ -123,24 +83,114 @@ export function groupsOf(files: Changed[]): Group[] {
 
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+const within = (folder: string, root: string) =>
+  `${root}/`.startsWith(`${folder.replace(/[\\/]+$/, "")}/`);
+
+/** What to do with the server for one project, in one click. */
+function Step(props: { at: Status; busy: string }) {
+  const now = () => doingOf(props.at.root);
+  return (
+    <Show
+      when={nextStep(props.at)}
+      fallback={<Show when={now()}>{(w) => <span class="meta">{w()}</span>}</Show>}
+    >
+      {(s) => (
+        <button
+          type="button"
+          class="btn sm"
+          disabled={!!now() || !!props.busy}
+          title={s().title}
+          onClick={() => takeStep(props.at.root, s().do)}
+        >
+          {now() || s().label}
+        </button>
+      )}
+    </Show>
+  );
+}
+
 export function Changes() {
   const [repos, { refetch, mutate }] = createRead(() => {
     const w = ws();
     return w?.root ? { root: w.root, space: w.space, tick: gitTick() } : null;
   }, workIn);
   const [picked, setPicked] = createSignal("");
-  const [message, setMessage] = createSignal("");
   const [busy, setBusy] = createSignal("");
-  const [amend, setAmend] = createSignal(false);
   /** Open or closed, as the person left it; build output starts closed. */
   const [folds, setFolds] = createSignal<Record<string, boolean>>({});
   const isOpen = (key: string, otherwise = true) => folds()[key] ?? otherwise;
   const fold = (key: string, otherwise = true) =>
     setFolds({ ...folds(), [key]: !isOpen(key, otherwise) });
-  const current = createMemo(
-    () => (repos.latest ?? []).find((r) => r.root === picked()) ?? repos.latest?.[0],
-  );
-  const ready = () => (current()?.files ?? []).filter((f) => staged(f) !== "none").length;
+  const all = createMemo((): Status[] => {
+    const list = repos.latest ?? [];
+    // The project one works in is there also when nothing in it is waiting.
+    const here = gitHere();
+    const root = ws()?.root;
+    return here && root && within(root, here.root) && !list.some((r) => r.root === here.root)
+      ? [here, ...list]
+      : list;
+  });
+  /** A pull request opened to read: a folder of its own that holds nothing of one's own. */
+  const copyOf = (r: Status) => {
+    const p = COPY.test(r.root) ? reviewOf(r.root) : undefined;
+    return p && !r.files.length && !r.branch && r.head === p.head ? p : undefined;
+  };
+  const projects = () => all().filter((r) => !copyOf(r));
+  const copies = () =>
+    all().flatMap((r) => {
+      const p = copyOf(r);
+      return p ? [{ root: r.root, p }] : [];
+    });
+  createEffect(() => {
+    for (const r of all()) if (COPY.test(r.root)) void reviewFor(r.root);
+  });
+  const current = createMemo(() => {
+    const list = projects();
+    const at = (root?: string) => list.find((r) => r.root === root);
+    return at(picked()) ?? at(gitHere()?.root) ?? list.find((r) => r.files.length) ?? list[0];
+  });
+  // While the panel is looked at, the servers of what it lists are asked now and then.
+  const looked = () => [
+    ...served(),
+    ...calm()
+      .slice(0, LOOKED_AFTER)
+      .map((root) => ({ root, upstream: "any" })),
+  ];
+  createEffect(() => void askDue(looked()));
+  const [clock, setClock] = createSignal(Date.now());
+  const timer = setInterval(() => {
+    setClock(Date.now());
+    void askDue(looked());
+  }, 30_000);
+  onCleanup(() => clearInterval(timer));
+  const [asking, setAsking] = createSignal(false);
+  const served = () => projects().filter((r) => r.upstream);
+  const askAll = async () => {
+    setAsking(true);
+    // A few at a time: each is a program and a connection.
+    const left = [...served().map((r) => r.root), ...calm()];
+    const next = async (): Promise<void> => {
+      const root = left.shift();
+      if (!root) return;
+      await ask(root);
+      await next();
+    };
+    await Promise.all([next(), next(), next()]);
+    setAsking(false);
+    setClock(Date.now());
+    setGitTick(gitTick() + 1);
+  };
+  /** When the servers were asked, or which of them did not answer. */
+  const news = () => {
+    if (asking()) return "Asking the servers…";
+    const list = served().map((r) => ({ name: short(r.root), a: askedOf(r.root) }));
+    const mute = list.filter((x) => x.a?.failed).map((x) => x.name);
+    if (mute.length)
+      return `No answer from the server of ${mute[0]}${mute.length > 1 ? ` and ${mute.length - 1} more` : ""}`;
+    const times = list.flatMap((x) => (x.a ? [x.a.at] : []));
+    if (!times.length || times.length < list.length) return "Servers not asked yet";
+    return `Servers asked ${ago(Math.min(...times) / 1000, Math.max(clock(), Date.now()))}`;
+  };
 
   onMount(() => {
     const again = () => void refetch();
@@ -223,245 +273,26 @@ export function Changes() {
       ],
     });
   };
-  /** The branch rules ask before work goes straight to this branch. */
-  const askProtected = (r: Status, verb: string, go: () => void) =>
-    openPicker({
-      title: `${verb} straight on ${r.branch}?`,
-      placeholder: "The branch rules protect it",
-      items: () => [
-        {
-          id: "work",
-          label: "Start a branch for this work",
-          description: "your changes come along",
-          icon: "branch",
-          run: () => void startWork(r.root, true),
-        },
-        { id: "go", label: `${verb} on ${r.branch} anyway`, icon: "check", run: go },
-      ],
-    });
-  // What the key may do is known before the push; asked quietly, and again when keys change.
-  const [access] = createRead(
-    () => ({ root: current()?.root, tick: keysTick() }),
-    async (q) =>
-      q.root
-        ? {
-            root: q.root,
-            ...(await call<RepoAccess>("access.repo", { root: q.root, quiet: true }, 30_000)),
-          }
-        : null,
-  );
-  const mayNot = (r: Status) => {
-    const a = access.error ? null : access.latest;
-    return a?.root === r.root && a.push === false ? a.why : null;
-  };
-  const push = async (r: Status, sure = false) => {
-    const done = await remote<Reply>(
-      "git.push",
-      { root: r.root, protected_ok: sure },
-      () => void run("Pushing…", () => push(r, sure)),
-    );
-    if (done.protected) {
-      askProtected(r, "Push", () => void run("Pushing…", () => push(r, true)));
-      return;
-    }
-    const branch = r.branch;
-    notify({
-      kind: "success",
-      text: `Pushed ${branch}.`,
-      actions: branch
-        ? [{ label: "Pull request…", run: () => openNewPull(r.root, branch) }]
-        : undefined,
-    });
-  };
-  /** The last commit takes the ticked files and this message; its message is there to start from. */
-  const setAmending = async (r: Status, on: boolean) => {
-    setAmend(on);
-    const last = await call<{ message: string }>("git.show", { root: r.root, context: 0 })
-      .then((s) => s.message)
-      .catch(() => "");
-    if (on && !message().trim()) setMessage(last);
-    else if (!on && message().trim() === last.trim()) setMessage("");
-  };
-  // Whose name the commit gets, known before it is made.
-  const [who] = createRead(
-    () => ({ root: current()?.root, tick: idTick(), git: gitTick() }),
-    async (q) => (q.root ? await call<IdCheck>("git.identity.check", { root: q.root }) : null),
-  );
-  const author = () => {
-    const w = who.error ? null : who.latest;
-    return w && w.root === current()?.root ? w : null;
-  };
-  // The rules are asked while the message is written, a moment after the last key.
-  const [found, setFound] = createSignal<{ of: string; ok: boolean; problems: Problem[] } | null>(
-    null,
-  );
-  const asked = () => `${current()?.root ?? ""}\n${current()?.branch ?? ""}\n${message()}`;
-  createEffect(() => {
-    const of = asked();
-    const root = current()?.root;
-    const said = message().trim();
-    if (!root || !said) return void setFound(null);
-    const wait = setTimeout(() => {
-      call<{ ok: boolean; problems: Problem[] }>("git.commit_validate", { root, message: said })
-        .then((r) => of === asked() && setFound({ of, ...r }))
-        // A rule file that cannot be read is told when committing.
-        .catch(() => of === asked() && setFound(null));
-    }, 300);
-    onCleanup(() => clearTimeout(wait));
-  });
-  // Who can write a message here; the first one does unless another is picked.
-  const [writers] = createRead(
-    () => ({ root: current()?.root, set: commitAgent(), used: used() }),
-    async (q) => (q.root ? await writersFor(q.root).catch((): Writer[] => []) : []),
-  );
-  const writer = () =>
-    commitAgent() === NOBODY || writers.error ? undefined : writers.latest?.[0];
-  const [writing, setWriting] = createSignal("");
-  /** An agent writes the message from the staged files; what is there is its beginning. */
-  const write = (r: Status, by: Writer) => {
-    const before = message();
-    return run("Writing a message…", async () => {
-      setWriting(r.root);
-      try {
-        const d = await call<Drafted>(
-          "ai.commit.draft",
-          { root: r.root, agent: by.id, begun: before.trim() || undefined },
-          300_000,
-        );
-        if (d.stopped) return;
-        const now = d.message.trim();
-        const use = () => setMessage(now);
-        // Typed on, or another repository by now: what is there stays.
-        if (current()?.root !== r.root) return;
-        if (message() !== before) {
-          notify({
-            kind: "info",
-            text: `${by.name} has a message: ${d.title}`,
-            actions: [{ label: "Use it", run: use }],
-          });
-          return;
-        }
-        // Without the agent only the rules spoke: one's own words are better.
-        if (d.summary_source !== "agent" && before.trim()) {
-          if (d.note) notify({ kind: "error", text: d.note });
-          return;
-        }
-        use();
-        if (d.note) notify({ kind: "info", text: d.note });
-        else if (before.trim())
-          notify({
-            kind: "info",
-            text: "The message is written anew.",
-            actions: [{ label: "Put mine back", run: () => setMessage(before) }],
-          });
-      } finally {
-        setWriting("");
-      }
-    });
-  };
-  const waysToWrite = (r: Status, el: HTMLElement) => {
-    const at = el.getBoundingClientRect();
-    openContextMenu(
-      at.left,
-      at.bottom + 3,
-      [
-        ...(writers.latest ?? []).map((w) => ({
-          label: `${message().trim() ? "Write anew" : "Write"} with ${w.name}`,
-          run: () => void write(r, w),
-        })),
-        {
-          label: message().trim()
-            ? "Fit my words to the commit rules"
-            : "Fill in from the commit rules",
-          run: () => void draft(r),
-        },
-        "-",
-        { label: "How messages are written…", run: () => openSettings("Agents") },
-      ],
-      { back: el, above: at.top - 3 },
-    );
-  };
-  /** A first message from the branch, the staged files and the rules; own words stay in it. */
-  const draft = (r: Status) => {
-    const before = message();
-    return run("Writing a message…", async () => {
-      const d = await call<Drafted>(
-        "ai.commit.draft",
-        { root: r.root, summary: ownWords(before) || undefined },
-        180_000,
-      );
-      // Typed on, or another repository by now: what is there stays.
-      if (message() !== before || current()?.root !== r.root) return;
-      const now = fitted(before, d);
-      setMessage(now);
-      if (before.trim() && before.trim() !== now)
-        notify({
-          kind: "info",
-          text: "The message follows the rules now.",
-          actions: [{ label: "Put mine back", run: () => setMessage(before) }],
-        });
-      else if (d.note) notify({ kind: "info", text: d.note });
-    });
-  };
-  const canCommit = () => !busy() && !!message().trim() && (ready() > 0 || amend());
-  const commit = (r: Status, andPush: boolean, confirm = false, sure = false): Promise<boolean> =>
-    run(andPush ? "Committing and pushing…" : "Committing…", async () => {
-      const amending = amend();
-      const done = await call<Reply>("git.commit", {
-        root: r.root,
-        message: message().trim(),
-        amend: amending,
-        confirm,
-        protected_ok: sure,
-      });
-      if (done.protected) {
-        askProtected(r, "Commit", () => void commit(r, andPush, confirm, true));
-        return;
-      }
-      if (done.confirm_required) {
-        openPicker({
-          title: "Change a commit that is already pushed?",
-          placeholder: "Others may have it: the next push has to replace it",
-          items: () => [
-            {
-              id: "go",
-              label: "Amend it anyway",
-              description: "can be undone from the notice",
-              run: () => void commit(r, false, true, sure),
-            },
-          ],
-        });
-        return;
-      }
-      if (done.blocked) {
-        const why = (done.problems ?? []).map((p) => p.message).filter(Boolean);
-        throw new Error(`Not committed: ${why.join("; ") || "the commit rules refuse it"}`);
-      }
-      setMessage("");
-      setAmend(false);
-      notify({
-        kind: "success",
-        text: `${amending ? "Amended" : "Committed"} “${done.subject ?? ""}”.`,
-        actions: done.seq
-          ? [
-              {
-                label: "Undo",
-                run: () =>
-                  void run("", async () => {
-                    await call("git.undo", { root: r.root, seq: done.seq });
-                  }),
-              },
-            ]
-          : undefined,
-      });
-      if (andPush) await push(r, sure);
-    });
-
   return (
     <div class="home changes">
+      <Show when={served().length || calm().length}>
+        <div class="sync-bar">
+          <span class="meta truncate grow">{news()}</span>
+          <button
+            type="button"
+            class="icon-btn"
+            title="See what is new on the servers now"
+            aria-label="See what is new on the servers"
+            disabled={asking()}
+            onClick={() => void askAll()}
+          >
+            <Icon name="reload" size={13} />
+          </button>
+        </div>
+      </Show>
       <div class="scroll grow">
         <Rows
-          each={repos.latest ?? []}
+          each={projects()}
           by={(r) => r.root}
           fallback={
             <div class="view-empty">
@@ -471,8 +302,11 @@ export function Changes() {
         >
           {(r) => (
             <section class="space">
-              <div class="space-head" classList={{ on: current()?.root === r().root }}>
-                <Show when={sources(r()).length}>
+              <div
+                class="space-head"
+                classList={{ on: projects().length > 1 && current()?.root === r().root }}
+              >
+                <Show when={sources(r()).length} fallback={<span class="no-tick" />}>
                   <input
                     type="checkbox"
                     aria-label="Stage all"
@@ -499,6 +333,23 @@ export function Changes() {
                     <span class="meta num">{r().files.length}</span>
                   </Show>
                 </button>
+                <Step at={r()} busy={busy()} />
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title="More Git actions"
+                  aria-label={`More Git actions for ${short(r().root)}`}
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    const el = e.currentTarget;
+                    const at = el.getBoundingClientRect();
+                    openContextMenu(at.right, at.bottom + 3, gitMenu(r()), { back: el });
+                  }}
+                >
+                  <Icon name="more" size={14} />
+                </button>
+              </div>
+              <div class="space-says">
                 <button
                   type="button"
                   class="fbox-btn words change-branch"
@@ -508,26 +359,15 @@ export function Changes() {
                   <Icon name="branch" size={12} />
                   <span class="truncate">{r().branch ?? "no branch"}</span>
                 </button>
-                <button
-                  type="button"
-                  class="fbox-btn"
-                  title="Branches and history"
-                  aria-label={`Branches and history of ${r().root.split(/[\\/]/).pop()}`}
-                  onClick={() => openView("git", { singleton: true, props: { root: r().root } })}
+                <span
+                  class="truncate"
+                  classList={{ "key-warn": !!r().behind && !r().rewritten }}
+                  title={standing(r())}
                 >
-                  <Icon name="commit" size={13} />
-                </button>
-                <Show when={r().ahead || !r().upstream}>
-                  <button
-                    type="button"
-                    class="btn sm"
-                    disabled={!!busy() || !!mayNot(r())}
-                    title={mayNot(r()) ?? undefined}
-                    onClick={() => void run("Pushing…", () => push(r()))}
-                  >
-                    {r().ahead ? `Push ${r().ahead}` : "Push"}
-                  </button>
-                </Show>
+                  {COPY.test(r().root) && reviewOf(r().root)
+                    ? `copy of pull request #${reviewOf(r().root)?.number}, changed by you`
+                    : standing(r())}
+                </span>
               </div>
               <HalfDoneAt root={r().root} />
               <Show when={isOpen(r().root)}>
@@ -639,151 +479,57 @@ export function Changes() {
             </section>
           )}
         </Rows>
+        <Show when={copies().length}>
+          <section class="copies">
+            <h3 title="The app made these folders when you opened a pull request to read. Your own work is not in them.">
+              Pull requests opened to read
+            </h3>
+            <For each={copies()}>
+              {(c) => (
+                <div class="copy-row">
+                  <Icon name="pull" size={13} />
+                  <span class="grow">
+                    <span class="truncate" title={c.p.title}>
+                      <span class="num">#{c.p.number}</span> {c.p.title}
+                    </span>
+                    <span class="meta truncate" title={c.root}>
+                      {short(c.p.home)}, a folder apart from your work
+                    </span>
+                  </span>
+                  <button type="button" class="btn ghost sm" onClick={() => openFolder(c.root)}>
+                    Open
+                  </button>
+                  <button
+                    type="button"
+                    class="btn ghost sm"
+                    disabled={removing()}
+                    title="Removes this folder from your computer. The pull request stays as it is."
+                    onClick={async () => {
+                      await removeCopy(c.root);
+                      setGitTick(gitTick() + 1);
+                    }}
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+            </For>
+          </section>
+        </Show>
       </div>
       <Show when={current()}>
         {(r) => (
-          <div class="commit-box">
-            <textarea
-              class="input commit-message"
-              rows={Math.max(3, Math.min(10, message().split("\n").length))}
-              placeholder={`Message for ${r().root.split(/[\\/]/).pop()}`}
-              value={message()}
-              onInput={(e) => setMessage(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canCommit())
-                  void commit(r(), false);
-              }}
-            />
-            <Show when={message().trim() && found()?.problems.length}>
-              <ul class="commit-says">
-                <For each={found()?.problems}>
-                  {(p) => (
-                    <li>
-                      <Icon
-                        name="warning"
-                        size={12}
-                        class={p.level === "error" && !found()?.ok ? "s-danger" : "key-warn"}
-                      />
-                      <span>{p.message}</span>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
-            <Show when={author()}>
-              {(a) => (
-                <div class="commit-row">
-                  <span
-                    class="grow truncate"
-                    classList={{ meta: a().ok, "key-warn": !a().ok }}
-                    title={whoText(a().effective)}
-                  >
-                    {a().effective.email
-                      ? `As ${whoText(a().effective)}`
-                      : "Git has no name for your commits yet"}
-                  </span>
-                  <Show when={!a().ok}>
-                    <button
-                      type="button"
-                      class="btn sm"
-                      disabled={!!busy()}
-                      title={a().expected ? `Commit as ${whoText(a().expected ?? {})}` : undefined}
-                      onClick={() =>
-                        a().expected
-                          ? void run("", async () => {
-                              await call("git.identity.apply", {
-                                root: r().root,
-                                identity: a().expected?.id,
-                              });
-                              setIdTick(idTick() + 1);
-                            })
-                          : openAccounts()
-                      }
-                    >
-                      {a().expected ? `Use ${a().expected?.email}` : "Set it up…"}
-                    </button>
-                  </Show>
-                </div>
-              )}
-            </Show>
-            <div class="commit-row">
-              <span class="meta grow truncate" role="status">
-                {busy() ||
-                  (ready()
-                    ? `${ready()} ${ready() === 1 ? "file" : "files"} selected`
-                    : "No files selected")}
-              </span>
-              <Show
-                when={!writing()}
-                fallback={
-                  <button type="button" class="btn sm" onClick={() => void stopWriting(writing())}>
-                    Stop
-                  </button>
-                }
-              >
-                <button
-                  type="button"
-                  class="btn ghost sm"
-                  disabled={!!busy() || !ready()}
-                  title={
-                    writer()
-                      ? `${writer()?.name} writes it from the selected files`
-                      : message().trim()
-                        ? "Fit your words to the commit rules"
-                        : "Write a first message from the branch and the selected files"
-                  }
-                  onClick={() => {
-                    const by = writer();
-                    void (by ? write(r(), by) : draft(r()));
-                  }}
-                >
-                  {!message().trim() ? "Draft" : writer() ? "Rewrite" : "Fit to rules"}
-                </button>
-                <Show when={writers.latest?.length}>
-                  <button
-                    type="button"
-                    class="icon-btn commit-ways"
-                    disabled={!!busy() || !ready()}
-                    title="Other ways to write it"
-                    aria-label="Other ways to write the message"
-                    aria-haspopup="menu"
-                    onClick={(e) => waysToWrite(r(), e.currentTarget)}
-                  >
-                    <Icon name="chevron" size={12} />
-                  </button>
-                </Show>
-              </Show>
-              <label
-                class="commit-amend"
-                title="Add to the last commit instead of making a new one"
-              >
-                <input
-                  type="checkbox"
-                  checked={amend()}
-                  onChange={(e) => void setAmending(r(), e.currentTarget.checked)}
-                />
-                Amend
-              </label>
-            </div>
-            <div class="commit-row end">
-              <button
-                type="button"
-                class="btn sm"
-                disabled={!canCommit() || amend()}
-                onClick={() => void commit(r(), true)}
-              >
-                Commit and push
-              </button>
-              <button
-                type="button"
-                class="btn primary sm"
-                disabled={!canCommit()}
-                onClick={() => void commit(r(), false)}
-              >
-                {amend() ? "Amend" : "Commit"}
-              </button>
-            </div>
-          </div>
+          <CommitBox
+            at={r()}
+            all={projects()}
+            busy={busy()}
+            run={run}
+            onPick={(root) => {
+              setPicked(root);
+              if (!isOpen(root)) fold(root);
+            }}
+            onTickAll={() => void stage(r(), sources(r()), true)}
+          />
         )}
       </Show>
     </div>

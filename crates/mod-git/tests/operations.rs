@@ -507,6 +507,87 @@ async fn push_pull_and_force_with_lease() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn how_a_branch_stands_with_the_server() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let seed = repo(&base, "seed", &[("a.txt", "a\n")]);
+    let remote = base.join("remote.git");
+    git(
+        &base,
+        &["clone", "-q", "--bare", &root(&seed), &root(&remote)],
+    );
+    let url = core_git::fixture::file_url(&remote);
+    git(&base, &["clone", "-q", &url, "one"]);
+    git(&base, &["clone", "-q", &url, "two"]);
+    let (one, two) = (base.join("one"), base.join("two"));
+    let k = start(&base).await;
+    me(&k, &one).await;
+    let at = |d: &std::path::Path| json!({ "root": root(d) });
+    assert_eq!(call(&k, "git.status", at(&seed)).await["remote"], false);
+    assert_eq!(call(&k, "git.status", at(&one)).await["remote"], true);
+
+    // Somebody else goes on; a quiet look sees it and leaves no trace.
+    commit(&two, "a.txt", "two\n", "From two");
+    git(&two, &["push", "-q"]);
+    git(&two, &["push", "-q", "origin", "HEAD:refs/heads/old"]);
+    assert_eq!(call(&k, "git.status", at(&one)).await["behind"], 0);
+    let quiet = json!({ "root": root(&one), "quiet": true });
+    assert_eq!(call(&k, "git.fetch", quiet.clone()).await["updated"], 2);
+    let st = call(&k, "git.status", at(&one)).await;
+    assert_eq!(
+        (st["behind"].clone(), st["ahead"].clone()),
+        (json!(1), json!(0))
+    );
+    let ops = call(&k, "git.ops", at(&one)).await;
+    assert!(ops["ops"].as_array().unwrap().is_empty(), "{ops}");
+    // It takes nothing away either; asked aloud, what is gone goes here too.
+    git(&two, &["push", "-q", "origin", "--delete", "old"]);
+    assert_eq!(call(&k, "git.fetch", quiet).await["updated"], 0);
+    assert_eq!(call(&k, "git.fetch", at(&one)).await["updated"], 1);
+
+    // A folder nobody trusts yet may name a program: not run by the app itself.
+    git(&one, &["config", "core.sshCommand", "never-run-this"]);
+    let said = err(
+        &k,
+        "git.fetch",
+        json!({ "root": root(&one), "quiet": true }),
+    )
+    .await;
+    assert!(said.contains("trust it first"), "{said}");
+    git(&one, &["config", "--unset", "core.sshCommand"]);
+
+    // Pulled, taken back and gone another way: their commit is not ours.
+    git(&one, &["pull", "-q"]);
+    git(&one, &["reset", "-q", "--hard", "HEAD~1"]);
+    commit(&one, "b.txt", "b\n", "Mine");
+    let st = call(&k, "git.status", at(&one)).await;
+    assert_eq!(
+        (st["ahead"].clone(), st["behind"].clone()),
+        (json!(1), json!(1))
+    );
+    assert_eq!(st["rewritten"], false);
+
+    // A pushed commit that was changed here is.
+    git(&one, &["pull", "-q", "--rebase"]);
+    git(&one, &["push", "-q"]);
+    git(&one, &["commit", "-q", "--amend", "-m", "Mine, better"]);
+    let st = call(&k, "git.status", at(&one)).await;
+    assert_eq!(
+        (st["ahead"].clone(), st["behind"].clone()),
+        (json!(1), json!(1))
+    );
+    assert_eq!(st["rewritten"], true);
+    assert_eq!(st["gone"], false);
+
+    // Its branch was removed on the server, as after a merge.
+    git(&one, &["checkout", "-q", "-b", "done"]);
+    git(&one, &["push", "-q", "-u", "origin", "done"]);
+    git(&one, &["push", "-q", "origin", "--delete", "done"]);
+    assert_eq!(call(&k, "git.status", at(&one)).await["gone"], true);
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn views_log_show_blame_and_worktree_diff() {
     let tmp = tempfile::tempdir().unwrap();
     let base = canonical(tmp.path());

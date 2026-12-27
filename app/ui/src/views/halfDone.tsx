@@ -2,6 +2,7 @@
 
 import { Match, onCleanup, Show, Switch } from "solid-js";
 import { createRead } from "../core/read";
+import { reviewOf } from "../core/review";
 import { newBranch, openLog, switchBranch } from "../editor/branches";
 import { takeBack } from "../editor/gitActions";
 import {
@@ -218,7 +219,10 @@ export function HalfDone(props: { root: string; at: RepoState; solving?: boolean
         <Stopped root={props.root} at={props.at} solving={props.solving} />
       </Match>
       <Match when={props.at.bisect}>{(b) => <Search root={props.root} at={b()} />}</Match>
-      <Match when={!props.at.branch && props.at.head}>
+      {/* A pull request opened to read is on no branch on purpose. */}
+      <Match
+        when={!props.at.branch && props.at.head && reviewOf(props.root)?.head !== props.at.head}
+      >
         <Detached root={props.root} at={props.at} />
       </Match>
     </Switch>

@@ -40,6 +40,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use core_git::Git;
+use mod_toolchains::trust;
 use plugin_sdk::{Manifest, Module, ModuleContext, Peek, PluginError, Secret, async_trait};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -599,8 +600,14 @@ where
         }
         remote_url = url.unwrap_or_default();
     }
+    // The app's own look at the server never makes the person wait: it only
+    // writes what is known of the server, which Git guards itself.
     let lock = m.lock(&repo.root);
-    let _held = lock.lock().await;
+    let _held = if network && p.get("quiet") == Some(&json!(true)) {
+        None
+    } else {
+        Some(lock.lock().await)
+    };
     let id = match check {
         Check::None => expected(ctx, &repo, &place).await?.map(|(i, _)| i),
         Check::Commit | Check::Push => match guard(ctx, &repo, &place).await? {
@@ -895,6 +902,17 @@ impl Module for GitModule {
             }
             "git.fetch" => {
                 let q = p.clone();
+                if p.get("quiet") == Some(&json!(true)) {
+                    let root = root_of(&p)?;
+                    let known =
+                        trust::trusted(ctx.setting("trust.folders").as_ref(), root.as_ref());
+                    let repo = open(root).await?;
+                    if !known && blocking(move || ops::names_programs(&repo)).await? {
+                        return Err(fail(
+                            "the settings of this folder name programs of their own: trust it first",
+                        ));
+                    }
+                }
                 run(self, ctx, &p, Check::None, true, move |r, _| {
                     ops::fetch(r, q)
                 })

@@ -8,6 +8,16 @@ import { createEffect, createMemo, createSignal, For, type JSX, Show } from "sol
 import { keysAsk } from "../core/access";
 import { commands, setSettingsAt, settingsAt } from "../core/commands";
 import {
+  MINUTES,
+  MINUTES_KEY,
+  minutes,
+  saveMinutes,
+  saveWay,
+  WAY_KEY,
+  type Way,
+  way,
+} from "../core/gitNews";
+import {
   type Binding,
   bindings,
   conflicts,
@@ -479,6 +489,45 @@ export function Settings() {
             { value: "off", label: "Only when I hover" },
           ]}
           onChange={(v) => setIssueWords(issueWordsFrom(v))}
+        />
+      ),
+    },
+    {
+      key: MINUTES_KEY,
+      section: "Git",
+      title: "Look for news on the server",
+      description:
+        "While you work here, the app looks whether others pushed, so you know before you push. It only looks: your files stay as they are.",
+      control: () => (
+        <Select
+          label="Look for news on the server"
+          off={isLocked(MINUTES_KEY)}
+          value={String(minutes())}
+          options={[...new Set([...MINUTES, minutes()])]
+            .sort((a, b) => a - b)
+            .map((n) => ({
+              value: String(n),
+              label: n ? (n === 60 ? "Every hour" : `Every ${n} minutes`) : "Only when I ask",
+            }))}
+          onChange={(v) => void saveMinutes(Number(v))}
+        />
+      ),
+    },
+    {
+      key: WAY_KEY,
+      section: "Git",
+      title: "When both sides have new commits",
+      description: "How a sync brings them together before it pushes.",
+      control: () => (
+        <Select
+          label="When both sides have new commits"
+          off={isLocked(WAY_KEY)}
+          value={way()}
+          options={[
+            { value: "rebase", label: "Put mine on top (rebase)" },
+            { value: "merge", label: "Merge them" },
+          ]}
+          onChange={(v) => void saveWay(v as Way)}
         />
       ),
     },
