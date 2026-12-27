@@ -1,10 +1,11 @@
-/** Names in commits: which one an organisation uses, and the list of them. */
+/** Git identities: which one an organisation uses, and the list of them. */
 import { createSignal, For, Show } from "solid-js";
 import { failed, type Org, text } from "../core/access";
 import {
   type IdCheck,
   type Identity,
   type IdRule,
+  identityOptions,
   idTick,
   newId,
   REST,
@@ -20,8 +21,46 @@ import { Icon } from "../kit/icons";
 import { Choice } from "./Choice";
 
 const NEW = "+";
-const MIXED = "?";
+export const MIXED = "?";
 const repos = (n: number) => `${n} ${n === 1 ? "repository" : "repositories"}`;
+
+/** What an organisation has now: an id, "" for none, or MIXED. */
+export const identityOf = (org: Org | undefined, rules: IdRule[]) =>
+  org
+    ? (sharedBy(org.owners, rules) ?? MIXED)
+    : (rules.find((r) => r.scope === REST.scope && r.value === REST.value)?.identity ?? "");
+
+/** Gives owners an identity and says what came of it. */
+export async function giveIdentity(
+  owners: string[] | null,
+  id: string,
+  roots: string[],
+  all: Identity[],
+) {
+  try {
+    const r = await useIdentity(owners, id, roots);
+    const i = all.find((x) => x.id === id);
+    const as = i ? whoText(i) : "the new identity";
+    notify({
+      kind: r.failed ? "error" : "success",
+      text: !id
+        ? "Repositories keep the identity they have now."
+        : [
+            r.done
+              ? `${repos(r.done)} here ${r.done === 1 ? "commits" : "commit"} from now on as ${as}.`
+              : `Its repositories commit as ${as} once they are opened here.`,
+            r.kept
+              ? `${repos(r.kept)} with an identity of ${r.kept === 1 ? "its" : "their"} own kept it.`
+              : "",
+            r.failed ? `${repos(r.failed)} could not be changed.` : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+    });
+  } catch (e) {
+    failed(e);
+  }
+}
 
 export function CommitsAs(props: {
   /** Absent: for everything in no organisation. */
@@ -32,47 +71,25 @@ export function CommitsAs(props: {
   roots: string[];
   onNew: (after: (id: string) => void) => void;
 }) {
-  const now = () =>
-    props.org
-      ? (sharedBy(props.org.owners, props.rules) ?? MIXED)
-      : (props.rules.find((r) => r.scope === REST.scope && r.value === REST.value)?.identity ?? "");
+  const now = () => identityOf(props.org, props.rules);
   const choose = async (id: string) => {
     if (id === MIXED) return;
-    if (id === NEW) {
-      props.onNew((made) => void choose(made));
-      return;
-    }
-    try {
-      const r = await useIdentity(props.org ? props.org.owners : null, id, props.roots);
-      const i = props.identities.find((x) => x.id === id);
-      notify({
-        kind: r.failed ? "error" : "success",
-        text: !id
-          ? "Repositories keep the name they have now."
-          : `${repos(r.done)} here ${r.done === 1 ? "commits" : "commit"} from now on as ${i ? whoText(i) : "the new name"}.${
-              r.failed ? ` ${repos(r.failed)} could not be changed.` : ""
-            }`,
-      });
-    } catch (e) {
-      failed(e);
-    }
+    if (id === NEW) return props.onNew((made) => void choose(made));
+    await giveIdentity(props.org ? props.org.owners : null, id, props.roots, props.identities);
   };
   return (
-    <div class="key-row slim">
-      <span class="fg2 grow">Name in commits</span>
-      <div class="key-pick">
-        <Choice
-          label={`Name in commits${props.org ? ` of ${props.org.name}` : ""}`}
-          value={now()}
-          options={[
-            ...(now() === MIXED ? [{ value: MIXED, label: "Differs by owner" }] : []),
-            { value: "", label: "As Git is set up" },
-            ...props.identities.map((i) => ({ value: i.id, label: i.name, meta: i.email })),
-            { value: NEW, label: "New name…" },
-          ]}
-          choose={(id) => void choose(id)}
-        />
-      </div>
+    <div class="acc-pick" title="The Git identity its commits get">
+      <Choice
+        label={`Git identity of ${props.org ? props.org.name : "everything else"}`}
+        value={now()}
+        options={[
+          ...(now() === MIXED ? [{ value: MIXED, label: "Differs by owner" }] : []),
+          { value: "", label: "As Git is set up" },
+          ...identityOptions(props.identities),
+          { value: NEW, label: "New identity…" },
+        ]}
+        choose={(id) => void choose(id)}
+      />
     </div>
   );
 }
@@ -197,13 +214,24 @@ export function IdentityForm(props: {
 export function IdentityList(props: {
   identities: Identity[];
   rules: IdRule[];
+  orgs: Org[];
   onEdit: (i?: Identity) => void;
 }) {
   const uses = (i: Identity) => props.rules.filter((r) => r.identity === i.id);
-  const usedBy = (i: Identity) =>
-    uses(i)
-      .map((r) => (r.value === "*" ? "everything else" : r.value))
-      .join(", ");
+  /** The organisations that have it, then what else names it. */
+  const usedBy = (i: Identity) => {
+    const all = uses(i);
+    const mine = props.orgs.filter(
+      (o) => o.owners.length && sharedBy(o.owners, props.rules) === i.id,
+    );
+    const said = (v: string) => mine.some((o) => o.owners.includes(v.toLowerCase()));
+    return [
+      ...mine.map((o) => o.name),
+      ...all
+        .filter((r) => !said(r.value))
+        .map((r) => (r.value === "*" ? "everything else" : r.value)),
+    ].join(", ");
+  };
   const remove = async (i: Identity) => {
     try {
       for (const r of uses(i)) await call("git.rule.remove", { scope: r.scope, value: r.value });
@@ -211,62 +239,51 @@ export function IdentityList(props: {
       setIdTick(idTick() + 1);
       notify({
         kind: "success",
-        text: `${i.name} is removed. Repositories that had it keep it until you choose another.`,
+        text: `${i.email} is removed. Repositories that had it keep it until you choose another.`,
       });
     } catch (e) {
       failed(e);
     }
   };
   return (
-    <section>
-      <div class="keys-org">
-        <h3 class="grow">Names in commits</h3>
-        <button type="button" class="btn sm" onClick={() => props.onEdit()}>
-          Add a name…
-        </button>
-      </div>
-      <For
-        each={props.identities}
-        fallback={
-          <div class="prefs-empty">
-            None yet: commits carry the name Git is set up with. Add one to use another name and
-            address for a company.
-          </div>
-        }
-      >
-        {(i) => (
-          <div class="key-row">
-            <div class="key-main">
-              <div class="key-line">
-                <span class="strong truncate">{i.name}</span>
-                <span class="fg2 truncate">{i.email}</span>
-                <Show when={i.signing_format}>
-                  <span class="meta">signed</span>
-                </Show>
-              </div>
-              <Show when={usedBy(i)}>
-                <div class="meta truncate">Used for {usedBy(i)}</div>
-              </Show>
+    <For
+      each={props.identities}
+      fallback={
+        <div class="acc-none">
+          None yet: commits carry the name Git is set up with. Add one to use another name and
+          e-mail for a company.
+        </div>
+      }
+    >
+      {(i) => (
+        <div class="tools-row acc-line">
+          <Icon name="user" size={15} class="fg3" />
+          <div class="acc-main">
+            <div class="truncate">{i.email}</div>
+            <div class="meta truncate">
+              {i.name}
+              {i.signing_format ? " · signed" : ""}
+              {usedBy(i) ? ` · for ${usedBy(i)}` : ""}
             </div>
-            <button
-              type="button"
-              class="fbox-btn"
-              aria-label={`Actions for ${i.name}, ${i.email}`}
-              title="Actions"
-              onClick={(e) => {
-                const box = e.currentTarget.getBoundingClientRect();
-                openContextMenu(box.left, box.bottom + 2, [
-                  { label: "Edit…", run: () => props.onEdit(i) },
-                  "-",
-                  { label: "Remove", danger: true, run: () => void remove(i) },
-                ]);
-              }}
-            >
-              <Icon name="more" size={14} />
-            </button>
           </div>
-        )}
-      </For>
-    </section>
+          <button
+            type="button"
+            class="fbox-btn"
+            aria-label={`Actions for ${i.name}, ${i.email}`}
+            title="Actions"
+            onClick={(e) => {
+              const box = e.currentTarget.getBoundingClientRect();
+              openContextMenu(box.left, box.bottom + 2, [
+                { label: "Edit…", run: () => props.onEdit(i) },
+                "-",
+                { label: "Remove", danger: true, run: () => void remove(i) },
+              ]);
+            }}
+          >
+            <Icon name="more" size={14} />
+          </button>
+        </div>
+      )}
+    </For>
   );
 }

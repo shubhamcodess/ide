@@ -1,0 +1,115 @@
+/* Settings, Accounts */
+.acc-line {
+  min-height: 46px;
+  padding-block: var(--sp-2);
+  gap: var(--sp-4);
+}
+.acc-line > .icon {
+  flex: none;
+}
+.acc-main {
+  flex: 1;
+  min-width: 0;
+}
+.acc-main .meta {
+  color: var(--c-fg-2);
+}
+.acc-text {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.acc-text > .meta {
+  flex: 0 1 auto;
+}
+.acc-pick {
+  display: flex;
+  flex: 0 1 260px;
+  min-width: 130px;
+}
+.acc-none {
+  padding: var(--sp-4);
+  color: var(--c-fg-3);
+}
+.tools-group > .acc-none {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.acc-form {
+  padding: var(--sp-4) var(--sp-4) var(--sp-5);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.acc-form > * {
+  max-width: 600px;
+}
+.acc-form h4 {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--fs-3);
+}
+.acc-form .org-form {
+  margin-top: 0;
+}
+.acc-fold {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.acc-fold > .icon {
+  flex: none;
+  color: var(--c-fg-3);
+}
+.acc-fold[aria-expanded="false"] > .icon {
+  transform: rotate(-90deg);
+}
+.acc-body {
+  /* Its choices stand under that of the organisation, beside the dots. */
+  padding: 0 calc(var(--sp-4) * 2 + 22px) var(--sp-4) calc(var(--sp-4) + 12px + var(--sp-3));
+}
+.acc-body h4 {
+  margin: var(--sp-4) 0 var(--sp-1);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+.acc-body h4:first-child {
+  margin-top: 0;
+}
+.acc-owner,
+.acc-repo,
+.acc-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 34px;
+}
+.acc-owner {
+  gap: var(--sp-4);
+}
+.acc-owner > .icon,
+.acc-repo > .icon {
+  flex: none;
+}
+.acc-body .acc-none {
+  padding: var(--sp-2) 0;
+}
+.acc-all {
+  margin-top: var(--sp-2);
+}
+.org-list {
+  max-height: 260px;
+  overflow: auto;
+}
+.org-find {
+  width: 100%;
+  margin-bottom: var(--sp-2);
+}

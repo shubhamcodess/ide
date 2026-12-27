@@ -82,18 +82,43 @@ export async function readIdentities(): Promise<{ identities: Identity[]; rules:
   return { ...a, ...b };
 }
 
-/** One identity for some owners (`null`: for the rest), and for their repositories that are open here. */
+/** Identities to choose from: the address tells them apart, the name often does not. */
+export const identityOptions = (all: Identity[]) =>
+  all.map((i) => ({ value: i.id, label: i.email, meta: i.name }));
+
+/** Runs something for each, a few at a time; says for how many it failed. */
+export async function forEach<T>(all: T[], run: (one: T) => Promise<unknown>, atOnce = 6) {
+  let next = 0;
+  let failed = 0;
+  const worker = async () => {
+    while (next < all.length) {
+      const one = all[next++] as T;
+      await run(one).catch(() => {
+        failed++;
+      });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(atOnce, all.length) }, worker));
+  return failed;
+}
+
+/**
+ * One identity for some owners (`null`: for the rest), and for their repositories that
+ * are open here. One that has another by the person's own choice keeps it.
+ */
 export async function useIdentity(owners: string[] | null, id: string, roots: string[]) {
   const at = owners ? owners.map((value) => ({ scope: "org", value })) : [REST];
   for (const { scope, value } of at)
     if (id) await call("git.rule.save", { scope, value, identity: id });
     else await call("git.rule.remove", { scope, value });
-  let failed = 0;
-  if (id)
-    for (const root of roots)
-      await call("git.identity.apply", { root }).catch(() => {
-        failed++;
-      });
+  let kept = 0;
+  const failed = id
+    ? await forEach(roots, async (root) => {
+        const c = await call<IdCheck>("git.identity.check", { root });
+        if (c.rule?.scope === "worktree" && c.expected?.id !== id) kept++;
+        else await call("git.identity.apply", { root });
+      })
+    : 0;
   setIdTick(idTick() + 1);
-  return { done: id ? roots.length - failed : 0, failed };
+  return { done: id ? roots.length - failed - kept : 0, failed, kept };
 }

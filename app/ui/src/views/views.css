@@ -5058,53 +5058,6 @@ button.log-ref:hover {
 .key-ok {
   color: var(--c-ok);
 }
-.keylist {
-  padding: var(--sp-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-6);
-}
-.keylist h3 {
-  margin: 0;
-  font-size: var(--fs-3);
-}
-.keys-bar,
-.keys-org {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-}
-.keys-bar p {
-  margin: 0;
-}
-.keys-bar .btn {
-  flex: none;
-}
-.keys-org {
-  padding-bottom: var(--sp-3);
-  border-bottom: var(--line-w) solid var(--c-line);
-}
-.keys-add {
-  max-width: 560px;
-}
-.key-row {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  padding: var(--sp-4) 0;
-  border-bottom: var(--line-w) solid var(--c-line);
-}
-.keylist h4 {
-  margin: var(--sp-4) 0 0;
-  font-size: var(--fs-2);
-  font-weight: 600;
-  color: var(--c-fg-2);
-}
-.key-pick {
-  display: flex;
-  flex: 0 1 240px;
-  min-width: 120px;
-}
 .org-form {
   display: flex;
   flex-direction: column;
@@ -5130,19 +5083,6 @@ button.log-ref:hover {
 }
 .org-pick .meta {
   flex: none;
-}
-.key-row.slim {
-  padding: var(--sp-2) 0;
-}
-.key-main {
-  flex: 1;
-  min-width: 0;
-}
-.key-line {
-  display: flex;
-  align-items: baseline;
-  gap: var(--sp-4);
-  min-width: 0;
 }
 .term-wrap {
   position: relative;

@@ -66,7 +66,7 @@ export function whoEntries(
         ]
       : []),
     { label: "Add another…", run: act.add },
-    { label: "Names for each company…", run: act.manage },
+    { label: "Git identities…", run: act.manage },
   ];
 }
 
@@ -88,7 +88,7 @@ export async function takeName(root: string, identity?: string) {
 }
 
 /** A name that only Git knew goes into the list before another takes its place: one can go back to it. */
-async function keep(c: IdCheck, all: Identity[]) {
+export async function keep(c: IdCheck, all: Identity[]) {
   const { name, email } = c.effective;
   if (!name || !email || inUse(c, all)) return;
   const id = newId(

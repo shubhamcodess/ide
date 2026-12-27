@@ -1,7 +1,9 @@
 /** An organisation: its name, the repositories that are its own, and the accounts that open them. */
 import { createSignal, For, Show } from "solid-js";
 import { type Key, KINDS, nameOf, type Org, text } from "../core/access";
+import { type Identity, identityOptions } from "../core/identity";
 import { call } from "../core/rpc";
+import { Choice } from "./Choice";
 
 export interface Source {
   /** `server/owner`, in lower case. */
@@ -17,7 +19,10 @@ export function OrgForm(props: {
   orgs: Org[];
   keys: Key[];
   sources: Source[];
-  onDone: (name: string, owners: string[]) => void;
+  identities: Identity[];
+  /** What it has now: an id, "" for none, or that its owners differ. */
+  identity: string;
+  onDone: (name: string, owners: string[], identity: string) => void;
   onCancel: () => void;
   onRemove?: () => void;
 }) {
@@ -26,6 +31,8 @@ export function OrgForm(props: {
   const [keys, setKeys] = createSignal<string[]>(
     props.org ? props.keys.filter((k) => k.org === props.org?.id).map((k) => k.id) : [],
   );
+  const [identity, setIdentity] = createSignal(props.identity);
+  const [words, setWords] = createSignal("");
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const flip = (list: string[], id: string) =>
@@ -40,6 +47,10 @@ export function OrgForm(props: {
         return { id, server, owner, repos: 0 };
       }),
   ];
+  const found = () => {
+    const q = words().trim().toLowerCase();
+    return q ? sources().filter((s) => s.id.includes(q)) : sources();
+  };
   const elsewhere = (in_: (o: Org) => boolean) => {
     const o = props.orgs.find((o) => o.id !== "default" && o.id !== props.org?.id && in_(o));
     return o ? `now in ${o.name}` : "";
@@ -54,7 +65,7 @@ export function OrgForm(props: {
         owners: owners(),
         keys: keys(),
       });
-      props.onDone(name().trim(), owners());
+      props.onDone(name().trim(), owners(), identity());
     } catch (e) {
       setError(text(e));
       setBusy(false);
@@ -82,27 +93,45 @@ export function OrgForm(props: {
         />
       </label>
       <fieldset>
-        <legend>Its repositories</legend>
-        <For
-          each={sources()}
-          fallback={<p class="meta">The open folder has none with a server.</p>}
-        >
-          {(s) => (
-            <label class="org-pick">
-              <input
-                type="checkbox"
-                checked={owners().includes(s.id)}
-                onChange={() => setOwners(flip(owners(), s.id))}
-              />
-              <span class="truncate">{s.owner}</span>
-              <span class="meta">
-                {s.server}
-                {s.repos ? ` · ${s.repos} here` : " · none in the open folder"}
-              </span>
-              <span class="meta">{elsewhere((o) => o.owners.includes(s.id))}</span>
-            </label>
-          )}
-        </For>
+        <legend>Its repositories, by owner</legend>
+        <Show when={sources().length > 8}>
+          <input
+            class="input org-find"
+            placeholder={`Find in ${sources().length} owners`}
+            aria-label="Find an owner"
+            value={words()}
+            spellcheck={false}
+            onInput={(e) => setWords(e.currentTarget.value)}
+          />
+        </Show>
+        <div class="org-list">
+          <For
+            each={found()}
+            fallback={
+              <p class="meta">
+                {sources().length
+                  ? "No owner has that name."
+                  : "The open folder has none with a server."}
+              </p>
+            }
+          >
+            {(s) => (
+              <label class="org-pick">
+                <input
+                  type="checkbox"
+                  checked={owners().includes(s.id)}
+                  onChange={() => setOwners(flip(owners(), s.id))}
+                />
+                <span class="truncate">{s.owner}</span>
+                <span class="meta">
+                  {s.server}
+                  {s.repos ? ` · ${s.repos} here` : " · none in the open folder"}
+                </span>
+                <span class="meta">{elsewhere((o) => o.owners.includes(s.id))}</span>
+              </label>
+            )}
+          </For>
+        </div>
       </fieldset>
       <fieldset>
         <legend>Accounts that open them</legend>
@@ -122,6 +151,19 @@ export function OrgForm(props: {
             </label>
           )}
         </For>
+      </fieldset>
+      <fieldset>
+        <legend>Git identity for its commits</legend>
+        <Choice
+          label="Git identity for its commits"
+          value={identity()}
+          options={[
+            ...(props.identity === "?" ? [{ value: "?", label: "Differs by owner" }] : []),
+            { value: "", label: "As Git is set up" },
+            ...identityOptions(props.identities),
+          ]}
+          choose={setIdentity}
+        />
       </fieldset>
       <div class="signin-row">
         <button type="submit" class="btn primary" disabled={busy() || !name().trim()}>

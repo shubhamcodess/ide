@@ -173,7 +173,7 @@ test("what is to do with the server is one click, and a pull request to read can
   // One that is not there yet: Settings opens its form, and the project takes it.
   await as.click();
   await page.getByText("Add another…").click();
-  const form = page.getByRole("region", { name: "Name in commits" });
+  const form = page.getByRole("region", { name: "Git identity" });
   await form.getByLabel("Name", { exact: true }).fill("A Person");
   await form.getByLabel("E-mail").fill("a@client.example");
   await form.getByRole("button", { name: "Save" }).click();

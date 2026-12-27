@@ -1,4 +1,4 @@
-/** Settings, Accounts: which account opens the repositories here, and the keys there are. */
+/** Settings, Accounts: the accounts, the Git identities, and which organisation takes which. */
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import {
   type Binding,
@@ -44,10 +44,22 @@ import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { takeName } from "../core/whoMenu";
 import { Icon } from "../kit/icons";
+import { Group } from "./agentParts";
 import { Choice } from "./Choice";
-import { CommitsAs, IdentityForm, IdentityList } from "./identities";
+import {
+  CommitsAs,
+  giveIdentity,
+  IdentityForm,
+  IdentityList,
+  identityOf,
+  MIXED,
+} from "./identities";
 import { OrgForm, type Source } from "./orgForm";
+import { OrgRepos } from "./orgRepos";
 import { SignIn } from "./signin";
+import "./toolsPage.css";
+import "./agentsPage.css";
+import "./keysPage.css";
 
 const say = (t: string) => notify({ kind: "success", text: t });
 /** One line of text, asked for. */
@@ -197,6 +209,21 @@ export function KeysPage() {
             },
           ]
         : [{ label: "Renew…", run: () => setAdding({ renew: k }) }]),
+      ...(named().length
+        ? [
+            {
+              label: "Opens the repositories of",
+              items: [...named(), BASE].map((o) => ({
+                label: o.name || "Any that has no account of its own",
+                checked: k.org === o.id,
+                run: () => {
+                  if (k.org !== o.id)
+                    void run(() => call("access.key.edit", { id: k.id, org: o.id }));
+                },
+              })),
+            },
+          ]
+        : []),
       "-",
       {
         label: "Rename…",
@@ -229,14 +256,21 @@ export function KeysPage() {
       setNaming({ after: (id) => void takeName(root, id), root });
     });
   });
-  /** An organisation's name in commits goes along with the owners it takes in or gives away. */
-  const follow = async (before: string[], after: string[]) => {
+  const rootsOf = (ids: string[]) =>
+    owners()
+      .filter((o) => ids.includes(sourceId(o)))
+      .flatMap((o) => o.repos.map((r) => r.root));
+  /** An organisation's identity goes along with the owners it takes in or gives away. */
+  const follow = async (before: string[], after: string[], was: string, id: string) => {
     const m = movedOwners(before, after, names.latest?.rules ?? []);
     try {
-      for (const value of m.save)
-        await call("git.rule.save", { scope: "org", value, identity: m.identity });
       for (const value of m.forget) await call("git.rule.remove", { scope: "org", value });
-      if (m.save.length || m.forget.length) setIdTick(idTick() + 1);
+      if (m.forget.length) setIdTick(idTick() + 1);
+      const fresh = after.filter((o) => !before.includes(o));
+      // Nothing to say where nothing was chosen; owners that differ stay as they are.
+      if (id === MIXED || (id === was && (!id || !fresh.length)) || !after.length) return;
+      const take = id === was ? fresh : after;
+      await giveIdentity(take, id, rootsOf(take), names.latest?.identities ?? []);
     } catch (e) {
       failed(e);
     }
@@ -307,15 +341,15 @@ export function KeysPage() {
       return k && !chosen() ? `Automatic: ${nameOf(k)}` : "Automatic";
     };
     return (
-      <div class="key-row">
+      <div class="acc-owner">
         <Icon
           name={shut() ? "warning" : "check"}
           size={14}
           class={shut() ? "key-warn" : "key-ok"}
         />
-        <div class="key-main">
-          <div class="key-line">
-            <span class="strong truncate">{o().owner}</span>
+        <div class="acc-main">
+          <div class="acc-text">
+            <span class="truncate">{o().owner}</span>
             <span
               class="meta"
               title={o()
@@ -341,7 +375,7 @@ export function KeysPage() {
           </Show>
         </div>
         <Show when={fits().length}>
-          <div class="key-pick" title="The account that opens them">
+          <div class="acc-pick" title="The account that opens them">
             <Choice
               label={`Account for ${o().owner}`}
               value={chosen()}
@@ -368,38 +402,52 @@ export function KeysPage() {
     );
   };
 
+  /** Whose repositories it opens, once there are organisations. */
+  const opens = (k: Key) => {
+    if (!named().length) return "";
+    const org = named().find((o) => o.id === k.org);
+    return org ? `for ${org.name}` : "for any without one of its own";
+  };
   const KeyRow = (p: { k: Key }) => {
     const k = () => p.k;
     return (
-      <div class="key-row">
+      <div class="tools-row acc-line">
         <Icon name={k().kind === "ssh" ? "terminal" : "lock"} size={14} class="fg3" />
-        <div class="key-main">
-          <div class="key-line" title={`Rights: ${rightsText(k())}`}>
-            <span class="strong truncate">{nameOf(k())}</span>
-            <span class="meta">
-              {KINDS[k().kind]} · {k().server}
+        <div class="acc-main">
+          <div class="acc-text">
+            <span class="truncate" title={`Rights: ${rightsText(k())}`}>
+              {nameOf(k())}
             </span>
             <span class={health(k())[1]}>{health(k())[0]}</span>
+          </div>
+          <div class="meta">
+            {KINDS[k().kind]} · {k().server}
+            {opens(k()) ? ` · ${opens(k())}` : ""}
             <Show when={endText(k().expires)}>
-              {(e) => <span class={e().soon ? "key-warn" : "meta"}>{e().text}</span>}
-            </Show>
-            <Show
-              when={(() => {
-                const l = k().limit;
-                return l && l.remaining * 5 < l.limit ? l : null;
-              })()}
-            >
-              {(l) => (
-                <span class="key-warn">
-                  {l().remaining} requests left until{" "}
-                  {new Date(l().reset * 1000).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </span>
+              {(e) => (
+                <>
+                  {" · "}
+                  <span classList={{ "key-warn": e().soon }}>{e().text}</span>
+                </>
               )}
             </Show>
           </div>
+          <Show
+            when={(() => {
+              const l = k().limit;
+              return l && l.remaining * 5 < l.limit ? l : null;
+            })()}
+          >
+            {(l) => (
+              <div class="key-warn">
+                {l().remaining} requests left until{" "}
+                {new Date(l().reset * 1000).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </div>
+            )}
+          </Show>
           <Show when={k().locked}>
             <div class="fg2">
               The system wants your keychain password before it gives this key. If it takes none you
@@ -433,174 +481,247 @@ export function KeysPage() {
     );
   };
 
-  const Group = (p: { org: Org }) => {
+  const ownOf = (org: Org) => owners().filter((o) => (o.org ?? "default") === org.id);
+  const shut = (o: Owner) => !o.key || o.tried.length > 0;
+  /** Open by itself when something is to be done there, or when it is short. */
+  const [folds, setFolds] = createSignal<Record<string, boolean>>({});
+  const unfolded = (org: Org) => {
+    const own = ownOf(org);
+    const n = own.reduce((sum, o) => sum + o.repos.length, 0);
+    return folds()[org.id] ?? (own.some(shut) || (n > 0 && n <= 5 && named().length < 4));
+  };
+  const reveal = (el: HTMLElement) => queueMicrotask(() => el.scrollIntoView({ block: "nearest" }));
+
+  const OrgRow = (p: { org: Org }) => {
     const base = () => p.org.id === "default";
-    const mine = () => keys().filter((k) => k.org === p.org.id);
-    const own = () => owners().filter((o) => (o.org ?? "default") === p.org.id);
+    const own = () => ownOf(p.org);
+    const repos = () => own().flatMap((o) => o.repos);
+    const bad = () => own().filter(shut).length;
+    const label = () =>
+      !base() ? p.org.name : named().length ? "Everything else" : "All repositories";
+    const says = () => {
+      if (!ws()?.root) return "Open a folder to see its repositories";
+      if (here.error) return `They could not be read: ${String(here.error?.message)}`;
+      if (!repos().length)
+        return here.loading
+          ? "Asking which account opens them…"
+          : "No repository in the open folder";
+      return `${count(repos().length)} here${own().length > 1 ? `, of ${own().length} owners` : ""}`;
+    };
     return (
-      <Show when={!base() || !named().length || mine().length || own().length}>
-        <section>
-          <div class="keys-org">
-            <h3 class="grow truncate">
-              {!base() ? p.org.name : named().length ? "In no organisation" : "Accounts"}
-            </h3>
-            <Show when={!base()}>
-              <button type="button" class="btn ghost sm" onClick={() => setForm({ org: p.org })}>
-                Edit…
-              </button>
-            </Show>
-            <button type="button" class="btn sm" onClick={() => setAdding({ org: p.org.id })}>
-              Add an account…
-            </button>
-          </div>
-          <For
-            each={mine()}
+      <>
+        <div class="tools-row acc-line">
+          <button
+            type="button"
+            class="acc-fold"
+            aria-expanded={!!own().length && unfolded(p.org)}
+            disabled={!own().length}
+            onClick={() => setFolds({ ...folds(), [p.org.id]: !unfolded(p.org) })}
+          >
+            <Icon name="chevron" size={12} />
+            <span class="acc-main">
+              <span class="acc-text">
+                <span class="strong truncate">{label()}</span>
+                <Show when={bad()}>
+                  <span class="key-warn">
+                    {bad() === 1 ? "1 owner needs" : `${bad()} owners need`} an account
+                  </span>
+                </Show>
+              </span>
+              <span class="meta truncate">{says()}</span>
+            </span>
+          </button>
+          <Show
+            when={names.latest && (base() || p.org.owners.length)}
             fallback={
-              <div class="prefs-empty">
-                {!list.latest
-                  ? "Reading…"
-                  : base()
-                    ? "No account yet."
-                    : "No account of its own yet: its repositories are tried with all the others."}
-              </div>
+              <Show when={names.latest}>
+                <button type="button" class="btn sm" onClick={() => setForm({ org: p.org })}>
+                  Choose its repositories…
+                </button>
+              </Show>
             }
           >
-            {(k) => <KeyRow k={k} />}
-          </For>
-          <Show when={ws()?.root && (own().length || !named().length || !base())}>
-            <h4>Repositories</h4>
-            <For
-              each={own()}
-              fallback={
-                <div class="prefs-empty">
-                  {here.error
-                    ? `They could not be read: ${String(here.error?.message)}`
-                    : here.loading
-                      ? "Asking which account opens them…"
-                      : "None in the open folder."}
-                </div>
-              }
-            >
-              {(o) => <OwnerRow o={o} />}
-            </For>
-          </Show>
-          <Show when={names.latest && (base() || p.org.owners.length)}>
+            <span class="meta">Git identity</span>
             <CommitsAs
               org={base() ? undefined : p.org}
               identities={names.latest?.identities ?? []}
               rules={names.latest?.rules ?? []}
-              roots={own().flatMap((o) => o.repos.map((r) => r.root))}
-              onNew={(after) => {
-                setNaming({ after });
-              }}
+              roots={repos().map((r) => r.root)}
+              onNew={(after) => setNaming({ after })}
             />
           </Show>
-        </section>
-      </Show>
+          <button
+            type="button"
+            class="fbox-btn"
+            aria-label={`Actions for ${label()}`}
+            title="Actions"
+            onClick={(e) => {
+              const box = e.currentTarget.getBoundingClientRect();
+              openContextMenu(
+                box.left,
+                box.bottom + 2,
+                cleanMenu([
+                  ...(base() ? [] : [{ label: "Edit…", run: () => setForm({ org: p.org }) }]),
+                  { label: "Add an account…", run: () => setAdding({ org: p.org.id }) },
+                  "-",
+                  ...(base()
+                    ? []
+                    : [{ label: "Remove…", danger: true, run: () => removeOrg(p.org) }]),
+                ]),
+              );
+            }}
+          >
+            <Icon name="more" size={14} />
+          </button>
+        </div>
+        <Show when={own().length && unfolded(p.org)}>
+          <div class="acc-body">
+            <h4>Account that opens them</h4>
+            <For each={own()}>{(o) => <OwnerRow o={o} />}</For>
+            <h4>Git identity of each repository</h4>
+            <OrgRepos repos={repos()} identities={names.latest?.identities ?? []} />
+          </div>
+        </Show>
+      </>
     );
   };
 
   return (
-    <div class="keylist">
-      <div class="keys-bar">
-        <p class="fg2 grow">
-          Put a company's repositories and accounts into one organisation, and they are always
-          opened with those accounts. Without one, the right account is found by trying.
+    <div class="tools-page">
+      <div class="tools-top">
+        <p class="pref-desc grow">
+          An account opens your repositories. A Git identity is the name and e-mail on your commits.
+          An organisation gives a company's repositories both at once.
         </p>
         <Show when={ws()?.root}>
           <button type="button" class="btn ghost sm" disabled={here.loading} onClick={lookAgain}>
             {here.loading ? "Looking…" : "Look again"}
           </button>
         </Show>
-        <button
-          type="button"
-          class="btn sm"
-          disabled={!list.latest || (!!ws()?.root && !here.latest && here.loading)}
-          onClick={() => setForm({})}
-        >
-          New organisation…
-        </button>
       </div>
-      <Show when={list.error}>
-        <div class="prefs-empty">
-          The accounts could not be read: {String(list.error?.message)}.{" "}
-          <button type="button" class="log-ref" onClick={() => void refetch()}>
-            Try again
+      <Group
+        title="Accounts"
+        end={
+          <button type="button" class="btn sm" disabled={!!asked()} onClick={() => setAdding({})}>
+            <Icon name="plus" size={12} /> Add an account
           </button>
-        </div>
-      </Show>
-      <Show when={form()} keyed>
-        {(f) => (
-          <section class="keys-add" aria-label="Organisation">
-            <h3>{f.org ? f.org.name : "New organisation"}</h3>
-            <OrgForm
-              org={f.org}
-              orgs={orgs()}
-              keys={keys()}
-              sources={sources()}
-              onDone={(name, after) => {
-                setForm(null);
-                void follow(f.org?.owners ?? [], after);
-                keysChanged();
-                say(`${name} is saved.`);
-              }}
-              onCancel={() => setForm(null)}
-              onRemove={f.org ? () => removeOrg(f.org as Org) : undefined}
-            />
-          </section>
-        )}
-      </Show>
-      <Show when={asked()} keyed>
-        {(a) => (
-          <section class="keys-add" aria-label={a.renew ? "Renew a key" : "Sign in"}>
-            <h3>{a.renew ? `Renew ${nameOf(a.renew)}` : "Add an account"}</h3>
-            <SignIn
-              server={"server" in a ? (a.server as string | undefined) : undefined}
-              org={"org" in a ? (a.org as string | undefined) : undefined}
-              renew={a.renew}
-              onDone={added}
-              onCancel={close}
-            />
-          </section>
-        )}
-      </Show>
-      <For each={[...named(), orgs().find((o) => o.id === "default") ?? BASE]}>
-        {(o) => <Group org={o} />}
-      </For>
-      <Show when={naming()} keyed>
-        {(n) => (
-          <section
-            class="keys-add"
-            aria-label="Name in commits"
-            ref={(el) => queueMicrotask(() => el.scrollIntoView({ block: "center" }))}
-          >
-            <h3>{n.identity ? "Edit the name in commits" : "New name in commits"}</h3>
-            <IdentityForm
-              identity={n.identity}
-              identities={names.latest?.identities ?? []}
-              root={n.root ?? owners()[0]?.repos[0]?.root}
-              onDone={(id) => {
-                setNaming(null);
-                n.after?.(id);
-              }}
-              onCancel={() => setNaming(null)}
-            />
-          </section>
-        )}
-      </Show>
-      <IdentityList
-        identities={names.latest?.identities ?? []}
-        rules={names.latest?.rules ?? []}
-        onEdit={(identity) => setNaming({ identity })}
-      />
-      <Show when={ruled().length}>
-        <section>
-          <div class="keys-org">
-            <h3>Other rules you set</h3>
+        }
+      >
+        <Show when={list.error}>
+          <div class="acc-none">
+            The accounts could not be read: {String(list.error?.message)}.{" "}
+            <button type="button" class="log-ref" onClick={() => void refetch()}>
+              Try again
+            </button>
           </div>
+        </Show>
+        <For
+          each={keys()}
+          fallback={
+            <Show when={!list.error}>
+              <div class="acc-none">
+                {list.latest ? "None yet. Add one to open private repositories." : "Reading…"}
+              </div>
+            </Show>
+          }
+        >
+          {(k) => <KeyRow k={k} />}
+        </For>
+        <Show when={asked()} keyed>
+          {(a) => (
+            <section class="acc-form" aria-label={a.renew ? "Renew a key" : "Sign in"} ref={reveal}>
+              <h4>{a.renew ? `Renew ${nameOf(a.renew)}` : "Add an account"}</h4>
+              <SignIn
+                server={"server" in a ? (a.server as string | undefined) : undefined}
+                org={"org" in a ? (a.org as string | undefined) : undefined}
+                renew={a.renew}
+                onDone={added}
+                onCancel={close}
+              />
+            </section>
+          )}
+        </Show>
+      </Group>
+      <Group
+        title="Git identities"
+        end={
+          <button type="button" class="btn sm" disabled={!!naming()} onClick={() => setNaming({})}>
+            <Icon name="plus" size={12} /> Add an identity
+          </button>
+        }
+      >
+        <IdentityList
+          identities={names.latest?.identities ?? []}
+          rules={names.latest?.rules ?? []}
+          orgs={named()}
+          onEdit={(identity) => setNaming({ identity })}
+        />
+        <Show when={naming()} keyed>
+          {(n) => (
+            <section class="acc-form" aria-label="Git identity" ref={reveal}>
+              <h4>{n.identity ? "Edit the identity" : "New identity"}</h4>
+              <IdentityForm
+                identity={n.identity}
+                identities={names.latest?.identities ?? []}
+                root={n.root ?? owners()[0]?.repos[0]?.root}
+                onDone={(id) => {
+                  setNaming(null);
+                  n.after?.(id);
+                }}
+                onCancel={() => setNaming(null)}
+              />
+            </section>
+          )}
+        </Show>
+      </Group>
+      <Group
+        title="Organisations and repositories"
+        end={
+          <button
+            type="button"
+            class="btn sm"
+            disabled={!list.latest || !!form() || (!!ws()?.root && !here.latest && here.loading)}
+            onClick={() => setForm({})}
+          >
+            <Icon name="plus" size={12} /> New organisation
+          </button>
+        }
+      >
+        <Show when={form()} keyed>
+          {(f) => {
+            const was = f.org ? identityOf(f.org, names.latest?.rules ?? []) : "";
+            return (
+              <section class="acc-form" aria-label="Organisation" ref={reveal}>
+                <h4>{f.org ? f.org.name : "New organisation"}</h4>
+                <OrgForm
+                  org={f.org}
+                  orgs={orgs()}
+                  keys={keys()}
+                  sources={sources()}
+                  identities={names.latest?.identities ?? []}
+                  identity={was}
+                  onDone={(name, after, id) => {
+                    setForm(null);
+                    void follow(f.org?.owners ?? [], after, was, id);
+                    keysChanged();
+                    say(`${name} is saved.`);
+                  }}
+                  onCancel={() => setForm(null)}
+                  onRemove={f.org ? () => removeOrg(f.org as Org) : undefined}
+                />
+              </section>
+            );
+          }}
+        </Show>
+        <For each={[...named(), orgs().find((o) => o.id === "default") ?? BASE]}>
+          {(o) => <OrgRow org={o} />}
+        </For>
+      </Group>
+      <Show when={ruled().length}>
+        <Group title="Other rules you set">
           <For each={ruled()}>
             {(b: Binding) => (
-              <div class="key-row slim">
+              <div class="tools-row">
                 <span class="grow truncate">
                   {useText(b)} <span class="meta">{b.server}</span>
                 </span>
@@ -617,7 +738,7 @@ export function KeysPage() {
               </div>
             )}
           </For>
-        </section>
+        </Group>
       </Show>
     </div>
   );

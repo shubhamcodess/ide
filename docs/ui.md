@@ -371,6 +371,9 @@ agent edits and pull requests. No screen draws its own.
   control keeps its colour. Run and debug icons have the accent everywhere. Green and red
   only say how something ended or that it lives. Behind it, in this order: how it ended (opens the result), then the author and the
   usages, all in one row. Never two rows above one method.
+- **Pages of Settings** are cards (`Group`): a title with its one *Add* at the right, then rows with
+  what it is, a quiet line below, and the choice or the dots at the right edge. A form opens inside
+  its card. Long lists are folded, found by name, and read only as far as they are seen.
 - **Ways to go on** (`Way`): where nothing is open or an organisation is empty, each choice is a
   flush row with an icon, what it does as its label, and one sentence on what happens. No cards.
   Say "organisation" and "project"; "workspace" is only for the ones the daemon keeps.

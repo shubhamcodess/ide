@@ -13,7 +13,7 @@ export const PARTS = {
   suggest: { label: "Suggestions on or off", on: true },
   author: { label: "Author of the line", on: false },
   encoding: { label: "Encoding", on: false },
-  commits: { label: "Your name in commits", on: true },
+  commits: { label: "Git identity", on: true },
   servers: { label: "Language servers", on: true },
   problems: { label: "Problems", on: true },
   agents: { label: "Agents and plan use", on: true },
