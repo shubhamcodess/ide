@@ -359,3 +359,42 @@ async fn a_skill_stays_on_until_it_is_taken_off() {
     );
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panel_is_shown_changed_and_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    policy(&base, 0, "");
+    let dir = repo(&base, "shop");
+    let k = start(&base).await;
+    let q = json!({ "agent": "test", "root": dir });
+    let chat = call(&k, "ai.chat.start", q).await["chat"].clone();
+    let chat = chat.as_str().unwrap();
+    let show = async |args: Value| {
+        let q = json!({ "session": chat, "name": "panel", "arguments": args });
+        let v = call(&k, "ai.tools.call", q).await;
+        (v["text"].as_str().unwrap().to_owned(), v["failed"] == true)
+    };
+    let pods = |state: &str| json!([{ "states": [{ "name": "visits-service", "state": state }] }]);
+    let (t, failed) = show(json!({ "title": "Pods", "parts": [{ "script": "x" }] })).await;
+    assert!(failed && t.contains("no part `script`"), "{t}");
+    let (t, failed) = show(json!({ "title": "Pods", "parts": pods("busy") })).await;
+    assert!(!failed, "{t}");
+    let id: u64 = t.rsplit(' ').next().unwrap().parse().unwrap();
+    let (t, failed) = show(json!({ "title": "Pods", "parts": pods("good"), "id": id })).await;
+    assert!(!failed, "{t}");
+    let (t, failed) = show(json!({ "title": "Pods", "parts": pods("good"), "id": 99 })).await;
+    assert!(failed && t.contains("no panel 99"), "{t}");
+    let q = json!({ "chat": chat, "text": "hello", "wait": true });
+    call(&k, "ai.chat.send", q).await;
+    k.shutdown().await.unwrap();
+
+    // It is there after a restart, as it was last.
+    let k = start(&base).await;
+    let u = call(&k, "ai.chat.watch", json!({ "after": { chat: 0 } })).await;
+    let all = u["items"][chat].as_array().unwrap();
+    let panels: Vec<_> = all.iter().filter(|i| i["kind"] == "panel").collect();
+    assert_eq!(panels.len(), 1);
+    assert_eq!(panels[0]["parts"][0]["of"][0]["state"], "good");
+    k.shutdown().await.unwrap();
+}

@@ -8,9 +8,11 @@ import {
   createMemo,
   createSignal,
   For,
+  lazy,
   Match,
   onCleanup,
   Show,
+  Suspense,
   Switch,
 } from "solid-js";
 import { text } from "../core/access";
@@ -25,6 +27,7 @@ import {
   lasted,
   newsIn,
   type Out,
+  type PanelStep,
   type Piece,
   type Said,
   type Step,
@@ -66,6 +69,8 @@ export interface End {
   /** All it said and touched in the turn, for the files it left. */
   turn: { since: number; words: string; did: string[] };
 }
+/** Drawn only where there is one, so loaded only then. */
+const Panel = lazy(() => import("./panel").then((m) => ({ default: m.Panel })));
 /** Steps to draw: quiet ones in a row as one line, and nothing that is said elsewhere. */
 export type Shown = Step | { kind: "row"; n: number; steps: Did[] } | End;
 const LOUD = ["edit", "delete", "move"];
@@ -181,6 +186,13 @@ export function Steps(props: {
                       : ""}
                   : {x().title}
                 </p>
+              )}
+            </Match>
+            <Match when={s().kind === "panel" && (s() as PanelStep)}>
+              {(x) => (
+                <Suspense>
+                  <Panel s={x()} chat={props.chat} />
+                </Suspense>
               )}
             </Match>
             <Match when={s().kind === "end" && (s() as End)}>

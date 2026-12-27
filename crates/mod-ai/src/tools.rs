@@ -86,6 +86,11 @@ pub(crate) const GROUPS: &[Group] = &[
     ),
     group("history", "History", "What was done in the IDE, by whom"),
     group(
+        PANELS,
+        "Panels",
+        "Show an answer as a small screen: tables, charts, states, buttons",
+    ),
+    group(
         SKILLS,
         "Skills",
         "Read the skills of your projects and your own; without it agents know only their own",
@@ -112,6 +117,8 @@ pub(crate) enum Kind {
     Files,
     /// What Git is to do, one after the other.
     Steps,
+    /// The parts of a panel.
+    Panel,
 }
 
 /// A parameter.
@@ -211,6 +218,7 @@ const fn on(at: &'static str, mut t: Tool) -> Tool {
     t
 }
 
+use crate::panels::GROUP as PANELS;
 use crate::skills::GROUP as SKILLS;
 use Need::{Act, Always, Free, Look};
 
@@ -1198,6 +1206,24 @@ pub(crate) const TOOLS: &[Tool] = &[
         ],
     ),
     tool(
+        "panel",
+        PANELS,
+        Free,
+        "Show a panel",
+        "Shows the person a small screen in the talk, drawn by the IDE. Clearer than text for several values, states, a comparison or a choice; do not repeat it in text. `state` is good, warn, bad, busy or off.",
+        &[
+            must("title", "What it shows, in a few words"),
+            arg(
+                "parts",
+                Kind::Panel,
+                true,
+                "In order, each with one name: {text: markdown}, {figures: [{label, value, note, state}]}, {table: {columns: [], rows: [[text, number or {text, state}]]}}, {chart: {kind: bars|line, x: [], series: [{name, values: []}], unit}}, {states: [{name, state, note}]}, {steps: [{text, state}]}, {buttons: [{label, say}]}, {form: {say, fields: [{label, kind: text|number|choice|yes, options, value}]}}. Buttons and forms put `say` into the person's message box",
+                &[],
+            ),
+            number("id", "Of a panel to change in place"),
+        ],
+    ),
+    tool(
         "skill_add",
         SKILLS,
         Always,
@@ -1331,6 +1357,7 @@ impl Tool {
                 Kind::Names => {
                     json!({ "type": "object", "additionalProperties": { "type": "string" } })
                 }
+                Kind::Panel => json!({ "type": "array", "items": { "type": "object" } }),
                 Kind::Files => json!({ "type": "array", "items": {
                     "type": "object",
                     "properties": {
@@ -1422,9 +1449,9 @@ impl Tool {
                 }
                 (Kind::List, Value::String(s)) => json!([s]),
                 (Kind::List, Value::Array(l)) if l.iter().all(Value::is_string) => json!(l),
-                (Kind::Parts | Kind::Files | Kind::Steps, v @ Value::Array(_)) => v,
+                (Kind::Parts | Kind::Files | Kind::Steps | Kind::Panel, v @ Value::Array(_)) => v,
                 // Some agents write a list as its text.
-                (Kind::Parts | Kind::Files | Kind::Steps, Value::String(s)) => {
+                (Kind::Parts | Kind::Files | Kind::Steps | Kind::Panel, Value::String(s)) => {
                     serde_json::from_str(&s)
                         .ok()
                         .filter(Value::is_array)

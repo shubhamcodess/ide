@@ -175,6 +175,14 @@ pub enum What {
         /// `{content, status, priority}`.
         steps: Vec<Value>,
     },
+    /// A small screen that the agent described (ADR-0124); its number in the
+    /// session is its id.
+    Panel {
+        /// What it shows.
+        title: String,
+        /// `{kind, of}`, checked before.
+        parts: Vec<Value>,
+    },
     /// A question to the person.
     Asked {
         /// Ours, unique for all agents.
@@ -979,6 +987,31 @@ impl Store {
     }
 
     /// Looks at a session.
+    /// Shows a panel in a session, or changes one that is there.
+    pub(crate) fn panel(
+        &self,
+        id: &str,
+        change: Option<u64>,
+        title: String,
+        parts: Vec<Value>,
+    ) -> Result<u64, String> {
+        let done = self.with(id, |c, rev| {
+            let what = What::Panel { title, parts };
+            let Some(n) = change else {
+                return Ok(c.push(what, rev).n);
+            };
+            let there = c
+                .items
+                .iter_mut()
+                .find(|i| i.n == n && matches!(i.what, What::Panel { .. }));
+            let i = there.ok_or_else(|| format!("there is no panel {n} in this session"))?;
+            i.what = what;
+            i.rev = rev;
+            Ok(n)
+        });
+        done.ok_or("this session is not open any more")?
+    }
+
     pub(crate) fn see<T>(&self, id: &str, f: impl FnOnce(&Chat) -> T) -> Option<T> {
         lock(&self.all).get(id).map(f)
     }

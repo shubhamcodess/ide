@@ -1,0 +1,239 @@
+/* A panel of an agent: parts of the app, in the column of the talk. */
+.pn {
+  --s1: #2a72c8;
+  --s2: #c9571a;
+  --s3: #0f8a68;
+  --s4: #a87a00;
+  --s5: #b8437a;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: var(--sp-3) 0;
+  padding: var(--sp-4);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  font-size: var(--fs-3);
+}
+:root[data-mode="dark"] .pn {
+  --s1: #4a90e2;
+  --s2: #e07b39;
+  --s3: #2fae8a;
+  --s4: #d6a21e;
+  --s5: #d4679a;
+}
+.pn > h4 {
+  margin: 0;
+  font-size: var(--fs-3);
+  font-weight: var(--w-title);
+}
+.pn :is(dl, dd, ul, ol) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pn-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--sp-3);
+  border-radius: 50%;
+  background: var(--c-fg-3);
+}
+.pn-dot.good {
+  background: var(--c-ok);
+}
+/* Not by colour alone: a look is a square, bad is one on its corner. */
+.pn-dot.warn {
+  border-radius: 1px;
+  background: var(--c-warn);
+}
+.pn-dot.bad {
+  border-radius: 1px;
+  background: var(--c-danger);
+  transform: rotate(45deg);
+}
+.pn-dot.busy {
+  border: 2px solid var(--c-info);
+  background: transparent;
+}
+.pn-dot.off {
+  border: var(--line-w) solid var(--c-fg-3);
+  background: transparent;
+}
+.pn-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) 28px;
+}
+.pn-figures dd.num {
+  font-size: 18px;
+  font-weight: var(--w-title);
+}
+.pn-table {
+  overflow: auto;
+  max-height: 340px;
+}
+.pn-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.pn-table :is(th, td) {
+  padding: 5px var(--sp-3);
+  border-bottom: var(--line-w) solid var(--c-line);
+  text-align: left;
+  vertical-align: top;
+}
+.pn-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.pn-table .right {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pn-table th {
+  position: sticky;
+  top: 0;
+  background: var(--c-canvas);
+}
+.pn-table th button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.pn-table th button:hover {
+  color: var(--c-fg);
+}
+.pn-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  color: var(--c-fg-2);
+}
+.pn-legend b {
+  margin-left: var(--sp-2);
+  color: var(--c-fg);
+  font-weight: var(--w-title);
+}
+.pn-legend .meta {
+  text-align: right;
+}
+.pn-key {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: var(--sp-2);
+  border-radius: 2px;
+}
+.pn .s1 {
+  --s: var(--s1);
+}
+.pn .s2 {
+  --s: var(--s2);
+}
+.pn .s3 {
+  --s: var(--s3);
+}
+.pn .s4 {
+  --s: var(--s4);
+}
+.pn .s5 {
+  --s: var(--s5);
+}
+.pn-key {
+  background: var(--s);
+}
+.pn-bar {
+  fill: var(--s);
+}
+.pn-line {
+  fill: none;
+  stroke: var(--s);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+/* Told apart by more than the colour. */
+.pn-line.s4 {
+  stroke-dasharray: 7 5;
+}
+.pn-line.s5 {
+  stroke-dasharray: 1 5;
+}
+.pn-plot svg {
+  display: block;
+  width: 100%;
+  height: 150px;
+}
+.pn-grid,
+.pn-zero {
+  stroke: var(--c-line);
+  vector-effect: non-scaling-stroke;
+}
+.pn-zero {
+  stroke: var(--c-line-strong);
+}
+.pn-at {
+  fill: var(--c-control-hover);
+}
+.pn-most {
+  display: block;
+  margin: var(--sp-2) 0 2px;
+}
+.pn-x {
+  display: flex;
+  margin-top: 3px;
+}
+.pn-x span {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+.pn-states {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: var(--sp-2) var(--sp-4);
+}
+.pn-states li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.pn-states .meta {
+  margin-left: var(--sp-3);
+}
+.pn-steps li {
+  display: flex;
+  align-items: baseline;
+  padding: 2px 0;
+}
+.pn-n {
+  flex: none;
+  width: 18px;
+  color: var(--c-fg-3);
+}
+.pn-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.pn-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+.pn-field {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 240px);
+  align-items: center;
+  gap: var(--sp-4);
+}

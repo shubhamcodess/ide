@@ -119,7 +119,47 @@ export interface Ended extends Base {
   reason: string;
   error: string | null;
 }
-export type Step = Said | Did | Plan | Asked | Ended;
+export type PanelState = "good" | "warn" | "bad" | "busy" | "off";
+type Stated = { state?: PanelState | null };
+/** A part of a panel, as the daemon checked it. */
+export type PanelPart =
+  | { kind: "text"; of: string }
+  | { kind: "figures"; of: ({ label: string; value: string; note?: string | null } & Stated)[] }
+  | {
+      kind: "table";
+      of: { columns: string[]; rows: (string | number | ({ text: string } & Stated))[][] };
+    }
+  | {
+      kind: "chart";
+      of: {
+        kind: "bars" | "line";
+        x: string[];
+        series: { name: string; values: (number | null)[] }[];
+        unit: string;
+      };
+    }
+  | { kind: "states"; of: ({ name: string; note?: string | null } & Stated)[] }
+  | { kind: "steps"; of: ({ text: string } & Stated)[] }
+  | { kind: "buttons"; of: { label: string; say: string }[] }
+  | {
+      kind: "form";
+      of: {
+        say: string;
+        fields: {
+          label: string;
+          kind: "text" | "number" | "choice" | "yes";
+          options: string[];
+          value?: string | null;
+        }[];
+      };
+    };
+/** A small screen that the agent described (ADR-0124). */
+export interface PanelStep extends Base {
+  kind: "panel";
+  title: string;
+  parts: PanelPart[];
+}
+export type Step = Said | Did | Plan | Asked | Ended | PanelStep;
 export type State = "new" | "works" | "asks" | "done" | "failed" | "stopped" | "halted";
 /** Where an agent is in the files, as its last step tells it. */
 export interface At {

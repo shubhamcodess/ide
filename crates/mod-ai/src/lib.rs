@@ -41,6 +41,7 @@ mod line;
 mod logs;
 mod module;
 mod naming;
+mod panels;
 mod past;
 mod peer;
 pub mod providers;

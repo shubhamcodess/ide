@@ -200,3 +200,44 @@ test("Back and Forward lead through sessions, pages and tabs", async ({ page }) 
   await back.click();
   await expect(talk).toBeVisible();
 });
+
+test("an agent answers with a panel, and what is pressed goes into the message box", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 1250 });
+  const days = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+  const parts = [
+    { kind: "figures", of: [{ label: "Services up", value: "5 of 6", state: "warn" }, { label: "Requests", value: "12 480", note: "since 09:00" }] },
+    { kind: "table", of: { columns: ["Service", "Language", "MB"], rows: [["visits", "Java", 312], [{ text: "customers", state: "bad" }, "Kotlin", 95.5], ["gateway", "Java", 1204]] } },
+    { kind: "chart", of: { kind: "bars", x: days, unit: "ms", series: [{ name: "visits", values: [12, 18, 9, 22, 15] }, { name: "customers", values: [30, 26, null, 41, 28] }] } },
+    { kind: "chart", of: { kind: "line", x: days, unit: "", series: [{ name: "errors", values: [2, 0, 5, 1, 0] }] } },
+    { kind: "states", of: [{ name: "visits-service", state: "good" }, { name: "customers-service", state: "bad", note: "restarts" }, { name: "kafka", state: "busy" }] },
+    { kind: "steps", of: [{ text: "Read the log", state: "good" }, { text: "Raise the memory" }] },
+    { kind: "buttons", of: [{ label: "Restart customers", say: "Restart customers-service in test" }] },
+    { kind: "form", of: { say: "Scale customers-service", fields: [{ label: "Copies", kind: "number", options: [], value: "2" }, { label: "Cluster", kind: "choice", options: ["test", "stage"], value: null }] } },
+  ];
+  steps.push({ n: 99, at: Date.now(), until: null, rev: 9, kind: "panel", title: "Pods of the shop", parts } as never);
+  await open(page);
+  steps.pop();
+  const p = page.getByRole("region", { name: "Pods of the shop" });
+  await expect(p.getByRole("cell", { name: "gateway" })).toBeVisible();
+  await p.scrollIntoViewIfNeeded();
+  // Numbers by size, not as words.
+  await p.getByRole("button", { name: "MB" }).click();
+  await expect(p.getByRole("row").nth(1)).toContainText("customers");
+  await p.getByRole("img", { name: /^visits, customers/ }).hover();
+  await expect(p.locator(".pn-legend").first()).toContainText("Wed");
+  await expect(p.locator(".pn-legend").first()).toContainText("none");
+  await page.waitForTimeout(200);
+  await shot(page, "panel-answer");
+  await p.getByRole("button", { name: "As a table" }).first().click();
+  await expect(p.getByRole("columnheader", { name: "visits (ms)" })).toBeVisible();
+
+  const box = page.getByLabel("Tell this session");
+  await p.getByRole("button", { name: "Restart customers" }).click();
+  await expect(box).toHaveValue("Restart customers-service in test");
+  await p.getByLabel("Copies").fill("3");
+  await p.getByRole("button", { name: "Fill in the message" }).click();
+  await expect(box).toHaveValue("Restart customers-service in test\nScale customers-service\nCopies: 3\nCluster: test");
+  if (process.env.SHOTS) {
+    await page.evaluate(() => { document.documentElement.dataset.mode = "light"; });
+  }
+});

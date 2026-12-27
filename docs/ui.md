@@ -98,6 +98,8 @@ way a person would be, never as magic:
   its kind; quiet ones in a row are one line. Only a change has a frame: its file, `+` and `−`.
 - **Back and Forward** stand first in the top bar with their keys (the keys go below 1300 px). They lead through
   files, tabs, sessions and the pages of the agents alike; a panel at the side is no place of its own.
+- **Panels of agents** are one hairline box in the talk with parts of the app. States differ in shape, not only in
+  colour; a chart has at most five series in fixed colours, one axis from zero, and can be read as a table.
 - **Skills that are always on** stand as words beside *Skills* in the message box, in the accent colour, with a
   cross that takes them off for the session.
 - **Room for the code**: as code or a tool comes beside the full-screen agents, the list of sessions folds

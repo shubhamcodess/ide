@@ -624,6 +624,16 @@ impl Lent<'_> {
                 .team_tool(self.ctx, chat, tool.name, args, q.step)
                 .await;
         }
+        if tool.group == crate::panels::GROUP {
+            let chat = self.who.chat.as_deref();
+            let chat = chat.ok_or("only a session of the IDE can show a panel")?;
+            let (title, parts) = crate::panels::read(&args)?;
+            let id = args.get("id").and_then(Value::as_u64);
+            let id = self.inner.store.panel(chat, id, title, parts)?;
+            return Ok(format!(
+                "The person sees it. To change it later, give `id`: {id}"
+            ));
+        }
         if tool.group == crate::skills::GROUP && tool.need == Need::Free {
             return crate::skills::tool(self.ctx, &self.who.roots, tool.name, &args).await;
         }
