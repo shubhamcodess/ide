@@ -97,6 +97,11 @@ async fn skills_are_found_agreed_to_told_and_picked() {
         "{s}"
     );
     assert!(!s.contains("Skills you can use"), "{s}");
+    // An address and the word skill: it is told of our way to add one.
+    assert!(!s.contains("skill_add"), "{s}");
+    let link = "install this Skill here: https://git.invalid/a/b/tree/main/x";
+    call(&k, "ai.chat.send", say(link, json!([]))).await;
+    assert!(sent(&log).contains("`skill_add`"));
     let gone = json!([{ "title": "nothing", "at": { "kind": "skill" } }]);
     assert!(
         err(&k, "ai.chat.send", say("go", gone))
@@ -222,6 +227,20 @@ async fn skills_are_found_agreed_to_told_and_picked() {
     assert_eq!(
         (&s["stands"], &s["files"]),
         (&json!("on"), &json!(["run.kts"]))
+    );
+    // Into the project, when the person says so.
+    let args = json!({ "url": url, "name": "sagas-kt", "project": true });
+    let q = json!({ "session": chat, "name": "skill_add", "arguments": args });
+    let h = k.handle();
+    let work = tokio::spawn(async move { h.plugins().invoke("ai.tools.call", q).await.unwrap() });
+    let title = asked("allow_once").await;
+    assert!(title.contains("Into the project"), "{title}");
+    assert_eq!(work.await.unwrap()["failed"], false);
+    let l = all(&k, &dir).await;
+    let s = l.iter().find(|s| s["name"] == "sagas-kt").unwrap();
+    assert_eq!(
+        (&s["from"], &s["stands"]),
+        (&json!("project"), &json!("on"))
     );
     call(&k, "ai.chat.cancel", json!({ "chat": chat })).await;
     let _ = turn.await.unwrap();

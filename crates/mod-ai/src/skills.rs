@@ -926,7 +926,38 @@ async fn fetch(ctx: &ModuleContext, source: &str) -> R<Vec<Skill>> {
 /// What an agent wants to add, and all the person has to see of it.
 pub(crate) struct Offered {
     skill: Skill,
+    /// Its folder in the project, when it is for the project.
+    to: Option<PathBuf>,
     pub(crate) shown: String,
+}
+
+/// Said with a message that has an address and is about skills: most agents
+/// would else copy it into a folder that only they look in.
+pub(crate) fn hint(ctx: &ModuleContext, text: &str) -> Option<&'static str> {
+    let about = text.to_lowercase().contains("skill")
+        && text
+            .split_whitespace()
+            .any(|w| w.contains("://") || w.contains("git@"));
+    (about && crate::serve::group_on(ctx, GROUP)).then_some(
+        "If the person wants a skill added or installed from this address, use the IDE's tool \
+         `skill_add` with it, not a terminal and not your own way: it shows them the skill and \
+         gives it to every agent. It goes to their own skills, also when they say `here`; set \
+         `project` only when they name the project or repository.",
+    )
+}
+
+/// Where a skill goes in a project: where it has some already, else where
+/// most agents look.
+fn in_project(root: &Path, name: &str) -> R<PathBuf> {
+    let place = PROJECT
+        .iter()
+        .find(|p| root.join(p).is_dir())
+        .unwrap_or(&".agents/skills");
+    let to = root.join(place).join(name);
+    if to.exists() {
+        return Err(fail(format!("the project has a skill `{name}` already")));
+    }
+    Ok(to)
 }
 
 /// More than this nobody reads in a question.
@@ -938,7 +969,12 @@ pub(crate) fn is_address(url: &str) -> bool {
 }
 
 /// Fetches the skill an agent names. Nothing of it is used yet.
-pub(crate) async fn offered(ctx: &ModuleContext, url: &str, name: &str) -> Result<Offered, String> {
+pub(crate) async fn offered(
+    ctx: &ModuleContext,
+    url: &str,
+    name: &str,
+    project: Option<PathBuf>,
+) -> Result<Offered, String> {
     let mut all = fetch(ctx, url).await.map_err(|e| e.to_string())?;
     let names: Vec<String> = all.iter().map(|s| s.name.clone()).collect();
     if !name.is_empty() {
@@ -964,7 +1000,15 @@ pub(crate) async fn offered(ctx: &ModuleContext, url: &str, name: &str) -> Resul
         return Err(format!("`{}` cannot be added: {why}", skill.name));
     }
     let mut shown = format!("Add the skill {} from {url}", skill.name);
-    if own_one(ctx, &skill.name).is_ok() {
+    let to = project
+        .map(|root| in_project(&root, &skill.name))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    shown.push_str(&match &to {
+        Some(to) => format!("\nInto the project: {}", to.display()),
+        None => "\nTo your own skills, for every project".to_owned(),
+    });
+    if to.is_none() && own_one(ctx, &skill.name).is_ok() {
         shown.push_str("\nIt takes the place of your skill of this name.");
     }
     if !skill.files.is_empty() {
@@ -989,11 +1033,26 @@ pub(crate) async fn offered(ctx: &ModuleContext, url: &str, name: &str) -> Resul
             }
         }
     }
-    Ok(Offered { skill, shown })
+    Ok(Offered { skill, to, shown })
 }
 
 /// Adds just what was shown, after the yes.
 pub(crate) async fn add(ctx: &ModuleContext, o: Offered) -> Result<String, String> {
+    if let Some(to) = o.to {
+        let e = |e: PluginError| e.to_string();
+        // Exactly what was shown, and nothing that came meanwhile.
+        let files = files_in(&o.skill.dir)?;
+        if sum_of(&o.skill.dir, &files).ok().as_ref() != Some(&o.skill.sum) || to.exists() {
+            return Err("it changed meanwhile".to_owned());
+        }
+        copy(&o.skill, &to).map_err(e)?;
+        agree(ctx, &o.skill.sum).map_err(e)?;
+        changed(ctx);
+        return Ok(format!(
+            "Added to the project as {}; every agent can use it there from the next message on.",
+            to.display()
+        ));
+    }
     let q = json!({ "dir": o.skill.dir, "sum": o.skill.sum, "replace": true });
     command(ctx, "ai.skills.take", q)
         .await
@@ -1091,18 +1150,7 @@ fn run(ctx: &ModuleContext, command: &str, q: Ask) -> R<Value> {
         "ai.skills.give" => {
             let s = own_one(ctx, &must(q.name, "name")?)?;
             let root = must(q.root, "root")?;
-            // Where the project has skills already, else where most agents look.
-            let place = PROJECT
-                .iter()
-                .find(|p| root.join(p).is_dir())
-                .unwrap_or(&".agents/skills");
-            let to = root.join(place).join(&s.name);
-            if to.exists() {
-                return Err(fail(format!(
-                    "the project has a skill `{}` already",
-                    s.name
-                )));
-            }
+            let to = in_project(&root, &s.name)?;
             copy(&s, &to)?;
             changed(ctx);
             Ok(json!({ "path": to }))

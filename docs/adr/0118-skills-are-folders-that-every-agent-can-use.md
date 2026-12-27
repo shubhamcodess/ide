@@ -42,6 +42,11 @@ written for one is not there for the next.
    adds it. What is too long to be shown is refused with a hint to the page. An
    address the person did not type in that session is asked about before it is
    fetched, since an address can carry words away.
+   A skill from an address goes to the person's own; into the project only when
+   they name it. Copilot, asked in words to install one, copied it into the
+   project by a terminal command: so a message with an address and the word
+   skill carries a line that tells the agent of `skill_add`. It is a hint, no
+   lock: an agent with a terminal can still copy files, after its own question.
 7. The plan of a swarm can name skills for a part.
 8. `git.clone` is new in the Git module, with the person's access to that
    server; addresses that run programs (`ext::`) are refused.

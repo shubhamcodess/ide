@@ -320,7 +320,7 @@ class Daemon {
         };
       case "ai.skills.list": {
         const one = (name: string, about: string) => ({ name, about, from: "own", of: "", root: null, dir: `/s/${name}`, files: [], programs: [], problem: null, sum: name, stands: "on" });
-        return { lent: true, skills: [one("release-notes", "Write release notes"), one("kafka-tests", "Tests of listeners in Java and Kotlin")] };
+        return { lent: true, skills: [one("release-notes", `Write release notes. ${"Use it for all that is told to others. ".repeat(20)}`), one("kafka-tests", "Tests of listeners in Java and Kotlin")] };
       }
       default:
         throw new Error("not in this test");
@@ -662,6 +662,16 @@ test("a skill goes along with a message, picked or typed", async ({ page }) => {
   await openWith(page, daemon);
   await page.getByRole("button", { name: "Skills", exact: true }).last().click();
   const pick = page.getByRole("dialog", { name: "Skills" });
+  // The name is whole, however long the purpose beside it.
+  const name = pick.getByRole("option", { name: /release-notes/ }).locator(".pl-label");
+  expect(await name.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  const [w, words] = await name.evaluate((e) => {
+    const r = document.createRange();
+    r.selectNodeContents(e);
+    return [e.getBoundingClientRect().width, r.getBoundingClientRect().width];
+  });
+  expect(w).toBeGreaterThanOrEqual((words ?? 0) - 0.001);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/skill-pick.png` });
   await pick.getByText("kafka-tests").click();
   const box = page.getByLabel("What a new session is to do");
   await expect(page.locator(".say-piece", { hasText: "kafka-tests" })).toBeVisible();

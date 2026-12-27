@@ -1190,6 +1190,9 @@ impl Agent {
             .shared
             .store
             .need(chat, |c| (!c.read_only).then(|| c.about.roots()))?;
+        let hint = roots
+            .as_ref()
+            .and_then(|_| crate::skills::hint(&self.shared.ctx, &say.text));
         // What only answers a question of the app has no tools to read one.
         let skills = match roots {
             Some(r) => crate::skills::told(&self.shared.ctx, self.vendor, r).await,
@@ -1213,6 +1216,9 @@ impl Agent {
                 if c.about.skills_told != skills {
                     add(format!("{RULES} (from the IDE):\n\n{}", crate::skills::words(&skills)));
                     c.about.skills_told.clone_from(&skills);
+                }
+                if let Some(hint) = hint {
+                    add(format!("{RULES} (from the IDE):\n\n{hint}"));
                 }
                 for text in from_hooks {
                     add(format!("{RULES} (from a hook of the user):\n\n{text}"));

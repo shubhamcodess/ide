@@ -993,10 +993,11 @@ pub(crate) const TOOLS: &[Tool] = &[
         SKILLS,
         Always,
         "Add a skill",
-        "Adds a skill with all its files from a Git address, also of a folder or SKILL.md in a repository (https://github.com/team/repo/tree/main/skills/x). Use it when the person gives you one. They see what is in it first.",
+        "Adds a skill with all its files from a Git address, also of a folder in it (https://github.com/team/repo/tree/main/skills/x). The person sees what is in it first. Never copy one yourself.",
         &[
-            must("url", "The address, just as the person gave it"),
+            must("url", "As the person gave it"),
             may("name", "Which one, when there are several in it"),
+            yes("project", "Into the project: only when they name it"),
         ],
     ),
     tool(
@@ -1004,7 +1005,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         SKILLS,
         Always,
         "Keep a skill",
-        "Writes a skill for the person, or changes one of theirs: only when they asked. They read it first. Keep it short: what cannot be guessed, the steps, the commands, the pitfalls.",
+        "Writes or changes a skill of the person, only when they asked. They read it first. Keep it short: the steps, the commands, the pitfalls.",
         &[
             must(
                 "name",

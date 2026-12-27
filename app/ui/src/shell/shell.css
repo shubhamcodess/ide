@@ -737,10 +737,13 @@ body.dragging {
 .pl-label {
   flex: 0 1 auto;
 }
-/* The hint gives way first: a long name stays whole as long as it fits. */
+/* The hint has only what the name leaves. Sharing by weights takes a hair from
+   a name beside a very long hint, and that already cuts it. */
 .pl-row .pl-desc {
-  flex-shrink: 1000;
-  min-width: 0;
+  flex: 1 1 0;
+}
+.pl-desc + .grow {
+  flex: none;
 }
 .pl-label b {
   font-weight: var(--w-title);
@@ -1492,9 +1495,12 @@ body.dragging {
   font-size: var(--fs-2);
 }
 .se-desc {
-  flex: 0 1000 auto;
+  flex: 1 1 0;
   min-width: 60px;
   text-align: right;
+}
+.se-row .grow:has(+ .se-desc) {
+  flex: none;
 }
 .se-found {
   font-size: var(--fs-2);

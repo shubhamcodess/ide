@@ -384,7 +384,17 @@ impl Lent<'_> {
                 return Err("The person does not want this address to be fetched.".to_owned());
             }
         }
-        crate::skills::offered(self.ctx, url, word("name")).await
+        let project = if args.get("project") == Some(&Value::Bool(true)) {
+            let root = self
+                .who
+                .chat
+                .as_deref()
+                .and_then(|c| self.store.see(c, |c| c.about.roots().into_iter().next()));
+            Some(root.flatten().ok_or("this session has no project")?)
+        } else {
+            None
+        };
+        crate::skills::offered(self.ctx, url, word("name"), project).await
     }
 
     async fn ask(
