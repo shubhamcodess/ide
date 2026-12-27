@@ -32,7 +32,10 @@ async function openWith(page: Page, path: string, text: string, prefs: P, answer
       if (command === "doc.open")
         return done({ ...doc, language: "text", root: p.root, path: p.path, text });
       if (command === "ai.suggest.state")
-        return done({ here: { agent: "acme", itself: prefs.when === "pause" }, paces: {} });
+        return done({
+          here: { agent: "acme", itself: prefs.when === "pause", may: !prefs.locked },
+          paces: {},
+        });
       if (command === "ai.suggest") {
         asked.push(p);
         const a = answers.shift() ?? { text: null, why: "nothing" };
@@ -145,4 +148,40 @@ test("nothing is asked by itself unless it is switched on", async ({ page }) => 
   expect(t.asked).toEqual([]);
   await page.keyboard.press("Alt+Backslash");
   await expect(page.getByText("Nothing to suggest here.")).toBeVisible();
+});
+
+test("the switch in the bottom bar turns it on for this file alone", async ({ page }) => {
+  const t = await openWith(page, "Sum.java", JAVA, {}, [{ text: "a" }, { text: "b" }, { text: "c" }]);
+  const lamp = page.locator(".st-suggest");
+  await expect(lamp).toHaveText("Suggestions off");
+  await page.keyboard.type(" ");
+  await page.waitForTimeout(700);
+  expect(t.asked).toEqual([]);
+  // On: at once where the cursor stands, then after each pause; Tab is all it takes.
+  await lamp.click();
+  await expect(lamp).toHaveText("Suggestions on");
+  await expect(t.grey).toHaveText("a");
+  expect(t.asked[0]).toMatchObject({ invoked: false, wished: true });
+  await page.keyboard.press("Tab");
+  await expect(t.grey).toHaveText("b");
+  const file = (path: string) =>
+    page.evaluate(async (p) => {
+      const { openView } = await import("/src/core/layout.ts" as string);
+      openView("editor", { props: { root: "/pretend/shop", path: p } });
+    }, path);
+  await file("Other.kt");
+  await page.locator(".cm-host .cm-content").click();
+  await expect(lamp).toHaveText("Suggestions off");
+  await file("Sum.java");
+  await page.locator(".cm-host .cm-content").click();
+  await expect(lamp).toHaveText("Suggestions on");
+  await lamp.click();
+  await expect(lamp).toHaveText("Suggestions off");
+  await expect(t.grey).toHaveCount(0);
+});
+
+test("the switch is not the person's where the organisation has decided", async ({ page }) => {
+  await openWith(page, "Sum.kt", KOTLIN, { when: "pause", locked: true }, []);
+  await expect(page.locator(".st-suggest")).toBeDisabled();
+  await expect(page.locator(".st-suggest")).toHaveText("Suggestions on");
 });

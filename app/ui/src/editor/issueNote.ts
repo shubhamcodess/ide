@@ -1,13 +1,20 @@
 /**
- * The worst problem of the cursor's line, in words beside it. The note is a
+ * The worst problem of the cursor's line, in words: in the bottom bar, or beside
+ * the code where the person wants it there. Never while one types. The note is a
  * box of its own over the empty space right of the code, never part of the
  * line: it wraps downwards only as far as the lines below leave room, so it
  * neither covers code nor moves it. The whole message is in the hover card,
  * which a click on the note opens.
  */
+
 import { type EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { createEffect, createRoot, on } from "solid-js";
 import { iconElement } from "../kit/icons";
 import { isChecked, issuesTouched, type OnLine, worstOn } from "./issues";
+import { issueHere, issueWords, setIssueHere } from "./state";
+
+/** Typing is over when the keys rested so long and no list is open. */
+const REST = 900;
 
 /** Short messages stay as the server wrote them. */
 const LONG = 72;
@@ -92,6 +99,10 @@ export const issueNote = (open: (view: EditorView, at: number) => void) =>
       now: OnLine | null = null;
       textWidth = 0;
       scrolled = 0;
+      typing: ReturnType<typeof setTimeout> | undefined;
+      /** What it told the bottom bar, to take back only that. */
+      told: ReturnType<typeof issueHere> = null;
+      unwatch: () => void;
       constructor(readonly view: EditorView) {
         this.dom.className = "cm-issue-note";
         this.dom.setAttribute("aria-hidden", "true");
@@ -101,6 +112,10 @@ export const issueNote = (open: (view: EditorView, at: number) => void) =>
           if (this.now) open(view, this.now.from);
         });
         this.onScroll = this.onScroll.bind(this);
+        this.unwatch = createRoot((end) => {
+          createEffect(on(issueWords, () => this.pick(), { defer: true }));
+          return end;
+        });
         view.scrollDOM.append(this.dom);
         view.scrollDOM.addEventListener("scroll", this.onScroll, { passive: true });
       }
@@ -110,20 +125,54 @@ export const issueNote = (open: (view: EditorView, at: number) => void) =>
         this.scrolled = this.view.scrollDOM.scrollLeft;
         this.place();
       }
+      /** The word one is at is not finished: its line keeps quiet until the keys rest. */
+      rest() {
+        clearTimeout(this.typing);
+        this.view.dom.classList.add("cm-typing");
+        this.typing = setTimeout(() => {
+          if (this.view.dom.ownerDocument.querySelector(".cm-tooltip-autocomplete"))
+            return this.rest();
+          this.rested();
+          this.pick();
+        }, REST);
+      }
+      rested() {
+        clearTimeout(this.typing);
+        this.typing = undefined;
+        this.view.dom.classList.remove("cm-typing");
+      }
       update(u: ViewUpdate) {
-        if (u.docChanged || u.selectionSet || issuesTouched(u.transactions)) this.pick();
+        if (
+          u.docChanged &&
+          u.transactions.some((t) => t.isUserEvent("input") || t.isUserEvent("delete"))
+        )
+          this.rest();
+        else if (
+          this.typing &&
+          u.selectionSet &&
+          !u.docChanged &&
+          u.state.doc.lineAt(u.state.selection.main.head).number !==
+            u.state.doc.lineAt(u.startState.selection.main.head).number
+        )
+          this.rested();
+        if (u.focusChanged && u.view.hasFocus) this.pick();
+        else if (u.docChanged || u.selectionSet || issuesTouched(u.transactions)) this.pick();
         else if (this.now && (u.geometryChanged || u.viewportChanged)) this.place();
       }
       pick() {
         const { state } = this.view;
         // Only once the check is done: nothing to draw or lay out while typing.
-        const found = isChecked(state)
-          ? worstOn(state, state.doc.lineAt(state.selection.main.head))
-          : null;
+        const found =
+          issueWords() !== "off" && !this.typing && isChecked(state)
+            ? worstOn(state, state.doc.lineAt(state.selection.main.head))
+            : null;
         const had = this.now;
         this.now = found;
-        if (!found) {
+        const bar = issueWords() === "bar";
+        this.tell(bar ? found : null);
+        if (!found || bar) {
           this.dom.hidden = true;
+          this.now = bar ? null : found;
           return;
         }
         if (had?.message !== found.message || had.severity !== found.severity) {
@@ -136,6 +185,22 @@ export const issueNote = (open: (view: EditorView, at: number) => void) =>
           this.textWidth = 0;
         }
         this.place();
+      }
+      /** Only the editor one is in speaks in the bottom bar. */
+      tell(found: OnLine | null) {
+        if (!found) {
+          if (this.told && issueHere() === this.told) setIssueHere(null);
+          this.told = null;
+          return;
+        }
+        if (!this.view.hasFocus && issueHere() !== this.told) return;
+        this.told = {
+          text: brief(found.message),
+          full: found.message,
+          severity: found.severity,
+          open: () => open(this.view, found.from),
+        };
+        setIssueHere(this.told);
       }
       place() {
         this.view.requestMeasure({
@@ -204,6 +269,9 @@ export const issueNote = (open: (view: EditorView, at: number) => void) =>
         words.style.webkitLineClamp = String(p.room?.rows ?? 1);
       }
       destroy() {
+        this.rested();
+        this.unwatch();
+        this.tell(null);
         this.view.scrollDOM.removeEventListener("scroll", this.onScroll);
         this.dom.remove();
       }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { lineOf, mayGoOn, wordOf } from "../editor/ghost";
+import { typeLabel } from "../editor/complete";
+import { isOn, lineOf, mayGoOn, wordOf } from "../editor/ghost";
 import { paceOf } from "../views/agentCommit";
 
 describe("suggested code", () => {
@@ -16,6 +17,24 @@ describe("suggested code", () => {
   it("comes by itself only where the line may go on", () => {
     for (const t of ["", ")", ");", "  }"]) expect(mayGoOn(t)).toBe(true);
     for (const t of ["name", ") foo", " + 1"]) expect(mayGoOn(t)).toBe(false);
+  });
+
+  it("goes by the switch of the file, unless the organisation has decided", () => {
+    const here = { agent: "acme", itself: false, may: true };
+    expect(isOn(null, true)).toBe(false);
+    expect(isOn(here, undefined)).toBe(false);
+    expect(isOn(here, true)).toBe(true);
+    expect(isOn({ ...here, itself: true }, false)).toBe(false);
+    expect(isOn({ ...here, may: false }, true)).toBe(false);
+  });
+
+  it("a type in the list has its package once", () => {
+    expect(typeLabel("Bean - org.springframework.context.annotation")).toEqual({
+      name: "Bean",
+      from: "org.springframework.context.annotation",
+    });
+    expect(typeLabel("a - b + c").name).toBe("a - b + c");
+    expect(typeLabel("total()").from).toBeUndefined();
   });
 
   it("says how fast it was", () => {

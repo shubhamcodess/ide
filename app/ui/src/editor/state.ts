@@ -49,6 +49,38 @@ export async function withWork<T>(text: string, task: Promise<T>): Promise<T | n
 
 /** Code of an agent is shown ahead of the cursor, for its keys. */
 export const [suggested, setSuggested] = createSignal(false);
+/** The switch in the bottom bar: whether code comes by itself in the file in front. */
+export interface SuggestHere {
+  on: boolean;
+  /** False where the organisation has decided. */
+  may: boolean;
+  /** Who suggests. */
+  by: string;
+  busy: boolean;
+  toggle(): void;
+}
+export const [suggestHere, setSuggestHere] = createSignal<SuggestHere | null>(null);
+
+/** The problem of the cursor's line, for the bottom bar. */
+export interface IssueHere {
+  text: string;
+  /** The whole message. */
+  full: string;
+  severity: string;
+  open(): void;
+}
+export const [issueHere, setIssueHere] = createSignal<IssueHere | null>(null);
+/** Where the message of the cursor's line is said. */
+export type IssueWords = "bar" | "code" | "off";
+const WORDS_KEY = "ui.editor.issue_words";
+export const issueWordsFrom = (v: unknown): IssueWords => (v === "code" || v === "off" ? v : "bar");
+export const [issueWords, setIssueWordsSignal] = createSignal(
+  issueWordsFrom(localStorage.getItem(WORDS_KEY)),
+);
+export function setIssueWords(v: IssueWords) {
+  localStorage.setItem(WORDS_KEY, v);
+  setIssueWordsSignal(v);
+}
 
 /** The editor that last had focus, for commands that act on it. */
 export const [activeSurface, setActiveSurface] = createSignal<EditorSurface | null>(null);

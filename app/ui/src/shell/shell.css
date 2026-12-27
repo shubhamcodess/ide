@@ -1556,3 +1556,29 @@ body.dragging {
 .half[aria-pressed="true"] .icon-soft {
   fill-opacity: 0.45;
 }
+
+/* The problem of the cursor's line, in words: only its sign has the colour. */
+.st-issue {
+  min-width: 0;
+  overflow: hidden;
+}
+.st-issue .icon {
+  flex: none;
+  color: var(--issue);
+}
+/* Code that comes by itself in this file; the ring takes the same place. */
+.st-suggest .busy-ring,
+.st-lamp {
+  flex: none;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+}
+.st-lamp {
+  border: 1.5px solid var(--c-fg-3);
+  border-radius: 50%;
+}
+.st-suggest.on .st-lamp {
+  border-color: var(--c-accent);
+  background: var(--c-accent);
+}

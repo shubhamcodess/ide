@@ -38,10 +38,13 @@ import {
   autoSave,
   guideLines,
   inlaysOn,
+  issueWords,
+  issueWordsFrom,
   readComments,
   readPages,
   setGuideLines,
   setInlaysOn,
+  setIssueWords,
   setReadComments,
   setReadPages,
   setStickyLines,
@@ -63,6 +66,7 @@ import { marks, marksFrom } from "../editor/todos";
 import { ticketPage } from "../editor/whoText";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
+import { Select } from "../kit/Select";
 import {
   type Appearance,
   applyTheme,
@@ -430,6 +434,26 @@ export function Settings() {
           value={stickyLinesOn()}
           disabled={isLocked("ui.editor.sticky")}
           onPick={setStickyLines}
+        />
+      ),
+    },
+    {
+      key: "ui.editor.issue_words",
+      section: "Editor",
+      title: "Message of a problem",
+      description:
+        "For the line the cursor is on, once you stop typing. The problem itself is always underlined; hover it for everything.",
+      control: () => (
+        <Select
+          label="Message of a problem"
+          off={isLocked("ui.editor.issue_words")}
+          value={issueWords()}
+          options={[
+            { value: "bar", label: "In the bottom bar" },
+            { value: "code", label: "Beside the code" },
+            { value: "off", label: "Only when I hover" },
+          ]}
+          onChange={(v) => setIssueWords(issueWordsFrom(v))}
         />
       ),
     },

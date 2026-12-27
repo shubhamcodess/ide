@@ -389,7 +389,7 @@ export function AgentSuggest(props: PageParts) {
       </For>
       <Line
         title="Keys"
-        says="Change them in Settings, Keymap. Escape puts it away."
+        says="Change them in Settings, Keymap. Tab takes the grey code also while a list is open; Enter takes from the list. Escape puts it away."
         locked={false}
       >
         <span class="suggest-keys">

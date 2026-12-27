@@ -47,7 +47,9 @@ async fn an_agent_goes_on_where_the_cursor_is() {
     // It comes by itself only where that is wished, and secrets stay here.
     let mut own = ask(&work, SUM);
     own["invoked"] = json!(false);
-    assert_eq!(call(&k, "ai.suggest", own).await["why"], "off");
+    assert_eq!(call(&k, "ai.suggest", own.clone()).await["why"], "off");
+    own["wished"] = json!(true);
+    assert_eq!(call(&k, "ai.suggest", own).await["text"], "a + b;");
     let mut env = ask(&work, SUM);
     env["path"] = json!(".env");
     assert_eq!(call(&k, "ai.suggest", env).await["why"], "secret");
@@ -94,7 +96,7 @@ async fn a_newer_question_ends_an_older_one() {
 async fn when_and_how_is_set_and_can_be_locked() {
     let tmp = tempfile::tempdir().unwrap();
     let base = canonical(tmp.path());
-    let more = "[settings.ai.suggest]\nagent = \"test\"\nwhen = \"pause\"\nnot_in = [\"java\"]\n\
+    let more = "locked = [\"ai.suggest.when\"]\n[settings.ai.suggest]\nagent = \"test\"\nwhen = \"pause\"\nnot_in = [\"java\"]\n\
                 [settings.ai.suggest.by.test]\nwords = \"Write in capitals.\"\n";
     policy(&base, 0, more);
     let work = repo(&base, "svc");
@@ -102,6 +104,9 @@ async fn when_and_how_is_set_and_can_be_locked() {
     me(&k, &work).await;
     let mut own = ask(&work, SUM);
     own["invoked"] = json!(false);
+    assert_eq!(call(&k, "ai.suggest", own.clone()).await["why"], "off");
+    // The switch of a file does not go past what the organisation has set.
+    own["wished"] = json!(true);
     assert_eq!(call(&k, "ai.suggest", own.clone()).await["why"], "off");
     own["path"] = json!("src/Sum.kt");
     own["agent"] = Value::Null;
@@ -122,7 +127,10 @@ async fn copilot_is_asked_through_its_own_program() {
     q["invoked"] = json!(false);
     let here = json!({ "agent": "copilot", "path": "src/Sum.java" });
     let s = call(&k, "ai.suggest.state", here).await;
-    assert_eq!(s["here"], json!({ "agent": "copilot", "itself": true }));
+    assert_eq!(
+        s["here"],
+        json!({ "agent": "copilot", "itself": true, "may": true })
+    );
     let a = call(&k, "ai.suggest", q).await;
     assert_eq!(
         (&a["text"], &a["behind"]),

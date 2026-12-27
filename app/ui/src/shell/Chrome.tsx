@@ -13,7 +13,16 @@ import { groupOf, isOn, placeOf } from "../core/tools";
 import { encodingLabel } from "../editor/encoding";
 import { goTo } from "../editor/goto";
 import { checking, kotlinUnseen, LANGS, lspLabel, lspState, SERVERS } from "../editor/lsp";
-import { activeFile, activeOutline, cursor, encodings, lineWho, work } from "../editor/state";
+import {
+  activeFile,
+  activeOutline,
+  cursor,
+  encodings,
+  issueHere,
+  lineWho,
+  suggestHere,
+  work,
+} from "../editor/state";
 import { scopeChain } from "../editor/sticky";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
@@ -303,6 +312,19 @@ export function StatusLine() {
         )}
       </Show>
       <Crumbs />
+      <Show when={cursor() && issueHere()}>
+        {(i) => (
+          <button
+            type="button"
+            class={`st st-btn st-issue ${i().severity}`}
+            title={`${i().full}\n\nClick for its fixes`}
+            onClick={() => i().open()}
+          >
+            <Icon name={i().severity === "error" ? "error" : "warning"} size={13} />
+            <span class="truncate">{i().text}</span>
+          </button>
+        )}
+      </Show>
       <span class="grow" />
       <Show when={indexing()[0]}>
         {(root) => (
@@ -348,6 +370,29 @@ export function StatusLine() {
           <span class="st num">
             Ln {c().line}, Col {c().col}
           </span>
+        )}
+      </Show>
+      <Show when={cursor() && suggestHere()}>
+        {(s) => (
+          <button
+            type="button"
+            class="st st-btn st-suggest"
+            classList={{ on: s().on }}
+            aria-pressed={s().on}
+            disabled={!s().may}
+            title={
+              s().may
+                ? `${s().by} ${s().on ? "suggests code as you type in this file; Tab takes it" : "suggests code in this file only when you ask"}. Click to change it for this file. For all files: Settings, Agents.`
+                : "Your organisation has decided this"
+            }
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => s().toggle()}
+          >
+            <Show when={s().busy} fallback={<span class="st-lamp" aria-hidden="true" />}>
+              <span class="busy-ring" aria-hidden="true" />
+            </Show>
+            Suggestions {s().on ? "on" : "off"}
+          </button>
         )}
       </Show>
       <Show when={cursor() && encodingHere()}>

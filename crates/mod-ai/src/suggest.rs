@@ -38,6 +38,9 @@ pub(crate) struct Ask {
     /// The person asked with a key; else it comes by itself.
     #[serde(default)]
     pub invoked: bool,
+    /// By itself, as the person switched it on for this file.
+    #[serde(default)]
+    pub wished: bool,
     #[serde(default)]
     pub agent: Option<String>,
     /// Shown for this place already.

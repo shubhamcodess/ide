@@ -1967,7 +1967,9 @@ impl Inner {
         };
         // Copilot has a program of its own for this, made to be asked while one types.
         let own = Self::agent_provider(ctx, &id)?.vendor == Vendor::Copilot && has_copilot_ls(ctx);
-        if !q.invoked && !by_itself(ctx, &q.path, own) {
+        // Switched on for this file by the person, where the organisation leaves it to them.
+        let wished = q.wished && !ctx.setting_locked(SUGGEST_WHEN);
+        if !q.invoked && !wished && !by_itself(ctx, &q.path, own) {
             return nothing("off");
         }
         if suggest::secret(&q.path) {
@@ -3186,8 +3188,10 @@ impl Module for AiModule {
                             let own = ls
                                 && Inner::agent_provider(ctx, &id)
                                     .is_ok_and(|p| p.vendor == Vendor::Copilot);
-                            let itself = by_itself(ctx, path, own) && !suggest::secret(path);
-                            json!({ "agent": id, "itself": itself })
+                            let secret = suggest::secret(path);
+                            let itself = by_itself(ctx, path, own) && !secret;
+                            let may = !secret && !ctx.setting_locked(SUGGEST_WHEN);
+                            json!({ "agent": id, "itself": itself, "may": may })
                         }
                         _ => Value::Null,
                     },

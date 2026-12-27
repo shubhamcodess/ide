@@ -110,14 +110,21 @@ export function insertPicked(lsp: LspFile, index: number) {
   };
 }
 
+/** The Java server writes a type as "Bean - org.shop": the name, and once its package. */
+export function typeLabel(label: string): { name: string; from?: string } {
+  const m = /^([\w$<>]+) - ([\w$]+(?:\.[\w$]+)*)$/.exec(label);
+  return m?.[1] ? { name: m[1], from: m[2] } : { name: label };
+}
+
 function toOption(lsp: LspFile, i: CompletionItem, at: number): Completion {
   const kind = KIND[i.kind ?? 0] ?? "text";
+  const { name, from } = typeLabel(i.label);
   if (i.by_server && i.index !== undefined)
     return {
-      label: i.label,
+      label: name,
       displayLabel: i.signature?.startsWith("(") ? i.label + i.signature : undefined,
       apply: insertPicked(lsp, i.index),
-      detail: i.result ?? (i.signature?.startsWith("(") ? undefined : i.signature?.trim()),
+      detail: from ?? i.result ?? (i.signature?.startsWith("(") ? undefined : i.signature?.trim()),
       // The Kotlin server names no kind for a Java class: it is told by its package.
       type:
         !KIND[i.kind ?? 0] && i.signature?.startsWith(" (") && /^[A-Z]/.test(i.label)
@@ -128,10 +135,10 @@ function toOption(lsp: LspFile, i: CompletionItem, at: number): Completion {
     };
   const text = plain(i.insert ?? i.label);
   return {
-    label: i.label,
+    label: name,
     apply: applyWithImports(lsp, i, text),
     // "String.length() : int" repeats the label: show the owning type only.
-    detail: i.detail?.match(/^(.+?)\.[\w$]+\(/)?.[1] ?? i.detail ?? undefined,
+    detail: from ?? i.detail?.match(/^(.+?)\.[\w$]+\(/)?.[1] ?? i.detail ?? undefined,
     type: kind.replace(/\s/g, "-"),
     boost: 0,
   };

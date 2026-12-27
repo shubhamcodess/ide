@@ -503,51 +503,46 @@
  * Problems on their line (docs/ui.md §2): a pale wash of the problem's colour,
  * never a wavy line. While the server checks an edit again the wash fades.
  */
+/* A crisp line below the exact range; the code keeps its own colours. */
 .cm-host .cm-issue {
-  background: var(--issue-wash);
-  border-radius: 2px;
-  transition: opacity var(--dur) var(--ease);
+  text-decoration: underline solid var(--issue) 1.5px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 4px;
 }
 .cm-issue.error,
 .cm-issue-line.error,
 .cm-issue-note.error,
-.cm-issue-tick.error {
+.cm-issue-tick.error,
+.st-issue.error {
   --issue: var(--c-danger);
-  --issue-wash: color-mix(in oklab, var(--c-danger) 38%, transparent);
 }
 .cm-issue.warning,
 .cm-issue-line.warning,
 .cm-issue-note.warning,
-.cm-issue-tick.warning {
+.cm-issue-tick.warning,
+.st-issue.warning {
   --issue: var(--c-warn);
-  --issue-wash: color-mix(in oklab, var(--c-warn) 36%, transparent);
 }
 .cm-issue.unresolved,
 .cm-issue-line.unresolved,
 .cm-issue-note.unresolved,
-.cm-issue-tick.unresolved {
+.cm-issue-tick.unresolved,
+.st-issue.unresolved {
   --issue: var(--c-fg-3);
-  --issue-wash: color-mix(in oklab, var(--c-fg-3) 32%, transparent);
 }
-.cm-issue.info {
-  --issue: var(--c-fg-3);
-  --issue-wash: transparent;
+.cm-host .cm-issue.info {
+  text-decoration: none;
 }
-[data-issues="stale"] .cm-issue.error {
-  --issue-wash: color-mix(in oklab, var(--c-danger) 26%, transparent);
+/* Being checked again: still there, quieter. */
+[data-issues="stale"] .cm-issue:not(.info) {
+  text-decoration-color: color-mix(in oklab, var(--issue) 55%, transparent);
 }
-[data-issues="stale"] .cm-issue.warning {
-  --issue-wash: color-mix(in oklab, var(--c-warn) 24%, transparent);
-}
-/* In the light theme the syntax colours are too weak on the wash: plain text colour. */
-[data-mode="light"] .cm-host .cm-issue:is(.error, .warning, .unresolved),
-[data-mode="light"] .cm-host .cm-issue:is(.error, .warning, .unresolved) * {
-  color: var(--c-fg);
-}
-/* A wash over one or two characters is too faint, and in the contrast theme any wash is. */
-.cm-host .cm-issue.tiny,
 [data-mode="contrast"] .cm-host .cm-issue:not(.info) {
-  box-shadow: inset 0 -1px 0 var(--issue);
+  text-decoration-thickness: 2px;
+}
+/* The line one types in is not finished: nothing is marked wrong there yet. */
+.cm-typing .cm-activeLine .cm-issue {
+  text-decoration-color: transparent;
 }
 /* The line's number in the problem's colour; errors also bold, not told by colour alone. */
 .cm-host .cm-lineNumbers .cm-issue-line {
@@ -555,6 +550,10 @@
 }
 .cm-host .cm-lineNumbers .cm-issue-line.error {
   font-weight: var(--w-title);
+}
+.cm-host .cm-typing .cm-lineNumbers .cm-issue-line.cm-activeLineGutter {
+  color: inherit;
+  font-weight: inherit;
 }
 /* What the tests run: a tint behind the number, nothing beside the code. */
 .cm-host .cm-lineNumbers .cm-cover.full {
@@ -577,9 +576,7 @@
   gap: 6px;
   box-sizing: border-box;
   padding: 1px 8px;
-  border-radius: var(--radius-item);
-  background: color-mix(in oklab, var(--issue) 9%, var(--c-canvas));
-  color: var(--issue);
+  color: var(--c-fg-2);
   font: var(--fs-2) / 18px var(--font-ui);
   white-space: normal;
   cursor: default;
@@ -590,9 +587,10 @@
   display: none;
 }
 .cm-issue-note:hover {
-  background: color-mix(in oklab, var(--issue) 16%, var(--c-canvas));
+  color: var(--c-fg);
 }
 .cm-issue-note .icon {
+  color: var(--issue);
   flex: none;
   margin-top: 3px;
 }

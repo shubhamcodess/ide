@@ -1138,8 +1138,7 @@ export async function openSurface(
       view.dispatch({ effects: agentSlot.reconfigure(agent.extension) });
       agent.start();
       // Whether it comes by itself here is found out at the first pause.
-      if (used() && suggestSet().agent !== "rules" && suggestSet().when !== "key" && !paged())
-        void withGhost();
+      if (used() && suggestSet().agent !== "rules" && !paged()) void withGhost();
     });
   if (!isLibrary(root))
     void editorTalk(root, path, () => view).then((more) => {
