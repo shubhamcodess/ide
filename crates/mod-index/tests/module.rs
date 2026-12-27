@@ -127,6 +127,7 @@ async fn search_and_resolve_through_the_kernel() {
     assert!(err.is_err());
 
     // The watcher picks up a new file written outside the IDE.
+    let mut told = k.bus().subscribe_to(&["index.changed"]);
     write(
         &repo,
         "src/a/Farewell.java",
@@ -149,6 +150,11 @@ async fn search_and_resolve_through_the_kernel() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    // And says so, for whoever shows what Git makes of it.
+    tokio::time::timeout(Duration::from_secs(10), told.recv())
+        .await
+        .expect("the change is told")
+        .unwrap();
 
     let r = call(&k, "index.remove", json!({ "path": root })).await;
     assert_eq!(r["removed"], true);

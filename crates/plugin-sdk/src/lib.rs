@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 8, 0);
+pub const API_VERSION: Version = Version::new(1, 9, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +216,9 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
     }
     /// Records an event on behalf of a module (fire and forget).
     fn emit(&self, module_id: &str, event_type: &str, data: Value);
+    /// Tells whoever listens right now; nothing is recorded. A host without
+    /// listeners does nothing.
+    fn tell(&self, _module_id: &str, _event_type: &str, _data: Value) {}
     /// Reads an effective setting.
     fn setting(&self, key: &str) -> Option<Value>;
 
@@ -629,6 +632,18 @@ impl ModuleContext {
     pub fn emit(&self, event_type: &str, data: Value) -> Result<(), PluginError> {
         self.check_event(event_type)?;
         self.services.emit(&self.manifest.id, event_type, data);
+        Ok(())
+    }
+
+    /// Tells whoever listens right now of an event declared in
+    /// `contributes.ledger_events`, without recording it: for what happens
+    /// often and is worth nothing later. Since API 1.9.
+    ///
+    /// # Errors
+    /// Permission denied.
+    pub fn tell(&self, event_type: &str, data: Value) -> Result<(), PluginError> {
+        self.check_event(event_type)?;
+        self.services.tell(&self.manifest.id, event_type, data);
         Ok(())
     }
 

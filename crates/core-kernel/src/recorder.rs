@@ -75,6 +75,17 @@ impl Recorder {
     }
 }
 
+impl Recorder {
+    /// Publishes without recording.
+    pub(crate) fn tell(&self, topic: &str, payload: serde_json::Value) {
+        self.bus.publish(BusEvent {
+            topic: topic.to_owned(),
+            payload,
+            seq: None,
+        });
+    }
+}
+
 impl EventSink for Recorder {
     fn emit(&self, event: Emitted) {
         if event.durable {

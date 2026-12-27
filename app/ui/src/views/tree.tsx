@@ -50,6 +50,7 @@ import {
   setShowAt,
   showAt,
   treeLines,
+  workTick,
 } from "../editor/state";
 import { FileIcon, type FileKind } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
@@ -280,7 +281,12 @@ export function FileTree(props: { root: string }) {
   };
   createEffect(
     on(
-      [gitTick, filesTick, createMemo(() => Object.values(dirtyFiles).filter(Boolean).length)],
+      [
+        gitTick,
+        workTick,
+        filesTick,
+        createMemo(() => Object.values(dirtyFiles).filter(Boolean).length),
+      ],
       soonGit,
     ),
   );

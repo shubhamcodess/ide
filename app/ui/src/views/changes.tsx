@@ -33,7 +33,7 @@ import { compareWithHead } from "../editor/compare";
 import { BUILD, type Changed, COPY, calm, type Status, workIn } from "../editor/gitStatus";
 import { openConflicts } from "../editor/replay";
 import { putAside } from "../editor/shelf";
-import { filesTick, gitTick, setFilesTick, setGitTick } from "../editor/state";
+import { filesTick, gitTick, setFilesTick, setGitTick, workTick } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
 import { Mid } from "../kit/Mid";
@@ -98,7 +98,7 @@ const counted = (s: Status) =>
 export function Changes() {
   const [repos, { refetch, mutate }] = createRead(() => {
     const w = ws();
-    return w?.root ? { root: w.root, space: w.space, tick: gitTick() } : null;
+    return w?.root ? { root: w.root, space: w.space, tick: gitTick() + workTick() } : null;
   }, workIn);
   const [picked, setPicked] = createSignal("");
   const [busy, setBusy] = createSignal("");

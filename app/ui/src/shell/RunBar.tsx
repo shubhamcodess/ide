@@ -42,7 +42,7 @@ import {
 import { projectOf } from "../editor/codeTools";
 import { headOf } from "../editor/compare";
 import type { Status } from "../editor/gitStatus";
-import { activeFile, gitTick } from "../editor/state";
+import { activeFile, gitTick, workTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { iconFor, keyWords, lookOf, RunPanel } from "./RunPanel";
 
@@ -291,7 +291,7 @@ function NextStep(props: { at: Status }) {
 /** The branch of the open file's repository; a click gives every Git action for it. */
 export function BranchButton() {
   createEffect(
-    on([activeFile, repoHere, gitTick], async ([f, r]) => {
+    on([activeFile, repoHere, gitTick, workTick], async ([f, r]) => {
       const at = f ? `${f.root.replace(/[\\/]+$/, "")}/${f.path}` : r ? `${r.root}/_` : "";
       if (!at) return setGitHere(null);
       const h = await headOf(at).catch(() => null);

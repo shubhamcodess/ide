@@ -22,9 +22,11 @@ import { loadPrefs } from "./core/prefs";
 import { connect, discover, noDaemon, status } from "./core/rpc";
 import { loadTrust } from "./core/trust";
 import { hearErrors } from "./core/windowErrors";
+import { watchWork } from "./core/workNews";
 import { applyTheme, loadAppearance } from "./kit/theme";
 
 applyTheme(loadAppearance());
+createRoot(watchWork);
 hearErrors();
 void discover().then((ep) => (ep ? connect(ep) : noDaemon()));
 // Preferences live in the daemon: reload them on every (re)connect.

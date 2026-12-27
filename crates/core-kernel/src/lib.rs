@@ -223,6 +223,10 @@ impl HostServices for Services {
         self.recorder.emit_as(actor, &module, event_type, data);
     }
 
+    fn tell(&self, _module_id: &str, event_type: &str, data: Value) {
+        self.recorder.tell(event_type, data);
+    }
+
     fn setting(&self, key: &str) -> Option<Value> {
         self.settings
             .read()

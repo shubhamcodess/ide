@@ -34,14 +34,17 @@ test("changes are put aside and brought back in the Git panel", async ({ page })
   const now = Date.now();
   const versions = [
     { id: 9, path: `${shop}/src/Cart.java`, at: now - 60_000, cause: "saved", gone: false, size: 900 },
-    { id: 8, path: `${shop}/src/Price.kt`, at: now - 900_000, cause: "outside", gone: false, size: 1900 },
+    { id: 8, path: `${shop}/a-service-with-a-long-name/src/main/kotlin/com/example/shop/src/Price.kt`, at: now - 900_000, cause: "outside", gone: false, size: 1900 },
     { id: 7, path: `${shop}/src/Old.kt`, at: now - 4_000_000, cause: "deleted", gone: true, size: 0 },
   ];
   const done: string[] = [];
   await page.route("**/__daemon", (r) =>
     r.fulfill({ json: { url: "ws://127.0.0.1:9/pretend", token: "x" } }),
   );
+  let tell = (_: object) => {};
   await page.routeWebSocket(/pretend/, (ws) => {
+    tell = (payload) =>
+      ws.send(JSON.stringify({ jsonrpc: "2.0", method: "event", params: { topic: "index.changed", payload, seq: 1 } }));
     ws.onMessage((text) => {
       const m = JSON.parse(String(text));
       const command = String(m.params?.command ?? m.method);
@@ -122,10 +125,21 @@ test("changes are put aside and brought back in the Git panel", async ({ page })
 
   await tab("Local history").click();
   await expect(page.locator(".past-row")).toHaveCount(3);
+  // A long path is cut short: when it was, and the buttons, have their own room.
+  const row = page.locator(".past-row").nth(1);
+  const when = await row.locator(".num").boundingBox();
+  const act = await row.locator(".git-act").first().boundingBox();
+  expect((when?.x ?? 0) + (when?.width ?? 0)).toBeLessThanOrEqual(act?.x ?? 0);
   await page.locator(".past-says").nth(1).click();
   await expect(page.getByRole("tab", { name: /Price.kt/ })).toBeVisible();
 
   // What was typed for the commit waited.
   await tab("Commit").click();
   await expect(box).toHaveValue("half a thought");
+
+  // A file changed by another program is there by itself, without a refresh.
+  await expect(page.getByText("Vat.kt")).toHaveCount(0);
+  status.files = [...status.files, file("src/Vat.kt")];
+  tell({ root: shop, git: false });
+  await expect(page.getByText("Vat.kt")).toBeVisible();
 });

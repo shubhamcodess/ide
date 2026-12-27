@@ -12,6 +12,8 @@ export const [encodings, setEncodings] = createStore<Record<string, Encoding>>({
 
 /** Bumped after anything changes what git sees (stage, commit, discard): lists re-read. */
 export const [gitTick, setGitTick] = createSignal(0);
+/** Bumped a moment after files changed, by whatever hand: what Git says of them is read again. */
+export const [workTick, setWorkTick] = createSignal(0);
 /** When a file was saved here last. */
 export const [savedAt, setSavedAt] = createSignal(0);
 

@@ -18,8 +18,31 @@ const DEBOUNCE: Duration = Duration::from_millis(250);
 const MOST_TOLD: usize = 2000;
 const FLUSH_EVERY: Duration = Duration::from_secs(60);
 
-/// Hears which files changed, and which of them are new.
-pub(crate) type Told = Arc<dyn Fn(&Path, Vec<(String, bool)>) + Send + Sync>;
+/// What changed under a watched folder.
+#[derive(Debug, Default)]
+pub(crate) struct News {
+    /// Files, and which of them are new.
+    pub(crate) files: Vec<(String, bool)>,
+    /// Git's own state moved: a commit, another branch, what is ticked.
+    pub(crate) git: bool,
+}
+
+/// Hears of changes that are not ignored.
+pub(crate) type Told = Arc<dyn Fn(&Path, News) + Send + Sync>;
+
+/// Whether a path in a repository's `.git` says that its state moved. The
+/// objects, logs and notes of a quiet fetch do not.
+fn moves_git(rel: &str) -> bool {
+    let Some(at) = rel.split_once(".git/").map(|(_, p)| p) else {
+        return false;
+    };
+    let at = match at.strip_prefix("worktrees/") {
+        Some(p) => p.split_once('/').map_or(p, |(_, p)| p),
+        None => at,
+    };
+    !at.ends_with(".lock")
+        && (["HEAD", "index", "packed-refs", "MERGE_HEAD"].contains(&at) || at.starts_with("refs/"))
+}
 
 /// Active watchers by worktree root.
 #[derive(Default)]
@@ -50,9 +73,11 @@ fn apply(
     told: &Told,
 ) {
     let mut rescan = false;
+    let mut news = News::default();
     let mut rels = Vec::new();
     for p in paths {
         let Some(r) = rel(root, &p) else { continue };
+        news.git |= moves_git(&r);
         if r == ".git" || r.starts_with(".git/") {
             // Lock files come and go on every git command.
             if !r.ends_with(".lock") {
@@ -71,16 +96,22 @@ fn apply(
         Ok(())
     } else {
         ix.update_paths(root, &rels).map(|r| {
-            if !r.changed.is_empty() && r.changed.len() <= MOST_TOLD {
-                told(root, r.changed);
+            if r.changed.len() <= MOST_TOLD {
+                news.files = r.changed;
+            } else {
+                news.git = true;
             }
         })
     };
     let res = if rescan {
-        ix.index_worktree(root).map(|_| ())
+        // New content found by the scan alone counts as moved too.
+        ix.index_worktree(root).map(|r| news.git |= r.indexed > 0)
     } else {
         named
     };
+    if news.git || !news.files.is_empty() {
+        told(root, news);
+    }
     if let Err(e) = res {
         tracing::warn!(root = %root.display(), error = %e, "index update failed");
         return;
@@ -159,5 +190,33 @@ impl Watchers {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moves_git;
+
+    #[test]
+    fn only_what_moves_the_state_of_git_is_told() {
+        for yes in [
+            ".git/HEAD",
+            ".git/index",
+            ".git/refs/heads/main",
+            "shop/.git/refs/remotes/origin/main",
+            ".git/worktrees/fix/HEAD",
+        ] {
+            assert!(moves_git(yes), "{yes}");
+        }
+        for no in [
+            ".git/index.lock",
+            ".git/FETCH_HEAD",
+            ".git/objects/ab/cd",
+            ".git/logs/HEAD",
+            "src/refs/A.java",
+            ".gitignore",
+        ] {
+            assert!(!moves_git(no), "{no}");
+        }
     }
 }

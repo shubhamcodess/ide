@@ -229,8 +229,10 @@ impl IndexModule {
 fn history(ctx: &ModuleContext) -> watch::Told {
     let ctx = ctx.clone();
     let here = tokio::runtime::Handle::current();
-    Arc::new(move |root, changed| {
-        let (new, old): (Vec<_>, Vec<_>) = changed.into_iter().partition(|(_, new)| *new);
+    Arc::new(move |root, news| {
+        // Whoever shows Git's view of the files reads it again.
+        let _ = ctx.tell("index.changed", json!({ "root": root, "git": news.git }));
+        let (new, old): (Vec<_>, Vec<_>) = news.files.into_iter().partition(|(_, new)| *new);
         let (ctx, root) = (ctx.clone(), root.to_path_buf());
         here.spawn(async move {
             for (list, cause) in [(old, "outside"), (new, "created")] {
@@ -321,7 +323,11 @@ impl Module for IndexModule {
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
-                ledger_events: vec!["index.started".to_owned(), "index.finished".to_owned()],
+                ledger_events: vec![
+                    "index.started".to_owned(),
+                    "index.finished".to_owned(),
+                    "index.changed".to_owned(),
+                ],
             },
         }
     }

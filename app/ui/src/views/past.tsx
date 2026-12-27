@@ -15,7 +15,7 @@ import {
   rowsOf,
   type Version,
 } from "../editor/localHistory";
-import { activeFile, filesTick, gitTick, savedAt } from "../editor/state";
+import { activeFile, filesTick, gitTick, savedAt, workTick } from "../editor/state";
 import { Icon } from "../kit/icons";
 import { bringVersion, pastMenu, RowText, time } from "./pastRows";
 
@@ -35,7 +35,9 @@ export function Past(props: { root?: string }) {
   const [read] = createRead(
     () => {
       const at = path();
-      return at ? { at, tick: [tick(), filesTick(), savedAt(), gitTick()].join() } : null;
+      return at
+        ? { at, tick: [tick(), filesTick(), savedAt(), gitTick(), workTick()].join() }
+        : null;
     },
     async ({ at }) => ({
       at,
