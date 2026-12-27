@@ -452,6 +452,8 @@ export interface Draft {
   agent?: string;
   /** It may hand parts of its task to other agents. */
   team?: boolean;
+  /** Skills switched on or off for all of the session. */
+  lasting?: Record<string, boolean>;
 }
 const EMPTY: Draft = { text: "", pieces: [], pictures: [] };
 const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
@@ -646,6 +648,7 @@ export async function start(q: {
   at?: Place;
   logs?: AgentLog[];
   team?: boolean;
+  lasting?: Record<string, boolean>;
 }): Promise<string | null> {
   if (!accounts()) await loadAccounts().catch(() => undefined);
   const root = q.root || folderHere();
@@ -673,6 +676,7 @@ export async function start(q: {
         workspace: ws()?.root,
         at: q.at,
         team: !!q.team && teamsOn(),
+        lasting: q.lasting ?? {},
         text: q.text,
         pieces: q.pieces ?? [],
         pictures: q.pictures ?? [],
@@ -893,6 +897,9 @@ export function rename(s: Session) {
     ],
   });
 }
+/** A skill counts for every message of a session, or no more. */
+export const setLasting = (chat: string, name: string, on: boolean) =>
+  quietly("ai.chat.lasting", { chat, name, on });
 /** Its own agent reads what was said and gives it a name. */
 export const suggestName = (s: Session) =>
   void call("ai.chat.name", { chat: s.chat }, 150_000).catch(failed);

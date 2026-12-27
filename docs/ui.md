@@ -96,6 +96,8 @@ way a person would be, never as magic:
   as wide as they are. The agent's words: plain text, 13 px at 1.62, nothing around them, code in a
   frame with its language and *Copy*. A step: one 26 px line in the second text colour with the sign of
   its kind; quiet ones in a row are one line. Only a change has a frame: its file, `+` and `−`.
+- **Skills that are always on** stand as words beside *Skills* in the message box, in the accent colour, with a
+  cross that takes them off for the session.
 - **Room for the code**: as code or a tool comes beside the full-screen agents, the list of sessions folds
   away. It returns with the full screen, or by its button.
 - **The list of sessions**: the mark of the agent, the title, and at the right how old it is, with a sign only

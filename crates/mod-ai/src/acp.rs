@@ -1053,6 +1053,7 @@ impl Agent {
             c.about.instructed = false;
             c.about.team_told = false;
             c.about.skills_told.clear();
+            c.about.lasting_told.clear();
             c.about.told.clear();
             c.carry = (c.about.turns > 0).then(|| c.transcript(CARRY));
         });
@@ -1186,17 +1187,16 @@ impl Agent {
         } else {
             Vec::new()
         };
-        let roots = self
-            .shared
-            .store
-            .need(chat, |c| (!c.read_only).then(|| c.about.roots()))?;
+        let roots = self.shared.store.need(chat, |c| {
+            (!c.read_only).then(|| (c.about.roots(), c.about.lasting.clone()))
+        })?;
         let hint = roots
             .as_ref()
             .and_then(|_| crate::skills::hint(&self.shared.ctx, &say.text));
         // What only answers a question of the app has no tools to read one.
-        let skills = match roots {
-            Some(r) => crate::skills::told(&self.shared.ctx, self.vendor, r).await,
-            None => String::new(),
+        let (skills, lasting) = match roots {
+            Some((r, here)) => crate::skills::told(&self.shared.ctx, self.vendor, r, &here).await,
+            None => (String::new(), Vec::new()),
         };
         let (session, mut blocks) = self
             .shared
@@ -1216,6 +1216,9 @@ impl Agent {
                 if c.about.skills_told != skills {
                     add(format!("{RULES} (from the IDE):\n\n{}", crate::skills::words(&skills)));
                     c.about.skills_told.clone_from(&skills);
+                }
+                for text in crate::skills::lasting_words(&mut c.about.lasting_told, &lasting) {
+                    add(format!("{RULES} (from the IDE):\n\n{text}"));
                 }
                 if let Some(hint) = hint {
                     add(format!("{RULES} (from the IDE):\n\n{hint}"));

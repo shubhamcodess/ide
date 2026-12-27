@@ -44,6 +44,7 @@ import {
   send,
   setDraft,
   setFolders,
+  setLasting,
   stepsOf,
   stop,
   talkTick,
@@ -76,13 +77,16 @@ import { here } from "../core/places";
 import { call } from "../core/rpc";
 import { shownAside } from "../core/sessionPanel";
 import {
+  alwaysLocked,
   gitReady,
   isSkill,
+  lastingIn,
   type Skill,
   setGitReady,
   skillPiece,
   skillsFor,
   typedSkill,
+  watchSkills,
 } from "../core/skills";
 import { partOf, setLeads } from "../core/swarm";
 import { cursor } from "../editor/state";
@@ -502,15 +506,25 @@ export function Talk(props: { s?: Session }) {
           pieces: draft().pieces.filter((p) => !(isSkill(p) && p.title === name)),
         })
       : attach([skillPiece(name)]);
+  /** On for all of this session, until it is taken off. */
+  onMount(watchSkills);
+  const chosenHere = () => (props.s ? props.s.lasting : draft().lasting) ?? {};
+  const lasting = () => lastingIn(chosenHere());
+  const lasts = (name: string) => lasting().some((s) => s.name === name);
+  const setLast = (name: string, on: boolean) =>
+    props.s
+      ? void setLasting(props.s.chat, name, on)
+      : setDraft(id(), { lasting: { ...chosenHere(), [name]: on } });
   const skillRows = (list: Skill[]) =>
     list.map((s) => ({
       id: `skill:${s.name}`,
       label: s.name,
-      description: s.about,
-      icon: picked(s.name) ? ("check" as const) : ("skill" as const),
+      description: s.lasting ? `For the whole session. ${s.about}` : s.about,
+      icon: picked(s.name) || lasts(s.name) ? ("check" as const) : ("skill" as const),
       group: "Skills",
       run: () => {
-        flip(s.name);
+        if (s.lasting || lasts(s.name)) setLast(s.name, !lasts(s.name));
+        else flip(s.name);
         focus();
       },
     }));
@@ -943,6 +957,25 @@ export function Talk(props: { s?: Session }) {
             <Icon name="skill" size={13} />
             <span class="truncate">Skills</span>
           </button>
+          <For each={lasting()}>
+            {(s) => (
+              <button
+                type="button"
+                class="pick say-swarm say-lasting on"
+                aria-label={`${s.name} is on: switch it off for this session`}
+                title={`${s.name} counts for every message.\n${s.about}${
+                  alwaysLocked() && s.always
+                    ? "\nYour organisation has it on."
+                    : "\nClick to switch it off for this session."
+                }`}
+                disabled={alwaysLocked() && s.always}
+                onClick={() => setLast(s.name, false)}
+              >
+                <span class="truncate">{s.name}</span>
+                <Icon name="close" size={11} />
+              </button>
+            )}
+          </For>
           <span class="grow" />
           <Show when={props.s}>{(s) => <Memory s={s()} />}</Show>
         </div>

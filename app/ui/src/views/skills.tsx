@@ -9,11 +9,13 @@ import { lastPart, tidy } from "../core/places";
 import { locked } from "../core/prefs";
 import { call } from "../core/rpc";
 import {
+  alwaysLocked,
   askForOne,
   lent,
   refresh,
   type Skill,
   saidOf,
+  setAlways,
   setOn,
   setShown,
   shown,
@@ -138,7 +140,22 @@ export function Skills() {
       notify({ kind: "error", text: saidOf(e) });
     }
   };
-  const menu = (s: Skill): MenuEntry[] =>
+  const lasts = (s: Skill): MenuEntry[] =>
+    s.stands === "on"
+      ? [
+          {
+            label: "Always on",
+            about: "Counts for every message, in every session",
+            checked: !!s.always,
+            disabled: alwaysLocked(),
+            reason: "Your organisation decides this",
+            run: () => void setAlways(s.name, !s.always),
+          },
+          "-",
+        ]
+      : [];
+  const menu = (s: Skill): MenuEntry[] => [...lasts(s), ...deeds(s)];
+  const deeds = (s: Skill): MenuEntry[] =>
     s.from === "own"
       ? [
           { label: "Change it…", icon: "edit", run: () => void edit(s) },
@@ -182,6 +199,11 @@ export function Skills() {
           : (x, y, by) => openContextMenu(x, y, menu(s()), by ? { back: by } : undefined)
       }
     >
+      <Show when={s().always && s().stands === "on"}>
+        <span class="meta" title="Counts for every message, in every session">
+          Always on
+        </span>
+      </Show>
       <Show when={s().stands === "elsewhere"}>
         <button
           type="button"

@@ -4,7 +4,7 @@
 //! one with a tool of ours when a task asks for it, or gets it when the person
 //! picks it. Nothing is written into the folders of the agents.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use plugin_sdk::{ModuleContext, PluginError};
@@ -20,6 +20,8 @@ use crate::session::{Piece, own_dir, put_own};
 pub(crate) const GROUP: &str = "skills";
 /// Names of skills that agents do not get.
 const OFF: &str = "ai.skills.off";
+/// Names of skills that count for every message (ADR-0123).
+const ALWAYS: &str = "ai.skills.always";
 const CHANGED: &str = "ai.skills.changed";
 const FILE: &str = "SKILL.md";
 /// What the person agreed to: the sums of contents.
@@ -38,36 +40,42 @@ const TOOLS: &[(&str, &str)] = &[
     ("Gemini", ".gemini/skills"),
 ];
 /// Those that come with the IDE, with their files.
-const OURS: &[(&str, &[(&str, &str)])] = &[(
-    "git",
-    &[
-        (FILE, include_str!("../skills/git/SKILL.md")),
-        (
-            "references/commits.md",
-            include_str!("../skills/git/references/commits.md"),
-        ),
-        (
-            "references/branches.md",
-            include_str!("../skills/git/references/branches.md"),
-        ),
-        (
-            "references/finding.md",
-            include_str!("../skills/git/references/finding.md"),
-        ),
-        (
-            "references/recovery.md",
-            include_str!("../skills/git/references/recovery.md"),
-        ),
-        (
-            "references/pull-requests.md",
-            include_str!("../skills/git/references/pull-requests.md"),
-        ),
-        (
-            "references/repositories.md",
-            include_str!("../skills/git/references/repositories.md"),
-        ),
-    ],
-)];
+const OURS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "telegraph",
+        &[(FILE, include_str!("../skills/telegraph/SKILL.md"))],
+    ),
+    (
+        "git",
+        &[
+            (FILE, include_str!("../skills/git/SKILL.md")),
+            (
+                "references/commits.md",
+                include_str!("../skills/git/references/commits.md"),
+            ),
+            (
+                "references/branches.md",
+                include_str!("../skills/git/references/branches.md"),
+            ),
+            (
+                "references/finding.md",
+                include_str!("../skills/git/references/finding.md"),
+            ),
+            (
+                "references/recovery.md",
+                include_str!("../skills/git/references/recovery.md"),
+            ),
+            (
+                "references/pull-requests.md",
+                include_str!("../skills/git/references/pull-requests.md"),
+            ),
+            (
+                "references/repositories.md",
+                include_str!("../skills/git/references/repositories.md"),
+            ),
+        ],
+    ),
+];
 /// What an agent finds by itself in the project it was started in: it is not
 /// told of these a second time.
 const fn finds(vendor: Vendor) -> &'static [&'static str] {
@@ -83,6 +91,8 @@ const MOST_SKILLS: usize = 300;
 const MOST_FILES: usize = 500;
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
 const MOST_TEXT: u64 = 256 * 1024;
+/// A reminder goes with every message, so it is short.
+const REMINDS: usize = 300;
 /// So many are told with their purpose; the rest is found with the tool.
 const TOLD: usize = 60;
 /// Files that are read, not run.
@@ -157,6 +167,10 @@ pub(crate) struct Skill {
     problem: Option<String>,
     sum: String,
     stands: Stands,
+    /// Made to be on for a whole session: it has a line to remind of it.
+    lasting: bool,
+    /// The settings have it on in every session.
+    always: bool,
 }
 
 /// The head of a `SKILL.md` and the words below it.
@@ -188,6 +202,17 @@ fn head(text: &str) -> Result<(Option<String>, Option<String>, &str), String> {
         at += line.len();
     }
     Err("its head does not end: a line of `---` is missing".to_owned())
+}
+
+/// The line that is said again with each message while a skill is always on:
+/// `reminder` below `metadata`, where the format leaves room for such things.
+fn reminder(text: &str) -> Option<String> {
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let doc = text.strip_prefix("---\n")?.split("\n---").next()?;
+    let doc = YamlLoader::load_from_str(doc).ok()?.into_iter().next()?;
+    let line = doc["metadata"]["reminder"].as_str()?;
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!line.is_empty()).then(|| line.chars().take(REMINDS).collect())
 }
 
 /// Whether a name is one of the format: small letters, digits and hyphens.
@@ -298,6 +323,8 @@ fn read(dir: &Path, from: From, of: &'static str, root: Option<&Path>) -> Option
         problem: None,
         sum: String::new(),
         stands: Stands::On,
+        lasting: false,
+        always: false,
     };
     let done = (|| {
         if size > MOST_TEXT {
@@ -309,6 +336,7 @@ fn read(dir: &Path, from: From, of: &'static str, root: Option<&Path>) -> Option
         s.files = files.into_iter().filter(|f| f != FILE).collect();
         let text = std::fs::read_to_string(&at).map_err(|e| e.to_string())?;
         let (name, about, _) = head(&text)?;
+        s.lasting = reminder(&text).is_some();
         // One that is brought in gets a folder of its name.
         let folder = name.as_deref().filter(|_| of == BROUGHT).unwrap_or(&folder);
         s.problem = problem(folder, name.as_deref(), about.as_deref());
@@ -471,6 +499,13 @@ fn find(ctx: &ModuleContext, roots: &[PathBuf], others: bool) -> Vec<Skill> {
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
     settle(&mut all, &off, &agreed(ctx));
+    let always: Vec<String> = ctx
+        .setting(ALWAYS)
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    for s in &mut all {
+        s.always = always.contains(&s.name);
+    }
     all
 }
 
@@ -482,19 +517,94 @@ async fn found(ctx: &ModuleContext, roots: Vec<PathBuf>, others: bool) -> Vec<Sk
         .unwrap_or_default()
 }
 
-/// What an agent is told of the skills it may use; empty for none.
-pub(crate) async fn told(ctx: &ModuleContext, vendor: Vendor, roots: Vec<PathBuf>) -> String {
+/// A skill that is on for every message of a session.
+#[derive(Debug, Clone)]
+pub(crate) struct Lasting {
+    name: String,
+    sum: String,
+    text: String,
+    remind: String,
+}
+
+/// Those that are on for a session: what it chose itself goes before the
+/// settings, unless an organisation locked them.
+fn lasting(all: &[Skill], here: &BTreeMap<String, bool>, locked: bool) -> Vec<Lasting> {
+    all.iter()
+        .filter(|s| s.stands == Stands::On)
+        .filter(|s| match here.get(&s.name) {
+            Some(on) if !locked || !s.always => *on,
+            _ => s.always,
+        })
+        .filter_map(|s| {
+            Some(Lasting {
+                name: s.name.clone(),
+                sum: s.sum.clone(),
+                text: whole(s).ok()?,
+                remind: text_of(&s.dir, FILE)
+                    .ok()
+                    .and_then(|t| reminder(&t))
+                    .unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// What to say of them with the next message: one that is new or changed in
+/// whole, one that went, and one line for those that the agent has already.
+pub(crate) fn lasting_words(told: &mut BTreeMap<String, String>, now: &[Lasting]) -> Vec<String> {
+    let mut out = Vec::new();
+    told.retain(|name, _| {
+        let stays = now.iter().any(|l| l.name == *name);
+        if !stays {
+            out.push(format!(
+                "The skill `{name}` is off again from this message on: no longer work by it."
+            ));
+        }
+        stays
+    });
+    let mut still = Vec::new();
+    for l in now {
+        if told.get(&l.name) == Some(&l.sum) {
+            still.push(if l.remind.is_empty() {
+                format!("The skill `{}` is still on.", l.name)
+            } else {
+                l.remind.clone()
+            });
+        } else {
+            out.push(format!(
+                "The person switched on the skill `{}`. Work by it from this message on, until you \
+                 are told that it is off:\n\n{}",
+                l.name, l.text
+            ));
+            told.insert(l.name.clone(), l.sum.clone());
+        }
+    }
+    if !still.is_empty() {
+        out.push(still.join("\n"));
+    }
+    out
+}
+
+/// What an agent is told of the skills it may use, empty for none, and those
+/// that are on for every message.
+pub(crate) async fn told(
+    ctx: &ModuleContext,
+    vendor: Vendor,
+    roots: Vec<PathBuf>,
+    here: &BTreeMap<String, bool>,
+) -> (String, Vec<Lasting>) {
     if !crate::serve::group_on(ctx, GROUP) {
-        return String::new();
+        return (String::new(), Vec::new());
     }
     let first = roots.first().cloned().unwrap_or_default();
     let mut all = found(ctx, roots, false).await;
+    let on = lasting(&all, here, ctx.setting_locked(ALWAYS));
     all.retain(|s| {
         !finds(vendor)
             .iter()
             .any(|p| s.dir.starts_with(first.join(p)))
     });
-    lines(&all, TOLD)
+    (lines(&all, TOLD), on)
 }
 
 fn lines(all: &[Skill], most: usize) -> String {
@@ -1239,6 +1349,33 @@ fn own_one(ctx: &ModuleContext, name: &str) -> R<Skill> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn a_lasting_skill_is_told_once_reminded_of_and_taken_back() {
+        let one = |sum: &str| Lasting {
+            name: "short".to_owned(),
+            sum: sum.to_owned(),
+            text: "Be brief.".to_owned(),
+            remind: "Brief!".to_owned(),
+        };
+        let mut told = BTreeMap::new();
+        let mut say = |now: &[Lasting]| lasting_words(&mut told, now).join("|");
+        assert!(say(&[one("1")]).contains("Be brief."));
+        assert_eq!(say(&[one("1")]), "Brief!");
+        assert!(say(&[one("2")]).contains("Be brief."), "it changed");
+        assert!(say(&[]).contains("off again"));
+        assert_eq!(say(&[]), "");
+    }
+
+    #[test]
+    fn a_reminder_stands_below_metadata() {
+        let t = "---\nname: a\nmetadata:\n  reminder: |\n    Be\n    brief\n---\n\nx";
+        assert_eq!(reminder(t).as_deref(), Some("Be brief"));
+        assert_eq!(reminder("---\nname: a\n---\nreminder: x"), None);
+        for (name, files) in OURS {
+            assert_eq!(reminder(files[0].1).is_some(), *name == "telegraph");
+        }
+    }
 
     fn put(dir: &Path, name: &str, about: &str) -> PathBuf {
         let at = dir.join(name);

@@ -310,6 +310,12 @@ pub(crate) struct About {
     /// The list of skills it was told last.
     #[serde(default)]
     pub(crate) skills_told: String,
+    /// Skills the person switched on or off for all of this session.
+    #[serde(default)]
+    pub(crate) lasting: BTreeMap<String, bool>,
+    /// Those that are on, as the agent was told them: their contents' sums.
+    #[serde(default)]
+    pub(crate) lasting_told: BTreeMap<String, String>,
     /// A turn is running; still true after a crash.
     pub(crate) working: bool,
     /// Choices of the person, by the id or category of the option.
@@ -504,6 +510,7 @@ impl Chat {
             "parent": a.parent,
             "group": a.group,
             "team": a.team,
+            "lasting": a.lasting,
             "at": a.at,
             "turns": a.turns,
             "running": self.running,

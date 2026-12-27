@@ -18,7 +18,7 @@ import { type Piece, rootsOf, withPieces } from "./agentText";
 import { ws } from "./layout";
 import { notify } from "./notify";
 import { lastPart } from "./places";
-import { savePref } from "./prefs";
+import { locked, savePref } from "./prefs";
 import { call, subscribe } from "./rpc";
 
 export type Stands = "on" | "off" | "asks" | "behind" | "elsewhere";
@@ -35,6 +35,10 @@ export interface Skill {
   problem: string | null;
   sum: string;
   stands: Stands;
+  /** Made to be on for a whole session. */
+  lasting?: boolean;
+  /** The settings have it on in every session. */
+  always?: boolean;
 }
 
 export const saidOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -106,6 +110,20 @@ export function typedSkill(text: string, names: string[], commands: string[]) {
 
 export const setOn = (name: string, on: boolean, off: string[]) =>
   savePref("ai.skills.off", on ? off.filter((n) => n !== name) : [...new Set([...off, name])]);
+
+const ALWAYS = "ai.skills.always";
+export const setAlways = (name: string, on: boolean) => {
+  const now = (skills() ?? []).filter((s) => s.always && s.name !== name).map((s) => s.name);
+  return savePref(ALWAYS, [...new Set(on ? [...now, name] : now)]).then(refresh);
+};
+/** Those that count for every message of a session: its own word goes before the settings. */
+export const lastingIn = (here: Record<string, boolean> = {}) =>
+  (skills() ?? []).filter(
+    (s) =>
+      s.stands === "on" &&
+      (locked().includes(ALWAYS) && s.always ? true : (here[s.name] ?? s.always)),
+  );
+export const alwaysLocked = () => locked().includes(ALWAYS);
 
 /** Where one comes from, in a word. */
 export const whence = (s: Skill) =>

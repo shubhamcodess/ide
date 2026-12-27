@@ -310,3 +310,52 @@ async fn skills_are_found_agreed_to_told_and_picked() {
     assert_eq!(s["files"], json!(["notes.md", "templates/Fee.java"]));
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_skill_stays_on_until_it_is_taken_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let log = policy(&base, 0, "[settings.ai.skills]\nalways = [\"notes\"]\n");
+    let dir = repo(&base, "shop");
+    write(
+        &dir,
+        ".agents/skills/notes/SKILL.md",
+        &text("notes", "Notes", "Note all."),
+    );
+    let k = start(&base).await;
+    let q = json!({ "agent": "test", "root": dir, "lasting": { "telegraph": true } });
+    let chat = call(&k, "ai.chat.start", q).await["chat"].clone();
+    let say = async || {
+        let q = json!({ "chat": chat, "text": "hello", "wait": true });
+        call(&k, "ai.chat.send", q).await;
+        sent(&log)
+    };
+    let set = async |on: bool| {
+        let q = json!({ "chat": chat, "name": "telegraph", "on": on });
+        call(&k, "ai.chat.lasting", q).await
+    };
+
+    let s = say().await;
+    assert!(
+        s.contains("What stays whole") && s.contains("Note all."),
+        "{s}"
+    );
+    let s = say().await;
+    assert!(!s.contains("What stays whole") && !s.contains("Note all."));
+    assert!(s.contains("Telegraph: fewest words") && s.contains("`notes` is still on"));
+    set(false).await;
+    let s = say().await;
+    assert!(s.contains("`telegraph` is off again") && !s.contains("fewest words. Result"));
+    let s = say().await;
+    assert!(!s.contains("telegraph` is off") && s.contains("`notes` is still on"));
+    // The session goes before the settings, and keeps it.
+    let q = json!({ "chat": chat, "name": "notes", "on": false });
+    call(&k, "ai.chat.lasting", q).await;
+    assert!(say().await.contains("`notes` is off again"));
+    let l = call(&k, "ai.chat.list", json!({})).await;
+    assert_eq!(
+        l["chats"][0]["lasting"],
+        json!({ "notes": false, "telegraph": false })
+    );
+    k.shutdown().await.unwrap();
+}

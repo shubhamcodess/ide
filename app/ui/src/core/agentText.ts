@@ -138,6 +138,8 @@ export interface Session {
   root: string;
   /** Folders it works in besides. */
   also?: string[];
+  /** Skills switched on or off for all of it. */
+  lasting?: Record<string, boolean>;
   title: string;
   created: number;
   used: number;

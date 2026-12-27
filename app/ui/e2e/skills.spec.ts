@@ -141,6 +141,14 @@ test("skills are looked at, allowed, switched, taken and written", async ({ page
   await page.getByRole("button", { name: "Take it" }).click();
   await expect.poll(() => daemon.of("ai.skills.take")[0]).toMatchObject({ sum: "sum-flyway" });
 
+  // One can count for every message.
+  await row(page, "release-notes").getByRole("switch").click();
+  await row(page, "release-notes").click({ button: "right" });
+  await page.getByRole("menuitemradio", { name: /Always on/ }).click();
+  await expect
+    .poll(() => daemon.of("settings.set").find((p) => p.key === "ai.skills.always"))
+    .toMatchObject({ value: ["release-notes"] });
+
   await page.getByLabel("Search the skills").fill("migration");
   await expect(row(page, "release-notes")).toBeHidden();
   await page.getByLabel("Search the skills").fill("");

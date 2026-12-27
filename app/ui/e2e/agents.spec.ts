@@ -322,7 +322,7 @@ class Daemon {
         return { text: p.file === "SKILL.md" ? "---\nname: slides\n---\n# Slides\n\nHow to make them." : "print('made up')\n".repeat(60) };
       case "ai.skills.list": {
         const one = (name: string, about: string) => ({ name, about, from: "own", of: "", root: null, dir: `/s/${name}`, files: [], programs: [], problem: null, sum: name, stands: "on" });
-        return { lent: true, skills: [one("release-notes", `Write release notes. ${"Use it for all that is told to others. ".repeat(20)}`), one("kafka-tests", "Tests of listeners in Java and Kotlin"), { ...one("git", "Everything with Git"), from: "ide" }] };
+        return { lent: true, skills: [one("release-notes", `Write release notes. ${"Use it for all that is told to others. ".repeat(20)}`), one("kafka-tests", "Tests of listeners in Java and Kotlin"), { ...one("git", "Everything with Git"), from: "ide" }, { ...one("telegraph", "Fewest words"), from: "ide", lasting: true }] };
       }
       default:
         throw new Error("not in this test");
@@ -678,10 +678,23 @@ test("a skill goes along with a message, picked or typed", async ({ page }) => {
   const box = page.getByLabel("What a new session is to do");
   await expect(page.locator(".say-piece", { hasText: "kafka-tests" })).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/skill-box.png` });
+  // One that is made for it counts for the whole session, and is taken off with one click.
+  const on = page.getByRole("button", { name: /^telegraph is on/ });
+  const flip = async () => {
+    await page.getByRole("button", { name: "Skills", exact: true }).last().click();
+    await pick.getByRole("option", { name: /telegraph/ }).click();
+  };
+  await flip();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/skill-on.png` });
+  await on.click();
+  await expect(on).toHaveCount(0);
+  await flip();
+  await expect(on).toBeVisible();
   await box.fill("/release-notes since v2");
   await page.keyboard.press("Enter");
   await expect.poll(() => daemon.of("ai.chat.start").at(-1)).toMatchObject({
     text: "since v2",
+    lasting: { telegraph: true },
     pieces: [
       { title: "kafka-tests", at: { kind: "skill" } },
       { title: "release-notes", at: { kind: "skill" } },

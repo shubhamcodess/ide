@@ -1534,6 +1534,9 @@ section.live,
 .say-swarm.on {
   color: var(--c-accent);
 }
+.say-lasting {
+  max-width: 140px;
+}
 /* Whether it is new or gone, in a word. */
 .agent-fate {
   color: var(--c-fg-3);

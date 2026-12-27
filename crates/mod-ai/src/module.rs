@@ -70,6 +70,7 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.rename",
     "ai.chat.name",
     "ai.chat.group",
+    "ai.chat.lasting",
     "ai.chat.folders",
     "ai.chat.unqueue",
     "ai.chat.changes",
@@ -377,6 +378,9 @@ pub(crate) struct ChatStart {
     /// It may lead other agents.
     #[serde(default)]
     pub(crate) team: bool,
+    /// Skills that are on or off for all of it.
+    #[serde(default)]
+    pub(crate) lasting: std::collections::BTreeMap<String, bool>,
     /// Folders it works in besides `root`.
     #[serde(default)]
     pub(crate) also: Vec<PathBuf>,
@@ -494,6 +498,13 @@ pub(crate) struct UsageOf {
     /// can be asked of one that runs.
     #[serde(default)]
     pub(crate) ask: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct Last {
+    chat: String,
+    name: String,
+    on: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1186,6 +1197,7 @@ impl Inner {
                 used: now(),
                 parent: q.parent,
                 team: q.team && serve::group_on(ctx, crate::tools::TEAM),
+                lasting: q.lasting,
                 at: q.at,
                 want,
                 ..About::default()
@@ -3279,6 +3291,16 @@ impl Module for AiModule {
                     inner.store.save(chat);
                 }
                 Ok(json!({ "group": group }))
+            }
+            "ai.chat.lasting" => {
+                let q: Last = params(p)?;
+                inner.store.load(&q.chat);
+                inner
+                    .store
+                    .with(&q.chat, |c, _| c.about.lasting.insert(q.name.clone(), q.on))
+                    .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
+                inner.store.save(&q.chat);
+                Ok(json!({ "on": q.on }))
             }
             "ai.chat.rename" => {
                 let q: Rename = params(p)?;
