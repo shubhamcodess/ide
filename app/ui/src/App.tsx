@@ -106,6 +106,7 @@ export default function App() {
   // In the text of a file, not in its find bar or in a box of code elsewhere.
   const inCode = () => !!document.activeElement?.closest(".cm-host .cm-content");
   defineContext("codeFocus", inCode);
+  defineContext("terminalFocus", () => !!document.activeElement?.closest(".xterm"));
   defineContext("treeFocus", () => !!document.activeElement?.closest(".tree"));
   defineContext("phone", phone);
   defineContext("debugging", () => session()?.state === "stopped");

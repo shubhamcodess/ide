@@ -30,6 +30,12 @@ export interface AgentPrefs {
   output: boolean;
   /** What sends what one typed: Enter, or Enter with Command or Control. */
   send: "enter" | "mod";
+  /** The word before plain words in a terminal; "" for none. */
+  terminal_word: string;
+  /** New terminals begin in agent mode. */
+  terminal_mode: boolean;
+  /** A new terminal says that it can help. */
+  terminal_hint: boolean;
 }
 export const USUAL: AgentPrefs = {
   marks: true,
@@ -44,6 +50,9 @@ export const USUAL: AgentPrefs = {
   run: true,
   output: false,
   send: "enter",
+  terminal_word: "/t",
+  terminal_mode: false,
+  terminal_hint: true,
 };
 
 const [prefs, setPrefs] = createSignal<AgentPrefs>(USUAL);
@@ -58,6 +67,10 @@ export { awake };
 export const [commitAgent, setCommitAgent] = createSignal("");
 /** The account that understands words for Git, in the same way. */
 export const [gitAgent, setGitAgent] = createSignal("");
+/** The account that helps in terminals, in the same way. */
+export const [termAgent, setTermAgent] = createSignal("");
+/** The last output of a terminal may go to it when the person sends it. */
+export const [termOutput, setTermOutput] = createSignal(true);
 
 const AWAKE = "ai.sessions.awake";
 export async function saveAwake(on: boolean) {
@@ -83,6 +96,9 @@ export const loadAgentPrefs = (read: (key: string) => unknown) => {
   setCommitAgent(typeof writes === "string" ? writes : "");
   const plans = read("ai.git.agent");
   setGitAgent(typeof plans === "string" ? plans : "");
+  const helps = read("ai.terminal.agent");
+  setTermAgent(typeof helps === "string" ? helps : "");
+  setTermOutput(read("ai.terminal.output") !== false);
   // Sessions of before may have left changes to look at, or still be at work.
   if (localStorage.getItem(USED))
     setTimeout(() => void import("./agents").then((a) => a.look()), 1500);

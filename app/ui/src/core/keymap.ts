@@ -68,6 +68,7 @@ function inCode(id: PresetId, mac: boolean): Binding[] {
     c("mod+alt+arrowdown", "edit.cursorBelow"),
     c("mod+/", "edit.comment"),
     c(id === "vscode" ? "mod+i" : "ctrl+\\", "agents.here"),
+    b(mac ? "mod+i" : "alt+i", "terminal.ask", "terminalFocus"),
   ];
   if (id === "vscode")
     return [

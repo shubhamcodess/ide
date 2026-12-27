@@ -331,6 +331,7 @@ export const MENUS: { label: string; rows: Row[] }[] = [
     label: "Tools",
     rows: [
       ["terminal.new", "New terminal", F],
+      ["terminal.ask", "Turn the terminal's line into a command", F],
       ["ui.open.containers", "Containers", F],
       {
         label: "HTTP requests",

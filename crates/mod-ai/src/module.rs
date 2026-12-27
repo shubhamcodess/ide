@@ -18,6 +18,7 @@ use crate::git_goals::{self, Goal, May, Meant};
 use crate::hooks::{self, On};
 use crate::instructions;
 use crate::kinds::{self, Vendor};
+use crate::line::{self, Line};
 use crate::peer::{fail, lock, millis};
 use crate::providers::{self, Kind, Provider};
 use crate::reach;
@@ -87,6 +88,8 @@ pub const COMMANDS: &[&str] = &[
     "ai.git.cancel",
     "ai.git.stop",
     "ai.pull.draft",
+    "ai.terminal.ask",
+    "ai.terminal.stop",
 ];
 
 /// Idle stop for AI processes (northstar §7.2): 15 minutes, 5 in economy
@@ -136,6 +139,11 @@ const GIT_MODEL: &str = "ai.git.model";
 /// Whether a plan may push, and whether it may replace commits on a server.
 const GIT_PUSH: &str = "ai.git.push";
 const GIT_FORCE: &str = "ai.git.force";
+/// Who turns words in a terminal into a command: an account, or `rules` for none.
+const TERM_AGENT: &str = "ai.terminal.agent";
+const TERM_MODEL: &str = "ai.terminal.model";
+/// Whether the last output may go along when the person sends it.
+const TERM_OUTPUT: &str = "ai.terminal.output";
 /// Commits an agent sees when it plans, and the most of a change it reads.
 const PLAN_LAST: usize = 20;
 const PLAN_DIFF: usize = 2 * commit::DIFF_BUDGET;
@@ -170,6 +178,8 @@ struct Inner {
     thinking: Mutex<Halts>,
     /// Texts of pull requests being written, the same way.
     texts: Mutex<Halts>,
+    /// Words in terminals being turned into a command, by terminal.
+    lines: Mutex<Halts>,
     /// The program that lends them, where it is another than this one.
     bridge: Mutex<Option<Vec<String>>>,
     idle_override: Mutex<Option<Duration>>,
@@ -206,6 +216,7 @@ impl Default for AiModule {
                 asks: Asks::default(),
                 thinking: Mutex::default(),
                 texts: Mutex::default(),
+                lines: Mutex::default(),
                 drafts: Mutex::new(HashMap::new()),
                 bridge: Mutex::new(None),
                 idle_override: Mutex::new(None),
@@ -470,6 +481,11 @@ struct CommitRef {
 }
 
 /// `ai.git.plan`: words, goals, or one goal beside the root.
+#[derive(Debug, Deserialize)]
+struct TermRef {
+    id: u64,
+}
+
 #[derive(Debug, Deserialize)]
 struct PlanAsk {
     root: String,
@@ -1722,6 +1738,39 @@ impl Inner {
         Ok(Some(reply))
     }
 
+    /// Words in a terminal become one command to look at (ADR-0109).
+    async fn line(&self, ctx: &ModuleContext, q: line::Ask) -> Result<Value, PluginError> {
+        if q.say.trim().is_empty() {
+            return Err(fail("say what the command is to do"));
+        }
+        if q.output.is_some() && ctx.setting(TERM_OUTPUT) == Some(json!(false)) {
+            return Err(fail("the output of terminals is not to be sent to agents"));
+        }
+        let Some(id) =
+            Self::chosen_agent(ctx, TERM_AGENT, "help in terminals", q.agent.as_deref())?
+        else {
+            return Err(fail("no agent is chosen for terminals"));
+        };
+        let root = canonical(Path::new(&q.root))?;
+        let (halt, _going) = Self::begin(&self.lines, &terminal(q.id), "it is thinking already")?;
+        let ask = line::question(&q, &root);
+        let Some(said) = self
+            .ask_once(ctx, &id, root, TERM_MODEL, ask, &halt)
+            .await?
+        else {
+            return Ok(json!({ "stopped": true }));
+        };
+        match line::meant(&said) {
+            Some(Line::Command { command, about }) => {
+                Ok(json!({ "command": command, "about": about, "by": id }))
+            }
+            Some(Line::Says(t)) => Ok(json!({ "says": t, "by": id })),
+            None => Err(fail(format!(
+                "`{id}` gave no command that can be used; try other words"
+            ))),
+        }
+    }
+
     /// Words or goals become a plan to confirm (ADR-0106).
     async fn plan(&self, ctx: &ModuleContext, p: Value) -> Result<Value, PluginError> {
         let q: PlanAsk = params(p.clone())?;
@@ -2011,6 +2060,11 @@ fn beginning(root: &Path, path: &str) -> Option<String> {
         return Some("(binary)".to_owned());
     }
     Some(String::from_utf8_lossy(&some).into_owned())
+}
+
+/// The mark of a terminal among what is being asked.
+fn terminal(id: u64) -> PathBuf {
+    PathBuf::from(format!("terminal/{id}"))
 }
 
 /// A repository an agent is asked about, until this goes.
@@ -2538,6 +2592,15 @@ impl Module for AiModule {
             "ai.pull.draft" => {
                 let q: PullText = params(p)?;
                 inner.pull_text(ctx, q).await
+            }
+            "ai.terminal.ask" => inner.line(ctx, params(p)?).await,
+            "ai.terminal.stop" => {
+                let q: TermRef = params(p)?;
+                let halt = lock(&inner.lines).get(&terminal(q.id)).cloned();
+                if let Some(h) = &halt {
+                    h.notify_one();
+                }
+                Ok(json!({ "stopped": halt.is_some() }))
             }
             "ai.git.plan" => inner.plan(ctx, p).await,
             "ai.git.plans" => Ok(json!({ "plans": inner.plans.list() })),

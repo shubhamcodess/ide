@@ -4982,6 +4982,7 @@ button.log-ref:hover {
   min-width: 0;
 }
 .term-wrap {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -4997,6 +4998,39 @@ button.log-ref:hover {
   padding: var(--sp-2) var(--sp-4);
   border-top: var(--line-w) solid var(--c-line);
   background: var(--c-panel);
+}
+
+.term-help {
+  min-height: 28px;
+  padding-block: 2px;
+  font-size: var(--fs-2);
+}
+.term-help kbd {
+  margin-left: var(--sp-2);
+  color: var(--c-fg-3);
+}
+.term-help-text {
+  overflow-wrap: anywhere;
+}
+/* Quiet over the output, as the editor's own tools are. */
+.term-agent {
+  position: absolute;
+  top: var(--sp-2);
+  right: 18px;
+  z-index: 5;
+  height: 22px;
+  padding: 0 var(--sp-3);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--c-raised) 92%, transparent);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+  opacity: 0.75;
+}
+.term-agent:hover,
+.term-agent:focus-visible {
+  color: var(--c-fg);
+  opacity: 1;
 }
 
 /* Pull requests: the list at the side and the page of one. */

@@ -5,7 +5,16 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import {
+  createEffect,
+  createSignal,
+  For,
+  getOwner,
+  onCleanup,
+  onMount,
+  runWithOwner,
+  Show,
+} from "solid-js";
 import { isRefusal, type Refusal, repair } from "../core/access";
 import { dropTarget } from "../core/drag";
 import { openView, setViewProps } from "../core/layout";
@@ -20,6 +29,7 @@ import { linksIn, refusalIn, type TermLink } from "../editor/termLinks";
 import type { Tone } from "../editor/termTint";
 import { Icon } from "../kit/icons";
 import type { ViewProps } from "./registry";
+import { type Help, termHelp } from "./termHelp";
 
 interface ReadReply {
   data: string;
@@ -97,6 +107,7 @@ export function TerminalView(props: ViewProps) {
   let host!: HTMLDivElement;
   let live = true;
   const [refusal, setRefusal] = createSignal<Refusal | null>(null);
+  const [help, setHelp] = createSignal<Help | null>(null);
   /** Where the shell is now, for what its output names. */
   const cwd = () =>
     call<{ cwd: string }>("terminal.where", { id: Number(props.view.props?.term) }).then(
@@ -163,6 +174,7 @@ export function TerminalView(props: ViewProps) {
     }, 300);
   };
 
+  const owner = getOwner();
   onMount(() => {
     const term = new Terminal({
       fontFamily: getComputedStyle(host).getPropertyValue("--font-mono").trim() || "monospace",
@@ -261,6 +273,17 @@ export function TerminalView(props: ViewProps) {
       if (props.view.props?.quiet) setViewProps(props.view.id, { ...props.view.props, quiet: "" });
       else term.focus();
       void pump();
+      runWithOwner(owner, () =>
+        setHelp(
+          termHelp({
+            term,
+            id: () => id,
+            send,
+            mode: props.view.props?.agent,
+            keepMode: (on) => setViewProps(props.view.id, { agent: on ? "1" : "0" }),
+          }),
+        ),
+      );
     };
     void start().catch((e) =>
       term.write(`Could not start a terminal: ${e instanceof Error ? e.message : e}\r\n`),
@@ -347,7 +370,7 @@ export function TerminalView(props: ViewProps) {
     };
     const input = term.onData((data) => {
       if (data.includes("\r")) setRefusal(null);
-      if (id) void send(data);
+      if (id && !help()?.taken(data)) void send(data);
     });
     const sized = term.onResize(({ cols, rows }) => {
       if (id) void call("terminal.resize", { id, cols, rows }).catch(() => {});
@@ -375,6 +398,9 @@ export function TerminalView(props: ViewProps) {
   return (
     <div class="term-wrap">
       <div class="terminal-host" ref={host} />
+      <Show when={help()} keyed>
+        {(h) => <h.Bar />}
+      </Show>
       <Show when={refusal()} keyed>
         {(r) => (
           <div class="term-say" role="status">

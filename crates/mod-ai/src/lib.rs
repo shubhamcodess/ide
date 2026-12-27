@@ -36,6 +36,7 @@ pub mod git_goals;
 mod hooks;
 pub mod instructions;
 pub mod kinds;
+mod line;
 mod module;
 mod peer;
 pub mod providers;

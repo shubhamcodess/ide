@@ -692,6 +692,12 @@ export function commands(): Command[] {
     { id: "terminal.toggle", title: "Terminal", category: "View", run: toggleTerminal },
     { id: "terminal.new", title: "New terminal", category: "View", run: newTerminal },
     {
+      id: "terminal.ask",
+      title: "Terminal: turn the line into a command",
+      category: "View",
+      run: () => void import("../views/termHelp").then((h) => h.askHere()),
+    },
+    {
       id: "build.addDependency",
       title: "Add a dependency",
       category: "Build",

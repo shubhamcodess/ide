@@ -1,7 +1,14 @@
 /** Settings, Agents: who writes commit messages and plans for Git, and how. */
 import { createEffect, on } from "solid-js";
 import { offerOf, readOffer } from "../core/agentOffers";
-import { setCommitAgent, setGitAgent } from "../core/agentPrefs";
+import {
+  agentPrefs,
+  saveAgentPref,
+  setCommitAgent,
+  setGitAgent,
+  setTermAgent,
+  setTermOutput,
+} from "../core/agentPrefs";
 import { accountFor, accounts, folderHere } from "../core/agents";
 import { valuesOf } from "../core/agentText";
 import { NOBODY } from "../core/commitAgent";
@@ -17,6 +24,9 @@ const GIT_AGENT = "ai.git.agent";
 const GIT_MODEL = "ai.git.model";
 const GIT_PUSH = "ai.git.push";
 const GIT_FORCE = "ai.git.force";
+const TERM_AGENT = "ai.terminal.agent";
+const TERM_MODEL = "ai.terminal.model";
+const TERM_OUTPUT = "ai.terminal.output";
 
 /** An account for one task, and the models it is known to have. */
 function chosen(props: PageParts, agent: string, model: string) {
@@ -44,6 +54,103 @@ function chosen(props: PageParts, agent: string, model: string) {
     ];
   };
   return { text, none, models };
+}
+
+/** Settings, Agents: plain words in the terminal. */
+export function AgentTerminal(props: PageParts) {
+  const { text, none, models } = chosen(props, TERM_AGENT, TERM_MODEL);
+  const own = (key: string) => props.locked(`ui.agents.${key}`);
+  return (
+    <Group title="In the terminal">
+      <Line
+        title="Understood by"
+        says="Turns plain words into a command on your line. It never runs one: Enter is yours."
+        locked={props.locked(TERM_AGENT)}
+      >
+        <Select
+          label="Understood in terminals by"
+          off={props.locked(TERM_AGENT)}
+          value={text(TERM_AGENT)}
+          options={[
+            { value: "", label: "The usual account" },
+            ...(accounts() ?? []).map((a) => ({ value: a.id, label: a.name })),
+            { value: NOBODY, label: "No agent, off" },
+          ]}
+          onChange={async (v) => {
+            if (!(await props.save(TERM_AGENT, v))) return;
+            setTermAgent(v);
+            if (text(TERM_MODEL) && !props.locked(TERM_MODEL)) await props.save(TERM_MODEL, "");
+          }}
+        />
+      </Line>
+      <Line
+        title="Model"
+        says="A small one answers sooner and is enough for most commands."
+        locked={props.locked(TERM_MODEL)}
+      >
+        <Select
+          label="Model for terminals"
+          off={props.locked(TERM_MODEL) || none()}
+          value={text(TERM_MODEL)}
+          options={models()}
+          onChange={(v) => void props.save(TERM_MODEL, v)}
+        />
+      </Line>
+      <Line
+        title="Agent mode in new terminals"
+        says="Commands run as always, plain words are understood without a word before them."
+        locked={own("terminal_mode")}
+      >
+        <OnOff
+          label="Agent mode in new terminals"
+          on={agentPrefs().terminal_mode}
+          off={own("terminal_mode") || none()}
+          set={(v) => void saveAgentPref("terminal_mode", v)}
+        />
+      </Line>
+      <Line
+        title="Word before plain words"
+        says="Works without agent mode as well. Leave it empty for none."
+        locked={own("terminal_word")}
+      >
+        <input
+          class="input mono num"
+          aria-label="Word before plain words"
+          disabled={own("terminal_word") || none()}
+          value={agentPrefs().terminal_word}
+          onChange={(e) =>
+            void saveAgentPref("terminal_word", e.currentTarget.value.replace(/\s/g, ""))
+          }
+        />
+      </Line>
+      <Line
+        title="The last output may be sent"
+        says="Only when you press What went wrong? there. It can hold what a program printed, also secrets."
+        locked={props.locked(TERM_OUTPUT)}
+      >
+        <OnOff
+          label="The last output may be sent"
+          on={props.read(TERM_OUTPUT) !== false}
+          off={props.locked(TERM_OUTPUT) || none()}
+          set={async (v) => {
+            if (await props.save(TERM_OUTPUT, v)) setTermOutput(v);
+          }}
+        />
+      </Line>
+      <Line
+        title="Say so in new terminals"
+        says="One line below, until the first command."
+        locked={own("terminal_hint")}
+      >
+        <OnOff
+          label="Say so in new terminals"
+          on={agentPrefs().terminal_hint}
+          off={own("terminal_hint") || none()}
+          set={(v) => void saveAgentPref("terminal_hint", v)}
+        />
+      </Line>
+    </Group>
+  );
 }
 
 /** Settings, Agents: who turns words into a plan for Git, and what a plan may do. */

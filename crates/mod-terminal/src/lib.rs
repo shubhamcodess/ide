@@ -20,9 +20,10 @@
 //! the pseudo-terminal hang-up reaches the whole session.
 
 mod buffer;
+mod names;
 mod plain;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -45,6 +46,7 @@ pub const COMMANDS: &[&str] = &[
     "terminal.go",
     "terminal.find",
     "terminal.where",
+    "terminal.names",
     "terminal.run",
     "terminal.said",
     "terminal.stop",
@@ -60,6 +62,8 @@ const GRACE: Duration = Duration::from_secs(4);
 const START: Duration = Duration::from_secs(10);
 /// Longest wait for a command to end.
 const MOST_WAIT: Duration = Duration::from_secs(120);
+/// Something may have been installed since.
+const NAMES_LAST: Duration = Duration::from_secs(300);
 /// Most terminals open at once.
 const MAX_TERMINALS: usize = 64;
 
@@ -426,6 +430,8 @@ impl Term {
 pub struct TerminalModule {
     next: Mutex<u64>,
     terms: Mutex<HashMap<u64, Arc<Term>>>,
+    /// The commands of the person's shell, and when it was asked.
+    names: tokio::sync::Mutex<Option<(std::time::Instant, Arc<BTreeSet<String>>)>>,
 }
 
 impl TerminalModule {
@@ -755,11 +761,38 @@ impl Module for TerminalModule {
             "terminal.where" => {
                 let i: IdParam = params(p)?;
                 let t = self.get(i.id)?;
-                Ok(
-                    tokio::task::spawn_blocking(move || json!({ "cwd": t.folder() }))
-                        .await
-                        .map_err(|e| fail(e.to_string()))?,
-                )
+                Ok(tokio::task::spawn_blocking(move || {
+                    json!({
+                        "cwd": t.folder(),
+                        // Not known on Windows.
+                        "waits": cfg!(unix).then(|| t.waits()),
+                        "own_shell": t.own_shell,
+                        "shell": names::kind(&names::shell()),
+                    })
+                })
+                .await
+                .map_err(|e| fail(e.to_string()))?)
+            }
+            "terminal.names" => {
+                let i: IdParam = params(p)?;
+                let t = self.get(i.id)?;
+                if !t.own_shell {
+                    return Ok(json!({ "names": Value::Null }));
+                }
+                let mut kept = self.names.lock().await;
+                let fresh = kept.as_ref().filter(|(at, _)| at.elapsed() < NAMES_LAST);
+                let names = if let Some((_, n)) = fresh {
+                    Arc::clone(n)
+                } else {
+                    let n = tokio::task::spawn_blocking(move || {
+                        Arc::new(names::of(&names::shell(), &t.cwd))
+                    })
+                    .await
+                    .map_err(|e| fail(e.to_string()))?;
+                    *kept = Some((std::time::Instant::now(), Arc::clone(&n)));
+                    n
+                };
+                Ok(json!({ "names": &*names }))
             }
             "terminal.go" => {
                 let g: GoParams = params(p)?;

@@ -468,6 +468,23 @@ fn acp() {
                         } else {
                             "{\"say\":\"Which branch do you mean?\"}".to_owned()
                         }
+                    } else if text.contains("into one command for their terminal") {
+                        let wish = text.rsplit("The person says:\n").next().unwrap();
+                        if wish.contains("wait") {
+                            std::thread::sleep(Duration::from_secs(5));
+                        }
+                        if wish.contains("bad") {
+                            "Run `ls`.".to_owned()
+                        } else if wish.contains("unclear") {
+                            "{\"say\":\"Which port?\"}".to_owned()
+                        } else if text.contains("Not meant") {
+                            "{\"command\":\"ls -l\",\"about\":\"Lists them.\"}".to_owned()
+                        } else if text.contains("port is taken") {
+                            "{\"command\":\"lsof -i :1\",\"about\":\"Shows who has it.\"}"
+                                .to_owned()
+                        } else {
+                            "{\"command\":\"ls -S\",\"about\":\"Largest first.\"}".to_owned()
+                        }
                     } else if text.contains("into Git commits by topic") {
                         assert!(text.contains("new words") && !text.contains("hunter2"));
                         "{\"commits\":[{\"title\":\"Add b\",\"lines\":[\"For the trial\"],\"files\":[\"b.txt\"]},{\"title\":\"Change a\",\"files\":[\"a.txt\"]}]}"

@@ -307,3 +307,30 @@ async fn what_runs_is_stopped_with_all_it_started_and_can_still_be_read() {
     assert!(text.contains("up") && !text.contains("never"), "{text}");
     k.shutdown().await.unwrap();
 }
+
+/// The shell itself says what it knows; none of its files are touched.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_commands_of_the_shell_are_known() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    let t = call(&k, "terminal.open", json!({ "cwd": tmp.path() })).await;
+    let id = t["id"].as_u64().unwrap();
+    let names = call(&k, "terminal.names", json!({ "id": id })).await;
+    let names: Vec<&str> = names["names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    for n in ["ls", "cd", "git", "if"] {
+        assert!(names.contains(&n), "no {n} in {}", names.len());
+    }
+    assert!(!names.contains(&"list"));
+    let at = call(&k, "terminal.where", json!({ "id": id })).await;
+    assert!(at["waits"].is_boolean() && at["own_shell"] == true, "{at}");
+    // A given program has no shell to ask.
+    let p = json!({ "cwd": tmp.path(), "program": "/bin/cat" });
+    let id = call(&k, "terminal.open", p).await["id"].clone();
+    assert!(call(&k, "terminal.names", json!({ "id": id })).await["names"].is_null());
+}
