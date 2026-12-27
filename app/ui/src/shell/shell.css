@@ -771,8 +771,8 @@ body.dragging {
 .statusbar {
   display: flex;
   align-items: center;
-  gap: var(--sp-6);
-  padding: 0 var(--sp-5);
+  gap: var(--sp-3);
+  padding: 0 var(--sp-3);
   background: var(--c-panel);
   border-top: var(--line-w) solid var(--c-line);
   font-size: var(--fs-2);
@@ -1183,22 +1183,46 @@ body.dragging {
   font-size: var(--fs-2);
 }
 
-/* Symbol breadcrumbs in the status line */
+/* Where one is, at the left of the bottom bar */
 .statusbar .crumbs {
   display: flex;
+  flex: 1 1 0;
   align-items: center;
-  gap: 2px;
+  align-self: stretch;
   min-width: 0;
   overflow: hidden;
 }
+.crumb-piece {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.tight .crumb-piece.symbol {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.crumb-piece[hidden] {
+  display: none;
+}
 .statusbar .crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 18px;
+  padding: 0 var(--sp-2);
   border: 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
-  padding: 0 var(--sp-1);
-  border-radius: var(--radius-control);
+  white-space: nowrap;
+}
+.crumb-piece.symbol .crumb {
+  display: block;
   max-width: 220px;
+}
+.statusbar .crumb.last {
+  color: var(--c-fg);
 }
 .statusbar .crumb:hover {
   background: var(--c-control-hover);
@@ -1206,7 +1230,37 @@ body.dragging {
 }
 .statusbar .crumb-sep {
   flex: none;
+  margin: 0 1px 0 -3px;
   opacity: 0.6;
+}
+/* What belongs together stands together; a line only between two that show something. */
+.st-group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: stretch;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.st-group:not(:has(*)) {
+  display: none;
+}
+.st-group:has(*) ~ .st-group:has(*)::before {
+  content: "";
+  width: var(--line-w);
+  height: 12px;
+  margin: 0 var(--sp-3);
+  background: var(--c-line);
+}
+.st-who {
+  max-width: 260px;
+}
+.bar-parts {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: var(--sp-2) var(--sp-6);
 }
 
 /* Rows by name: the trust question comes and goes between them. */
@@ -1559,6 +1613,7 @@ body.dragging {
 
 /* The problem of the cursor's line, in words: only its sign has the colour. */
 .st-issue {
+  max-width: 45%;
   min-width: 0;
   overflow: hidden;
 }
@@ -1567,18 +1622,13 @@ body.dragging {
   color: var(--issue);
 }
 /* Code that comes by itself in this file; the ring takes the same place. */
-.st-suggest .busy-ring,
-.st-lamp {
+.st-suggest .busy-ring {
   flex: none;
-  box-sizing: border-box;
-  width: 9px;
-  height: 9px;
+  margin: 0 2px;
 }
-.st-lamp {
-  border: 1.5px solid var(--c-fg-3);
-  border-radius: 50%;
+.st-suggest {
+  color: var(--c-fg-3);
 }
-.st-suggest.on .st-lamp {
-  border-color: var(--c-accent);
-  background: var(--c-accent);
+.st-suggest.on {
+  color: var(--c-accent);
 }

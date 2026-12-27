@@ -13,6 +13,7 @@ import { type Binding, overrides, type PresetId, preset, setKeymap } from "./key
 import { notify } from "./notify";
 import { type Own, ownFrom, setOwn } from "./ownTemplates";
 import { call } from "./rpc";
+import { loadBar } from "./statusBar";
 import { loadTools } from "./tools";
 
 const [locked, setLocked] = createSignal<string[]>([]);
@@ -42,6 +43,7 @@ export async function loadPrefs() {
     if (said.length) setMarks(said);
     loadAgentPrefs((key) => read(s.effective, key));
     loadTools(read(s.effective, "ui.tools"));
+    loadBar(read(s.effective, "ui.status_bar"));
     setOwn(ownFrom(read(s.effective, "editor.templates")));
     loadBookmarks(read(s.effective, "editor.bookmarks"));
     const look = read(s.effective, "ui.appearance") as Partial<Appearance> | undefined;

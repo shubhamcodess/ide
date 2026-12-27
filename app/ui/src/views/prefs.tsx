@@ -34,6 +34,7 @@ import {
 } from "../core/prefs";
 import { createRead } from "../core/read";
 import { status } from "../core/rpc";
+import { BAR_KEY, barShows, PART_IDS, PARTS, saveBar, showPart } from "../core/statusBar";
 import {
   autoSave,
   guideLines,
@@ -271,6 +272,30 @@ export function Settings() {
           ]}
           onPick={(density) => setAppearance({ density })}
         />
+      ),
+    },
+    {
+      key: BAR_KEY,
+      section: "Appearance",
+      title: "Bottom bar",
+      description:
+        "What it shows. Anything switched off is behind its dots, and still shows while it needs you.",
+      control: () => (
+        <div class="bar-parts">
+          <For each={PART_IDS}>
+            {(p) => (
+              <label class="run-check">
+                <input
+                  type="checkbox"
+                  checked={barShows(p)}
+                  disabled={isLocked(BAR_KEY)}
+                  onChange={(e) => void showPart(p, e.currentTarget.checked)}
+                />
+                <span>{PARTS[p].label}</span>
+              </label>
+            )}
+          </For>
+        </div>
       ),
     },
     {
@@ -772,16 +797,22 @@ export function Settings() {
                   </Show>
                 </div>
                 <div class="pref-control">{r.control()}</div>
-                <Show when={r.section === "Appearance" && !isLocked("ui.appearance")}>
+                <Show
+                  when={
+                    (r.key === BAR_KEY || r.key.startsWith("ui.appearance.")) && !isLocked(r.key)
+                  }
+                >
                   <button
                     type="button"
                     class="btn ghost sm"
                     onClick={() =>
-                      setAppearance({
-                        [r.key.split(".").pop() ?? ""]: (DEFAULT_APPEARANCE as unknown as Tree)[
-                          r.key.split(".").pop() ?? ""
-                        ],
-                      } as Partial<Appearance>)
+                      r.key === BAR_KEY
+                        ? void saveBar({})
+                        : setAppearance({
+                            [r.key.split(".").pop() ?? ""]: (DEFAULT_APPEARANCE as unknown as Tree)[
+                              r.key.split(".").pop() ?? ""
+                            ],
+                          } as Partial<Appearance>)
                     }
                   >
                     Reset

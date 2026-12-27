@@ -1988,6 +1988,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-325 | The wash over a problem's range is back and there is no underline; the message of the cursor's line stands beside the code again, as quiet grey words without a box, in the bottom bar only when chosen (product owner, 2026-12-27; in place of D-324) | 6 |
 | D-326 | An agent attaches the logs of applications of its projects by itself and asks for any other terminal; it is not told of new errors unless that is set; secrets are blanked out by their looks. Each can be changed and locked (ADR-0112) | 6 |
 | D-327 | A terminal is given to the chat where one works with it: *Attach to chat* beside *Agent mode*, or by dragging its tab onto the chat; the window itself stays in its place. Logs in *Run* and the debugger can be dragged the same way (ADR-0112) | 6 |
+| D-328 | The bottom bar has the path of the file at the left and four places at the right (what goes on, the file, the project, the app); signs instead of words, the rest behind three dots; the person chooses what shows (`ui.status_bar`, lockable). The author of the line and the keymap are behind the dots at first, as both are shown elsewhere | 6 |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
@@ -2174,7 +2175,7 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 - ○ Stack header actions per view (collapse all, select opened file, filter, settings), as IntelliJ's tool-window title bar.
 - ✓ Pin tabs, close others, close to the right, reopen a closed tab (⌥⇧⌘T; VS Code ⇧⌘T), dirty dot on tabs. ○ Drag a tab to split; drag to another window; tab limit with oldest-unused closing.
 - ✓ Splits, Lens, moving views between stacks (ADR-0032). ○ Zen / distraction-free, full-screen a stack (⌘⇧F12).
-- ◐ Breadcrumbs that navigate (✓ symbol; ○ path). ✓ Sticky lines: enclosing class and method pinned while scrolling.
+- ✓ Breadcrumbs that navigate (symbol and path, in the bottom bar, 2026-12-27). ✓ Sticky lines: enclosing class and method pinned while scrolling.
 
 **Right-click menus (context aware, part of the window, not a floating afterthought)**
 - ✓ Editor: Go to ›, Refactor ›, Generate…, fixes, Run test, clipboard, Copy reference, format, imports. ◐ Generate lists only what JDT LS offers without its follow-up prompts (getters/setters; not constructors, toString, equals/hashCode, override). ○ Debug this test, run main, Go to test, Compare with clipboard, Git (blame/annotate, history of selection, revert lines; with U4), Add to agent context.
