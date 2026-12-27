@@ -708,6 +708,18 @@ export function AgentsPage(props: {
           />
         </Line>
         <Line
+          title="Agents name their sessions"
+          says="With the first message, the agent of the session is asked for a short name, with its quickest model. Otherwise the first words are the name."
+          locked={props.locked("ai.sessions.names")}
+        >
+          <OnOff
+            label="Agents name their sessions"
+            on={props.read("ai.sessions.names") !== false}
+            off={props.locked("ai.sessions.names")}
+            set={(on) => void save("ai.sessions.names", on)}
+          />
+        </Line>
+        <Line
           title="Keep the computer awake"
           says="While an agent works. Not while it waits for you, and the screen may go dark."
           locked={props.locked("ai.sessions.awake")}

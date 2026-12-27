@@ -273,6 +273,8 @@ pub(crate) struct About {
     pub(crate) title: String,
     /// The person gave the title.
     pub(crate) named: bool,
+    /// It has a name that tells its work, not only the first words.
+    pub(crate) titled: bool,
     pub(crate) created: u64,
     pub(crate) used: u64,
     /// The session that started this one, or that it branched off.
@@ -542,6 +544,21 @@ impl Chat {
         };
         let told = |(_, t): (_, &Value)| json!({ "term": t["term"], "title": t["title"] });
         self.terms.iter().filter(runs).map(told).collect()
+    }
+
+    /// Whether the agent said or did anything since the person spoke.
+    pub(crate) fn answered(&self) -> bool {
+        self.items.last().is_some_and(|i| {
+            !i.of_person() && !matches!(&i.what, What::Ended { reason, .. } if reason != "end_turn")
+        })
+    }
+
+    /// What the person said, the first one first.
+    pub(crate) fn persons_words(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().filter_map(|i| match &i.what {
+            What::Said { who, text, .. } if who == "person" => Some(text.as_str()),
+            _ => None,
+        })
     }
 
     /// Whether these words stand in what the person typed.
@@ -1158,6 +1175,7 @@ impl Store {
                 }
                 if c.items.is_empty() && !a.named {
                     a.title.clear();
+                    a.titled = false;
                 }
                 c.anew = true;
                 c.cut = rev;
@@ -1379,7 +1397,15 @@ impl Store {
                         && !ours_in(t)
                         && !piece_in(&c.items, t)
                     {
-                        c.about.title = title_of(t);
+                        // Some only repeat the first words: that is no name.
+                        let t = title_of(t);
+                        let first = c.persons_words().next().map(title_of);
+                        if first.as_ref() != Some(&t) {
+                            c.about.titled = true;
+                            c.about.title = t;
+                        } else if !c.about.titled {
+                            c.about.title = t;
+                        }
                     }
                     None
                 }

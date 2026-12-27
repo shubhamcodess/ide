@@ -44,6 +44,7 @@ import {
   setListOver,
   stepsOf,
   stop,
+  suggestName,
   transcript,
   wantSteps,
   watching,
@@ -479,6 +480,7 @@ function Open(props: { s: Session; at: number }) {
         },
         "-",
         { label: "Rename…", icon: "edit", run: () => rename(now) },
+        { label: "Name it by its agent", run: () => suggestName(now) },
         {
           label: "Copy the whole text",
           icon: "copy",
@@ -571,7 +573,7 @@ function Open(props: { s: Session; at: number }) {
         </Show>
         <Away at={props.at} />
       </header>
-      <Show when={!panelShown()}>
+      <Show when={!panelFits()}>
         <PanelTabs s={s()} />
       </Show>
       <div class="agent-scroll">

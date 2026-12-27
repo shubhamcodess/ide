@@ -2059,6 +2059,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-358 | Words about lines of a change go into the message box, not to the agent | The person sends, and can gather several |
 | D-359 | ACP's own messages for subagents, several plans and notices wait until they are settled; helpers are read from tool calls until then | Nothing is asked for that no agent sends |
 | D-360 | The name of the model is shown whole; effort and size beside it give way first | It is what one looks for |
+| D-361 | A session's own agent gives it its name, asked beside the first turn with the quickest model; switched off by a setting (ADR-0122) | The first words say little in a list |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

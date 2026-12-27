@@ -138,4 +138,9 @@ test("a new session has the project beside it", async ({ page }) => {
   await page.evaluate(async () => (await import("/src/core/agents.ts" as string)).newSession());
   await expect(page.getByRole("region", { name: "Project" })).toContainText("2 files not committed");
   await shot(page, "panel-new");
+  // Shut, it leaves no second line under the head: the tabs are for the open code only.
+  await page.getByText("Prices in cents").first().click();
+  await page.getByRole("button", { name: "Hide the session panel" }).click();
+  await expect(page.getByRole("complementary", { name: "This session" })).toHaveCount(0);
+  await expect(page.getByRole("toolbar", { name: "This session" })).toHaveCount(0);
 });

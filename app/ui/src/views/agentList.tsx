@@ -48,6 +48,7 @@ import {
   setDetails,
   setListOver,
   stop,
+  suggestName,
   trouble,
   watching,
 } from "../core/agents";
@@ -112,6 +113,7 @@ function sessionMenu(s: Session, x: number, y: number, back?: HTMLElement) {
       },
       { label: "Group", icon: "folder", items: groupItems(s) },
       { label: "Rename…", icon: "edit", run: () => rename(s) },
+      { label: "Name it by its agent", run: () => suggestName(s) },
       {
         label: "Stop",
         icon: "stop",

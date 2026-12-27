@@ -290,6 +290,10 @@ fn acp() {
                     if first.contains("The place of the cursor is marked") && blocks.len() > 1 {
                         text = format!("{first}\n{text}");
                     }
+                    // Asked for a name, it does nothing of what is in the words.
+                    if text.contains("a name for a list") {
+                        "a name for a list".clone_into(&mut text);
+                    }
                     let update = |u: Value| {
                         send_line(
                             &out,
@@ -562,6 +566,8 @@ fn acp() {
                         } else {
                             "<insert>a + b;</insert>".to_owned()
                         }
+                    } else if text.contains("a name for a list") {
+                        "\"Round the prices.\"".to_owned()
                     } else if text.contains("into one command for their terminal") {
                         let wish = text.rsplit("The person says:\n").next().unwrap();
                         if wish.contains("wait") {

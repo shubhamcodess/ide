@@ -20,6 +20,7 @@ use crate::instructions;
 use crate::kinds::{self, Vendor};
 use crate::line::{self, Line};
 use crate::logs::{Attach, Named, Tell};
+use crate::naming;
 use crate::past::{Asked, Past};
 use crate::peer::{fail, lock, millis};
 use crate::providers::{self, Kind, Provider};
@@ -67,6 +68,7 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.watch",
     "ai.chat.option",
     "ai.chat.rename",
+    "ai.chat.name",
     "ai.chat.group",
     "ai.chat.folders",
     "ai.chat.unqueue",
@@ -140,6 +142,12 @@ const AT_ONCE: &str = "ai.sessions.at_once";
 const DEFAULT_AT_ONCE: u64 = 4;
 /// Setting: the computer does not fall asleep while an agent works.
 const AWAKE: &str = "ai.sessions.awake";
+/// Setting: an agent gives its sessions their names.
+const NAMES: &str = "ai.sessions.names";
+/// As [`TERM_BY`], only the model.
+const NAMES_BY: &str = "ai.sessions.names_by";
+/// A session without a name is asked about with its first turns only.
+const NAME_TURNS: u64 = 3;
 /// The supervised program that sees to it.
 const AWAKE_SERVICE: &str = "stay-awake";
 /// Setting: the account for a new session.
@@ -486,6 +494,11 @@ pub(crate) struct UsageOf {
     /// can be asked of one that runs.
     #[serde(default)]
     pub(crate) ask: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ToName {
+    chat: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1400,6 +1413,7 @@ impl Inner {
         tokio::spawn(async move {
             let mut next = Some(say);
             while let Some(say) = next.take() {
+                me.name_beside(&ctx, &chat);
                 if let Err(e) = me.turn(&ctx, &chat, &say).await {
                     tracing::info!(error = %e, "a turn of an agent failed");
                     break;
@@ -1418,6 +1432,96 @@ impl Inner {
             }
             me.rested(&ctx, &chat).await;
         });
+    }
+
+    /// Gives a new session its name while the first turn goes on. Claude Code
+    /// names its sessions itself.
+    fn name_beside(self: &Arc<Self>, ctx: &ModuleContext, chat: &str) {
+        let without = self.store.see(chat, |c| {
+            let a = &c.about;
+            !a.named && !a.titled && !c.read_only && a.parent.is_none() && a.turns < NAME_TURNS
+        });
+        if without != Some(true) || ctx.setting(NAMES) == Some(json!(false)) {
+            return;
+        }
+        let (me, ctx, chat) = (Arc::clone(self), ctx.clone(), chat.to_owned());
+        tokio::spawn(async move {
+            // The turn goes first: only once it is answered a second question is asked.
+            let mut begun = false;
+            for _ in 0..400 {
+                match me.store.see(&chat, |c| (c.answered(), c.running)) {
+                    Some((true, _)) => {
+                        begun = true;
+                        break;
+                    }
+                    Some((false, true)) => tokio::time::sleep(Duration::from_millis(300)).await,
+                    _ => return,
+                }
+            }
+            if !begun {
+                return;
+            }
+            let tells = |c: &Chat| {
+                let said: Vec<String> = c.persons_words().map(str::to_owned).collect();
+                (c.about.agent.clone(), naming::tells(&said))
+            };
+            let Some((agent, true)) = me.store.see(&chat, tells) else {
+                return;
+            };
+            if Self::agent_provider(&ctx, &agent).is_ok_and(|p| p.vendor == Vendor::Claude) {
+                return;
+            }
+            if let Err(e) = me.name(&ctx, &chat, false).await {
+                tracing::info!(error = %e, "a session keeps its first words as its name");
+            }
+        });
+    }
+
+    /// Asks the agent of a session for a name. One that the person or the
+    /// agent gave meanwhile stays, unless the person `wished` for a new one.
+    async fn name(
+        &self,
+        ctx: &ModuleContext,
+        chat: &str,
+        wished: bool,
+    ) -> Result<Value, PluginError> {
+        self.store.load(chat);
+        let (agent, root, said) = self.store.need(chat, |c| {
+            let said: Vec<String> = c.persons_words().map(str::to_owned).collect();
+            (c.about.agent.clone(), c.about.root.clone(), said)
+        })?;
+        if said.is_empty() {
+            return Err(fail("nothing was said in this session yet"));
+        }
+        let ask = naming::question(&said);
+        // Nobody stops this one: it ends by itself in time.
+        let halt = tokio::sync::Notify::new();
+        let at = now();
+        let model = self.quick_model(ctx, NAMES_BY, &agent, &root).await;
+        let quick = model.map(|m| json!(m.0));
+        let again = quick.is_some();
+        let mut answer = self
+            .ask_once(ctx, &agent, root.clone(), quick, ask.clone(), &halt)
+            .await;
+        if answer.is_err() && again && now().saturating_sub(at) < SOON {
+            answer = self.ask_once(ctx, &agent, root, None, ask, &halt).await;
+        }
+        let Some(name) = answer?.as_deref().and_then(naming::meant) else {
+            return Err(fail("the agent gave no name"));
+        };
+        let title = self
+            .store
+            .with(chat, |c, _| {
+                if wished || !(c.about.named || c.about.titled) {
+                    c.about.title.clone_from(&name);
+                    c.about.titled = true;
+                    c.about.named = wished;
+                }
+                c.about.title.clone()
+            })
+            .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?;
+        self.store.save(chat);
+        Ok(json!({ "title": title }))
     }
 
     /// Looks after attached logs as long as there are any.
@@ -3188,6 +3292,10 @@ impl Module for AiModule {
                     .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
                 inner.store.save(&q.chat);
                 Ok(json!({ "title": title }))
+            }
+            "ai.chat.name" => {
+                let q: ToName = params(p)?;
+                inner.name(ctx, &q.chat, true).await
             }
             "ai.chat.folders" => {
                 let q: Folders = params(p)?;

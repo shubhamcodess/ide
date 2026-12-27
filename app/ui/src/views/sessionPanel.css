@@ -54,13 +54,25 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 20px;
   min-height: 0;
-  padding: var(--sp-5) var(--sp-4) 20px;
+  padding: var(--sp-4) var(--sp-4) 20px;
   overflow: hidden auto;
 }
 .sp-card {
+  position: relative;
   flex: none;
+}
+.sp-card + .sp-card {
+  margin-top: 14px;
+  padding-top: var(--sp-4);
+}
+/* In line with the words, not with the rows' hover. */
+.sp-card + .sp-card::before {
+  position: absolute;
+  inset: 0 var(--sp-3) auto;
+  height: var(--line-w);
+  background: var(--c-line);
+  content: "";
 }
 /* A quiet word over its rows. */
 .sp-head {
@@ -309,12 +321,15 @@
 .sp-head .sp-sign * {
   font-weight: 400;
 }
-/* The line of the head goes on over the edge between them. */
-.gutter.quiet:has(+ .session-panel > .sp-lid:not(.alone))::after {
+/* A hairline from the head's line down; above it both heads are one. */
+.gutter.quiet::after {
   position: absolute;
   top: calc(var(--tabbar-h) - var(--line-w));
+  bottom: 0;
   width: 100%;
-  height: var(--line-w);
   background: var(--c-line);
   content: "";
+}
+.gutter.quiet:is(:hover, :active, :focus-visible)::after {
+  background: transparent;
 }

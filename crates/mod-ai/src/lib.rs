@@ -40,6 +40,7 @@ pub mod kinds;
 mod line;
 mod logs;
 mod module;
+mod naming;
 mod past;
 mod peer;
 pub mod providers;

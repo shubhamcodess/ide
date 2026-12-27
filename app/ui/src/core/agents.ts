@@ -893,6 +893,9 @@ export function rename(s: Session) {
     ],
   });
 }
+/** Its own agent reads what was said and gives it a name. */
+export const suggestName = (s: Session) =>
+  void call("ai.chat.name", { chat: s.chat }, 150_000).catch(failed);
 /** The groups the person made of the sessions of a project. */
 export const groupsIn = (root: string): string[] =>
   [...new Set(Object.values(state.chats).flatMap((s) => (s.root === root && s.group) || []))].sort(

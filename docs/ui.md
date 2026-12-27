@@ -391,8 +391,9 @@ agent edits and pull requests. No screen draws its own.
   from 400 px. The round arrow only ever means fetch. In the top bar the same sign and number stand
   beside the branch without a fill; its menu begins with *Open Git panel*. Say *Fetched 2 min ago*,
   *Up to date*; never that a server is asked.
-- **The session panel** is one surface with the talk: no edge, fill, title or boxes of its own; only the line
-  of the session's head goes on over it. A quiet word stands over rows of 30 px, 20 px between the parts; the
+- **The session panel** has the surface of the talk: no fill, title or boxes of its own. The line of the
+  session's head goes on over it, a hairline parts it from the talk below that, and one stands between its
+  parts. A quiet word stands over rows of 30 px; the
   arrow to fold one shows on hover. A part with nothing in it is not there, and what the list at the left
   leads to is not repeated. Its button is the list with dots (`overview`), at the same place when open and
   shut; the signs of a pane are only for panes of the window. As tabs it is a row of signs with their number;
