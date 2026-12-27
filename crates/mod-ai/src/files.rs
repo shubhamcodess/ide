@@ -35,7 +35,7 @@ pub(crate) fn odd(path: &Path) -> bool {
 }
 
 /// The repositories a session can write in.
-fn repos(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn repos(root: &Path) -> Vec<PathBuf> {
     if let Some(top) = root.ancestors().find(|a| a.join(".git").exists()) {
         return vec![top.to_path_buf()];
     }

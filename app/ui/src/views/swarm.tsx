@@ -132,7 +132,8 @@ function Told(props: { chat: string; p: TeamPart }) {
 export function SwarmPlan(props: { chat: string; title: string }) {
   const parts = () => plannedOf(props.chat);
   const [, ...more] = props.title.split("\n");
-  const places = () => new Set(parts().map((p) => p.root)).size > 1;
+  // Said when it is not simply the folder of the session.
+  const places = () => parts().some((p) => p.root !== session(props.chat)?.root);
   const review = () => reviewOf(props.chat);
   return (
     <>

@@ -51,6 +51,7 @@ import {
 import {
   type Asked,
   type Did,
+  flipFolder,
   lastPart,
   linesOf,
   newsIn,
@@ -583,7 +584,7 @@ export function Talk(props: { s?: Session }) {
     return withPieces(had, [p]).length === had.length ? undefined : p;
   });
   const setRoots = (list: string[]) => {
-    if (props.s) void setFolders(props.s.chat, list.slice(1));
+    if (props.s) void setFolders(props.s.chat, list[0] ?? props.s.root, list.slice(1));
     else setDraft("", { root: list[0], also: list.slice(1) });
   };
   const attached = () => logs()[id()] ?? [];
@@ -869,11 +870,10 @@ function Projects(props: { roots: string[]; fixed?: Session; set: (list: string[
     const list = (here()?.projects ?? []).map((p) => p.path);
     return [...new Set([folderHere(), ...list, ws()?.root ?? "", ...props.roots])].filter(Boolean);
   });
-  const flip = (f: string) =>
-    props.set(props.roots.includes(f) ? props.roots.filter((r) => r !== f) : [...props.roots, f]);
+  const flip = (f: string) => props.set(flipFolder(props.roots, f));
   const other = async () => {
     const f = await pickFolder();
-    if (f && !props.roots.includes(f)) props.set([...props.roots, f]);
+    if (f && !props.roots.includes(f)) flip(f);
   };
   const open = (el: HTMLElement) => {
     const r = el.getBoundingClientRect();
@@ -884,14 +884,13 @@ function Projects(props: { roots: string[]; fixed?: Session; set: (list: string[
       [
         { label: "Works in", heading: true },
         ...known().map((f): MenuEntry => {
-          const first = f === props.roots[0];
-          const stays = first && (!!props.fixed || props.roots.length === 1);
+          const stays = f === props.roots[0] && props.roots.length === 1;
           return {
             label: lastOf(f),
             meta: f === ws()?.root ? "the open folder" : undefined,
             checked: props.roots.includes(f),
             disabled: stays || !!busy,
-            reason: busy ?? "It needs one project to begin in",
+            reason: busy ?? "It works here now. Choose another one to change it",
             run: () => flip(f),
           };
         }),
@@ -905,7 +904,7 @@ function Projects(props: { roots: string[]; fixed?: Session; set: (list: string[
     <button
       type="button"
       class="pick say-projects"
-      title={`Works in ${props.roots.join(", ")}\nClick to work in more projects at once`}
+      title={`Works in ${props.roots.join(", ")}\nClick to work in another project, or in several at once`}
       aria-haspopup="menu"
       aria-label={`Projects: ${props.roots.map(lastOf).join(", ")}`}
       onClick={(e) => open(e.currentTarget)}

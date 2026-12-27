@@ -429,8 +429,6 @@ test("a session works in several projects, and says what is used", async ({ page
   await add.click();
   await page.getByText("orders", { exact: true }).first().click();
   await add.click();
-  await page.getByRole("menuitemradio", { name: /^shop/ }).click();
-  await add.click();
   await page.getByText("prices", { exact: true }).first().click();
   await page.getByLabel("What a new session is to do").fill("Both of them");
   await page.keyboard.press("Enter");
@@ -438,6 +436,13 @@ test("a session works in several projects, and says what is used", async ({ page
     .poll(() => daemon.of("ai.chat.start")[0])
     .toMatchObject({ root: "/pretend/shop/orders", also: ["/pretend/shop/prices"] });
   await expect(page.getByRole("button", { name: "Projects: orders, prices" })).toBeVisible();
+  // In a session at rest the first one can go too.
+  await expect(page.getByText("It forgets b.")).toBeVisible();
+  await add.click();
+  await page.getByRole("menuitemradio", { name: "orders" }).click();
+  await expect
+    .poll(() => daemon.of("ai.chat.folders").at(-1))
+    .toEqual({ chat: "c1", root: "/pretend/shop/prices", also: [] });
 
   // Nothing to choose in it, and Escape closes it all the same.
   await page.evaluate(async () => {

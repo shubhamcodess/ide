@@ -53,6 +53,72 @@ do not plan parts for reviewing. A small task you do yourself. After the plan is
 when the parts are done, so do not wait or ask again and again. Then read what came of them, send a part back if \
 something is missing, and tell the person in a few lines what is ready to bring in. Bringing it in is up to the person.";
 
+/// The repository a part is done in: a folder of the session, or a repository
+/// inside one that only holds them.
+fn repository(roots: &[PathBuf], said: Option<&str>) -> Result<PathBuf, String> {
+    let copy = |p: &Path| {
+        p.components()
+            .any(|c| c.as_os_str().to_string_lossy().ends_with(".worktrees"))
+    };
+    let mut all: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        if root.ancestors().any(|a| a.join(".git").exists()) {
+            all.push(root.clone());
+        } else {
+            let mut inside = crate::files::repos(root);
+            inside.retain(|r| !r.strip_prefix(root).is_ok_and(copy));
+            inside.sort();
+            all.extend(inside);
+        }
+    }
+    let names = || {
+        let list: Vec<String> = all.iter().map(|r| format!("`{}`", r.display())).collect();
+        list.join(", ")
+    };
+    let said = said.map(str::trim).filter(|f| !f.is_empty() && *f != ".");
+    if all.is_empty() {
+        return Err(
+            "a swarm needs a Git repository, and there is none in the folders of this session"
+                .to_owned(),
+        );
+    }
+    let Some(said) = said.map(Path::new) else {
+        return match all.as_slice() {
+            [one] => Ok(one.clone()),
+            // Several folders were chosen by the person: the first one leads.
+            [first, ..] if roots.contains(first) => Ok(first.clone()),
+            _ => Err(format!(
+                "say in `folder` of each part which repository it is for: {}",
+                names()
+            )),
+        };
+    };
+    if let Some(r) = all
+        .iter()
+        .find(|r| r.as_path() == said || r.ends_with(said))
+    {
+        return Ok(r.clone());
+    }
+    // A folder inside a repository means that repository.
+    let holds = |p: &Path| {
+        all.iter()
+            .filter(|r| p.starts_with(r))
+            .max_by_key(|r| r.components().count())
+            .cloned()
+    };
+    roots
+        .iter()
+        .filter_map(|r| r.join(said).canonicalize().ok())
+        .find_map(|p| holds(&p))
+        .ok_or_else(|| {
+            format!(
+                "`{}` is not a repository of this session; there are: {}",
+                said.display(),
+                names()
+            )
+        })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum State {
@@ -438,6 +504,16 @@ impl Inner {
     }
 
     /// All swarms as the window shows them.
+    /// It does a part, or leads parts that are not brought in or put away.
+    pub(crate) fn in_swarm(&self, chat: &str) -> bool {
+        self.teams.of(chat).is_some()
+            || self.teams.see(chat, |s| {
+                s.parts
+                    .iter()
+                    .any(|p| !matches!(p.state, State::Planned | State::Brought | State::Dropped))
+            }) == Some(true)
+    }
+
     pub(crate) fn teams_shown(&self) -> Value {
         let all: Vec<Swarm> = lock(&self.teams.all).values().cloned().collect();
         let shown: Vec<Value> = all
@@ -646,19 +722,7 @@ impl Inner {
             if g.name.trim().is_empty() || g.title.trim().is_empty() || g.brief.trim().is_empty() {
                 return Err("each part has a name, a title and a brief".to_owned());
             }
-            let root = match g.folder.as_deref().filter(|f| !f.trim().is_empty()) {
-                None => roots.first().cloned(),
-                Some(f) => roots
-                    .iter()
-                    .find(|r| r.as_path() == Path::new(f) || r.ends_with(f))
-                    .cloned(),
-            };
-            let root = root.ok_or_else(|| {
-                format!(
-                    "`{}` is not a folder of this session",
-                    g.folder.unwrap_or_default()
-                )
-            })?;
+            let root = repository(&roots, g.folder.as_deref())?;
             // Where an account may not work, its copies are no way around it.
             if let Some(a) = &g.agent {
                 Self::may_work(ctx, a, &root)
@@ -718,8 +782,8 @@ impl Inner {
             loose += st["files"].as_array().map_or(0, Vec::len);
         }
         let count = parts.len();
-        let review = match roots.first() {
-            Some(root) => self.who_for(ctx, chat, "review", root, None).await,
+        let review = match parts.first() {
+            Some(p) => self.who_for(ctx, chat, "review", &p.root, None).await,
             None => None,
         };
         {
@@ -1567,6 +1631,40 @@ mod tests {
         assert!(s.ready().is_none());
         s.parts[1].state = State::Brought;
         assert_eq!(s.ready().unwrap().name, "ui");
+    }
+
+    #[test]
+    fn a_part_finds_its_repository() {
+        let at = tempfile::tempdir().unwrap();
+        let org = at.path().canonicalize().unwrap();
+        for d in [
+            "java/.git",
+            "java/orders",
+            "kotlin/.git",
+            "java.worktrees/one/.git",
+            "docs",
+        ] {
+            std::fs::create_dir_all(org.join(d)).unwrap();
+        }
+        let of = |roots: &[PathBuf], f: Option<&str>| repository(roots, f);
+        let roots = [org.clone()];
+        assert_eq!(of(&roots, Some("kotlin")).unwrap(), org.join("kotlin"));
+        let whole = org.join("java");
+        assert_eq!(of(&roots, whole.to_str()).unwrap(), whole);
+        assert_eq!(of(&roots, Some("java/orders")).unwrap(), whole);
+        let which = of(&roots, None).unwrap_err();
+        assert!(
+            which.contains("kotlin") && !which.contains("worktrees"),
+            "{which}"
+        );
+        assert!(of(&roots, Some("docs")).unwrap_err().contains("kotlin"));
+        assert!(of(&roots, Some("../..")).is_err());
+        assert_eq!(of(std::slice::from_ref(&whole), None).unwrap(), whole);
+        assert_eq!(
+            of(&[whole.clone(), org.join("kotlin")], None).unwrap(),
+            whole
+        );
+        assert!(of(&[org.join("docs")], None).unwrap_err().contains("Git"));
     }
 
     #[test]

@@ -871,8 +871,8 @@ const quietly = (command: string, q: object) => call(command, q, 30_000).catch(f
 export const choose = (chat: string, id: string, value: unknown) =>
   quietly("ai.chat.option", { chat, id, value });
 /** The folders a session works in besides its first; its next turn has them. */
-export async function setFolders(chat: string, also: string[]) {
-  await quietly("ai.chat.folders", { chat, also });
+export async function setFolders(chat: string, root: string, also: string[]) {
+  await quietly("ai.chat.folders", { chat, root, also });
   void turn();
 }
 export const unqueue = (chat: string, index: number) => quietly("ai.chat.unqueue", { chat, index });

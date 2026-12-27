@@ -245,6 +245,7 @@
 }
 .doc-table :is(td, th),
 .doc-html :is(td, th) {
+  overflow-wrap: break-word;
   min-width: 48px;
   padding: 5px 12px 5px 0;
   border-bottom: var(--line-w) solid var(--c-line);

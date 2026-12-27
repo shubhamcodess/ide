@@ -1025,7 +1025,7 @@ impl Tool {
                             "title": text("What it does, in a few words"),
                             "brief": text("All its agent has to know: it sees nothing of this session. What to do, where, what done looks like, how to check it"),
                             "after": { "type": "array", "items": { "type": "string" }, "description": "Names of parts whose work it builds on" },
-                            "folder": text("Which folder of this session, if it has several"),
+                            "folder": text("Which folder of this session, or which repository inside it, if there are several: its name or its path"),
                             "size": { "type": "string", "enum": ["small", "usual", "hard"], "description": "How heavy it is: `small` is simple and clear work for a quick model (texts, renames, plain tests), `hard` needs the best one (design, concurrency, subtle bugs)" },
                             "check": text("One command that shows whether this part works, run by the IDE in the part's folder once its agent is done, such as `./mvnw -q -pl orders test`. As narrow as it can be. Leave it out if nothing can check it"),
                             "agent": text("Id of another agent, only if the person named one"),

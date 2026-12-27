@@ -281,6 +281,17 @@ export function unfenced(text: string): string {
   const m = /^\s*(`{3,})[^\n`]*\n([\s\S]*?)\n?\1[ \t]*\s*$/.exec(text);
   return m && !(m[2] ?? "").includes(m[1] as string) ? (m[2] ?? "") : text;
 }
+const within = (f: string, dir: string) =>
+  f.startsWith(dir) && /[\\/]/.test(f.slice(dir.length, dir.length + 1) || dir.slice(-1));
+/**
+ * One more folder, or one less. A folder and one inside it are never both
+ * there: the one chosen last counts. The last one stays.
+ */
+export function flipFolder(roots: readonly string[], f: string): string[] {
+  const rest = roots.filter((r) => r !== f);
+  if (rest.length < roots.length) return rest.length ? rest : [...roots];
+  return [...roots.filter((r) => !within(r, f) && !within(f, r)), f];
+}
 /** Every folder it works in, the first one first. */
 export const rootsOf = (s: Pick<Session, "root" | "also">) => [s.root, ...(s.also ?? [])];
 export const projectsOf = (s: Pick<Session, "root" | "also">) => rootsOf(s).map(nameAt);

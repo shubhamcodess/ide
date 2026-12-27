@@ -600,6 +600,26 @@ async fn a_session_works_in_several_folders_and_plans_are_told() {
         opened("session/resume")["additionalDirectories"],
         json!([kotlin, third])
     );
+    // Another folder in place of the first: it begins anew there, and knows
+    // what was said.
+    let news = |log: &std::path::Path| {
+        let all = received(log);
+        all.iter().filter(|m| m["method"] == "session/new").count()
+    };
+    let before = news(&log);
+    let moved = json!({ "chat": chat, "root": third, "also": [kotlin] });
+    call(&k, "ai.chat.folders", moved).await;
+    call(
+        &k,
+        "ai.chat.send",
+        json!({ "chat": chat, "text": "and now" }),
+    )
+    .await;
+    assert_eq!(news(&log), before + 1);
+    assert_eq!(opened("session/new")["cwd"], json!(third));
+    let told = opened("session/prompt")["prompt"].to_string();
+    assert!(told.contains("edit "), "{told}");
+
     let odd = json!({ "chat": chat, "also": [base.join("nowhere")] });
     assert!(
         err(&k, "ai.chat.folders", odd)

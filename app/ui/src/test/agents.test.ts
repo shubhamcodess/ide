@@ -480,6 +480,18 @@ it("says the folder of a file in a few words", () => {
   expect(shortFolder("Till.kt")).toBe("");
 });
 
+describe("the folders of a session", () => {
+  it("go one by one, and never one inside another", async () => {
+    const { flipFolder } = await import("../core/agentText");
+    expect(flipFolder(["/org"], "/org/a")).toEqual(["/org/a"]);
+    expect(flipFolder(["/org/a"], "/org/ab")).toEqual(["/org/a", "/org/ab"]);
+    expect(flipFolder(["/org/a", "/org/b"], "/org")).toEqual(["/org"]);
+    expect(flipFolder(["/org/a", "/org/b"], "/org/a")).toEqual(["/org/b"]);
+    expect(flipFolder(["/org/a"], "/org/a")).toEqual(["/org/a"]);
+    expect(flipFolder(["C:\\org"], "C:\\org\\a")).toEqual(["C:\\org\\a"]);
+  });
+});
+
 describe("what a tool said, and a limit that is near", () => {
   it("takes the fence off when it is around all of it", async () => {
     const { unfenced } = await import("../core/agentText");

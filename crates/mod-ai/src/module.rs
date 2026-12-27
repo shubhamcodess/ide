@@ -425,6 +425,9 @@ struct SetOption {
 #[derive(Debug, Deserialize)]
 struct Folders {
     chat: String,
+    /// Where it works from now on, if that is another folder than before.
+    #[serde(default)]
+    root: Option<PathBuf>,
     also: Vec<PathBuf>,
 }
 
@@ -840,12 +843,25 @@ impl Inner {
 
     /// Other folders for a session at rest; its next turn works in them.
     async fn folders(&self, ctx: &ModuleContext, q: Folders) -> Result<Value, PluginError> {
-        let (id, root) = self
+        let (id, old) = self
             .store
             .need(&q.chat, |c| (c.about.agent.clone(), c.about.root.clone()))?;
         let provider = Self::agent_provider(ctx, &id)?;
+        let root = match &q.root {
+            Some(r) => canonical(r)?,
+            None => old.clone(),
+        };
+        if !root.is_dir() {
+            return Err(fail(format!("`{}` is not a folder", root.display())));
+        }
+        let moves = root != old;
+        if moves && self.in_swarm(&q.chat) {
+            return Err(fail(
+                "its swarm works from this folder; bring its parts in or put them away first",
+            ));
+        }
         let also = Self::others(&root, &q.also)?;
-        for r in &also {
+        for r in std::iter::once(&root).filter(|_| moves).chain(&also) {
             Self::check_place(ctx, &provider, r).await?;
         }
         self.store
@@ -854,14 +870,25 @@ impl Inner {
                     return Err(fail("it works; its folders can be changed once it is done"));
                 }
                 c.about.also.clone_from(&also);
+                if moves {
+                    // An agent keeps a session by its folder: it begins anew
+                    // there and is told what was said.
+                    c.about.root.clone_from(&root);
+                    c.about.session = None;
+                    c.about.fork = None;
+                }
                 Ok(())
             })
             .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))??;
         if let Some(a) = self.chat_agent(&q.chat)? {
-            a.reopen(&q.chat);
+            if moves {
+                a.leave(&q.chat);
+            } else {
+                a.reopen(&q.chat);
+            }
         }
         self.store.save(&q.chat);
-        Ok(json!({ "also": also }))
+        Ok(json!({ "root": root, "also": also }))
     }
 
     /// How much of an account's plan is used.
