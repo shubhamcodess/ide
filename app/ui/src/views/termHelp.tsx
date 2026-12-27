@@ -5,7 +5,7 @@
  * read; every other line goes to the shell as if nothing were here.
  */
 import type { Terminal } from "@xterm/xterm";
-import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, type JSX, onCleanup, onMount, Show } from "solid-js";
 import { agentPrefs, saveAgentPref, termAgent, termOutput, used } from "../core/agentPrefs";
 import { NOBODY } from "../core/commitAgent";
 import { isMac, keyFor, strokeOf } from "../core/keymap";
@@ -86,7 +86,7 @@ export function termHelp(o: {
   const [mode, setMode] = createSignal(o.mode ? o.mode === "1" : agentPrefs().terminal_mode);
   const [state, setState] = createSignal<State>(was?.state ?? { kind: "idle" });
   /** It is a shell of the person that this can help in. */
-  const [able, setAble] = createSignal(false);
+  const [able, setAble] = createSignal<boolean>();
   /** Nothing ran here yet: the hint is of use. */
   const [fresh, setFresh] = createSignal(!o.mode);
   let names: Set<string> | null = null;
@@ -296,8 +296,9 @@ export function termHelp(o: {
       if (!now || (s.kind === "put" && now === s.command)) return switchTo(!mode());
       void look(now, askedWith(now, agentPrefs().terminal_word.trim()) ?? now);
     },
-    Bar: () => {
-      onMount(() => void begin().catch(() => {}));
+    /** `Attach` is the button that gives the terminal to the chat. */
+    Bar: (props: { Attach: () => JSX.Element }) => {
+      onMount(() => void begin().catch(() => setAble((was) => was ?? false)));
       const s = <K extends State["kind"]>(kind: K) => {
         const now = state();
         return now.kind === kind ? (now as Extract<State, { kind: K }>) : null;
@@ -321,16 +322,28 @@ export function termHelp(o: {
         void think();
       };
       return (
-        <Show when={on() && able()}>
+        <Show
+          when={on() && able()}
+          fallback={
+            <Show when={!on() || able() === false}>
+              <div class="term-over">
+                <props.Attach />
+              </div>
+            </Show>
+          }
+        >
           <Show when={calm() && !mode() && !hint()}>
-            <button
-              type="button"
-              class="term-agent"
-              title={`Agent mode: plain words become a command${keyFor("terminal.ask") ? ` (${isMac ? "⌘I" : "Alt+I"})` : ""}`}
-              onClick={() => switchTo(true)}
-            >
-              Agent mode
-            </button>
+            <div class="term-over">
+              <props.Attach />
+              <button
+                type="button"
+                class="term-agent"
+                title={`Agent mode: plain words become a command${keyFor("terminal.ask") ? ` (${isMac ? "⌘I" : "Alt+I"})` : ""}`}
+                onClick={() => switchTo(true)}
+              >
+                Agent mode
+              </button>
+            </div>
           </Show>
           <Show when={!calm() || mode() || hint()}>
             <div class="term-say term-help" role="status">
@@ -338,6 +351,7 @@ export function termHelp(o: {
                 <button type="button" class="btn sm" onClick={() => switchTo(true)}>
                   Agent mode
                 </button>
+                <props.Attach />
                 <span class="grow truncate meta">
                   Say in plain words what you need and get the command.
                   <Show when={word()}>
@@ -369,6 +383,7 @@ export function termHelp(o: {
                     What went wrong?
                   </button>
                 </Show>
+                <props.Attach />
                 <button type="button" class="btn ghost sm" onClick={() => switchTo(false)}>
                   Turn off
                 </button>

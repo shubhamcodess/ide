@@ -4,16 +4,19 @@
  * and drop to itself, so `draggable` never works there.
  */
 import { createSignal } from "solid-js";
+import type { AgentLog } from "./agentPrefs";
 
 export interface Dragged {
   /** Only a target of the same kind sees it; a file when left out. */
-  kind?: "file" | "view" | "commit" | "session";
+  kind?: "file" | "view" | "commit" | "session" | "log";
   /** Full path on disk; the id of a view, the place of a row. */
   path: string;
   dir: boolean;
   name: string;
   /** The full path of the file a view shows, for a target that takes views as files. */
   file?: string;
+  /** The log or terminal it shows, for a target that takes those. */
+  log?: AgentLog;
   /** Every full path that goes along, when several are chosen. */
   all?: string[];
 }
@@ -27,6 +30,8 @@ interface Target {
   kind?: Dragged["kind"];
   /** A view that shows a file is taken as that file. */
   views?: boolean;
+  /** Whatever shows a log or a terminal is taken as that. */
+  logs?: boolean;
   /** What letting go would do, or null when it does not take this. */
   hint: (d: Dragged, under: Element, at: Over) => string | null;
   drop: (d: Dragged, under: Element, at: Over) => void;
@@ -65,6 +70,7 @@ export function dragFrom(e: PointerEvent, what: Dragged) {
       if (!under) continue;
       if ((t.kind ?? "file") === (what.kind ?? "file"))
         return { el, t, under, place: { d: what, under, x, y } };
+      if (t.logs && what.log) return { el, t, under, place: { d: what, under, x, y } };
       if (t.views && what.file) {
         const d: Dragged = { path: what.file, dir: false, name: what.name };
         return { el, t, under, place: { d, under, x, y } };

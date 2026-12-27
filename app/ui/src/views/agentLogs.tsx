@@ -28,6 +28,30 @@ export function LogToAgent(props: { run: string; name: string }) {
   );
 }
 
+/** Attaches a terminal to the session one is in, from the terminal itself. */
+export function TermToAgent(props: { term: number; name: string }) {
+  const l = (): AgentLog => ({ terminal: props.term, name: props.name });
+  const on = () => hasLog(l());
+  return (
+    <Show when={used() && props.term}>
+      <button
+        type="button"
+        class="btn sm ghost term-attach"
+        classList={{ on: on() }}
+        aria-pressed={on()}
+        title={
+          on()
+            ? "The agent reads this terminal. Click to take it off"
+            : "Let the agent's session read this terminal. You can also drag its tab onto the chat"
+        }
+        onClick={() => void import("../core/agentLogs").then((m) => m.toggleLog(l(), !on()))}
+      >
+        {on() ? "Attached to chat" : "Attach to chat"}
+      </button>
+    </Show>
+  );
+}
+
 const lives = (l: AgentLog) => !l.state || /^(running|idle)$/.test(l.state);
 const errors = (n: number) => (n === 1 ? "1 new error" : `${n} new errors`);
 

@@ -38,6 +38,7 @@ import {
   type ViewInst,
   type Workspace,
 } from "../core/layout";
+import { logOfView } from "../core/logOf";
 import { openContextMenu } from "../core/menu";
 import { holds, orgHere } from "../core/places";
 import {
@@ -374,6 +375,7 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                             dir: false,
                             name: viewTitle(view()),
                             file: fileOfView(view()) || undefined,
+                            log: logOfView(view()),
                           });
                         }}
                         onClick={() => activate(id)}

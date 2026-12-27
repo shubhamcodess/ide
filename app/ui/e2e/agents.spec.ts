@@ -885,3 +885,36 @@ test("logs of what runs are attached to a session, shown and taken off", async (
   await expect(chip).toHaveCount(0);
   expect(daemon.of("ai.logs.attach")[0]).toMatchObject({ chat: "c1", run: "w/till", on: false });
 });
+
+test("a terminal goes to the chat by its button or by dragging its tab", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.chat({});
+  daemon.terms = [{ id: 9, title: "server", cwd: "/pretend/shop", running: true, busy: true }];
+  await openWith(page, daemon);
+  await page.evaluate(async () => {
+    const { openSession } = await import("/src/core/agents.ts" as string);
+    openSession("c1");
+    const { nowUsed } = await import("/src/core/agentPrefs.ts" as string);
+    nowUsed();
+    const { openView } = await import("/src/core/layout.ts" as string);
+    const props = { title: "server", cwd: "/pretend/shop", key: "k", term: "9" };
+    openView("terminal", { props, where: "bottom" });
+  });
+  await page.getByRole("button", { name: "Attach to chat" }).click();
+  const chip = page.getByRole("button", { name: "Show the terminal of server" });
+  await expect(chip).toBeVisible();
+  expect(daemon.of("ai.logs.attach")[0]).toMatchObject({ chat: "c1", terminal: 9, on: true });
+  await page.getByRole("button", { name: "Attached to chat" }).click();
+  await expect(chip).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "server" }).hover();
+  await page.mouse.down();
+  const to = await page.getByRole("region", { name: "The session", exact: true }).boundingBox();
+  if (!to) throw new Error("no session");
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 5 });
+  await expect(page.getByText("Attach server to this chat")).toBeVisible();
+  await page.mouse.up();
+  await expect(chip).toBeVisible();
+  // It stays where it was.
+  await expect(page.getByRole("tab", { name: "server" })).toBeVisible();
+});

@@ -1402,6 +1402,7 @@ section.live,
   border-color: var(--c-accent);
 }
 .say-drop.over .say-in,
+.agent-one.drop-here .say-in,
 .agent-talk.drop-here .say-in {
   border-color: var(--c-accent);
   background: var(--c-accent-soft);

@@ -5024,11 +5024,19 @@ button.log-ref:hover {
   overflow-wrap: anywhere;
 }
 /* Quiet over the output, as the editor's own tools are. */
-.term-agent {
+.term-over {
   position: absolute;
   top: var(--sp-2);
   right: 18px;
   z-index: 5;
+  display: flex;
+  gap: var(--sp-2);
+}
+.term-help .term-attach.on {
+  color: var(--c-accent);
+}
+.term-agent,
+.term-over .term-attach {
   height: 22px;
   padding: 0 var(--sp-3);
   border: var(--line-w) solid var(--c-line);
@@ -5038,8 +5046,14 @@ button.log-ref:hover {
   font-size: var(--fs-2);
   opacity: 0.75;
 }
+.term-over .term-attach.on {
+  color: var(--c-accent);
+  opacity: 1;
+}
 .term-agent:hover,
-.term-agent:focus-visible {
+.term-agent:focus-visible,
+.term-over .term-attach:not(.on):hover,
+.term-over .term-attach:not(.on):focus-visible {
   color: var(--c-fg);
   opacity: 1;
 }

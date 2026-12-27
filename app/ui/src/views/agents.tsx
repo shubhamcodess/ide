@@ -221,6 +221,20 @@ function Panes(props: { beside: boolean; phone?: boolean }) {
                 </Show>
                 <section
                   class="agent-one"
+                  ref={(el) =>
+                    onCleanup(
+                      dropTarget(el, {
+                        ...{ kind: "log", logs: true },
+                        hint: (d) => (d.log ? `Attach ${d.name} to this chat` : null),
+                        drop: (d) => {
+                          if (!props.phone) goPane(i);
+                          void import("../core/agentLogs").then(
+                            (m) => d.log && m.toggleLog(d.log, true),
+                          );
+                        },
+                      }),
+                    )
+                  }
                   classList={{ quiet: two() && !props.phone && front() !== i }}
                   style={props.beside ? { "flex-grow": i === 0 ? part() : 1 - part() } : undefined}
                   aria-label={i === 0 ? "The session" : "The second session"}

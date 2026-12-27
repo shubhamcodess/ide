@@ -3,7 +3,9 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { addressEntries, nearOf, openAddress } from "../core/address";
 import { openTerminalOf } from "../core/agentTerminal";
 import { setShowJobs } from "../core/background";
+import { dragFrom } from "../core/drag";
 import { openView } from "../core/layout";
+import { logOfRun } from "../core/logOf";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { openWeb } from "../core/os";
 import {
@@ -305,6 +307,12 @@ export function RunView() {
                       aria-selected={c.run === shownRun()}
                       class="row"
                       title={`${c.name}\n${repoName(c.root)}`}
+                      onPointerDown={(e) =>
+                        dragFrom(e, {
+                          ...{ kind: "log", path: c.run, dir: false, name: c.name },
+                          log: logOfRun(c.run) ?? { run: c.run, name: c.name },
+                        })
+                      }
                       onClick={() => setShownRun(c.run)}
                       onContextMenu={(e) => {
                         e.preventDefault();

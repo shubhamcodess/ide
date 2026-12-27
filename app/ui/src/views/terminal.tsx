@@ -28,6 +28,7 @@ import { colourOutput } from "../editor/termColours";
 import { linksIn, refusalIn, type TermLink } from "../editor/termLinks";
 import type { Tone } from "../editor/termTint";
 import { Icon } from "../kit/icons";
+import { TermToAgent } from "./agentLogs";
 import type { ViewProps } from "./registry";
 import { type Help, termHelp } from "./termHelp";
 
@@ -400,7 +401,16 @@ export function TerminalView(props: ViewProps) {
     <div class="term-wrap">
       <div class="terminal-host" ref={host} />
       <Show when={help()} keyed>
-        {(h) => <h.Bar />}
+        {(h) => (
+          <h.Bar
+            Attach={() => (
+              <TermToAgent
+                term={Number(props.view.props?.term)}
+                name={props.view.props?.title || "Terminal"}
+              />
+            )}
+          />
+        )}
       </Show>
       <Show when={refusal()} keyed>
         {(r) => (
