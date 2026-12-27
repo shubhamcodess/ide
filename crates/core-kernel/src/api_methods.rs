@@ -45,6 +45,16 @@ fn plugin_err(e: PluginError) -> RpcError {
     }
 }
 
+/// When this program was built, in seconds since 1970: the time of its file.
+fn built() -> Option<u64> {
+    let at = std::fs::metadata(std::env::current_exe().ok()?)
+        .ok()?
+        .modified()
+        .ok()?;
+    let since = at.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_secs())
+}
+
 macro_rules! method {
     ($router:ident, $name:literal, $k:ident, $p:ident, $body:expr) => {{
         let handle = $k.clone();
@@ -134,9 +144,18 @@ pub(crate) fn router(k: KernelHandle) -> Router {
             "version": core_product::VERSION,
             "api": plugin_sdk::API_VERSION.to_string(),
             "pid": std::process::id(),
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "built": built(),
             "services": ["settings", "secrets", "ledger", "state", "events", "supervisor", "plugins", "api"],
             "modules": k.plugins().list().await,
         }))
+    });
+
+    // Ends everything in order: programs, terminals and agents too.
+    method!(r, "kernel.stop", k, _p, {
+        k.ask_to_stop();
+        Ok(json!({ "stopping": true }))
     });
 
     method!(r, "ledger.record", k, p, {

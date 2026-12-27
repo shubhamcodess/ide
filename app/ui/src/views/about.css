@@ -1,0 +1,23 @@
+.about {
+  padding: var(--sp-4);
+}
+.about h3 {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-3);
+}
+.about dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--sp-2) var(--sp-4);
+  margin: 0 0 var(--sp-4);
+}
+.about dt {
+  color: var(--c-fg-3);
+}
+.about dd {
+  margin: 0;
+  user-select: text;
+}
+.about p {
+  margin: 0;
+}

@@ -237,6 +237,12 @@ async fn api_requires_token_and_records_through_ledger() {
         .unwrap();
     assert_ne!(next(&mut ws).await["result"]["value"], "vscode");
 
+    // A client may ask for the end; whoever runs the kernel then ends it.
+    ws.send(call(11, "kernel.stop", json!({}))).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), kernel.stop_asked())
+        .await
+        .unwrap();
+
     drop(ws);
     let path = kernel.endpoint_path();
     kernel.shutdown().await.unwrap();

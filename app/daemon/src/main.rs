@@ -199,7 +199,10 @@ async fn run(args: Args) -> Result<(), String> {
     if let Some(ep) = kernel.endpoint() {
         tracing::info!(url = %ep.url, file = %kernel.endpoint_path().display(), "API listening");
     }
-    wait_for_shutdown().await;
+    tokio::select! {
+        () = wait_for_shutdown() => {}
+        () = kernel.stop_asked() => {}
+    }
     kernel.shutdown().await.map_err(|e| e.to_string())
 }
 

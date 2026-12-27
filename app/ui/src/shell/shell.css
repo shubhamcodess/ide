@@ -871,6 +871,17 @@ body.dragging {
   color: var(--c-fg-2);
   font-size: var(--fs-2);
 }
+/* The corner under Settings: always there, always at the same place. */
+.st-corner {
+  display: grid;
+  flex: none;
+  place-items: center;
+  align-self: stretch;
+  width: 40px;
+  margin: 0 calc(var(--sp-3) * -1) 0 0;
+  padding: 0;
+  border-left: var(--line-w) solid var(--c-line);
+}
 .st-btn:hover {
   background: var(--c-control);
   color: var(--c-fg);

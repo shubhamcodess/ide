@@ -11,6 +11,11 @@ const tauri = () => (window as { __TAURI__?: TauriGlobal }).__TAURI__;
 
 export const inShell = () => tauri() !== undefined;
 
+/** The window starts anew once the local service has ended (in the shell only). */
+export async function restartShell() {
+  await tauri()?.core?.invoke("restart_app");
+}
+
 /** Native folder picker; `undefined` when not running in the shell. */
 export async function pickFolder(): Promise<string | null | undefined> {
   const dialog = tauri()?.dialog;

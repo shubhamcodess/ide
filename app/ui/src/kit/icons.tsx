@@ -181,6 +181,8 @@ const PATHS = {
     box(5.5, 10.5, 13, 10),
   ],
   user: [PERSON, PERSON_SOFT],
+  power: "M12 3.5v8M7.4 6.6a7.5 7.5 0 1 0 9.2 0",
+  info: [`${DISC}M12 11v5.2M12 7.8h.01`, DISC],
   reload: "M19.2 12a7.2 7.2 0 1 1-2.1-5.1L19 8.8M19.2 4.3v4.5h-4.5",
   back: "M8.5 5L4.5 9l4 4M4.5 9H14a5.2 5.2 0 0 1 0 10.4H8",
   awake: [

@@ -9,6 +9,7 @@
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -95,9 +96,41 @@ fn attach_or_start(paths: &Paths) -> Result<Endpoint, String> {
 /// D-093), so a restarted daemon heals without relaunching the window.
 #[tauri::command]
 fn daemon_endpoint() -> Result<Value, String> {
+    // The page must not bring back the daemon that is just ending.
+    if RESTARTING.load(Ordering::SeqCst) {
+        return Err("restarting".to_owned());
+    }
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
     let ep = attach_or_start(&paths)?;
     Ok(json!({ "url": ep.url, "token": ep.token }))
+}
+
+static RESTARTING: AtomicBool = AtomicBool::new(false);
+/// How long the daemon may take to end what it runs.
+const STOP_TIMEOUT: Duration = Duration::from_secs(40);
+
+/// Whether a daemon runs: it holds its lock until its very end.
+fn daemon_lives(paths: &Paths) -> bool {
+    std::fs::File::open(paths.run.join("daemon.lock")).is_ok_and(|f| f.try_lock().is_err())
+}
+
+/// Starts the app anew once the daemon has ended, which the page asks of it
+/// (`kernel.stop`) after calling this. One that does not end stays, and the new
+/// window is given to it.
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
+    let paths = Paths::resolve().map_err(|e| e.to_string())?;
+    if RESTARTING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    std::thread::spawn(move || {
+        let asked = Instant::now();
+        while daemon_lives(&paths) && asked.elapsed() < STOP_TIMEOUT {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        app.request_restart();
+    });
+    Ok(())
 }
 
 /// Whether an address is one for the person's browser: the web and nothing else.
@@ -414,6 +447,7 @@ fn run() -> Result<(), String> {
         .manage(Chosen::default())
         .invoke_handler(tauri::generate_handler![
             daemon_endpoint,
+            restart_app,
             open_web,
             open_file,
             copy_text,
@@ -475,7 +509,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use super::{Clip, exported, file_name, is_web};
+    use super::{Clip, Paths, daemon_lives, exported, file_name, is_web};
 
     #[test]
     fn only_the_file_of_an_export_is_moved() {
@@ -533,6 +567,21 @@ mod tests {
         assert_eq!(file_name("../../etc/passwd"), "-..-etc-passwd");
         assert_eq!(file_name("shop api: 1.log"), "shop api- 1.log");
         assert_eq!(file_name(" .. "), "output.log");
+    }
+
+    #[test]
+    fn a_daemon_lives_while_it_holds_its_lock() {
+        let dir = std::env::temp_dir().join(format!("shell-lock-{}", std::process::id()));
+        let paths = Paths::under(&dir);
+        assert!(!daemon_lives(&paths));
+        std::fs::create_dir_all(&paths.run).unwrap();
+        let lock = std::fs::File::create(paths.run.join("daemon.lock")).unwrap();
+        assert!(!daemon_lives(&paths));
+        lock.try_lock().unwrap();
+        assert!(daemon_lives(&paths));
+        drop(lock);
+        assert!(!daemon_lives(&paths));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

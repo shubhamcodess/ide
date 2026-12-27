@@ -94,6 +94,14 @@ test("one chooses what the bottom bar shows", async ({ page }) => {
     key: "ui.status_bar",
     value: { bell: false, position: false },
   });
-  await bar.getByRole("button", { name: "More of this bar" }).click();
+  // The app itself is in the corner, at the very end.
+  const corner = bar.getByRole("button", { name: "The app: about, restart and more" });
+  const box = await corner.boundingBox();
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBe(page.viewportSize()?.width);
+  await corner.click();
+  await page.getByRole("menuitem", { name: "About" }).click();
+  await expect(page.getByRole("dialog", { name: "About" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await corner.click();
   await expect(page.getByRole("menuitem", { name: /Keymap/ })).toBeVisible();
 });

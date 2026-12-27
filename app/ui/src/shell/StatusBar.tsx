@@ -5,6 +5,7 @@
  */
 import { For, lazy, Show, Suspense } from "solid-js";
 import { agentsOpen, used } from "../core/agentPrefs";
+import { canRestart } from "../core/app";
 import { openSettings, runCommand } from "../core/commands";
 import { gitHere } from "../core/gitNews";
 import { type IdCheck, idTick, whoText } from "../core/identity";
@@ -16,7 +17,15 @@ import { unread } from "../core/notify";
 import { locked } from "../core/prefs";
 import { createRead } from "../core/read";
 import { call, status } from "../core/rpc";
-import { BAR_KEY, barShows, PART_IDS, PARTS, showPart } from "../core/statusBar";
+import {
+  aboutOpen,
+  BAR_KEY,
+  barShows,
+  PART_IDS,
+  PARTS,
+  setAboutOpen,
+  showPart,
+} from "../core/statusBar";
 import { isOn } from "../core/tools";
 import { encodingLabel } from "../editor/encoding";
 import { checking, kotlinUnseen, LANGS, lspLabel, lspState, SERVERS } from "../editor/lsp";
@@ -39,6 +48,8 @@ import { keyWords } from "./RunPanel";
 const AgentStatus = lazy(async () => ({
   default: (await import("../views/agentStatus")).AgentStatus,
 }));
+
+const About = lazy(async () => ({ default: (await import("../views/about")).About }));
 
 const DAEMON_LABEL = {
   connected: "Connected to the local service",
@@ -106,11 +117,17 @@ const choices = (): MenuEntry[] =>
     run: () => void showPart(p, !barShows(p)),
   }));
 
-/** Everything the bar can do for the file, also what it does not show. */
+/** The corner: the app itself, and what the bar can do for the file but does not show. */
 function more(): MenuEntry[] {
   const e = encodingHere();
   const who = whoHere();
   return [
+    { label: "About", icon: "info", command: "app.about" },
+    { label: "Reload the window", icon: "reload", command: "app.reload" },
+    ...(canRestart()
+      ? [{ label: "Restart…", icon: "power" as const, command: "app.restart" }]
+      : []),
+    "-",
     ...(who
       ? [
           {
@@ -134,6 +151,7 @@ function more(): MenuEntry[] {
 }
 
 export function StatusLine() {
+  let corner!: HTMLButtonElement;
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the same choices are behind the dots at its end
     <footer
@@ -345,19 +363,26 @@ export function StatusLine() {
             <Show when={unread() > 0}>{unread()}</Show>
           </button>
         </Show>
-        <button
-          type="button"
-          class="st st-btn"
-          aria-label="More of this bar"
-          title="More, and what this bar shows"
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            openContextMenu(r.left, r.bottom, more(), { above: r.top - 4, back: e.currentTarget });
-          }}
-        >
-          <Icon name="more" size={14} />
-        </button>
       </fieldset>
+      <button
+        type="button"
+        ref={corner}
+        class="st-btn st-corner"
+        aria-label="The app: about, restart and more"
+        aria-haspopup="menu"
+        title="About, restart, and what this bar shows"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          openContextMenu(r.left, r.bottom, more(), { above: r.top - 4, back: e.currentTarget });
+        }}
+      >
+        <Icon name="info" size={14} />
+      </button>
+      <Show when={aboutOpen()}>
+        <Suspense>
+          <About at={corner} close={() => setAboutOpen(false)} />
+        </Suspense>
+      </Show>
     </footer>
   );
 }

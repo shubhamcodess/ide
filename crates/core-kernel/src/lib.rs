@@ -179,6 +179,8 @@ pub struct Kernel {
     plugins: Arc<PluginHost>,
     api: Option<ApiServer>,
     report: StartReport,
+    /// Set when a client asked the kernel to end.
+    stop: Arc<tokio::sync::Notify>,
     _lock: File,
 }
 
@@ -653,6 +655,7 @@ impl Kernel {
             plugins,
             api: None,
             report,
+            stop: Arc::default(),
             _lock: lock,
         };
 
@@ -711,7 +714,14 @@ impl Kernel {
             recorder: self.recorder.clone(),
             supervisor: self.supervisor.clone(),
             plugins: Arc::clone(&self.plugins),
+            stop: Arc::clone(&self.stop),
         }
+    }
+
+    /// Waits until a client asks the kernel to end (`kernel.stop`). Whoever runs
+    /// it then calls [`Kernel::shutdown`].
+    pub async fn stop_asked(&self) {
+        self.stop.notified().await;
     }
 
     /// Path of the endpoint file.
@@ -814,6 +824,7 @@ pub struct KernelHandle {
     recorder: Recorder,
     supervisor: Supervisor,
     plugins: Arc<PluginHost>,
+    stop: Arc<tokio::sync::Notify>,
 }
 
 impl std::fmt::Debug for KernelHandle {
@@ -823,6 +834,11 @@ impl std::fmt::Debug for KernelHandle {
 }
 
 impl KernelHandle {
+    /// Asks whoever runs the kernel to end it.
+    pub(crate) fn ask_to_stop(&self) {
+        self.stop.notify_one();
+    }
+
     /// Records an event durably.
     ///
     /// # Errors

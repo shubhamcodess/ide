@@ -13,7 +13,7 @@ export const PARTS = {
   suggest: { label: "Suggestions on or off", on: true },
   author: { label: "Author of the line", on: false },
   encoding: { label: "Encoding", on: false },
-  commits: { label: "Git identity", on: true },
+  commits: { label: "Git identity", on: false },
   servers: { label: "Language servers", on: true },
   problems: { label: "Problems", on: true },
   agents: { label: "Agents and plan use", on: true },
@@ -33,6 +33,8 @@ export function barFrom(v: unknown): Choice {
     PART_IDS.filter((p) => typeof x[p] === "boolean").map((p) => [p, x[p]]),
   );
 }
+/** What the app is, over the corner of the bar. */
+export const [aboutOpen, setAboutOpen] = createSignal(false);
 const [choice, setChoice] = createSignal<Choice>({});
 export const loadBar = (v: unknown) => setChoice(barFrom(v));
 export const barShows = (p: Part) => choice()[p] ?? PARTS[p].on;

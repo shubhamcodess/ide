@@ -2,7 +2,9 @@ import { createSignal } from "solid-js";
 import { openBranches, openLog, withRepo } from "../editor/branches";
 import { quickDefinition } from "../editor/quickDefinition";
 import { agentCommands } from "./agentCommands";
+import { canRestart, reloadWindow, restartApp } from "./app";
 import { setShowJobs } from "./background";
+import { setAboutOpen } from "./statusBar";
 
 /**
  * Command registry. Every action is a command with a stable id; buttons,
@@ -1278,6 +1280,25 @@ export function commands(): Command[] {
         const f = activeFile();
         if (f) void createGist(f);
       },
+    },
+    {
+      id: "app.about",
+      title: "About: version and system",
+      category: "Help",
+      run: () => setAboutOpen(true),
+    },
+    {
+      id: "app.restart",
+      title: "Restart the app",
+      category: "Help",
+      // In a browser there is only the window.
+      run: () => (canRestart() ? restartApp() : reloadWindow()),
+    },
+    {
+      id: "app.reload",
+      title: "Reload the window",
+      category: "Help",
+      run: reloadWindow,
     },
     {
       id: "ui.settings.open",
