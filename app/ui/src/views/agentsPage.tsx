@@ -28,7 +28,7 @@ import { call } from "../core/rpc";
 import { VendorMark } from "../kit/agentMarks";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
-import { AgentCommit } from "./agentCommit";
+import { AgentCommit, AgentGit } from "./agentCommit";
 import { AgentHooks } from "./agentHooks";
 import { Group, Line, OnOff } from "./agentParts";
 import { AgentTools } from "./agentTools";
@@ -580,6 +580,7 @@ export function AgentsPage(props: {
       <AgentHooks read={props.read} locked={props.locked} save={save} />
 
       <AgentCommit read={props.read} locked={props.locked} save={save} />
+      <AgentGit read={props.read} locked={props.locked} save={save} />
 
       <Group title="Window and editor">
         <For each={WINDOW}>

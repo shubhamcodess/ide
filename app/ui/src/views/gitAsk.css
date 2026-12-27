@@ -1,0 +1,133 @@
+.gitask {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: var(--fs-3);
+}
+.gitask p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.gitask-ask {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.gitask-words {
+  height: auto;
+  padding: var(--sp-3) var(--sp-4);
+  font: var(--fs-3) / 1.5 var(--font-ui);
+  color: var(--c-fg);
+  resize: none;
+}
+.gitask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.gitask-ask > .choice {
+  flex: none;
+}
+.gitask-row .choice {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.gitask-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-height: 0;
+  padding: var(--sp-5);
+  overflow: auto;
+}
+.gitask-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.gitask-plan h3 {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.gitask-plan ol,
+.gitask-about {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gitask-step {
+  display: flex;
+  gap: var(--sp-4);
+  padding: var(--sp-4) 0;
+  border-top: var(--line-w) solid var(--c-line);
+}
+.gitask-step > .grow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.gitask-n {
+  flex: none;
+  width: 14px;
+  color: var(--c-fg-3);
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.gitask-step[data-status="done"] .gitask-n {
+  color: var(--c-ok);
+}
+.gitask-step:is([data-status="failed"], [data-status="stopped"]) .gitask-n {
+  color: var(--c-danger);
+}
+.gitask-step[data-status="skipped"] {
+  opacity: 0.6;
+}
+/* In a narrow panel the mark goes below the words. */
+.gitask-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  line-height: 18px;
+}
+.gitask-title .grow {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gitask-about {
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.gitask-command {
+  color: var(--c-fg-3);
+  font: var(--fs-2) / 1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.gitask-stop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  background: var(--c-warn-soft);
+}

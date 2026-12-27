@@ -31,7 +31,7 @@ export const GROUPS: ToolGroup[] = [
     title: "Git",
     icon: "branch",
     place: { side: "left", group: "top" },
-    tools: ["changes", "pulls", "review"],
+    tools: ["changes", "gitask", "pulls", "review"],
   },
   {
     id: "run",

@@ -1,27 +1,32 @@
-/** Settings, Agents: who writes commit messages, and how. */
+/** Settings, Agents: who writes commit messages and plans for Git, and how. */
 import { createEffect, on } from "solid-js";
 import { offerOf, readOffer } from "../core/agentOffers";
-import { setCommitAgent } from "../core/agentPrefs";
+import { setCommitAgent, setGitAgent } from "../core/agentPrefs";
 import { accountFor, accounts, folderHere } from "../core/agents";
 import { valuesOf } from "../core/agentText";
 import { NOBODY } from "../core/commitAgent";
 import { Select } from "../kit/Select";
-import { Group, Line } from "./agentParts";
+import { Group, Line, OnOff } from "./agentParts";
 import type { PageParts } from "./agentTools";
 
 const AGENT = "ai.commit.agent";
 const MODEL = "ai.commit.model";
 const BODY = "ai.commit.body";
 const WORDS = "ai.commit.words";
+const GIT_AGENT = "ai.git.agent";
+const GIT_MODEL = "ai.git.model";
+const GIT_PUSH = "ai.git.push";
+const GIT_FORCE = "ai.git.force";
 
-export function AgentCommit(props: PageParts) {
+/** An account for one task, and the models it is known to have. */
+function chosen(props: PageParts, agent: string, model: string) {
   const text = (key: string) => {
     const v = props.read(key);
     return typeof v === "string" ? v : "";
   };
   const root = folderHere;
-  const writer = () => text(AGENT) || accountFor(root())?.id || "";
-  const none = () => text(AGENT) === NOBODY;
+  const writer = () => text(agent) || accountFor(root())?.id || "";
+  const none = () => text(agent) === NOBODY;
   // What is known of its models already; no program is started for this.
   createEffect(
     on(writer, (id) => {
@@ -31,13 +36,81 @@ export function AgentCommit(props: PageParts) {
   const models = () => {
     const c = offerOf(writer(), root())?.options.find((o) => o.category === "model");
     const known = c ? valuesOf(c).map((v) => ({ value: v.value, label: v.name })) : [];
-    const now = text(MODEL);
+    const now = text(model);
     return [
       { value: "", label: "Its usual one" },
       ...known,
       ...(now && !known.some((k) => k.value === now) ? [{ value: now, label: now }] : []),
     ];
   };
+  return { text, none, models };
+}
+
+/** Settings, Agents: who turns words into a plan for Git, and what a plan may do. */
+export function AgentGit(props: PageParts) {
+  const { text, none, models } = chosen(props, GIT_AGENT, GIT_MODEL);
+  return (
+    <Group title="Ask Git">
+      <Line
+        title="Understood by"
+        says="Turns your words into a plan, sorts changes into commits and writes pull requests. It never runs Git itself."
+        locked={props.locked(GIT_AGENT)}
+      >
+        <Select
+          label="Understood by"
+          off={props.locked(GIT_AGENT)}
+          value={text(GIT_AGENT)}
+          options={[
+            { value: "", label: "The usual account" },
+            ...(accounts() ?? []).map((a) => ({ value: a.id, label: a.name })),
+            { value: NOBODY, label: "No agent, plain words only" },
+          ]}
+          onChange={async (v) => {
+            if (!(await props.save(GIT_AGENT, v))) return;
+            setGitAgent(v);
+            if (text(GIT_MODEL) && !props.locked(GIT_MODEL)) await props.save(GIT_MODEL, "");
+          }}
+        />
+      </Line>
+      <Line title="Model" says="" locked={props.locked(GIT_MODEL)}>
+        <Select
+          label="Model for Git"
+          off={props.locked(GIT_MODEL) || none()}
+          value={text(GIT_MODEL)}
+          options={models()}
+          onChange={(v) => void props.save(GIT_MODEL, v)}
+        />
+      </Line>
+      <Line
+        title="Plans may push"
+        says="Each plan is still shown first."
+        locked={props.locked(GIT_PUSH)}
+      >
+        <OnOff
+          label="Plans may push"
+          on={props.read(GIT_PUSH) !== false}
+          off={props.locked(GIT_PUSH)}
+          set={(v) => void props.save(GIT_PUSH, v)}
+        />
+      </Line>
+      <Line
+        title="Plans may replace commits on the server"
+        says="Needed to push after a rebase. The commits that would go are listed first."
+        locked={props.locked(GIT_FORCE)}
+      >
+        <OnOff
+          label="Plans may replace commits on the server"
+          on={props.read(GIT_PUSH) !== false && props.read(GIT_FORCE) !== false}
+          off={props.locked(GIT_FORCE) || props.read(GIT_PUSH) === false}
+          set={(v) => void props.save(GIT_FORCE, v)}
+        />
+      </Line>
+    </Group>
+  );
+}
+
+export function AgentCommit(props: PageParts) {
+  const { text, none, models } = chosen(props, AGENT, MODEL);
   return (
     <Group title="Commit messages">
       <Line

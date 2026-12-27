@@ -3,8 +3,11 @@
  * text to start from, what is in it, and who should look. The branch is pushed
  * with it when the server does not have it as it is here.
  */
+
 import { createEffect, createMemo, createSignal, For, on, Show, untrack } from "solid-js";
 import { failed, keysTick, remote, text } from "../core/access";
+import { gitAgent, used } from "../core/agentPrefs";
+import { NOBODY, type Writer, writersFor } from "../core/commitAgent";
 import { ago } from "../core/estate";
 import { closeView, openView } from "../core/layout";
 import { baseOf, branchOf, firstWords } from "../core/newPull";
@@ -209,6 +212,47 @@ export function NewPull(props: ViewProps) {
     if (w.body !== undefined) setBody(w.body);
     setTyped(true);
     keep(id(), { title: title(), body: body() });
+  };
+
+  // An agent may write it: the one of the settings for Git.
+  const [writers] = createRead(
+    () => ({ root: root(), set: gitAgent(), used: used() }),
+    async (q) =>
+      q.set === NOBODY || !q.root ? [] : await writersFor(q.root, q.set).catch((): Writer[] => []),
+  );
+  const [writing, setWriting] = createSignal(false);
+  const writeIt = async (by: Writer) => {
+    const [of, before] = [id(), { title: title(), body: body() }];
+    const mine = typed();
+    setWriting(true);
+    try {
+      const w = await call<Words & { stopped?: boolean }>(
+        "ai.pull.draft",
+        {
+          root: root(),
+          base: `${form()?.remote ?? "origin"}/${base()}`,
+          branch: branch(),
+          agent: by.id,
+          template: form()?.templates[0]?.body ?? "",
+          begun: mine ? `${before.title}\n\n${before.body}`.trim() : "",
+        },
+        300_000,
+      );
+      // Another branch by now: the words are not for it.
+      if (w.stopped || id() !== of) return;
+      const use = () => write({ title: w.title, body: w.body });
+      if (title() === before.title && body() === before.body) use();
+      else
+        notify({
+          kind: "info",
+          text: `${by.name} has a text: ${w.title}`,
+          actions: [{ label: "Use it", run: use }],
+        });
+    } catch (e) {
+      failed(e);
+    } finally {
+      setWriting(false);
+    }
   };
 
   const twin = () => form()?.there.find((p) => p.base === base());
@@ -509,6 +553,32 @@ export function NewPull(props: ViewProps) {
                       ...f().templates.map((t) => ({ value: t.name, label: t.name })),
                     ]}
                   />
+                </Show>
+                <Show when={writers.latest?.[0]}>
+                  {(by) => (
+                    <Show
+                      when={!writing()}
+                      fallback={
+                        <button
+                          type="button"
+                          class="btn sm"
+                          onClick={() => void call("ai.git.stop", { root: root() }).catch(failed)}
+                        >
+                          Stop writing
+                        </button>
+                      }
+                    >
+                      <button
+                        type="button"
+                        class="btn sm"
+                        disabled={!!busy() || !now()?.commits.length}
+                        title={`${by().name} writes title and text from the commits and what they change`}
+                        onClick={() => void writeIt(by())}
+                      >
+                        {typed() ? "Rewrite" : "Write it"}
+                      </button>
+                    </Show>
+                  )}
                 </Show>
               </div>
               <Show

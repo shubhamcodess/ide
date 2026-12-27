@@ -5,6 +5,7 @@
  */
 
 import { remote } from "../core/access";
+import { askNow } from "../core/askAgent";
 import { ago } from "../core/estate";
 import { openFolder, openView, ws } from "../core/layout";
 import type { MenuEntry } from "../core/menu";
@@ -14,6 +15,7 @@ import { copyToClipboard } from "../core/os";
 import { match, openPicker, type PickItem } from "../core/palette";
 import { readSettings, savePref } from "../core/prefs";
 import { call } from "../core/rpc";
+import { isOn } from "../core/tools";
 import {
   act,
   askAboutChanges,
@@ -67,7 +69,7 @@ export const undo = (root: string, seq: number) =>
   });
 
 /** Files change under the editors: unsaved text has to be safe first. */
-function savedFirst(root: string) {
+export function savedFirst(root: string) {
   if (!unsavedIn(root)) return true;
   notify({ kind: "info", text: `Save the open files of ${short(root)} first.` });
   return false;
@@ -342,6 +344,44 @@ export interface At {
 }
 
 /** The menu of a commit in the graph. */
+/** A menu entry that has an agent explain a change; it gets the change, not only its name. */
+const explain = (label: string, title: string, root: string, read: () => Promise<string>) =>
+  isOn("agents")
+    ? [
+        {
+          label,
+          run: () =>
+            void read().then(
+              (text) =>
+                askNow({
+                  piece: { title, text },
+                  root,
+                  text: "Explain this change: what it does, why, and what to watch for.",
+                }),
+              (e) => notify({ kind: "error", text: said(e) }),
+            ),
+        },
+      ]
+    : [];
+const patchOf = async (root: string, rev: string) =>
+  (await call<{ patch: string }>("git.patch", { root, rev }, 60_000)).patch;
+/** What a branch has that the other has not: its newest commits, whole. */
+const EXPLAINED = 20;
+async function patchesOf(root: string, from: string, to: string) {
+  const { commits } = await call<{ commits: LogCommit[] }>("git.log", {
+    root,
+    rev: `${from}..${to}`,
+    limit: EXPLAINED + 1,
+  });
+  if (!commits.length) throw new Error(`${to} has nothing that ${from} has not.`);
+  const some = commits.slice(0, EXPLAINED);
+  const all = await Promise.all(
+    some.map((c) => (c.parents.length > 1 ? `Merge: ${c.subject}\n` : patchOf(root, c.sha))),
+  );
+  const more = commits.length > EXPLAINED ? "Older commits are left out.\n" : "";
+  return more + all.reverse().join("\n");
+}
+
 export function commitMenu(root: string, c: LogCommit, at: At, onBranch: boolean): MenuEntry[] {
   const id = c.sha.slice(0, 8);
   const merge = c.parents.length > 1;
@@ -351,6 +391,11 @@ export function commitMenu(root: string, c: LogCommit, at: At, onBranch: boolean
     { label: "New branch here…", run: () => newBranch(root, c.sha, id) },
     { label: "New tag here…", run: () => newTag(root, c.sha) },
     { label: "Look at this commit", disabled: isHead, run: () => lookAt(root, c.sha) },
+    ...(merge
+      ? []
+      : explain("Explain with an agent", `Commit ${id}: ${c.subject}`, root, () =>
+          patchOf(root, c.sha),
+        )),
     "-",
     {
       label: "Bring it onto my branch (cherry-pick)",
@@ -459,6 +504,12 @@ export function branchMenu(root: string, b: Local, here: string | null): MenuEnt
       run: () => here && compareOnPage(root, here, b.name),
     },
     { label: "Compare with…", run: () => void compareWith(root, b.name) },
+    ...explain("Explain with an agent", `Branch ${b.name}`, root, async () => {
+      const { default: main } = await call<Branches>("git.branches", { root });
+      const from = main && main !== b.name ? main : b.current ? b.upstream : here;
+      if (!from) throw new Error("There is no other branch to compare it with.");
+      return patchesOf(root, from, b.name);
+    }),
     { label: "New pull request from it…", run: () => openNewPull(root, b.name) },
     "-",
     { label: "Rename…", run: () => renameBranch(root, b.name) },

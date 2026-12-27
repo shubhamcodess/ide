@@ -56,6 +56,8 @@ export { awake };
 
 /** The account that writes commit messages; "" for the usual one, "rules" for none. */
 export const [commitAgent, setCommitAgent] = createSignal("");
+/** The account that understands words for Git, in the same way. */
+export const [gitAgent, setGitAgent] = createSignal("");
 
 const AWAKE = "ai.sessions.awake";
 export async function saveAwake(on: boolean) {
@@ -79,6 +81,8 @@ export const loadAgentPrefs = (read: (key: string) => unknown) => {
   setAwake(read(AWAKE) !== false);
   const writes = read("ai.commit.agent");
   setCommitAgent(typeof writes === "string" ? writes : "");
+  const plans = read("ai.git.agent");
+  setGitAgent(typeof plans === "string" ? plans : "");
   // Sessions of before may have left changes to look at, or still be at work.
   if (localStorage.getItem(USED))
     setTimeout(() => void import("./agents").then((a) => a.look()), 1500);

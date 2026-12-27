@@ -4,8 +4,8 @@
 //! id, so the git module's own ledger events (rebased, pushed, …) carry the
 //! agent; this module adds `ai.plan.*` events around them.
 //!
-//! Plans come from recipes over the repository's live state, not from free
-//! text, so what is shown is exactly what runs. A plan made for one HEAD
+//! Plans come from recipes over the repository's live state
+//! ([`crate::git_goals`]), so what is shown is exactly what runs. A plan made for one HEAD
 //! refuses to start once HEAD has moved. A step that stops (conflicts, a
 //! push that would drop remote commits, a blocked identity) stops the plan;
 //! the user resolves it and continues, or cancels, which aborts an
@@ -16,9 +16,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use plugin_sdk::{Attribution, ModuleContext, PluginError};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::git_goals::{Before, Facts, Goal, Known, May, Step, named, recipe};
 use crate::peer::{fail, lock};
 
 /// The agent id in the ledger: `agent:git`.
@@ -40,23 +41,6 @@ pub enum State {
     Cancelled,
     /// A step failed.
     Failed,
-}
-
-/// One step: a git module command.
-#[derive(Debug, Clone, Serialize)]
-pub struct Step {
-    /// What it does, in words.
-    pub title: String,
-    /// The git module command.
-    pub command: String,
-    /// Its parameters.
-    pub params: Value,
-    /// Rewrites history or the remote.
-    pub destructive: bool,
-    /// `pending`, `done`, `stopped`, `failed` or `skipped`.
-    pub status: &'static str,
-    /// The command's answer, once run.
-    pub result: Option<Value>,
 }
 
 /// A plan.
@@ -82,253 +66,15 @@ pub struct Plan {
     pub next: usize,
     /// Why it stopped: `{kind, ...}`.
     pub stop: Option<Value>,
+    /// The account that understood the words, if one was asked.
+    pub by: Option<String>,
+    /// What one should know of it besides the steps.
+    pub note: Option<String>,
+    /// HEAD before the step that stopped.
+    #[serde(skip)]
+    stood: Option<String>,
     #[serde(skip)]
     busy: bool,
-}
-
-/// `ai.git.plan` parameters.
-#[derive(Debug, Clone, Deserialize)]
-pub struct Goal {
-    /// The worktree.
-    pub root: String,
-    /// `rebase`, `sync`, `push` or `merge`.
-    pub goal: String,
-    /// For `rebase`: the new base (`origin/main`, `main`, a sha).
-    #[serde(default)]
-    pub onto: Option<String>,
-    /// For `merge`: the branch to merge in.
-    #[serde(default)]
-    pub branch: Option<String>,
-    /// For `sync`: `rebase` (default when there are local commits), `ff`
-    /// or `merge`.
-    #[serde(default)]
-    pub mode: Option<String>,
-    /// Remote, default `origin`.
-    #[serde(default)]
-    pub remote: Option<String>,
-}
-
-/// What the recipes need to know about the repository.
-#[derive(Debug, Clone, Default)]
-pub struct Facts {
-    /// HEAD.
-    pub head: Option<String>,
-    /// Current branch.
-    pub branch: Option<String>,
-    /// Upstream, `origin/x`.
-    pub upstream: Option<String>,
-    /// Commits ahead of the upstream.
-    pub ahead: u64,
-    /// Commits behind the upstream.
-    pub behind: u64,
-    /// An operation in progress (`rebase`, `merge`, …).
-    pub in_progress: Option<String>,
-    /// Remote names.
-    pub remotes: Vec<String>,
-}
-
-impl Facts {
-    /// From `git.status` and `git.branches` answers.
-    #[must_use]
-    pub fn from(status: &Value, branches: &Value) -> Self {
-        let s = |k: &str| status.get(k).and_then(Value::as_str).map(str::to_owned);
-        let mut remotes: Vec<String> = branches
-            .get("remote")
-            .or_else(|| branches.get("remotes"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|b| {
-                let name = b
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .or_else(|| b.as_str())?;
-                name.split_once('/').map(|(r, _)| r.to_owned())
-            })
-            .collect();
-        remotes.sort();
-        remotes.dedup();
-        Self {
-            head: s("head"),
-            branch: s("branch"),
-            upstream: s("upstream"),
-            ahead: status.get("ahead").and_then(Value::as_u64).unwrap_or(0),
-            behind: status.get("behind").and_then(Value::as_u64).unwrap_or(0),
-            in_progress: s("state"),
-            remotes,
-        }
-    }
-}
-
-fn step(title: String, command: &str, params: Value, destructive: bool) -> Step {
-    Step {
-        title,
-        command: command.to_owned(),
-        params,
-        destructive,
-        status: "pending",
-        result: None,
-    }
-}
-
-fn valid_ref(r: &str) -> Result<(), PluginError> {
-    if r.is_empty() || r.starts_with('-') || r.contains(char::is_whitespace) || r.contains("..") {
-        return Err(fail(format!("`{r}` is not a usable ref")));
-    }
-    Ok(())
-}
-
-fn plural(n: u64, one: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{n} {one}s")
-    }
-}
-
-/// Builds the steps for a goal. Pure: the caller reads the facts.
-///
-/// # Errors
-/// The goal does not fit the repository's state.
-pub fn recipe(goal: &Goal, f: &Facts) -> Result<(String, Vec<Step>), PluginError> {
-    if let Some(op) = &f.in_progress {
-        return Err(fail(format!(
-            "a {op} is in progress; finish or abort it before planning"
-        )));
-    }
-    let root = json!(goal.root);
-    let remote = goal.remote.clone().unwrap_or_else(|| "origin".into());
-    valid_ref(&remote)?;
-    let branch = f.branch.clone();
-    let on = branch.clone().unwrap_or_else(|| "a detached HEAD".into());
-    let has_remote = |r: &str| f.remotes.iter().any(|x| x == r);
-    match goal.goal.as_str() {
-        "rebase" => {
-            let onto = goal
-                .onto
-                .clone()
-                .or_else(|| f.upstream.clone())
-                .ok_or_else(|| fail("rebase needs `onto` (this branch has no upstream)"))?;
-            valid_ref(&onto)?;
-            if branch.is_none() {
-                return Err(fail("rebase needs a branch; HEAD is detached"));
-            }
-            let mut steps = Vec::new();
-            if let Some((r, _)) = onto.split_once('/')
-                && has_remote(r)
-            {
-                steps.push(step(
-                    format!("Fetch {r} so {onto} is current"),
-                    "git.fetch",
-                    json!({ "root": root, "remote": r }),
-                    false,
-                ));
-            }
-            steps.push(step(
-                format!("Rebase {on} onto {onto} (local changes are stashed and restored)"),
-                "git.rebase",
-                json!({ "root": root, "onto": onto }),
-                true,
-            ));
-            Ok((format!("Rebase {on} onto {onto}"), steps))
-        }
-        "sync" => {
-            let b = branch.ok_or_else(|| fail("sync needs a branch; HEAD is detached"))?;
-            let mode = goal
-                .mode
-                .clone()
-                .unwrap_or_else(|| if f.ahead > 0 { "rebase" } else { "ff" }.into());
-            if !matches!(mode.as_str(), "ff" | "rebase" | "merge") {
-                return Err(fail(format!(
-                    "unknown sync mode `{mode}` (ff, rebase, merge)"
-                )));
-            }
-            let steps = vec![
-                step(
-                    format!("Fetch {remote}"),
-                    "git.fetch",
-                    json!({ "root": root, "remote": remote }),
-                    false,
-                ),
-                step(
-                    format!(
-                        "Bring {b} up to date with {} ({mode}; {} ahead)",
-                        f.upstream
-                            .clone()
-                            .unwrap_or_else(|| format!("{remote}/{b}")),
-                        plural(f.ahead, "local commit"),
-                    ),
-                    "git.pull",
-                    json!({ "root": root, "remote": remote, "mode": mode }),
-                    mode == "rebase",
-                ),
-            ];
-            Ok((format!("Sync {b} with {remote}"), steps))
-        }
-        "push" => {
-            let b = branch.ok_or_else(|| fail("push needs a branch; HEAD is detached"))?;
-            let diverged = f.upstream.is_some() && f.behind > 0 && f.ahead > 0;
-            if f.upstream.is_some() && f.behind > 0 && f.ahead == 0 {
-                return Err(fail(format!(
-                    "{b} is {} behind its upstream with nothing to push; sync instead",
-                    plural(f.behind, "commit")
-                )));
-            }
-            let mut steps = vec![step(
-                format!("Fetch {remote} to see what the remote has"),
-                "git.fetch",
-                json!({ "root": root, "remote": remote }),
-                false,
-            )];
-            if diverged {
-                steps.push(step(
-                    format!(
-                        "Push {b} with --force-with-lease, replacing {} on {remote} (asks again with the list first)",
-                        plural(f.behind, "remote commit")
-                    ),
-                    "git.push",
-                    json!({ "root": root, "remote": remote, "force": true }),
-                    true,
-                ));
-            } else {
-                steps.push(step(
-                    format!("Push {b} to {remote} ({})", plural(f.ahead, "commit")),
-                    "git.push",
-                    json!({ "root": root, "remote": remote }),
-                    false,
-                ));
-            }
-            Ok((format!("Push {b} to {remote}"), steps))
-        }
-        "merge" => {
-            let other = goal
-                .branch
-                .clone()
-                .ok_or_else(|| fail("merge needs `branch`"))?;
-            valid_ref(&other)?;
-            let mut steps = Vec::new();
-            if let Some((r, _)) = other.split_once('/')
-                && has_remote(r)
-            {
-                steps.push(step(
-                    format!("Fetch {r}"),
-                    "git.fetch",
-                    json!({ "root": root, "remote": r }),
-                    false,
-                ));
-            }
-            steps.push(step(
-                format!("Merge {other} into {on}"),
-                "git.merge",
-                json!({ "root": root, "branch": other }),
-                false,
-            ));
-            Ok((format!("Merge {other} into {on}"), steps))
-        }
-        other => Err(fail(format!(
-            "unknown goal `{other}` (rebase, sync, push, merge)"
-        ))),
-    }
 }
 
 /// Classifies a step's answer: `None` when it finished, else the stop.
@@ -342,6 +88,25 @@ pub fn stop_of(answer: &Value) -> Option<Value> {
             "next": "resolve the files with git.resolve, then ai.git.continue (or ai.git.cancel)",
         }));
     }
+    // A stash that clashes is brought back, and kept as well.
+    if answer.get("applied").is_some()
+        && answer["conflicts"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty())
+    {
+        return Some(json!({
+            "kind": "clashes",
+            "conflicts": answer.get("conflicts"),
+            "next": "solve the files, then ai.git.continue",
+        }));
+    }
+    if answer.get("rejected").and_then(Value::as_bool) == Some(true) {
+        return Some(json!({
+            "kind": "rejected",
+            "message": answer.get("message"),
+            "next": "ai.git.cancel, and a new plan; ai.git.continue tries it again",
+        }));
+    }
     if answer.get("confirm_required").and_then(Value::as_bool) == Some(true) {
         return Some(json!({
             "kind": "confirm_required",
@@ -349,7 +114,7 @@ pub fn stop_of(answer: &Value) -> Option<Value> {
             "next": "ai.git.continue with confirm: true runs it, ai.git.cancel drops the plan",
         }));
     }
-    if let Some(b) = answer.get("blocked") {
+    if let Some(b) = answer.get("blocked").filter(|b| !b.is_null()) {
         return Some(json!({
             "kind": "blocked",
             "blocked": b,
@@ -371,13 +136,68 @@ fn attribution(plan: &str) -> Attribution {
     Attribution::new(AGENT, Some(plan))
 }
 
-async fn facts(ctx: &ModuleContext, root: &str) -> Result<Facts, PluginError> {
+/// The repository as it is.
+///
+/// # Errors
+/// The git module refused to read.
+pub async fn facts(ctx: &ModuleContext, root: &str) -> Result<Facts, PluginError> {
     let status = ctx.invoke("git.status", json!({ "root": root })).await?;
     let branches = ctx
         .invoke("git.branches", json!({ "root": root }))
         .await
         .unwrap_or(Value::Null);
     Ok(Facts::from(&status, &branches))
+}
+
+async fn head(ctx: &ModuleContext, root: &str) -> Option<String> {
+    let s = ctx
+        .invoke("git.status", json!({ "root": root }))
+        .await
+        .ok()?;
+    s["head"].as_str().map(str::to_owned)
+}
+
+/// Looks the named commits up; one that is not there is left out.
+async fn look_up(ctx: &ModuleContext, root: &str, goals: &[Goal], f: &mut Facts) {
+    for rev in named(goals) {
+        let ask = json!({ "root": root, "rev": rev, "limit": 1 });
+        let Ok(log) = ctx.invoke("git.log", ask).await else {
+            continue;
+        };
+        let c = &log["commits"][0];
+        if let Some(sha) = c["sha"].as_str() {
+            let known = Known {
+                sha: sha.to_owned(),
+                subject: c["subject"].as_str().unwrap_or_default().to_owned(),
+                merge: c["parents"].as_array().is_some_and(|p| p.len() > 1),
+            };
+            f.commits.insert(rev, known);
+        }
+    }
+}
+
+/// What to plan, and how it came about.
+#[derive(Debug)]
+pub struct Wanted {
+    pub root: String,
+    pub goals: Vec<Goal>,
+    pub by: Option<String>,
+    pub note: Option<String>,
+    pub may: May,
+}
+
+/// Finished plans are kept to look at, but not without end.
+const KEPT: usize = 40;
+
+/// What a step runs: what comes before it, and the command itself.
+type Work = (Vec<Before>, String, Value);
+
+async fn work(ctx: &ModuleContext, id: &str, w: Work) -> Result<Value, PluginError> {
+    let who = attribution(id);
+    for (command, params) in w.0 {
+        ctx.invoke_as(&who, &command, params).await?;
+    }
+    ctx.invoke_as(&who, &w.1, w.2).await
 }
 
 impl Plans {
@@ -397,17 +217,19 @@ impl Plans {
     ///
     /// # Errors
     /// The goal does not fit, or the git module refused to read.
-    pub async fn propose(&self, ctx: &ModuleContext, goal: Goal) -> Result<Value, PluginError> {
-        let f = facts(ctx, &goal.root).await?;
-        let (summary, steps) = recipe(&goal, &f)?;
+    pub async fn propose(&self, ctx: &ModuleContext, w: Wanted) -> Result<Value, PluginError> {
+        let mut f = facts(ctx, &w.root).await?;
+        look_up(ctx, &w.root, &w.goals, &mut f).await;
+        let (summary, steps) = recipe(&w.root, &w.goals, &f, w.may)?;
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
         let id = format!("plan-{stamp}-{}", self.next.fetch_add(1, Ordering::Relaxed));
+        let kinds: Vec<&str> = w.goals.iter().map(|g| g.goal.as_str()).collect();
         let plan = Plan {
             id: id.clone(),
-            root: goal.root.clone(),
-            goal: goal.goal.clone(),
+            root: w.root,
+            goal: kinds.join(", "),
             summary,
             head: f.head.clone(),
             branch: f.branch.clone(),
@@ -415,6 +237,9 @@ impl Plans {
             state: State::Proposed,
             next: 0,
             stop: None,
+            by: w.by,
+            note: w.note,
+            stood: None,
             busy: false,
         };
         let shown = serde_json::to_value(&plan).map_err(|e| fail(e.to_string()))?;
@@ -423,7 +248,17 @@ impl Plans {
             "steps": plan.steps.iter().map(|s| json!({ "title": s.title, "command": s.command, "destructive": s.destructive })).collect::<Vec<_>>(),
         }))
         .await?;
-        lock(&self.map).insert(id, plan);
+        let mut map = lock(&self.map);
+        let mut over: Vec<String> = map
+            .values()
+            .filter(|p| matches!(p.state, State::Done | State::Cancelled | State::Proposed))
+            .map(|p| p.id.clone())
+            .collect();
+        over.sort();
+        for old in over.iter().take(over.len().saturating_sub(KEPT)) {
+            map.remove(old);
+        }
+        map.insert(id, plan);
         Ok(shown)
     }
 
@@ -442,7 +277,7 @@ impl Plans {
     pub fn list(&self) -> Vec<Value> {
         let mut v: Vec<Value> = lock(&self.map)
             .values()
-            .map(|p| json!({ "plan": p.id, "summary": p.summary, "state": p.state, "next": p.next, "steps": p.steps.len() }))
+            .map(|p| json!({ "plan": p.id, "root": p.root, "summary": p.summary, "state": p.state, "next": p.next, "steps": p.steps.len() }))
             .collect();
         v.sort_by(|a, b| b["plan"].as_str().cmp(&a["plan"].as_str()));
         v
@@ -453,17 +288,17 @@ impl Plans {
     /// # Errors
     /// Unknown plan, not proposed, or HEAD moved since.
     pub async fn confirm(&self, ctx: &ModuleContext, id: &str) -> Result<Value, PluginError> {
-        let (root, head) = self.with(id, |p| {
+        let (root, head, branch) = self.with(id, |p| {
             if p.state != State::Proposed {
                 return Err(fail(format!(
                     "plan `{id}` is {:?}, not waiting for confirmation",
                     p.state
                 )));
             }
-            Ok((p.root.clone(), p.head.clone()))
+            Ok((p.root.clone(), p.head.clone(), p.branch.clone()))
         })?;
         let now = facts(ctx, &root).await?;
-        if now.head != head {
+        if now.head != head || now.branch != branch {
             self.with(id, |p| {
                 p.state = State::Cancelled;
                 Ok(())
@@ -486,7 +321,9 @@ impl Plans {
     /// Not confirmed, stopped, finished, already running, or the step
     /// failed (the plan is then `failed`).
     pub async fn step(&self, ctx: &ModuleContext, id: &str) -> Result<Value, PluginError> {
-        let (index, command, params) = self.with(id, |p| {
+        let root = self.with(id, |p| Ok(p.root.clone()))?;
+        let stood = head(ctx, &root).await;
+        let (index, w) = self.with(id, |p| {
             match p.state {
                 State::Confirmed => {}
                 State::Proposed => return Err(fail("confirm the plan first (ai.git.confirm)")),
@@ -496,11 +333,19 @@ impl Plans {
             if p.busy {
                 return Err(fail("a step of this plan is already running"));
             }
-            let s = p.steps.get(p.next).ok_or_else(|| fail("no steps left"))?;
+            let s = p
+                .steps
+                .get_mut(p.next)
+                .ok_or_else(|| fail("no steps left"))?;
+            s.status = "running";
             p.busy = true;
-            Ok((p.next, s.command.clone(), s.params.clone()))
+            p.stood = stood;
+            Ok((
+                p.next,
+                (s.before.clone(), s.command.clone(), s.params.clone()),
+            ))
         })?;
-        let answer = ctx.invoke_as(&attribution(id), &command, params).await;
+        let answer = work(ctx, id, w).await;
         self.settle(ctx, id, index, answer).await
     }
 
@@ -520,6 +365,7 @@ impl Plans {
                     step.status = "failed";
                     step.result = Some(json!({ "error": e.to_string() }));
                     p.state = State::Failed;
+                    p.stop = Some(json!({ "kind": "failed", "message": e.to_string() }));
                     Ok(("ai.plan.failed", json!({ "plan": id, "step": index, "title": step.title, "error": e.to_string() })))
                 }
                 Ok(v) => {
@@ -567,9 +413,10 @@ impl Plans {
         }
     }
 
-    /// Continues a stopped plan: after conflicts, `git.continue`; after a
-    /// confirmation request, the same step with `confirm: true` (only when
-    /// `confirm` is given); after a block, the same step again.
+    /// Continues a stopped plan: after conflicts, `git.continue`, unless the
+    /// person finished it elsewhere; after a confirmation request, the same
+    /// step with that yes (only when `confirm` is given); after a block or a
+    /// failure, the same step again.
     ///
     /// # Errors
     /// Not stopped, or `confirm` missing for a confirmation.
@@ -579,39 +426,71 @@ impl Plans {
         id: &str,
         confirm: bool,
     ) -> Result<Value, PluginError> {
-        let (index, command, params) = self.with(id, |p| {
-            if p.state != State::Stopped || p.busy {
+        let (root, kind, stood) = self.with(id, |p| {
+            if !matches!(p.state, State::Stopped | State::Failed) || p.busy {
                 return Err(fail("the plan is not stopped"));
             }
-            let kind = p
-                .stop
-                .as_ref()
-                .and_then(|s| s.get("kind"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
+            let kind = p.stop.as_ref().and_then(|s| s["kind"].as_str());
+            let kind = kind.unwrap_or_default().to_owned();
+            Ok((p.root.clone(), kind, p.stood.clone()))
+        })?;
+        let mut finished = None;
+        if kind == "conflicts" || kind == "clashes" {
+            let now = facts(ctx, &root).await?;
+            if now.files.iter().any(|f| f.conflicted) {
+                return Err(fail("some files still clash; solve them first"));
+            }
+            if kind == "clashes" {
+                finished = Some(json!({ "solved": true }));
+            } else if now.in_progress.is_none() {
+                // Gone on with, or aborted, where the person solved it.
+                if now.head == stood {
+                    return self.drop_rest(ctx, id, true).await;
+                }
+                finished = Some(json!({ "finished": "by the person", "after": now.head }));
+            }
+        }
+        let (index, w) = self.with(id, |p| {
+            if !matches!(p.state, State::Stopped | State::Failed) || p.busy {
+                return Err(fail("the plan is not stopped"));
+            }
             let s = p
                 .steps
-                .get(p.next)
+                .get_mut(p.next)
                 .ok_or_else(|| fail("no step to continue"))?;
+            let mut before = s.before.clone();
             let (command, params) = match kind.as_str() {
-                "conflicts" => ("git.continue".to_owned(), json!({ "root": p.root })),
+                "conflicts" | "clashes" => {
+                    before.clear();
+                    ("git.continue".to_owned(), json!({ "root": p.root }))
+                }
                 "confirm_required" => {
                     if !confirm {
                         return Err(fail(
                             "this step asks for confirmation: continue with confirm: true",
                         ));
                     }
-                    let mut q = s.params.clone();
-                    q["confirm"] = json!(true);
-                    (s.command.clone(), q)
+                    // A yes to a protected branch is not one to losing commits.
+                    let asked = p.stop.as_ref().map(|s| s["details"]["protected"].clone());
+                    if asked.is_some_and(|a| !a.is_null()) {
+                        s.params["protected_ok"] = json!(true);
+                        (s.command.clone(), s.params.clone())
+                    } else {
+                        let mut q = s.params.clone();
+                        q["confirm"] = json!(true);
+                        (s.command.clone(), q)
+                    }
                 }
                 _ => (s.command.clone(), s.params.clone()),
             };
+            s.status = "running";
             p.busy = true;
-            Ok((p.next, command, params))
+            Ok((p.next, (before, command, params)))
         })?;
-        let answer = ctx.invoke_as(&attribution(id), &command, params).await;
+        let answer = match finished {
+            Some(f) => Ok(f),
+            None => work(ctx, id, w).await,
+        };
         self.settle(ctx, id, index, answer).await
     }
 
@@ -636,6 +515,8 @@ impl Plans {
                 && p.stop.as_ref().and_then(|s| s.get("kind")) == Some(&json!("conflicts"));
             Ok((p.root.clone(), abort))
         })?;
+        // Finished or aborted elsewhere: nothing is left to abort.
+        let abort = abort && facts(ctx, &root).await?.in_progress.is_some();
         if abort {
             let answer = ctx
                 .invoke_as(
@@ -653,10 +534,21 @@ impl Plans {
                 }));
             }
         }
+        self.drop_rest(ctx, id, abort).await
+    }
+
+    /// The steps that did not run are left out.
+    async fn drop_rest(
+        &self,
+        ctx: &ModuleContext,
+        id: &str,
+        abort: bool,
+    ) -> Result<Value, PluginError> {
         self.with(id, |p| {
             p.state = State::Cancelled;
+            p.stop = None;
             for s in p.steps.iter_mut().skip(p.next) {
-                if s.status == "pending" || s.status == "stopped" {
+                if s.status != "failed" {
                     s.status = "skipped";
                 }
             }
@@ -699,59 +591,6 @@ async fn record(
 mod tests {
     use super::*;
 
-    fn facts() -> Facts {
-        Facts {
-            head: Some("abc".into()),
-            branch: Some("feature/x".into()),
-            upstream: Some("origin/feature/x".into()),
-            ahead: 2,
-            behind: 3,
-            in_progress: None,
-            remotes: vec!["origin".into()],
-        }
-    }
-
-    fn goal(g: &str) -> Goal {
-        Goal {
-            root: "/r".into(),
-            goal: g.into(),
-            onto: None,
-            branch: None,
-            mode: None,
-            remote: None,
-        }
-    }
-
-    #[test]
-    fn recipes_follow_the_repository() {
-        let mut g = goal("rebase");
-        g.onto = Some("origin/main".into());
-        let (summary, steps) = recipe(&g, &facts()).unwrap();
-        assert_eq!(summary, "Rebase feature/x onto origin/main");
-        assert_eq!(
-            steps.iter().map(|s| s.command.as_str()).collect::<Vec<_>>(),
-            ["git.fetch", "git.rebase"]
-        );
-        assert!(steps[1].destructive);
-
-        g.onto = Some("main".into());
-        assert_eq!(recipe(&g, &facts()).unwrap().1.len(), 1);
-        g.onto = Some("--exec=x".into());
-        assert!(recipe(&g, &facts()).is_err());
-
-        let (_, push) = recipe(&goal("push"), &facts()).unwrap();
-        assert_eq!(push[1].params["force"], true);
-        assert!(push[1].params.get("confirm").is_none());
-
-        let (_, sync) = recipe(&goal("sync"), &facts()).unwrap();
-        assert_eq!(sync[1].params["mode"], "rebase");
-
-        let mut busy = facts();
-        busy.in_progress = Some("rebase".into());
-        assert!(recipe(&goal("sync"), &busy).is_err());
-        assert!(recipe(&goal("dance"), &facts()).is_err());
-    }
-
     #[test]
     fn stops_are_classified() {
         assert_eq!(stop_of(&json!({"done": true})), None);
@@ -767,5 +606,15 @@ mod tests {
             stop_of(&json!({"blocked": "commit_rules"})).unwrap()["kind"],
             "blocked"
         );
+        // A push the server refused is not a push that is done.
+        assert_eq!(
+            stop_of(&json!({"rejected": true})).unwrap()["kind"],
+            "rejected"
+        );
+        assert_eq!(
+            stop_of(&json!({"applied": "a", "conflicts": ["a"]})).unwrap()["kind"],
+            "clashes"
+        );
+        assert_eq!(stop_of(&json!({"applied": "a", "conflicts": []})), None);
     }
 }

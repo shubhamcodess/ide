@@ -961,6 +961,13 @@ export function commands(): Command[] {
       run: () => openView("changes", { singleton: true, where: "left" }),
     },
     {
+      id: "git.agent",
+      title: "Ask Git: say what is to happen",
+      category: "Git",
+      run: () =>
+        void withRepo((root) => void import("./gitAgent").then((g) => g.openGitAgent(root))),
+    },
+    {
       id: "pulls.list",
       title: "Pull requests",
       category: "Git",

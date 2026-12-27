@@ -352,3 +352,118 @@ async fn an_organisation_can_keep_agents_from_commit_messages() {
     assert_eq!(d["summary_source"], "rules");
     k.shutdown().await.unwrap();
 }
+
+/// One's own words become a plan: plain ones at once, others through an agent,
+/// which may only choose goals of the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn words_become_a_plan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    policy(&base, 0, "");
+    let work = setup(&base, false);
+    let k = start(&base).await;
+    me(&k, &work).await;
+    let say = |t: &str| json!({ "root": work, "say": t, "agent": "test" });
+
+    // Plain words ask nobody. The server's branch was changed since: the first
+    // push is refused, which stops the plan and is not taken for done.
+    let p = call(
+        &k,
+        "ai.git.plan",
+        json!({ "root": work, "say": "rebase onto main and push" }),
+    )
+    .await;
+    assert_eq!(p["by"], json!(null));
+    assert_eq!(
+        p["steps"].as_array().unwrap().len(),
+        3,
+        "one fetch for both: {p}"
+    );
+    assert_eq!(p["steps"][2]["lasting"], true);
+    call(&k, "ai.git.confirm", json!({ "plan": p["id"] })).await;
+    let p = call(&k, "ai.git.run", json!({ "plan": p["id"] })).await;
+    assert_ne!(p["state"], "failed", "{p}");
+
+    let says = call(&k, "ai.git.plan", say("make it nice")).await;
+    assert_eq!(says["says"], "Which branch do you mean?");
+    let e = err(&k, "ai.git.plan", say("do harm")).await;
+    assert!(e.contains("no answer that can be used"), "{e}");
+    let says = call(
+        &k,
+        "ai.git.plan",
+        json!({ "root": work, "say": "make it nice" }),
+    )
+    .await;
+    assert!(says["says"].as_str().unwrap().contains("Without an agent"));
+
+    // A new branch, and commits by topic; a password file is only named.
+    write(&work, "a.txt", "feature a\nmore\n");
+    write(&work, "b.txt", "new words\n");
+    write(&work, ".env", "PASSWORD=hunter2\n");
+    let p = call(&k, "ai.git.plan", say("tidy this up")).await;
+    assert_eq!(p["by"], "test");
+    assert_eq!(p["note"], "Left out: .env.");
+    let before = git(&work, &["rev-parse", "HEAD"]);
+    call(&k, "ai.git.confirm", json!({ "plan": p["id"] })).await;
+    let p = call(&k, "ai.git.run", json!({ "plan": p["id"] })).await;
+    assert_eq!(p["state"], "done", "{p}");
+    assert_eq!(
+        git(&work, &["log", "-2", "--format=%s|%b"]).trim(),
+        "Change a|\nAdd b|- For the trial"
+    );
+    assert_eq!(git(&work, &["rev-parse", "HEAD~2"]), before);
+    assert_eq!(git(&work, &["status", "--porcelain"]).trim(), "?? .env");
+
+    let t = call(
+        &k,
+        "ai.pull.draft",
+        json!({ "root": work, "base": "origin/main", "branch": "tidy/up", "agent": "test" }),
+    )
+    .await;
+    assert_eq!(t["title"], "Add retries");
+    assert_eq!(t["body"], "## Why\nPayments fail.");
+    k.shutdown().await.unwrap();
+}
+
+/// Finished or aborted in the conflict editor, the plan knows it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_goes_on_after_the_person_solved_it_elsewhere() {
+    let tmp = tempfile::tempdir().unwrap();
+    let k = start(tmp.path()).await;
+    for finish in [true, false] {
+        let base = canonical(tmp.path()).join(format!("at-{finish}"));
+        std::fs::create_dir_all(&base).unwrap();
+        policy(&base, 0, "");
+        let work = setup(&base, true);
+        me(&k, &work).await;
+        let p = call(
+            &k,
+            "ai.git.plan",
+            json!({ "root": work, "goals": [
+                { "goal": "rebase", "onto": "origin/main" }, { "goal": "fetch", "remote": "origin" },
+                { "goal": "branch", "branch": "after/it" }
+            ] }),
+        )
+        .await;
+        let id = p["id"].clone();
+        call(&k, "ai.git.confirm", json!({ "plan": id })).await;
+        let p = call(&k, "ai.git.run", json!({ "plan": id })).await;
+        assert_eq!(p["stop"]["kind"], "conflicts", "{p}");
+        let e = err(&k, "ai.git.continue", json!({ "plan": id })).await;
+        assert!(e.contains("still clash"), "{e}");
+        if finish {
+            let solved = json!({ "root": work, "path": "shared.txt", "text": "both\n" });
+            call(&k, "git.resolve", solved).await;
+            call(&k, "git.continue", json!({ "root": work })).await;
+            let p = call(&k, "ai.git.continue", json!({ "plan": id })).await;
+            assert_eq!(p["steps"][1]["status"], "done", "{p}");
+            assert_eq!(p["state"], "confirmed");
+        } else {
+            call(&k, "git.abort", json!({ "root": work, "confirm": true })).await;
+            let p = call(&k, "ai.git.continue", json!({ "plan": id })).await;
+            assert_eq!(p["state"], "cancelled", "{p}");
+            assert_eq!(p["steps"][2]["status"], "skipped");
+        }
+    }
+    k.shutdown().await.unwrap();
+}

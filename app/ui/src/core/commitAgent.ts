@@ -13,8 +13,7 @@ export interface Writer {
 export const NOBODY = "rules";
 
 /** The accounts that may write in this repository, the one to use first. */
-export async function writersFor(root: string): Promise<Writer[]> {
-  const set = commitAgent();
+export async function writersFor(root: string, set = commitAgent()): Promise<Writer[]> {
   if (!used() && (!set || set === NOBODY)) return [];
   const agents = await import("./agents");
   if (!agents.accounts()) await agents.loadAccounts();

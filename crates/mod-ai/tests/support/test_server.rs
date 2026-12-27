@@ -410,7 +410,23 @@ fn acp() {
                     } else {
                         ""
                     };
-                    let reply_text = if text.contains("Staged change") && text.contains("BODY") {
+                    let reply_text = if text.contains("into a list of goals") {
+                        let wish = text.rsplit("wants:\n").next().unwrap();
+                        if wish.contains("tidy") {
+                            "```json\n{\"goals\":[{\"goal\":\"branch\",\"branch\":\"tidy/up\"},{\"goal\":\"split\"}]}\n```"
+                                .to_owned()
+                        } else if wish.contains("harm") {
+                            "{\"goals\":[{\"goal\":\"run\",\"command\":\"rm\"}]}".to_owned()
+                        } else {
+                            "{\"say\":\"Which branch do you mean?\"}".to_owned()
+                        }
+                    } else if text.contains("into Git commits by topic") {
+                        assert!(text.contains("new words") && !text.contains("hunter2"));
+                        "{\"commits\":[{\"title\":\"Add b\",\"lines\":[\"For the trial\"],\"files\":[\"b.txt\"]},{\"title\":\"Change a\",\"files\":[\"a.txt\"]}]}"
+                            .to_owned()
+                    } else if text.contains("text of a pull request") {
+                        "Add retries\n\n## Why\nPayments fail.".to_owned()
+                    } else if text.contains("Staged change") && text.contains("BODY") {
                         let begun = text.contains("The person began the message so");
                         let last = text.contains("Earlier titles");
                         format!(
