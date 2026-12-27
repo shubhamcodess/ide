@@ -42,6 +42,12 @@ interface Answer {
   /** Its name among all that were asked. */
   ask?: string;
 }
+interface Wish {
+  line: string;
+  say: string;
+  output?: string;
+  not: string[];
+}
 type State =
   | { kind: "idle" }
   /** The question is on its way; the words are still on the line. */
@@ -55,6 +61,14 @@ export const askHere = () => {
   for (const h of all) if (h.focused()) h.ask();
 };
 
+/** What stood in a terminal when it was hidden, by its number, to go on with. */
+interface Kept {
+  line: string;
+  state: State;
+  wish: Wish | null;
+}
+const kept = new Map<number, Kept>();
+
 export type Help = ReturnType<typeof termHelp>;
 
 export function termHelp(o: {
@@ -66,9 +80,11 @@ export function termHelp(o: {
   keepMode: (on: boolean) => void;
 }) {
   const { term } = o;
-  const line = new LineReader(term);
+  const was = kept.get(o.id());
+  kept.delete(o.id());
+  const line = new LineReader(term, was?.line);
   const [mode, setMode] = createSignal(o.mode ? o.mode === "1" : agentPrefs().terminal_mode);
-  const [state, setState] = createSignal<State>({ kind: "idle" });
+  const [state, setState] = createSignal<State>(was?.state ?? { kind: "idle" });
   /** It is a shell of the person that this can help in. */
   const [able, setAble] = createSignal(false);
   /** Nothing ran here yet: the hint is of use. */
@@ -78,7 +94,7 @@ export function termHelp(o: {
   /** Keys typed while a line is looked at; null when none is. */
   let held: string | null = null;
   /** What the person wrote, and what was offered for it. */
-  let wish: { line: string; say: string; output?: string; not: string[] } | null = null;
+  let wish: Wish | null = was?.wish ?? null;
   let turn = 0;
 
   const on = () => (used() || !!termAgent()) && termAgent() !== NOBODY;
@@ -439,6 +455,9 @@ export function termHelp(o: {
     live = false;
     all.delete(help);
     if (state().kind === "thinking") stop();
+    const now = line.read() ?? line.typed() ?? "";
+    if (o.id() && (now || state().kind !== "idle"))
+      kept.set(o.id(), { line: now, state: state(), wish });
   });
   return help;
 }

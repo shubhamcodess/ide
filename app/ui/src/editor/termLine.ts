@@ -17,7 +17,18 @@ export class LineReader {
   /** What was typed, as long as it was only letters; null after other keys. */
   private plain: string | null = "";
 
-  constructor(private readonly term: Terminal) {
+  /** Whether the line that was begun before is found on the screen. */
+  private found = false;
+  /** That line with its last blanks; null with the cursor in the middle of it. */
+  private old: string | null = null;
+  /** Another line was begun since. */
+  private done = false;
+
+  constructor(
+    private readonly term: Terminal,
+    /** What stood on the line when this terminal was shown last. */
+    private readonly before = "",
+  ) {
     // Until something is typed the cursor rests where the prompt ends.
     term.onWriteParsed(() => {
       if (!this.begun) this.rest();
@@ -26,6 +37,8 @@ export class LineReader {
 
   private rest() {
     const b = this.term.buffer.active;
+    this.found = !this.done && !!this.before && this.again();
+    if (this.found) return;
     if (this.mark?.line === b.baseY + b.cursorY && !this.mark.isDisposed) {
       this.x = b.cursorX;
       return;
@@ -35,12 +48,37 @@ export class LineReader {
     this.x = b.cursorX;
   }
 
+  /** Marks where the line of before begins, if the cursor rests on it. */
+  private again(): boolean {
+    const b = this.term.buffer.active;
+    const last = b.baseY + b.cursorY;
+    let first = last;
+    while (first > 0 && last - first < ROWS && b.getLine(first)?.isWrapped) first--;
+    let text = "";
+    for (let y = first; y < last; y++) text += b.getLine(y)?.translateToString(false) ?? "";
+    text += b.getLine(last)?.translateToString(false, 0, b.cursorX) ?? "";
+    text = (text + this.after(last, b.cursorX)).trimEnd();
+    if (!text.endsWith(this.before)) return false;
+    const at = text.length - this.before.length;
+    this.mark?.dispose();
+    this.mark = this.term.registerMarker(first + Math.floor(at / this.term.cols) - last);
+    this.x = at % this.term.cols;
+    const blanks = (last - first) * this.term.cols + b.cursorX - text.length;
+    this.old = blanks >= 0 ? this.before + " ".repeat(blanks) : null;
+    return true;
+  }
+
+  private begin() {
+    this.begun = true;
+    this.plain = this.found ? this.old : "";
+    this.found = false;
+  }
+
   /** Before keys go to the shell. */
   keys(data: string) {
     if (!this.begun) {
       this.rest();
-      this.begun = true;
-      this.plain = "";
+      this.begin();
     }
     if (this.plain === null) return;
     if (data === "\u007f") this.plain = this.plain.slice(0, -1);
@@ -50,6 +88,7 @@ export class LineReader {
 
   /** The line went to the shell, or was given up. */
   over() {
+    this.done = true;
     this.begun = false;
     this.plain = "";
   }
@@ -61,6 +100,7 @@ export class LineReader {
 
   /** The line; null where it cannot be told for sure. */
   read(): string | null {
+    if (!this.begun && this.found) this.begin();
     const b = this.term.buffer.active;
     if (!this.begun || b.type !== "normal" || !this.mark || this.mark.isDisposed) return null;
     const last = b.baseY + b.cursorY;

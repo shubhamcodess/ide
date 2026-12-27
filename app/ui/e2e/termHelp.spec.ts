@@ -136,3 +136,45 @@ test("what was run of an answer is told for the list of agents' work", async ({ 
   await expect.poll(() => ran).toEqual(["ls -Sr"]);
   await expect.poll(() => told).toEqual([{ ask: "a-1", line: "ls -Sr" }]);
 });
+
+test("a terminal that is hidden and shown again helps as before", async ({ page }) => {
+  const { asked, ran } = await openWith(page, { command: "ls -S", about: "Sizes." });
+  const rows = page.locator(".xterm-rows");
+  const fold = page.getByRole("button", { name: "Terminal", exact: true });
+  await expect(rows).toContainText("shop %");
+  await expect(page.locator(".term-help")).toContainText("Agent mode");
+  await fold.click();
+  await expect(rows).toHaveCount(0);
+  await fold.click();
+  await expect(rows).toContainText("shop %");
+  await expect(rows).not.toContainText("Could not start");
+  await expect(page.locator(".term-help")).toContainText("Agent mode");
+  // Half a line, and later the offered command, are still known.
+  await page.keyboard.type("/t largest");
+  await expect(rows).toContainText("/t largest");
+  await fold.click();
+  await fold.click();
+  await expect(page.locator(".term-help")).toContainText("Agent mode");
+  await expect(rows).toContainText("/t largest");
+  await page.keyboard.type(" files");
+  await page.keyboard.press("Enter");
+  await expect(rows).toContainText("ls -S");
+  expect(asked).toMatchObject([{ say: "largest files" }]);
+  await expect(page.locator(".term-help")).toContainText("Sizes.");
+  await fold.click();
+  await fold.click();
+  await expect(page.locator(".term-help")).toContainText("Sizes.");
+  await expect(rows).toContainText("ls -S");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => ran).toEqual(["ls -S"]);
+
+  // Agent mode stays on as well.
+  await page.locator(".term-agent, .term-help button", { hasText: "Agent mode" }).first().click();
+  await fold.click();
+  await fold.click();
+  await expect(page.locator(".term-help")).toBeVisible();
+  await expect(rows).toContainText("ls -S");
+  await page.keyboard.type("show me the largest files please");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => asked.length).toBe(2);
+});

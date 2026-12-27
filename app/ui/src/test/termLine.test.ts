@@ -52,6 +52,27 @@ describe("the line one types", () => {
     expect(s.line.read()).toBe("list files");
   });
 
+  it("goes on where it was when the terminal is shown again", async () => {
+    const term = new Terminal({ cols: 20, rows: 10, allowProposedApi: true });
+    const line = new LineReader(term, "/t the largest files");
+    const says = (t: string) => new Promise<void>((done) => term.write(t, done));
+    // The same words further up are not it.
+    await says("~/shop % /t the largest files\r\nno\r\n~/shop % ");
+    expect(line.read()).toBeNull();
+    await says("/t the largest files ");
+    expect(line.read()).toBe("/t the largest files");
+    line.keys("here");
+    // Not written back yet: known all the same.
+    expect(line.read() ?? line.typed()).toBe("/t the largest files here");
+    await says("here");
+    expect(line.read()).toBe("/t the largest files here");
+    line.over();
+    await says("\r\n~/shop % ");
+    line.keys("ls");
+    await says("ls");
+    expect(line.read()).toBe("ls");
+  });
+
   it("is what was typed when the prompt came later", async () => {
     const s = await shell("");
     await s.type("list all");

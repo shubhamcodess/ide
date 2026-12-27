@@ -211,6 +211,21 @@ export function TerminalView(props: ViewProps) {
     let id = Number(props.view.props?.term) || 0;
     let since = 0;
 
+    // One after the other: two on their way at once could change places.
+    let typed = "";
+    let sending = false;
+    const send = async (data: string) => {
+      typed += data;
+      if (sending) return;
+      sending = true;
+      while (typed && id) {
+        const now = typed;
+        typed = "";
+        await call("terminal.write", { id, data: now }).catch(() => {});
+      }
+      sending = false;
+    };
+
     const pump = async () => {
       while (live && id) {
         let r: ReadReply;
@@ -354,20 +369,6 @@ export function TerminalView(props: ViewProps) {
       },
     });
 
-    // One after the other: two on their way at once could change places.
-    let typed = "";
-    let sending = false;
-    const send = async (data: string) => {
-      typed += data;
-      if (sending) return;
-      sending = true;
-      while (typed && id) {
-        const now = typed;
-        typed = "";
-        await call("terminal.write", { id, data: now }).catch(() => {});
-      }
-      sending = false;
-    };
     const input = term.onData((data) => {
       if (data.includes("\r")) setRefusal(null);
       if (id && !help()?.taken(data)) void send(data);
