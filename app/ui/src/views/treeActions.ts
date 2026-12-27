@@ -306,8 +306,8 @@ interface Use {
   name: string;
 }
 
-/** To the trash, with a way back. */
-export async function remove(root: string, paths: string[]) {
+/** To the trash, with a way back; `after` runs when it went and when it is back. */
+export async function remove(root: string, paths: string[], after?: () => void) {
   const gone: { path: string; id: string }[] = [];
   try {
     for (const path of paths) {
@@ -321,6 +321,7 @@ export async function remove(root: string, paths: string[]) {
   if (!gone.length) return;
   filesChanged();
   tell(gone.map((g) => ({ path: abs(root, g.path), kind: "deleted" })));
+  after?.();
   const back = async () => {
     const left: string[] = [];
     for (const g of gone)
@@ -329,6 +330,7 @@ export async function remove(root: string, paths: string[]) {
       );
     filesChanged();
     tell(gone.map((g) => ({ path: abs(root, g.path), kind: "created" })));
+    after?.();
     if (left.length) notify({ kind: "error", text: `Could not restore ${left.join(", ")}` });
   };
   notify({

@@ -72,6 +72,19 @@ async function take(s: Skill, replace = false) {
     setShown(skills()?.find((x) => x.from === "own" && x.name === s.name)?.dir ?? "");
 }
 async function remove(s: Skill) {
+  if (s.from === "project") {
+    const root = s.root ?? "";
+    const yes = await askConfirm({
+      title: `Delete ${s.name} from ${lastPart(root)}?`,
+      body: `Its folder ${tidy(s.dir)} goes to the trash. If the project is shared, it is gone for the others too once you commit that.`,
+      action: "Delete",
+    });
+    if (!yes) return;
+    const below = s.dir.slice(root.length).replace(/^[\\/]+/, "");
+    const files = await import("./treeActions");
+    await files.remove(root, [below], () => void refresh());
+    return;
+  }
   const yes = await askConfirm({
     title: `Delete ${s.name}?`,
     body: "Its folder is deleted from this computer, and agents get it no more.",
@@ -142,7 +155,12 @@ export function Skills() {
           "-",
           { label: "Delete…", danger: true, run: () => void remove(s) },
         ]
-      : [{ label: "Copy to yours", icon: "plus", run: () => void take(s) }];
+      : [
+          { label: "Copy to yours", icon: "plus", run: () => void take(s) },
+          ...(s.from === "project" && s.root
+            ? (["-", { label: "Delete…", danger: true, run: () => void remove(s) }] as MenuEntry[])
+            : []),
+        ];
   const row = (s: () => Skill) => (
     <Thing
       name={s().name}
@@ -156,7 +174,11 @@ export function Skills() {
       dim={s().stands === "off" || s().stands === "behind"}
       chosen={shown() === s().dir}
       open={() => setShown(shown() === s().dir ? "" : s().dir)}
-      remove={s().from === "own" ? () => void remove(s()) : undefined}
+      remove={
+        s().from === "own" || (s().from === "project" && s().root)
+          ? () => void remove(s())
+          : undefined
+      }
       menu={
         s().from === "tool"
           ? undefined

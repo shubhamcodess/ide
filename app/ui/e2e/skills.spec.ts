@@ -58,6 +58,12 @@ class Daemon {
       }
       case "ai.skills.fetch":
         return { skills: [skill("sagas", { from: "tool", of: "brought", dir: "/cache/sagas", stands: "elsewhere" })] };
+      case "file.delete":
+        this.skills = this.skills.filter((s) => s.dir !== `${p.root}/${p.path}`);
+        return { trash_id: "t1" };
+      case "file.restore":
+        this.skills = [...this.skills, skill("order-tests", { from: "project", root: "/pretend/shop", dir: "/pretend/shop/.agents/skills/order-tests" })];
+        return {};
       case "settings.set":
         put("release-notes", { stands: (p.value as string[]).includes("release-notes") ? "off" : "on" });
         return {};
@@ -74,7 +80,7 @@ async function openWith(page: Page, daemon: Daemon) {
       const m = JSON.parse(String(text));
       const command = String(m.params?.command ?? m.method);
       let reply: object;
-      if (/^(ai\.skills\.|settings\.set)/.test(command))
+      if (/^(ai\.skills\.|settings\.set|file\.(delete|restore))/.test(command))
         try {
           reply = { result: daemon.answer(command, (m.params?.params ?? m.params ?? {}) as P) };
         } catch (e) {
@@ -117,6 +123,18 @@ test("skills are looked at, allowed, switched, taken and written", async ({ page
 
   await row(page, "release-notes").getByRole("switch").click();
   await expect.poll(() => daemon.of("settings.set")[0]).toMatchObject({ key: "ai.skills.off", value: ["release-notes"] });
+
+  // One of the project goes to the trash, and comes back.
+  const more = async () => {
+    await row(page, "order-tests").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    await page.getByRole("option", { name: /^Delete/ }).or(page.getByRole("button", { name: "Delete", exact: true })).first().click();
+  };
+  await more();
+  await expect(row(page, "order-tests")).toBeHidden();
+  expect(daemon.of("file.delete")).toMatchObject([{ root: "/pretend/shop", path: ".agents/skills/order-tests" }]);
+  await page.getByRole("button", { name: "Restore" }).click();
+  await expect(row(page, "order-tests")).toBeVisible();
 
   // From another tool: looked at, then taken as it was seen.
   await row(page, "flyway").getByRole("button", { name: "Look at flyway" }).click();
