@@ -467,20 +467,50 @@ export function commitMenu(root: string, c: LogCommit, at: At, onBranch: boolean
   ];
 }
 
+const sync = () => import("../core/gitSync");
+
 export function branchMenu(root: string, b: Local, here: string | null): MenuEntry[] {
   const busy = !!b.worktree && !b.current;
   return [
+    busy
+      ? {
+          label: `Open its folder, ${short(b.worktree ?? "")}`,
+          icon: "folder",
+          run: () => openFolder(b.worktree ?? ""),
+        }
+      : {
+          label: "Check out",
+          icon: "check",
+          disabled: b.current,
+          reason: "You are on it",
+          run: () => switchBranch(root, b.name),
+        },
     {
-      label: "Switch to it",
-      disabled: b.current || busy,
-      reason: busy ? `Open in ${short(b.worktree ?? "")}` : undefined,
-      run: () => switchBranch(root, b.name),
+      label: `New branch from ${b.name}…`,
+      icon: "plus",
+      run: () => newBranch(root, b.name, b.name),
     },
-    { label: "New branch from it…", run: () => newBranch(root, b.name, b.name) },
     {
-      label: "Open in its own worktree",
+      label: "Check out in a folder of its own",
+      icon: "layers",
       disabled: b.current || busy,
+      reason: b.current ? "You are on it" : "It has one",
       run: () => void openWorktree(root, b.name),
+    },
+    "-",
+    {
+      label: "Pull",
+      icon: "arrowDown",
+      meta: b.behind ? `↓${b.behind}` : undefined,
+      disabled: !b.upstream || b.upstream_gone,
+      reason: b.upstream ? "Its branch on the server is gone" : "It is on no server yet",
+      run: () => void sync().then((s) => s.pullOf(root, b)),
+    },
+    {
+      label: b.upstream && !b.upstream_gone ? "Push" : "Push to the server for the first time",
+      icon: "arrowUp",
+      meta: b.ahead ? `↑${b.ahead}` : undefined,
+      run: () => void sync().then((s) => s.pushOf(root, b)),
     },
     "-",
     {
@@ -523,15 +553,39 @@ export function branchMenu(root: string, b: Local, here: string | null): MenuEnt
   ];
 }
 
-export function remoteMenu(root: string, name: string, here: string | null): MenuEntry[] {
+/** A branch of a server; `mine` is the one here that goes with it. */
+export function remoteMenu(
+  root: string,
+  name: string,
+  here: string | null,
+  mine?: Local,
+): MenuEntry[] {
+  const busy = !!mine?.worktree && !mine.current;
   return [
-    { label: "Switch to it (makes a local branch)", run: () => switchBranch(root, name) },
-    { label: "New branch from it…", run: () => newBranch(root, name, name) },
+    busy
+      ? {
+          label: `Open its folder, ${short(mine?.worktree ?? "")}`,
+          icon: "folder",
+          run: () => openFolder(mine?.worktree ?? ""),
+        }
+      : {
+          label: mine ? `Check out ${mine.name}` : "Check out as a branch here",
+          icon: "check",
+          disabled: !!mine?.current,
+          reason: "You are on it",
+          run: () => switchBranch(root, mine?.name ?? name),
+        },
+    { label: `New branch from ${name}…`, icon: "plus", run: () => newBranch(root, name, name) },
     "-",
     {
       label: `Merge it into ${here ?? "my branch"}`,
       disabled: !here,
       run: () => change(root, "git.merge", { branch: name }, `Merged ${name} into ${here}.`),
+    },
+    {
+      label: `Put my commits on top of it (rebase ${here ?? ""})`,
+      disabled: !here,
+      run: () => change(root, "git.rebase", { onto: name }, `${here} now starts from ${name}.`),
     },
     {
       label: "Compare with my branch",

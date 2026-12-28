@@ -283,18 +283,25 @@ pub(crate) fn own_emails(repo: &Repo, ids: &[Identity]) -> R<Vec<String>> {
 
 /// The base of the commits a push would send: the upstream, else the
 /// commits no remote has.
-pub(crate) fn unpushed_range(repo: &Repo) -> R<Vec<String>> {
-    Ok(match repo.upstream()? {
-        Some(u) => vec![format!("{u}..HEAD")],
-        None => vec!["HEAD".into(), "--not".into(), "--remotes".into()],
+pub(crate) fn unpushed_range(repo: &Repo, branch: Option<&str>) -> R<Vec<String>> {
+    let tip = branch.map_or_else(|| "HEAD".to_owned(), |b| format!("refs/heads/{b}"));
+    Ok(match repo.upstream_of(branch)? {
+        Some(u) => vec![format!("{u}..{tip}")],
+        None => vec![tip, "--not".into(), "--remotes".into()],
     })
 }
 
 /// Commits about to be pushed that the user made under one of their other
-/// identities. Commits by other people (cherry-picks, merges) pass.
-pub(crate) fn foreign_authors(repo: &Repo, email: &str, own: &[String]) -> R<Vec<Value>> {
+/// identities. Commits by other people (cherry-picks, merges) pass. Without
+/// a branch it is the current one.
+pub(crate) fn foreign_authors(
+    repo: &Repo,
+    branch: Option<&str>,
+    email: &str,
+    own: &[String],
+) -> R<Vec<Value>> {
     let mut args = vec!["log".to_owned(), "--format=%H%x00%ae%x00%s".to_owned()];
-    args.extend(unpushed_range(repo)?);
+    args.extend(unpushed_range(repo, branch)?);
     let out = repo.try_run(&args)?.unwrap_or_default();
     Ok(out
         .lines()

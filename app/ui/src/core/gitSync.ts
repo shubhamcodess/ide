@@ -4,7 +4,7 @@
  * that meets unsaved or uncommitted work stops before it, and commits of the
  * server are replaced only after one has read which.
  */
-import { openBranches, short } from "../editor/branches";
+import { type Local, openBranches, short } from "../editor/branches";
 import { copyText, savedFirst, startWork } from "../editor/gitActions";
 import type { Status } from "../editor/gitStatus";
 import { openConflicts } from "../editor/replay";
@@ -231,6 +231,54 @@ export const syncNow = async (root: string, sure = false) =>
     if (now.ahead || !now.upstream) return push(root, sure, got);
     notify({ kind: "success", text: `${got}${short(root)} is up to date.` });
   });
+/** Where a branch is checked out: here, in a folder of its own, or nowhere. */
+const placeOf = (root: string, b: Local) => (b.current ? root : b.worktree);
+/** Gets what is newer for any branch, also one that is nowhere checked out: then no file changes. */
+export function pullOf(root: string, b: Local) {
+  const at = placeOf(root, b);
+  if (at) return void pullNow(at);
+  void busy(root, "Pulling…", async () => {
+    await settled(root);
+    const r = await remote<{ commits: number }>(
+      "git.pull",
+      { root, branch: b.name },
+      () => void pullOf(root, b),
+    );
+    notify({
+      kind: "success",
+      text: r.commits ? `Pulled ${commits(r.commits)} into ${b.name}.` : `${b.name} is up to date.`,
+    });
+  });
+}
+/** Sends any branch without going to it. */
+export function pushOf(root: string, b: Local, sure = false) {
+  const at = placeOf(root, b);
+  if (at) return void pushNow(at);
+  void busy(root, "Pushing…", async () => {
+    const r = await remote<Reply>(
+      "git.push",
+      { root, branch: b.name, protected_ok: sure },
+      () => void pushOf(root, b, sure),
+    );
+    if (r.protected) {
+      const yes = await askConfirm({
+        title: `Push straight to ${b.name}?`,
+        body: "The branch rules protect it",
+        action: "Push",
+      });
+      if (yes) setTimeout(() => pushOf(root, b, true));
+      return;
+    }
+    if (r.rejected)
+      throw new Error(`Not pushed: the server has newer commits on ${b.name}. Pull it first.`);
+    if (r.blocked) throw new Error(`Not pushed: ${r.message ?? r.blocked}`);
+    notify({
+      kind: "success",
+      text: r.up_to_date ? `${b.name} was on the server already.` : `Pushed ${b.name}.`,
+      actions: [{ label: "Pull request…", run: () => openNewPull(root, b.name) }],
+    });
+  });
+}
 /** Every branch of every server of it, also those that a narrow clone left out. */
 export async function branchesNow(root: string, again: () => void) {
   let got: { updated: number; missed?: string[] } | undefined;

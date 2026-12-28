@@ -222,7 +222,13 @@ function Side(props: { at: LogPlace }) {
         title: `${b.name}\n${b.subject} · ${ago(b.date)}`,
         click: () => props.at.showRev(b.name),
         enter: () => switchBranch(r, b.name),
-        menu: () => remoteMenu(r, b.name, here),
+        menu: () =>
+          remoteMenu(
+            r,
+            b.name,
+            here,
+            d.b.local.find((x) => x.upstream === b.name),
+          ),
       })),
     );
     section(

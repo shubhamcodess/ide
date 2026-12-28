@@ -108,6 +108,9 @@ way a person would be, never as magic:
 - **Edges that are dragged** select no words, and a talk keeps the text one reads at its place while its width changes.
 - **Branches** are one list: *Local* and each server as places, `/` in names as folders, closed at first when there are
   many. Typing looks through all of them by any words of the name. *Fetch all* stands beside its title.
+  Choosing one opens all that can be done with it beside the row, *Check out* first and chosen already, so Enter twice
+  goes there; ⌘ or Ctrl with Enter or a click does it at once. → opens and ← closes the menu; the list stays until
+  something is chosen. The Git panel has the same menu.
 - **Context of a session** is one bar of all it can hold and a line for each part, the largest first: sign, name,
   tokens, share. A kind keeps its colour (MCP tools, messages, system tools, system prompt), the rest is grey. When it
   is compacted is chosen there. What is only available stands apart and has no share.

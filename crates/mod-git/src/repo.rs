@@ -181,12 +181,19 @@ impl Repo {
 
     /// Upstream of the current branch, like `origin/main`.
     pub(crate) fn upstream(&self) -> R<Option<String>> {
+        self.upstream_of(None)
+    }
+
+    /// The same of any branch; `None` is the current one.
+    pub(crate) fn upstream_of(&self, branch: Option<&str>) -> R<Option<String>> {
+        // Git takes only the plain name of a branch here, not `refs/heads/…`.
+        let at = branch.unwrap_or_default();
         Ok(self
             .try_run([
                 "rev-parse",
                 "--abbrev-ref",
                 "--symbolic-full-name",
-                "@{upstream}",
+                &format!("{at}@{{upstream}}"),
             ])?
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty()))

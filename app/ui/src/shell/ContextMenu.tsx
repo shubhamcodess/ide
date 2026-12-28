@@ -97,6 +97,8 @@ function Panel(props: {
       if (props.onBack) props.onBack();
       else closeContextMenu();
     } else if (e.key === "ArrowLeft" && props.onBack) props.onBack();
+    // One that belongs to a row or a box goes back to it the same way.
+    else if (e.key === "ArrowLeft" && contextMenu()?.back) closeContextMenu();
     else if (e.key === "ArrowDown") items[(at + 1) % items.length]?.focus();
     else if (e.key === "ArrowUp") items[(at - 1 + items.length) % items.length]?.focus();
     else if (e.key === "Home") items[0]?.focus();

@@ -3,7 +3,9 @@ import { createSignal } from "solid-js";
 import { Told } from "../core/access";
 import type { RepoState } from "../core/estate";
 import { ago } from "../core/estate";
+import { keyCaps } from "../core/keymap";
 import { openView, ws } from "../core/layout";
+import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
 import { match, matchWords, openPicker, type PickItem } from "../core/palette";
 import { call } from "../core/rpc";
@@ -456,16 +458,24 @@ export function branchRows(
   isOpen: (key: string, first: boolean) => boolean,
   fold: (key: string, open: boolean) => void,
   go: (name: string) => void,
+  menu?: (r: Ref, server: string) => MenuEntry[],
 ): PickItem[] {
-  const row = (p: Place, r: Ref): PickItem => ({
-    id: `${p.id}/${r.name}`,
-    label: r.name,
-    description: standsAs(r, !p.id),
-    icon: r.here?.current ? "check" : p.id ? "server" : "branch",
-    disabled: !!r.here && (r.here.current || !!r.here.worktree),
+  const row = (p: Place, r: Ref): PickItem => {
+    const busy = !!r.here && (r.here.current || !!r.here.worktree);
     // What is here already is taken from here, not made once more.
-    run: () => go(r.here?.name ?? (p.id ? `${p.id}/${r.name}` : r.name)),
-  });
+    const run = () => go(r.here?.name ?? (p.id ? `${p.id}/${r.name}` : r.name));
+    return {
+      id: `${p.id}/${r.name}`,
+      label: r.name,
+      description: standsAs(r, !p.id),
+      icon: r.here?.current ? "check" : p.id ? "server" : "branch",
+      // With a menu there is always something to do with it.
+      disabled: busy && !menu,
+      run,
+      menu: menu && (() => menu(r, p.id)),
+      direct: menu && !busy ? run : undefined,
+    };
+  };
   const rest = (p: Place, key: string, n: number, more: Partial<PickItem>): PickItem[] =>
     n > 0
       ? [
@@ -555,10 +565,13 @@ export async function openBranches(root: string) {
     notify({ kind: "error", text: said(e) });
     return;
   }
+  const { branchMenu, remoteMenu } = await import("./gitActions");
   const [b, setB] = createSignal(first);
   const [turn, setTurn] = createSignal(0);
   const [asking, setAsking] = createSignal(false);
-  const [says, setSays] = createSignal("");
+  const [says, setSays] = createSignal(
+    `${keyCaps("mod+enter").flat().join("")} checks out at once`,
+  );
   const places = () => placesOf(b());
   const isOpen = (key: string, begin: boolean) => {
     turn();
@@ -646,7 +659,12 @@ export async function openBranches(root: string) {
       },
     ],
     items: (q) => {
-      const rows = branchRows(places(), q, isOpen, fold, (name) => switchBranch(root, name));
+      const go = (name: string) => switchBranch(root, name);
+      const rows = branchRows(places(), q, isOpen, fold, go, (r, server) => {
+        const on = here()?.name ?? null;
+        if (!server && r.here) return branchMenu(root, r.here, on);
+        return remoteMenu(root, `${server}/${r.name}`, on, r.here);
+      });
       if (!q.trim()) return [...actions().map((a) => ({ ...a, group: "Actions" })), ...rows];
       const can = actions().flatMap((a) => {
         const m = matchWords(q.trim(), a.label);

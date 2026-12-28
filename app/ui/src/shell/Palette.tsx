@@ -4,6 +4,8 @@
  */
 
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
+import { runCommand } from "../core/commands";
+import { type MenuEntry, openContextMenu } from "../core/menu";
 import {
   closePalette,
   closeSearch,
@@ -60,6 +62,21 @@ export function Label(props: { text: string; hits: number[] }) {
   );
 }
 
+/** The list goes once something of the menu is chosen, and only then. */
+const closing = (items: MenuEntry[]): MenuEntry[] =>
+  items.map((x) => {
+    if (x === "-" || x.heading) return x;
+    if (x.items) return { ...x, items: closing(x.items) };
+    return {
+      ...x,
+      run: () => {
+        closePalette(false);
+        if (x.run) x.run();
+        else if (x.command) runCommand(x.command);
+      },
+    };
+  });
+
 export function Palette() {
   return (
     <Show when={picker() && !picker()?.inside}>
@@ -75,6 +92,7 @@ export function Palette() {
 export function PickerBody() {
   const [sel, setSel] = createSignal(0);
   let list: HTMLDivElement | undefined;
+  let field: HTMLInputElement | undefined;
 
   const rows = createMemo(() => build(paletteText()));
 
@@ -92,9 +110,27 @@ export function PickerBody() {
     return Math.max(0, Math.min(from, r.length - 1));
   }
 
+  /** Beside the row, or where the pointer is. */
+  const actions = (i: number, at?: { x: number; y: number }) => {
+    const items = rows()[i]?.menu?.();
+    const r = list?.querySelector(`[data-i="${i}"]`)?.getBoundingClientRect();
+    if (!items || !r) return;
+    setSel(i);
+    openContextMenu(at?.x ?? r.right + 6, at?.y ?? r.top - 4, closing(items), {
+      back: field?.parentElement ?? undefined,
+    });
+  };
+  const direct = (i: number) => {
+    const go = rows()[i]?.direct;
+    if (!go) return accept(i);
+    closePalette(false);
+    go();
+  };
+
   const accept = (i: number) => {
     const row = rows()[i];
     if (!row || row.disabled) return;
+    if (row.menu) return actions(i);
     if (row.stay) return row.run();
     const inside = picker()?.inside;
     closePalette(false);
@@ -103,13 +139,16 @@ export function PickerBody() {
     if (inside && !picker() && searchOpen() && !searchStays()) closeSearch();
   };
 
+  /** Right first goes through the text one typed. */
+  const atEnd = () => (field?.selectionStart ?? 0) === paletteText().length;
   const key = (e: KeyboardEvent) => {
     const n = rows().length;
     if (e.key === "ArrowDown") setSel((s) => firstEnabled(Math.min(s + 1, n - 1), 1));
     else if (e.key === "ArrowUp") setSel((s) => firstEnabled(Math.max(s - 1, 0), -1));
     else if (e.key === "PageDown") setSel((s) => firstEnabled(Math.min(s + 10, n - 1), 1));
     else if (e.key === "PageUp") setSel((s) => firstEnabled(Math.max(s - 10, 0), -1));
-    else if (e.key === "Enter") accept(sel());
+    else if (e.key === "Enter") (e.metaKey || e.ctrlKey ? direct : accept)(sel());
+    else if (e.key === "ArrowRight" && rows()[sel()]?.menu && atEnd()) actions(sel());
     else if (!paletteText() && e.key === (rows()[sel()]?.open ? "ArrowLeft" : "ArrowRight")) {
       if (rows()[sel()]?.open === undefined) return;
       accept(sel());
@@ -151,7 +190,8 @@ export function PickerBody() {
       <div class="pl-input">
         <Icon name="search" size={14} />
         <input
-          ref={(el) =>
+          ref={(el) => {
+            field = el;
             queueMicrotask(() => {
               el.focus();
               // A starting name (renaming) is selected up to its extension.
@@ -160,8 +200,8 @@ export function PickerBody() {
                 const dot = init.lastIndexOf(".");
                 el.setSelectionRange(0, dot > 0 ? dot : init.length);
               }
-            })
-          }
+            });
+          }}
           value={paletteText()}
           placeholder={picker()?.placeholder ?? ""}
           spellcheck={false}
@@ -201,7 +241,13 @@ export function PickerBody() {
                 onPointerMove={() => !row.disabled && sel() !== i() && setSel(i())}
                 onPointerDown={(e) => {
                   e.preventDefault();
-                  accept(i());
+                  // The other button, and Ctrl on a Mac, ask for the menu.
+                  if (e.button || (e.ctrlKey && row.menu)) return;
+                  (e.metaKey ? direct : accept)(i());
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  actions(i(), { x: e.clientX, y: e.clientY });
                 }}
               >
                 <Show when={row.open !== undefined}>
@@ -215,6 +261,11 @@ export function PickerBody() {
                 </Show>
                 <span class="grow" />
                 <Keys keys={row.keys} />
+                <Show when={row.menu}>
+                  <span class="menu-sub" aria-hidden="true">
+                    ›
+                  </span>
+                </Show>
               </div>
             </>
           )}

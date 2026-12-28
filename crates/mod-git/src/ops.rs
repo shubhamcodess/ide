@@ -688,6 +688,9 @@ struct RemoteP {
     confirm: bool,
     #[serde(default)]
     tag: Option<String>,
+    /// A branch other than the one that is checked out (pull, push).
+    #[serde(default)]
+    branch: Option<String>,
     /// Asked by the app itself while the person works: never asks anything,
     /// gives up soon, takes nothing away and leaves no trace in the history.
     #[serde(default)]
@@ -976,8 +979,71 @@ pub(crate) fn fetch_pull(repo: &Repo, p: Value) -> R<Outcome> {
     })))
 }
 
+/// Brings a branch that is nowhere checked out to where the server has it.
+/// Only forward: no file and no commit of the person is touched.
+fn pull_other(repo: &Repo, branch: &str) -> R<Outcome> {
+    let at = format!("refs/heads/{branch}");
+    let before = repo
+        .sha(&at)?
+        .ok_or_else(|| fail(format!("no branch `{branch}`")))?;
+    let follows = repo.run([
+        "for-each-ref",
+        "--format=%(upstream:remotename)%00%(upstream:remoteref)%00%(worktreepath)",
+        &at,
+    ])?;
+    let f: Vec<&str> = follows.trim_end().splitn(3, '\0').collect();
+    let (Some(remote), Some(theirs)) = (
+        f.first().filter(|s| !s.is_empty()),
+        f.get(1).filter(|s| !s.is_empty()),
+    ) else {
+        return Err(fail(format!("{branch} follows no branch of a server")));
+    };
+    if let Some(open) = f.get(2).filter(|s| !s.is_empty()) {
+        return Err(fail(format!("{branch} is open in {open}; pull it there")));
+    }
+    // Not `--quiet`: that also hides why a branch was not moved.
+    let out = repo.exec(
+        ["fetch", "--", remote, &format!("{theirs}:{at}")],
+        &[],
+        None,
+    )?;
+    if !out.ok() {
+        let text = format!("{}\n{}", out.stdout, out.stderr);
+        if text.contains("[rejected]") || text.contains("non-fast-forward") {
+            return Err(fail(format!(
+                "{branch} has commits of its own and the server has others; switch to it to bring them together"
+            )));
+        }
+        return Err(fail(out.stderr));
+    }
+    let after = repo.sha(&at)?.unwrap_or_default();
+    let n = repo
+        .run(["rev-list", "--count", &format!("{before}..{after}")])?
+        .trim()
+        .parse::<u32>()
+        .unwrap_or(0);
+    let reply =
+        json!({ "before": before, "after": after, "changed": before != after, "commits": n });
+    if before == after {
+        return Ok(Outcome::reply(reply));
+    }
+    Ok(Outcome::with(
+        reply,
+        "git.pulled",
+        json!({
+            "branch": branch, "before": before, "after": after,
+            "summary": format!("Pulled {n} commit{} into {branch}, which was not checked out", if n == 1 { "" } else { "s" }),
+        }),
+    ))
+}
+
 pub(crate) fn pull(repo: &Repo, p: Value) -> R<Outcome> {
     let q: RemoteP = params(p)?;
+    if let Some(b) = &q.branch
+        && repo.branch()?.as_ref() != Some(b)
+    {
+        return pull_other(repo, b);
+    }
     repo.ensure_idle()?;
     let remote = remote_name(&q)?;
     let branch = repo
@@ -1056,12 +1122,17 @@ pub(crate) fn push(repo: &Repo, id: Option<&Identity>, own: &[String], p: Value)
             json!({ "after": sha.trim(), "summary": format!("Pushed tag {tag} to {remote}") }),
         ));
     }
-    let branch = repo
-        .branch()?
-        .ok_or_else(|| fail("push needs a branch; HEAD is detached"))?;
-    let head = repo.head()?.ok_or_else(|| fail("nothing to push"))?;
+    let branch = match &q.branch {
+        Some(b) => b.clone(),
+        None => repo
+            .branch()?
+            .ok_or_else(|| fail("push needs a branch; HEAD is detached"))?,
+    };
+    let head = repo
+        .sha(&format!("refs/heads/{branch}"))?
+        .ok_or_else(|| fail(format!("nothing to push on `{branch}`")))?;
     if let Some(id) = id {
-        let foreign = identity::foreign_authors(repo, &id.email, own)?;
+        let foreign = identity::foreign_authors(repo, Some(&branch), &id.email, own)?;
         if !foreign.is_empty() {
             return Ok(Outcome::reply(json!({
                 "blocked": "author_mismatch",
@@ -1079,7 +1150,7 @@ pub(crate) fn push(repo: &Repo, id: Option<&Identity>, own: &[String], p: Value)
     }
     let tracking = format!("refs/remotes/{remote}/{branch}");
     let seen = repo.sha(&tracking)?;
-    let upstream = repo.upstream()?;
+    let upstream = repo.upstream_of(Some(&branch))?;
     // Nothing to send: answer so and record nothing, so a no-op push never
     // shows up as work in the history.
     if upstream.is_some() && seen.as_deref() == Some(head.as_str()) {
@@ -1611,7 +1682,7 @@ pub(crate) fn rewrite_authors(
 ) -> R<Outcome> {
     let id = id.ok_or_else(|| fail("no identity applies to this worktree"))?;
     repo.ensure_idle()?;
-    let foreign = identity::foreign_authors(repo, &id.email, own)?;
+    let foreign = identity::foreign_authors(repo, None, &id.email, own)?;
     if foreign.is_empty() {
         return Ok(Outcome::reply(json!({ "rewritten": 0 })));
     }
@@ -1624,7 +1695,7 @@ pub(crate) fn rewrite_authors(
         "--reverse".to_owned(),
         "--parents".to_owned(),
     ];
-    args.extend(identity::unpushed_range(repo)?);
+    args.extend(identity::unpushed_range(repo, None)?);
     let commits: Vec<Vec<String>> = repo
         .run(&args)?
         .lines()

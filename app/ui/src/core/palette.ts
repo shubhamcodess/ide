@@ -5,6 +5,7 @@
  */
 import { createSignal } from "solid-js";
 import type { IconName } from "../kit/icons";
+import type { MenuEntry } from "./menu";
 
 export interface PickItem {
   id: string;
@@ -24,6 +25,9 @@ export interface PickItem {
   open?: boolean;
   /** Choosing it leaves the list as it is. */
   stay?: boolean;
+  /** All that can be done with it, opened beside the row; `direct` is done at once with ⌘ or Ctrl. */
+  menu?: () => MenuEntry[];
+  direct?: () => void;
   /** Letters that were found, when the rows answer the text themselves. */
   hits?: number[];
 }

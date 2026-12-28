@@ -163,8 +163,11 @@ async fn protected(ctx: &ModuleContext, p: &Value) -> R<Option<Value>> {
     if names.is_empty() {
         return Ok(None);
     }
+    let named = p.get("branch").and_then(Value::as_str).map(str::to_owned);
     let repo = open(root_of(p)?).await?;
-    let Some(branch) = blocking(move || repo.branch()).await? else {
+    let Some(branch) =
+        blocking(move || named.map_or_else(|| repo.branch(), |b| Ok(Some(b)))).await?
+    else {
         return Ok(None);
     };
     Ok(is_protected(&names, &branch)

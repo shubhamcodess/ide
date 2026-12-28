@@ -507,6 +507,72 @@ async fn push_pull_and_force_with_lease() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_branch_that_is_not_checked_out_is_pulled_and_pushed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let seed = repo(&base, "seed", &[("a.txt", "a\n")]);
+    let remote = base.join("remote.git");
+    git(
+        &base,
+        &["clone", "-q", "--bare", &root(&seed), &root(&remote)],
+    );
+    let url = core_git::fixture::file_url(&remote);
+    git(&base, &["clone", "-q", &url, "one"]);
+    git(&base, &["clone", "-q", &url, "two"]);
+    let (one, two) = (base.join("one"), base.join("two"));
+    let k = start(&base).await;
+    me(&k, &one).await;
+    let commit = |at: &std::path::Path, text: &str| {
+        git(at, &["commit", "-q", "--allow-empty", "-m", text]);
+        git(at, &["rev-parse", "HEAD"]).trim().to_owned()
+    };
+    let r = root(&one);
+    git(&one, &["checkout", "-q", "-b", "work"]);
+
+    // The server goes on with main while one is on another branch.
+    let newer = commit(&two, "From two");
+    git(&two, &["push", "-q"]);
+    write(&one, "a.txt", "mine, not saved in Git\n");
+    let got = call(&k, "git.pull", json!({ "root": r, "branch": "main" })).await;
+    assert_eq!(
+        (&got["changed"], &got["commits"]),
+        (&json!(true), &json!(1))
+    );
+    assert_eq!(git(&one, &["rev-parse", "main"]).trim(), newer);
+    assert_eq!(git(&one, &["branch", "--show-current"]).trim(), "work");
+    assert!(git(&one, &["status", "--short"]).contains("a.txt"));
+    git(&one, &["checkout", "-q", "--", "a.txt"]);
+
+    // Its own commit is pushed from the other branch; nothing of that goes along.
+    git(&one, &["checkout", "-q", "main"]);
+    let mine = commit(&one, "Mine on main");
+    git(&one, &["checkout", "-q", "work"]);
+    commit(&one, "Mine on work");
+    let sent = call(&k, "git.push", json!({ "root": r, "branch": "main" })).await;
+    assert_eq!(
+        (&sent["pushed"], &sent["sha"]),
+        (&json!("main"), &json!(mine))
+    );
+    assert_eq!(git(&remote, &["rev-parse", "main"]).trim(), mine);
+    assert!(
+        git(&remote, &["branch", "--list", "work"])
+            .trim()
+            .is_empty()
+    );
+
+    // Both went on: nothing is moved, and it says so.
+    git(&two, &["pull", "-q"]);
+    commit(&two, "Two again");
+    git(&two, &["push", "-q"]);
+    git(&one, &["checkout", "-q", "main"]);
+    let kept = commit(&one, "One again");
+    git(&one, &["checkout", "-q", "work"]);
+    let why = err(&k, "git.pull", json!({ "root": r, "branch": "main" })).await;
+    assert!(why.contains("commits of its own"), "{why}");
+    assert_eq!(git(&one, &["rev-parse", "main"]).trim(), kept);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn how_a_branch_stands_with_the_server() {
     let tmp = tempfile::tempdir().unwrap();
     let base = canonical(tmp.path());
