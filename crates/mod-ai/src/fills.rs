@@ -74,6 +74,14 @@ pub(crate) fn read(text: &str) -> Vec<Value> {
         }
     }
     out.retain(|(_, parts)| !parts.is_empty());
+    // Claude's adapter tells the answer twice.
+    let mut once: Vec<(String, Vec<Value>)> = Vec::new();
+    for g in out {
+        if !once.contains(&g) {
+            once.push(g);
+        }
+    }
+    let mut out = once;
     if out.is_empty() {
         let parts: Vec<Value> = text.lines().filter_map(listed).collect();
         if parts.len() > 1 {
@@ -93,6 +101,7 @@ mod tests {
     #[test]
     fn tables_and_lists_are_read() {
         let t = "## Context Usage\n**Tokens:** 23.4k / 200k (12%)\n\n### By category\n\n| Category | Tokens | Percentage |\n|---|---|---|\n| System prompt | 2.6k | 1.3% |\n| Free space | 1,234 | 1% |\n\n### MCP tools\n| Tool | Server | Tokens |\n|---|---|---|\n| find | tracker | 57 |\n";
+        assert_eq!(read(&t.repeat(2)).len(), 2, "each is told once");
         let r = read(t);
         assert_eq!(r.len(), 2);
         assert_eq!(

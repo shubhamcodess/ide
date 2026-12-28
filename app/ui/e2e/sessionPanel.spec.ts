@@ -297,15 +297,18 @@ test("a session is compacted, and tells what fills it", async ({ page }) => {
     running: false, state: "done", ended: "end_turn", asks: [], queue: [],
     commands: [{ name: "compact" }, { name: "context" }],
     fills: { at: t, used: 76_000, text: "", groups: [
-      { title: "", parts: [{ name: "System prompt", tokens: 3100 }, { name: "MCP tools", tokens: 14_000 }, { name: "Messages", tokens: 58_900 }, { name: "Autocompact buffer", tokens: 33_000 }] },
-      { title: "MCP tools", parts: [{ name: "find_issue", tokens: 900 }, { name: "run_tests", tokens: 1200 }] } ] },
+      { title: "", parts: [{ name: "System prompt", tokens: 3100 }, { name: "MCP tools (deferred)", tokens: 14_000 }, { name: "Skills", tokens: 7000 }, { name: "Messages", tokens: 65_900 }, { name: "Free space", tokens: 91_000 }, { name: "Autocompact buffer", tokens: 33_000 }] },
+      { title: "MCP tools", parts: [{ name: "find_issue", tokens: 900 }, { name: "run_tests", tokens: 1200 }] },
+      { title: "Skills", parts: [{ name: "pdf", tokens: 150 }] } ] },
   });
   steps.pop();
   await page.getByRole("button", { name: "Session compacted" }).click();
   await expect(page.locator(".act-cut")).toContainText("176k to 31k tokens");
   await expect(page.locator(".act-cut-text")).toContainText("in cents");
   const memory = page.locator(".sp-memory");
-  await expect(memory).toContainText("46 % left until it compacts by itself");
+  await expect(memory).toContainText("Compacts by itself at 167 k, 91 k left");
+  await expect(memory.getByRole("list", { name: "Available, not loaded" })).toContainText("MCP tools 2");
+  await expect(memory).not.toContainText("Free space");
   await expect(memory.getByRole("listitem").first()).toContainText("System prompt");
   await memory.getByRole("button", { name: "Compact now" }).click();
   await expect.poll(() => asked.some(([c]) => c === "ai.chat.compact")).toBe(true);

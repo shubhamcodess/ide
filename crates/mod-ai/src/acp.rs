@@ -1213,16 +1213,34 @@ impl Agent {
         } else {
             Vec::new()
         };
+        // Claude lists its own skills a moment after a session began; those are
+        // not told to it again.
+        if self.vendor == Vendor::Claude {
+            for _ in 0..20 {
+                let waits = |c: &crate::session::Chat| {
+                    c.about.skills_told.is_empty() && c.about.commands.is_empty() && !c.read_only
+                };
+                if !self.shared.store.need(chat, waits)? {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
         let roots = self.shared.store.need(chat, |c| {
-            (!c.read_only).then(|| (c.about.roots(), c.about.lasting.clone()))
+            (!c.read_only).then(|| {
+                let a = &c.about;
+                (a.roots(), a.lasting.clone(), a.commands.clone())
+            })
         })?;
         let hint = roots
             .as_ref()
             .and_then(|_| crate::skills::hint(&self.shared.ctx, &say.text));
         // What only answers a question of the app has no tools to read one.
-        let (skills, lasting) = match roots {
-            Some((r, here)) => crate::skills::told(&self.shared.ctx, self.vendor, r, &here).await,
-            None => (String::new(), Vec::new()),
+        let (skills, news, lasting) = match roots {
+            Some((r, here, commands)) => {
+                crate::skills::told(&self.shared.ctx, self.vendor, r, &here, &commands).await
+            }
+            None => (String::new(), String::new(), Vec::new()),
         };
         let (session, mut blocks) = self
             .shared
@@ -1240,7 +1258,10 @@ impl Agent {
                     add(format!("{RULES} (from the IDE):\n\n{}", crate::swarm::LEADS));
                 }
                 if c.about.skills_told != skills {
-                    add(format!("{RULES} (from the IDE):\n\n{}", crate::skills::words(&skills)));
+                    // It may have all of them itself.
+                    if skills.is_empty() || !news.is_empty() {
+                        add(format!("{RULES} (from the IDE):\n\n{}", crate::skills::words(&news)));
+                    }
                     c.about.skills_told.clone_from(&skills);
                 }
                 for text in crate::skills::lasting_words(&mut c.about.lasting_told, &lasting) {

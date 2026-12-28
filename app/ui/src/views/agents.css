@@ -2494,7 +2494,7 @@ button.say-piece:hover {
   padding: 0;
   list-style: none;
 }
-.fills li {
+.fills-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 72px 48px;
   align-items: center;
@@ -2502,24 +2502,47 @@ button.say-piece:hover {
   min-height: 22px;
   color: var(--c-fg-2);
 }
-.fills.plain li {
+.fills.plain .fills-row {
   grid-template-columns: minmax(0, 1fr) 48px;
 }
 .fills .num {
   color: var(--c-fg-3);
   text-align: right;
 }
-.fills li > i {
+.fills-row > i {
   display: block;
   height: 3px;
   border-radius: 2px;
   background: var(--glass-hover);
 }
-.fills li > i > i {
+.fills-row > i > i {
   display: block;
   height: 100%;
   border-radius: 2px;
   background: var(--c-fg-3);
+}
+.fills-head {
+  margin-top: var(--sp-3);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.fills .fills-more .plain {
+  margin: 0 0 var(--sp-2);
+  padding-left: var(--sp-3);
+}
+.fills-more summary.fills-row {
+  list-style: none;
+}
+.fills-open {
+  margin-left: var(--sp-1);
+  color: var(--c-fg-3);
+  vertical-align: middle;
+}
+.fills-more:not([open]) .fills-open {
+  transform: rotate(-90deg);
+}
+.fills-more summary.fills-row:hover {
+  color: var(--c-fg-1);
 }
 .fills-more summary {
   min-height: 24px;

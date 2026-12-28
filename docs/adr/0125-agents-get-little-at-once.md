@@ -16,11 +16,14 @@ plugins add to it and will grow. A full session also needs a way on, as people k
 - **Servers of others.** Every tool keeps its name, since the agents' own permissions go by it. A list above
   8 KB is told in short: the first line of each description and the shape of the arguments. `tool_help`,
   answered by our bridge, gives one in full.
-- **Skills** go as a name and up to 200 letters; the agent reads the rest.
+- **Skills** go as a name and up to 200 letters; the agent reads the rest. One that the agent lists among
+  its own commands, with the same first words, is not told again.
 - `ai.tools.on_demand` switches the first two off, for new sessions.
 - **Making room.** `ai.chat.compact` has the agent compact by its own command; `ai.sessions.compact_at` does it
   by itself before a message. Rules and lasting skills are told again afterwards. What fills the session is
-  read from the agent's own answer; what cannot be read is shown as the agent wrote it.
+  read from the agent's own answer; what cannot be read is shown as the agent wrote it. Claude keeps that
+  answer in the conversation, about 1k tokens, so it is asked once, when the panel is open, and again after a
+  compaction. In between the messages grow by what the total grows. An agent that does not run is not started.
 - **Words into a turn under way** wait where the person sees them, for `ai.sessions.steer_after` seconds, and
   go in by steering where the agent takes it, else after the turn.
 

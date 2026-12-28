@@ -880,8 +880,14 @@ export const choose = (chat: string, id: string, value: unknown) =>
   quietly("ai.chat.option", { chat, id, value });
 /** Has the agent put a session into a summary; the session shows how it stands. */
 export const compact = (chat: string) => quietly("ai.chat.compact", { chat });
-/** Asks the agent what fills its memory; the session holds the answer then. */
-export const askFills = (chat: string) => call("ai.chat.context", { chat }, 60_000).catch(failed);
+/**
+ * Asks the agent what fills its memory; the session holds the answer then.
+ * Quietly: only one that runs already, and a refusal is not told.
+ */
+export const askFills = (chat: string, quiet = false) =>
+  call("ai.chat.context", { chat, quiet }, 60_000).catch((e) => {
+    if (!quiet) failed(e);
+  });
 /** The folders a session works in besides its first; its next turn has them. */
 export async function setFolders(chat: string, root: string, also: string[]) {
   await quietly("ai.chat.folders", { chat, root, also });

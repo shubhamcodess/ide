@@ -3,7 +3,7 @@
  * it may do at the left, its model with everything that belongs to it in one
  * button at the right; and how full its memory is, in the strip below.
  */
-import { createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onMount, Show, untrack } from "solid-js";
 import { askFills, compact } from "../core/agents";
 import {
   type Choice,
@@ -14,6 +14,7 @@ import {
   sortOut,
   valuesOf,
 } from "../core/agentText";
+import { type Filled, sorted } from "../core/fills";
 import { call } from "../core/rpc";
 import { Icon } from "../kit/icons";
 import { Popover } from "../kit/Popover";
@@ -244,15 +245,75 @@ const can = (s: Session, name: string) => s.commands.some((c) => c.name === name
 /** The setting for it, in percent; read when somebody looks. */
 const [ours, setOurs] = createSignal(0);
 /** When it compacts by itself, as far as that is known. */
-const byItself = (s: Session) => {
+const byItself = (s: Session, limit?: number) => {
   const u = s.usage;
   if (!u?.size || u.used === undefined) return "";
-  const kept = s.fills?.groups[0]?.parts.find((p) => /compact/i.test(p.name))?.tokens;
-  const at = ours() > 0 ? (u.size * ours()) / 100 : kept ? u.size - kept : 0;
-  if (!at) return "";
-  const left = Math.max(0, Math.round(((at - u.used) / u.size) * 100));
-  return left ? `${left} % left until it compacts by itself` : "It compacts by itself soon";
+  const marks = [ours() > 0 ? (u.size * ours()) / 100 : 0, limit ?? 0].filter((n) => n > 0);
+  if (!marks.length) return "";
+  const at = Math.min(...marks);
+  const left = at - u.used;
+  return left > 0
+    ? `Compacts by itself at ${thousands(at)}, ${thousands(left)} left`
+    : "It compacts by itself soon";
 };
+/** What was asked without a click, so that a refusal is not asked again and again. */
+const tried = new Set<string>();
+
+function FilledRows(props: { rows: Filled[]; most: number; label: string }) {
+  return (
+    <ul class="fills" aria-label={props.label}>
+      <For each={props.rows}>
+        {(r) => {
+          const line = () => (
+            <>
+              <span class="truncate">
+                {r.name}
+                <Show when={r.of.length}>
+                  {" "}
+                  <span class="num">{r.of.length}</span>
+                  <Icon name="chevron" size={11} class="fills-open" />
+                </Show>
+              </span>
+              <Show when={props.most} fallback={<span />}>
+                <i aria-hidden="true">
+                  <i style={{ width: `${(100 * r.tokens) / props.most}%` }} />
+                </i>
+              </Show>
+              <span class="num">{thousands(r.tokens)}</span>
+            </>
+          );
+          return (
+            <Show when={r.of.length} fallback={<li class="fills-row">{line()}</li>}>
+              <li>
+                <details class="fills-more">
+                  <summary class="fills-row">{line()}</summary>
+                  <PlainRows parts={r.of} />
+                </details>
+              </li>
+            </Show>
+          );
+        }}
+      </For>
+    </ul>
+  );
+}
+function PlainRows(props: { parts: { name: string; tokens: number }[] }) {
+  return (
+    <ul class="fills plain">
+      <For each={props.parts}>
+        {(p) => (
+          <li class="fills-row">
+            <span class="truncate" title={p.name}>
+              {p.name}
+            </span>
+            <span class="num">{thousands(p.tokens)}</span>
+          </li>
+        )}
+      </For>
+    </ul>
+  );
+}
+
 /** Room again, and what takes it: only what this agent can do. */
 export function MemoryDeeds(props: { s: Session }) {
   const [asks, setAsks] = createSignal(false);
@@ -261,69 +322,62 @@ export function MemoryDeeds(props: { s: Session }) {
       .then((r) => setOurs(Number(r?.value ?? 0) || 0))
       .catch(() => {});
   });
-  const parts = () => props.s.fills?.groups[0]?.parts ?? [];
-  const most = () => Math.max(1, ...parts().map((p) => p.tokens));
-  const look = async () => {
+  const told = createMemo(() =>
+    props.s.fills ? sorted(props.s.fills, props.s.usage?.used) : undefined,
+  );
+  const most = () => Math.max(1, ...(told()?.inside ?? []).map((p) => p.tokens));
+  const look = async (quiet = false) => {
     setAsks(true);
-    await askFills(props.s.chat);
+    await askFills(props.s.chat, quiet);
     setAsks(false);
   };
+  // Once, and again after a compaction: the answer stays in the conversation.
+  createEffect(() => {
+    const s = props.s;
+    if (s.fills || s.running || !s.turns || !can(s, "context")) return;
+    const key = `${s.chat} ${s.turns}`;
+    if (tried.has(key)) return;
+    tried.add(key);
+    void untrack(() => look(true));
+  });
   return (
     <>
-      <Show when={byItself(props.s)}>
-        <p class="num">{byItself(props.s)}</p>
-      </Show>
-      <Show when={parts().length}>
-        <ul class="fills" aria-label="What fills it">
-          <For each={parts()}>
-            {(p) => (
-              <li>
-                <span class="truncate">{p.name}</span>
-                <i aria-hidden="true">
-                  <i style={{ width: `${(100 * p.tokens) / most()}%` }} />
-                </i>
-                <span class="num">{thousands(p.tokens)}</span>
-              </li>
-            )}
-          </For>
-        </ul>
-        <For each={props.s.fills?.groups.slice(1)}>
-          {(g) => (
-            <details class="fills-more">
-              <summary>
-                {g.title || "More"} <span class="num">{g.parts.length}</span>
-              </summary>
-              <ul class="fills plain">
-                <For each={[...g.parts].sort((a, b) => b.tokens - a.tokens)}>
-                  {(p) => (
-                    <li>
-                      <span class="truncate" title={p.name}>
-                        {p.name}
-                      </span>
-                      <span class="num">{thousands(p.tokens)}</span>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </details>
-          )}
-        </For>
+      <Show when={byItself(props.s, told()?.limit)}>{(t) => <p class="num">{t()}</p>}</Show>
+      <Show when={told()?.inside.length ? told() : undefined}>
+        {(t) => (
+          <>
+            <p class="fills-head">In the session now</p>
+            <FilledRows rows={t().inside} most={most()} label="In the session now" />
+            <Show when={t().waiting.length}>
+              <p
+                class="fills-head"
+                title="The agent knows their names and reads one when it needs it"
+              >
+                Available, not loaded
+              </p>
+              <FilledRows rows={t().waiting} most={0} label="Available, not loaded" />
+            </Show>
+            <For each={t().more}>
+              {(g) => (
+                <details class="fills-more">
+                  <summary>
+                    {g.title || "More"} <span class="num">{g.parts.length}</span>
+                  </summary>
+                  <PlainRows parts={g.parts} />
+                </details>
+              )}
+            </For>
+          </>
+        )}
       </Show>
       <Show when={props.s.fills?.text}>
         {(t) => <pre class="fills-text selectable">{t()}</pre>}
       </Show>
+      <Show when={asks() && !props.s.fills}>
+        <p class="num">Asking the agent what fills it</p>
+      </Show>
       <Show when={props.s.turns > 0 && (can(props.s, "context") || can(props.s, "compact"))}>
         <p class="fills-deeds">
-          <Show when={can(props.s, "context")}>
-            <button
-              type="button"
-              class="btn ghost sm"
-              disabled={props.s.running || asks()}
-              onClick={() => void look()}
-            >
-              {asks() ? "Asking the agent" : props.s.fills ? "Look again" : "What fills it"}
-            </button>
-          </Show>
           <Show when={can(props.s, "compact")}>
             <button
               type="button"
@@ -333,6 +387,17 @@ export function MemoryDeeds(props: { s: Session }) {
               onClick={() => void compact(props.s.chat)}
             >
               Compact now
+            </button>
+          </Show>
+          <Show when={can(props.s, "context") && !asks()}>
+            <button
+              type="button"
+              class="btn ghost sm"
+              title="Asks the agent. Its answer stays in the conversation, about 1 k tokens"
+              disabled={props.s.running}
+              onClick={() => void look()}
+            >
+              {props.s.fills ? "Count again" : "What fills it"}
             </button>
           </Show>
         </p>

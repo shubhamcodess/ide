@@ -1104,6 +1104,16 @@ async fn a_full_session_is_compacted_and_tells_what_fills_it() {
         f["groups"][0]["parts"][1],
         json!({ "name": "Messages", "tokens": 40000 })
     );
+    let quiet = json!({ "chat": chat, "quiet": true });
+    let f = call(&k, "ai.chat.context", quiet.clone()).await;
+    assert_eq!(
+        f["groups"].as_array().unwrap().len(),
+        1,
+        "it runs: it is asked"
+    );
+    call(&k, "ai.agent.stop", json!({ "agent": "test" })).await;
+    let f = call(&k, "ai.chat.context", quiet).await;
+    assert!(f.is_null(), "nothing is started only to look");
     let n = steps(&k, chat).await["items"].as_array().unwrap().len();
     assert_eq!(n, all.len(), "the question is not among the steps");
     k.shutdown().await.unwrap();

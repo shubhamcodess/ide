@@ -454,6 +454,14 @@ struct ChatRef {
     chat: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct AskFills {
+    chat: String,
+    /// The person did not ask: nothing is started for it.
+    #[serde(default)]
+    quiet: bool,
+}
+
 #[derive(Debug, Default, Deserialize)]
 struct Watch {
     #[serde(default)]
@@ -3549,7 +3557,15 @@ impl Module for AiModule {
                 Ok(json!({ "ok": true }))
             }
             "ai.chat.context" => {
-                let q: ChatRef = params(p)?;
+                let q: AskFills = params(p)?;
+                if q.quiet {
+                    let runs = inner
+                        .chat_agent(&q.chat)?
+                        .is_some_and(|a| a.peer().alive(ctx) && a.holds(&q.chat));
+                    if !runs || inner.store.need(&q.chat, |c| c.running)? {
+                        return Ok(Value::Null);
+                    }
+                }
                 let told = inner.fills(ctx, &q.chat).await;
                 inner.next_said(ctx, &q.chat);
                 told

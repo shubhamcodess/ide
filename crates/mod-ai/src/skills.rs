@@ -595,16 +595,34 @@ pub(crate) fn lasting_words(told: &mut BTreeMap<String, String>, now: &[Lasting]
     out
 }
 
-/// What an agent is told of the skills it may use, empty for none, and those
+/// Whether an agent lists this skill among its own commands: the same name and
+/// the same first words, as another command may have the name by chance.
+fn has_itself(s: &Skill, commands: &[Value]) -> bool {
+    let start = |t: &str| -> String {
+        let all = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        all.chars().take(60).collect()
+    };
+    let text = |c: &Value, k: &str| c[k].as_str().unwrap_or_default().to_owned();
+    s.from != From::Ide
+        && commands.iter().any(|c| {
+            let name = text(c, "name");
+            name.rsplit(':').next() == Some(s.name.as_str())
+                && start(&text(c, "description")) == start(&s.about)
+        })
+}
+
+/// What an agent is told of the skills it may use: all of them, to see whether
+/// that changed, and those that it does not have itself. Empty for none, and those
 /// that are on for every message.
 pub(crate) async fn told(
     ctx: &ModuleContext,
     vendor: Vendor,
     roots: Vec<PathBuf>,
     here: &BTreeMap<String, bool>,
-) -> (String, Vec<Lasting>) {
+    commands: &[Value],
+) -> (String, String, Vec<Lasting>) {
     if !crate::serve::group_on(ctx, GROUP) {
-        return (String::new(), Vec::new());
+        return (String::new(), String::new(), Vec::new());
     }
     let first = roots.first().cloned().unwrap_or_default();
     let mut all = found(ctx, roots, false).await;
@@ -614,7 +632,9 @@ pub(crate) async fn told(
             .iter()
             .any(|p| s.dir.starts_with(first.join(p)))
     });
-    (lines(&all, TOLD), on)
+    let whole = lines(&all, TOLD);
+    all.retain(|s| !has_itself(s, commands));
+    (whole, lines(&all, TOLD), on)
 }
 
 fn lines(all: &[Skill], most: usize) -> String {
@@ -1393,6 +1413,25 @@ mod tests {
                 !matches!(*name, "git" | "kubernetes")
             );
         }
+    }
+
+    #[test]
+    fn a_skill_the_agent_has_itself_is_known_by_name_and_words() {
+        let dir = tempfile::tempdir().unwrap();
+        put(
+            dir.path(),
+            "pdf",
+            "Anything with PDF files, to read, join, split or make them in all ways",
+        );
+        let mut all = Vec::new();
+        all_in(dir.path(), From::Own, "", None, &mut all);
+        let c = |name: &str, about: &str| vec![json!({ "name": name, "description": about })];
+        let same = "Anything with PDF files, to read, join, split or make them in all ways, longer";
+        assert!(has_itself(&all[0], &c("tools:pdf", same)));
+        assert!(!has_itself(&all[0], &c("pdf", "Prints the page")));
+        assert!(!has_itself(&all[0], &c("docx", same)));
+        all[0].from = From::Ide;
+        assert!(!has_itself(&all[0], &c("pdf", same)), "ours is always told");
     }
 
     fn put(dir: &Path, name: &str, about: &str) -> PathBuf {
