@@ -360,6 +360,7 @@ export const MENUS: { label: string; rows: Row[] }[] = [
           ["agents.open", "Agents", F],
           ["agents.new", "New session", F],
           ["agents.talk", "Talk instead of typing", F],
+          ["voice.steer", "Steer the window by voice", F],
           ["agents.show", "Show or hide", F],
           ["agents.work", "Code beside them", F],
           ["agents.panel", "Session panel", F],

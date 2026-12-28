@@ -9,6 +9,32 @@ use serde::Serialize;
 pub const MOST: usize = 20_000;
 /// So many names are told to the recogniser.
 const TOLD: usize = 350;
+/// Of these so many are folders, when folders are asked for.
+const TOLD_FOLDERS: usize = 120;
+/// Folders every project has: they are words the recogniser knows, and no news.
+const PLAIN_FOLDERS: &[&str] = &[
+    "src",
+    "main",
+    "test",
+    "tests",
+    "java",
+    "kotlin",
+    "resources",
+    "com",
+    "org",
+    "net",
+    "in",
+    "io",
+    "build",
+    "target",
+    "out",
+    "bin",
+    "lib",
+    "docs",
+    "gradle",
+    "wrapper",
+    "assets",
+];
 /// The longest name in words.
 const LONGEST: usize = 6;
 /// Shorter ones are not guessed at.
@@ -37,6 +63,8 @@ pub struct Names {
     by: HashMap<String, Name>,
     /// Names of methods and the like, asked for as they are spoken.
     other: HashMap<String, Option<String>>,
+    /// Folders to tell the recogniser, the ones nearest to the top first.
+    folders: Vec<String>,
 }
 
 fn key(t: &str) -> String {
@@ -81,7 +109,41 @@ impl Names {
         Self {
             by,
             other: HashMap::new(),
+            folders: Vec::new(),
         }
+    }
+
+    /// Also the folders these files lie in, below `roots`: for one who steers
+    /// the window by voice, and names folders as often as files.
+    #[must_use]
+    pub fn with_folders(mut self, roots: &[String]) -> Self {
+        let mut all: HashMap<String, (usize, String)> = HashMap::new();
+        for path in self.by.values().flat_map(|n| &n.paths) {
+            let Some(rel) = roots
+                .iter()
+                .find_map(|r| path.strip_prefix(r.trim_end_matches(['/', '\\'])))
+            else {
+                continue;
+            };
+            let parts: Vec<&str> = rel.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+            let above = parts.len().saturating_sub(1);
+            for (deep, name) in parts.iter().take(above).enumerate() {
+                let k = key(name);
+                if k.len() < 3 || PLAIN_FOLDERS.contains(&k.as_str()) {
+                    continue;
+                }
+                let at = all.entry(k).or_insert_with(|| (deep, (*name).to_owned()));
+                at.0 = at.0.min(deep);
+            }
+        }
+        let mut list: Vec<(usize, String)> = all.into_values().collect();
+        list.sort_unstable();
+        self.folders = list
+            .into_iter()
+            .take(TOLD_FOLDERS)
+            .map(|(_, n)| n)
+            .collect();
+        self
     }
 
     /// The names the recogniser should expect, short paths first: they are
@@ -99,10 +161,13 @@ impl Names {
             all.push((len, &n.text));
         }
         all.sort_unstable();
-        all.into_iter()
-            .take(TOLD)
-            .map(|(_, t)| t.to_owned())
-            .collect()
+        let mut told = self.folders.clone();
+        told.extend(
+            all.into_iter()
+                .take(TOLD - told.len().min(TOLD))
+                .map(|(_, t)| t.to_owned()),
+        );
+        told
     }
 
     /// Words said before or after "method", "class" and the like that may be
@@ -426,5 +491,33 @@ mod tests {
         let t = names().told();
         assert_eq!(t.len(), 3);
         assert!(t.contains(&"OrderService".to_owned()));
+    }
+
+    #[test]
+    fn folders_are_told_when_one_steers() {
+        let n = Names::of(
+            [
+                "/p/microservices/order-service/src/main/java/shop/OrderService.java",
+                "/p/microservices/billing/src/main/kotlin/shop/Tax.kt",
+                "/p/README.md",
+            ]
+            .map(str::to_owned),
+        )
+        .with_folders(&["/p/".to_owned()]);
+        assert_eq!(
+            n.told(),
+            [
+                "microservices",
+                "billing",
+                "order-service",
+                "shop",
+                "OrderService"
+            ]
+        );
+        // What is written into a message is not changed by them.
+        assert_eq!(
+            meant("the micro services", &n, WAYS, true).text,
+            "The micro services"
+        );
     }
 }

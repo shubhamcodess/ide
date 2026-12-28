@@ -19,6 +19,7 @@ import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
 import { arrived, look, remember, setHere } from "./core/places";
 import { loadReview, reviewOf } from "./core/review";
+import { steering } from "./core/steerShown";
 import { groupOf, placeOf } from "./core/tools";
 import { breakEdit, peek, session } from "./editor/debug";
 import { filesChanged, filesTick, gitTick, setActiveFile, suggested, work } from "./editor/state";
@@ -42,6 +43,7 @@ import { Welcome } from "./views/welcome";
 const PHONE = "(max-width: 760px)";
 
 const ReviewBar = lazy(async () => ({ default: (await import("./views/reviewBar")).ReviewBar }));
+const SteerBar = lazy(async () => ({ default: (await import("./views/steerBar")).SteerBar }));
 const Agents = lazy(async () => ({ default: (await import("./views/agents")).Agents }));
 const SettingsPage = lazy(async () => ({ default: (await import("./views/prefs")).Settings }));
 
@@ -242,6 +244,11 @@ export default function App() {
           )}
         </Show>
       </main>
+      <Show when={steering()}>
+        <Suspense>
+          <SteerBar />
+        </Suspense>
+      </Show>
       <StatusLine />
       <Search />
       <Palette />

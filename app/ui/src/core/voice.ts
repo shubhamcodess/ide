@@ -44,7 +44,7 @@ export interface Found {
   said: string;
   lines: [number, number] | null;
 }
-interface Heard {
+export interface Heard {
   text: string;
   files: Found[];
   lines: [number, number] | null;
@@ -61,7 +61,16 @@ export interface Into {
   found: (files: Found[], lines: [number, number] | null) => void;
   /** After a silence, when it is set to send by itself. */
   send: () => void;
+  /** Words the recogniser should expect, besides the names of the project. */
+  expects?: string[];
+  /**
+   * For orders (northstar U7m): told of all that is heard. When it answers, only `keep`
+   * stays of what was said, and `after` is done before more is heard.
+   */
+  heard?: (h: Heard, end: boolean) => { keep: string; after: () => unknown } | undefined;
 }
+/** The boxes of the sessions on screen, by session. */
+export const boxes = new Map<string, () => Into>();
 
 const [state, setState] = createSignal<VoiceState>();
 
@@ -177,7 +186,11 @@ class Talk {
   }
   async begin() {
     // What is said while the model is loaded is kept.
-    const model = call<{ id: number }>("voice.open", { roots: this.into.roots }, 60_000);
+    const model = call<{ id: number }>(
+      "voice.open",
+      { roots: this.into.roots, expects: this.into.expects },
+      60_000,
+    );
     model.catch(() => undefined);
     if (!navigator.mediaDevices?.getUserMedia)
       throw new Error("This window cannot use a microphone.");
@@ -223,6 +236,14 @@ class Talk {
     this.id = (await model).id;
     this.pump();
   }
+  /** What is said from now on goes somewhere else. */
+  turnTo(into: Into) {
+    this.into = into;
+    this.files.clear();
+    this.last = undefined;
+    this.base();
+    this.fresh = true;
+  }
   private pump() {
     if (this.turn || this.id === undefined || this.gone) return;
     const n = this.waits.reduce((a, w) => a + w.length, 0);
@@ -267,6 +288,16 @@ class Talk {
       this.wrote = now.text;
       this.into.write(now.text, now.at);
     }
+    if (this.into.heard) {
+      const did = this.into.heard(h, end);
+      if (!did) return;
+      const left = join(this.before, did.keep, this.after);
+      this.into.write(left.text, left.at);
+      this.base();
+      this.fresh = true;
+      await did.after();
+      return;
+    }
     const rest = voiceSet().send_after;
     if (!end && rest > 0 && h.text && h.quiet_ms >= rest * 1000)
       void finish().then(() => this.into.send());
@@ -298,7 +329,21 @@ class Talk {
 let now: Talk | undefined;
 let ending: Promise<void> | undefined;
 
+/** While one steers, the button in a box says where one writes now. */
+let steers: ((into: Into) => void) | undefined;
+export const setSteers = (f: typeof steers) => {
+  steers = f;
+};
+/** The microphone stays open and what is said goes elsewhere; false when it is closed. */
+export function turnTo(into: Into): boolean {
+  if (!now) return false;
+  now.turnTo(into);
+  setTalking(into.id);
+  return true;
+}
+
 export async function begin(into: Into) {
+  if (now && steers) return steers(into);
   if (now || beginning()) return;
   setBeginning(true);
   readyToSound();

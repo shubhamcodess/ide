@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Record the orders</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.5 -apple-system, system-ui, sans-serif; }
+  body { max-width: 720px; margin: 48px auto; padding: 0 24px; }
+  label { margin-right: 20px; }
+  input, select, button { font: inherit; padding: 4px 10px; }
+  #read { font-size: 30px; line-height: 1.3; min-height: 80px; margin: 36px 0 12px; }
+  #state { min-height: 24px; }
+  #state.on { color: #c33; font-weight: 600; }
+  meter { width: 240px; }
+  hr { margin: 36px 0; border: 0; border-top: 1px solid #8884; }
+</style>
+<h1>Record the orders</h1>
+<p>Read each line as you would say it to a colleague. The sound stays on this computer, in the folder <code>.trial/said</code>.</p>
+<p>
+  <label>Your name <input id="who" size="10" value="me" pattern="[a-z0-9]+"></label>
+  <label>Room <select id="room"><option>quiet</option><option>noisy</option></select></label>
+  <span id="count"></span>
+</p>
+<p id="read"></p>
+<p id="state">Press Space, read the line, press Space again.</p>
+<p><meter id="loud" max="0.3"></meter></p>
+<p>
+  <button id="go">Record (Space)</button>
+  <button id="play" disabled>Hear it (P)</button>
+  <button id="back">Previous (←)</button>
+  <button id="next">Next (→)</button>
+</p>
+<hr>
+<p>Afterwards, if you like: ordinary talk, such as a call or thinking aloud, for up to 30 minutes. It shows how often an order is heard where none was given.</p>
+<p><button id="talk">Record ordinary talk</button></p>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+let orders = [], have = new Set(), at = 0, ctx, node, parts = null, id = "", last = null, busy = false;
+const place = () => `who=${encodeURIComponent($("who").value)}&room=${$("room").value}`;
+async function load() {
+  const r = await fetch(`/orders?${place()}`);
+  if (!r.ok) return ($("state").textContent = "The name takes small letters and numbers only.");
+  const j = await r.json();
+  orders = j.orders; have = new Set(j.have);
+  at = Math.max(0, orders.findIndex((o) => !have.has(o.id)));
+  show();
+}
+function show() {
+  const o = orders[at];
+  $("read").textContent = o ? o.read : "";
+  $("count").textContent = `${orders.filter((o) => have.has(o.id)).length} of ${orders.length} recorded, this is ${at + 1}`;
+  $("play").disabled = true; last = null;
+}
+const worklet = `registerProcessor("ear", class extends AudioWorkletProcessor {
+  process(i) { if (i[0][0]) this.port.postMessage(i[0][0].slice()); return true; } });`;
+async function open() {
+  // As the app opens it.
+  const mic = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  ctx = new AudioContext({ sampleRate: 16000 });
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([worklet], { type: "text/javascript" })));
+  node = new AudioWorkletNode(ctx, "ear", { numberOfOutputs: 0 });
+  node.port.onmessage = (e) => {
+    $("loud").value = Math.max(...e.data.map(Math.abs));
+    parts?.push(e.data);
+  };
+  ctx.createMediaStreamSource(mic).connect(node);
+}
+function wav(list) {
+  const n = list.reduce((a, p) => a + p.length, 0);
+  const v = new DataView(new ArrayBuffer(44 + n * 2));
+  const word = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  word(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); word(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  word(36, "data"); v.setUint32(40, n * 2, true);
+  let o = 44;
+  for (const p of list) for (const x of p) { v.setInt16(o, Math.max(-1, Math.min(1, x)) * 32767, true); o += 2; }
+  return new Blob([v], { type: "audio/wav" });
+}
+async function flip(what) {
+  if (busy) return;
+  busy = true;
+  try {
+    if (!ctx) await open();
+    if (!parts) {
+      id = what; parts = [];
+      $("state").textContent = "Recording"; $("state").className = "on";
+      return;
+    }
+    // A moment more, so that the last word is whole.
+    await new Promise((r) => setTimeout(r, 400));
+    const got = wav(parts); parts = null;
+    $("state").className = "";
+    const r = await fetch(`/save?${place()}&id=${id}`, { method: "POST", body: got });
+    if (!r.ok) return ($("state").textContent = "It could not be saved.");
+    have.add(id);
+    if (id !== "talk" && at < orders.length - 1) at++;
+    show();
+    last = got; $("play").disabled = false;
+    $("state").textContent = have.size >= orders.length ? "All are recorded. Now run npm run trial:score." : "Saved. The next line is ready.";
+  } catch (e) {
+    parts = null; $("state").className = ""; $("state").textContent = `The microphone does not start: ${e.message}`;
+  } finally { busy = false; }
+}
+const step = (n) => { if (!parts) { at = Math.max(0, Math.min(orders.length - 1, at + n)); show(); } };
+const play = () => last && new Audio(URL.createObjectURL(last)).play();
+$("go").onclick = () => flip(orders[at].id);
+$("talk").onclick = () => flip("talk");
+$("play").onclick = play;
+$("back").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("who").onchange = $("room").onchange = load;
+addEventListener("keydown", (e) => {
+  if (e.target.matches("input, select") || e.repeat) return;
+  const f = { Space: () => flip(parts ? id : orders[at].id), ArrowLeft: () => step(-1), ArrowRight: () => step(1), KeyP: play }[e.code];
+  if (f) { e.preventDefault(); document.activeElement?.blur(); f(); }
+});
+load();
+</script>
+</html>

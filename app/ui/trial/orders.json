@@ -1,0 +1,533 @@
+{
+ "files": [
+  "README.md",
+  "docker-compose.yml",
+  "docs/architecture.md",
+  "docs/release-notes.md",
+  "scripts/start-local.sh",
+  "libraries/common-events/pom.xml",
+  "libraries/common-events/src/main/java/shop/events/PaymentReceived.java",
+  "libraries/common-events/src/main/java/shop/events/OrderPlaced.java",
+  "microservices/order-service/pom.xml",
+  "microservices/order-service/Dockerfile",
+  "microservices/order-service/src/main/resources/application.yaml",
+  "microservices/order-service/src/main/resources/logback.xml",
+  "microservices/order-service/src/main/java/shop/order/OrderService.java",
+  "microservices/order-service/src/main/java/shop/order/OrderController.java",
+  "microservices/order-service/src/main/java/shop/order/OrderRepository.java",
+  "microservices/order-service/src/main/java/shop/order/OrderMapper.java",
+  "microservices/order-service/src/main/java/shop/order/DiscountCalculator.java",
+  "microservices/order-service/src/main/java/shop/order/OrderApplication.java",
+  "microservices/order-service/src/test/java/shop/order/OrderServiceTest.java",
+  "microservices/billing/build.gradle.kts",
+  "microservices/billing/src/main/resources/application.yaml",
+  "microservices/billing/src/main/kotlin/shop/billing/InvoiceRepository.kt",
+  "microservices/billing/src/main/kotlin/shop/billing/InvoiceService.kt",
+  "microservices/billing/src/main/kotlin/shop/billing/TaxRules.kt",
+  "microservices/billing/src/main/kotlin/shop/billing/RefundHandler.kt",
+  "microservices/billing/src/main/kotlin/shop/billing/BillingConfiguration.kt",
+  "microservices/billing/src/test/kotlin/shop/billing/RefundHandlerTest.kt",
+  "microservices/warehouse/pom.xml",
+  "microservices/warehouse/src/main/java/shop/warehouse/StockLevel.java",
+  "microservices/warehouse/src/main/java/shop/warehouse/WarehouseController.java",
+  "microservices/warehouse/src/main/java/shop/warehouse/ShipmentPlanner.java",
+  "microservices/warehouse/src/main/java/shop/warehouse/KafkaStockListener.java",
+  "microservices/customer-profile/build.gradle.kts",
+  "microservices/customer-profile/src/main/kotlin/shop/customer/CustomerProfile.kt",
+  "microservices/customer-profile/src/main/kotlin/shop/customer/AddressValidator.kt",
+  "microservices/customer-profile/src/main/kotlin/shop/customer/LoyaltyPoints.kt"
+ ],
+ "orders": [
+  {
+   "id": "01",
+   "read": "Open the files panel.",
+   "want": [
+    "panel files"
+   ]
+  },
+  {
+   "id": "02",
+   "read": "Show the terminal.",
+   "want": [
+    "panel terminal"
+   ]
+  },
+  {
+   "id": "03",
+   "read": "Close the terminal.",
+   "want": [
+    "hide terminal"
+   ]
+  },
+  {
+   "id": "04",
+   "read": "Open the problems panel.",
+   "want": [
+    "panel problems"
+   ]
+  },
+  {
+   "id": "05",
+   "read": "Show the structure.",
+   "want": [
+    "panel structure"
+   ]
+  },
+  {
+   "id": "06",
+   "read": "Open the git changes.",
+   "want": [
+    "panel changes"
+   ]
+  },
+  {
+   "id": "07",
+   "read": "Scroll down.",
+   "want": [
+    "scroll down"
+   ]
+  },
+  {
+   "id": "08",
+   "read": "Scroll up a little.",
+   "want": [
+    "scroll up"
+   ]
+  },
+  {
+   "id": "09",
+   "read": "Scroll to the bottom.",
+   "want": [
+    "scroll bottom"
+   ]
+  },
+  {
+   "id": "10",
+   "read": "Go to the top.",
+   "want": [
+    "scroll top"
+   ]
+  },
+  {
+   "id": "11",
+   "read": "Scroll the files down.",
+   "want": [
+    "scroll files down"
+   ]
+  },
+  {
+   "id": "12",
+   "read": "Go to line thirty.",
+   "want": [
+    "line 30"
+   ]
+  },
+  {
+   "id": "13",
+   "read": "Go to line one hundred and five.",
+   "want": [
+    "line 105"
+   ]
+  },
+  {
+   "id": "14",
+   "read": "Line forty two.",
+   "want": [
+    "line 42"
+   ]
+  },
+  {
+   "id": "15",
+   "read": "Jump to line two hundred eighteen.",
+   "want": [
+    "line 218"
+   ]
+  },
+  {
+   "id": "16",
+   "read": "Go back.",
+   "want": [
+    "back"
+   ]
+  },
+  {
+   "id": "17",
+   "read": "Go forward.",
+   "want": [
+    "forward"
+   ]
+  },
+  {
+   "id": "18",
+   "read": "Undo that.",
+   "want": [
+    "undo"
+   ]
+  },
+  {
+   "id": "19",
+   "read": "Go to the microservices folder.",
+   "want": [
+    "folder microservices"
+   ]
+  },
+  {
+   "id": "20",
+   "read": "Expand it.",
+   "want": [
+    "expand microservices"
+   ],
+   "at": {
+    "on": "microservices"
+   }
+  },
+  {
+   "id": "21",
+   "read": "Expand the billing folder.",
+   "want": [
+    "expand microservices/billing"
+   ],
+   "at": {
+    "open": [
+     "microservices"
+    ]
+   }
+  },
+  {
+   "id": "22",
+   "read": "Collapse the microservices folder.",
+   "want": [
+    "collapse microservices"
+   ],
+   "at": {
+    "open": [
+     "microservices"
+    ]
+   }
+  },
+  {
+   "id": "23",
+   "read": "Open the warehouse folder.",
+   "want": [
+    "expand microservices/warehouse"
+   ],
+   "at": {
+    "open": [
+     "microservices"
+    ]
+   }
+  },
+  {
+   "id": "24",
+   "read": "Go to the customer profile folder.",
+   "want": [
+    "folder microservices/customer-profile"
+   ],
+   "at": {
+    "open": [
+     "microservices"
+    ]
+   }
+  },
+  {
+   "id": "25",
+   "read": "Expand the libraries folder.",
+   "want": [
+    "expand libraries"
+   ]
+  },
+  {
+   "id": "26",
+   "read": "Collapse it.",
+   "want": [
+    "collapse docs"
+   ],
+   "at": {
+    "open": [
+     "docs"
+    ],
+    "on": "docs"
+   }
+  },
+  {
+   "id": "27",
+   "read": "Open order service.",
+   "want": [
+    "file microservices/order-service/src/main/java/shop/order/OrderService.java"
+   ]
+  },
+  {
+   "id": "28",
+   "read": "Open the order controller.",
+   "want": [
+    "file microservices/order-service/src/main/java/shop/order/OrderController.java"
+   ]
+  },
+  {
+   "id": "29",
+   "read": "Open invoice repository.",
+   "want": [
+    "file microservices/billing/src/main/kotlin/shop/billing/InvoiceRepository.kt"
+   ]
+  },
+  {
+   "id": "30",
+   "read": "Go to the discount calculator class.",
+   "want": [
+    "file microservices/order-service/src/main/java/shop/order/DiscountCalculator.java"
+   ]
+  },
+  {
+   "id": "31",
+   "read": "Open refund handler.",
+   "want": [
+    "file microservices/billing/src/main/kotlin/shop/billing/RefundHandler.kt"
+   ]
+  },
+  {
+   "id": "32",
+   "read": "Show the tax rules file.",
+   "want": [
+    "file microservices/billing/src/main/kotlin/shop/billing/TaxRules.kt"
+   ]
+  },
+  {
+   "id": "33",
+   "read": "Open the warehouse controller.",
+   "want": [
+    "file microservices/warehouse/src/main/java/shop/warehouse/WarehouseController.java"
+   ]
+  },
+  {
+   "id": "34",
+   "read": "Open Kafka stock listener.",
+   "want": [
+    "file microservices/warehouse/src/main/java/shop/warehouse/KafkaStockListener.java"
+   ]
+  },
+  {
+   "id": "35",
+   "read": "Open shipment planner.",
+   "want": [
+    "file microservices/warehouse/src/main/java/shop/warehouse/ShipmentPlanner.java"
+   ]
+  },
+  {
+   "id": "36",
+   "read": "Open the address validator.",
+   "want": [
+    "file microservices/customer-profile/src/main/kotlin/shop/customer/AddressValidator.kt"
+   ]
+  },
+  {
+   "id": "37",
+   "read": "Open the class loyalty points.",
+   "want": [
+    "file microservices/customer-profile/src/main/kotlin/shop/customer/LoyaltyPoints.kt"
+   ]
+  },
+  {
+   "id": "38",
+   "read": "Open order repository dot java.",
+   "want": [
+    "file microservices/order-service/src/main/java/shop/order/OrderRepository.java"
+   ]
+  },
+  {
+   "id": "39",
+   "read": "Open the order service test.",
+   "want": [
+    "file microservices/order-service/src/test/java/shop/order/OrderServiceTest.java"
+   ]
+  },
+  {
+   "id": "40",
+   "read": "Open the Kotlin file billing configuration.",
+   "want": [
+    "file microservices/billing/src/main/kotlin/shop/billing/BillingConfiguration.kt"
+   ]
+  },
+  {
+   "id": "41",
+   "read": "Open payment received.",
+   "want": [
+    "file libraries/common-events/src/main/java/shop/events/PaymentReceived.java"
+   ]
+  },
+  {
+   "id": "42",
+   "read": "Open the application yaml in the billing folder.",
+   "want": [
+    "file microservices/billing/src/main/resources/application.yaml"
+   ]
+  },
+  {
+   "id": "43",
+   "read": "Open docker compose.",
+   "want": [
+    "file docker-compose.yml"
+   ]
+  },
+  {
+   "id": "44",
+   "read": "Open the architecture file.",
+   "want": [
+    "file docs/architecture.md"
+   ]
+  },
+  {
+   "id": "45",
+   "read": "Go to stock level.",
+   "want": [
+    "file microservices/warehouse/src/main/java/shop/warehouse/StockLevel.java"
+   ]
+  },
+  {
+   "id": "46",
+   "read": "Open this Kotlin file.",
+   "want": [
+    "file microservices/billing/src/main/kotlin/shop/billing/TaxRules.kt"
+   ],
+   "at": {
+    "open": [
+     "microservices",
+     "microservices/billing",
+     "microservices/billing/src",
+     "microservices/billing/src/main",
+     "microservices/billing/src/main/kotlin",
+     "microservices/billing/src/main/kotlin/shop",
+     "microservices/billing/src/main/kotlin/shop/billing"
+    ],
+    "on": "microservices/billing/src/main/kotlin/shop/billing/TaxRules.kt"
+   }
+  },
+  {
+   "id": "47",
+   "read": "Open the agent panel.",
+   "want": [
+    "agent"
+   ]
+  },
+  {
+   "id": "48",
+   "read": "Click the mic.",
+   "want": [
+    "talk"
+   ]
+  },
+  {
+   "id": "49",
+   "read": "Send.",
+   "want": [
+    "send"
+   ]
+  },
+  {
+   "id": "50",
+   "read": "Search for refund.",
+   "want": [
+    "find refund"
+   ]
+  },
+  {
+   "id": "51",
+   "read": "Number two.",
+   "want": [
+    "pick microservices/order-service/src/main/java/shop/order/OrderMapper.java"
+   ],
+   "at": {
+    "open": [
+     "microservices",
+     "microservices/order-service",
+     "microservices/order-service/src",
+     "microservices/order-service/src/main",
+     "microservices/order-service/src/main/java",
+     "microservices/order-service/src/main/java/shop",
+     "microservices/order-service/src/main/java/shop/order"
+    ],
+    "choices": [
+     "microservices/order-service/src/main/java/shop/order/OrderService.java",
+     "microservices/order-service/src/main/java/shop/order/OrderMapper.java"
+    ]
+   }
+  },
+  {
+   "id": "52",
+   "read": "Open the files panel, then scroll down.",
+   "want": [
+    "panel files",
+    "scroll down"
+   ]
+  },
+  {
+   "id": "53",
+   "read": "Go to the microservices folder and expand it.",
+   "want": [
+    "folder microservices",
+    "expand microservices"
+   ]
+  },
+  {
+   "id": "54",
+   "read": "Open order service and go to line thirty.",
+   "want": [
+    "file microservices/order-service/src/main/java/shop/order/OrderService.java",
+    "line 30"
+   ]
+  },
+  {
+   "id": "55",
+   "read": "Open the agent panel and click the mic.",
+   "want": [
+    "agent",
+    "talk"
+   ]
+  },
+  {
+   "id": "56",
+   "read": "Expand billing and open the invoice service.",
+   "want": [
+    "expand microservices/billing",
+    "file microservices/billing/src/main/kotlin/shop/billing/InvoiceService.kt"
+   ],
+   "at": {
+    "open": [
+     "microservices"
+    ]
+   }
+  },
+  {
+   "id": "57",
+   "read": "Open refund handler, go to line twelve.",
+   "want": [
+    "file microservices/billing/src/main/kotlin/shop/billing/RefundHandler.kt",
+    "line 12"
+   ]
+  },
+  {
+   "id": "58",
+   "read": "Go back and scroll to the top.",
+   "want": [
+    "back",
+    "scroll top"
+   ]
+  },
+  {
+   "id": "59",
+   "read": "Close the terminal and open order mapper.",
+   "want": [
+    "hide terminal",
+    "file microservices/order-service/src/main/java/shop/order/OrderMapper.java"
+   ]
+  },
+  {
+   "id": "60",
+   "read": "Go to the libraries folder, expand it, scroll down.",
+   "want": [
+    "folder libraries",
+    "expand libraries",
+    "scroll down"
+   ]
+  }
+ ]
+}

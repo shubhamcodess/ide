@@ -51,6 +51,12 @@ export const agentCommands: Command[] = [
     run: () => void agents().then(async (a) => (await import("./voice")).byKey(a.openAgents)),
   },
   {
+    id: "voice.steer",
+    title: "Steer the window by voice: begin or end",
+    category: "Voice",
+    run: () => void import("./steer").then((s) => s.byKey()),
+  },
+  {
     id: "agents.show",
     title: "Show or hide the agents",
     category: AGENTS,

@@ -333,6 +333,10 @@ export interface TreeHere {
   /** Opens every folder below one ("" for all), or closes them. */
   expand: (dir: string) => Promise<void>;
   collapse: (dir: string) => void;
+  /** Opens or closes this folder alone, and chooses it. */
+  fold: (dir: string, open: boolean) => Promise<void>;
+  /** Every row, from the top down. */
+  rows: () => { path: string; dir: boolean; open: boolean }[];
 }
 let shown: TreeHere | null = null;
 export const setTreeHere = (t: TreeHere | null) => {

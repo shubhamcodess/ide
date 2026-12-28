@@ -4,7 +4,7 @@
 //!
 //! - `voice.state`: what is there, what is chosen, what is being fetched
 //! - `voice.get {id}`, `voice.halt`, `voice.remove {id}`: models
-//! - `voice.open {roots}`, `voice.hear {id, pcm?, end?, fresh?}`, `voice.shut {id}`
+//! - `voice.open {roots, expects?}`, `voice.hear {id, pcm?, end?, fresh?}`, `voice.shut {id}`
 //! - `voice.pieces {text}`, `voice.say {text}`: reading aloud
 //!
 //! Nothing runs until one talks. The model is held by a process of its own
@@ -61,6 +61,8 @@ const READ_MEMORY: u64 = 2 << 30;
 /// The helper answers in well under a second; a cold disk takes longer.
 const PATIENCE: Duration = Duration::from_secs(30);
 const HELPER: &str = "listen";
+/// So many words of its orders a window may tell the recogniser.
+const EXPECTS: usize = 40;
 /// The longest piece that is read at once.
 const MOST_LETTERS: usize = 1200;
 
@@ -82,6 +84,9 @@ struct Id {
 struct Open {
     #[serde(default)]
     roots: Vec<String>,
+    /// One steers the window: words of its orders. Folders are told as well then.
+    #[serde(default)]
+    expects: Option<Vec<String>>,
 }
 #[derive(Debug, Deserialize)]
 struct HearParams {
@@ -414,12 +419,16 @@ impl Inner {
         if let Some(t) = c.trouble {
             return Err(fail(t));
         }
-        let names = if flag(ctx, "voice.listen.names") && !q.roots.is_empty() {
+        let mut names = if flag(ctx, "voice.listen.names") && !q.roots.is_empty() {
             names_of(ctx, &q.roots).await
         } else {
             Names::default()
         };
+        if q.expects.is_some() {
+            names = names.with_folders(&q.roots);
+        }
         let mut words = names.told();
+        words.extend(q.expects.into_iter().flatten().take(EXPECTS));
         words.extend(tidy::TERMS.iter().map(|t| (*t).to_owned()));
         let language = if c.english {
             "en".to_owned()

@@ -4,3 +4,6 @@
 
 # Local development daemon home (app/ui dev server reads its run/api.json)
 .dev-home/
+
+# The voice trial: recordings of a person and what came of them stay on this computer
+.trial/

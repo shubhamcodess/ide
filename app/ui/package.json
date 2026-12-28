@@ -11,7 +11,9 @@
     "lint": "biome check src",
     "daemon": "cargo run -p daemon -- --home ../../.dev-home",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "trial:record": "node trial/record.mjs",
+    "trial:score": "node trial/score.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

@@ -8,6 +8,7 @@ import { openWeb } from "../core/os";
 import {
   begin,
   beginning,
+  boxes,
   cancel,
   finish,
   get,
@@ -33,6 +34,12 @@ export function MicButton(props: { into: () => Into; chat: string }) {
   let was: string | undefined;
   const here = () => talking() === props.chat;
   const flip = () => (here() ? void finish() : void begin(props.into()));
+  createEffect(() => {
+    const id = props.chat;
+    const into = props.into;
+    boxes.set(id, into);
+    onCleanup(() => boxes.get(id) === into && boxes.delete(id));
+  });
   createEffect(
     on(keyTick, (n) => {
       if (n && props.chat === chosen() && !talking()) void begin(props.into());

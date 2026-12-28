@@ -550,6 +550,17 @@ export function FileTree(props: { root: string }) {
           if (open[p] && p !== dir && (!dir || p.startsWith(`${dir}/`))) setOpen(p, false);
         if (dir) setOpen(dir, false);
       }),
+    fold: async (dir: string, to: boolean) => {
+      await reveal(dir);
+      // Packages that share a row: the row is that of the last of them.
+      const at = rows().findIndex((r) => r.dir && (r.path === dir || r.path.startsWith(`${dir}/`)));
+      const r = rows()[at];
+      if (!r) return;
+      move(at);
+      if (to) await load(r.path);
+      setOpen(r.path, to);
+    },
+    rows: () => rows().map((r) => ({ path: r.path, dir: r.dir, open: r.dir && !!open[r.path] })),
   };
   setTreeHere(here);
   onCleanup(() => clearTreeHere(here));
