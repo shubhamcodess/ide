@@ -57,6 +57,10 @@ the product owner's own list.
 
 **Status and motion**
 - No pulsing, blinking, bouncing or looping animation. A status never moves on its own.
+  One exception, asked for by the product owner (2026-12-28): our own sign of an agent at work
+  (`atWork.tsx`), a caret between two brackets that does what the agent does. It stands once,
+  at the end of the running answer, and nowhere else; it moves only by transform and opacity
+  and stands still with reduced motion.
 - No decorative status dots or "live" dots. State is a word, coloured when it matters
   (`running`, `failed`, `frozen`). A coloured glyph is allowed only where a glyph *is* the
   state in a dense column (test pass/fail), and it is square.

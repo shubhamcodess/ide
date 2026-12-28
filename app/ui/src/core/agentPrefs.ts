@@ -91,6 +91,27 @@ export function readSuggest(read: (key: string) => unknown) {
   setSuggestPause(rest >= 100 && rest <= 10_000 ? rest : 400);
 }
 
+/** Talking and reading aloud, as the page needs it; the rest is read by the daemon. */
+export const [voiceSet, setVoiceSet] = createSignal({
+  on: true,
+  microphone: "",
+  /** Seconds of silence after which it is sent; 0 for never. */
+  send_after: 0,
+  speed: 1,
+});
+export function readVoice(read: (key: string) => unknown) {
+  const num = (k: string, or: number, least: number, most: number) => {
+    const n = Number(read(k) ?? or);
+    return n >= least && n <= most ? n : or;
+  };
+  setVoiceSet({
+    on: read("voice.on") !== false,
+    microphone: String(read("voice.listen.microphone") ?? ""),
+    send_after: num("voice.listen.send_after", 0, 0, 60),
+    speed: num("voice.read.speed", 1, 0.5, 2),
+  });
+}
+
 const AWAKE = "ai.sessions.awake";
 export async function saveAwake(on: boolean) {
   setAwake(on);
@@ -120,6 +141,7 @@ export const loadAgentPrefs = (read: (key: string) => unknown) => {
   setTermOutput(read("ai.terminal.output") !== false);
   setTeamsOn(read("ai.tools.enabled") !== false && read("ai.tools.swarm") !== "off");
   readSuggest(read);
+  readVoice(read);
   // Sessions of before may have left changes to look at, or still be at work.
   if (localStorage.getItem(USED))
     setTimeout(() => void import("./agents").then((a) => a.look()), 1500);

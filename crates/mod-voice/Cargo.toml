@@ -1,0 +1,33 @@
+[package]
+name = "mod-voice"
+description = "Built-in module for the voice: what one says becomes text and what is written is read aloud, both on this computer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+core-fetch.workspace = true
+core-product.workspace = true
+# Opens the engine that was downloaded; nothing of it is part of the program.
+libloading = "0.8"
+mod-toolchains.workspace = true
+plugin-sdk.workspace = true
+regex.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+core-kernel = { path = "../core-kernel" }
+core-secrets.workspace = true
+core-settings.workspace = true
+mod-index.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

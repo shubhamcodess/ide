@@ -195,6 +195,7 @@ async fn run(args: Args) -> Result<(), String> {
     let (mcp, mcp_projectors) = mod_mcp::McpModule::bundle();
     config.modules.push(mcp);
     config.projectors.extend(mcp_projectors);
+    config.modules.push(mod_voice::VoiceModule::bundle());
     let kernel = Kernel::start(config).await.map_err(|e| e.to_string())?;
     if let Some(ep) = kernel.endpoint() {
         tracing::info!(url = %ep.url, file = %kernel.endpoint_path().display(), "API listening");
@@ -214,6 +215,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         None => {}
+    }
+    if let Some(code) = mod_voice::helper::asked() {
+        return code;
     }
     if let Some(code) = bridge::asked() {
         return code;

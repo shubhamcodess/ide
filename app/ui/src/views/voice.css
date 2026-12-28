@@ -1,0 +1,56 @@
+/* Talking: the button in the box, and the row that offers the model. */
+.say-mic {
+  position: relative;
+}
+.say-mic.on {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  width: 34px;
+  justify-content: center;
+  border-radius: 7px;
+  background: var(--c-control);
+  color: var(--c-accent);
+}
+.mic-bar {
+  width: 2px;
+  height: 14px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: scaleY(var(--tall, 0.15));
+  transition: transform 90ms linear;
+}
+.say-voice > .icon {
+  color: var(--c-fg-2);
+}
+.say-voice progress {
+  width: 96px;
+  height: 4px;
+  appearance: none;
+  border: 0;
+  border-radius: 2px;
+  background: var(--c-control);
+  overflow: hidden;
+}
+.say-voice progress::-webkit-progress-bar {
+  background: var(--c-control);
+}
+.say-voice progress::-webkit-progress-value {
+  background: var(--c-accent);
+}
+.reads-now {
+  color: var(--c-accent);
+}
+.voice-path {
+  width: 260px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-bar {
+    transition: none;
+  }
+}
+.voice-get {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+}

@@ -25,6 +25,7 @@ mod-moves = { path = "../../crates/mod-moves" }
 mod-spring = { path = "../../crates/mod-spring" }
 mod-access = { path = "../../crates/mod-access" }
 mod-pulls = { path = "../../crates/mod-pulls" }
+mod-voice = { path = "../../crates/mod-voice" }
 mod-shapes = { path = "../../crates/mod-shapes" }
 mod-tests = { path = "../../crates/mod-tests" }
 mod-git = { path = "../../crates/mod-git" }

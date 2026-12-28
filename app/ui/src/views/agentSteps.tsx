@@ -65,6 +65,7 @@ import { SendButton, TalkBox, WordsField } from "./agentTalk";
 import { CommandOut } from "./agentTerminal";
 import { PersonWords, PieceChip, SentPicture } from "./agentWith";
 import { fileKind } from "./fileKinds";
+import { ReadButton } from "./voice";
 import "../kit/diff.css";
 
 export const web = (url: string) =>
@@ -330,6 +331,7 @@ function Foot(props: { e: End; chat: string; last: boolean }) {
         </Show>
         <Show when={props.e.words}>
           <CopyButton words={props.e.words} what="Copy the answer" />
+          <ReadButton name={`${props.chat} ${props.e.n}`} words={props.e.words} chat={props.chat} />
         </Show>
         <Show when={props.e.asked}>
           {(q) => (

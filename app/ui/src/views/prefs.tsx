@@ -92,6 +92,7 @@ import { AgentsPage } from "./agentsPage";
 import { KeysPage } from "./keys";
 import { TemplatesPage } from "./templatesPage";
 import { ToolsPage } from "./toolsPage";
+import { VoicePage } from "./voicePage";
 
 type Tree = Record<string, unknown>;
 
@@ -156,6 +157,7 @@ const SECTIONS = [
   "Appearance",
   "Tools",
   "Agents",
+  "Voice",
   "MCP servers",
   "Editor",
   "Templates",
@@ -763,7 +765,8 @@ export function Settings() {
 
   const mcp = () => section() === "MCP servers" && !query();
   const ownPage = () =>
-    !query() && ["Accounts", "Agents", "MCP servers", "Templates", "Tools"].includes(section());
+    !query() &&
+    ["Accounts", "Agents", "MCP servers", "Templates", "Tools", "Voice"].includes(section());
   const rows = createMemo(() => {
     const q = query().trim().toLowerCase();
     const all = [...known, ...advanced()];
@@ -816,6 +819,9 @@ export function Settings() {
           </Show>
           <Show when={section() === "Agents" && !query()}>
             <AgentsPage locked={isLocked} read={effective} again={() => void refetch()} />
+          </Show>
+          <Show when={section() === "Voice" && !query()}>
+            <VoicePage locked={isLocked} read={effective} again={() => void refetch()} />
           </Show>
           <Show when={section() === "Templates" && !query()}>
             <TemplatesPage locked={isLocked("editor.templates")} />

@@ -25,6 +25,7 @@ import {
   droppedPieces,
   filePiece,
   methodHere,
+  spokenPiece,
   symbolPiece,
 } from "../core/agentPieces";
 import { agentPrefs, logs, teamsOn } from "../core/agentPrefs";
@@ -69,7 +70,7 @@ import { anewAt, closed, closeNear, type Near, nearing, sayWhen, used } from "..
 import { readFiles } from "../core/attach";
 import { openSettings } from "../core/commands";
 import { dropTarget } from "../core/drag";
-import { isMac } from "../core/keymap";
+import { isMac, keyFor, strokeOf } from "../core/keymap";
 import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { openWeb, pickFolder } from "../core/os";
@@ -91,6 +92,7 @@ import {
   watchSkills,
 } from "../core/skills";
 import { partOf, setLeads } from "../core/swarm";
+import { finish, type Into, talking } from "../core/voice";
 import { cursor } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
@@ -104,6 +106,7 @@ import { fileKind } from "./fileKinds";
 import { GitSteps } from "./gitSteps";
 import { SkillFiles } from "./skillFiles";
 import { SwarmPlan } from "./swarm";
+import { MicButton, VoiceOffer } from "./voice";
 
 /** What the agent wants to do, and the answers it takes. */
 export function Question(props: { q: Asked; chat: string; agent: string }) {
@@ -254,7 +257,8 @@ export function WordsField(props: {
         props.files(list);
       }}
       onKeyDown={(e) => {
-        e.stopPropagation();
+        // Talking begins and ends from here too.
+        if (strokeOf(e) !== keyFor("agents.talk")) e.stopPropagation();
         const mod = e.metaKey || e.ctrlKey;
         const field = e.currentTarget;
         const before = field.value.slice(0, field.selectionStart);
@@ -428,10 +432,14 @@ export function Talk(props: { s?: Session }) {
       if (n && id() === chosen()) focus();
     }),
   );
-  const off = () => !draft().text.trim() || sending() || nobody();
+  const talks = () => talking() === id();
+  const off = () => (!draft().text.trim() && !talks()) || sending() || nobody();
   const go = async () => {
     if (off()) return;
     setSending(true);
+    // The last words are still on their way.
+    if (talks()) await finish();
+    if (!draft().text.trim()) return void setSending(false);
     if (/^\/[a-z0-9]/.test(draft().text.trim())) {
       const there = (await skillsFor(roots())).map((s) => s.name);
       const t = typedSkill(
@@ -478,6 +486,42 @@ export function Talk(props: { s?: Session }) {
     const a = agent();
     if (c && a) wantIt(a.id, root(), c, value);
   };
+  /** Where what one says goes. */
+  const into = (): Into => {
+    const at = id();
+    return {
+      id: at,
+      roots: roots(),
+      read: () => {
+        const text = draftOf(at).text;
+        const mine = document.activeElement === field && field?.value === text ? field : null;
+        return {
+          text,
+          from: mine ? mine.selectionStart : text.length,
+          to: mine ? mine.selectionEnd : text.length,
+        };
+      },
+      write: (text, caret) => {
+        setDraft(at, { text });
+        if (field?.value !== text || id() !== at) return;
+        field.focus({ preventScroll: true });
+        field.setSelectionRange(caret, caret);
+        field.scrollTop = field.scrollHeight;
+      },
+      found: (files, lines) => {
+        const open = fileHere();
+        const list = files.map((f) => ({ path: f.path, lines: f.lines }));
+        // "lines 12 to 26" and no file: those of the open one.
+        if (lines && open && !files.length) list.push({ path: `${open.root}/${open.path}`, lines });
+        if (!list.length) return;
+        void Promise.all(list.map((f) => spokenPiece(rootsAt(at), f.path, f.lines))).then((p) =>
+          setDraft(at, { pieces: withPieces(draftOf(at).pieces, p) }),
+        );
+      },
+      send: () => void go(),
+    };
+  };
+  const rootsAt = (at: string) => (at === id() ? roots() : []);
   /** Puts words where the cursor is. */
   const say = (more: string) => {
     const t = draft().text;
@@ -781,6 +825,7 @@ export function Talk(props: { s?: Session }) {
         }}
       >
         <Nearly agent={props.s?.agent ?? agent()?.id ?? ""} />
+        <VoiceOffer chat={id()} />
         <Show when={gitReady() === id() && !nobody() && draft().pieces.some(isGit)}>
           <GitReady
             typed={!!draft().text.trim()}
@@ -875,6 +920,7 @@ export function Talk(props: { s?: Session }) {
                 )}
               </Show>
               <ModelPick list={choices()} change={change} />
+              <MicButton chat={id()} into={into} />
               <SendButton
                 label={props.s?.running ? "Say it next" : props.s ? "Send" : "Start"}
                 off={off()}
@@ -898,11 +944,13 @@ export function Talk(props: { s?: Session }) {
             files={(list) => void take(list)}
             label={props.s ? "Tell this session" : "What a new session is to do"}
             place={
-              props.s?.running
-                ? "Say what comes next"
-                : props.s
-                  ? `Reply to ${whom()}`
-                  : `Tell ${whom() ?? "an agent"} what to do. @ names a file`
+              talks()
+                ? "Listening…"
+                : props.s?.running
+                  ? "Say what comes next"
+                  : props.s
+                    ? `Reply to ${whom()}`
+                    : `Tell ${whom() ?? "an agent"} what to do. @ names a file`
             }
           />
         </TalkBox>

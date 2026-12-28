@@ -45,6 +45,12 @@ export const agentCommands: Command[] = [
     run: () => void agents().then((a) => a.newSession()),
   },
   {
+    id: "agents.talk",
+    title: "Talk to the agent: begin or end",
+    category: AGENTS,
+    run: () => void agents().then(async (a) => (await import("./voice")).byKey(a.openAgents)),
+  },
+  {
     id: "agents.show",
     title: "Show or hide the agents",
     category: AGENTS,

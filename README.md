@@ -45,6 +45,7 @@ U0–U8.
 | `mod-moves` | built-in module: what follows when files and packages move, are renamed or copied, and who uses what is deleted |
 | `mod-lang-config` | built-in module: colours, folds and problems of the files beside the code: JSON, YAML, properties, TOML, Dockerfile, SQL, shell, HTML, CSS, scripts, Groovy, Markdown, CSV and more; keys, values and names of Compose files and Dockerfiles checked and offered while typing; keys and help for Kubernetes manifests, workflows and OpenAPI |
 | `mod-shapes` | built-in module: a Java or Kotlin type as sample JSON, a type from JSON, YAML, JSON and properties into one another; XML and YAML laid out; Java as Kotlin |
+| `mod-voice` | built-in module: talking to agents and having answers read aloud, both on this computer, with models fetched after a click (ADR-0128) |
 | `mod-spring` | built-in module: Spring read from Java, Kotlin and configuration files on demand (beans, injection, endpoints, settings), its checks and completion, endpoints across repositories, files of a new Spring Boot application (ADR-0064); entities, repository methods and JPQL read from sources and turned into SQL (ADR-0083) |
 | `mod-tests` | built-in module: JUnit, TestNG, kotlin.test and Kotest tests found from source; runs through Maven or Gradle with a result per test |
 | `host-github` | the GitHub API for `.com` and Enterprise Server: one request at a time for changes, limits counted, GitHub App tokens, the accounts of `gh` |

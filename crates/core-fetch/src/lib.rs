@@ -42,6 +42,9 @@ pub enum FetchError {
     /// Plain HTTP to a host that is not loopback.
     #[error("refusing plain HTTP to `{0}`; only HTTPS is allowed")]
     Insecure(String),
+    /// The one who asked for it ended it.
+    #[error("the download was stopped")]
+    Stopped,
     /// The caller's network permission does not cover the target.
     #[error("network access to `{0}` is not allowed")]
     Denied(String),
@@ -415,6 +418,23 @@ impl Fetcher {
         max_bytes: u64,
         allow: &dyn Fn(&str) -> bool,
     ) -> Result<u64, FetchError> {
+        self.download_watched(url, dest, checksum, max_bytes, allow, &|_| true)
+    }
+
+    /// As [`Self::download`]; `go_on` is told the bytes so far and ends the
+    /// download by answering `false`.
+    ///
+    /// # Errors
+    /// As [`Self::download`], and `Stopped`.
+    pub fn download_watched(
+        &self,
+        url: &str,
+        dest: &Path,
+        checksum: &str,
+        max_bytes: u64,
+        allow: &dyn Fn(&str) -> bool,
+        go_on: &dyn Fn(u64) -> bool,
+    ) -> Result<u64, FetchError> {
         if !is_sha256(checksum) && !is_sha512(checksum) {
             return Err(FetchError::Checksum {
                 expected: checksum.to_owned(),
@@ -454,6 +474,9 @@ impl Fetcher {
                     break;
                 }
                 total += n as u64;
+                if !go_on(total) {
+                    return Err(FetchError::Stopped);
+                }
                 if total > max_bytes {
                     return Err(FetchError::TooLarge {
                         what: final_url.clone(),

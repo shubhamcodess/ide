@@ -80,7 +80,7 @@ Optional real-system tests run only when their variable is set:
 `KOTLIN_JARS`, the jars of a Kotlin compiler as a class path, its library second),
 `JACOCO_HOME` (a folder with JaCoCo's `agent.jar` and `cli.jar`), `KAFKA_TEST_HOME` (a Kafka distribution), `KOTLIN_HOME` (a Kotlin compiler), `CONTAINERS_TEST_HOST` (a container
 engine socket; read-only calls only), `DATABASE_TEST_URL` and `DATABASE_TEST_USER` (a scratch PostgreSQL without a password,
-as a JDBC address; the test makes and drops a table). Set `CARGO_INCREMENTAL=0` on small
+as a JDBC address; the test makes and drops a table), `VOICE_TEST_HOME` (engines and models as `mod-voice` keeps them, and recordings in `said/`; also the helper's program, see `crates/mod-voice/tests/voice.rs`). Set `CARGO_INCREMENTAL=0` on small
 disks and delete `target/release` after release runs.
 
 When the UI exists (phase U0 onwards), also run in `app/ui`:

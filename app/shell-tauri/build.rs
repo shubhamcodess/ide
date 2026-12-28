@@ -16,7 +16,7 @@ fn main() {
             "withGlobalTauri": true,
             "windows": [],
             "security": {
-                "csp": "default-src 'self'; connect-src 'self' ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+                "csp": "default-src 'self'; connect-src 'self' ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:"
             }
         },
         "bundle": { "active": false, "icon": ["icons/icon.png"] }
@@ -28,6 +28,13 @@ fn main() {
     {
         println!("cargo::error=cannot write tauri.conf.json: {e}");
         return;
+    }
+    // macOS asks the person before a program may hear them, and ends one that
+    // does not say what for. A bundle has this in a file; here it is in the program.
+    println!("cargo::rerun-if-changed=Info.plist");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
+        println!("cargo::rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{dir}/Info.plist");
     }
     println!("cargo::rerun-if-changed=build.rs");
     // The built UI is embedded: rebuild the shell whenever it changes.

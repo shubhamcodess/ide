@@ -48,6 +48,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | bollard (http, pipe, ssl) | container engine client over the Docker API (ADR-0030): Unix sockets, Windows named pipes, TCP with TLS through rustls and ring (no system OpenSSL) | Apache-2.0 (bollard-stubs Apache-2.0; hyper, hyper-util MIT; rustls, tokio-rustls Apache-2.0/ISC/MIT; ring Apache-2.0 AND ISC; webpki ISC) |
 | encoding_rs | reading and saving files that are not UTF-8 | (Apache-2.0 OR MIT) AND BSD-3-Clause |
 | yaml-rust2 | reading compose files, YAML that is converted to JSON or properties, problems in YAML files, OpenAPI descriptions, kubeconfig files, the account list of `gh`, and the head of a `SKILL.md` (pure Rust) | MIT/Apache-2.0 |
+| libloading 0.8 | loads the speech engine at run time, in the helper process only (ADR-0128); in the lock file through other crates | ISC |
 | tempfile (dev) | isolated test directories | MIT/Apache-2.0 |
 
 External programs the user installs (not bundled, not downloaded by the IDE): GitHub's
@@ -69,6 +70,12 @@ Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.
 | codex-acp 2.18.0 (npm, `--ignore-scripts`) | Codex as an agent; uses the Codex that is installed when it is new enough | Apache-2.0 |
 | IBM Bob Shell 2.2.0 (npm `@ibm/bob`, `--ignore-scripts`) | IBM Bob as an agent; 6.9 MB, 29 MB unpacked with its own optional packages (`node-pty`, `keyring`, `ripgrep`, MIT); checked by npm; never shipped or changed by us | IBM's licence, accepted by the person in Bob |
 | GitHub Copilot CLI 1.0.129 | Copilot as an agent; 173 MB, checked by SHA-256 | GitHub Copilot CLI licence |
+| transcribe.cpp 0.6.0 (github.com/handy-computer) | hears speech (ADR-0128); 2 to 23 MB by system, checked by SHA-256, run as published in a process of its own | MIT |
+| Parakeet Unified EN 0.6b, Q4_K_M (huggingface.co/handy-computer) | the usual model for talking; 477 MB, pinned revision and SHA-256 | NVIDIA Open Model License |
+| Moonshine streaming medium, Q8 (same place) | a choice: English, smaller; 296 MB | MIT |
+| Nemotron 3.5 ASR streaming 0.6b, Q4_K_M (same place) | a choice: 32 languages; 496 MB | OpenMDW 1.1 |
+| ptts 0.10.2 (github.com/gradium-ai/xn-ptts) | reads aloud; about 9 MB, checked by SHA-256 | Apache-2.0 OR MIT |
+| Phonon 31M and four voices (huggingface.co/gradium) | the voice; 66 MB, pinned revision and SHA-256 | Apache-2.0 |
 | `kotlin-compiler-embeddable` (the project's own, never fetched by us) | compiles the Kotlin of mixed repositories for the Java server (ADR-0063); run from the local Maven repository or Gradle cache | Apache-2.0 |
 
 ## Frontend packages (`app/ui`)

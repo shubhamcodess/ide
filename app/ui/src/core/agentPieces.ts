@@ -109,6 +109,29 @@ export async function symbolPiece(
   }
 }
 
+/** A file that was named by voice, or the lines of it. */
+export async function spokenPiece(
+  roots: string[],
+  path: string,
+  lines: [number, number] | null,
+): Promise<Piece> {
+  const root = roots.find((r) => path.startsWith(`${r.replace(/[\\/]+$/, "")}/`));
+  if (!lines || !root) return filePiece(path);
+  try {
+    const d = await DocSession.open(root, path.slice(root.replace(/[\\/]+$/, "").length + 1));
+    try {
+      const all = d.text.split("\n").length;
+      const [from, to] = [Math.min(...lines), Math.min(all, Math.max(...lines))];
+      if (from < 1 || from > all) return filePiece(path);
+      return linesPiece(path, cutLines(d.text, from, to), from, to);
+    } finally {
+      d.close();
+    }
+  } catch {
+    return filePiece(path);
+  }
+}
+
 /** Whether a path that is dropped here is a folder; the tree knows only of the one it holds. */
 export async function droppedPieces(paths: string[], dir: boolean): Promise<Piece[]> {
   if (paths.length === 1) return paths.map((p) => filePiece(p, dir));

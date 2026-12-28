@@ -80,9 +80,11 @@ import { Changes, done, Tasks } from "./agentShelf";
 import { Fresh } from "./agentStart";
 import { Ghosts, Steps } from "./agentSteps";
 import { Talk } from "./agentTalk";
+import { AtWork, moodOf } from "./atWork";
 import { PanelTabs, PanelToggle, SessionPanel } from "./sessionPanel";
 import { Swarm } from "./swarm";
 import "./agents.css";
+import "./atWork.css";
 
 const [listed, setListed] = remembered("agents.listed", true);
 const [listWidth, setListWidth] = remembered("agents.list", 230);
@@ -673,7 +675,7 @@ function Now(props: { s: Session }) {
       when={props.s.note}
       fallback={
         <p class="act-now" role="status">
-          <span class="busy-ring" aria-hidden="true" />
+          <AtWork mood={moodOf(props.s.line.at(-1)?.[0])} />
           <span>{sentence(stateWord(props.s))}</span>
           <Show when={took() >= 2000}>
             <span class="meta num" aria-hidden="true">
