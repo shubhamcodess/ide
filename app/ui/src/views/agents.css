@@ -309,6 +309,12 @@
 :is(.session, .sessions-head):is(:hover, :focus-within) > .session-more {
   opacity: 1;
 }
+.session-into {
+  right: 27px;
+}
+.sessions-head:is(:hover, :focus-within) > .sessions-group.own-group {
+  padding-right: 54px;
+}
 .session:is(:hover, :focus-within) .session-time {
   visibility: hidden;
 }

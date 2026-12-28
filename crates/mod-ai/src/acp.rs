@@ -114,6 +114,8 @@ pub(crate) struct Shared {
     questions: Mutex<HashMap<String, Question>>,
     /// Chats whose files will be looked at in a moment.
     looking: Mutex<HashSet<String>>,
+    /// Sessions are opened side by side, but not while one is put to rest.
+    opening: tokio::sync::RwLock<()>,
     look: tokio::sync::Mutex<()>,
 }
 
@@ -693,6 +695,7 @@ impl Agent {
             early: Mutex::new(Vec::new()),
             questions: Mutex::new(HashMap::new()),
             looking: Mutex::new(HashSet::new()),
+            opening: tokio::sync::RwLock::new(()),
             look: tokio::sync::Mutex::new(()),
         });
         let peer = Arc::new(
@@ -991,10 +994,12 @@ impl Agent {
     /// opens a new one with what was said before.
     pub(crate) async fn open(&self, chat: &str) -> Result<(), PluginError> {
         self.peer.touch();
+        let _open = self.shared.opening.read().await;
+        let store = &self.shared.store;
+        store.with(chat, |c, _| c.touched = Some(std::time::Instant::now()));
         if self.holds(chat) {
             return Ok(());
         }
-        let store = &self.shared.store;
         let (known, fork) =
             store.need(chat, |c| (c.about.session.clone(), c.about.fork.clone()))?;
         let place = self.place(chat).await?;
@@ -1546,6 +1551,62 @@ impl Agent {
                 }
             }
         });
+    }
+
+    /// Whether a command that nobody waits for still runs in one of its sessions.
+    pub(crate) fn busy_behind(&self, all: &[(u32, u32, String)]) -> bool {
+        let Some(top) = self.peer.pid else {
+            return false;
+        };
+        let held: Vec<String> = lock(&self.shared.by_session).keys().cloned().collect();
+        held.iter().any(|s| crate::rest::works(all, top, s))
+    }
+
+    /// The sessions that nobody used for so long: ours, and the agent's id.
+    pub(crate) fn unused(&self, limit: Duration) -> Vec<(String, String)> {
+        // One that cannot be opened again stays.
+        if !self.can("/sessionCapabilities/close")
+            || !(self.can("/sessionCapabilities/resume") || self.can("/loadSession"))
+        {
+            return Vec::new();
+        }
+        let held: Vec<(String, String)> = lock(&self.shared.by_session)
+            .iter()
+            .map(|(s, c)| (c.clone(), s.clone()))
+            .collect();
+        held.into_iter()
+            .filter(|(chat, _)| self.is_unused(chat, limit))
+            .collect()
+    }
+
+    fn is_unused(&self, chat: &str, limit: Duration) -> bool {
+        let quiet = self.shared.store.see(chat, |c| {
+            !c.running
+                && !c.read_only
+                && c.queue.is_empty()
+                && c.touched.is_some_and(|t| t.elapsed() >= limit)
+        });
+        quiet == Some(true) && !self.shared.terms.runs_for(chat)
+    }
+
+    /// Closes a session at the agent. It stays with us as it is, and is
+    /// opened again with the next words.
+    pub(crate) async fn put_to_rest(&self, chat: &str, session: &str, limit: Duration) -> bool {
+        // One that is just being opened comes first.
+        let Ok(_alone) = self.shared.opening.try_write() else {
+            return false;
+        };
+        if !self.is_unused(chat, limit) {
+            return false;
+        }
+        lock(&self.shared.by_session).remove(session);
+        serve::left(&self.shared.ctx, json!({ "session": chat })).await;
+        let ask = json!({ "sessionId": session });
+        let wait = Duration::from_secs(10);
+        if let Err(e) = self.peer.client.request("session/close", ask, wait).await {
+            tracing::debug!(error = %e, "a session was not closed");
+        }
+        true
     }
 
     /// The process is gone: nobody waits for an answer. The sessions stay.

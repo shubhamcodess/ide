@@ -49,6 +49,7 @@ mod peer;
 pub mod providers;
 mod quick;
 pub mod reach;
+mod rest;
 mod serve;
 pub mod session;
 mod skills;

@@ -119,6 +119,7 @@ class Daemon {
           agent: p.agent ?? "claude",
           root: p.root,
           also: p.also ?? [],
+          group: p.group ?? null,
         });
         this.steps[c.chat] = [
           {
@@ -633,7 +634,19 @@ test("a branch hangs on its session, both go into a group, and two stand side by
   await second.getByRole("button", { name: "Close this one" }).click();
   await expect(second).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Payments" }).first().click({ button: "right" });
+  // The plus of a group begins one inside it.
+  await page.locator(".sessions-head", { hasText: "Payments" }).hover();
+  await page.getByRole("button", { name: "New session in the group Payments" }).click();
+  await expect(page.getByRole("button", { name: /In the group Payments/ })).toBeVisible();
+  await page.waitForTimeout(200);
+  await page.locator(".sessions-head", { hasText: "Payments" }).hover();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/group.png` });
+  await page.locator(".agent-start textarea").fill("Refunds as well");
+  await page.keyboard.press("Enter");
+  await expect(group).toContainText("Refunds as well");
+  expect(daemon.of("ai.chat.start")[0]?.group).toBe("Payments");
+
+  await page.getByRole("button", { name: "Payments", exact: false }).first().click({ button: "right" });
   await page.getByRole("menuitem", { name: /Take the group apart/ }).click();
   await expect(group).toHaveCount(0);
   await expect(row(/A second way/)).toBeVisible();

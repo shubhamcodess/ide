@@ -2097,6 +2097,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-370 | An agent connects to clusters and has the person sign in, without seeing a secret or the output of the sign-in; no tool changes a cluster yet | Nobody has to leave the talk; secrets stay with the person (ADR-0126) |
 | D-371 | IBM Bob is the fourth agent known by name, through `bob acp`; `--trust`, `--auto-approve` and `--accept-license` are never passed; another program named `bob` is not taken for it | Its own page describes ACP fully; what binds or endangers the person is theirs to decide |
 | D-372 | What fills a session is asked for by itself, once and after a compaction, not after each turn; what is loaded stands apart from what is only available | The answer stays in the conversation and costs about 1k tokens each time (ADR-0125) |
+| D-373 | A session that nobody uses is closed at its agent by itself, while others work; a command that still runs in it keeps it; the next words open it again (ADR-0127). A group in the list has a plus that begins a session in it | One session at work kept about 127 MB for each other one |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

@@ -412,6 +412,8 @@ pub(crate) struct Chat {
     /// The answer to a question of the app's own in this session, which is not
     /// part of what is said. Not kept.
     pub(crate) aside: Option<String>,
+    /// When the agent or the person last did something in it. Not kept.
+    pub(crate) touched: Option<std::time::Instant>,
     /// Why it is silent: `{host, from, why}`. Not kept.
     pub(crate) note: Option<Value>,
     /// Where it is in the files: `{path, line, text, tool, call, live, at}`. Not kept.
@@ -1417,6 +1419,7 @@ impl Store {
         let kind = update.get("sessionUpdate").and_then(Value::as_str)?;
         let done = self.with(id, |c, rev| {
             let t = now();
+            c.touched = Some(std::time::Instant::now());
             if let (Some(told), true) = (&mut c.aside, kind.ends_with("_chunk")) {
                 if kind == "agent_message_chunk" {
                     told.push_str(
@@ -1842,6 +1845,7 @@ impl Store {
     pub(crate) fn rest(&self, id: &str, reason: &str) {
         self.with(id, |c, rev| {
             c.running = false;
+            c.touched = Some(std::time::Instant::now());
             c.stop = false;
             c.note = None;
             c.aside = None;

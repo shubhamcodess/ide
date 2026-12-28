@@ -29,6 +29,7 @@ import {
   moveTo,
   nameOf,
   newGroup,
+  newInGroup,
   newSession,
   openBeside,
   openPage,
@@ -187,6 +188,7 @@ function Head(props: { g: Part }) {
       <button
         type="button"
         class="sessions-group"
+        classList={{ "own-group": !!props.g.own }}
         aria-expanded={props.g.open}
         tabIndex={-1}
         onClick={() => fold(props.g.key, props.g.open)}
@@ -203,6 +205,23 @@ function Head(props: { g: Part }) {
         <span class="truncate">{props.g.title}</span>
         <span class="num">{props.g.count}</span>
       </button>
+      <Show when={props.g.own}>
+        {(own) => (
+          <button
+            type="button"
+            class="icon-btn session-more session-into"
+            title={`New session in ${props.g.title}`}
+            aria-label={`New session in the group ${props.g.title}`}
+            tabIndex={-1}
+            onClick={() => {
+              if (!props.g.open) fold(props.g.key, false);
+              newInGroup(own());
+            }}
+          >
+            <Icon name="plus" size={14} />
+          </button>
+        )}
+      </Show>
       <Show when={props.g.own}>
         <button
           type="button"

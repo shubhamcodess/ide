@@ -390,6 +390,9 @@ pub(crate) struct ChatStart {
     /// It may lead other agents.
     #[serde(default)]
     pub(crate) team: bool,
+    /// The person's own group of sessions that it begins in.
+    #[serde(default)]
+    pub(crate) group: Option<String>,
     /// Skills that are on or off for all of it.
     #[serde(default)]
     pub(crate) lasting: std::collections::BTreeMap<String, bool>,
@@ -1221,6 +1224,7 @@ impl Inner {
                 parent: q.parent,
                 team: q.team && serve::group_on(ctx, crate::tools::TEAM),
                 lasting: q.lasting,
+                group: q.group.map(|g| title_of(&g)).filter(|g| !g.is_empty()),
                 at: q.at,
                 want,
                 ..About::default()
@@ -2005,16 +2009,41 @@ impl Inner {
             tracing::info!("stopping the idle Copilot language server");
             s.peer().stop(ctx, true).await;
         }
-        let idle: Vec<String> = lock(&self.agents)
+        let all: Vec<(String, Arc<Agent>)> = lock(&self.agents)
             .iter()
-            .filter(|(_, a)| {
-                (a.peer().idle() >= limit && !a.runs_commands()) || !a.peer().alive(ctx)
-            })
-            .map(|(k, _)| k.clone())
+            .map(|(k, a)| (k.clone(), Arc::clone(a)))
             .collect();
-        for id in idle {
-            tracing::info!(agent = %id, "stopping an idle agent");
-            self.drop_agent(ctx, &id).await;
+        // Looked up once, and only when one could go.
+        let mut programs = None;
+        for (id, a) in all {
+            let gone = !a.peer().alive(ctx);
+            let idle = a.peer().idle() >= limit && !a.runs_commands();
+            let unused = if gone { Vec::new() } else { a.unused(limit) };
+            if !gone && !idle && unused.is_empty() {
+                continue;
+            }
+            if programs.is_none() {
+                programs = Some(crate::rest::programs().await);
+            }
+            let known = programs.as_ref().and_then(Option::as_ref);
+            // It may have been given something to do while we looked.
+            if gone
+                || (a.peer().idle() >= limit && idle && !known.is_some_and(|p| a.busy_behind(p)))
+            {
+                tracing::info!(agent = %id, "stopping an idle agent");
+                self.drop_agent(ctx, &id).await;
+                continue;
+            }
+            let (Some(known), Some(top)) = (known, a.peer().pid) else {
+                continue;
+            };
+            for (chat, session) in unused {
+                if !crate::rest::works(known, top, &session)
+                    && a.put_to_rest(&chat, &session, limit).await
+                {
+                    tracing::info!(agent = %id, chat, "a session that nobody uses is at rest");
+                }
+            }
         }
     }
 

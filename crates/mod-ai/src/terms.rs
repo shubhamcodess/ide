@@ -165,6 +165,11 @@ fn status(v: &Value, one: &One) -> Value {
 }
 
 impl Terms {
+    /// Whether a command of this session still runs.
+    pub(crate) fn runs_for(&self, chat: &str) -> bool {
+        lock(&self.all).values().any(|o| o.chat == chat && !o.ended)
+    }
+
     /// The person, a rule or a setting allowed this command.
     pub(crate) fn grant(&self, chat: &str, line: &str) {
         let mut all = lock(&self.granted);

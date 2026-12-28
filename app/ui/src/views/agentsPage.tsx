@@ -72,8 +72,8 @@ const NUMBERS: [string, string, string, number, number][] = [
   ],
   [
     "ai.idle_minutes",
-    "Minutes until an idle agent is stopped",
-    "It starts again by itself.",
+    "Minutes until a session nobody uses is put to rest",
+    "Its program ends and gives back its memory. Your next message goes on where it was.",
     15,
     1,
   ],

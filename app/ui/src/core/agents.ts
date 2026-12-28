@@ -452,6 +452,8 @@ export interface Draft {
   root?: string;
   also?: string[];
   agent?: string;
+  /** The person's own group that it begins in. */
+  group?: string;
   /** It may hand parts of its task to other agents. */
   team?: boolean;
   /** Skills switched on or off for all of the session. */
@@ -550,6 +552,13 @@ export function openSession(id: string) {
   openAgents();
 }
 export function newSession() {
+  if (draftOf("").group) setDraft("", { group: undefined });
+  select("");
+  openAgents();
+}
+/** A new one that stands in a group of the person's from its first words on. */
+export function newInGroup(g: { root: string; name: string }) {
+  setDraft("", { root: g.root, also: [], group: g.name });
   select("");
   openAgents();
 }
@@ -647,6 +656,7 @@ export async function start(q: {
   root?: string;
   also?: string[];
   agent?: string;
+  group?: string;
   at?: Place;
   logs?: AgentLog[];
   team?: boolean;
@@ -678,6 +688,7 @@ export async function start(q: {
         workspace: ws()?.root,
         at: q.at,
         team: !!q.team && teamsOn(),
+        group: q.group,
         lasting: q.lasting ?? {},
         text: q.text,
         pieces: q.pieces ?? [],

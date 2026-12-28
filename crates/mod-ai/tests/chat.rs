@@ -913,6 +913,36 @@ async fn an_agent_that_can_goes_back_itself_and_tells_its_choices_first() {
     let n = said[2] + 20;
     call(&k, "ai.chat.branch", json!({ "chat": chat, "n": n })).await;
 
+    // One that nobody uses is put to rest while another one works, and goes on
+    // with the next words.
+    if cfg!(unix) {
+        let q = json!({ "chat": chat, "text": "wait", "wait": false });
+        call(&k, "ai.chat.send", q).await;
+        let before = asked("session/close").len();
+        call(&k, "ai.configure", json!({ "idle_ms": 200 })).await;
+        wait_for("a session at rest", || async {
+            (asked("session/close").len() > before).then_some(())
+        })
+        .await;
+        call(&k, "ai.configure", json!({ "idle_ms": 60_000 })).await;
+        assert_eq!(look(chat.clone()).await["running"], true, "it works on");
+        let closed: Vec<Value> = asked("session/close")[before..]
+            .iter()
+            .map(|c| c["sessionId"].clone())
+            .collect();
+        let again = asked("session/resume").len();
+        let q = json!({ "chat": other, "text": "and on" });
+        call(&k, "ai.chat.send", q).await;
+        let back = asked("session/resume")[again..].to_vec();
+        assert_eq!(back.len(), 1);
+        assert!(
+            closed.contains(&back[0]["sessionId"]),
+            "{closed:?} {back:?}"
+        );
+        call(&k, "ai.chat.cancel", json!({ "chat": chat })).await;
+        state(&k, &chat, "stopped").await;
+    }
+
     // Awake while one works, not after.
     if cfg!(target_os = "macos") {
         let q = json!({ "chat": chat, "text": "wait", "wait": false });

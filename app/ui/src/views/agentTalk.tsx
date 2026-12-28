@@ -730,7 +730,13 @@ export function Talk(props: { s?: Session }) {
   });
   const setRoots = (list: string[]) => {
     if (props.s) void setFolders(props.s.chat, list[0] ?? props.s.root, list.slice(1));
-    else setDraft("", { root: list[0], also: list.slice(1) });
+    else
+      setDraft("", {
+        root: list[0],
+        also: list.slice(1),
+        // A group is one of its project.
+        ...(list[0] === roots()[0] ? {} : { group: undefined }),
+      });
   };
   const attached = () => logs()[id()] ?? [];
   followLogs();
@@ -931,6 +937,21 @@ export function Talk(props: { s?: Session }) {
             )}
           </Show>
           <Projects roots={roots()} fixed={props.s} set={setRoots} />
+          <Show when={!props.s && draft().group}>
+            {(g) => (
+              <button
+                type="button"
+                class="pick"
+                title={`It begins in the group ${g()}. Click to begin it outside`}
+                aria-label={`In the group ${g()}, take it out`}
+                onClick={() => setDraft("", { group: undefined })}
+              >
+                <Icon name="layers" size={13} />
+                <span class="truncate">{g()}</span>
+                <Icon name="close" size={11} />
+              </button>
+            )}
+          </Show>
           <Show when={(teamsOn() || leads()) && !(props.s && partOf(props.s.chat))}>
             <button
               type="button"
