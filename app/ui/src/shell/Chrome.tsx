@@ -87,124 +87,127 @@ export function TopStrip(props: { phone: boolean }) {
   return (
     <header class="topbar" data-tauri-drag-region>
       <WindowButtons side="left" />
-      <Show
-        when={!nativeMenus}
-        fallback={
-          <div class="brand" aria-hidden="true" data-tauri-drag-region>
-            <span />
-          </div>
-        }
-      >
-        <button
-          type="button"
-          class="icon-btn main-menu"
-          aria-label="Main menu"
-          title="Main menu"
-          aria-haspopup="menu"
-          // The keyboard stays where it was, for Undo and Copy.
-          onPointerDown={(e) => e.preventDefault()}
-          onClick={(e) => openMenus(e.currentTarget)}
+      <div class="bar-side" data-tauri-drag-region>
+        <Show
+          when={!nativeMenus}
+          fallback={
+            <div class="brand" aria-hidden="true" data-tauri-drag-region>
+              <span />
+            </div>
+          }
         >
-          <Icon name="menu" size={18} />
-        </button>
-      </Show>
-      <Show when={!props.phone && ws()}>
-        <Ways />
-      </Show>
-      <div class="ws-switch">
-        <button type="button" class="btn ghost ws-btn" onClick={() => setWsMenu(!wsMenu())}>
-          {ws()?.name ?? "Open your code"}
-          <Icon name="chevron" size={14} />
-        </button>
-        <Show when={wsMenu()}>
-          <div class="scrim" onPointerDown={() => setWsMenu(false)} />
-          <div class="menu pop ws-menu" role="menu">
-            <Show when={state.workspaces.length}>
-              <div class="section-label menu-label">Open</div>
-            </Show>
-            <For each={state.workspaces}>
-              {(w, i) => (
-                <button
-                  type="button"
-                  class="menu-item"
-                  classList={{ on: w.id === state.active }}
-                  onClick={() => {
-                    switchWorkspace(w.id);
-                    setWsMenu(false);
-                  }}
-                >
-                  <span class="grow">
-                    <span>{w.name}</span>
-                    <br />
-                    <span class="fg3 truncate">{tidy(w.root ?? "")}</span>
-                  </span>
-                  <Keys command={`workspace.switch.${i() + 1}`} />
-                </button>
-              )}
-            </For>
-            <Show when={closedBefore().length}>
-              <hr />
-              <div class="section-label menu-label">Open again</div>
-              <For each={closedBefore().slice(0, 4)}>
-                {(b) => (
+          <button
+            type="button"
+            class="icon-btn main-menu"
+            aria-label="Main menu"
+            title="Main menu"
+            aria-haspopup="menu"
+            // The keyboard stays where it was, for Undo and Copy.
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={(e) => openMenus(e.currentTarget)}
+          >
+            <Icon name="menu" size={18} />
+          </button>
+        </Show>
+        <Show when={!props.phone && ws()}>
+          <Ways />
+        </Show>
+        <div class="ws-switch">
+          <button type="button" class="btn ghost ws-btn" onClick={() => setWsMenu(!wsMenu())}>
+            <span class="truncate">{ws()?.name ?? "Open your code"}</span>
+            <Icon name="chevron" size={14} />
+          </button>
+          <Show when={wsMenu()}>
+            <div class="scrim" onPointerDown={() => setWsMenu(false)} />
+            <div class="menu pop ws-menu" role="menu">
+              <Show when={state.workspaces.length}>
+                <div class="section-label menu-label">Open</div>
+              </Show>
+              <For each={state.workspaces}>
+                {(w, i) => (
                   <button
                     type="button"
                     class="menu-item"
-                    title={b.root}
+                    classList={{ on: w.id === state.active }}
                     onClick={() => {
+                      switchWorkspace(w.id);
                       setWsMenu(false);
-                      void openPlace(b.root);
                     }}
                   >
-                    <span class="grow truncate">{b.name}</span>
-                    <span class="menu-meta truncate">{tidy(b.root)}</span>
+                    <span class="grow">
+                      <span>{w.name}</span>
+                      <br />
+                      <span class="fg3 truncate">{tidy(w.root ?? "")}</span>
+                    </span>
+                    <Keys command={`workspace.switch.${i() + 1}`} />
                   </button>
                 )}
               </For>
-            </Show>
-            <Show when={orgHere() || state.workspaces.length || closedBefore().length}>
-              <hr />
-            </Show>
-            <Show when={orgHere()}>
-              {(o) => (
-                <button
-                  type="button"
-                  class="menu-item"
-                  onClick={() => {
-                    setWsMenu(false);
-                    runCommand("project.add");
-                  }}
-                >
-                  <span class="grow truncate">Add projects to {o().name}…</span>
-                  <Keys command="project.add" />
-                </button>
-              )}
-            </Show>
-            <For each={["workspace.openFolder", "workspace.new", "ui.open.estate"]}>
-              {(id) => (
-                <button
-                  type="button"
-                  class="menu-item"
-                  onClick={() => {
-                    setWsMenu(false);
-                    runCommand(id);
-                  }}
-                >
-                  <span class="grow">{commandTitle(id)}</span>
-                  <Keys command={id} />
-                </button>
-              )}
-            </For>
-          </div>
+              <Show when={closedBefore().length}>
+                <hr />
+                <div class="section-label menu-label">Open again</div>
+                <For each={closedBefore().slice(0, 4)}>
+                  {(b) => (
+                    <button
+                      type="button"
+                      class="menu-item"
+                      title={b.root}
+                      onClick={() => {
+                        setWsMenu(false);
+                        void openPlace(b.root);
+                      }}
+                    >
+                      <span class="grow truncate">{b.name}</span>
+                      <span class="menu-meta truncate">{tidy(b.root)}</span>
+                    </button>
+                  )}
+                </For>
+              </Show>
+              <Show when={orgHere() || state.workspaces.length || closedBefore().length}>
+                <hr />
+              </Show>
+              <Show when={orgHere()}>
+                {(o) => (
+                  <button
+                    type="button"
+                    class="menu-item"
+                    onClick={() => {
+                      setWsMenu(false);
+                      runCommand("project.add");
+                    }}
+                  >
+                    <span class="grow truncate">Add projects to {o().name}…</span>
+                    <Keys command="project.add" />
+                  </button>
+                )}
+              </Show>
+              <For each={["workspace.openFolder", "workspace.new", "ui.open.estate"]}>
+                {(id) => (
+                  <button
+                    type="button"
+                    class="menu-item"
+                    onClick={() => {
+                      setWsMenu(false);
+                      runCommand(id);
+                    }}
+                  >
+                    <span class="grow">{commandTitle(id)}</span>
+                    <Keys command={id} />
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
+        <Show when={!props.phone && ws()}>
+          <BranchButton />
         </Show>
       </div>
-      <Show when={!props.phone && ws()}>
-        <BranchButton />
-      </Show>
 
       <button
         type="button"
         class="summon-trigger"
+        aria-label="Search or command"
         title={"Search or command\nFiles, classes, symbols, text, and everything one can do"}
         onClick={() => openSearch()}
       >
@@ -215,22 +218,24 @@ export function TopStrip(props: { phone: boolean }) {
         </Show>
       </button>
 
-      <Show when={!props.phone && ws()}>
-        <RunBar />
-      </Show>
-      <div class="bar-end">
-        <Show when={!props.phone && ws() && isOn("agents")}>
-          <Halves />
+      <div class="bar-side end" data-tauri-drag-region>
+        <Show when={!props.phone && ws()}>
+          <RunBar />
         </Show>
-        <button
-          type="button"
-          class="icon-btn"
-          aria-label="Settings"
-          title={`Settings${keyWords("ui.settings.open")}`}
-          onClick={() => runCommand("ui.settings.open")}
-        >
-          <Icon name="settings" />
-        </button>
+        <div class="bar-end">
+          <Show when={!props.phone && ws() && isOn("agents")}>
+            <Halves />
+          </Show>
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="Settings"
+            title={`Settings${keyWords("ui.settings.open")}`}
+            onClick={() => runCommand("ui.settings.open")}
+          >
+            <Icon name="settings" />
+          </button>
+        </div>
       </div>
       <WindowButtons side="right" />
     </header>

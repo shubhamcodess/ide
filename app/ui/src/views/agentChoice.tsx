@@ -15,6 +15,7 @@ import {
   valuesOf,
 } from "../core/agentText";
 import { type Filled, sorted } from "../core/fills";
+import { locked, savePref } from "../core/prefs";
 import { call } from "../core/rpc";
 import { Icon } from "../kit/icons";
 import { Popover } from "../kit/Popover";
@@ -234,67 +235,51 @@ function Extra(props: { c: Choice; change: Change }) {
   );
 }
 
-const thousands = (n: number) =>
-  n >= 1e6
-    ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)} M`
-    : n >= 1000
-      ? `${Math.round(n / 1000)} k`
-      : `${n}`;
+/** Tokens, short. */
+const exact = (n: number) =>
+  n >= 1e6 ? `${+(n / 1e6).toFixed(2)}M` : n >= 1000 ? `${+(n / 1000).toFixed(1)}k` : `${n}`;
+const share = (n: number, of: number) => (of ? `${((100 * n) / of).toFixed(1)} %` : "");
 const ROUND = 2 * Math.PI * 5.5;
 const can = (s: Session, name: string) => s.commands.some((c) => c.name === name);
+const COMPACT_AT = "ai.sessions.compact_at";
 /** The setting for it, in percent; read when somebody looks. */
 const [ours, setOurs] = createSignal(0);
-/** When it compacts by itself, as far as that is known. */
-const byItself = (s: Session, limit?: number) => {
-  const u = s.usage;
-  if (!u?.size || u.used === undefined) return "";
-  const marks = [ours() > 0 ? (u.size * ours()) / 100 : 0, limit ?? 0].filter((n) => n > 0);
-  if (!marks.length) return "";
-  const at = Math.min(...marks);
-  const left = at - u.used;
-  return left > 0
-    ? `Compacts by itself at ${thousands(at)}, ${thousands(left)} left`
-    : "It compacts by itself soon";
-};
 /** What was asked without a click, so that a refusal is not asked again and again. */
 const tried = new Set<string>();
 
-function FilledRows(props: { rows: Filled[]; most: number; label: string }) {
+/** The same kind has the same colour in every session; what is small and still is grey. */
+const HUES: [RegExp, string][] = [
+  [/^mcp tools/i, "tools"],
+  [/^messages/i, "said"],
+  [/^(system|built-?in) tools/i, "own"],
+  [/^system prompt/i, "prompt"],
+];
+const hueOf = (name: string) => HUES.find(([r]) => r.test(name))?.[1] ?? "rest";
+
+function FillRow(props: { r: Filled; size: number; waits?: boolean }) {
+  const line = () => (
+    <>
+      <i class={`fill-sign ${props.waits ? "waits" : hueOf(props.r.name)}`} aria-hidden="true" />
+      <span class="truncate">
+        {props.r.name}
+        <Show when={props.r.of.length}>
+          <span class="fill-count num">{props.r.of.length}</span>
+          <Icon name="chevron" size={11} class="fills-open" />
+        </Show>
+      </span>
+      <span class="num">{exact(props.r.tokens)}</span>
+      <span class="num fill-share">{props.waits ? "–" : share(props.r.tokens, props.size)}</span>
+    </>
+  );
   return (
-    <ul class="fills" aria-label={props.label}>
-      <For each={props.rows}>
-        {(r) => {
-          const line = () => (
-            <>
-              <span class="truncate">
-                {r.name}
-                <Show when={r.of.length}>
-                  {" "}
-                  <span class="num">{r.of.length}</span>
-                  <Icon name="chevron" size={11} class="fills-open" />
-                </Show>
-              </span>
-              <Show when={props.most} fallback={<span />}>
-                <i aria-hidden="true">
-                  <i style={{ width: `${(100 * r.tokens) / props.most}%` }} />
-                </i>
-              </Show>
-              <span class="num">{thousands(r.tokens)}</span>
-            </>
-          );
-          return (
-            <Show when={r.of.length} fallback={<li class="fills-row">{line()}</li>}>
-              <li>
-                <details class="fills-more">
-                  <summary class="fills-row">{line()}</summary>
-                  <PlainRows parts={r.of} />
-                </details>
-              </li>
-            </Show>
-          );
-        }}
-      </For>
-    </ul>
+    <Show when={props.r.of.length} fallback={<li class="fills-row">{line()}</li>}>
+      <li>
+        <details class="fills-more">
+          <summary class="fills-row">{line()}</summary>
+          <PlainRows parts={props.r.of} />
+        </details>
+      </li>
+    </Show>
   );
 }
 function PlainRows(props: { parts: { name: string; tokens: number }[] }) {
@@ -306,7 +291,7 @@ function PlainRows(props: { parts: { name: string; tokens: number }[] }) {
             <span class="truncate" title={p.name}>
               {p.name}
             </span>
-            <span class="num">{thousands(p.tokens)}</span>
+            <span class="num">{exact(p.tokens)}</span>
           </li>
         )}
       </For>
@@ -314,18 +299,40 @@ function PlainRows(props: { parts: { name: string; tokens: number }[] }) {
   );
 }
 
-/** Room again, and what takes it: only what this agent can do. */
-export function MemoryDeeds(props: { s: Session }) {
+/** How full a session is, of what, and when it is made shorter: only what its agent tells. */
+export function ContextOf(props: { s: Session }) {
   const [asks, setAsks] = createSignal(false);
   onMount(() => {
-    void call<{ value: unknown }>("settings.get", { key: "ai.sessions.compact_at" })
+    void call<{ value: unknown }>("settings.get", { key: COMPACT_AT })
       .then((r) => setOurs(Number(r?.value ?? 0) || 0))
       .catch(() => {});
   });
+  const used = () => props.s.usage?.used ?? 0;
+  const size = () => props.s.usage?.size ?? 0;
+  const full = () => (size() ? Math.min(100, (100 * used()) / size()) : 0);
   const told = createMemo(() =>
     props.s.fills ? sorted(props.s.fills, props.s.usage?.used) : undefined,
   );
-  const most = () => Math.max(1, ...(told()?.inside ?? []).map((p) => p.tokens));
+  const parts = () => told()?.inside ?? [];
+  const sum = () => parts().reduce((n, p) => n + p.tokens, 0);
+  const buffer = () => told()?.buffer ?? 0;
+  const free = () => Math.max(0, size() - Math.max(sum(), used()) - buffer());
+  /** Where it is made shorter by itself, as far as that is known. */
+  const mark = () => {
+    const all = [(size() * ours()) / 100, told()?.limit ?? 0].filter((n) => n > 0);
+    return all.length ? Math.min(...all) : 0;
+  };
+  const says = () => {
+    if (!mark()) return "";
+    const left = mark() - used();
+    return left > 0
+      ? `Compacts by itself at ${exact(mark())}, ${exact(left)} left.`
+      : "It compacts by itself soon.";
+  };
+  const setAt = async (v: string) => {
+    if (await savePref(COMPACT_AT, Number(v))) setOurs(Number(v));
+  };
+  const steps = () => [...new Set([0, 50, 60, 70, 80, 90, ours()])].sort((a, b) => a - b);
   const look = async (quiet = false) => {
     setAsks(true);
     await askFills(props.s.chat, quiet);
@@ -341,40 +348,106 @@ export function MemoryDeeds(props: { s: Session }) {
     void untrack(() => look(true));
   });
   return (
-    <>
-      <Show when={byItself(props.s, told()?.limit)}>{(t) => <p class="num">{t()}</p>}</Show>
-      <Show when={told()?.inside.length ? told() : undefined}>
-        {(t) => (
-          <>
-            <p class="fills-head">In the session now</p>
-            <FilledRows rows={t().inside} most={most()} label="In the session now" />
-            <Show when={t().waiting.length}>
-              <p
-                class="fills-head"
-                title="The agent knows their names and reads one when it needs it"
-              >
-                Available, not loaded
-              </p>
-              <FilledRows rows={t().waiting} most={0} label="Available, not loaded" />
-            </Show>
-            <For each={t().more}>
-              {(g) => (
-                <details class="fills-more">
-                  <summary>
-                    {g.title || "More"} <span class="num">{g.parts.length}</span>
-                  </summary>
-                  <PlainRows parts={g.parts} />
-                </details>
+    <div class="context-of">
+      <Show when={size()}>
+        <p class="context-full">
+          <span class="strong" classList={{ "sp-warn": full() >= 80 }}>
+            {Math.round(full())} % used
+          </span>
+          <span class="num fg2">
+            {exact(used())} / {exact(size())}
+          </span>
+        </p>
+        <div class="context-bar" aria-hidden="true">
+          <Show when={parts().length} fallback={<i class="one" style={{ width: `${full()}%` }} />}>
+            <For each={parts().filter((p) => p.tokens / size() >= 0.002)}>
+              {(p) => (
+                <i
+                  class={hueOf(p.name)}
+                  style={{ width: `${(100 * p.tokens) / Math.max(size(), sum())}%` }}
+                />
               )}
             </For>
-          </>
-        )}
+            <Show when={buffer()}>
+              <i class="buffer" style={{ width: `${(100 * buffer()) / size()}%` }} />
+            </Show>
+          </Show>
+        </div>
+      </Show>
+      <Show when={can(props.s, "compact")}>
+        <div class="context-line">
+          <span class="grow">Compact at</span>
+          <Select
+            quiet
+            label="Compact a session when it is this full"
+            off={locked().includes(COMPACT_AT)}
+            value={String(ours())}
+            options={steps().map((n) => ({
+              value: String(n),
+              label: n ? `${n} %` : "Auto",
+              about: n ? undefined : "The agent decides",
+            }))}
+            onChange={(v) => void setAt(v)}
+          />
+        </div>
+      </Show>
+      <Show when={says()}>
+        <p class="context-says num">{says()}</p>
+      </Show>
+      <Show when={parts().length}>
+        <ul class="fills" aria-label="In the session now">
+          <For each={parts()}>{(r) => <FillRow r={r} size={size() || sum()} />}</For>
+        </ul>
+        <Show when={size()}>
+          <ul class="fills" aria-label="Not used">
+            <Show when={buffer()}>
+              <li class="fills-row" title="The agent keeps it to write the summary">
+                <i class="fill-sign buffer" aria-hidden="true" />
+                <span class="truncate">Kept for compacting</span>
+                <span class="num">{exact(buffer())}</span>
+                <span class="num fill-share">{share(buffer(), size())}</span>
+              </li>
+            </Show>
+            <li class="fills-row">
+              <i class="fill-sign free" aria-hidden="true" />
+              <span class="truncate">Free</span>
+              <span class="num">{exact(free())}</span>
+              <span class="num fill-share">{share(free(), size())}</span>
+            </li>
+          </ul>
+        </Show>
+        <Show when={told()?.waiting.length}>
+          <p
+            class="fills-head"
+            title="The agent knows their names and reads one when it needs it. They take no room now"
+          >
+            Available, not loaded
+          </p>
+          <ul class="fills" aria-label="Available, not loaded">
+            <For each={told()?.waiting}>{(r) => <FillRow r={r} size={0} waits />}</For>
+          </ul>
+        </Show>
+        <For each={told()?.more}>
+          {(g) => (
+            <details class="fills-more">
+              <summary class="fills-row">
+                <i class="fill-sign waits" aria-hidden="true" />
+                <span class="truncate">
+                  {g.title || "More"}
+                  <span class="fill-count num">{g.parts.length}</span>
+                  <Icon name="chevron" size={11} class="fills-open" />
+                </span>
+              </summary>
+              <PlainRows parts={g.parts} />
+            </details>
+          )}
+        </For>
       </Show>
       <Show when={props.s.fills?.text}>
         {(t) => <pre class="fills-text selectable">{t()}</pre>}
       </Show>
       <Show when={asks() && !props.s.fills}>
-        <p class="num">Asking the agent what fills it</p>
+        <p class="context-says">Asking the agent what fills it</p>
       </Show>
       <Show when={props.s.turns > 0 && (can(props.s, "context") || can(props.s, "compact"))}>
         <p class="fills-deeds">
@@ -402,7 +475,7 @@ export function MemoryDeeds(props: { s: Session }) {
           </Show>
         </p>
       </Show>
-    </>
+    </div>
   );
 }
 /** How full the agent's memory of the session is, as a ring; more on a click. */
@@ -444,21 +517,12 @@ export function Memory(props: { s: Session }) {
         <span class="num">{Math.round(full() ?? 0)} %</span>
       </button>
       <Show when={open()}>
-        <Popover label="Its memory" at={button} width={270} close={() => setOpen(false)}>
-          <section class="plan">
-            <header>
-              <span class="strong grow">Memory of this session</span>
-              <span class="num fg2">{Math.round(full() ?? 0)} %</span>
-            </header>
-            <i class={`plan-bar ${(full() ?? 0) >= 80 ? "low" : ""}`} aria-hidden="true">
-              <i style={{ width: `${full()}%` }} />
-            </i>
-            <p class="num">
-              {thousands(props.s.usage?.used ?? 0)} of {thousands(props.s.usage?.size ?? 0)} tokens
-            </p>
-            <MemoryDeeds s={props.s} />
+        <Popover label="Context" at={button} width={360} close={() => setOpen(false)}>
+          <section class="context-pop">
+            <h3>Context</h3>
+            <ContextOf s={props.s} />
             <Show when={cost()}>
-              <p class="num">Worth {cost()} so far, by the agent's own count</p>
+              <p class="context-says num">Worth {cost()} so far, by the agent's own count</p>
             </Show>
           </section>
         </Popover>

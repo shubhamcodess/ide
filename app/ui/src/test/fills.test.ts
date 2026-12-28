@@ -26,10 +26,11 @@ const groups = [
 test("what is in a session is told apart from what waits, each once", () => {
   const s = sorted({ at: 1, used: 15_000, text: "", groups: [...groups, ...groups] }, 20_000);
   expect(s.inside.map((r) => [r.name, r.tokens])).toEqual([
-    ["System prompt", 3000],
-    ["Skills", 7000],
     ["Messages", 10_000],
+    ["Skills", 7000],
+    ["System prompt", 3000],
   ]);
+  expect(s.buffer).toBe(33_000);
   expect(s.inside[1]?.of).toEqual([{ name: "pdf", tokens: 150 }]);
   expect(s.waiting).toEqual([
     {

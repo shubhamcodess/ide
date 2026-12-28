@@ -102,6 +102,12 @@ way a person would be, never as magic:
   its kind; quiet ones in a row are one line. Only a change has a frame: its file, `+` and `−`.
 - **Back and Forward** stand first in the top bar with their keys (the keys go below 1300 px). They lead through
   files, tabs, sessions and the pages of the agents alike; a panel at the side is no place of its own.
+- **The top bar** is two sides with the same share of the width and the search between them; nothing in it is placed
+  freely, so nothing can lie on something else. A smaller window drops, in this order: the keys of Back and Forward,
+  the repository beside the branch, the words of the search, Back and Forward. Names are cut before any button goes.
+- **Context of a session** is one bar of all it can hold and a line for each part, the largest first: sign, name,
+  tokens, share. A kind keeps its colour (MCP tools, messages, system tools, system prompt), the rest is grey. When it
+  is compacted is chosen there. What is only available stands apart and has no share.
 - **Panels of agents** are one hairline box in the talk with parts of the app. States differ in shape, not only in
   colour; a chart has at most five series in fixed colours, one axis from zero, and can be read as a table.
 - **Steps of an agent** are one line: what it was for in the agent's words, else the command without its `cd`. The

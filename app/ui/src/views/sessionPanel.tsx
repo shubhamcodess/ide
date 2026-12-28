@@ -56,7 +56,6 @@ import {
   setPanelOpen,
   skillsIn,
   tabOf,
-  tokens,
 } from "../core/sessionPanel";
 import { teamOf } from "../core/swarm";
 import { openTool } from "../core/tools";
@@ -69,7 +68,7 @@ import { Icon } from "../kit/icons";
 import { loaded } from "../kit/loaded";
 import { Markdown } from "../kit/Markdown";
 import { Rows } from "../kit/Rows";
-import { MemoryDeeds } from "./agentChoice";
+import { ContextOf } from "./agentChoice";
 import { fileWays } from "./agentMade";
 import { ChangedFile, counts, TaskList } from "./agentShelf";
 import { Size, web } from "./agentSteps";
@@ -328,7 +327,7 @@ function partsFor(session: () => Session | undefined): () => Part[] {
         return full() !== undefined || readIn(list).length + skillsIn(list).length > 0;
       },
       sign: () => (full() === undefined ? "" : `${Math.round(full() ?? 0)} %`),
-      body: () => <Context s={session()} full={full()} />,
+      body: () => <Context s={session()} />,
     },
     place: {
       has: () => (repos.latest?.length ?? 0) > 0,
@@ -369,7 +368,7 @@ function Ways(props: { chat: string; path: string }) {
   );
 }
 
-function Context(props: { s?: Session; full?: number }) {
+function Context(props: { s?: Session }) {
   const steps = () => (props.s ? (stepsOf(props.s.chat) ?? []) : []);
   const read = createMemo(() => readIn(steps()));
   const skills = createMemo(() => skillsIn(steps()));
@@ -383,21 +382,10 @@ function Context(props: { s?: Session; full?: number }) {
   };
   return (
     <>
-      <Show when={props.full !== undefined}>
-        <div class="sp-row" title="What the agent holds in mind of this session">
-          <Icon name="layers" size={14} />
-          <span class="truncate grow">
-            {tokens(u()?.used ?? 0)} of {tokens(u()?.size ?? 0)} tokens
-          </span>
-          <span class="meta num" classList={{ "sp-warn": (props.full ?? 0) >= 80 }}>
-            {Math.round(props.full ?? 0)} %
-          </span>
-        </div>
-      </Show>
       <Show when={props.s}>
         {(s) => (
           <div class="sp-memory">
-            <MemoryDeeds s={s()} />
+            <ContextOf s={s()} />
           </div>
         )}
       </Show>

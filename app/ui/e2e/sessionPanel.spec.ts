@@ -87,7 +87,7 @@ test("the session panel shows what belongs to the session, and one of it at full
   await expect(card("Made")).toContainText("NOTES.md");
   await expect(card("Running")).toContainText("./gradlew test");
   await expect(card("Helpers")).toContainText("Find every use of the price");
-  await expect(card("Context")).toContainText("76k of 200k tokens");
+  await expect(card("Context")).toContainText("76k / 200k");
   await expect(card("Project")).toContainText("feature/cents");
   // Not a second time above the box.
   await expect(page.locator(".shelf")).toHaveCount(0);
@@ -306,13 +306,18 @@ test("a session is compacted, and tells what fills it", async ({ page }) => {
   await expect(page.locator(".act-cut")).toContainText("176k to 31k tokens");
   await expect(page.locator(".act-cut-text")).toContainText("in cents");
   const memory = page.locator(".sp-memory");
-  await expect(memory).toContainText("Compacts by itself at 167 k, 91 k left");
-  await expect(memory.getByRole("list", { name: "Available, not loaded" })).toContainText("MCP tools 2");
-  await expect(memory).not.toContainText("Free space");
-  await expect(memory.getByRole("listitem").first()).toContainText("System prompt");
+  await expect(memory).toContainText("Compacts by itself at 167k, 91k left");
+  await expect(memory.getByRole("list", { name: "Available, not loaded" })).toContainText("MCP tools214k");
+  await expect(memory).toContainText("Kept for compacting33k16.5 %");
+  await expect(memory.getByRole("listitem").first()).toContainText("Messages65.9k33.0 %");
   await memory.getByRole("button", { name: "Compact now" }).click();
   await expect.poll(() => asked.some(([c]) => c === "ai.chat.compact")).toBe(true);
   await page.locator(".pick.memory").click();
   await page.waitForTimeout(200);
   await shot(page, "memory");
+  const pop = page.getByRole("dialog", { name: "Context" });
+  await pop.getByRole("button", { name: /^Compact a session when/ }).click();
+  await page.getByRole("menuitem", { name: /^70 %/ }).or(page.getByRole("menuitemradio", { name: /^70 %/ })).click();
+  await expect.poll(() => asked.find(([c]) => c === "settings.set")?.[1]).toEqual({ key: "ai.sessions.compact_at", value: 70 });
+  await expect(pop).toContainText("Compacts by itself at 140k, 64k left");
 });

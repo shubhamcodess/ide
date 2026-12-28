@@ -16,6 +16,8 @@ export interface Sorted {
   /** Known by name and read when it is needed; it takes no room now. */
   waiting: Filled[];
   more: Fills["groups"];
+  /** Kept free by the agent for compacting. */
+  buffer: number;
   /** Where it compacts by itself, when the agent told. */
   limit?: number;
 }
@@ -33,6 +35,7 @@ export function sorted(fills: Fills, used?: number | null): Sorted {
   const [whole, ...details] = groups;
   const all = whole?.parts ?? [];
   const free = all.find((p) => /^free\b/i.test(p.name))?.tokens;
+  const buffer = all.find((p) => /compact/i.test(p.name))?.tokens ?? 0;
   const parts = all.filter((p) => !/^free\b|compact/i.test(p.name));
   const taken = new Set<number>();
   const rows = parts.map((p) => {
@@ -48,7 +51,8 @@ export function sorted(fills: Fills, used?: number | null): Sorted {
   const said = inside.find((r) => /^messages$/i.test(r.name));
   if (said && fills.used && grew > 0) said.tokens += grew;
   return {
-    inside,
+    inside: inside.sort((a, b) => b.tokens - a.tokens),
+    buffer,
     waiting: rows
       .filter((r) => LATER.test(r.name))
       .map((r) => ({ ...r, name: r.name.replace(LATER, "") })),
