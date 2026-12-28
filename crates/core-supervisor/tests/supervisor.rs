@@ -7,7 +7,7 @@ use std::time::Duration;
 use core_events::{Emitted, EventSink};
 use core_supervisor::{
     IdlePolicy, ProcessSpec, ProcessState, RestartPolicy, Supervisor, SupervisorConfig,
-    process_group_alive,
+    SupervisorError, process_group_alive,
 };
 
 #[derive(Debug, Default)]
@@ -223,6 +223,9 @@ async fn rejects_bad_specs_and_duplicates() {
     assert_eq!(sup.info("missing").unwrap().state, ProcessState::Crashed);
     sup.stop_all().await;
     assert_eq!(sup.info("dup").unwrap().state, ProcessState::Stopped);
+    // What starts behind the stop would outlive it.
+    let late = sup.start(sh("late", "sleep 30")).await;
+    assert!(matches!(late, Err(SupervisorError::Closing(_))), "{late:?}");
 }
 
 /// Phase 0 exit criterion: no orphans after a forced daemon crash.

@@ -255,6 +255,45 @@ fn severity(v: &Value) -> &'static str {
     }
 }
 
+/// What a question about a name can be about.
+#[derive(Clone, Copy)]
+enum Want {
+    Any,
+    Type,
+    /// Something that runs.
+    Code,
+}
+
+/// Places by file, each path said once.
+#[derive(Default)]
+struct Found(Vec<(String, Vec<String>)>);
+
+impl Found {
+    fn add(&mut self, path: &str, line: Option<u64>, text: &str) {
+        let row = match line {
+            Some(n) => format!("{n}: {text}"),
+            None => text.to_owned(),
+        };
+        match self.0.iter_mut().find(|(p, _)| p == path) {
+            Some((_, l)) if l.contains(&row) => {}
+            Some((_, l)) => l.push(row),
+            None => self.0.push((path.to_owned(), vec![row])),
+        }
+    }
+
+    fn text(&self) -> String {
+        let mut out = String::new();
+        for (path, rows) in &self.0 {
+            if let ([one], true) = (rows.as_slice(), path != "in a library") {
+                let _ = writeln!(out, "{path}:{one}");
+            } else {
+                let _ = writeln!(out, "{path}\n  {}", rows.join("\n  "));
+            }
+        }
+        out
+    }
+}
+
 impl Do<'_> {
     pub(crate) fn text(&self, k: &str) -> &str {
         self.args.get(k).and_then(Value::as_str).unwrap_or_default()
@@ -369,7 +408,7 @@ impl Do<'_> {
     fn places(&self, list: &[Value]) -> String {
         let mut read: std::collections::HashMap<&str, Vec<String>> =
             std::collections::HashMap::new();
-        let mut out = String::new();
+        let mut found = Found::default();
         let (list, more) = few(list.to_vec(), self.limit(100));
         for l in &list {
             let line = l["range"]["start"]["line"]
@@ -378,11 +417,8 @@ impl Do<'_> {
                 .unwrap_or(0);
             let Some(path) = l["path"].as_str() else {
                 let uri = s(l, "uri");
-                let _ = writeln!(
-                    out,
-                    "in a library: {}",
-                    uri.split(['?', '=']).next().unwrap_or(uri)
-                );
+                let uri = uri.split(['?', '=']).next().unwrap_or(uri);
+                found.add("in a library", None, uri);
                 continue;
             };
             let lines = read.entry(path).or_insert_with(|| {
@@ -391,8 +427,9 @@ impl Do<'_> {
                     .unwrap_or_default()
             });
             let text = lines.get(line).map_or("", |t| t.trim());
-            let _ = writeln!(out, "{}:{}: {text}", self.shown(path), line + 1);
+            found.add(&self.shown(path), Some(line as u64 + 1), text);
         }
+        let mut out = found.text();
         and_more(&mut out, more);
         if out.is_empty() {
             "Nothing found.".clone_into(&mut out);
@@ -535,28 +572,145 @@ impl Do<'_> {
         Ok(short(out))
     }
 
-    async fn symbol(&self) -> R<String> {
-        let (_, _, path) = self.file()?;
-        let line = self.number("line").unwrap_or(1).max(1) - 1;
+    /// The projects a search is for.
+    fn search_in(&self) -> R<Vec<PathBuf>> {
+        Ok(if self.text("project").is_empty() {
+            self.roots.clone()
+        } else {
+            vec![self.root()?]
+        })
+    }
+
+    /// Where a name is declared, by the index: `Order` or `Order.save`.
+    /// A class and its constructor, or a field and a method, may share it: then
+    /// what the question can be about is meant.
+    async fn declared(&self, name: &str, in_file: Option<&Path>, want: Want) -> R<(PathBuf, u64)> {
+        let parts: Vec<&str> = name
+            .split(['.', '#', ':', '$'])
+            .map(|p| p.split('(').next().unwrap_or_default().trim())
+            .filter(|p| !p.is_empty())
+            .collect();
+        let Some((last, around)) = parts.split_last() else {
+            return Err("say which name".to_owned());
+        };
+        let roots = self.search_in()?;
+        let v = self
+            .ask(
+                "search.symbols",
+                json!({ "query": last, "limit": 200, "roots": roots }),
+            )
+            .await?;
+        let mut found = Vec::new();
+        for x in rows(&v, "symbols").iter().filter(|x| s(x, "name") == *last) {
+            let fqn: Vec<&str> = s(x, "fqn").split(['.', '#', '$', '(']).collect();
+            if !around.iter().all(|a| fqn.contains(a)) {
+                continue;
+            }
+            for l in rows(x, "locations") {
+                let path = Path::new(s(l, "root")).join(s(l, "path"));
+                if in_file.is_some_and(|f| f != path) {
+                    continue;
+                }
+                found.push((path, l["line"].as_u64().unwrap_or(0), x));
+            }
+        }
+        let runs = |x: &Value| matches!(s(x, "kind"), "method" | "function" | "constructor");
+        let holds =
+            |x: &Value| matches!(s(x, "kind"), "field" | "property" | "constant" | "variable");
+        let is_type = |x: &Value| !runs(x) && !holds(x);
+        let keep: &dyn Fn(&Value) -> bool = match want {
+            Want::Code if found.iter().any(|f| runs(f.2)) => &runs,
+            Want::Type | Want::Any if found.iter().any(|f| is_type(f.2)) => &is_type,
+            _ => &|_| true,
+        };
+        found.retain(|f| keep(f.2));
+        match found.as_slice() {
+            [] => Err(format!(
+                "no class, method or field `{name}` is declared here; `search_text` finds other words"
+            )),
+            [(path, line, _)] => Ok((path.clone(), *line)),
+            many => {
+                let mut out = format!(
+                    "There are {} of `{name}`; say which with `file` and `line`:\n",
+                    many.len()
+                );
+                for (path, line, x) in many.iter().take(20) {
+                    let _ = writeln!(
+                        out,
+                        "{}:{}: {} {}{}",
+                        self.shown(&path.to_string_lossy()),
+                        line + 1,
+                        s(x, "kind"),
+                        s(x, "fqn"),
+                        s(x, "detail")
+                    );
+                }
+                and_more(&mut out, many.len().saturating_sub(20));
+                Err(out)
+            }
+        }
+    }
+
+    /// The place of a name one asks about: file, line and column, from 0.
+    async fn named_at(&self) -> R<(PathBuf, u64, usize)> {
         let name = self.text("name");
+        let want = match self.text("what") {
+            "callers" | "calls" => Want::Code,
+            _ => Want::Any,
+        };
+        let file = if self.text("file").is_empty() {
+            None
+        } else {
+            Some(self.file()?.2)
+        };
+        let (path, line) = match (file, self.number("line")) {
+            (Some(f), Some(n)) => (f, n.max(1) - 1),
+            (f, _) => match self.declared(name, f.as_deref(), want).await {
+                Ok(at) => at,
+                // Not declared there, but it may stand there.
+                Err(e) => (f.ok_or(e)?, 0),
+            },
+        };
+        // `Order.save` stands there as `save`.
+        let name = name
+            .split('(')
+            .next()
+            .and_then(|n| n.rsplit(['.', '#', ':', '$']).next())
+            .unwrap_or(name);
         let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         let at = usize::try_from(line)
             .ok()
             .and_then(|n| text.lines().nth(n))
             .and_then(|l| column(l, name));
-        let Some(col) = at else {
-            let near = text
-                .lines()
-                .enumerate()
-                .filter(|(_, l)| column(l, name).is_some())
-                .min_by_key(|(n, _)| n.abs_diff(usize::try_from(line).unwrap_or(0)))
-                .map(|(n, _)| n + 1);
-            return Err(match near {
-                Some(n) => format!("`{name}` is not in line {}; it is in line {n}", line + 1),
-                None => format!("`{name}` is not in this file"),
-            });
+        if let Some(col) = at {
+            return Ok((path, line, col));
+        }
+        let near = text
+            .lines()
+            .enumerate()
+            .filter_map(|(n, l)| Some((n as u64, column(l, name)?)))
+            .min_by_key(|(n, _)| n.abs_diff(line));
+        match (near, self.number("line")) {
+            (Some((n, col)), None) => Ok((path, n, col)),
+            (Some((n, _)), Some(_)) => Err(format!(
+                "`{name}` is not in line {}; it is in line {}",
+                line + 1,
+                n + 1
+            )),
+            (None, _) => Err(format!("`{name}` is not in this file")),
+        }
+    }
+
+    async fn symbol(&self) -> R<String> {
+        let (path, line, col) = match self.named_at().await {
+            Ok(at) => at,
+            // A type of a library: who names it as the one above can be read.
+            Err(e) if self.text("what") == "implementations" && self.text("file").is_empty() => {
+                return self.said_below().await?.ok_or(e);
+            }
+            Err(e) => return Err(e),
         };
-        let ask = json!({ "path": path, "line": line, "character": col });
+        let mut ask = json!({ "path": path, "line": line, "character": col });
         match self.text("what") {
             "about" => {
                 let v = self.ask("lsp.hover", ask).await?;
@@ -565,35 +719,203 @@ impl Do<'_> {
                     t => short(t.to_owned()),
                 })
             }
-            "callers" => {
+            what @ ("callers" | "calls") => {
+                let callers = what == "callers";
+                ask["direction"] = json!(if callers { "incoming" } else { "outgoing" });
                 let v = self.ask("lsp.call_hierarchy", ask).await?;
-                let mut out = String::new();
-                for c in rows(&v, "results") {
+                let (list, more) = few(rows(&v, "results").to_vec(), self.limit(100));
+                let (mut found, mut outside) = (Found::default(), Vec::new());
+                for c in &list {
                     let i = &c["item"];
-                    let line = i["selection"]["start"]["line"].as_u64().unwrap_or(0) + 1;
-                    let _ = writeln!(
-                        out,
-                        "{}:{line}: {} {}",
-                        self.shown(s(i, "path")),
-                        s(i, "detail"),
-                        s(i, "name")
-                    );
+                    // The package stands in the path.
+                    let class = s(i, "detail").rsplit('.').next().unwrap_or_default();
+                    let what = if class.is_empty() {
+                        s(i, "name").to_owned()
+                    } else {
+                        format!("{class}.{}", s(i, "name"))
+                    };
+                    let at = Path::new(s(i, "path"));
+                    // What it calls in the libraries is said by name only.
+                    if !callers && !self.roots.iter().any(|r| at.starts_with(r)) {
+                        outside.push(s(i, "name").to_owned());
+                        continue;
+                    }
+                    // Of a caller the call itself, of what is called its declaration.
+                    let line = if callers {
+                        &c["ranges"][0]
+                    } else {
+                        &i["selection"]
+                    };
+                    let line = line["start"]["line"]
+                        .as_u64()
+                        .or_else(|| i["selection"]["start"]["line"].as_u64())
+                        .unwrap_or(0)
+                        + 1;
+                    found.add(&self.shown(s(i, "path")), Some(line), &what);
+                }
+                let mut out = found.text();
+                and_more(&mut out, more);
+                if !outside.is_empty() {
+                    let _ = writeln!(out, "in libraries: {}", outside.join(", "));
                 }
                 if out.is_empty() {
-                    "Nobody calls it in the code that is known.".clone_into(&mut out);
+                    if callers {
+                        "Nobody calls it in the code that is known. A framework may: `spring_links` tells endpoints and listeners."
+                            .clone_into(&mut out);
+                    } else {
+                        "It calls nothing.".clone_into(&mut out);
+                    }
                 }
                 Ok(short(out))
             }
+            "parents" => {
+                ask["direction"] = json!("up");
+                let v = self.ask("lsp.relatives", ask).await?;
+                let mut out = String::new();
+                for i in rows(&v, "items") {
+                    let name = [s(i, "package"), s(i, "name")]
+                        .into_iter()
+                        .filter(|n| !n.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(".");
+                    let line = i["range"]["start"]["line"].as_u64().unwrap_or(0) + 1;
+                    let _ = match i["path"].as_str() {
+                        Some(p) => writeln!(out, "{}:{line}: {name}", self.shown(p)),
+                        None => writeln!(out, "in a library: {name}"),
+                    };
+                }
+                if out.is_empty() {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    let at = usize::try_from(line).ok();
+                    let said = at.and_then(|n| text.lines().nth(n)).unwrap_or_default();
+                    out = format!(
+                        "Nothing above it is known. It is declared as: {}",
+                        said.trim()
+                    );
+                }
+                Ok(short(out))
+            }
+            "uses" => {
+                let v = self.ask("lsp.references", ask).await?;
+                Ok(short(
+                    self.places(&self.without_imports(rows(&v, "locations"))),
+                ))
+            }
             what => {
                 let command = match what {
-                    "definition" => "lsp.definition",
                     "implementations" => "lsp.implementation",
-                    _ => "lsp.references",
+                    _ => "lsp.definition",
                 };
                 let v = self.ask(command, ask).await?;
-                Ok(short(self.places(rows(&v, "locations"))))
+                let found = rows(&v, "locations");
+                if found.is_empty() && what == "implementations" {
+                    let said = self.said_below().await?;
+                    return Ok(said.unwrap_or_else(|| "Nothing found.".to_owned()));
+                }
+                Ok(short(self.places(found)))
             }
         }
+    }
+
+    /// Types that name a type as the one above them, by their text: a server
+    /// knows none below a Kotlin class that only a compiler plugin opens.
+    async fn said_below(&self) -> R<Option<String>> {
+        let name = self.text("name");
+        let name = name.rsplit(['.', '#', '$']).next().unwrap_or(name);
+        let word = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !word || !name.starts_with(char::is_uppercase) {
+            return Ok(None);
+        }
+        // Others may stand before it, with their own types and arguments.
+        let others = r"(?:[\w.]+(?:<[^>]*>)?(?:\([^)]*\))?\s*,\s*)*(?:[\w]+\.)*";
+        let head = r"\b(?:class|interface|object|record|enum)\s+\w+(?:<[^>]*>)?\s*(?:\(.*\))?\s*";
+        let v = self
+            .ask(
+                "search.text",
+                json!({
+                    "pattern": format!(r"{head}(?::|[^:{{]*\b(?:extends|implements))\s*{others}{name}\b"),
+                    "case_sensitive": true, "include": ["**/*.java", "**/*.kt"],
+                    "max_results": self.limit(100), "roots": self.search_in()?,
+                }),
+            )
+            .await?;
+        let mut found = Found::default();
+        for f in rows(&v, "files") {
+            for m in rows(f, "matches") {
+                let line = m["line"].as_u64().unwrap_or(0) + 1;
+                found.add(&self.joined(f), Some(line), s(m, "text").trim());
+            }
+        }
+        let out = found.text();
+        Ok((!out.is_empty())
+            .then(|| short(format!("By their text, not by the language server:\n{out}"))))
+    }
+
+    /// Uses without the lines that only import the name: the file with one has
+    /// a real use as well. All of them when there is nothing else.
+    fn without_imports(&self, list: &[Value]) -> Vec<Value> {
+        let mut read: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let real: Vec<Value> = list
+            .iter()
+            .filter(|l| {
+                let Some(path) = l["path"].as_str() else {
+                    return true;
+                };
+                let text = read
+                    .entry(path.to_owned())
+                    .or_insert_with(|| std::fs::read_to_string(path).unwrap_or_default());
+                let line = l["range"]["start"]["line"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(0);
+                !text
+                    .lines()
+                    .nth(line)
+                    .is_some_and(|t| t.trim_start().starts_with("import "))
+            })
+            .cloned()
+            .collect();
+        if real.is_empty() { list.to_vec() } else { real }
+    }
+
+    async fn spring_links(&self) -> R<String> {
+        let (root, rel) = if self.text("file").is_empty() {
+            let (path, _) = self.declared(self.text("name"), None, Want::Type).await?;
+            let root = self.roots.iter().find(|r| path.starts_with(r));
+            let root = root.ok_or("it is not in a project of this session")?;
+            let rel = path.strip_prefix(root).unwrap_or(&path);
+            (root.clone(), rel.to_string_lossy().replace('\\', "/"))
+        } else {
+            let (root, rel, _) = self.file()?;
+            (root, rel)
+        };
+        let v = self
+            .ask("spring.marks", json!({ "root": root, "path": rel }))
+            .await?;
+        if v["spring"] != true {
+            return Err("this is no Spring application".to_owned());
+        }
+        let mut out = String::new();
+        for m in rows(&v, "marks") {
+            let line = m["line"].as_u64().unwrap_or(0) + 1;
+            let _ = writeln!(out, "{line}: {}: {}", s(m, "kind"), s(m, "title"));
+            let (list, more) = few(rows(m, "places").to_vec(), self.limit(50));
+            for p in &list {
+                let _ = writeln!(
+                    out,
+                    "  {}:{}: {} {}",
+                    self.joined(p),
+                    p["line"].as_u64().unwrap_or(0) + 1,
+                    s(p, "label"),
+                    s(p, "detail")
+                );
+            }
+            and_more(&mut out, more);
+        }
+        if out.is_empty() {
+            return Ok(format!("Spring has nothing to do with {rel}."));
+        }
+        Ok(short(format!("{rel}\n{out}")))
     }
 
     async fn problems(&self) -> R<String> {
@@ -2336,6 +2658,7 @@ impl Do<'_> {
             "test_run" => self.test_run().await,
             "build" => self.build().await,
             "spring" => self.spring().await,
+            "spring_links" => self.spring_links().await,
             "spring_values" => self.spring_values().await,
             "spring_problems" => {
                 let v = self

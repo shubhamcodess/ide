@@ -371,6 +371,7 @@ impl Shared {
                 .or_else(|| call.get("kind"))
                 .and_then(Value::as_str)
                 .map_or(kind, str::to_owned),
+            pattern: None,
         }
     }
 

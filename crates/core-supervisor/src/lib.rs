@@ -20,6 +20,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -44,6 +45,9 @@ pub enum SupervisorError {
     /// A process with this id is still alive.
     #[error("process `{0}` is already running")]
     AlreadyRunning(String),
+    /// The app ends; nothing is started any more.
+    #[error("process `{0}` was not started: the app is closing")]
+    Closing(String),
     /// No such process.
     #[error("no process `{0}`")]
     NotFound(String),
@@ -146,6 +150,9 @@ struct Inner {
     sink: Arc<dyn EventSink>,
     registry: PidRegistry,
     procs: Mutex<HashMap<String, Arc<Entry>>>,
+    /// Set under the lock of `procs`, so that nothing starts behind
+    /// [`Supervisor::stop_all`] and outlives it.
+    closing: AtomicBool,
 }
 
 /// Handle to the supervisor. Cheap to clone.
@@ -185,6 +192,7 @@ impl Supervisor {
                 sink,
                 registry,
                 procs: Mutex::new(HashMap::new()),
+                closing: AtomicBool::new(false),
             }),
         })
     }
@@ -231,6 +239,9 @@ impl Supervisor {
         spec.validate().map_err(SupervisorError::InvalidSpec)?;
         let entry = {
             let mut procs = self.procs();
+            if self.inner.closing.load(Ordering::Acquire) {
+                return Err(SupervisorError::Closing(spec.id));
+            }
             if let Some(existing) = procs.get(&spec.id)
                 && !existing.rt().state.is_terminal()
             {
@@ -345,14 +356,18 @@ impl Supervisor {
         Ok(info_of(&entry))
     }
 
-    /// Stops every live process concurrently (daemon shutdown).
+    /// Stops every live process concurrently and starts none after it (daemon
+    /// shutdown).
     pub async fn stop_all(&self) {
-        let ids: Vec<String> = self
-            .procs()
-            .iter()
-            .filter(|(_, e)| !e.rt().state.is_terminal())
-            .map(|(id, _)| id.clone())
-            .collect();
+        let ids: Vec<String> = {
+            let procs = self.procs();
+            self.inner.closing.store(true, Ordering::Release);
+            procs
+                .iter()
+                .filter(|(_, e)| !e.rt().state.is_terminal())
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
         let mut tasks = tokio::task::JoinSet::new();
         for id in ids {
             let me = self.clone();

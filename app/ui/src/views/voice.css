@@ -4,7 +4,7 @@
 }
 .say-mic.on {
   background: var(--c-control);
-  color: var(--c-accent);
+  color: var(--c-fg);
 }
 /* While one talks the words are not settled: dull and slanted, until the last of them is there. */
 .say-in .agent-field {
@@ -20,7 +20,7 @@
   min-width: 0;
   height: 22px;
   margin-inline: var(--sp-3);
-  color: var(--c-accent);
+  color: var(--c-fg-3);
 }
 .say-time {
   margin-right: var(--sp-2);

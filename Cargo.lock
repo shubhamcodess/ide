@@ -3182,6 +3182,7 @@ dependencies = [
  "mod-build",
  "mod-editor",
  "mod-git",
+ "mod-index",
  "mod-kube",
  "mod-localhistory",
  "mod-spring",

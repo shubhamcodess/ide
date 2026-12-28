@@ -370,6 +370,120 @@ pub(crate) fn secrets<'a>(
     out
 }
 
+/// The one name of a class or method that a search is for, if that is all it is for.
+pub(crate) fn name_in(pattern: &str) -> Option<String> {
+    let mut p = pattern.trim();
+    for lead in ["^", "\\b", "\\<"] {
+        p = p.strip_prefix(lead).unwrap_or(p).trim_start();
+    }
+    // What stands before a name where it is declared or used.
+    let words = [
+        "class",
+        "interface",
+        "object",
+        "enum",
+        "record",
+        "fun",
+        "new",
+        "implements",
+        "extends",
+        "import",
+    ];
+    for w in words {
+        if let Some(rest) = p.strip_prefix(w)
+            && rest.starts_with([' ', '\\'])
+        {
+            let rest = rest
+                .strip_prefix("\\s+")
+                .or_else(|| rest.strip_prefix("\\s*"));
+            p = rest.unwrap_or(p.strip_prefix(w).unwrap_or(p)).trim_start();
+        }
+    }
+    for tail in ["$", "\\b", "\\>", "(", "\\(", "\\s*", ".*", "\\.", "."] {
+        p = p.strip_suffix(tail).unwrap_or(p).trim_end();
+    }
+    p = p
+        .strip_prefix("\\.")
+        .or_else(|| p.strip_prefix('.'))
+        .unwrap_or(p);
+    let name = p.len() > 3
+        && p.starts_with(|c: char| c.is_ascii_alphabetic())
+        && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        // A word of plain language or a constant is no name of a class or method.
+        && p.chars().any(|c| c.is_ascii_lowercase())
+        && p.chars().any(|c| c.is_ascii_uppercase());
+    name.then(|| p.to_owned())
+}
+
+/// What a `grep` or `rg` over the whole project is for, when it is one name
+/// and Java or Kotlin may have it. `nth` is its place in the line: a later one
+/// without a path reads what another command said.
+pub(crate) fn searched(nth: usize, p: &Part) -> Option<String> {
+    let rg = matches!(p.program(), "rg" | "ag");
+    if !rg && !matches!(p.program(), "grep" | "egrep" | "fgrep") {
+        return None;
+    }
+    const TAKES: [&str; 14] = [
+        "-A",
+        "-B",
+        "-C",
+        "-m",
+        "-g",
+        "-t",
+        "-T",
+        "-f",
+        "--include",
+        "--exclude",
+        "--exclude-dir",
+        "--glob",
+        "--type",
+        "--max-count",
+    ];
+    let code = |v: &str| {
+        [".java", ".kt", "java", "kotlin", "kt"]
+            .iter()
+            .any(|k| v.contains(k))
+    };
+    let (mut plain, mut pattern, mut deep, mut only) = (Vec::new(), None, rg, Vec::new());
+    let mut args = p.args().iter();
+    while let Some(a) = args.next() {
+        if a == "-e" || a == "--regexp" {
+            pattern = args.next().cloned();
+        } else if TAKES.contains(&a.as_str()) {
+            let v = args.next()?;
+            if matches!(a.as_str(), "--include" | "-g" | "--glob" | "-t" | "--type") {
+                only.push(v.clone());
+            }
+        } else if let Some((k, v)) = a.strip_prefix("--").and_then(|a| a.split_once('=')) {
+            if matches!(k, "include" | "glob" | "type") {
+                only.push(v.to_owned());
+            }
+        } else if a.starts_with('-') && a.len() > 1 {
+            let short = !a.starts_with("--");
+            deep |= a == "--recursive" || (short && a.contains(['r', 'R']));
+        } else {
+            plain.push(a);
+        }
+    }
+    let pattern = match pattern {
+        Some(p) => p,
+        None if plain.is_empty() => return None,
+        None => plain.remove(0).clone(),
+    };
+    let only: Vec<&String> = only.iter().filter(|v| !v.starts_with('!')).collect();
+    let in_files = plain
+        .iter()
+        .any(|f| std::path::Path::new(f).extension().is_some());
+    if !deep
+        || in_files
+        || (plain.is_empty() && nth > 0)
+        || (!only.is_empty() && !only.iter().any(|v| code(v)))
+    {
+        return None;
+    }
+    name_in(&pattern)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -477,6 +591,36 @@ mod tests {
             ("A.java", "http://localhost:8080/a@b"),
         ] {
             assert_eq!(one(path, text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_search_for_one_name_in_the_code_is_known() {
+        let of = |line: &str| {
+            let l = Line::of(line);
+            l.parts.iter().enumerate().find_map(|(i, p)| searched(i, p))
+        };
+        for line in [
+            "grep -rn OrderService .",
+            "grep -rn \"class OrderService\" src --include=*.java",
+            "cd app && rg '\\bOrderService\\b' src/main",
+            "rg -t kotlin \"OrderService(\"",
+            "grep -r --include '*.kt' -e OrderService src | head -20",
+            "grep -rnE 'implements\\s+OrderService' src",
+        ] {
+            assert_eq!(of(line).as_deref(), Some("OrderService"), "{line}");
+        }
+        for line in [
+            "grep -n OrderService src/Order.java",
+            "git log | grep OrderService",
+            "ls && ls | rg OrderService",
+            "grep -rn 'order.price' .",
+            "grep -rn TODO .",
+            "grep -rn timeout src",
+            "grep -rn OrderService --include=*.yml .",
+            "grep -rnE 'OrderService|PriceService' src",
+        ] {
+            assert_eq!(of(line), None, "{line}");
         }
     }
 }

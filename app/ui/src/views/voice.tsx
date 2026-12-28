@@ -84,11 +84,15 @@ export function MicButton(props: { into: () => Into; chat: string }) {
 }
 
 const BAR = 2;
-const STEP = 5;
-/** In place of the choices while one talks: how loud it was, the newest at the right, and how long. */
+const STEP = 6;
+/** Below this it is silence: a row of dots. */
+const QUIET = 0.06;
+/** In place of the choices while one talks: a row that stands still and rises with the voice, and how long. */
 export function Listening() {
   let box: HTMLCanvasElement | undefined;
-  const past: number[] = [];
+  let frame = 0;
+  let shown = 0;
+  let wants = 0;
   const [now, setNow] = createSignal(Date.now());
   const draw = () => {
     const c = box?.getContext("2d");
@@ -99,18 +103,24 @@ export function Listening() {
     if (box.height !== Math.round(h * dots)) box.height = Math.round(h * dots);
     c.setTransform(dots, 0, 0, dots, 0, 0);
     c.clearRect(0, 0, w, h);
-    const look = getComputedStyle(box);
-    const quiet = look.getPropertyValue("--c-line-strong");
+    c.fillStyle = getComputedStyle(box).color;
     const n = Math.floor(w / STEP);
-    past.splice(0, Math.max(0, past.length - n));
     for (let i = 0; i < n; i++) {
-      const l = past[past.length - n + i] ?? 0;
-      const tall = Math.max(BAR, l * h);
-      c.fillStyle = l > 0.06 ? look.color : quiet;
+      // The ends stay low, so that the row begins and ends softly.
+      const end = Math.min(1, (Math.min(i, n - 1 - i) + 1) / 4);
+      const tall = BAR + shown * end * (h - BAR);
       c.beginPath();
-      c.roundRect(w - (n - i) * STEP, (h - tall) / 2, BAR, tall, BAR / 2);
+      c.roundRect(i * STEP + (STEP - BAR) / 2, (h - tall) / 2, BAR, tall, BAR / 2);
       c.fill();
     }
+  };
+  // Up at once, down gently; nothing is drawn while nothing changes.
+  const step = () => {
+    frame = 0;
+    shown += (wants - shown) * (wants > shown ? 0.45 : 0.16);
+    if (Math.abs(wants - shown) < 0.01) shown = wants;
+    draw();
+    if (shown !== wants) frame = requestAnimationFrame(step);
   };
   onMount(() => {
     const watch = new ResizeObserver(draw);
@@ -119,12 +129,13 @@ export function Listening() {
     onCleanup(() => {
       watch.disconnect();
       clearInterval(clock);
+      cancelAnimationFrame(frame);
     });
   });
   createEffect(
     on(level, (l) => {
-      past.push(l);
-      draw();
+      wants = l > QUIET ? l : 0;
+      if (!frame && wants !== shown) frame = requestAnimationFrame(step);
     }),
   );
   const time = () => {

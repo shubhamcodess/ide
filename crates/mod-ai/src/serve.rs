@@ -40,6 +40,8 @@ const AT_ONCE: &[&str] = &[
     "search_text",
     "find_symbol",
     "symbol",
+    "outline",
+    "spring_links",
     "problems",
     "skills",
     "skill_read",

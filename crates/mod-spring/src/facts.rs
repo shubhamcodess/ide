@@ -375,7 +375,7 @@ impl Reader<'_> {
         self.out.classes.push(Class {
             name: full.clone(),
             kind,
-            anns: self.anns(child(n, "modifiers")),
+            anns: self.anns_of(n),
             supers: self.supers(n),
             members: Vec::new(),
             constants: Vec::new(),
@@ -575,6 +575,56 @@ impl Reader<'_> {
             .collect()
     }
 
+    /// Those of a declaration. At the top of a Kotlin file `@A @B("x")` can
+    /// also be read as an expression, and then stands before the declaration
+    /// as a part of its own, `("x")` in brackets behind `@B`.
+    fn anns_of(&self, n: Node<'_>) -> Vec<Ann> {
+        let mut before = Vec::new();
+        let mut at = n
+            .prev_named_sibling()
+            .filter(|p| self.out.kotlin && p.kind() == "annotated_expression");
+        while let Some(e) = at {
+            let parts = kids(e);
+            at = parts
+                .iter()
+                .find(|k| k.kind() == "annotated_expression")
+                .copied();
+            let value = parts
+                .iter()
+                .find(|k| k.kind() == "parenthesized_expression")
+                .and_then(|b| kids(*b).into_iter().next());
+            for a in parts.iter().filter(|k| k.kind() == "annotation") {
+                before.extend(self.ann(*a));
+            }
+            if let (Some(last), Some(value)) = (before.last_mut(), value) {
+                last.args.push(self.arg("value", value));
+            }
+        }
+        before.extend(self.anns(child(n, "modifiers")));
+        before
+    }
+
+    fn arg(&self, name: &str, value: Node<'_>) -> Arg {
+        let items = if matches!(
+            value.kind(),
+            "element_value_array_initializer" | "collection_literal"
+        ) {
+            kids(value)
+                .into_iter()
+                .map(|v| self.pieces(v))
+                .filter(|p| !p.is_empty())
+                .collect()
+        } else {
+            let p = self.pieces(value);
+            if p.is_empty() { Vec::new() } else { vec![p] }
+        };
+        Arg {
+            name: name.to_owned(),
+            raw: self.text(value).to_owned(),
+            items,
+        }
+    }
+
     fn ann(&self, a: Node<'_>) -> Option<Ann> {
         let c = child(a, "constructor_invocation").unwrap_or(a);
         let name = a
@@ -607,32 +657,16 @@ impl Reader<'_> {
                 _ => ("value", Some(arg)),
             };
             let Some(value) = value else { continue };
-            let items = if matches!(
-                value.kind(),
-                "element_value_array_initializer" | "collection_literal"
-            ) {
-                kids(value)
-                    .into_iter()
-                    .map(|v| self.pieces(v))
-                    .filter(|p| !p.is_empty())
-                    .collect()
-            } else {
-                let p = self.pieces(value);
-                if p.is_empty() { Vec::new() } else { vec![p] }
-            };
+            let new = self.arg(name, value);
             // Several unnamed ones (Kotlin's vararg) are one list.
             if name == "value"
                 && let Some(Arg { items: more, .. }) =
                     args.iter_mut().find(|a: &&mut Arg| a.name == "value")
             {
-                more.extend(items);
+                more.extend(new.items);
                 continue;
             }
-            args.push(Arg {
-                name: name.to_owned(),
-                raw: self.text(value).to_owned(),
-                items,
-            });
+            args.push(new);
         }
         Some(Ann {
             name: self
@@ -764,7 +798,7 @@ impl Reader<'_> {
     }
 
     fn member(&self, n: Node<'_>) -> Option<Member> {
-        let anns = self.anns(child(n, "modifiers"));
+        let anns = self.anns_of(n);
         let (kind, name, ty, params, value) = match n.kind() {
             "field_declaration" | "constant_declaration" => {
                 let d = n.child_by_field_name("declarator")?;
@@ -1048,5 +1082,19 @@ class K(@Value("\${x.y:3}") private val z: Int, val all: List<Repo>?, n: Int = 1
             ctor.params.iter().map(|p| p.optional).collect::<Vec<_>>(),
             [false, false, true]
         );
+    }
+
+    /// The grammar reads `@A @B("x")` as an expression here, before the class.
+    #[test]
+    fn a_kotlin_class_keeps_annotations_that_are_read_as_an_expression() {
+        let src = "@Controller\n@RequestMapping(\"/a/{id}\")\nclass K(val r: Repo) {\n}\nx.go(1)\n";
+        let mut p = Parser::new();
+        p.set_language(&mod_lang_kotlin::spec().grammar).unwrap();
+        let tree = p.parse(src, None).unwrap();
+        assert_eq!(kids(tree.root_node())[0].kind(), "annotated_expression");
+        let k = &read(src, true).unwrap().classes[0];
+        let names: Vec<_> = k.anns.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Controller", "RequestMapping"]);
+        assert_eq!(k.anns[1].text(&["value"]).unwrap().0, "/a/{id}");
     }
 }

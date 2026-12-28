@@ -549,8 +549,15 @@ fn deed(told: &Value) -> Option<(Maker, Value)> {
         .iter()
         .filter_map(|k| input[*k].as_str())
         .collect();
+    // A search of its own, when it looks at Java or Kotlin, too.
+    let kinds = ["glob", "type", "include"].map(|k| input[k].as_str().unwrap_or_default());
+    let code = kinds
+        .iter()
+        .all(|k| k.is_empty() || ["java", "kt", "kotlin"].iter().any(|c| k.contains(c)));
+    let searches = matches!(tool, "Grep" | "grep" | "rg") && code;
+    let pattern = input["pattern"].as_str().filter(|_| searches);
     let ask = json!({
-        "session": told["sessionId"], "command": input["command"].as_str(),
+        "pattern": pattern, "session": told["sessionId"], "command": input["command"].as_str(),
         "files": files, "tool": tool,
     });
     Some((maker, ask))
@@ -679,6 +686,11 @@ mod tests {
         assert_eq!(maker, Maker::Claude);
         assert_eq!(d["command"], "ls");
         assert_eq!(d["tool"], "Bash");
+        for (kind, want) in [("*.kt", json!("Order")), ("*.yml", Value::Null)] {
+            let input = json!({ "pattern": "Order", "glob": kind });
+            let (_, d) = deed(&json!({ "tool_name": "Grep", "tool_input": input })).unwrap();
+            assert_eq!(d["pattern"], want);
+        }
     }
 
     #[test]

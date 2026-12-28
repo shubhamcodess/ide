@@ -179,6 +179,8 @@ pub(crate) struct Deed {
     /// Files, below the folder of the session.
     pub(crate) files: Vec<String>,
     pub(crate) tool: String,
+    /// What a search of the agent's own looks for in the code.
+    pub(crate) pattern: Option<String>,
 }
 
 impl Hook {
@@ -898,7 +900,7 @@ pub(crate) async fn before(
             chat,
             on: On::Before,
             root: &root,
-            data: json!({ "agent": agent, "command": command, "files": d.files, "tool": d.tool }),
+            data: json!({ "agent": agent, "command": command, "files": d.files, "tool": d.tool, "pattern": d.pattern }),
         };
         let r = if programs {
             run(ctx, h, &told).await

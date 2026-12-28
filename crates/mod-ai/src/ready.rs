@@ -99,6 +99,17 @@ const ALL: &[Ready] = &[
         seconds: 30,
     },
     Ready {
+        id: "search",
+        title: "Ask the IDE in place of grep",
+        says: "An agent that greps the project for the name of a Java or Kotlin class or method is told where it is and which tool tells its callers and implementers. The same search a second time goes through; other words and other files are left alone.",
+        costs: "One step more when it happens, less to read after it.",
+        star: false,
+        at: &[On::Before],
+        check: Some(Check::Search),
+        text: "",
+        seconds: 20,
+    },
+    Ready {
         id: "commit-rules",
         title: "Commits by the rules of the repository",
         says: "Refuses a commit whose message does not keep to the commit rules set for the repository, and tells the agent which.",
@@ -232,8 +243,15 @@ struct Rule {
     from: From,
 }
 
+const READING: &str = "\
+- Do not read the project, list all its files or explore its structure at the start of a session. Begin with what the user asked.
+- Read only the files the task needs, and of a long file only the lines. Read another one when what you found points to it.
+- Look into the whole project only when the user asks for it, or when the task cannot be done without it; say so first.";
+/// How to find what is needed, where the tools of the IDE are lent.
+const FINDING: &str = "
+- The IDE knows this code. Ask it for the place, then read that place: `find_symbol` for a class or method, `outline` for what is in a file, `search_text` for other words, `find_files` for a file.
+- For Java and Kotlin ask `symbol` with a name in place of a search: `callers`, `calls`, `uses`, `implementations`, `parents`. `spring_links` tells where a bean goes, what comes into a class and its endpoints. Ask about what you change, before you change it.";
 const TOOLS: &str = "\
-- Find with `find_symbol`, `symbol` and `search_text` in place of `grep`, `find` or reading whole files: they answer from the index and the compiler.
 - Look at a changed file with `problems` before you build.
 - Run and test with `run_start`, `run_logs` and `test_run`: the user sees them, and only failures come back.
 - To see why something goes wrong, stop at the line with `debug_break` and read the values, in place of adding log lines.
@@ -253,9 +271,16 @@ Answer in short: first the outcome, then what the user has to decide or check. N
 
 const RULES_ALL: &[Rule] = &[
     Rule {
+        id: "reading",
+        title: "Read only what is needed",
+        says: "Agents do not read the whole project when a session starts. They ask this app where a class, its callers, implementers or beans are, and read those files only.",
+        star: true,
+        from: From::Words(READING),
+    },
+    Rule {
         id: "tools",
         title: "Tools of the IDE",
-        says: "Agents find, run, test and debug with the tools of this app, where you see it, and not with the shell.",
+        says: "Agents check, run, test and debug with the tools of this app, where you see it, and not with the shell.",
         star: true,
         from: From::Words(TOOLS),
     },
@@ -347,7 +372,11 @@ async fn said_of(ctx: &ModuleContext, roots: &[PathBuf], all: bool) -> Said {
             From::Words(w) => {
                 // Without the tools there is nothing to use.
                 let lent = ctx.setting(crate::serve::ENABLED) != Some(Value::Bool(false));
-                (r.id != "tools" || lent).then(|| w.to_owned())
+                match r.id {
+                    "tools" => lent.then(|| w.to_owned()),
+                    "reading" if lent => Some(format!("{w}{FINDING}")),
+                    _ => Some(w.to_owned()),
+                }
             }
             from => read(ctx, from, roots).await,
         };

@@ -605,6 +605,8 @@ struct Before {
     files: Vec<PathBuf>,
     #[serde(default)]
     tool: String,
+    #[serde(default)]
+    pattern: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -3369,6 +3371,7 @@ impl Module for AiModule {
                         })
                         .unwrap_or_default(),
                     tool: q.tool,
+                    pattern: q.pattern,
                 };
                 let v = hooks::before(ctx, &inner.store, &q.session, &deed, true).await;
                 let says = v.says.map(|d| match d {

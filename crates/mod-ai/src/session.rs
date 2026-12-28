@@ -750,6 +750,7 @@ impl Chat {
                         .iter()
                         .find_map(|k| input[*k].as_str().map(str::to_owned))
                         .unwrap_or_else(|| if ours.is_empty() { tool } else { ours }.clone()),
+                    pattern: None,
                 };
                 Some((deed, text.join("\n")))
             }

@@ -409,6 +409,7 @@ async fn trial(ctx: &ModuleContext, q: Trial) -> R<Value> {
         },
         command,
         files: q.files,
+        pattern: None,
     };
     let mut data = json!({ "agent": "trial" });
     match h.on {
