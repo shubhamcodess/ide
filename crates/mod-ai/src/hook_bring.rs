@@ -193,6 +193,55 @@ pub(crate) fn in_file(maker: Maker, kind: &str, v: &Value) -> (Vec<Value>, Vec<V
     (hooks, left)
 }
 
+/// A hook of ours in the words of Claude Code, which others read too: the
+/// moment, and what stands below it.
+pub(crate) fn theirs(v: &Value) -> Result<(&'static str, Vec<Value>), String> {
+    let on: On = serde_json::from_value(v["on"].clone()).map_err(|e| e.to_string())?;
+    let mut h = match v["do"].as_str().unwrap_or("run") {
+        "run" => json!({ "type": "command", "command": v["run"] }),
+        "call" => json!({ "type": "http", "url": v["url"] }),
+        _ => return Err("what it does only this app can do".to_owned()),
+    };
+    if v["seconds"].is_u64() {
+        h["timeout"] = v["seconds"].clone();
+    }
+    let fits: Vec<&str> = match &v["match"] {
+        Value::String(s) => vec![s.trim()],
+        Value::Array(l) => l.iter().filter_map(|s| s.as_str().map(str::trim)).collect(),
+        _ => Vec::new(),
+    };
+    let fits: Vec<&str> = fits.into_iter().filter(|f| !f.is_empty()).collect();
+    let event = Maker::Claude.event(on);
+    let one = |matcher: &str, h: Value| json!({ "matcher": matcher, "hooks": [h] });
+    let out = match on {
+        On::Edit if fits.is_empty() => vec![one("Edit|Write|MultiEdit|NotebookEdit", h)],
+        On::Edit => return Err("it is for some files only, which others do not know".to_owned()),
+        _ if fits.is_empty() => vec![json!({ "hooks": [h] })],
+        On::Before | On::After => {
+            // Names of tools begin with a capital letter or say whose they are;
+            // all else is a command.
+            let tool = |f: &&str| {
+                f.starts_with("mcp__")
+                    || (f.starts_with(|c: char| c.is_ascii_uppercase())
+                        && f.chars().all(|c| c.is_ascii_alphanumeric()))
+            };
+            let (tools, commands): (Vec<&str>, Vec<&str>) = fits.iter().partition(|f| tool(f));
+            let mut out = Vec::new();
+            if !tools.is_empty() {
+                out.push(one(&tools.join("|").replace('*', ".*"), h.clone()));
+            }
+            for c in commands {
+                let mut h = h.clone();
+                h["if"] = json!(format!("Bash({c})"));
+                out.push(one("Bash", h));
+            }
+            out
+        }
+        _ => return Err("others do not know what it is limited to".to_owned()),
+    };
+    Ok((event, out))
+}
+
 fn look(base: &Path, all: &[(&str, &str, Maker)], out: &mut Vec<Value>) {
     for (kind, at, maker) in all {
         let at = base.join(at);
@@ -400,6 +449,26 @@ mod tests {
             let (hooks, left) = one(m, w);
             assert!(hooks.is_empty() && left.len() == 1, "{m} {w}");
         }
+    }
+
+    #[test]
+    fn ours_come_back_from_the_words_of_others() {
+        for v in [
+            json!({ "on": "before", "do": "run", "run": "x", "match": ["git push*"], "seconds": 9 }),
+            json!({ "on": "after", "do": "run", "run": "x", "match": ["Bash"] }),
+            json!({ "on": "edit", "do": "run", "run": "x" }),
+            json!({ "on": "end", "do": "run", "run": "x" }),
+        ] {
+            let (event, groups) = theirs(&v).unwrap();
+            let (hooks, left) = in_file(Maker::Claude, "", &json!({ "hooks": { event: groups } }));
+            assert!(left.is_empty(), "{left:?}");
+            for k in ["on", "do", "run", "match", "seconds"] {
+                assert_eq!(hooks[0][k], v[k], "{k} of {v}");
+            }
+        }
+        let tell = json!({ "on": "start", "do": "say", "text": "x" });
+        let files = json!({ "on": "edit", "run": "x", "match": ["*.java"] });
+        assert!(theirs(&tell).is_err() && theirs(&files).is_err());
     }
 
     #[test]

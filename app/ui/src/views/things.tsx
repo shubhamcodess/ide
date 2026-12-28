@@ -25,6 +25,8 @@ export function ThingGroup(props: {
   count?: number;
   /** The one place to add another. */
   add?: { label: string; run: (by: HTMLElement) => void; menu?: boolean };
+  /** What else one does with the group. */
+  end?: JSX.Element;
   children: JSX.Element;
 }) {
   return (
@@ -34,19 +36,22 @@ export function ThingGroup(props: {
       sign={props.sign}
       count={props.count}
       end={
-        <Show when={props.add}>
-          {(add) => (
-            <button
-              type="button"
-              class="btn sm"
-              aria-haspopup={add().menu ? "menu" : undefined}
-              onClick={(e) => add().run(e.currentTarget)}
-            >
-              <Icon name="plus" size={13} />
-              {add().label}
-            </button>
-          )}
-        </Show>
+        <>
+          {props.end}
+          <Show when={props.add}>
+            {(add) => (
+              <button
+                type="button"
+                class="btn sm"
+                aria-haspopup={add().menu ? "menu" : undefined}
+                onClick={(e) => add().run(e.currentTarget)}
+              >
+                <Icon name="plus" size={13} />
+                {add().label}
+              </button>
+            )}
+          </Show>
+        </>
       }
     >
       {props.children}

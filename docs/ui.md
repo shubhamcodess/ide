@@ -157,6 +157,8 @@ way a person would be, never as magic:
 - **An agent plugin** (ADR-0135) is read whole before it can be added: hooks and servers with their commands first,
   then skills and words, what is not used here, and its files. The button says *Add it*; no switch is shown before. On
   the other pages its parts stand in a group *From the plugin …*, with the sign of a plugin.
+  An update (ADR-0136) starts with *What changes*: parts by *New*, *Changed*, *Gone*, then the old and new lines of a
+  file above the file. The values it asks for are a form in its details; a secret is never shown again.
 - **What is heard or seen while one talks** (ADR-0132): words that may still change are dull and slanted; a waveform
   at the foot of the box shows that the microphone is open: grey, it stands still and rises in place with the voice,
   dots in silence, never in the accent colour (D-403); a short tone marks open, closed, begins and stops. No

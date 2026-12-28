@@ -7,6 +7,8 @@ import "./skills.css";
 export function Bring(props: {
   label: string;
   example: string;
+  /** What one looks for. */
+  says?: string;
   /** Throws with why it cannot be looked at. */
   look: (source: string) => Promise<void>;
   close: () => void;
@@ -70,7 +72,7 @@ export function Bring(props: {
       </div>
       <Show
         when={why()}
-        fallback={<p class="meta">You see what is in it before anything is used.</p>}
+        fallback={<p class="meta">{props.says} You see what is in it before anything is used.</p>}
       >
         <p class="s-danger selectable">{why()}</p>
       </Show>

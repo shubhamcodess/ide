@@ -866,6 +866,7 @@ async fn program(
         for (k, v) in crate::plugins::variables(dir, keeps) {
             env.insert(k.to_owned(), v);
         }
+        env.extend(crate::plugins::answers(ctx, dir));
     }
     if let Some((file, dir)) = &file {
         let kept = crate::session::own_dir(dir)

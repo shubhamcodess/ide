@@ -134,6 +134,12 @@ fn listed(ctx: &ModuleContext) -> Vec<Value> {
     }
 }
 
+/// Those of the person, each with how the book knows it.
+pub(crate) fn own(ctx: &ModuleContext) -> Vec<(String, Value)> {
+    let all = listed(ctx).into_iter();
+    all.map(|v| (id_of(&v), v)).collect()
+}
+
 /// Those of the person do not count when they switched them off; those that an
 /// organisation locked always do.
 fn count(ctx: &ModuleContext) -> bool {

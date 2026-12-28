@@ -1,6 +1,6 @@
 /** Plugins in one place: added after one saw all in them, switched whole or by part, removed whole. */
 import { createMemo, createSignal, For, type JSX, onMount, Show } from "solid-js";
-import { accounts, loadAccounts, openPage } from "../core/agents";
+import { accounts, loadAccounts, nameOf, openPage } from "../core/agents";
 import { askConfirm } from "../core/confirm";
 import { whenOf } from "../core/hooks";
 import type { Server } from "../core/mcp";
@@ -9,13 +9,19 @@ import { notify } from "../core/notify";
 import { openWeb } from "../core/os";
 import { lastPart, tidy } from "../core/places";
 import {
+  check,
   counts,
   drop,
+  fetchOf,
+  found,
   holds,
   isOn,
   look,
+  only,
   type Plugin,
   plugins,
+  readFound,
+  readLists,
   refresh,
   saidOf,
   setPlugin,
@@ -26,14 +32,19 @@ import {
 import { locked } from "../core/prefs";
 import { call } from "../core/rpc";
 import { setOn as setSkill, skills, watchSkills } from "../core/skills";
+import { VendorMark } from "../kit/agentMarks";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
 import { OnOff } from "./agentParts";
 import { Bring } from "./bring";
+import { PluginAsks } from "./pluginAsks";
+import { FileChange, PluginChanges } from "./pluginChanges";
+import { PluginLists } from "./pluginLists";
+import { PluginMake } from "./pluginMake";
 import { SkillFiles } from "./skillFiles";
 import { Thing, ThingGroup, Things } from "./things";
-import { inWords, Whom } from "./whom";
+import { inWords, kindName, Whom } from "./whom";
 import "./agents.css";
 import "./kafka.css";
 import "./toolsPage.css";
@@ -67,24 +78,83 @@ async function remove(p: Plugin) {
 
 export function Plugins() {
   const [bring, setBring] = createSignal(false);
+  const [making, setMaking] = createSignal(false);
+  const [words, setWords] = createSignal("");
+  const [seeking, setSeeking] = createSignal(false);
   const [brought, setBrought] = createSignal<{ from: string; list: Plugin[] } | null>(null);
+  /** Those of a list, or updates, that are looked at, with where they came from. */
+  const [looked, setLooked] = createSignal<{ from: string; id: string; p: Plugin }[]>([]);
   onMount(() => {
     watchPlugins();
     watchSkills();
     if (!accounts()) void loadAccounts().catch(() => undefined);
+    void readLists().catch(() => undefined);
+    void readFound().catch(() => undefined);
   });
-  const isNew = (p: Plugin) => !!brought()?.list.some((b) => b.dir === p.dir);
+  const installed = () => found().flatMap((f) => f.plugins);
+  const isNew = (p: Plugin) =>
+    [...(brought()?.list ?? []), ...looked().map((l) => l.p), ...installed()].some(
+      (b) => b.dir && b.dir === p.dir,
+    );
   const one = createMemo(() =>
-    [...(plugins() ?? []), ...(brought()?.list ?? [])].find((p) => keyOf(p) === shown()),
+    [
+      ...(plugins() ?? []),
+      ...(brought()?.list ?? []),
+      ...looked().map((l) => l.p),
+      ...installed(),
+    ].find((p) => keyOf(p) === shown()),
   );
+  const cameFrom = (p: Plugin) => looked().find((l) => l.p.dir === p.dir)?.from;
+  const lookAt = (from: string, id: string, p: Plugin) => {
+    setLooked([...looked().filter((l) => l.id !== id && l.p.dir !== p.dir), { from, id, p }]);
+    setShown(keyOf(p));
+  };
+  const updates = () =>
+    looked().filter((l) => l.p.had === false && l.id.startsWith("update ")) ?? [];
+  /** Looks where each came from; gives how many are another there. */
+  const seek = async (which: Plugin[]) => {
+    setSeeking(true);
+    const failed: string[] = [];
+    let news = 0;
+    for (const p of which) {
+      try {
+        const r = await check(p.name);
+        if (r.plugin.had) continue;
+        news += 1;
+        const id = `update ${p.name}`;
+        setLooked([...looked().filter((l) => l.id !== id), { from: r.source, id, p: r.plugin }]);
+        if (which.length === 1) setShown(keyOf(r.plugin));
+      } catch (e) {
+        failed.push(`${p.title}: ${saidOf(e)}`);
+      }
+    }
+    setSeeking(false);
+    if (failed.length) notify({ kind: "error", text: failed.join("\n") });
+    else if (!news)
+      notify({
+        kind: "success",
+        text: which.length === 1 ? `${which[0]?.title} is up to date.` : "All are up to date.",
+      });
+  };
+  const fits = (p: Plugin) =>
+    words()
+      .toLowerCase()
+      .split(/\s+/)
+      .every((w) => `${p.name} ${p.title} ${p.about ?? ""} ${holds(p)}`.toLowerCase().includes(w));
   const add = async (p: Plugin) => {
-    const from = brought()?.from ?? "";
+    const from = cameFrom(p) ?? (brought()?.list.includes(p) ? brought()?.from : "") ?? "";
     try {
       const r = await take(p, from);
       await refresh();
-      const left = brought()?.list.filter((b) => b.dir !== p.dir) ?? [];
-      setBrought(left.length ? { from, list: left } : null);
-      if (!left.length) setBring(false);
+      setLooked(looked().filter((l) => l.p.dir !== p.dir));
+      const b = brought();
+      if (b?.list.some((x) => x.dir === p.dir)) {
+        const left = b.list.filter((x) => x.dir !== p.dir);
+        setBrought(left.length ? { from: b.from, list: left } : null);
+        if (!left.length) setBring(false);
+      }
+      void readLists().catch(() => undefined);
+      void readFound().catch(() => undefined);
       const now = plugins()?.find((x) => x.name === r.name);
       setShown(now ? keyOf(now) : "");
       if (r.missed.length)
@@ -98,6 +168,12 @@ export function Plugins() {
   };
   const menu = (p: Plugin): MenuEntry[] => [
     {
+      label: "Look for an update",
+      icon: "sync",
+      disabled: seeking() || (!p.source && !p.list),
+      run: () => void seek([p]),
+    },
+    {
       label: "Remove…",
       danger: true,
       run: () => void remove(p),
@@ -109,7 +185,14 @@ export function Plugins() {
       kind={p().version}
       sign={<Icon name="plugin" size={14} />}
       says={
-        <Show when={p().problem} fallback={holds(p()) || p().about}>
+        <Show
+          when={p().problem}
+          fallback={
+            <Show when={!isNew(p()) && p().needs?.length} fallback={holds(p()) || p().about}>
+              <span class="mcp-word s-warn">Waits for: {p().needs?.join(", ")}</span>
+            </Show>
+          }
+        >
           {(w) => <span class="mcp-word bad">Does not count: {w()}</span>}
         </Show>
       }
@@ -152,7 +235,7 @@ export function Plugins() {
           aria-label={`Look at ${p().title}`}
           onClick={() => setShown(keyOf(p()))}
         >
-          {p().had ? "You have it" : "Look…"}
+          {p().had ? "You have it" : p().had === false ? "Look at the update…" : "Look…"}
         </button>
       </Show>
     </Thing>
@@ -167,6 +250,19 @@ export function Plugins() {
             </Show>
             <Show when={!counts()}>
               <p class="view-empty">Plugins are switched off in Settings, Agent plugins.</p>
+            </Show>
+            <div class="skills-search">
+              <Icon name="search" size={14} />
+              <input
+                aria-label="Search the plugins"
+                placeholder="Search yours and the lists"
+                spellcheck={false}
+                value={words()}
+                onInput={(e) => setWords(e.currentTarget.value)}
+              />
+            </div>
+            <Show when={making()}>
+              <PluginMake close={() => setMaking(false)} />
             </Show>
             <Show when={bring()}>
               <Bring
@@ -197,17 +293,71 @@ export function Plugins() {
                   </ThingGroup>
                 )}
               </Show>
+              <Show when={updates().length}>
+                <ThingGroup
+                  title="Updates"
+                  says="The one you have counts until you say yes to the new one."
+                  count={updates().length}
+                >
+                  <Rows each={updates().map((u) => u.p)} by={keyOf}>
+                    {(p) => row(p)}
+                  </Rows>
+                </ThingGroup>
+              </Show>
               <ThingGroup
                 title="Yours"
                 says="Every agent gets what is in them, whichever agent they were made for."
                 count={plugins()?.length}
-                add={{ label: "Add a plugin", run: () => setBring(true) }}
+                end={
+                  <Show when={plugins()?.length}>
+                    <button
+                      type="button"
+                      class="btn ghost sm"
+                      disabled={seeking()}
+                      onClick={() => void seek((plugins() ?? []).filter((p) => p.source))}
+                    >
+                      {seeking() ? "Looking…" : "Look for updates"}
+                    </button>
+                  </Show>
+                }
+                add={{
+                  label: "Add a plugin",
+                  menu: true,
+                  run: (by) => {
+                    const b = by.getBoundingClientRect();
+                    openContextMenu(
+                      b.left,
+                      b.bottom,
+                      [
+                        {
+                          label: "From a folder, archive or address…",
+                          icon: "folder",
+                          disabled: only(),
+                          run: () => {
+                            setMaking(false);
+                            setBring(true);
+                          },
+                        },
+                        {
+                          label: "Make one of yours…",
+                          icon: "plus",
+                          run: () => {
+                            setBring(false);
+                            setShown("");
+                            setMaking(true);
+                          },
+                        },
+                      ],
+                      { back: by },
+                    );
+                  },
+                }}
               >
                 <Rows
-                  each={plugins() ?? []}
+                  each={(plugins() ?? []).filter(fits)}
                   by={keyOf}
                   fallback={
-                    <Show when={plugins()}>
+                    <Show when={plugins()?.length === 0}>
                       <p class="thing-none">
                         None yet. A plugin brings skills, hooks, instructions and MCP servers in one
                         go. Those made for Claude Code, Copilot or Codex work here for all.
@@ -218,6 +368,30 @@ export function Plugins() {
                   {(p) => row(p)}
                 </Rows>
               </ThingGroup>
+              <For each={found()}>
+                {(f) => (
+                  <Show when={f.plugins.some(fits)}>
+                    <ThingGroup
+                      title={`In ${kindName(f.kind)}`}
+                      says="Installed there and used there only. Add one here and the other agents get it too; that one keeps its own."
+                      sign={<VendorMark vendor={f.kind} size={14} />}
+                      count={f.plugins.length}
+                    >
+                      <Rows each={f.plugins.filter(fits)} by={keyOf}>
+                        {(p) => row(p)}
+                      </Rows>
+                    </ThingGroup>
+                  </Show>
+                )}
+              </For>
+              <PluginLists
+                words={words().trim()}
+                shown={looked().find((l) => keyOf(l.p) === shown())?.id ?? ""}
+                look={async (list, e) => {
+                  const p = await fetchOf(list, e.name);
+                  if (p) lookAt(list, `${list} ${e.name}`, p);
+                }}
+              />
             </Things>
           </div>
         </div>
@@ -233,7 +407,7 @@ export function Plugins() {
           <Detail
             p={one() as Plugin}
             fresh={isNew(one() as Plugin)}
-            from={brought()?.from ?? ""}
+            from={cameFrom(one() as Plugin) ?? brought()?.from ?? (one() as Plugin).dir ?? ""}
             width={width()}
             add={add}
             menu={menu}
@@ -294,6 +468,7 @@ function Detail(props: {
     p().servers_now?.find((s) => s.name === name || s.name === `${p().name}-${name}`);
   const first = () =>
     [
+      ...(p().changes?.files ?? []).filter((f) => f.how === "changed").map((f) => f.file),
       ...(p().programs ?? []),
       ...(p().skills ?? []).map((s) => `${s.dir.slice((p().dir ?? "").length + 1)}/SKILL.md`),
     ]
@@ -349,7 +524,19 @@ function Detail(props: {
           Nothing of it counts: {p().problem}. Remove it, or add it again from where it came.
         </p>
       </Show>
+      <Show when={props.fresh}>
+        <PluginChanges p={p()} />
+      </Show>
       <p>{p().about}</p>
+      <Show when={!props.fresh && p().itself?.length}>
+        <p class="meta">
+          {p().itself?.map(nameOf).join(", ")} has it installed by itself and uses its own; the
+          others get this one.
+        </p>
+      </Show>
+      <Show when={!props.fresh}>
+        <PluginAsks p={p()} />
+      </Show>
       <p class="meta selectable">
         {tidy(props.fresh ? props.from : (p().source ?? ""))}
         <Show when={p().homepage}>
@@ -509,6 +696,23 @@ function Detail(props: {
             )}
           </For>
         </Show>
+        <Show when={props.fresh && p().asks?.length}>
+          <h4>What it asks for</h4>
+          <For each={p().asks}>
+            {(a) => (
+              <Part
+                name={a.title}
+                says={[
+                  a.about,
+                  a.required && "It must have it.",
+                  a.secret && "Kept in the keychain.",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              />
+            )}
+          </For>
+        </Show>
         <Show when={p().left?.length}>
           <h4>Not used here</h4>
           <For each={p().left}>{(l) => <Part name={l.what ?? "A part of it"} says={l.why} />}</For>
@@ -522,6 +726,11 @@ function Detail(props: {
           programs={p().programs ?? []}
           sum={p().sum}
           first={first()}
+          over={(file) => (
+            <Show when={props.fresh && p().changes}>
+              <FileChange p={p()} file={file} />
+            </Show>
+          )}
           read={(file) => call<{ text: string }>("ai.plugins.read", { dir: p().dir, file })}
         />
       </Show>

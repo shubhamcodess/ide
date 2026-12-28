@@ -670,6 +670,9 @@ struct CloneParams {
     /// Only the newest commit.
     #[serde(default)]
     shallow: bool,
+    /// Just this one, by its whole number, in place of a branch.
+    #[serde(default)]
+    commit: Option<String>,
 }
 
 /// Copies a repository from a server, with the access the person has to it.
@@ -680,6 +683,11 @@ async fn clone(ctx: &ModuleContext, q: CloneParams) -> R<Value> {
     // `ext::` and the like run programs.
     if url.is_empty() || odd(&url) || url.contains("::") || branch.as_deref().is_some_and(odd) {
         return Err(fail("this is not the address of a Git repository"));
+    }
+    let commit = q.commit.filter(|c| !c.is_empty());
+    let whole = |c: &str| c.len() == 40 && c.chars().all(|c| c.is_ascii_hexdigit());
+    if commit.as_deref().is_some_and(|c| !whole(c)) {
+        return Err(fail("this is not the number of a commit"));
     }
     if q.dest.exists() {
         return Err(fail(format!("{} is there already", q.dest.display())));
@@ -694,11 +702,25 @@ async fn clone(ctx: &ModuleContext, q: CloneParams) -> R<Value> {
         if q.shallow {
             args.extend(["--depth".to_owned(), "1".to_owned()]);
         }
-        if let Some(b) = branch {
+        if commit.is_some() {
+            args.push("--no-checkout".to_owned());
+        } else if let Some(b) = branch {
             args.extend(["--branch".to_owned(), b]);
         }
         args.extend(["--".to_owned(), url, dest.to_string_lossy().into_owned()]);
         git.run(None, args).map_err(|e| fail(e.to_string()))?;
+        if let Some(c) = commit {
+            let run = |a: &[&str]| git.run(Some(&dest), a.iter().copied());
+            let there = format!("{c}^{{commit}}");
+            // Some servers give a commit by its number only with all the rest.
+            if run(&["cat-file", "-e", &there]).is_err()
+                && run(&["fetch", "--no-tags", "--depth", "1", "origin", &c]).is_err()
+            {
+                run(&["fetch", "--no-tags", "--unshallow", "origin"])
+                    .map_err(|e| fail(e.to_string()))?;
+            }
+            run(&["checkout", "--quiet", "--detach", &c]).map_err(|e| fail(e.to_string()))?;
+        }
         Ok(())
     })
     .await?;

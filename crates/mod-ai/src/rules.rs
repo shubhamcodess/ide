@@ -41,7 +41,7 @@ type R<T> = Result<T, PluginError>;
 #[serde(default)]
 pub(crate) struct Rule {
     /// The name of its file, without the ending; empty for a new one.
-    id: String,
+    pub(crate) id: String,
     title: String,
     text: String,
     off: bool,
@@ -222,6 +222,22 @@ fn own(ctx: &ModuleContext) -> Vec<Rule> {
     place(ctx, "own").map(|d| all_in(&d)).unwrap_or_default()
 }
 
+/// Those of the person with these ids as files for others: for everyone, and on.
+pub(crate) fn to_give(ctx: &ModuleContext, ids: &[String]) -> Vec<(String, String)> {
+    own(ctx)
+        .into_iter()
+        .filter(|r| ids.contains(&r.id) && r.problem.is_none())
+        .map(|r| {
+            let r = Rule {
+                off: false,
+                whom: plugin_sdk::Audience::default(),
+                ..r
+            };
+            (r.id.clone(), r.whole())
+        })
+        .collect()
+}
+
 /// Who is told, and where they work.
 pub(crate) struct Who<'a> {
     agent: &'a str,
@@ -318,7 +334,8 @@ pub(crate) fn merged(
             };
             let on = |r: &Rule| here && p.has(&format!("text:{}", r.id)) && its(r);
             for r in of_plugin(&p.dir, &p.seen.texts_at).into_iter().filter(on) {
-                layers.push(layer(Level::Own, r.path.clone(), r.section()));
+                let text = crate::plugins::placed_in(&r.section(), &p.dir);
+                layers.push(layer(Level::Own, r.path.clone(), text));
             }
         }
     }

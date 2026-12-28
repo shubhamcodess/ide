@@ -1,5 +1,5 @@
 /** The files of a skill, each to be read: on its page, and in the question of an agent that adds one. */
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, type JSX, Show } from "solid-js";
 import { folderHere } from "../core/agents";
 import { openWeb } from "../core/os";
 import { call } from "../core/rpc";
@@ -22,6 +22,8 @@ export function SkillFiles(props: {
   /** The first one, when it is no skill, and how its files are read. */
   first?: string;
   read?: (file: string) => Promise<{ text: string }>;
+  /** Said above the file that is shown. */
+  over?: (file: string) => JSX.Element;
 }) {
   const first = () => props.first ?? "SKILL.md";
   const [file, setFile] = createSignal(first());
@@ -66,6 +68,7 @@ export function SkillFiles(props: {
           </For>
         </div>
       </Show>
+      {props.over?.(file())}
       <Show when={text()}>
         {(t) => (
           <Show when={!t().why} fallback={<p class="meta">{t().why}</p>}>

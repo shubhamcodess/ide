@@ -16,6 +16,26 @@ export interface Named {
   about: string;
   file: string;
 }
+/** What it asks the person for. */
+export interface Asked {
+  key: string;
+  title: string;
+  about: string;
+  kind: string;
+  required: boolean;
+  secret: boolean;
+  usual?: Answer;
+  options?: string[];
+}
+export type Answer = string | number | boolean | string[] | null;
+export type How = "new" | "changed" | "gone";
+/** What is another in it than in the one that is there. */
+export interface Changes {
+  version: string;
+  dir: string;
+  parts: { kind: string; name: string; how: How }[];
+  files: { file: string; how: How }[];
+}
 export interface Plugin {
   name: string;
   title: string;
@@ -47,6 +67,17 @@ export interface Plugin {
   for?: Partial<ForWhom>;
   /** Its servers as they are kept now. */
   servers_now?: Server[];
+  asks?: Asked[];
+  values?: Record<string, Answer>;
+  /** Secrets that were given. */
+  secrets?: string[];
+  /** What it must know before it counts. */
+  needs?: string[];
+  /** Accounts whose agent has it by itself: ours is not given to them. */
+  itself?: string[];
+  /** The list it came from. */
+  list?: string;
+  changes?: Changes;
 }
 
 const [plugins, setPlugins] = createSignal<Plugin[] | null>(null);
@@ -126,4 +157,98 @@ export interface RulesOf {
   title: string;
   rules: Rule[];
   on: boolean[];
+}
+
+/** One that a list names. */
+export interface Entry {
+  name: string;
+  title: string;
+  about: string;
+  version: string;
+  author: string;
+  category: string;
+  /** One of this name is there: from this list, or from elsewhere. */
+  had: boolean | null;
+  /** Why it cannot be had here. */
+  cannot: string | null;
+}
+export interface ListOf {
+  source: string;
+  read: number | null;
+  name?: string;
+  about?: string;
+  plugins: Entry[];
+}
+export const LISTS = "ai.plugins.lists";
+export const ONLY = "ai.plugins.only_lists";
+
+const [lists, setLists] = createSignal<ListOf[]>([]);
+/** Plugins come from the lists only. */
+const [only, setOnly] = createSignal(false);
+
+export { lists, only };
+/** The lists as they were read; `again` names one to fetch now. */
+export async function readLists(again = "") {
+  const r = await call<{ lists: ListOf[]; only: boolean }>(
+    "ai.plugins.lists",
+    again ? { again } : {},
+    180_000,
+  );
+  setLists(r.lists);
+  setOnly(r.only);
+}
+export const fetchOf = (list: string, entry: string) =>
+  call<{ plugins: Plugin[] }>("ai.plugins.fetch", { list, entry }, 180_000).then(
+    (r) => r.plugins[0],
+  );
+/** One as it stands now where it came from; nothing changes yet. */
+export const check = (name: string) =>
+  call<{ plugin: Plugin; source: string }>("ai.plugins.check", { name }, 180_000);
+
+/** What agents have by themselves. */
+export interface FoundIn {
+  kind: string;
+  agents: string[];
+  plugins: Plugin[];
+}
+const [found, setFound] = createSignal<FoundIn[]>([]);
+
+export { found };
+export const readFound = () =>
+  call<{ found: FoundIn[] }>("ai.plugins.found", {}, 60_000).then((r) => setFound(r.found));
+
+export const answer = (name: string, values: Record<string, Answer>) =>
+  call<{ missed: { what: string; why: string }[] }>("ai.plugins.set", { name, values }, 60_000);
+export const make = (q: {
+  into: string;
+  name: string;
+  about: string;
+  version: string;
+  author: string;
+  skills: string[];
+  hooks: string[];
+  texts: string[];
+}) => call<{ dir: string; notes: { what: string; why: string }[] }>("ai.plugins.make", q, 60_000);
+
+const KINDS: Record<string, string> = {
+  skill: "Skill",
+  hook: "Hook",
+  server: "MCP server",
+  text: "Instruction",
+  command: "Command",
+  helper: "Helper",
+  asks: "Value it asks for",
+};
+/** The parts that are another, in words; a hook by what it runs. */
+export function partsChanged(p: Plugin) {
+  return (p.changes?.parts ?? []).map((c) => {
+    const hook = c.kind === "hook" && p.hooks?.find((h) => h.id === c.name)?.hook;
+    const text = c.kind === "text" && p.texts?.find((t) => t.id === c.name)?.title;
+    const asks = c.kind === "asks" && p.asks?.find((a) => a.key === c.name)?.title;
+    return {
+      how: c.how,
+      kind: KINDS[c.kind] ?? c.kind,
+      name: (hook && (hook.run ?? hook.url)) || text || asks || c.name,
+    };
+  });
 }

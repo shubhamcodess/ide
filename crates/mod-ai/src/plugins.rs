@@ -17,11 +17,13 @@ use crate::hook_book;
 use crate::hook_bring::{self, Maker};
 use crate::hooks::Hook;
 use crate::peer::fail;
+use crate::plugin_found::{self, Has};
 use crate::rules;
 use crate::session::{now, own_dir, put_own};
 use crate::skills;
+use crate::{plugin_lists, plugin_make};
 
-type R<T> = Result<T, PluginError>;
+pub(crate) type R<T> = Result<T, PluginError>;
 
 /// Setting: whether plugins count at all.
 const ON: &str = "ai.plugins.on";
@@ -49,6 +51,25 @@ const ROOTS: [&str; 3] = [
     "${PLUGIN_ROOT}",
 ];
 const DATA: &str = "${CLAUDE_PLUGIN_DATA}";
+/// A value that it asked the person for.
+const ASKED: &str = "${user_config.";
+
+/// One thing it asks the person for.
+#[derive(Debug, Clone, Serialize)]
+struct Asked {
+    key: String,
+    title: String,
+    about: String,
+    /// `string`, `number`, `boolean`, `directory` or `file`.
+    kind: String,
+    required: bool,
+    /// It lies in the keychain and is not shown again.
+    secret: bool,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    usual: Value,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    options: Vec<String>,
+}
 
 /// A command or a helper: a file with a name and what it is for.
 #[derive(Debug, Clone, Serialize)]
@@ -86,6 +107,7 @@ pub(crate) struct Seen {
     servers: Vec<Value>,
     commands: Vec<Named>,
     helpers: Vec<Named>,
+    asks: Vec<Asked>,
     /// What of it does not count here, and why.
     left: Vec<Value>,
 }
@@ -98,8 +120,18 @@ struct Kept {
     /// The files it had then: what its programs write there later is not of it.
     files: Vec<String>,
     source: String,
+    /// The list it came from, and its name there.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    list: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    entry: String,
     added: u64,
     off: bool,
+    /// What the person answered, and which secrets they gave.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    values: BTreeMap<String, Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    secrets: Vec<String>,
     /// Parts that are switched off, as `hook:…` or `text:…`.
     without: Vec<String>,
     #[serde(flatten)]
@@ -186,22 +218,143 @@ fn as_agreed(dir: &Path, k: &Kept, anew: bool) -> Result<Arc<Seen>, String> {
     Ok(seen)
 }
 
+/// A value in words, as programs get it.
+fn in_words(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Array(l) => l.iter().map(in_words).collect::<Vec<_>>().join(","),
+        v => v.to_string(),
+    }
+}
+
+impl Kept {
+    /// The answer to this question; the usual one when there is none.
+    fn answer(&self, a: &Asked) -> String {
+        in_words(self.values.get(&a.key).unwrap_or(&a.usual))
+    }
+
+    /// What it must know and was not told.
+    fn needs(&self, s: &Seen) -> Vec<String> {
+        s.asks
+            .iter()
+            .filter(|a| a.required)
+            .filter(|a| {
+                if a.secret {
+                    !self.secrets.contains(&a.key)
+                } else {
+                    self.answer(a).is_empty()
+                }
+            })
+            .map(|a| a.title.clone())
+            .collect()
+    }
+}
+
+/// What was answered, by the folder of the plugin, for its texts. Secrets are
+/// not among them.
+static SAID: LazyLock<Mutex<HashMap<PathBuf, Answers>>> = LazyLock::new(Mutex::default);
+/// Names, and what stands for them.
+type Answers = Vec<(String, String)>;
+
+fn note_answers(dir: &Path, k: &Kept, s: &Seen) {
+    let said = s
+        .asks
+        .iter()
+        .map(|a| {
+            let v = if a.secret {
+                "[a secret that is not told]".to_owned()
+            } else {
+                k.answer(a)
+            };
+            (format!("{ASKED}{}}}", a.key), v)
+        })
+        .collect();
+    SAID.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(dir.to_owned(), said);
+}
+
+fn secret_key(plugin: &str, key: &str) -> String {
+    format!("ai-plugin/{plugin}/{key}")
+}
+
+/// What its hooks find in their environment of what the person answered.
+pub(crate) fn answers(ctx: &ModuleContext, dir: &Path) -> Vec<(String, String)> {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let (Some(k), Some(s)) = (book(ctx).remove(name.as_ref()), known().get(dir).cloned()) else {
+        return Vec::new();
+    };
+    s.asks
+        .iter()
+        .map(|a| {
+            let v = if a.secret {
+                secret(ctx, &name, &a.key)
+            } else {
+                k.answer(a)
+            };
+            (format!("CLAUDE_PLUGIN_OPTION_{}", a.key.to_uppercase()), v)
+        })
+        .collect()
+}
+
+fn secret(ctx: &ModuleContext, plugin: &str, key: &str) -> String {
+    match ctx.secret(&secret_key(plugin, key)) {
+        Ok(s) => s.map(|s| s.expose().to_owned()).unwrap_or_default(),
+        Err(e) => {
+            tracing::warn!(%plugin, %key, error = %e, "a value of a plugin cannot be read");
+            String::new()
+        }
+    }
+}
+
+/// Narrows for whom one is to those that have not got it by themselves: what
+/// an agent has of its own would count twice. None when nobody is left.
+fn without_owners(who: &Audience, name: &str, has: &[Has]) -> Option<Audience> {
+    let itself = |h: &Has| h.plugins.iter().any(|p| p.counts && p.name == name);
+    if !has.iter().any(itself) {
+        return Some(who.clone());
+    }
+    let agents: Vec<String> = has
+        .iter()
+        .filter(|h| !itself(h) && plugin_sdk::reaches_agent(&who.agents, &h.agent, h.kind))
+        .map(|h| h.agent.clone())
+        .collect();
+    (!agents.is_empty()).then(|| Audience {
+        agents,
+        projects: who.projects.clone(),
+    })
+}
+
 /// All that count, by name.
 pub(crate) fn live(ctx: &ModuleContext) -> Vec<Live> {
     if !count(ctx) {
         return Vec::new();
     }
-    let on = book(ctx).into_iter().filter(|(_, k)| !k.off);
+    let on: Vec<(String, Kept)> = book(ctx).into_iter().filter(|(_, k)| !k.off).collect();
+    if on.is_empty() {
+        return Vec::new();
+    }
+    let has = plugin_found::by_agent(ctx);
+    let on = on
+        .into_iter()
+        .filter(|(_, k)| plugin_lists::may(ctx, &k.list).is_ok());
     on.filter_map(|(name, k)| {
         let dir = place(ctx, PLACE, &name).ok()?;
         match as_agreed(&dir, &k, false) {
-            Ok(seen) => Some(Live {
-                name,
-                dir,
-                whom: k.whom,
-                without: k.without,
-                seen,
-            }),
+            Ok(seen) => {
+                if !k.needs(&seen).is_empty() {
+                    return None;
+                }
+                note_answers(&dir, &k, &seen);
+                Some(Live {
+                    whom: without_owners(&k.whom, &name, &has)?,
+                    name,
+                    dir,
+                    without: k.without,
+                    seen,
+                })
+            }
             Err(e) => {
                 tracing::warn!(plugin = %name, error = %e, "a plugin does not count");
                 None
@@ -214,9 +367,15 @@ pub(crate) fn live(ctx: &ModuleContext) -> Vec<Live> {
 /// Words with the folder of the plugin put in where they ask for it.
 pub(crate) fn placed_in(text: &str, dir: &Path) -> String {
     let at = dir.to_string_lossy();
-    ROOTS
+    let text = ROOTS
         .iter()
-        .fold(text.to_owned(), |t, r| t.replace(r, at.as_ref()))
+        .fold(text.to_owned(), |t, r| t.replace(r, at.as_ref()));
+    if !text.contains(ASKED) {
+        return text;
+    }
+    let said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    let said = said.get(dir).into_iter().flatten();
+    said.fold(text, |t, (k, v)| t.replace(k, v))
 }
 
 /// What its programs find in their environment.
@@ -341,7 +500,7 @@ fn lend(ctx: &ModuleContext, p: &Live) -> R<Option<PathBuf>> {
 // ---- what is in one --------------------------------------------------------
 
 /// A path of the manifest, below the folder; none when it leads out.
-fn inside(path: &str) -> Option<String> {
+pub(crate) fn inside(path: &str) -> Option<String> {
     let mut out: Vec<String> = Vec::new();
     for c in Path::new(path).components() {
         match c {
@@ -427,7 +586,7 @@ fn json_of(dir: &Path, file: &str) -> Result<Value, String> {
 }
 
 /// A name of the format, made of whatever it calls itself.
-fn name_of(text: &str) -> String {
+pub(crate) fn name_of(text: &str) -> String {
     let plain: String = text
         .to_lowercase()
         .chars()
@@ -439,7 +598,7 @@ fn name_of(text: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
-fn manifest_in(dir: &Path) -> Option<&'static str> {
+pub(crate) fn manifest_in(dir: &Path) -> Option<&'static str> {
     MANIFESTS.into_iter().find(|m| dir.join(m).is_file())
 }
 
@@ -483,6 +642,11 @@ fn hooks_in(dir: &Path, v: &Value, files: &[String], left: &mut Vec<Value>) -> V
             if let Some(m) = h.as_object_mut() {
                 m.remove("agents");
             }
+            // A shell would read it as its own.
+            if h["run"].as_str().is_some_and(|r| r.contains(ASKED)) {
+                left.push(json!({ "what": h["run"], "why": "this hook is left out: a value you give cannot stand in its command" }));
+                continue;
+            }
             if !out.contains(&h) {
                 out.push(h);
             }
@@ -493,6 +657,37 @@ fn hooks_in(dir: &Path, v: &Value, files: &[String], left: &mut Vec<Value>) -> V
         }));
     }
     out
+}
+
+/// What it asks the person for.
+fn asks(v: &Value) -> Vec<Asked> {
+    let good = |k: &str| {
+        !k.starts_with(|c: char| c.is_ascii_digit())
+            && !k.is_empty()
+            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let all = v.as_object().into_iter().flatten();
+    all.filter(|(k, _)| good(k))
+        .map(|(key, a)| {
+            let text = |k: &str| a[k].as_str().unwrap_or_default().trim().to_owned();
+            let title = text("title");
+            let kind = text("type");
+            Asked {
+                key: key.clone(),
+                title: if title.is_empty() { key.clone() } else { title },
+                about: text("description"),
+                kind: if kind.is_empty() {
+                    "string".to_owned()
+                } else {
+                    kind
+                },
+                required: a["required"] == true,
+                secret: a["sensitive"] == true,
+                usual: a["default"].clone(),
+                options: serde_json::from_value(a["options"].clone()).unwrap_or_default(),
+            }
+        })
+        .collect()
 }
 
 /// Reads all that these files say. Nothing runs.
@@ -557,11 +752,6 @@ fn see(dir: &Path, files: Vec<String>, sum: String) -> Result<Seen, String> {
             "output-styles",
             "styles of answers, which only Claude Code knows",
         ),
-        (
-            "userConfig",
-            "",
-            "values it asks for when it is added; they cannot be given here yet",
-        ),
     ] {
         let has = |f: &String| !usual.is_empty() && is_below(f, usual);
         if !v[key].is_null() || files.iter().any(has) {
@@ -571,7 +761,9 @@ fn see(dir: &Path, files: Vec<String>, sum: String) -> Result<Seen, String> {
     let author = v["author"]["name"]
         .as_str()
         .or_else(|| v["author"].as_str());
+    let asks = asks(&v["userConfig"]);
     Ok(Seen {
+        asks,
         title,
         about: text("description"),
         version: text("version"),
@@ -602,23 +794,20 @@ fn see(dir: &Path, files: Vec<String>, sum: String) -> Result<Seen, String> {
     })
 }
 
-fn look(dir: &Path) -> Result<Seen, String> {
-    let files = skills::files_of(dir, MOST_FILES, MOST_BYTES)?;
+/// All its files; an error when they are too many.
+pub(crate) fn files_in(dir: &Path) -> Result<Vec<String>, String> {
+    skills::files_of(dir, MOST_FILES, MOST_BYTES)
+}
+
+pub(crate) fn look(dir: &Path) -> Result<Seen, String> {
+    let files = files_in(dir)?;
     let sum = skills::sum_of(dir, &files).map_err(|e| e.to_string())?;
     see(dir, files, sum)
 }
 
 /// The folders below this one that a list of plugins in it names.
 fn on_a_list(dir: &Path) -> Vec<PathBuf> {
-    let lists = [
-        ".claude-plugin/marketplace.json",
-        ".github/plugin/marketplace.json",
-        "marketplace.json",
-    ];
-    let Some(v) = lists.iter().find_map(|l| {
-        let text = std::fs::read_to_string(dir.join(l)).ok()?;
-        serde_json::from_str::<Value>(&text).ok()
-    }) else {
+    let Ok(v) = plugin_lists::in_folder(dir) else {
         return Vec::new();
     };
     let Ok(top) = dir.canonicalize() else {
@@ -706,6 +895,49 @@ fn with_places(text: &str, dir: &Path, keeps: &Path) -> String {
     v.to_string()
 }
 
+/// Puts what the person answered into a server. Whether a secret stands where
+/// it would lie open: only values and headers are kept in the keychain.
+fn with_answers(ctx: &ModuleContext, s: &Seen, k: &Kept, v: &mut Value) -> bool {
+    fn walk(v: &mut Value, from: &str, to: &str) -> bool {
+        match v {
+            Value::String(s) if s.contains(from) => {
+                *s = s.replace(from, to);
+                true
+            }
+            Value::Array(l) => {
+                l.iter_mut()
+                    .filter_map(|v| walk(v, from, to).then_some(()))
+                    .count()
+                    > 0
+            }
+            Value::Object(m) => {
+                m.values_mut()
+                    .filter_map(|v| walk(v, from, to).then_some(()))
+                    .count()
+                    > 0
+            }
+            _ => false,
+        }
+    }
+    if !v.to_string().contains(ASKED) {
+        return false;
+    }
+    let mut bare = false;
+    for a in &s.asks {
+        let from = format!("{ASKED}{}}}", a.key);
+        if a.secret {
+            let value = secret(ctx, &s.name, &a.key);
+            for k in ["env", "headers"] {
+                walk(&mut v[k], &from, &value);
+            }
+            bare |= walk(v, &from, "");
+        } else {
+            walk(v, &from, &k.answer(a));
+        }
+    }
+    bare
+}
+
 async fn read_servers(ctx: &ModuleContext, text: &str) -> Result<Vec<Value>, String> {
     if text.trim().is_empty() {
         return Ok(Vec::new());
@@ -755,11 +987,20 @@ async fn servers_of(ctx: &ModuleContext, name: &str) -> (Vec<Value>, Vec<String>
 
 /// Adds its servers, or brings those of before to what they are now. What the
 /// person chose at one stays. Gives those that cannot be had, with why.
-async fn put_servers(ctx: &ModuleContext, s: &Seen, dir: &Path) -> R<Vec<Value>> {
+async fn put_servers(ctx: &ModuleContext, s: &Seen, dir: &Path, k: &Kept) -> R<Vec<Value>> {
     let keeps = place(ctx, KEEPS, &s.name)?;
     let text = with_places(&s.servers_text, dir, &keeps);
     let mut missed = Vec::new();
-    let new = read_servers(ctx, &text).await.unwrap_or_default();
+    let mut new = read_servers(ctx, &text).await.unwrap_or_default();
+    new.retain_mut(|v| {
+        let bare = with_answers(ctx, s, k, v);
+        if bare {
+            missed.push(
+                json!({ "what": v["name"], "why": "it wants a secret where others could read it" }),
+            );
+        }
+        !bare
+    });
     let (had, mut taken) = servers_of(ctx, &s.name).await;
     let mut stay: Vec<String> = Vec::new();
     for mut v in new {
@@ -823,6 +1064,20 @@ struct Ask {
     part: String,
     agents: Option<Vec<String>>,
     projects: Option<Vec<PathBuf>>,
+    /// One of a list: the list, and its name there.
+    list: String,
+    entry: String,
+    /// A list to read now.
+    again: String,
+    /// Answers to what it asks; null takes one back.
+    values: Option<BTreeMap<String, Value>>,
+}
+
+/// Which list a folder that was looked at came from, as we brought it.
+static CAME: LazyLock<Mutex<HashMap<PathBuf, (String, String)>>> = LazyLock::new(Mutex::default);
+
+fn came() -> MutexGuard<'static, HashMap<PathBuf, (String, String)>> {
+    CAME.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Tells everything that shows a part of a plugin.
@@ -833,7 +1088,7 @@ async fn changed(ctx: &ModuleContext) {
     hook_book::changed(ctx, json!({})).await;
 }
 
-async fn off_thread<T: Send + 'static>(
+pub(crate) async fn off_thread<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> R<T> {
     tokio::task::spawn_blocking(f)
@@ -869,6 +1124,7 @@ fn shown(s: &Seen) -> Value {
 
 async fn list(ctx: &ModuleContext) -> R<Value> {
     let mut out = Vec::new();
+    let has = plugin_found::by_agent(ctx);
     for (name, k) in book(ctx) {
         let dir = place(ctx, PLACE, &name)?;
         let of = k.clone();
@@ -877,10 +1133,24 @@ async fn list(ctx: &ModuleContext) -> R<Value> {
             Ok(s) => {
                 let mut s = (*s).clone();
                 with_servers(ctx, &mut s).await;
-                shown(&s)
+                let mut v = shown(&s);
+                v["needs"] = json!(k.needs(&s));
+                v
             }
             Err(e) => json!({ "name": name, "title": name, "problem": e }),
         };
+        if v["problem"].is_null()
+            && let Err(e) = plugin_lists::may(ctx, &k.list)
+        {
+            v["problem"] = json!(e);
+        }
+        v["values"] = json!(k.values);
+        v["secrets"] = json!(k.secrets);
+        v["list"] = json!(k.list);
+        let itself = has
+            .iter()
+            .filter(|h| h.plugins.iter().any(|p| p.counts && p.name == name));
+        v["itself"] = itself.map(|h| h.agent.clone()).collect();
         v["on"] = json!(!k.off);
         v["source"] = json!(k.source);
         v["added"] = json!(k.added);
@@ -900,6 +1170,8 @@ async fn take(ctx: &ModuleContext, q: Ask) -> R<Value> {
     if s.sum != q.sum {
         return Err(fail("it changed meanwhile: look at it again"));
     }
+    let (list, entry) = came().get(&s.dir).cloned().unwrap_or_default();
+    plugin_lists::may(ctx, &list).map_err(fail)?;
     let to = place(ctx, PLACE, &s.name)?;
     let (from, name, at, sum) = (s.dir.clone(), s.name.clone(), to.clone(), s.sum.clone());
     let files = s.files.clone();
@@ -915,9 +1187,11 @@ async fn take(ctx: &ModuleContext, q: Ask) -> R<Value> {
         })
     })
     .await?;
-    let missed = put_servers(ctx, &s, &to).await?;
+    let before = book(ctx).remove(&s.name).unwrap_or_default();
+    let missed = put_servers(ctx, &s, &to, &before).await?;
     change(ctx, |b| {
         let k = b.entry(s.name.clone()).or_default();
+        (k.list, k.entry) = (list, entry);
         k.sum.clone_from(&s.sum);
         k.files.clone_from(&s.files);
         k.source = if q.source.is_empty() {
@@ -931,7 +1205,59 @@ async fn take(ctx: &ModuleContext, q: Ask) -> R<Value> {
     Ok(json!({ "name": s.name, "missed": missed }))
 }
 
+/// Keeps what the person answered, and gives its servers the new values.
+async fn answer(ctx: &ModuleContext, name: &str, values: BTreeMap<String, Value>) -> R<Value> {
+    let gone = || fail(format!("there is no plugin `{name}`"));
+    let k = book(ctx).remove(name).ok_or_else(gone)?;
+    let dir = place(ctx, PLACE, name)?;
+    let (at, of) = (dir.clone(), k.clone());
+    let s = off_thread(move || as_agreed(&at, &of, true)).await?;
+    let mut plain = k.values;
+    let mut secrets = k.secrets;
+    for (key, v) in values {
+        let a = s.asks.iter().find(|a| a.key == key);
+        let a = a.ok_or_else(|| fail(format!("it does not ask for `{key}`")))?;
+        let none = v.is_null() || v == "";
+        if a.secret {
+            secrets.retain(|s| *s != key);
+            if none {
+                ctx.delete_secret(&secret_key(name, &key))?;
+            } else {
+                ctx.set_secret(
+                    &secret_key(name, &key),
+                    plugin_sdk::Secret::new(in_words(&v)),
+                )?;
+                secrets.push(key);
+            }
+        } else if none {
+            plain.remove(&key);
+        } else {
+            let fits = match a.kind.as_str() {
+                "number" => v.is_number(),
+                "boolean" => v.is_boolean(),
+                _ => v.is_string() || v.is_array(),
+            };
+            let one_of = a.options.is_empty() || a.options.contains(&in_words(&v));
+            if !fits || !one_of {
+                return Err(fail(format!("this is no answer to `{}`", a.title)));
+            }
+            plain.insert(key, v);
+        }
+    }
+    let k = change(ctx, |b| {
+        let k = b.get_mut(name).ok_or_else(gone)?;
+        (k.values, k.secrets) = (plain, secrets);
+        Ok::<_, PluginError>(k.clone())
+    })??;
+    let missed = put_servers(ctx, &s, &dir, &k).await?;
+    changed(ctx).await;
+    Ok(json!({ "missed": missed }))
+}
+
 async fn set(ctx: &ModuleContext, q: Ask) -> R<Value> {
+    if let Some(values) = q.values {
+        return answer(ctx, &q.name, values).await;
+    }
     let gone = || fail(format!("there is no plugin `{}`", q.name));
     change(ctx, |b| {
         let k = b.get_mut(&q.name).ok_or_else(gone)?;
@@ -959,12 +1285,15 @@ async fn set(ctx: &ModuleContext, q: Ask) -> R<Value> {
 
 /// Takes one away with all that came with it.
 async fn remove(ctx: &ModuleContext, name: &str) -> R<Value> {
-    if !book(ctx).contains_key(name) {
+    let Some(k) = book(ctx).remove(name) else {
         return Err(fail(format!("there is no plugin `{name}`")));
-    }
+    };
     for s in servers_of(ctx, name).await.0 {
         ctx.invoke("mcp.remove", json!({ "name": s["name"] }))
             .await?;
+    }
+    for key in &k.secrets {
+        ctx.delete_secret(&secret_key(name, key))?;
     }
     // From here on nothing of it counts, even if a file cannot be deleted.
     change(ctx, |b| b.remove(name))?;
@@ -985,28 +1314,198 @@ async fn remove(ctx: &ModuleContext, name: &str) -> R<Value> {
     done.map(|()| json!({}))
 }
 
+async fn from_list(ctx: &ModuleContext, list: &str, entry: &str, again: bool) -> R<Vec<Seen>> {
+    let dir = plugin_lists::bring(ctx, list, entry, again).await?;
+    let s = off_thread(move || look(&dir)).await?;
+    came().insert(s.dir.clone(), (list.to_owned(), entry.to_owned()));
+    Ok(vec![s])
+}
+
+/// One that is not there yet, for the page; with what is another in it when
+/// another state of it is there.
+async fn looked_at(ctx: &ModuleContext, mut s: Seen) -> Value {
+    with_servers(ctx, &mut s).await;
+    let mut v = shown(&s);
+    let Some(k) = book(ctx).remove(&s.name) else {
+        v["had"] = Value::Null;
+        return v;
+    };
+    v["had"] = json!(k.sum == s.sum);
+    if k.sum == s.sum {
+        return v;
+    }
+    let Ok(dir) = place(ctx, PLACE, &s.name) else {
+        return v;
+    };
+    let at = dir.clone();
+    let old = off_thread(move || {
+        let s = see(&at, k.files.clone(), k.sum.clone());
+        Ok(s.ok())
+    });
+    if let Ok(Some(mut old)) = old.await {
+        with_servers(ctx, &mut old).await;
+        let files = off_thread({
+            let (old, s) = (old.clone(), s.clone());
+            move || Ok(files_changed(&old, &s))
+        });
+        let files = files.await.unwrap_or_default();
+        v["changes"] = json!({
+            "version": old.version, "dir": dir, "parts": parts_changed(&old, &s, &files),
+            "files": files.iter().map(|(f, how)| json!({ "file": f, "how": how })).collect::<Vec<_>>(),
+        });
+    }
+    v
+}
+
+type Changes = BTreeMap<String, &'static str>;
+
+fn files_changed(old: &Seen, new: &Seen) -> Changes {
+    let mut out = Changes::new();
+    for f in &new.files {
+        let same = || std::fs::read(old.dir.join(f)).ok() == std::fs::read(new.dir.join(f)).ok();
+        if !old.files.contains(f) {
+            out.insert(f.clone(), "new");
+        } else if !same() {
+            out.insert(f.clone(), "changed");
+        }
+    }
+    for f in old.files.iter().filter(|f| !new.files.contains(f)) {
+        out.insert(f.clone(), "gone");
+    }
+    out
+}
+
+/// Which of its parts are new, changed or gone.
+fn parts_changed(old: &Seen, new: &Seen, files: &Changes) -> Vec<Value> {
+    // Each part by its kind and name, with all that makes it what it is.
+    let parts = |s: &Seen| -> BTreeMap<(&'static str, String), String> {
+        let mut out = BTreeMap::new();
+        for (d, k) in s.skills_at.iter().zip(&s.skills) {
+            let touched = files.keys().any(|f| is_below(f, d) && f != d);
+            let mark = if touched {
+                s.sum.clone()
+            } else {
+                String::new()
+            };
+            out.insert(("skill", k.name.clone()), mark);
+        }
+        for h in &s.hooks {
+            out.insert(("hook", hook_id(&s.name, h)), h.to_string());
+        }
+        for v in &s.servers {
+            let name = v["name"].as_str().unwrap_or_default().to_owned();
+            out.insert(("server", name), v.to_string());
+        }
+        for (f, t) in s.texts_at.iter().zip(&s.texts) {
+            let mark = files.get(f).map(|_| s.sum.clone()).unwrap_or_default();
+            out.insert(("text", t.id.clone()), mark);
+        }
+        for (kind, l) in [("command", &s.commands), ("helper", &s.helpers)] {
+            for n in l {
+                let mark = files
+                    .get(&n.file)
+                    .map(|_| s.sum.clone())
+                    .unwrap_or_default();
+                out.insert((kind, n.name.clone()), mark);
+            }
+        }
+        for a in &s.asks {
+            out.insert(("asks", a.key.clone()), json!(a).to_string());
+        }
+        out
+    };
+    let (was, now) = (parts(old), parts(new));
+    let line = |k: &(&str, String), how: &str| json!({ "kind": k.0, "name": k.1, "how": how });
+    let mut out: Vec<Value> = now
+        .iter()
+        .filter_map(|(k, v)| match was.get(k) {
+            None => Some(line(k, "new")),
+            Some(o) if o != v => Some(line(k, "changed")),
+            _ => None,
+        })
+        .collect();
+    for k in was.keys().filter(|k| !now.contains_key(*k)) {
+        let mut l = line(k, "gone");
+        if let Some(h) = old.hooks.iter().find(|h| hook_id(&old.name, h) == k.1) {
+            l["name"] = [&h["run"], &h["url"]]
+                .into_iter()
+                .find(|v| v.is_string())
+                .cloned()
+                .unwrap_or_default();
+        }
+        out.push(l);
+    }
+    out
+}
+
 /// The commands `ai.plugins.*` of the window.
 pub(crate) async fn command(ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
     let p = if p.is_null() { json!({}) } else { p };
+    if command == "ai.plugins.make" {
+        let q = serde_json::from_value(p).map_err(|e| fail(e.to_string()))?;
+        return plugin_make::make(ctx, q).await;
+    }
     let q: Ask = serde_json::from_value(p).map_err(|e| fail(e.to_string()))?;
     match command {
         "ai.plugins.fetch" => {
             let source = q.source.trim();
-            if source.is_empty() {
+            let found = if !q.list.is_empty() {
+                from_list(ctx, &q.list, &q.entry, false).await?
+            } else if source.is_empty() {
                 return Err(fail("`source` is missing"));
-            }
-            let dir = skills::bring(ctx, source, "plugins-in").await?;
-            let mut found = off_thread(move || within(&dir)).await?;
-            let had = book(ctx);
+            } else {
+                plugin_lists::may(ctx, "").map_err(fail)?;
+                let dir = skills::bring(ctx, source, "plugins-in").await?;
+                off_thread(move || within(&dir)).await?
+            };
             let mut out = Vec::new();
-            for s in &mut found {
-                with_servers(ctx, s).await;
-                let mut v = shown(s);
-                // The same, or another state of one that is there.
-                v["had"] = json!(had.get(&s.name).map(|k| k.sum == s.sum));
-                out.push(v);
+            for s in found {
+                out.push(looked_at(ctx, s).await);
             }
             Ok(json!({ "plugins": out }))
+        }
+        // What stands where it came from now.
+        "ai.plugins.check" => {
+            let gone = || fail(format!("there is no plugin `{}`", q.name));
+            let k = book(ctx).remove(&q.name).ok_or_else(gone)?;
+            let found = if k.list.is_empty() {
+                plugin_lists::may(ctx, "").map_err(fail)?;
+                let dir = skills::bring(ctx, &k.source, "plugins-in").await?;
+                off_thread(move || within(&dir)).await?
+            } else {
+                from_list(ctx, &k.list, &k.entry, true).await?
+            };
+            let s = found.into_iter().find(|s| s.name == q.name);
+            let s = s.ok_or_else(|| fail("it is no longer where it came from"))?;
+            Ok(json!({ "plugin": looked_at(ctx, s).await, "source": k.source }))
+        }
+        "ai.plugins.lists" => {
+            let had = book(ctx);
+            plugin_lists::tidy(ctx);
+            let had = |name: &str, list: &str| had.get(name).map(|k| k.list == list);
+            plugin_lists::listed(ctx, q.again.trim(), had).await
+        }
+        "ai.plugins.found" => {
+            let mut out = Vec::new();
+            for g in plugin_found::places(ctx) {
+                let mut all = Vec::new();
+                for f in g.plugins {
+                    let dir = f.dir.clone();
+                    let real = move || look(&dir.canonicalize().map_err(|e| e.to_string())?);
+                    let mut v = match off_thread(real).await {
+                        Ok(s) => looked_at(ctx, s).await,
+                        Err(e) => {
+                            json!({ "name": f.name, "title": f.name, "problem": e.to_string() })
+                        }
+                    };
+                    v["on"] = json!(f.counts);
+                    all.push(v);
+                }
+                if !all.is_empty() {
+                    out.push(json!({ "kind": g.kind, "agents": g.agents, "plugins": all }));
+                }
+            }
+            Ok(json!({ "found": out }))
         }
         "ai.plugins.list" => list(ctx).await,
         "ai.plugins.read" => {
@@ -1043,7 +1542,7 @@ mod tests {
         let d = tmp.path().join("p");
         let about = json!({
             "name": "Order Kit", "version": "1.2.0", "author": { "name": "Team" },
-            "skills": ["./more/audit", "../../outside"], "userConfig": { "token": {} },
+            "skills": ["./more/audit", "../../outside"], "userConfig": { "token": { "sensitive": true }, "1x": {} },
         });
         put(&d, ".claude-plugin/plugin.json", &about.to_string());
         let skill = |n: &str| format!("---\nname: {n}\ndescription: About {n}\n---\nDo it.\n");
@@ -1087,7 +1586,8 @@ mod tests {
         assert!(s.hooks[0]["agents"].is_null(), "for every agent");
         assert_eq!(s.programs, ["skills/orders/run.sh"]);
         let left: Vec<&str> = s.left.iter().filter_map(|l| l["what"].as_str()).collect();
-        assert_eq!(left, ["x", "userConfig"]);
+        assert_eq!(left, ["x"]);
+        assert_eq!((s.asks[0].key.as_str(), s.asks[0].secret), ("token", true));
         // One more byte is another plugin.
         put(&d, "skills/orders/run.sh", "echo 2");
         assert_ne!(look(&d).unwrap().sum, s.sum);

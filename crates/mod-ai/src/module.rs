@@ -105,6 +105,10 @@ pub const COMMANDS: &[&str] = &[
     "ai.plugins.take",
     "ai.plugins.set",
     "ai.plugins.remove",
+    "ai.plugins.lists",
+    "ai.plugins.check",
+    "ai.plugins.found",
+    "ai.plugins.make",
     "ai.skills.list",
     "ai.skills.look",
     "ai.skills.read",
@@ -3133,7 +3137,8 @@ impl Module for AiModule {
                 // The language server and agents reach their own services.
                 // Only to get an agent's program, after a yes.
                 network: strings(&["github.com:443", "*.githubusercontent.com:443"]),
-                secrets: Vec::new(),
+                // Values that a plugin asks the person for (ADR-0136).
+                secrets: strings(&["ai-plugin/*"]),
                 fs: strings(&[
                     "worktrees:write",
                     "settings:read",

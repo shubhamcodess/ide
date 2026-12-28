@@ -1,7 +1,17 @@
 /** Settings, Agent plugins: whether they count, and how much room each takes (ADR-0135). */
 import { For, onMount, Show } from "solid-js";
 import { openPage } from "../core/agents";
-import { counts, holds, plugins, refresh, trouble, watchPlugins } from "../core/plugins";
+import { tidy } from "../core/places";
+import {
+  counts,
+  holds,
+  LISTS,
+  ONLY,
+  plugins,
+  refresh,
+  trouble,
+  watchPlugins,
+} from "../core/plugins";
 import { savePref } from "../core/prefs";
 import { Icon } from "../kit/icons";
 import { Group, Line, OnOff } from "./agentParts";
@@ -16,6 +26,10 @@ export function PluginsPage(props: {
   again: () => void;
 }) {
   onMount(watchPlugins);
+  const named = () => {
+    const l = props.read(LISTS);
+    return Array.isArray(l) ? l.map(String) : [];
+  };
   return (
     <div class="tools-page">
       <div class="tools-top">
@@ -48,6 +62,62 @@ export function PluginsPage(props: {
             }
           />
         </Line>
+        <Line
+          title="Only from the lists"
+          says="On: no plugin from elsewhere can be added, and one that came from elsewhere stops."
+          locked={props.locked(ONLY)}
+        >
+          <OnOff
+            label="Only from the lists"
+            on={props.read(ONLY) === true}
+            off={props.locked(ONLY)}
+            set={(on) =>
+              void savePref(ONLY, on).then((ok) => {
+                if (ok) props.again();
+                return refresh();
+              })
+            }
+          />
+        </Line>
+      </Group>
+      <Group
+        title="Lists"
+        says="Repositories or folders that name plugins. Each is read only when you ask for it."
+      >
+        <For
+          each={named()}
+          fallback={<p class="thing-none">None. Add one on the page of the plugins.</p>}
+        >
+          {(l) => (
+            <div class="tools-row">
+              <Icon name="list" size={14} />
+              <span class="grow truncate selectable">{tidy(l)}</span>
+              <Show
+                when={!props.locked(LISTS)}
+                fallback={
+                  <span class="pref-lock" title="Set by your organisation">
+                    <Icon name="lock" size={12} /> Set by your organisation
+                  </span>
+                }
+              >
+                <button
+                  type="button"
+                  class="icon-btn"
+                  aria-label={`Remove the list ${l}`}
+                  title="Remove"
+                  onClick={() =>
+                    void savePref(
+                      LISTS,
+                      named().filter((x) => x !== l),
+                    ).then((ok) => ok && props.again())
+                  }
+                >
+                  <Icon name="close" size={13} />
+                </button>
+              </Show>
+            </div>
+          )}
+        </For>
       </Group>
       <Show when={plugins()?.length}>
         <Group

@@ -1313,6 +1313,48 @@ async fn fetch(ctx: &ModuleContext, source: &str) -> R<Vec<Skill>> {
     Ok(found)
 }
 
+/// A folder of its own in the cache, not there yet.
+pub(crate) fn new_place(ctx: &ModuleContext, into: &str) -> R<PathBuf> {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let place = ctx
+        .data_dir("cache")
+        .map(|d| d.join(into))
+        .ok_or_else(|| fail("there is no folder to look at it in"))?;
+    let e = |e: std::io::Error| fail(e.to_string());
+    own_dir(&place).map_err(e)?;
+    let now = crate::session::now();
+    // What was looked at before goes; what is being looked at stays.
+    for old in std::fs::read_dir(&place).map_err(e)?.flatten() {
+        let at = old.file_name().to_string_lossy().parse::<u64>();
+        if at.is_ok_and(|t| t + 60 * 60 * 1000 < now) {
+            let _ = std::fs::remove_dir_all(old.path());
+        }
+    }
+    // Two in one moment get two folders.
+    let order = std::sync::atomic::Ordering::Relaxed;
+    let before = LAST.fetch_max(now, order);
+    let n = if before < now {
+        now
+    } else {
+        LAST.fetch_add(1, order) + 1
+    };
+    Ok(place.join(n.to_string()))
+}
+
+/// An address in full: `team/repo` is one of GitHub.
+pub(crate) fn address(text: &str) -> String {
+    let good = |p: &str| {
+        !p.is_empty()
+            && !p.starts_with(['.', '-'])
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    match text.split_once('/') {
+        Some((team, repo)) if good(team) && good(repo) => format!("https://github.com/{text}"),
+        _ => text.to_owned(),
+    }
+}
+
 /// The folder where a source can be looked at: itself, or what an archive or a
 /// repository holds, below `into` in the cache.
 pub(crate) async fn bring(ctx: &ModuleContext, source: &str, into: &str) -> R<PathBuf> {
@@ -1321,21 +1363,7 @@ pub(crate) async fn bring(ctx: &ModuleContext, source: &str, into: &str) -> R<Pa
     if here.is_dir() && here.is_absolute() {
         Ok(here)
     } else {
-        let place = ctx
-            .data_dir("cache")
-            .map(|d| d.join(into))
-            .ok_or_else(|| fail("there is no folder to look at it in"))?;
-        let e = |e: std::io::Error| fail(e.to_string());
-        own_dir(&place).map_err(e)?;
-        let now = crate::session::now();
-        // What was looked at before goes; what is being looked at stays.
-        for old in std::fs::read_dir(&place).map_err(e)?.flatten() {
-            let at = old.file_name().to_string_lossy().parse::<u64>();
-            if at.is_ok_and(|t| t + 60 * 60 * 1000 < now) {
-                let _ = std::fs::remove_dir_all(old.path());
-            }
-        }
-        let dest = place.join(now.to_string());
+        let dest = new_place(ctx, into)?;
         if archive {
             let format = core_fetch::Format::of(source)
                 .ok_or_else(|| fail("only zip and tar.gz archives can be read"))?;
@@ -1352,7 +1380,7 @@ pub(crate) async fn bring(ctx: &ModuleContext, source: &str, into: &str) -> R<Pa
             .map_err(|e| fail(e.to_string()))?;
             Ok(dest)
         } else {
-            let (url, branch, below) = parts_of(source);
+            let (url, branch, below) = parts_of(&address(source));
             let q = json!({ "url": url, "dest": dest, "branch": branch, "shallow": true });
             ctx.invoke("git.clone", q).await?;
             let at = dest.join(&below);

@@ -28,3 +28,58 @@
 .plugin-part .meta {
   color: var(--c-fg-2);
 }
+.plugin-changes ul {
+  margin: var(--sp-2) 0;
+  padding: 0;
+  list-style: none;
+}
+.plugin-changes li {
+  display: flex;
+  gap: var(--sp-3);
+  padding: var(--sp-1) 0;
+}
+.plugin-changes li > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-changes li > :first-child:not(:only-child) {
+  flex: 0 0 60px;
+}
+.plugin-diff {
+  margin: 0 0 var(--sp-3);
+}
+.plugin-asks {
+  margin: var(--sp-4) 0;
+}
+.plugin-asks > h4 {
+  margin: 0 0 var(--sp-2);
+}
+.plugin-more {
+  margin: 0;
+}
+.plugin-make-says {
+  margin: 0 0 var(--sp-4);
+}
+.plugin-make-end {
+  margin-top: var(--sp-4);
+}
+.plugin-form .signin-row {
+  align-items: flex-start;
+  margin: 0 0 var(--sp-3);
+}
+.plugin-form .signin-label {
+  padding-top: var(--sp-2);
+}
+.plugin-form .signin-row .input {
+  width: 100%;
+}
+.plugin-form .skills-line > .input {
+  width: auto;
+}
+.plugin-form .signin-row p {
+  margin: var(--sp-1) 0 0;
+  color: var(--c-fg-2);
+}
+.plugin-form > h4 {
+  margin: var(--sp-4) 0 var(--sp-2);
+}
