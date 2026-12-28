@@ -50,6 +50,7 @@ mod naming;
 mod panels;
 mod past;
 mod peer;
+mod plugins;
 pub mod providers;
 mod quick;
 pub mod reach;

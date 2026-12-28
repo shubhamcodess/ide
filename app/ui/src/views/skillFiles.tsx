@@ -19,25 +19,32 @@ export function SkillFiles(props: {
   files: string[];
   programs: string[];
   sum?: string;
+  /** The first one, when it is no skill, and how its files are read. */
+  first?: string;
+  read?: (file: string) => Promise<{ text: string }>;
 }) {
-  const [file, setFile] = createSignal("SKILL.md");
+  const first = () => props.first ?? "SKILL.md";
+  const [file, setFile] = createSignal(first());
   const text = loaded(
     () => `${props.dir}\n${file()}\n${props.sum ?? ""}`,
     () =>
-      call<{ text: string }>("ai.skills.read", {
-        roots: [folderHere()].filter(Boolean),
-        dir: props.dir,
-        file: file(),
-      }).then(
+      (props.read
+        ? props.read(file())
+        : call<{ text: string }>("ai.skills.read", {
+            roots: [folderHere()].filter(Boolean),
+            dir: props.dir,
+            file: file(),
+          })
+      ).then(
         (r) => ({ text: r.text, why: "" }),
         (e) => ({ text: "", why: saidOf(e) }),
       ),
   );
   /** What can be run stands first: that is what one has to read. */
   const list = () => [
-    "SKILL.md",
-    ...props.programs.filter((f) => props.files.includes(f)),
-    ...props.files.filter((f) => !props.programs.includes(f)),
+    first(),
+    ...props.programs.filter((f) => f !== first() && props.files.includes(f)),
+    ...props.files.filter((f) => f !== first() && !props.programs.includes(f)),
   ];
   return (
     <>
@@ -68,7 +75,7 @@ export function SkillFiles(props: {
             >
               <div class="skills-text selectable">
                 <Markdown
-                  text={file() === "SKILL.md" ? bodyOf(t().text) : t().text}
+                  text={file().endsWith("SKILL.md") ? bodyOf(t().text) : t().text}
                   open={(u) => void openWeb(u)}
                   code
                 />

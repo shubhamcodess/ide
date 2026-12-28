@@ -1,0 +1,30 @@
+/* The page of the plugins; its frame is that of the servers */
+.plugin-parts {
+  margin: var(--sp-4) 0;
+}
+.plugin-parts > h4 {
+  margin: var(--sp-4) 0 var(--sp-1);
+}
+.plugin-part {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-2) 0;
+  border-top: var(--line-w) solid var(--c-line);
+}
+.plugin-part > div {
+  flex: 1;
+  min-width: 0;
+}
+.plugin-part p {
+  margin: var(--sp-1) 0 0;
+  overflow-wrap: anywhere;
+}
+.plugin-part .mono {
+  font-size: var(--fs-code);
+}
+.plugin-parts > .meta,
+.plugin-part .meta {
+  color: var(--c-fg-2);
+}

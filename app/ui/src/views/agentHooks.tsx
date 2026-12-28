@@ -1,4 +1,5 @@
 /** Hooks: one's own, those of the project, what other tools have, and the last runs (ADR-0131). */
+
 import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
 import { accounts, current, folderHere, loadAccounts } from "../core/agents";
 import { askConfirm } from "../core/confirm";
@@ -21,6 +22,7 @@ import {
   NAMES,
   type OfProject,
   type On,
+  ofPlugins,
   own,
   projects,
   projectsCount,
@@ -41,6 +43,7 @@ import {
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { lastPart, tidy } from "../core/places";
+import { setPlugin } from "../core/plugins";
 import { locked } from "../core/prefs";
 import { call } from "../core/rpc";
 import { rootsHere } from "../core/rules";
@@ -265,6 +268,41 @@ export function AgentHooks() {
                 again={refresh}
                 anew={(id) => again(`ide:${id}`)}
               />
+              <For each={ofPlugins()}>
+                {(p) => (
+                  <ThingGroup
+                    title={`From the plugin ${p.title}`}
+                    says="You saw them when you added it. They count while it is on."
+                    sign={<Icon name="plugin" size={14} />}
+                    count={p.hooks.length}
+                  >
+                    <For each={p.hooks}>
+                      {(k) => (
+                        <Thing
+                          name={k.hook.name || saysOf(k.hook)}
+                          sign={<Icon name={SIGN[doesOf(k.hook)] ?? "bolt"} size={14} />}
+                          says={<Says k={k} />}
+                          hint={[k.hook.run, k.why].filter(Boolean).join("\n")}
+                          dim={!k.on || !!k.off_since || !counts()}
+                        >
+                          <OnOff
+                            label={`${k.hook.name || saysOf(k.hook)} counts`}
+                            on={k.on && !k.off_since}
+                            off={!counts()}
+                            set={(on) =>
+                              void quietly(
+                                k.off_since
+                                  ? again(k.id)
+                                  : setPlugin(p.name, { part: k.id, on }).then(refresh),
+                              )
+                            }
+                          />
+                        </Thing>
+                      )}
+                    </For>
+                  </ThingGroup>
+                )}
+              </For>
               <Show when={found()}>
                 {(f) => <Elsewhere files={f()} close={() => setFound(null)} />}
               </Show>

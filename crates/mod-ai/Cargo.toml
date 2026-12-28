@@ -34,6 +34,7 @@ mod-git.workspace = true
 mod-index.workspace = true
 mod-kube.workspace = true
 mod-localhistory.workspace = true
+mod-mcp.workspace = true
 mod-spring.workspace = true
 mod-terminal.workspace = true
 tempfile.workspace = true

@@ -99,6 +99,12 @@ pub const COMMANDS: &[&str] = &[
     "ai.rules.list",
     "ai.rules.save",
     "ai.rules.remove",
+    "ai.plugins.fetch",
+    "ai.plugins.list",
+    "ai.plugins.read",
+    "ai.plugins.take",
+    "ai.plugins.set",
+    "ai.plugins.remove",
     "ai.skills.list",
     "ai.skills.look",
     "ai.skills.read",
@@ -3162,6 +3168,11 @@ impl Module for AiModule {
                     // Servers of others (ADR-0104).
                     "mcp.handed",
                     "mcp.left",
+                    // Those of a plugin (ADR-0135).
+                    "mcp.list",
+                    "mcp.read",
+                    "mcp.save",
+                    "mcp.remove",
                 ]),
             },
             contributes: plugin_sdk::Contributes {
@@ -3187,6 +3198,7 @@ impl Module for AiModule {
                     crate::checks::LONG_DONE,
                     "ai.rules.changed",
                     "ai.skills.changed",
+                    "ai.plugins.changed",
                 ]),
             },
         }
@@ -3679,6 +3691,7 @@ impl Module for AiModule {
             c if c.starts_with("ai.hooks.") => {
                 crate::hook_book::command(ctx, &inner.store, c, p).await
             }
+            c if c.starts_with("ai.plugins.") => crate::plugins::command(ctx, c, p).await,
             c if c.starts_with("ai.skills.") => skills::command(ctx, c, p).await,
             "ai.swarm.list" => Ok(inner.teams_shown()),
             "ai.swarm.switch" => {

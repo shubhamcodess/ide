@@ -3185,6 +3185,7 @@ dependencies = [
  "mod-index",
  "mod-kube",
  "mod-localhistory",
+ "mod-mcp",
  "mod-spring",
  "mod-terminal",
  "mod-toolchains",

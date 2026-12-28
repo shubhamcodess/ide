@@ -1,4 +1,5 @@
 /** Instructions: one's own, the files that are read, and the whole as one agent gets it (ADR-0130). */
+
 import { createEffect, createMemo, createSignal, For, on, onMount, Show } from "solid-js";
 import { accounts, current, folderHere, loadAccounts, nameOf } from "../core/agents";
 import { askConfirm } from "../core/confirm";
@@ -7,6 +8,7 @@ import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { openWeb } from "../core/os";
 import { lastPart, tidy } from "../core/places";
+import { setPlugin } from "../core/plugins";
 import { call } from "../core/rpc";
 import {
   aboutTokens,
@@ -19,6 +21,7 @@ import {
   keep,
   type Merged,
   NEW,
+  ofPlugins,
   type Part,
   type Rule,
   refresh,
@@ -180,6 +183,53 @@ export function AgentRules() {
                 again={refresh}
                 copy={(title, text) => setForm({ ...NEW, title, text })}
               />
+              <For each={ofPlugins()}>
+                {(p) => (
+                  <ThingGroup
+                    title={`From the plugin ${p.title}`}
+                    says="They count while it is on. Copy one to yours to change it."
+                    sign={<Icon name="plugin" size={14} />}
+                    count={p.rules.length}
+                  >
+                    <For each={p.rules}>
+                      {(r, n) => (
+                        <Thing
+                          name={r.title}
+                          sign={<Icon name="page" size={14} />}
+                          says={r.problem || firstLine(r.text)}
+                          hint={r.text}
+                          dim={!p.on[n()] || !counts()}
+                          menu={(x, y, by) =>
+                            openContextMenu(
+                              x,
+                              y,
+                              [
+                                {
+                                  label: "Copy to yours",
+                                  icon: "plus",
+                                  run: () => setForm({ ...NEW, title: r.title, text: r.text }),
+                                },
+                              ],
+                              by ? { back: by } : undefined,
+                            )
+                          }
+                        >
+                          <OnOff
+                            label={`${r.title} for agents`}
+                            on={!!p.on[n()]}
+                            off={!counts()}
+                            set={(on) =>
+                              void quietly(
+                                setPlugin(p.name, { part: `text:${r.id}`, on }).then(refresh),
+                              )
+                            }
+                          />
+                        </Thing>
+                      )}
+                    </For>
+                  </ThingGroup>
+                )}
+              </For>
             </Things>
             <Whole edit={(path) => setForm(rules()?.find((r) => r.path === path) ?? null)} />
           </div>

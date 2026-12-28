@@ -104,12 +104,12 @@ where
     Ok(out)
 }
 
-fn flag(ctx: &ModuleContext, key: &str) -> bool {
+pub(crate) fn flag(ctx: &ModuleContext, key: &str) -> bool {
     ctx.setting(key).and_then(|v| v.as_bool()).unwrap_or(true)
 }
 
 /// Its name in the book: another program or another rule is another hook.
-fn id_of(v: &Value) -> String {
+pub(crate) fn id_of(v: &Value) -> String {
     let mut v = v.clone();
     if let Some(m) = v.as_object_mut() {
         for k in ["name", "off", "agents", "projects"] {
@@ -121,7 +121,7 @@ fn id_of(v: &Value) -> String {
     sum
 }
 
-fn hook(v: &Value) -> Result<Hook, String> {
+pub(crate) fn hook(v: &Value) -> Result<Hook, String> {
     let mut h: Hook = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
     h.id = id_of(v);
     Ok(h)
@@ -148,8 +148,13 @@ pub(crate) fn all(ctx: &ModuleContext, roots: Option<&[PathBuf]>) -> Vec<Hook> {
     } else {
         Vec::new()
     };
+    let plugins = if flag(ctx, COUNT) {
+        crate::plugins::hooks(ctx)
+    } else {
+        Vec::new()
+    };
     let projects = flag(ctx, PROJECTS);
-    if own.is_empty() && ready.is_empty() && !projects {
+    if own.is_empty() && ready.is_empty() && plugins.is_empty() && !projects {
         return Vec::new();
     }
     let book: Book = read(ctx, BOOK);
@@ -168,6 +173,7 @@ pub(crate) fn all(ctx: &ModuleContext, roots: Option<&[PathBuf]>) -> Vec<Hook> {
     ready
         .into_iter()
         .chain(listed)
+        .chain(plugins)
         .filter(|h| !h.off)
         .filter(|h| h.on == On::Before || book.marks.get(&h.id).is_none_or(|m| m.off.is_none()))
         .collect()
@@ -182,6 +188,13 @@ pub(crate) fn cut(text: &str, most: usize) -> String {
         from += 1;
     }
     format!("…{}", &text[from..])
+}
+
+/// Forgets how the hooks of a plugin did.
+pub(crate) fn forget(ctx: &ModuleContext, begins: &str) -> R<()> {
+    change(ctx, BOOK, |b: &mut Book| {
+        b.marks.retain(|id, _| !id.starts_with(begins));
+    })
 }
 
 /// It did its work and has nothing to tell.
@@ -240,7 +253,7 @@ pub(crate) async fn ran(ctx: &ModuleContext, h: &Hook, mut run: Run, broken: boo
     }
 }
 
-async fn changed(ctx: &ModuleContext, what: Value) {
+pub(crate) async fn changed(ctx: &ModuleContext, what: Value) {
     if let Err(e) = ctx.record(CHANGED, None, what).await {
         tracing::warn!(error = %e, "could not tell of a change of hooks");
     }
@@ -337,8 +350,13 @@ fn list(ctx: &ModuleContext, at: &At) -> Value {
             r
         })
         .collect();
+    let mark = |id: &str| match book.marks.get(id) {
+        Some(m) => json!({ "fails": m.fails, "off_since": m.off, "why": m.why }),
+        None => json!({}),
+    };
     let runs: Vec<Run> = read(ctx, RUNS);
     json!({
+        "plugins": crate::plugins::hooks_listed(ctx, mark),
         "ready": ready,
         "own": own, "counts": count(ctx), "projects": projects, "runs": runs,
         "projects_count": flag(ctx, PROJECTS),

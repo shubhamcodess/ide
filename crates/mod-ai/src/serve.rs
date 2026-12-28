@@ -1252,7 +1252,20 @@ pub(crate) async fn wanted(ctx: &ModuleContext, agent: &str, roots: &[PathBuf]) 
     let kind = crate::providers::kind_of(ctx, agent);
     let ask = json!({ "agent": agent, "kind": kind, "roots": roots });
     match ctx.invoke("mcp.handed", ask).await {
-        Ok(v) => serde_json::from_value(v["servers"].clone()).unwrap_or_default(),
+        Ok(v) => {
+            let mut all: Vec<String> =
+                serde_json::from_value(v["servers"].clone()).unwrap_or_default();
+            if let Some(of) = v["of"].as_object().filter(|o| !o.is_empty()) {
+                let live = crate::plugins::live(ctx);
+                all.retain(|s| {
+                    of.get(s).and_then(Value::as_str).is_none_or(|p| {
+                        live.iter()
+                            .any(|l| l.name == p && l.whom.reaches(agent, kind, roots))
+                    })
+                });
+            }
+            all
+        }
         Err(e) => {
             tracing::debug!(error = %e, "no MCP servers of others for this session");
             Vec::new()

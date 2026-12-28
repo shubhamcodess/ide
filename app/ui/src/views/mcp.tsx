@@ -132,7 +132,10 @@ export function McpServers() {
     }),
   );
   const one = createMemo(() => servers()?.find((k) => k.server.name === chosen()));
-  const own = () => (servers() ?? []).filter((k) => !k.settings);
+  const own = () => (servers() ?? []).filter((k) => !k.settings && !k.server.plugin);
+  const plugins = () => [
+    ...new Set((servers() ?? []).map((k) => k.server.plugin ?? "").filter(Boolean)),
+  ];
   const given = () => (servers() ?? []).filter((k) => k.settings);
   const tools = () => [...new Set(found().map((f) => f.of))];
   return (
@@ -181,6 +184,32 @@ export function McpServers() {
                       )}
                     </Rows>
                   </ThingGroup>
+                  <For each={plugins()}>
+                    {(of) => {
+                      const its = () => (servers() ?? []).filter((k) => k.server.plugin === of);
+                      return (
+                        <ThingGroup
+                          title={`From the plugin ${of}`}
+                          says="They count while it is on, and go when it is removed."
+                          sign={<Icon name="plugin" size={14} />}
+                          count={its().length}
+                        >
+                          <Rows each={its()} by={(k) => k.server.name}>
+                            {(k) => (
+                              <Mine
+                                k={k()}
+                                chosen={chosen() === k().server.name}
+                                choose={() =>
+                                  setChosen(chosen() === k().server.name ? "" : k().server.name)
+                                }
+                                change={change}
+                              />
+                            )}
+                          </Rows>
+                        </ThingGroup>
+                      );
+                    }}
+                  </For>
                   <Show when={given().length}>
                     <ThingGroup
                       title="From the settings"

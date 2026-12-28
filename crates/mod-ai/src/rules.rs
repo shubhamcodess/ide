@@ -203,6 +203,15 @@ fn all_in(dir: &Path) -> Vec<Rule> {
     files.iter().filter_map(|p| Rule::read(p)).collect()
 }
 
+/// Those in these files of a plugin.
+pub(crate) fn of_plugin(dir: &Path, at: &[String]) -> Vec<Rule> {
+    at.iter().filter_map(|a| Rule::read(&dir.join(a))).collect()
+}
+
+pub(crate) fn changed(ctx: &ModuleContext) {
+    let _ = ctx.tell(CHANGED, json!({}));
+}
+
 fn place(ctx: &ModuleContext, of: &str) -> R<PathBuf> {
     ctx.data_dir("settings")
         .map(|d| d.join("instructions").join(of))
@@ -298,6 +307,19 @@ pub(crate) fn merged(
     if said(ctx, OWN) {
         for r in own(ctx).into_iter().filter(its) {
             layers.push(layer(Level::Own, r.path.clone(), r.section()));
+        }
+    }
+    if said(ctx, OWN) {
+        for p in crate::plugins::live(ctx) {
+            let here = if agent.is_empty() {
+                plugin_sdk::reaches_place(&p.whom.projects, roots)
+            } else {
+                p.whom.reaches(agent, who.kind, roots)
+            };
+            let on = |r: &Rule| here && p.has(&format!("text:{}", r.id)) && its(r);
+            for r in of_plugin(&p.dir, &p.seen.texts_at).into_iter().filter(on) {
+                layers.push(layer(Level::Own, r.path.clone(), r.section()));
+            }
         }
     }
     let first = roots.first();
@@ -592,7 +614,21 @@ pub(crate) async fn command(ctx: &ModuleContext, command: &str, p: Value) -> R<V
                     })
                 })
                 .collect();
-            Ok(json!({ "own": own(ctx), "told": told, "ready": listed, "counts": said(ctx, OWN) }))
+            let plugins: Vec<Value> = crate::plugins::live(ctx)
+                .iter()
+                .filter(|p| !p.seen.texts_at.is_empty())
+                .map(|p| {
+                    let all = of_plugin(&p.dir, &p.seen.texts_at);
+                    let on: Vec<bool> = all
+                        .iter()
+                        .map(|r| p.has(&format!("text:{}", r.id)))
+                        .collect();
+                    json!({ "name": p.name, "title": p.seen.title, "rules": all, "on": on })
+                })
+                .collect();
+            Ok(
+                json!({ "own": own(ctx), "plugins": plugins, "told": told, "ready": listed, "counts": said(ctx, OWN) }),
+            )
         }
         "ai.rules.save" => {
             let r = q.rule.ok_or_else(|| fail("`rule` is missing"))?;

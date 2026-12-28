@@ -4,7 +4,7 @@ import { folderHere } from "../core/agents";
 import { askConfirm } from "../core/confirm";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
-import { openWeb, pickFile, pickFolder } from "../core/os";
+import { openWeb, pickFile } from "../core/os";
 import { lastPart, tidy } from "../core/places";
 import { locked } from "../core/prefs";
 import { call } from "../core/rpc";
@@ -33,6 +33,7 @@ import { Icon } from "../kit/icons";
 import { Markdown } from "../kit/Markdown";
 import { Rows } from "../kit/Rows";
 import { OnOff } from "./agentParts";
+import { Bring } from "./bring";
 import { bodyOf, SkillFiles } from "./skillFiles";
 import { Thing, ThingGroup, Things } from "./things";
 import { inWords, Whom } from "./whom";
@@ -134,6 +135,13 @@ export function Skills() {
       all()
         .filter((s) => s.from === "project")
         .map((s) => s.root ?? ""),
+    ),
+  ];
+  const plugins = () => [
+    ...new Set(
+      all()
+        .filter((s) => s.from === "plugin")
+        .map((s) => s.of),
     ),
   ];
   const tools = () => [
@@ -328,9 +336,13 @@ export function Skills() {
                 </div>
                 <Show when={bring()}>
                   <Bring
-                    found={(from, list) => {
-                      setBrought({ from, list });
-                      setShown(list.length === 1 ? (list[0]?.dir ?? "") : "");
+                    label="Bring a skill in"
+                    example="https://github.com/team/skills"
+                    look={async (from) => {
+                      const q = { source: from };
+                      const r = await call<{ skills: Skill[] }>("ai.skills.fetch", q, 180_000);
+                      setBrought({ from, list: r.skills });
+                      setShown(r.skills.length === 1 ? (r.skills[0]?.dir ?? "") : "");
                     }}
                     close={() => {
                       setBring(false);
@@ -383,6 +395,21 @@ export function Skills() {
                         <ThingGroup
                           title={`In ${lastPart(root)}`}
                           says="They come with the project, and go before yours of the same name."
+                          count={its().length}
+                        >
+                          {rows(its())}
+                        </ThingGroup>
+                      );
+                    }}
+                  </For>
+                  <For each={plugins()}>
+                    {(of) => {
+                      const its = () => all().filter((s) => s.of === of && s.from === "plugin");
+                      return (
+                        <ThingGroup
+                          title={`From the plugin ${of}`}
+                          says="They come and go with it. Copy one to yours to change it; yours goes first."
+                          sign={<Icon name="plugin" size={14} />}
                           count={its().length}
                         >
                           {rows(its())}
@@ -459,76 +486,6 @@ export function Skills() {
         />
       )}
     </Show>
-  );
-}
-
-/** A folder, an archive or an address; what is in it is shown, nothing is used yet. */
-function Bring(props: { found: (from: string, list: Skill[]) => void; close: () => void }) {
-  const [from, setFrom] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
-  const [why, setWhy] = createSignal("");
-  const look = async (source: string) => {
-    if (!source.trim() || busy()) return;
-    setFrom(source);
-    setBusy(true);
-    setWhy("");
-    try {
-      const r = await call<{ skills: Skill[] }>("ai.skills.fetch", { source }, 180_000);
-      props.found(source, r.skills);
-    } catch (e) {
-      setWhy(saidOf(e));
-    }
-    setBusy(false);
-  };
-  const pick = async (what: typeof pickFile) => {
-    const p = await what();
-    if (p) void look(p);
-  };
-  return (
-    <form
-      class="skills-bring"
-      aria-label="Bring a skill in"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void look(from());
-      }}
-    >
-      <div class="skills-line">
-        <input
-          class="input grow"
-          aria-label="Address or path"
-          placeholder="https://github.com/team/skills, or a path"
-          spellcheck={false}
-          autofocus
-          value={from()}
-          onInput={(e) => setFrom(e.currentTarget.value)}
-        />
-        <button type="submit" class="btn primary" disabled={busy() || !from().trim()}>
-          {busy() ? "Looking…" : "Look"}
-        </button>
-        <button type="button" class="btn" disabled={busy()} onClick={() => void pick(pickFolder)}>
-          Folder…
-        </button>
-        <button type="button" class="btn" disabled={busy()} onClick={() => void pick(pickFile)}>
-          Archive…
-        </button>
-        <button
-          type="button"
-          class="icon-btn"
-          aria-label="Close"
-          title="Close"
-          onClick={props.close}
-        >
-          <Icon name="close" size={14} />
-        </button>
-      </div>
-      <Show
-        when={why()}
-        fallback={<p class="meta">You see what is in it before anything is used.</p>}
-      >
-        <p class="s-danger selectable">{why()}</p>
-      </Show>
-    </form>
   );
 }
 

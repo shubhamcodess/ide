@@ -154,13 +154,16 @@ way a person would be, never as magic:
 - **What the IDE brings** stands on those pages in a group of its own, *From the IDE*, after one's own (`ReadyGroup`,
   ADR-0133): a switch at the right, a click opens what it does, what it costs, its words and for whom. It has no
   menu to delete it.
+- **An agent plugin** (ADR-0135) is read whole before it can be added: hooks and servers with their commands first,
+  then skills and words, what is not used here, and its files. The button says *Add it*; no switch is shown before. On
+  the other pages its parts stand in a group *From the plugin …*, with the sign of a plugin.
 - **What is heard or seen while one talks** (ADR-0132): words that may still change are dull and slanted; a waveform
   at the foot of the box shows that the microphone is open: grey, it stands still and rises in place with the voice,
   dots in silence, never in the accent colour (D-403); a short tone marks open, closed, begins and stops. No
   other part of the app makes a sound unless the person chose it.
 - **An agent that brings something to keep** asks where it goes, one button for each place, what it named first; the
   short card of a session shows *Look at it* in place of the buttons, so that all of it is read first (D-388).
-- **A page of what one can add** (MCP servers, skills; plugins to come, D-348) is made of the parts in
+- **A page of what one can add** (MCP servers, skills, agent plugins, D-348) is made of the parts in
   `things.tsx`: groups in the look of Settings, first *Added by you* with the one button to add at its
   right, then what comes with the settings, then a group for each other tool it was found in, with its mark.
   A row has a sign for its state, name and kind, below them the state in words and where it is; at the

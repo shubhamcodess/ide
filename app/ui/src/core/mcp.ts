@@ -24,6 +24,8 @@ export interface Server {
   client_id?: string;
   scopes?: string;
   callback_port?: number;
+  /** The plugin it came with. */
+  plugin?: string;
 }
 export interface Known {
   server: Server;

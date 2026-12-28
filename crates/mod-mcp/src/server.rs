@@ -82,6 +82,9 @@ pub(crate) struct Server {
     pub(crate) scopes: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) callback_port: Option<u16>,
+    /// The plugin of the agents it came with, and goes with.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) plugin: String,
 }
 
 /// Secret values: `env:NAME`, `header:Name`, `var:NAME`, `client_secret`.

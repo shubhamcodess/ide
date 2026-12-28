@@ -7,6 +7,7 @@ import { agentPrefs, longSound } from "./agentPrefs";
 import { current, openPage, openSession } from "./agents";
 import { chime, readyToSound } from "./chime";
 import { notify } from "./notify";
+import type { HooksOf } from "./plugins";
 import { savePref } from "./prefs";
 import { type Ready, setReady } from "./ready";
 import { call, subscribe } from "./rpc";
@@ -212,12 +213,13 @@ export const START: { label: string; hook: Hook }[] = [
 
 const [own, setOwn] = createSignal<Kept[] | null>(null);
 const [projects, setProjects] = createSignal<OfProject[]>([]);
+const [ofPlugins, setOfPlugins] = createSignal<HooksOf[]>([]);
 const [runs, setRuns] = createSignal<Run[]>([]);
 const [counts, setCounts] = createSignal(true);
 const [projectsCount, setProjectsCount] = createSignal(true);
 const [trouble, setTrouble] = createSignal("");
 
-export { counts, own, projects, projectsCount, runs, trouble };
+export { counts, ofPlugins, own, projects, projectsCount, runs, trouble };
 
 const saidOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 let turn = 0;
@@ -231,9 +233,11 @@ export async function refresh() {
       counts: boolean;
       projects_count: boolean;
       ready?: Ready[];
+      plugins?: HooksOf[];
     }>("ai.hooks.list", { roots: rootsHere() });
     if (mine !== turn) return;
     setOwn(r.own);
+    setOfPlugins(r.plugins ?? []);
     setReady("hooks", r.ready ?? []);
     setProjects(r.projects);
     setRuns(r.runs);

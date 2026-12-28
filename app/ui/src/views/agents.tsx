@@ -275,6 +275,7 @@ const PAGES = {
     lazy(() => import("./agentRules").then((m) => ({ default: m.AgentRules }))),
   ],
   hooks: ["Hooks", lazy(() => import("./agentHooks").then((m) => ({ default: m.AgentHooks })))],
+  plugins: ["Plugins", lazy(() => import("./plugins").then((m) => ({ default: m.Plugins })))],
   work: ["Activity", lazy(() => import("./agentActivity").then((m) => ({ default: m.Work })))],
 } as const;
 /** What belongs to all sessions, in place of the one that is open. */

@@ -949,6 +949,12 @@ impl Agent {
                 json!({ "hooks": { "PreToolUse": [{ "matcher": "*", "hooks": [run] }] } }),
             );
         }
+        // What only Claude Code knows of a plugin: its commands and helpers.
+        let roots = self.shared.store.see(chat, |c| c.about.roots());
+        let its = crate::plugins::for_claude(ctx, &self.shared.agent, &roots.unwrap_or_default());
+        if !its.is_empty() {
+            options.insert("plugins".to_owned(), json!(its));
+        }
         if !options.is_empty() {
             place["_meta"] = json!({ "claudeCode": { "options": options } });
         }

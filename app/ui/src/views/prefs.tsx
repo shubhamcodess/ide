@@ -91,6 +91,7 @@ import { McpPage } from "./agentMcp";
 import { AgentsPage } from "./agentsPage";
 import { HooksPage } from "./hooksPage";
 import { KeysPage } from "./keys";
+import { PluginsPage } from "./pluginsPage";
 import { RulesPage } from "./rulesPage";
 import { SkillsPage } from "./skillsPage";
 import { TemplatesPage } from "./templatesPage";
@@ -164,6 +165,7 @@ const SECTIONS = [
   "Skills",
   "Instructions",
   "Hooks",
+  "Agent plugins",
   "MCP servers",
   "Editor",
   "Templates",
@@ -774,6 +776,7 @@ export function Settings() {
     !query() &&
     [
       "Accounts",
+      "Agent plugins",
       "Agents",
       "Hooks",
       "Instructions",
@@ -847,6 +850,9 @@ export function Settings() {
           </Show>
           <Show when={section() === "Hooks" && !query()}>
             <HooksPage locked={isLocked} read={effective} again={() => void refetch()} />
+          </Show>
+          <Show when={section() === "Agent plugins" && !query()}>
+            <PluginsPage locked={isLocked} read={effective} again={() => void refetch()} />
           </Show>
           <Show when={section() === "Templates" && !query()}>
             <TemplatesPage locked={isLocked("editor.templates")} />

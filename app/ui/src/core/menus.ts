@@ -393,6 +393,7 @@ export const MENUS: { label: string; rows: Row[] }[] = [
           ["agents.skills", "Skills", F],
           ["agents.rules", "Instructions", F],
           ["agents.hooks", "Hooks", F],
+          ["agents.plugins", "Agent plugins", F],
           ["agents.search", "Search the sessions", F],
           ["agents.awake", "Keep the computer awake", F],
           ["agents.settings", "Settings of the agents"],

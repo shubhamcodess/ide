@@ -488,6 +488,7 @@ const PAGES: [Exclude<AgentPage, "">, string, IconName, string][] = [
   ["skills", "Skills", "skill", "Ways to do a kind of work, for every agent"],
   ["rules", "Instructions", "page", "What every agent is told"],
   ["hooks", "Hooks", "bolt", "What happens by itself while an agent works"],
+  ["plugins", "Plugins", "plugin", "Skills, hooks and servers that come together"],
   ["work", "Activity", "activity", "What the agents did"],
 ];
 /** Whose agents they are, and how they work. */

@@ -6,6 +6,7 @@ import { createSignal } from "solid-js";
 import { current, draftOf, folderHere, openPage, setDraft } from "./agents";
 import { rootsOf } from "./agentText";
 import { ws } from "./layout";
+import type { RulesOf } from "./plugins";
 import { type Ready, setReady } from "./ready";
 import { call, subscribe } from "./rpc";
 import type { ForWhom } from "./whom";
@@ -70,13 +71,14 @@ export const NEW: Rule = {
 };
 
 const [rules, setRules] = createSignal<Rule[] | null>(null);
+const [ofPlugins, setOfPlugins] = createSignal<RulesOf[]>([]);
 const [told, setTold] = createSignal<Told[]>([]);
 const [counts, setCounts] = createSignal(true);
 const [trouble, setTrouble] = createSignal("");
 /** Grows when something may be told in another way. */
 const [tick, setTick] = createSignal(0);
 
-export { counts, rules, tick, told, trouble };
+export { counts, ofPlugins, rules, tick, told, trouble };
 
 const saidOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -92,16 +94,17 @@ let turn = 0;
 export async function refresh() {
   const mine = ++turn;
   try {
-    const r = await call<{ own: Rule[]; told: Told[]; counts: boolean; ready?: Ready[] }>(
-      "ai.rules.list",
-      {
-        roots: rootsHere(),
-        workspace: ws()?.root,
-      },
-    );
+    const r = await call<{
+      own: Rule[];
+      told: Told[];
+      counts: boolean;
+      ready?: Ready[];
+      plugins?: RulesOf[];
+    }>("ai.rules.list", { roots: rootsHere(), workspace: ws()?.root });
     if (mine !== turn) return;
     setRules(r.own);
     setTold(r.told);
+    setOfPlugins(r.plugins ?? []);
     setReady("instructions", r.ready ?? []);
     setCounts(r.counts);
     setTrouble("");

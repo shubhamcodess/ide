@@ -137,6 +137,9 @@ pub(crate) struct Hook {
     /// One that the IDE brings does this in place of a program (ADR-0133).
     #[serde(skip)]
     ours: Option<Check>,
+    /// The plugin it is a part of: its folder, and one for what it keeps.
+    #[serde(skip)]
+    pub(crate) home: Option<(PathBuf, PathBuf)>,
 }
 
 /// `*` is any text, all else is itself.
@@ -212,7 +215,22 @@ impl Hook {
             off: false,
             id: id.to_owned(),
             ours,
+            home: None,
         }
+    }
+
+    /// The same hook as a part of a plugin.
+    pub(crate) fn of_plugin(
+        mut self,
+        id: String,
+        whom: &plugin_sdk::Audience,
+        home: (PathBuf, PathBuf),
+    ) -> Self {
+        self.id = id;
+        self.agents.clone_from(&whom.agents);
+        self.projects.clone_from(&whom.projects);
+        self.home = Some(home);
+        self
     }
 
     fn patterns(&self) -> Vec<&str> {
@@ -842,6 +860,13 @@ async fn program(
         (dir.join(format!("{}-{n}.json", std::process::id())), dir)
     });
     let mut line = h.run.clone();
+    if let Some((dir, keeps)) = &h.home {
+        let _ = std::fs::create_dir_all(keeps);
+        line = crate::plugins::placed_in(&line, dir);
+        for (k, v) in crate::plugins::variables(dir, keeps) {
+            env.insert(k.to_owned(), v);
+        }
+    }
     if let Some((file, dir)) = &file {
         let kept = crate::session::own_dir(dir)
             .and_then(|()| crate::session::put_own(file, told.to_string().as_bytes()));

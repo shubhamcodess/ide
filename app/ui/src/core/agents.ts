@@ -504,7 +504,7 @@ function show(list: string[], at: number) {
   for (const id of list) wantSteps(id);
 }
 /** A page in place of the conversation; "" for none. */
-export type AgentPage = "" | "mcp" | "skills" | "rules" | "hooks" | "work";
+export type AgentPage = "" | "mcp" | "skills" | "rules" | "hooks" | "plugins" | "work";
 const [page, setPage] = createSignal<AgentPage>("");
 
 export { page };

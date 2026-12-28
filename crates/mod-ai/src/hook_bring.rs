@@ -99,7 +99,17 @@ fn ours(maker: Maker, kind: &str, event: &str, matcher: &str, h: &Value) -> Resu
     } else {
         on
     };
-    for k in ["if", "cwd", "env", "exec", "args"] {
+    // "Bash(git push *)": only for commands like this.
+    if let Some(when) = text("if") {
+        let tool = ["Bash", "bash"].iter().any(|t| fits.iter().any(|p| p == t));
+        let command = when
+            .strip_prefix("Bash(")
+            .and_then(|w| w.strip_suffix(')'))
+            .filter(|_| matches!(on, On::Before | On::After) && (fits.is_empty() || tool))
+            .ok_or("its condition cannot be told here")?;
+        fits = vec![command.replace(":*", "*")];
+    }
+    for k in ["cwd", "env", "exec", "args"] {
         if !h[k].is_null() && h[k] != json!({}) && h[k] != json!([]) {
             return Err(format!("it uses `{k}`, which is not known here"));
         }
@@ -157,7 +167,7 @@ fn ours(maker: Maker, kind: &str, event: &str, matcher: &str, h: &Value) -> Resu
 }
 
 /// All in one file: those that can be had, and those that cannot, with why.
-fn in_file(maker: Maker, kind: &str, v: &Value) -> (Vec<Value>, Vec<Value>) {
+pub(crate) fn in_file(maker: Maker, kind: &str, v: &Value) -> (Vec<Value>, Vec<Value>) {
     let (mut hooks, mut left) = (Vec::new(), Vec::new());
     let Some(events) = v["hooks"].as_object() else {
         return (hooks, left);
@@ -375,6 +385,21 @@ mod tests {
         let (hooks, left) = in_file(Maker::Copilot, "copilot", &flat);
         assert_eq!((hooks.len(), left.len()), (1, 0));
         assert_eq!(hooks[0]["like"], "copilot");
+    }
+
+    #[test]
+    fn a_condition_for_commands_is_a_pattern_of_ours() {
+        let one = |matcher: &str, when: &str| {
+            let h = json!({ "type": "command", "command": "x", "if": when });
+            let v = json!({ "hooks": { "PreToolUse": [{ "matcher": matcher, "hooks": [h] }] } });
+            in_file(Maker::Claude, "", &v)
+        };
+        let (hooks, _) = one("Bash", "Bash(git push:*)");
+        assert_eq!(hooks[0]["match"], json!(["git push*"]));
+        for (m, w) in [("Edit", "Bash(git *)"), ("Bash", "PowerShell(git *)")] {
+            let (hooks, left) = one(m, w);
+            assert!(hooks.is_empty() && left.len() == 1, "{m} {w}");
+        }
     }
 
     #[test]

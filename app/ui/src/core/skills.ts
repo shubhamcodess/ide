@@ -28,8 +28,8 @@ export type Stands = "on" | "off" | "asks" | "barred" | "behind" | "elsewhere";
 export interface Skill {
   name: string;
   about: string;
-  from: "project" | "own" | "ide" | "tool";
-  /** The tool it was found in. */
+  from: "project" | "own" | "plugin" | "ide" | "tool";
+  /** The tool it was found in, or its plugin. */
   of: string;
   root: string | null;
   dir: string;
@@ -170,7 +170,9 @@ export const whence = (s: Skill) =>
       ? "yours"
       : s.from === "ide"
         ? "comes with this app"
-        : s.of;
+        : s.from === "plugin"
+          ? `from the plugin ${s.of}`
+          : s.of;
 
 export function openSkill(name = "") {
   setShown(skills()?.find((s) => s.name === name && s.stands !== "behind")?.dir ?? "");

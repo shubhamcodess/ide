@@ -150,6 +150,8 @@ type R<T> = Result<T, PluginError>;
 pub(crate) enum From {
     Project,
     Own,
+    /// It is a part of a plugin.
+    Plugin,
     /// It comes with the IDE.
     Ide,
     Tool,
@@ -178,7 +180,7 @@ pub(crate) struct Skill {
     pub(crate) about: String,
     pub(crate) from: From,
     /// The tool it was found in.
-    of: &'static str,
+    of: String,
     root: Option<PathBuf>,
     dir: PathBuf,
     /// Its files beside `SKILL.md`, below its folder.
@@ -196,10 +198,23 @@ pub(crate) struct Skill {
     /// For which agents, and where.
     #[serde(rename = "for")]
     whom: Audience,
+    /// The folder of the plugin it is a part of, and for whom that one is.
+    #[serde(skip)]
+    plugin: Option<(PathBuf, Audience)>,
+}
+
+impl Skill {
+    fn reaches(&self, agent: &str, kind: &str, roots: &[PathBuf]) -> bool {
+        self.whom.reaches(agent, kind, roots)
+            && self
+                .plugin
+                .as_ref()
+                .is_none_or(|(_, w)| w.reaches(agent, kind, roots))
+    }
 }
 
 /// The head of a `SKILL.md` and the words below it.
-fn head(text: &str) -> Result<(Option<String>, Option<String>, &str), String> {
+pub(crate) fn head(text: &str) -> Result<(Option<String>, Option<String>, &str), String> {
     let text = text.trim_start_matches('\u{feff}');
     let Some(rest) = text
         .strip_prefix("---\n")
@@ -241,7 +256,7 @@ fn reminder(text: &str) -> Option<String> {
 }
 
 /// Whether a name is one of the format: small letters, digits and hyphens.
-fn good_name(name: &str) -> bool {
+pub(crate) fn good_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
         && name
             .bytes()
@@ -275,6 +290,14 @@ fn problem(folder: &str, name: Option<&str>, about: Option<&str>) -> Option<Stri
 
 /// Everything in a folder, below it. Links are not followed.
 fn files_in(dir: &Path) -> Result<Vec<String>, String> {
+    files_of(dir, MOST_FILES, MOST_BYTES)
+}
+
+pub(crate) fn files_of(
+    dir: &Path,
+    most_files: usize,
+    most_bytes: u64,
+) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut todo = vec![dir.to_path_buf()];
     let mut bytes = 0;
@@ -290,10 +313,10 @@ fn files_in(dir: &Path) -> Result<Vec<String>, String> {
                 continue;
             }
             bytes += e.metadata().map_or(0, |m| m.len());
-            if out.len() >= MOST_FILES || bytes > MOST_BYTES {
+            if out.len() >= most_files || bytes > most_bytes {
                 return Err(format!(
-                    "it is too large: at most {MOST_FILES} files and {} MB",
-                    MOST_BYTES / 1024 / 1024
+                    "it is too large: at most {most_files} files and {} MB",
+                    most_bytes / 1024 / 1024
                 ));
             }
             if let Ok(p) = path.strip_prefix(dir) {
@@ -305,7 +328,7 @@ fn files_in(dir: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-fn runs(dir: &Path, file: &str) -> bool {
+pub(crate) fn runs(dir: &Path, file: &str) -> bool {
     let at = dir.join(file);
     #[cfg(unix)]
     {
@@ -322,7 +345,7 @@ fn runs(dir: &Path, file: &str) -> bool {
 }
 
 /// One sum over names and contents: another byte is another skill.
-fn sum_of(dir: &Path, files: &[String]) -> std::io::Result<String> {
+pub(crate) fn sum_of(dir: &Path, files: &[String]) -> std::io::Result<String> {
     let mut all = String::new();
     for f in files {
         let sum = core_fetch::sha256_file(&dir.join(f))?;
@@ -332,7 +355,7 @@ fn sum_of(dir: &Path, files: &[String]) -> std::io::Result<String> {
 }
 
 /// Reads a skill; `None` when the folder is none.
-fn read(dir: &Path, from: From, of: &'static str, root: Option<&Path>) -> Option<Skill> {
+fn read(dir: &Path, from: From, of: &str, root: Option<&Path>) -> Option<Skill> {
     let at = dir.join(FILE);
     let size = std::fs::metadata(&at).ok().filter(|m| m.is_file())?.len();
     let folder = dir.file_name()?.to_str()?.to_owned();
@@ -340,7 +363,7 @@ fn read(dir: &Path, from: From, of: &'static str, root: Option<&Path>) -> Option
         name: folder.clone(),
         about: String::new(),
         from,
-        of,
+        of: of.to_owned(),
         root: root.map(Path::to_path_buf),
         dir: dir.to_path_buf(),
         files: Vec::new(),
@@ -351,6 +374,7 @@ fn read(dir: &Path, from: From, of: &'static str, root: Option<&Path>) -> Option
         lasting: false,
         always: false,
         whom: Audience::default(),
+        plugin: None,
     };
     let done = (|| {
         if size > MOST_TEXT {
@@ -364,7 +388,10 @@ fn read(dir: &Path, from: From, of: &'static str, root: Option<&Path>) -> Option
         let (name, about, _) = head(&text)?;
         s.lasting = reminder(&text).is_some();
         // One that is brought in gets a folder of its name.
-        let folder = name.as_deref().filter(|_| of == BROUGHT).unwrap_or(&folder);
+        let folder = name
+            .as_deref()
+            .filter(|_| of == BROUGHT || from == From::Plugin)
+            .unwrap_or(&folder);
         s.problem = problem(folder, name.as_deref(), about.as_deref());
         if let Some(n) = name.filter(|n| good_name(n)) {
             s.name = n;
@@ -378,7 +405,7 @@ fn read(dir: &Path, from: From, of: &'static str, root: Option<&Path>) -> Option
     Some(s)
 }
 
-fn all_in(at: &Path, from: From, of: &'static str, root: Option<&Path>, out: &mut Vec<Skill>) {
+fn all_in(at: &Path, from: From, of: &str, root: Option<&Path>, out: &mut Vec<Skill>) {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(at)
         .into_iter()
         .flatten()
@@ -402,6 +429,13 @@ fn all_in(at: &Path, from: From, of: &'static str, root: Option<&Path>, out: &mu
         }
         out.extend(read(&real, from, of, root));
     }
+}
+
+/// Those in these folders of a plugin.
+pub(crate) fn of_plugin(dir: &Path, at: &[String], name: &str) -> Vec<Skill> {
+    at.iter()
+        .filter_map(|a| read(&dir.join(a), From::Plugin, name, None))
+        .collect()
 }
 
 fn own_place(ctx: &ModuleContext) -> R<PathBuf> {
@@ -483,7 +517,11 @@ fn settle(all: &mut [Skill], off: &[String], agreed: &Agreed, never: bool) {
                 Stands::Off
             } else if never && !s.programs.is_empty() && s.from != From::Ide {
                 Stands::Barred
-            } else if !s.programs.is_empty() && !agreed.sums.contains(&s.sum) {
+            } else if !s.programs.is_empty()
+                // All of a plugin was agreed to at once.
+                && s.from != From::Plugin
+                && !agreed.sums.contains(&s.sum)
+            {
                 Stands::Asks
             } else {
                 Stands::On
@@ -527,6 +565,16 @@ fn find(ctx: &ModuleContext, roots: &[PathBuf], others: bool) -> Vec<Skill> {
     }
     if let Ok(own) = own_place(ctx) {
         all_in(&own, From::Own, "", None, &mut all);
+    }
+    for p in crate::plugins::live(ctx) {
+        all.extend(
+            of_plugin(&p.dir, &p.seen.skills_at, &p.name)
+                .into_iter()
+                .map(|s| Skill {
+                    plugin: Some((p.dir.clone(), p.whom.clone())),
+                    ..s
+                }),
+        );
     }
     if let Some(at) = put_ours(ctx) {
         all_in(&at, From::Ide, "", None, &mut all);
@@ -584,7 +632,7 @@ fn audiences(ctx: &ModuleContext) -> BTreeMap<String, Audience> {
 async fn found_for(ctx: &ModuleContext, agent: &str, roots: Vec<PathBuf>) -> Vec<Skill> {
     let kind = crate::providers::kind_of(ctx, agent);
     let mut all = found(ctx, roots.clone(), false).await;
-    all.retain(|s| s.whom.reaches(agent, kind, &roots));
+    all.retain(|s| s.reaches(agent, kind, &roots));
     all
 }
 
@@ -705,9 +753,9 @@ pub(crate) async fn told(
     let kind = crate::providers::kind_of(ctx, agent);
     let mut all = found(ctx, roots.clone(), false).await;
     // What the person switched on in this session they gave to this agent.
-    all.retain(|s| here.get(&s.name) == Some(&true) || s.whom.reaches(agent, kind, &roots));
+    all.retain(|s| here.get(&s.name) == Some(&true) || s.reaches(agent, kind, &roots));
     let on = lasting(&all, here, ctx.setting_locked(ALWAYS));
-    all.retain(|s| s.whom.reaches(agent, kind, &roots));
+    all.retain(|s| s.reaches(agent, kind, &roots));
     all.retain(|s| !finds_itself(s, vendor, &first));
     let most = at_start(ctx);
     let whole = lines(&all, most);
@@ -731,7 +779,7 @@ fn room(ctx: &ModuleContext, all: &[Skill], roots: &[PathBuf]) -> Vec<Value> {
         .map(|p| {
             let its: Vec<Skill> = all
                 .iter()
-                .filter(|s| s.whom.reaches(&p.id, p.vendor.id(), roots))
+                .filter(|s| s.reaches(&p.id, p.vendor.id(), roots))
                 .cloned()
                 .collect();
             let whole: usize = lasting(&its, &BTreeMap::new(), locked)
@@ -802,7 +850,7 @@ fn below(dir: &Path, file: &str) -> Result<PathBuf, String> {
     Ok(at)
 }
 
-fn text_of(dir: &Path, file: &str) -> Result<String, String> {
+pub(crate) fn text_of(dir: &Path, file: &str) -> Result<String, String> {
     let at = below(dir, file)?;
     let size = std::fs::metadata(&at).map_or(0, |m| m.len());
     if size > MOST_TEXT {
@@ -819,6 +867,10 @@ fn text_of(dir: &Path, file: &str) -> Result<String, String> {
 fn whole(s: &Skill) -> Result<String, String> {
     let text = text_of(&s.dir, FILE)?;
     let body = head(&text).map_or(text.as_str(), |(_, _, b)| b).trim();
+    let body = match &s.plugin {
+        Some((at, _)) => crate::plugins::placed_in(body, at),
+        None => body.to_owned(),
+    };
     let mut out = format!("Its folder: {}\n", s.dir.display());
     if !s.files.is_empty() {
         out.push_str(&format!(
@@ -981,7 +1033,7 @@ struct Ask {
 }
 
 /// Builds a folder beside the place and puts it there: whole or not at all.
-fn placed(
+pub(crate) fn placed(
     to: &Path,
     name: &str,
     fill: impl FnOnce(&Path) -> Result<(), String>,
@@ -1009,7 +1061,7 @@ fn placed(
 }
 
 /// Copies some of its files; links are none of them.
-fn copy_files<'a>(
+pub(crate) fn copy_files<'a>(
     from: &Path,
     files: impl Iterator<Item = &'a str>,
     to: &Path,
@@ -1174,7 +1226,7 @@ fn must<T>(v: Option<T>, what: &str) -> R<T> {
     v.ok_or_else(|| fail(format!("`{what}` is missing")))
 }
 
-fn changed(ctx: &ModuleContext) {
+pub(crate) fn changed(ctx: &ModuleContext) {
     let _ = ctx.tell(CHANGED, json!({}));
 }
 
@@ -1251,14 +1303,27 @@ fn within(dir: &Path) -> Vec<Skill> {
 /// Looks at what is in a folder, an archive or a repository. Nothing of it is
 /// used before the person takes it.
 async fn fetch(ctx: &ModuleContext, source: &str) -> R<Vec<Skill>> {
+    let dir = bring(ctx, source, "skills-in").await?;
+    let found = tokio::task::spawn_blocking(move || within(&dir))
+        .await
+        .map_err(|e| fail(e.to_string()))?;
+    if found.is_empty() {
+        return Err(fail(format!("there is no {FILE} in it")));
+    }
+    Ok(found)
+}
+
+/// The folder where a source can be looked at: itself, or what an archive or a
+/// repository holds, below `into` in the cache.
+pub(crate) async fn bring(ctx: &ModuleContext, source: &str, into: &str) -> R<PathBuf> {
     let here = PathBuf::from(source);
     let archive = here.is_file();
-    let dir = if here.is_dir() && here.is_absolute() {
-        here
+    if here.is_dir() && here.is_absolute() {
+        Ok(here)
     } else {
         let place = ctx
             .data_dir("cache")
-            .map(|d| d.join("skills-in"))
+            .map(|d| d.join(into))
             .ok_or_else(|| fail("there is no folder to look at it in"))?;
         let e = |e: std::io::Error| fail(e.to_string());
         own_dir(&place).map_err(e)?;
@@ -1285,7 +1350,7 @@ async fn fetch(ctx: &ModuleContext, source: &str) -> R<Vec<Skill>> {
             .await
             .map_err(|e| fail(e.to_string()))?
             .map_err(|e| fail(e.to_string()))?;
-            dest
+            Ok(dest)
         } else {
             let (url, branch, below) = parts_of(source);
             let q = json!({ "url": url, "dest": dest, "branch": branch, "shallow": true });
@@ -1298,16 +1363,9 @@ async fn fetch(ctx: &ModuleContext, source: &str) -> R<Vec<Skill>> {
             if !inside {
                 return Err(fail(format!("there is no folder `{below}` in it")));
             }
-            at
+            Ok(at)
         }
-    };
-    let found = tokio::task::spawn_blocking(move || within(&dir))
-        .await
-        .map_err(|e| fail(e.to_string()))?;
-    if found.is_empty() {
-        return Err(fail(format!("there is no {FILE} in it")));
     }
-    Ok(found)
 }
 
 /// What an agent wants to add, and all the person has to see of it.

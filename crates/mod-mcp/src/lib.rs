@@ -120,7 +120,10 @@ impl McpModule {
             Some(k) => k.values(ctx)?,
             None => Values::new(),
         };
-        let (s, values) = server::take(given, &had, server::plain(ctx))?;
+        let (mut s, values) = server::take(given, &had, server::plain(ctx))?;
+        if let Some(k) = before.as_ref().filter(|_| s.plugin.is_empty()) {
+            s.plugin.clone_from(&k.server.plugin);
+        }
         server::may(ctx, &s).map_err(|e| fail(format!("`{}` cannot be added: {e}", s.name)))?;
         let same = |n: &str| n.eq_ignore_ascii_case(&s.name);
         if !was.as_deref().is_some_and(same)
@@ -271,14 +274,19 @@ impl McpModule {
         if !server::enabled(ctx) {
             return Ok(json!({ "servers": [] }));
         }
-        let names: Vec<String> = server::all(ctx)
+        let all: Vec<Server> = server::all(ctx)
             .await?
             .into_iter()
             .map(|k| k.server)
             .filter(|s| s.fits(&p.agent, &p.kind, &p.roots) && server::may(ctx, s).is_ok())
-            .map(|s| s.name)
             .collect();
-        Ok(json!({ "servers": names }))
+        let of: serde_json::Map<String, Value> = all
+            .iter()
+            .filter(|s| !s.plugin.is_empty())
+            .map(|s| (s.name.clone(), json!(s.plugin)))
+            .collect();
+        let names: Vec<&String> = all.iter().map(|s| &s.name).collect();
+        Ok(json!({ "servers": names, "of": of }))
     }
 
     async fn found(ctx: &ModuleContext, p: Value) -> R<Value> {
