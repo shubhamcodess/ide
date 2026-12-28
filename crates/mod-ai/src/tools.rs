@@ -82,7 +82,7 @@ pub(crate) const GROUPS: &[Group] = &[
     group(
         "kubernetes",
         "Kubernetes",
-        "Workloads, events, logs and settings of your clusters, only to read",
+        "Workloads, events, logs and settings of your clusters, only to read; connect to one and sign in",
     ),
     group("history", "History", "What was done in the IDE, by whom"),
     group(
@@ -1089,6 +1089,88 @@ pub(crate) const TOOLS: &[Tool] = &[
         "The Kubernetes connections of the person. Give the name of one to the other kube tools.",
         &[],
     ),
+    tool(
+        "kube_connect",
+        "kubernetes",
+        Always,
+        "Connect to a cluster",
+        "Adds a connection to a cluster for the person and tries it. Give the `command` that fetches its kubeconfig, a `file`, or neither to look into the usual kubeconfig. Without `context` it lists those there are, when there are several. Never with a password or token.",
+        &[
+            may(
+                "command",
+                "Such as gcloud container clusters get-credentials shop --region R --project P",
+            ),
+            may("file", "Whole path of a kubeconfig"),
+            may(
+                "found",
+                "What an earlier call gave for it, in place of the command",
+            ),
+            may("context", "Which context of the file"),
+            may(
+                "name",
+                "Name for the connection. Default: that of the cluster",
+            ),
+            may("namespace", "Looked at first; * for all"),
+            yes(
+                "production",
+                "It is production: what changes it is asked each time",
+            ),
+        ],
+    ),
+    on(
+        "cluster",
+        tool(
+            "kube_test",
+            "kubernetes",
+            Look,
+            "Try a connection",
+            "Whether a cluster answers and the person is signed in.",
+            &[CLUSTER],
+        ),
+    ),
+    on(
+        "cluster",
+        tool(
+            "kube_sign_in",
+            "kubernetes",
+            Act,
+            "Sign in to a cluster",
+            "Opens the sign-in in a terminal that the person sees, waits until they have signed in and tries the cluster again. Use it when a cluster says that the sign-in has run out. Without `command` it finds out what signs in.",
+            &[
+                may(
+                    "cluster",
+                    "Connection from `kube_clusters`; none before there is one",
+                ),
+                may(
+                    "command",
+                    "Only a sign-in: gcloud auth login, aws sso login, az login, …",
+                ),
+                number("terminal", "Number from `terminals`; not needed"),
+                yes(
+                    "new",
+                    "In a new terminal, where something runs in the others",
+                ),
+            ],
+        ),
+    ),
+    on(
+        "cluster",
+        tool(
+            "kube_forward",
+            "kubernetes",
+            Act,
+            "Forward a port",
+            "Makes a port of a pod, service or deployment reachable on this computer.",
+            &[
+                CLUSTER,
+                NAMESPACE,
+                must("kind", "Pod, Service or Deployment"),
+                must("name", "Its name"),
+                arg("port", Kind::Number, true, "Port there", &[]),
+                number("local", "Port here. Default: a free one"),
+            ],
+        ),
+    ),
     on(
         "cluster",
         tool(
@@ -1579,6 +1661,11 @@ impl Tool {
             "kafka_send" => "value",
             "request_send" => "body",
             "debug_evaluate" => "expression",
+            // Nobody agrees to a command whose end they did not see.
+            "terminal_run" | "kube_connect" | "kube_sign_in" => {
+                let c = text("command")?;
+                return (crate::session::title_of(c) != c).then(|| c.to_owned());
+            }
             _ => return None,
         };
         text(key).map(str::to_owned)
@@ -1611,9 +1698,9 @@ mod tests {
         for g in GROUPS {
             assert!(TOOLS.iter().any(|t| t.group == g.key), "{} is empty", g.key);
         }
-        // What an agent has to carry around stays small.
+        // All of it goes only to agents outside; a session carries far less, see `serve::list`.
         let size: usize = TOOLS.iter().map(|t| t.told().to_string().len()).sum();
-        assert!(size < 52_000, "{size}");
+        assert!(size < 60_000, "{size}");
     }
 
     #[test]

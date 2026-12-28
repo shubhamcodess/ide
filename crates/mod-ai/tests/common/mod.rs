@@ -53,6 +53,15 @@ pub async fn start(base: &Path) -> Kernel {
 }
 
 pub async fn start_with(base: &Path, extra: Vec<Arc<dyn plugin_sdk::Module>>) -> Kernel {
+    start_more(base, extra, Vec::new()).await
+}
+
+/// With modules that keep tables of their own.
+pub async fn start_more(
+    base: &Path,
+    extra: Vec<Arc<dyn plugin_sdk::Module>>,
+    tables: Vec<Box<dyn core_state::Projector>>,
+) -> Kernel {
     let mut c = KernelConfig::new(Paths::under(base.join("home")));
     c.secrets = Arc::new(MemoryStore::default());
     c.api_enabled = false;
@@ -60,6 +69,7 @@ pub async fn start_with(base: &Path, extra: Vec<Arc<dyn plugin_sdk::Module>>) ->
     let (git, mut projectors) = mod_git::GitModule::bundle();
     let (editor, more) = mod_editor::EditorModule::bundle();
     projectors.extend(more);
+    projectors.extend(tables);
     c.modules = vec![
         git,
         editor,

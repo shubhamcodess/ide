@@ -146,6 +146,30 @@ export function AgentTools(props: PageParts) {
           />
         </Line>
         <Line
+          title="More commands that sign in"
+          says="Agents may open the sign-in of Google, Amazon, Azure and others in a terminal for you. Add your company's own here, with commas between."
+          locked={props.locked("ai.tools.sign_in_commands")}
+        >
+          <input
+            class="input"
+            aria-label="More commands that sign in"
+            placeholder="corp-login"
+            disabled={props.locked("ai.tools.sign_in_commands")}
+            value={((props.read("ai.tools.sign_in_commands") as string[] | undefined) ?? []).join(
+              ", ",
+            )}
+            onChange={(e) =>
+              void props.save(
+                "ai.tools.sign_in_commands",
+                e.currentTarget.value
+                  .split(",")
+                  .map((x) => x.trim())
+                  .filter(Boolean),
+              )
+            }
+          />
+        </Line>
+        <Line
           title="Agents that run outside this app"
           says="A program that starts this app's MCP server by itself, such as an agent in your own terminal."
           locked={props.locked("ai.tools.outside")}

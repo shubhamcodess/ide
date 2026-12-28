@@ -768,6 +768,12 @@ impl Lent<'_> {
         let at = work.at(tool.group).await?;
         let mut need = tool.need;
         note.at = at.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+        if tool.name == "kube_sign_in" {
+            // Checked before anybody is asked, who then sees what will be typed.
+            let command = work.login_command(at.as_ref()).await?;
+            note.says = format!("{}: {command}", tool.title);
+            work.args.insert("command".to_owned(), json!(command));
+        }
         if tool.name == "request_send" {
             let base = work.base().await?;
             let url = work.text("url");
@@ -792,7 +798,9 @@ impl Lent<'_> {
         let deed = Deed {
             tool: tool.name.to_owned(),
             // A rule about a command holds wherever it is typed.
-            command: (tool.name == "terminal_run").then(|| work.text("command").to_owned()),
+            command: matches!(tool.name, "terminal_run" | "kube_connect" | "kube_sign_in")
+                .then(|| work.text("command").to_owned())
+                .filter(|c| !c.is_empty()),
             ..Deed::default()
         };
         let rules = match &self.who.chat {
@@ -882,7 +890,7 @@ impl Lent<'_> {
         if let Some(r) = ready {
             return work.pull_do(r).await;
         }
-        if tool.name == "terminal_run" {
+        if matches!(tool.name, "terminal_run" | "kube_sign_in") {
             self.terminal_for(&mut work).await?;
         }
         if let (Some(chat), Some((l, _))) = (&self.who.chat, log)

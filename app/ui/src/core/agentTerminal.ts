@@ -37,7 +37,7 @@ export async function openTerminalOf(term: number, own: boolean, quiet = false) 
 
 /** The terminal an agent typed in with the tool of the app; its answer begins with it. */
 export function typedIn(s: Did): number | undefined {
-  if (s.ours !== "terminal_run") return undefined;
+  if (s.ours !== "terminal_run" && s.ours !== "kube_sign_in") return undefined;
   const at = s.out.map((o) => /^\[terminal (\d+)\]/.exec(o.text ?? "")?.[1]).find(Boolean);
   return at ? Number(at) : undefined;
 }

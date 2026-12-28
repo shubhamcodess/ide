@@ -622,7 +622,7 @@ mod tests {
 
     #[test]
     fn long_lists_are_told_in_short() {
-        let long = "What it does.\n".repeat(400);
+        let long = "What it does.\n".repeat(800);
         let mut r = json!({ "tools": [{ "name": "find", "description": long, "inputSchema": {
             "type": "object", "description": "all", "required": ["description"],
             "properties": { "description": { "type": "string", "description": "words", "enum": ["a"] } },

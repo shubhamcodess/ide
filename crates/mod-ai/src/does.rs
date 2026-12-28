@@ -26,7 +26,7 @@ const TESTS_AT_MOST: Duration = Duration::from_secs(60 * 60);
 
 const NONE_LENT: &str = "No terminal is attached to this session. `log_attach` finds one that runs something, `terminal_run` opens one, and the person can attach one from the menu of a terminal.";
 
-type R<T> = Result<T, String>;
+pub(crate) type R<T> = Result<T, String>;
 
 /// One call of a tool.
 pub(crate) struct Do<'a> {
@@ -426,7 +426,11 @@ impl Do<'_> {
             return Err(format!(
                 "there is no connection `{want}`; there is: {}",
                 if names.is_empty() {
-                    "none yet, the person has to add one".to_owned()
+                    if group == "kubernetes" {
+                        "none yet; `kube_connect` adds one".to_owned()
+                    } else {
+                        "none yet, the person has to add one".to_owned()
+                    }
                 } else {
                     names.join(", ")
                 }
@@ -1223,7 +1227,7 @@ impl Do<'_> {
     }
 
     /// The terminal that is meant: only ever a lent one.
-    async fn terminal(&self) -> R<u64> {
+    pub(crate) async fn terminal(&self) -> R<u64> {
         let ids: Vec<u64> = self
             .lent()
             .await?
@@ -2438,8 +2442,12 @@ impl Do<'_> {
                 &["namespace", "usual_namespace", "missing"],
             )),
             "kube_overview" | "kube_things" | "kube_describe" | "kube_logs" => {
-                self.kube(name, at).await
+                self.kube(name, at).await.map_err(Self::sign_in_hint)
             }
+            "kube_test" => self.kube_test(at).await.map_err(Self::sign_in_hint),
+            "kube_forward" => self.kube_forward(at).await.map_err(Self::sign_in_hint),
+            "kube_sign_in" => self.kube_sign_in(at).await,
+            "kube_connect" => self.kube_connect().await.map_err(Self::sign_in_hint),
             "history" => {
                 let v = self
                     .ask(

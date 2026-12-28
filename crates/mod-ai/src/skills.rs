@@ -50,6 +50,10 @@ const OURS: &[(&str, &[(&str, &str)])] = &[
         &[(FILE, include_str!("../skills/panels/SKILL.md"))],
     ),
     (
+        "kubernetes",
+        &[(FILE, include_str!("../skills/kubernetes/SKILL.md"))],
+    ),
+    (
         "git",
         &[
             (FILE, include_str!("../skills/git/SKILL.md")),
@@ -1384,7 +1388,10 @@ mod tests {
         assert_eq!(reminder(t).as_deref(), Some("Be brief"));
         assert_eq!(reminder("---\nname: a\n---\nreminder: x"), None);
         for (name, files) in OURS {
-            assert_eq!(reminder(files[0].1).is_some(), *name != "git");
+            assert_eq!(
+                reminder(files[0].1).is_some(),
+                !matches!(*name, "git" | "kubernetes")
+            );
         }
     }
 
