@@ -113,6 +113,7 @@ import {
   runGutter,
   valueAt,
 } from "./runGutter";
+import { showSpot } from "./spot";
 import {
   autoSave,
   gitTick,
@@ -199,7 +200,8 @@ export interface EditorSurface {
   hand(what: Hand): void;
   /** Open the find bar (with replace focused when asked); loads search on first use. */
   find(replace: boolean): Promise<void>;
-  gotoLine(line: number, col?: number): void;
+  /** With `to`, the lines up to it light up: of one line, all of the method it names. */
+  gotoLine(line: number, col?: number, to?: number): void;
   /** Writes the file in another encoding, with what is unsaved. */
   convert(encoding: string): Promise<FileInfo>;
   /** In a pom.xml: to what the name at the cursor leads to. */
@@ -1276,10 +1278,14 @@ export async function openSurface(
       return view.state.sliceDoc(r.from, r.to);
     },
     focus: () => view.focus(),
-    gotoLine(line, col = 1) {
+    gotoLine(line, col = 1, to) {
       const l = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
       const pos = Math.min(l.from + col - 1, l.to);
-      view.dispatch({ selection: { anchor: pos }, effects: intoView(view, pos) });
+      view.dispatch({
+        selection: { anchor: pos },
+        effects: to ? [] : intoView(view, pos),
+      });
+      if (to) showSpot(view, view.state.field(outlineState), line, to);
       view.focus();
     },
     applyEdits(edits) {

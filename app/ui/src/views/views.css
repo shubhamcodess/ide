@@ -648,6 +648,21 @@
     background: transparent;
   }
 }
+/* What an answer speaks of, after a click: it lights up twice and goes. */
+.cm-host .cm-line.cm-spot {
+  background: var(--c-accent-soft);
+  animation: spot 0.8s ease-in-out 2;
+}
+@keyframes spot {
+  0%,
+  100% {
+    background: transparent;
+  }
+  35%,
+  60% {
+    background: var(--c-accent-soft);
+  }
+}
 .busy-ring {
   display: inline-block;
   flex: none;
@@ -665,6 +680,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .cm-host .cm-seeking,
+  .cm-host .cm-line.cm-spot,
   .busy-ring {
     animation: none;
   }

@@ -122,6 +122,7 @@ export const [pendingGoto, setPendingGoto] = createSignal<{
   path: string;
   line: number;
   col: number;
+  to?: number;
 } | null>(null);
 
 /** Open editors by absolute file path (refactorings change these in place). */

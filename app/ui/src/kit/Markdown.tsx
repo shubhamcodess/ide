@@ -58,12 +58,34 @@ function putButton(run: () => void) {
 }
 /** "src/Prices.java:12" and "Prices.kt#L12": a file and maybe a line. */
 const FILE =
-  /^(?!\w+:\/\/)((?:[\w.@~-]*[\\/])*[\w.@-]+\.(?:java|kts?|groovy|gradle|scala|xml|ya?ml|json|properties|toml|sql|md|txt|html?|s?css|[cm]?[jt]sx?|py|rs|go|rb|php|cs|swift|sh|proto|http|env|conf|csv|tsv|log|vue|svelte|png|gif|webp|svg|jpe?g|avif|pdf|docx?|xlsx?|pptx?))(?:(?::|#L)(\d+))?(?:[-:]\S*)?$/i;
+  /^(?!\w+:\/\/)((?:[\w.@~-]*[\\/])*[\w.@-]+\.(?:java|kts?|groovy|gradle|scala|xml|ya?ml|json|properties|toml|sql|md|txt|html?|s?css|[cm]?[jt]sx?|py|rs|go|rb|php|cs|swift|sh|proto|http|env|conf|csv|tsv|log|vue|svelte|png|gif|webp|svg|jpe?g|avif|pdf|docx?|xlsx?|pptx?))(?:(?::|#L)(\d+)(?:[-–]L?(\d+))?)?(?:[-:]\S*)?$/i;
 /** A whole path may hold spaces, and name a file of any kind. */
-const WHOLE = /^((?:~|[A-Za-z]:)?[\\/](?:[^\\/:*?"<>|]+[\\/])+[^\\/:*?"<>|]+\.\w{1,8})(?::(\d+))?$/;
-export function fileIn(words: string): { path: string; line?: number } | null {
+const WHOLE =
+  /^((?:~|[A-Za-z]:)?[\\/](?:[^\\/:*?"<>|]+[\\/])+[^\\/:*?"<>|]+\.\w{1,8})(?::(\d+)(?:[-–](\d+))?)?$/;
+export interface FileSpot {
+  path: string;
+  line?: number;
+  /** The last line, where several are named. */
+  to?: number;
+}
+export function fileIn(words: string): FileSpot | null {
   const m = FILE.exec(words.trim()) ?? WHOLE.exec(words.trim());
-  return m?.[1] ? { path: m[1], line: m[2] ? Number(m[2]) : undefined } : null;
+  if (!m?.[1]) return null;
+  const line = m[2] ? Number(m[2]) : undefined;
+  const to = m[3] ? Number(m[3]) : 0;
+  return { path: m[1], line, ...(line && to > line ? { to } : {}) };
+}
+/** What each path is called: its name, with folders before it only where names are the same. */
+export function shortNames(paths: readonly string[]): Map<string, string> {
+  const all = [...new Set(paths)].map((p) => ({ p, parts: p.split(/[\\/]/).filter(Boolean) }));
+  const tail = (x: { parts: string[] }, n: number) => x.parts.slice(-n).join("/");
+  return new Map(
+    all.map((x) => {
+      let n = 1;
+      while (n < x.parts.length && all.some((y) => y !== x && tail(y, n) === tail(x, n))) n++;
+      return [x.p, tail(x, n)];
+    }),
+  );
 }
 
 export function Markdown(props: {
@@ -72,7 +94,9 @@ export function Markdown(props: {
   /** Code in colours, each block with a head to copy it from. */
   code?: boolean;
   /** Names of files open them. */
-  file?: (path: string, line?: number) => void;
+  file?: (path: string, line?: number, to?: number) => void;
+  /** Files are shown by their name; the whole path is said when one points at it. */
+  short?: boolean;
   /** Pictures on this computer, as data. */
   picture?: (path: string) => Promise<string | null>;
   /** What else can be done with a block of code, over and below it. */
@@ -86,22 +110,30 @@ export function Markdown(props: {
       open: (url) => {
         if (/^https?:/i.test(url)) return props.open(url);
         const f = fileIn(decodeURI(url));
-        if (f) props.file?.(f.path, f.line);
+        if (f) props.file?.(f.path, f.line, f.to);
       },
       picture: props.picture,
       paint: props.code ? painted : undefined,
     });
     if (props.code)
       for (const pre of page.querySelectorAll("pre")) framed(pre, props.put, props.acts);
-    if (props.file)
-      for (const c of page.querySelectorAll<HTMLElement>("code:not(pre code)")) {
+    if (props.file) {
+      const named = [...page.querySelectorAll<HTMLElement>("code:not(pre code)")].flatMap((c) => {
         const f = c.closest("a") ? null : fileIn(c.textContent ?? "");
-        if (!f) continue;
+        return f ? [{ c, f }] : [];
+      });
+      const names = props.short ? shortNames(named.map((n) => n.f.path)) : null;
+      for (const { c, f } of named) {
+        const name = names?.get(f.path);
+        const whole = c.textContent ?? "";
+        if (name && name !== f.path)
+          c.textContent = `${name}${f.line ? `:${f.line}${f.to ? `-${f.to}` : ""}` : ""}`;
         c.classList.add("names-file");
         c.setAttribute("role", "link");
-        c.title = "Show it in the editor";
-        c.addEventListener("click", () => props.file?.(f.path, f.line));
+        c.title = `${whole}\nShow it in the editor`;
+        c.addEventListener("click", () => props.file?.(f.path, f.line, f.to));
       }
+    }
     box?.replaceChildren(...page.childNodes);
   });
   return <div class="md doc" ref={box} />;

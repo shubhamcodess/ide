@@ -2159,6 +2159,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-406 | Once the app closes, the supervisor starts no program any more | A turn that began while it closed started one behind the stop; the app then waited for it for ever |
 | D-407 | The five tools that take the place of `grep` are marked `anthropic/alwaysLoad`, so that Claude Code has them in full from the start; a session of before the instructions is told them once | Seen with a real session: it knew our tools by name only and was marked as told, so it searched in the shell |
 | D-408 | A file name in an answer opens what it means: the path as written, else the file whose path ends so, else the one of that name; of several the person picks, none is said | Agents shorten paths; a tab of a file that never was says "deleted" and is wrong |
+| D-409 | How a place in an answer looks and what a click does is the IDE's, not the agent's: agents give the path and line, the chat shows the file's name (with folders where two are called the same), and a click brings the lines into view and lights them up twice; the head of a method means all of the method | The same for every agent, no words of instruction spent on looks, and a short name alone would not say which file |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

@@ -1030,7 +1030,7 @@ test("a name in an answer opens the file it means, wherever it is", async ({ pag
     await expect.poll(() => read().some((r) => r.endsWith(path))).toBe(true);
   };
   await opens("Prices.java:4-6", "vets/src/Prices.java");
-  await opens("pages/Vets.js:2", "web/pages/Vets.js");
+  await opens("Vets.js:2", "web/pages/Vets.js");
   await opens("pom.xml", "pom.xml");
   // Two of that name: the person says which.
   await link("Till.java:1").click();
@@ -1041,6 +1041,56 @@ test("a name in an answer opens the file it means, wherever it is", async ({ pag
   await expect(page.getByText("Gone.java is not in this project.")).toBeVisible();
   expect(read().filter((r) => /Gone|old\/|NoPrices|a\/src/.test(r))).toEqual([]);
   expect(read()).not.toContain(`${root}/Prices.java`);
+});
+
+test("a place in an answer has a short name, comes into view and lights up", async ({ page }) => {
+  const daemon = new Daemon();
+  const c = daemon.chat({ running: false, state: "done" });
+  const root = String(c.root);
+  const path = "vets/src/main/java/shop/Prices.java";
+  const text = `See \`${path}:61\`, \`${path}:150\` and \`${path}:180-183\`.`;
+  daemon.steps[c.chat] = [
+    { kind: "said", who: "agent", n: 1, at: 1, until: 1, rev: ++daemon.rev, text },
+  ];
+  const range = (a: number, b: number) => ({ start: { line: a, col: 0 }, end: { line: b, col: 1 } });
+  const outline = [{ name: "total", kind: "method", range: range(59, 64), selection: range(60, 60) }];
+  const plain = daemon.answer.bind(daemon);
+  daemon.answer = async (command, p) => {
+    const words = Array.from({ length: 200 }, (_, i) => `int line${i + 1} = 0;`).join("\n");
+    if (command === "file.here")
+      return (p.paths as string[]).map((x) =>
+        x === `${root}/${path}` ? { size: 1, dir: false, modified: 1 } : null,
+      );
+    if (command === "file.read") return { text: words, binary: false, version: "1", size: 90 };
+    if (command === "doc.open") return { ...(await plain(command, p)), outline };
+    if (command === "doc.outline") return { outline };
+    if (command === "doc.folding") return { folding: [] };
+    return plain(command, p);
+  };
+  await openWith(page, daemon);
+  await page.getByRole("option", { name: /Repair the total/ }).click();
+  const link = page.getByRole("link", { name: "Prices.java:61" });
+  await expect(link).toHaveText("Prices.java:61");
+  await expect(link).toHaveAttribute("title", new RegExp(`${path}:61`));
+  const lit = page.locator(".cm-line.cm-spot");
+  const shows = async (name: string, from: number, to: number) => {
+    await page.getByRole("link", { name }).click();
+    const all = Array.from({ length: to - from + 1 }, (_, i) => `int line${from + i} = 0;`);
+    await expect(lit).toHaveText(all);
+    for (const l of [lit.first(), lit.last()]) await expect(l).toBeInViewport({ ratio: 1 });
+  };
+  // The head of a method means all of it, one line itself, and lines those.
+  await shows("Prices.java:61", 60, 65);
+  if (process.env.SHOTS) {
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: `${process.env.SHOTS}/spot.png` });
+  }
+  await expect(lit).toHaveCount(0);
+  await shows("Prices.java:150", 150, 150);
+  await shows("Prices.java:180-183", 180, 183);
+  await expect(lit).toHaveCount(0);
+  // The same place lights up again.
+  await shows("Prices.java:180-183", 180, 183);
 });
 
 test("the talk stays where it is while an agent works below a picture", async ({ page }) => {

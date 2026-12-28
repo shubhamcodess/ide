@@ -17,11 +17,11 @@ export function noted(p: Place, edited: boolean, text?: string) {
 }
 
 /** Jump, remembering where we were. */
-export function goTo(root: string, path: string, line: number, col = 1) {
+export function goTo(root: string, path: string, line: number, col = 1, to?: number) {
   const from = placeHere();
   if (from && !(from.root === root && from.path === path && from.line === line)) {
     leaving(from);
     noted(from, false);
   }
-  showPlace({ root, path, line, col });
+  showPlace({ root, path, line, col, to });
 }

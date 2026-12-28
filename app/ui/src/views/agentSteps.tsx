@@ -424,7 +424,8 @@ export function Words(props: { s: Said; chat: string; whole: boolean; live?: boo
           <Markdown
             text={props.s.text}
             open={web}
-            file={(path, line) => void openNamed(props.chat, path, line)}
+            file={(path, line, to) => void openNamed(props.chat, path, line, to)}
+            short
             picture={(p) => pictureOn(props.chat, p)}
             acts={(code, lang) => runActs(props.chat, props.s.n, code, lang)}
             put={putInEditor}

@@ -865,7 +865,7 @@ function LargeDoc(props: { chat: string; path: string }) {
               text={text() ?? ""}
               code
               open={web}
-              file={(p, line) => void openNamed(props.chat, p, line)}
+              file={(p, line, to) => void openNamed(props.chat, p, line, to)}
             />
           </Show>
         </Show>

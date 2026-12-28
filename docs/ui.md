@@ -312,6 +312,8 @@ Markdown files, comments of the code and text from servers (`kit/doc/doc.css`).
 - Opening a menu, the summon bar or a tool window is instant (budget ≤ 100 ms to paint).
 - No loops. A caret in a terminal or editor is static unless the person is typing in it
   (then the platform's own caret is used).
+- A place that an answer names, once clicked, lights up twice (0.8 s each) in the soft
+  accent, over the whole width of its lines, and leaves nothing behind (D-409).
 
 ## 9a. Overlays (product owner, 2026-12-21)
 

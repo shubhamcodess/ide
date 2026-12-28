@@ -60,7 +60,7 @@ export function RealEditor(props: { root: string; path: string; onDirty?: (d: bo
         const g = pendingGoto();
         if (g && g.root === props.root && g.path === props.path) {
           setPendingGoto(null);
-          surface.gotoLine(g.line, g.col);
+          surface.gotoLine(g.line, g.col, g.to);
         }
         if (!tookQuietly(fileKey())) surface.focus();
       }

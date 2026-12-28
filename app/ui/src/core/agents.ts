@@ -338,12 +338,12 @@ export const inFile = (file: string): Session[] =>
     (c) => c.running && c.spot && wholePath(c.root, c.spot.path) === file,
   );
 
-/** Opens a file a session speaks of, wherever it is; in full, or below its folder. */
-export function openAt(id: string, path: string, line?: number | null, quiet = false) {
+/** Opens a file a session speaks of, wherever it is; in full, or below its folder. Its lines light up. */
+export function openAt(id: string, path: string, line?: number | null, quiet = false, to = line) {
   const full = wholePath(state.chats[id]?.root ?? "", path);
   const at = relative(full);
   if (!at) {
-    if (!quiet) void openOutside(full, line);
+    if (!quiet) void openOutside(full, line, to);
     return;
   }
   if (quiet) {
@@ -351,20 +351,20 @@ export function openAt(id: string, path: string, line?: number | null, quiet = f
     return void openView("editor", { props: at });
   }
   void import("../editor/goto").then((g) => {
-    if (line) g.goTo(at.root, at.path, line);
+    if (line) g.goTo(at.root, at.path, line, 1, to ?? line);
     else openView("editor", { props: at });
   });
 }
 
 /** Opens what an answer calls a file, also when it says less than its path. */
-export async function openNamed(id: string, path: string, line?: number) {
+export async function openNamed(id: string, path: string, line?: number, to?: number) {
   const s = state.chats[id];
   try {
     const all = await meantBy(s ? rootsOf(s) : [""], path);
     const only = all[0];
     if (!only)
       return void notify({ kind: "info", text: `${lastPart(path)} is not in this project.` });
-    if (all.length === 1) return openAt(id, only, line);
+    if (all.length === 1) return openAt(id, only, line, false, to);
     openPicker({
       title: `Which ${lastPart(path)}`,
       placeholder: "File",
@@ -372,7 +372,7 @@ export async function openNamed(id: string, path: string, line?: number) {
         all.map((f) => ({
           id: f,
           label: s && f.startsWith(`${s.root}/`) ? f.slice(s.root.length + 1) : f,
-          run: () => openAt(id, f, line),
+          run: () => openAt(id, f, line, false, to),
         })),
     });
   } catch (e) {
@@ -381,7 +381,7 @@ export async function openNamed(id: string, path: string, line?: number) {
 }
 
 /** A file of no open folder: here when it is text or a picture, else in its own app. */
-async function openOutside(full: string, line?: number | null) {
+async function openOutside(full: string, line?: number | null, to = line) {
   try {
     const [here] = await whatIsAt([full]);
     if (!here) return void notify({ kind: "info", text: `${lastPart(full)} is not there.` });
@@ -391,7 +391,7 @@ async function openOutside(full: string, line?: number | null) {
     if (/\.(mp4|mov|webm|mp3|wav|zip)$/i.test(full) && inShell())
       return void (await showFile(full));
     const at = splitPath(full);
-    if (line) (await import("../editor/goto")).goTo(at.root, at.path, line);
+    if (line) (await import("../editor/goto")).goTo(at.root, at.path, line, 1, to ?? line);
     else openView("editor", { props: at });
   } catch (e) {
     failed(e);

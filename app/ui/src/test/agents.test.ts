@@ -36,7 +36,8 @@ import { anewAt, nearing, tightest } from "../core/agentUsage";
 import { cutMiddle } from "../core/askAgent";
 import { fitInto } from "../core/attach";
 import { findQuote, ownEdit } from "../editor/agentCode";
-import { fileIn } from "../kit/Markdown";
+import { meantLines } from "../editor/spot";
+import { fileIn, shortNames } from "../kit/Markdown";
 import { counts } from "../views/agentShelf";
 import { shownSteps } from "../views/agentSteps";
 import { idFor, listOf } from "../views/agentsPage";
@@ -289,9 +290,30 @@ describe("what goes along", () => {
   });
   it("is found in the code of an answer", () => {
     expect(fileIn("src/shop/Prices.java:12")).toEqual({ path: "src/shop/Prices.java", line: 12 });
-    expect(fileIn("Stock.kt#L4-L9")).toEqual({ path: "Stock.kt", line: 4 });
+    expect(fileIn("Stock.kt#L4-L9")).toEqual({ path: "Stock.kt", line: 4, to: 9 });
+    expect(fileIn("Stock.kt:68-71")).toEqual({ path: "Stock.kt", line: 68, to: 71 });
+    expect(fileIn("Stock.kt:12:5")).toEqual({ path: "Stock.kt", line: 12 });
     expect(fileIn("Prices.total")).toBeNull();
     expect(fileIn("https://a.test/a.html")).toBeNull();
+  });
+  it("is shown by its name, with a folder where two are called the same", () => {
+    const all = ["a/src/Till.java", "b/src/Till.java", "a/src/Order.kt", "a/src/Order.kt"];
+    expect([...shortNames(all).values()]).toEqual([
+      "a/src/Till.java",
+      "b/src/Till.java",
+      "Order.kt",
+    ]);
+  });
+  it("means a method where its head is named, else the lines", () => {
+    const at = (a: number, b: number) => ({ start: { line: a, col: 0 }, end: { line: b, col: 1 } });
+    const total = { name: "total", kind: "method", range: at(2, 6), selection: at(3, 3) };
+    const till = { name: "Till", kind: "class", range: at(0, 9), selection: at(0, 0) };
+    const tree = [{ ...till, children: [total] }];
+    expect(meantLines(tree, 3)).toEqual({ from: 3, to: 7 });
+    expect(meantLines(tree, 4)).toEqual({ from: 3, to: 7 });
+    expect(meantLines(tree, 5)).toEqual({ from: 5, to: 5 });
+    expect(meantLines(tree, 1)).toEqual({ from: 1, to: 1 });
+    expect(meantLines(tree, 4, 5)).toEqual({ from: 4, to: 5 });
   });
 });
 

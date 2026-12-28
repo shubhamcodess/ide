@@ -14,6 +14,8 @@ export interface Place {
   path: string;
   line: number;
   col: number;
+  /** The last line of what is meant, where it is to light up. */
+  to?: number;
 }
 interface Spot {
   /** The agents had the window to themselves. */
@@ -47,7 +49,7 @@ export function showPlace(p: Place) {
   const f = activeFile();
   const s = activeSurface();
   if (s && f && f.root === p.root && f.path === p.path) {
-    s.gotoLine(p.line, p.col);
+    s.gotoLine(p.line, p.col, p.to);
     return;
   }
   setPendingGoto(p);
