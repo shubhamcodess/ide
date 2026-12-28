@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import { runCommand } from "../core/commands";
-import { type MenuEntry, openContextMenu } from "../core/menu";
+import { contextMenu, type MenuEntry, openContextMenu, setContextMenu } from "../core/menu";
 import {
   closePalette,
   closeSearch,
@@ -81,7 +81,14 @@ export function Palette() {
   return (
     <Show when={picker() && !picker()?.inside}>
       <div class="catcher" onPointerDown={() => closePalette(true)} />
-      <div class="palette pop" role="dialog" aria-label={picker()?.title}>
+      <div
+        class="palette pop"
+        role="dialog"
+        aria-label={picker()?.title}
+        // The menu of a row goes when one turns to the list; another row then opens its own.
+        on:pointerdown={{ handleEvent: () => setContextMenu(null), capture: true }}
+        onWheel={() => setContextMenu(null)}
+      >
         <PickerBody />
       </div>
     </Show>
@@ -238,7 +245,9 @@ export function PickerBody() {
                   row.depth ? { "padding-left": `calc(var(--sp-5) + ${row.depth * 16}px)` } : {}
                 }
                 data-i={i()}
-                onPointerMove={() => !row.disabled && sel() !== i() && setSel(i())}
+                onPointerMove={() =>
+                  !row.disabled && !contextMenu() && sel() !== i() && setSel(i())
+                }
                 onPointerDown={(e) => {
                   e.preventDefault();
                   // The other button, and Ctrl on a Mac, ask for the menu.

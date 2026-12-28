@@ -5,7 +5,7 @@
  */
 import { createSignal } from "solid-js";
 import type { IconName } from "../kit/icons";
-import type { MenuEntry } from "./menu";
+import { type MenuEntry, setContextMenu } from "./menu";
 
 export interface PickItem {
   id: string;
@@ -165,6 +165,8 @@ export function openPicker(p: Picker) {
 export function closePalette(cancelled: boolean) {
   const p = picker();
   setPicker(null);
+  // A menu of one of its rows does not outlive it.
+  setContextMenu(null);
   setPaletteText("");
   // What is chosen may lead to a next question, still of the search.
   askFromSearch(!cancelled && !!p?.back);

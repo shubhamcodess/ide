@@ -102,7 +102,23 @@ test("branches in folders, here and on the server; found and fetched", async ({ 
   await page.keyboard.press("Escape");
   await expect(list).toBeVisible();
 
+  // Another row takes the menu over; the field and a click outside end it, never the list alone.
+  await field.fill("");
+  await row(/^main/).first().click();
+  await row(/^old/).click();
+  await expect(page.getByRole("menu")).toHaveCount(1);
+  await expect(menu).toContainText("New branch from feature/old…");
+  await field.click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(list).toBeVisible();
+  await row(/^main/).last().click();
+  await expect(menu).toContainText("New branch from origin/main…");
+  await page.mouse.click(200, 600);
+  await expect(list).toHaveCount(0);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
   // A new branch from one of the server.
+  await page.getByRole("button", { name: "Branches of shop" }).click();
   await field.fill("release 1.1");
   await field.press("Enter");
   await menu.getByRole("menuitem", { name: "New branch from origin/release/1.1…" }).click();
