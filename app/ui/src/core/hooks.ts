@@ -3,9 +3,12 @@
  * agent's work, set once for every agent, tried before it counts.
  */
 import { createSignal } from "solid-js";
-import { current, openPage } from "./agents";
+import { agentPrefs, longSound } from "./agentPrefs";
+import { current, openPage, openSession } from "./agents";
+import { chime, readyToSound } from "./chime";
 import { notify } from "./notify";
 import { savePref } from "./prefs";
+import { type Ready, setReady } from "./ready";
 import { call, subscribe } from "./rpc";
 import { rootsHere } from "./rules";
 
@@ -227,9 +230,11 @@ export async function refresh() {
       runs: Run[];
       counts: boolean;
       projects_count: boolean;
+      ready?: Ready[];
     }>("ai.hooks.list", { roots: rootsHere() });
     if (mine !== turn) return;
     setOwn(r.own);
+    setReady("hooks", r.ready ?? []);
     setProjects(r.projects);
     setRuns(r.runs);
     setCounts(r.counts);
@@ -290,12 +295,39 @@ export const tryOut = (hook: Hook, step: Record<string, unknown>) =>
     ((hook.seconds ?? 60) + 20) * 1000,
   );
 
+interface Long {
+  chat?: string;
+  title?: string;
+  minutes?: number;
+}
 /** Says it when one was switched off, wherever the person is. */
 let minded = false;
 export function mindHooks() {
   if (minded) return;
   minded = true;
-  void subscribe(["ai.hooks.changed"], (e) => {
+  // A window may only sound after a click or key of the person.
+  const first = () => {
+    if (!longSound()) return;
+    removeEventListener("pointerdown", first);
+    removeEventListener("keydown", first);
+    readyToSound(true);
+  };
+  addEventListener("pointerdown", first);
+  addEventListener("keydown", first);
+  void subscribe(["ai.hooks.changed", "ai.hooks.long_done"], (e) => {
+    if (e.topic === "ai.hooks.long_done") {
+      const p = e.payload as { data?: Long } & Long;
+      const l = p.data ?? p;
+      chime("over", true);
+      // With the usual notice for each turn there is one already.
+      if (!agentPrefs().tell_done)
+        notify({
+          kind: "success",
+          text: `${l.title || "An agent"}: done after ${l.minutes} minutes.`,
+          actions: l.chat ? [{ label: "Show", run: () => openSession(l.chat ?? "") }] : [],
+        });
+      return;
+    }
     if (e.topic !== "ai.hooks.changed") return;
     const p = e.payload as { data?: { off?: string }; off?: string } | undefined;
     const off = p?.data?.off ?? p?.off;

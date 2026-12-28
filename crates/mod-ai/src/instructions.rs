@@ -1,7 +1,7 @@
 //! Layered instruction files for agents (northstar §15.4).
 //!
 //! Layers, lowest precedence first: org (`<settings>/instructions/org/*.md`),
-//! the person's own (`<settings>/instructions/own/*.md`), workspace (the
+//! what the IDE brings (`ready.rs`), the person's own (`<settings>/instructions/own/*.md`), workspace (the
 //! nearest `.ide/instructions.md` above the repository), repository
 //! (`AGENTS.md` and the like) and session. `rules.rs` finds them for an agent.
 //!
@@ -27,6 +27,8 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024;
 pub enum Level {
     /// Organisation policy.
     Org,
+    /// What the IDE brings.
+    Ready,
     /// The person's own.
     Own,
     /// All repositories of a workspace.
@@ -252,11 +254,14 @@ pub fn merge(layers: &[Layer]) -> Merged {
                 .find(|s| !heading.is_empty() && same(&s.heading, &heading))
             {
                 Some(existing) if existing.locked && existing.level < layer.level => {
-                    merged.refused.push(Refused {
-                        heading: existing.heading.clone(),
-                        level: layer.level,
-                        path: layer.path.clone(),
-                    });
+                    // Nobody has to mend what the IDE says.
+                    if layer.level != Level::Ready {
+                        merged.refused.push(Refused {
+                            heading: existing.heading.clone(),
+                            level: layer.level,
+                            path: layer.path.clone(),
+                        });
+                    }
                 }
                 Some(existing) => {
                     if existing.body != body {

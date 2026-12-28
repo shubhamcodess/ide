@@ -1,5 +1,5 @@
 /** The voice where one meets it: the microphone in the box, the row that offers a model, and reading aloud. */
-import { createEffect, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import { voiceSet } from "../core/agentPrefs";
 import { chosen } from "../core/agents";
 import { hush, readAloud, reading } from "../core/aloud";
@@ -19,6 +19,7 @@ import {
   packOf,
   progress,
   setOffered,
+  since,
   talking,
   voiceState,
 } from "../core/voice";
@@ -26,8 +27,6 @@ import { size } from "../core/voiceText";
 import { Icon } from "../kit/icons";
 import { keyWords } from "../shell/RunPanel";
 import "./voice.css";
-
-const BARS = [0.55, 1, 0.75, 0.45];
 
 export function MicButton(props: { into: () => Into; chat: string }) {
   /** Kept: when this goes away, the session may be gone already. */
@@ -78,15 +77,65 @@ export function MicButton(props: { into: () => Into; chat: string }) {
         aria-label={here() ? "End talking" : "Talk instead of typing"}
         onClick={flip}
       >
-        <Show when={here()} fallback={<Icon name="mic" size={16} />}>
-          <For each={BARS}>
-            {(b) => (
-              <span class="mic-bar" style={{ "--tall": String(0.15 + 0.85 * b * level()) }} />
-            )}
-          </For>
-        </Show>
+        <Icon name={here() ? "stop" : "mic"} size={here() ? 13 : 16} />
       </button>
     </Show>
+  );
+}
+
+const BAR = 2;
+const STEP = 5;
+/** In place of the choices while one talks: how loud it was, the newest at the right, and how long. */
+export function Listening() {
+  let box: HTMLCanvasElement | undefined;
+  const past: number[] = [];
+  const [now, setNow] = createSignal(Date.now());
+  const draw = () => {
+    const c = box?.getContext("2d");
+    if (!box || !c) return;
+    const { clientWidth: w, clientHeight: h } = box;
+    const dots = window.devicePixelRatio || 1;
+    if (box.width !== Math.round(w * dots)) box.width = Math.round(w * dots);
+    if (box.height !== Math.round(h * dots)) box.height = Math.round(h * dots);
+    c.setTransform(dots, 0, 0, dots, 0, 0);
+    c.clearRect(0, 0, w, h);
+    const look = getComputedStyle(box);
+    const quiet = look.getPropertyValue("--c-line-strong");
+    const n = Math.floor(w / STEP);
+    past.splice(0, Math.max(0, past.length - n));
+    for (let i = 0; i < n; i++) {
+      const l = past[past.length - n + i] ?? 0;
+      const tall = Math.max(BAR, l * h);
+      c.fillStyle = l > 0.06 ? look.color : quiet;
+      c.beginPath();
+      c.roundRect(w - (n - i) * STEP, (h - tall) / 2, BAR, tall, BAR / 2);
+      c.fill();
+    }
+  };
+  onMount(() => {
+    const watch = new ResizeObserver(draw);
+    if (box) watch.observe(box);
+    const clock = setInterval(() => setNow(Date.now()), 500);
+    onCleanup(() => {
+      watch.disconnect();
+      clearInterval(clock);
+    });
+  });
+  createEffect(
+    on(level, (l) => {
+      past.push(l);
+      draw();
+    }),
+  );
+  const time = () => {
+    const s = Math.max(0, Math.floor((now() - (since() ?? now())) / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  };
+  return (
+    <>
+      <canvas class="say-wave" ref={box} role="img" aria-label="The microphone is open" />
+      <span class="meta num say-time">{time()}</span>
+    </>
   );
 }
 

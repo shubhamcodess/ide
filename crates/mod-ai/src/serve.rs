@@ -24,7 +24,7 @@ use crate::tools::{self, Need, Tool};
 /// The name of our server, as agents see it.
 pub(crate) const SERVER: &str = "workbench";
 /// Setting: agents get tools of the IDE at all.
-const ENABLED: &str = "ai.tools.enabled";
+pub(crate) const ENABLED: &str = "ai.tools.enabled";
 /// Setting: agents that the IDE did not start get some, too.
 const OUTSIDE: &str = "ai.tools.outside";
 const GROUP: &str = "ai.tools.";
@@ -876,7 +876,8 @@ impl Lent<'_> {
             Some(chat) => hooks::before(self.ctx, self.store, chat, &deed, true).await,
             None => {
                 let all = hooks::of(self.ctx, On::Before, "outside", Some(&self.who.roots));
-                hooks::rule(&all, &deed)
+                let at = self.who.roots.first().map(PathBuf::as_path);
+                hooks::from_outside(self.ctx, &all, at, &deed).await
             }
         }
         .unchanged();

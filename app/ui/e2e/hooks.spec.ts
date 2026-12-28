@@ -18,6 +18,7 @@ class Daemon {
   off = true;
   agreed = false;
   settings: P = {};
+  ready: Record<string, P> = {};
   asked: [string, P][] = [];
   of = (command: string) => this.asked.filter(([c]) => c === command).map(([, p]) => p);
   answer(command: string, p: P): object {
@@ -34,6 +35,10 @@ class Daemon {
               ? { fails: 3, off_since: 1, why: "tell.sh: not found" }
               : {}),
           })),
+          ready: [
+            { id: "branches", title: "Keep shared branches safe", says: "Refuses a forced push.", costs: "Nothing you notice.", on: true, usual: true, agents: [], projects: [], ...this.ready.branches },
+            { id: "tests", title: "Run the tests a change touches", says: "Runs the test classes named after what changed.", costs: "A build for each turn.", on: false, usual: false, agents: [], projects: [], ...this.ready.tests },
+          ],
           counts: true,
           projects_count: true,
           projects: [
@@ -70,7 +75,8 @@ class Daemon {
       case "settings.get":
         return { effective: { ai: { hooks: this.hooks, hooking: this.settings } }, locked: ["ai.hooking.projects"] };
       case "settings.set":
-        if (p.key === "ai.hooks") this.hooks = p.value as P[];
+        if (p.key === "ai.ready.hooks") this.ready = p.value as Record<string, P>;
+        else if (p.key === "ai.hooks") this.hooks = p.value as P[];
         else this.settings = { ...this.settings, [String(p.key).split(".").pop() ?? ""]: p.value };
         return {};
       default:
@@ -169,4 +175,24 @@ test("hooks of a project and of other tools count only after a yes", async ({ pa
   await page.getByRole("switch", { name: "Call addresses on this computer" }).click();
   expect(daemon.settings.addresses).toBe(false);
   await shot(page, "hooks-settings");
+});
+
+test("those of the IDE are switched and given to some agents", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  const ide = page.getByRole("region", { name: "From the IDE" });
+  await expect(ide.getByRole("switch", { name: "Keep shared branches safe" })).toHaveAttribute("aria-checked", "true");
+  await ide.getByRole("switch", { name: "Run the tests a change touches" }).click();
+  await expect.poll(() => daemon.ready).toEqual({ tests: { on: true } });
+  await ide.getByRole("button", { name: "Run the tests a change touches" }).click();
+  const about = page.getByRole("region", { name: "About Run the tests a change touches" });
+  await expect(about).toContainText("Cost: A build for each turn.");
+  await about.getByRole("checkbox", { name: "Codex" }).uncheck();
+  await expect.poll(() => daemon.ready).toEqual({ tests: { on: true, agents: ["kind:claude"] } });
+  await expect(ide.getByRole("group", { name: "Run the tests a change touches" })).toContainText("Only Claude Code");
+  await shot(page, "hooks-ready");
+  await ide.getByRole("switch", { name: "Keep shared branches safe" }).click();
+  await expect.poll(() => daemon.ready.branches).toEqual({ on: false });
+  await page.getByRole("button", { name: "Settings of Hooks" }).click();
+  await expect(page.getByText("1 of 2 are on.")).toBeVisible();
 });

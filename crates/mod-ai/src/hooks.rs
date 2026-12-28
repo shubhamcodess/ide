@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
+use crate::checks::Check;
 use crate::hook_book::{self, Run};
 use crate::hook_bring::Maker;
 use crate::peer::fail;
@@ -133,6 +134,9 @@ pub(crate) struct Hook {
     /// How the book knows it.
     #[serde(skip)]
     pub(crate) id: String,
+    /// One that the IDE brings does this in place of a program (ADR-0133).
+    #[serde(skip)]
+    ours: Option<Check>,
 }
 
 /// `*` is any text, all else is itself.
@@ -178,6 +182,37 @@ pub(crate) struct Deed {
 }
 
 impl Hook {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn of_ours(
+        id: &str,
+        name: &str,
+        on: On,
+        does: Does,
+        text: &str,
+        ours: Option<Check>,
+        whom: plugin_sdk::Audience,
+        seconds: u64,
+    ) -> Self {
+        Self {
+            name: name.to_owned(),
+            on,
+            fits: None,
+            does,
+            run: String::new(),
+            text: text.to_owned(),
+            tool: String::new(),
+            args: Value::Null,
+            url: String::new(),
+            like: None,
+            agents: whom.agents,
+            projects: whom.projects,
+            seconds: Some(seconds),
+            off: false,
+            id: id.to_owned(),
+            ours,
+        }
+    }
+
     fn patterns(&self) -> Vec<&str> {
         match &self.fits {
             None => Vec::new(),
@@ -198,6 +233,9 @@ impl Hook {
     /// Whether a hook speaks about a deed. An `allow` has to know every part
     /// of it, everything else one.
     pub(crate) fn about(&self, d: &Deed) -> bool {
+        if let Some(c) = self.ours {
+            return c.about(d);
+        }
         if self.patterns().is_empty() {
             // A rule without a match would allow all: it allows nothing.
             return self.does != Does::Allow;
@@ -349,6 +387,25 @@ impl Verdict {
         }
     }
 
+    /// Takes what a program said in; true when it refused.
+    fn hears(&mut self, h: &Hook, r: &Ran) -> bool {
+        match r.code {
+            Some(0) => {}
+            Some(2) => {
+                *self = Self::of(Does::Refuse, h, &r.output);
+                return true;
+            }
+            // Not able to say: then the person does.
+            _ => {
+                *self = Self {
+                    changed: self.changed.take(),
+                    ..Self::of(Does::Ask, h, &r.output)
+                }
+            }
+        }
+        false
+    }
+
     /// Where a step cannot be changed, the person decides.
     pub(crate) fn unchanged(mut self) -> Self {
         if let Some(c) = self.changed.take()
@@ -449,7 +506,7 @@ pub(crate) struct Ran {
 }
 
 impl Ran {
-    fn failed(why: impl Into<String>) -> Self {
+    pub(crate) fn failed(why: impl Into<String>) -> Self {
         Self {
             output: why.into(),
             ..Self::default()
@@ -591,6 +648,11 @@ async fn run(ctx: &ModuleContext, h: &Hook, t: &Told<'_>) -> Ran {
         .or_else(|| files(&t.data["files"]))
         .or_else(|| t.data["tool"].as_str().map(str::to_owned));
     drop(told);
+    // One of ours that has nothing to say is no news.
+    if h.ours.is_some() && r.code == Some(0) && r.output.is_empty() {
+        hook_book::well(ctx, h);
+        return r;
+    }
     let kept = Run {
         chat: t.chat.to_owned(),
         about: about.unwrap_or_default(),
@@ -616,6 +678,9 @@ pub(crate) async fn act(ctx: &ModuleContext, h: &Hook, t: &Told<'_>) -> (Value, 
     let began = std::time::Instant::now();
     let late = |_| Ran::failed("it took too long and was stopped");
     let mut r = match h.does {
+        _ if h.ours.is_some() => tokio::time::timeout(time, ours(ctx, h, t.on, t.root, &data))
+            .await
+            .unwrap_or_else(late),
         Does::Tool => tokio::time::timeout(time, tool(ctx, h, t, &data))
             .await
             .unwrap_or_else(late),
@@ -629,6 +694,34 @@ pub(crate) async fn act(ctx: &ModuleContext, h: &Hook, t: &Told<'_>) -> (Value, 
     }
     r.ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
     (told, r)
+}
+
+async fn ours(ctx: &ModuleContext, h: &Hook, on: On, root: &Path, data: &Value) -> Ran {
+    match h.ours {
+        Some(c) => c.run(ctx, on, root, data).await,
+        None => Ran::default(),
+    }
+}
+
+/// What rules and guards of the IDE say to an agent that it did not start.
+pub(crate) async fn from_outside(
+    ctx: &ModuleContext,
+    hooks: &[Hook],
+    root: Option<&Path>,
+    d: &Deed,
+) -> Verdict {
+    let mut v = rule(hooks, d);
+    let Some(root) = root.filter(|_| v.says != Some(Does::Refuse)) else {
+        return v;
+    };
+    let data = json!({ "command": v.changed.as_ref().or(d.command.as_ref()), "files": d.files });
+    for h in hooks.iter().filter(|h| h.ours.is_some() && h.about(d)) {
+        let r = ours(ctx, h, On::Before, root, &data).await;
+        if v.hears(h, &r) {
+            return v;
+        }
+    }
+    v
 }
 
 /// Uses a tool of the IDE for the session, under the rules for tools.
@@ -792,28 +885,28 @@ pub(crate) async fn before(
     if programs {
         spoken(ctx, chat, &hooks, &v, d).await;
     }
-    if v.says == Some(Does::Refuse) || !programs {
+    if v.says == Some(Does::Refuse) {
         return v;
     }
     let command = v.changed.clone().or_else(|| d.command.clone());
     for h in hooks.iter().filter(|h| h.does.acts() && h.about(d)) {
+        // Asked already, but for our own: a yes in general is none for them.
+        if !programs && h.ours.is_none() {
+            continue;
+        }
         let told = Told {
             chat,
             on: On::Before,
             root: &root,
             data: json!({ "agent": agent, "command": command, "files": d.files, "tool": d.tool }),
         };
-        let r = run(ctx, h, &told).await;
-        match r.code {
-            Some(0) => {}
-            Some(2) => return Verdict::of(Does::Refuse, h, &r.output),
-            // Not able to say: then the person does.
-            _ => {
-                v = Verdict {
-                    changed: v.changed,
-                    ..Verdict::of(Does::Ask, h, &r.output)
-                }
-            }
+        let r = if programs {
+            run(ctx, h, &told).await
+        } else {
+            act(ctx, h, &told).await.1
+        };
+        if v.hears(h, &r) {
+            return v;
         }
     }
     v
@@ -977,14 +1070,23 @@ pub(crate) async fn edited(
     ctx: &ModuleContext,
     store: &Store,
     chat: &str,
-    files: &[PathBuf],
+    files: &[(PathBuf, Option<String>)],
 ) -> Option<String> {
     let (agent, root) = store.see(chat, |c| (c.about.agent.clone(), c.about.root.clone()))?;
-    let names: Vec<String> = files.iter().map(|f| below(&root, f)).collect();
+    let names: Vec<String> = files.iter().map(|(f, _)| below(&root, f)).collect();
+    let was: serde_json::Map<String, Value> = files
+        .iter()
+        .zip(&names)
+        .filter_map(|((_, was), n)| Some((n.clone(), json!(was.as_ref()?))))
+        .collect();
     let mut bad = Vec::new();
     for h in here(ctx, store, chat, On::Edit) {
         let all = h.patterns().is_empty();
-        let mine: Vec<&String> = names.iter().filter(|f| all || h.fits(f)).collect();
+        let mine: Vec<&String> = names
+            .iter()
+            .filter(|f| all || h.fits(f))
+            .filter(|f| h.ours.is_none_or(|c| c.looks_at(f)))
+            .collect();
         if mine.is_empty() || !h.does.acts() {
             continue;
         }
@@ -1001,21 +1103,38 @@ pub(crate) async fn edited(
             .unwrap_or(&h.name);
         for mine in each {
             let call = store.name("hook");
-            store.heard(
-                chat,
-                &json!({
-                    "sessionUpdate": "tool_call", "toolCallId": call, "title": name, "kind": "execute",
-                    "status": "in_progress", "rawInput": { "command": what },
-                }),
-            );
+            let begins = || {
+                store.heard(
+                    chat,
+                    &json!({
+                        "sessionUpdate": "tool_call", "toolCallId": call, "title": name, "kind": "execute",
+                        "status": "in_progress", "rawInput": { "command": what },
+                    }),
+                );
+            };
+            // A look that takes no time is shown only when it found something.
+            let quick = h.ours == Some(Check::Secrets);
+            if !quick {
+                begins();
+            }
+            let mut data = json!({ "agent": agent, "files": mine });
+            if h.ours.is_some() {
+                data["was"] = json!(was);
+            }
             let told = Told {
                 chat,
                 on: On::Edit,
                 root: &root,
-                data: json!({ "agent": agent, "files": mine }),
+                data,
             };
             let r = run(ctx, &h, &told).await;
             let ok = r.code == Some(0);
+            if quick && ok {
+                continue;
+            }
+            if quick {
+                begins();
+            }
             store.heard(
                 chat,
                 &json!({
@@ -1026,8 +1145,13 @@ pub(crate) async fn edited(
             );
             // A check that could not run says nothing about the code.
             if !ok && !r.broken(&h) {
+                let by = if h.ours.is_some() {
+                    String::new()
+                } else {
+                    format!(" (`{what}`)")
+                };
                 bad.push(format!(
-                    "After your changes the check \"{name}\" (`{what}`) failed:\n\n{}",
+                    "After your changes the check \"{name}\"{by} failed:\n\n{}",
                     r.output
                 ));
             }

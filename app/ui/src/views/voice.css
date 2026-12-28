@@ -3,22 +3,27 @@
   position: relative;
 }
 .say-mic.on {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  width: 34px;
-  justify-content: center;
-  border-radius: 7px;
   background: var(--c-control);
   color: var(--c-accent);
 }
-.mic-bar {
-  width: 2px;
-  height: 14px;
-  border-radius: 1px;
-  background: currentColor;
-  transform: scaleY(var(--tall, 0.15));
-  transition: transform 90ms linear;
+/* While one talks the words are not settled: dull and slanted, until the last of them is there. */
+.say-in .agent-field {
+  transition: color var(--dur) var(--ease);
+}
+.say-in.talks .agent-field {
+  color: var(--c-fg-2);
+  font-style: italic;
+}
+.say-foot > .say-wave {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 22px;
+  margin-inline: var(--sp-3);
+  color: var(--c-accent);
+}
+.say-time {
+  margin-right: var(--sp-2);
 }
 .say-voice > .icon {
   color: var(--c-fg-2);
@@ -43,11 +48,6 @@
 }
 .voice-path {
   width: 260px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .mic-bar {
-    transition: none;
-  }
 }
 .voice-get {
   display: inline-flex;

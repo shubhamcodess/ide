@@ -1322,8 +1322,10 @@ impl Agent {
                 let a = &c.about;
                 (a.roots(), a.workspace.clone(), a.rules.clone())
             })?;
+            let ready = crate::ready::said(&ctx, &all).await;
             tokio::task::spawn_blocking(move || {
-                crate::rules::merged(&ctx, &agent, &all, workspace.as_deref(), Some(&own)).text()
+                crate::rules::merged(&ctx, &agent, &all, workspace.as_deref(), Some(&own), &ready)
+                    .text()
             })
             .await
             .map_err(|e| fail(e.to_string()))?

@@ -13,6 +13,7 @@ use yaml_rust2::{Yaml, YamlLoader};
 use crate::instructions::{self, Layer, Level, Merged};
 use crate::kinds::Vendor;
 use crate::peer::fail;
+use crate::ready::{self, Said};
 use crate::serve::Place;
 use crate::session::{own_dir, put_own};
 
@@ -260,6 +261,7 @@ pub(crate) fn merged(
     roots: &[PathBuf],
     workspace: Option<&Path>,
     session: Option<&str>,
+    ready: &Said,
 ) -> Merged {
     let who = Who {
         agent,
@@ -289,6 +291,9 @@ pub(crate) fn merged(
         if r.problem.is_some() || its(&r) {
             layers.push(layer(Level::Org, r.path, r.text));
         }
+    }
+    if said(ctx, OWN) || ctx.setting_locked(ready::RULES) {
+        layers.extend(ready.layers(agent, who.kind, roots));
     }
     if said(ctx, OWN) {
         for r in own(ctx).into_iter().filter(its) {
@@ -564,17 +569,22 @@ struct Ask {
     id: String,
     #[serde(default)]
     rule: Option<Rule>,
+    /// Read what those of the IDE say here that are off, too.
+    #[serde(default)]
+    texts: bool,
 }
 
 /// The commands `ai.rules.*` of the window.
-pub(crate) fn command(ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
+pub(crate) async fn command(ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
     let q: Ask = serde_json::from_value(p).map_err(|e| fail(e.to_string()))?;
     match command {
         "ai.rules.list" => {
+            let ready = ready::said(ctx, &q.roots).await;
+            let listed = ready::rules_listed(ctx, &q.roots, q.texts).await;
             let told: Vec<Value> = crate::providers::agents(|k| ctx.setting(k))
                 .iter()
                 .map(|p| {
-                    let m = merged(ctx, &p.id, &q.roots, q.workspace.as_deref(), None);
+                    let m = merged(ctx, &p.id, &q.roots, q.workspace.as_deref(), None, &ready);
                     json!({
                         "agent": p.id,
                         "letters": m.text().chars().count(),
@@ -582,7 +592,7 @@ pub(crate) fn command(ctx: &ModuleContext, command: &str, p: Value) -> R<Value> 
                     })
                 })
                 .collect();
-            Ok(json!({ "own": own(ctx), "told": told, "counts": said(ctx, OWN) }))
+            Ok(json!({ "own": own(ctx), "told": told, "ready": listed, "counts": said(ctx, OWN) }))
         }
         "ai.rules.save" => {
             let r = q.rule.ok_or_else(|| fail("`rule` is missing"))?;

@@ -22,6 +22,10 @@ class Daemon {
       case "ai.rules.list":
         return {
           own: this.own,
+          ready: [
+            { id: "tools", title: "Tools of the IDE", says: "Agents use the tools of this app.", text: "- Find with `find_symbol`.", on: true, usual: true, agents: [], projects: [] },
+            { id: "java", title: "Java and Kotlin here", says: "Read from the build.", text: p.texts ? "- Languages: Java 21, Kotlin 2.1.0." : null, on: false, usual: false, agents: [], projects: [], ...((this.settings["ai.ready.instructions"] as Record<string, P>)?.java ?? {}) },
+          ],
           counts: this.settings["ai.instructions.own"] !== false,
           told: [
             { agent: "claude", letters: 4800, itself: [] },
@@ -160,4 +164,18 @@ test("the whole is shown as one agent is told it, with what is not told twice an
   await page.getByRole("button", { name: "New instruction" }).click();
   await page.getByRole("menuitem", { name: /Write it from this project/ }).click();
   await expect(page.locator(".agent-field")).toHaveValue(/instruction_write/);
+});
+
+test("those of the IDE are read before they are switched on, and can become one's own", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  const ide = page.getByRole("region", { name: "From the IDE" });
+  await ide.getByRole("button", { name: "Java and Kotlin here" }).click();
+  const about = page.getByRole("region", { name: "About Java and Kotlin here" });
+  await expect(about).toContainText("Kotlin 2.1.0");
+  await shot(page, "rules-ready");
+  await ide.getByRole("switch", { name: "Java and Kotlin here" }).click();
+  await expect.poll(() => daemon.settings["ai.ready.instructions"]).toEqual({ java: { on: true } });
+  await about.getByRole("button", { name: "Write my own from it" }).click();
+  await expect(page.getByLabel("Words of the instruction")).toHaveValue(/Java 21/);
 });

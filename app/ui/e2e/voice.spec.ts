@@ -113,6 +113,15 @@ async function open(page: Page, here = true) {
       ws.send(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: c.startsWith("voice.") ? voice(c, p) : (known[c] ?? {}) }));
     });
   });
+  await page.addInitScript(() => {
+    const w = window as unknown as { tones: number[] };
+    w.tones = [];
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (at) {
+      w.tones.push(this.frequency.value);
+      start.call(this, at);
+    };
+  });
   await page.goto("/");
   await expect(page.locator(".statusbar")).toBeVisible();
   await page.evaluate(async () => {
@@ -125,6 +134,7 @@ async function open(page: Page, here = true) {
 }
 const shot = (page: Page, name: string) =>
   process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }) : undefined;
+const tones = (page: Page) => page.evaluate(() => (window as unknown as { tones: number[] }).tones.splice(0));
 const names = (asked: [string, P][]) => asked.map(([c]) => c);
 
 test("one talks, the words stand in the box, and the file goes along", async ({ page }) => {
@@ -135,10 +145,17 @@ test("one talks, the words stand in the box, and the file goes along", async ({ 
   await page.getByRole("button", { name: "Talk instead of typing" }).click();
   await expect(box).toHaveValue(/^Please open the OrderService/);
   await expect(page.getByRole("button", { name: "End talking" })).toBeVisible();
+  // One hears and sees that the microphone is open, and that the words are not settled.
+  await expect(page.getByRole("img", { name: "The microphone is open" })).toBeVisible();
+  await expect(box).toHaveCSS("font-style", "italic");
+  expect(await tones(page)).toEqual([587, 880]);
   await shot(page, "voice-talking");
   await page.getByRole("button", { name: "End talking" }).click();
   await expect(page.getByRole("button", { name: "Talk instead of typing" })).toBeVisible();
   await expect(box).toHaveValue("Please open the OrderService and look at lines 3 to 5");
+  await expect(box).toHaveCSS("font-style", "normal");
+  await expect(page.getByRole("img", { name: "The microphone is open" })).toBeHidden();
+  expect(await tones(page)).toEqual([880, 587]);
   await expect(page.locator(".say-piece", { hasText: "OrderService.java" })).toBeVisible();
   const hear = asked.filter(([c]) => c === "voice.hear");
   expect(hear.some(([, p]) => String(p.pcm).length > 4000)).toBe(true);
@@ -172,6 +189,7 @@ test("a model is fetched only when one says so, and an answer is read aloud", as
   await page.getByRole("button", { name: "Read aloud" }).click();
   await expect(page.getByRole("button", { name: "Stop reading" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Read aloud" })).toBeVisible();
+  expect(await tones(page)).toEqual([392, 523]);
   expect(asked.filter(([c]) => c === "voice.say").map(([, p]) => p.text)).toEqual(["The tests pass now.", "All of them."]);
 
   await page.evaluate(async () => (await import("/src/core/commands.ts" as string)).openSettings("Voice"));

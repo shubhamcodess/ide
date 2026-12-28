@@ -28,10 +28,12 @@ core-kernel.workspace = true
 core-secrets.workspace = true
 core-settings.workspace = true
 core-state.workspace = true
+mod-build.workspace = true
 mod-editor.workspace = true
 mod-git.workspace = true
 mod-kube.workspace = true
 mod-localhistory.workspace = true
+mod-spring.workspace = true
 mod-terminal.workspace = true
 tempfile.workspace = true
 

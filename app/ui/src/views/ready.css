@@ -1,0 +1,25 @@
+/* What the IDE brings: the details of one, under its line */
+.ready-more {
+  display: grid;
+  gap: var(--sp-4);
+  min-width: 0;
+  padding: var(--sp-4) var(--sp-4) var(--sp-5) calc(var(--sp-4) + 14px + var(--sp-3));
+  border-top: var(--line-w) solid var(--c-line);
+  background: var(--c-panel);
+}
+.ready-more > p {
+  margin: 0;
+}
+.ready-words {
+  max-height: 320px;
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4);
+  overflow: auto;
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius);
+}
+.ready-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}

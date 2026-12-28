@@ -204,6 +204,11 @@ export function VoicePage(props: {
           "Talk and read aloud",
           "Off, the buttons are gone and nothing of it runs.",
         )}
+        {flag(
+          "voice.sounds",
+          "Sounds",
+          "A short sound when the microphone opens or closes, and when reading aloud begins or is stopped.",
+        )}
         <Show when={s() && !s()?.can}>
           <p class="meta">There is no speech engine for this computer.</p>
         </Show>

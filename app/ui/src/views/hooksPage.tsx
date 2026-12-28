@@ -4,6 +4,7 @@ import { openPage } from "../core/agents";
 import { refresh, trouble, watchHooks } from "../core/hooks";
 import { savePref } from "../core/prefs";
 import { Group, Line, OnOff } from "./agentParts";
+import { FromIde } from "./ready";
 import "./toolsPage.css";
 import "./agentsPage.css";
 
@@ -69,9 +70,10 @@ export function HooksPage(props: {
       <Group title="Which count">
         {flag(
           "ai.hooking.on",
-          "Your own hooks",
-          "Off: none of yours runs or refuses anything. Those of your organisation always count.",
+          "Hooks",
+          "Off: none of yours or of the IDE runs or refuses anything. Those of your organisation always count.",
         )}
+        <FromIde of="hooks" page={() => openPage("hooks")} />
         {flag(
           "ai.hooking.projects",
           "Hooks of projects",

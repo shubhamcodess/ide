@@ -67,7 +67,7 @@ async fn locked_org_rules_survive_repository_files() {
         .iter()
         .map(|s| s["level"].as_str().unwrap())
         .collect();
-    assert_eq!(levels, ["org", "workspace", "repo", "session"]);
+    assert_eq!(levels, ["org", "ready", "workspace", "repo", "session"]);
 
     // A chat gets the merged instructions ahead of its first turn.
     let c = call(

@@ -38,6 +38,7 @@ import { Markdown } from "../kit/Markdown";
 import { Rows } from "../kit/Rows";
 import { Select } from "../kit/Select";
 import { Group, OnOff } from "./agentParts";
+import { ReadyGroup } from "./ready";
 import { Thing, ThingGroup, Things } from "./things";
 import { inWords, Whom } from "./whom";
 import "./agents.css";
@@ -173,6 +174,12 @@ export function AgentRules() {
                   </Rows>
                 </Show>
               </ThingGroup>
+              <ReadyGroup
+                of="instructions"
+                counts={counts()}
+                again={refresh}
+                copy={(title, text) => setForm({ ...NEW, title, text })}
+              />
             </Things>
             <Whole edit={(path) => setForm(rules()?.find((r) => r.path === path) ?? null)} />
           </div>

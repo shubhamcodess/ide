@@ -4,6 +4,7 @@
  */
 import { createSignal } from "solid-js";
 import { voiceSet } from "./agentPrefs";
+import { chime, readyToSound } from "./chime";
 import ear from "./ear.worklet.js?url&no-inline";
 import { notify } from "./notify";
 import { call } from "./rpc";
@@ -71,8 +72,10 @@ const [talking, setTalking] = createSignal<string>();
 
 export { talking };
 export const [beginning, setBeginning] = createSignal(false);
-/** How loud one is, from 0 to 1. */
-export const [level, setLevel] = createSignal(0);
+/** How loud one is, from 0 to 1; each time it was heard anew, also when it stayed the same. */
+export const [level, setLevel] = createSignal(0, { equals: false });
+/** Since when it is heard. */
+export const [since, setSince] = createSignal<number>();
 /** Which use of the voice waits to be fetched, asked for in which session. */
 export const [offered, setOffered] = createSignal<{ use: "listen" | "read"; at: string }>();
 
@@ -81,10 +84,10 @@ export const [keyTick, setKeyTick] = createSignal(0);
 export function byKey(open: () => void) {
   if (now) return void finish();
   open();
-  const since = performance.now();
+  const pressed = performance.now();
   const up = () => {
     window.removeEventListener("keyup", up, true);
-    if (performance.now() - since > 600) void finish();
+    if (performance.now() - pressed > 600) void finish();
   };
   window.addEventListener("keyup", up, true);
   requestAnimationFrame(() => setKeyTick((n) => n + 1));
@@ -214,6 +217,9 @@ class Talk {
     from.connect(node);
     // Not waited for: where a page may not begin sound by itself, it never answers.
     void sound.resume().catch(() => undefined);
+    // Now, not at the click: from here on nothing that is said is lost.
+    setSince(Date.now());
+    chime("listen");
     this.id = (await model).id;
     this.pump();
   }
@@ -295,6 +301,7 @@ let ending: Promise<void> | undefined;
 export async function begin(into: Into) {
   if (now || beginning()) return;
   setBeginning(true);
+  readyToSound();
   try {
     if (!(await ready("listen", into.id))) return;
     void import("./aloud").then((a) => a.hush());
@@ -311,12 +318,17 @@ export async function begin(into: Into) {
     setBeginning(false);
   }
 }
+function closed() {
+  setLevel(0);
+  if (since() !== undefined) chime("done");
+  setSince(undefined);
+}
 /** Ends it; the words stay. Resolves when the last of them is there. */
 export function finish(): Promise<void> {
   const t = now;
   if (!t) return ending ?? Promise.resolve();
   now = undefined;
-  setLevel(0);
+  closed();
   const last = t
     .finish()
     .catch(say)
@@ -331,6 +343,6 @@ export function finish(): Promise<void> {
 export function cancel() {
   now?.cancel();
   now = undefined;
-  setLevel(0);
+  closed();
   setTalking(undefined);
 }

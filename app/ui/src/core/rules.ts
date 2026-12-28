@@ -6,10 +6,11 @@ import { createSignal } from "solid-js";
 import { current, draftOf, folderHere, openPage, setDraft } from "./agents";
 import { rootsOf } from "./agentText";
 import { ws } from "./layout";
+import { type Ready, setReady } from "./ready";
 import { call, subscribe } from "./rpc";
 import type { ForWhom } from "./whom";
 
-export type Level = "org" | "own" | "workspace" | "repo" | "session";
+export type Level = "org" | "ready" | "own" | "workspace" | "repo" | "session";
 export interface Rule extends ForWhom {
   /** The name of its file; empty for a new one. */
   id: string;
@@ -52,6 +53,7 @@ export interface Told {
 }
 export const FROM: Record<Level, string> = {
   org: "Your organisation",
+  ready: "From the IDE",
   own: "Yours",
   workspace: "All projects here",
   repo: "This project",
@@ -90,13 +92,17 @@ let turn = 0;
 export async function refresh() {
   const mine = ++turn;
   try {
-    const r = await call<{ own: Rule[]; told: Told[]; counts: boolean }>("ai.rules.list", {
-      roots: rootsHere(),
-      workspace: ws()?.root,
-    });
+    const r = await call<{ own: Rule[]; told: Told[]; counts: boolean; ready?: Ready[] }>(
+      "ai.rules.list",
+      {
+        roots: rootsHere(),
+        workspace: ws()?.root,
+      },
+    );
     if (mine !== turn) return;
     setRules(r.own);
     setTold(r.told);
+    setReady("instructions", r.ready ?? []);
     setCounts(r.counts);
     setTrouble("");
   } catch (e) {

@@ -27,6 +27,7 @@
 //! same document replaces the older one.
 
 pub mod acp;
+mod checks;
 pub mod commit;
 pub mod copilot;
 mod does;
@@ -35,6 +36,7 @@ mod fills;
 pub mod git_agent;
 pub mod git_goals;
 mod git_tools;
+mod guards;
 mod hook_book;
 mod hook_bring;
 mod hooks;
@@ -51,10 +53,12 @@ mod peer;
 pub mod providers;
 mod quick;
 pub mod reach;
+mod ready;
 mod rest;
 mod rules;
 mod serve;
 pub mod session;
+mod shell_words;
 mod skills;
 mod suggest;
 mod swarm;

@@ -25,6 +25,7 @@ use crate::peer::{fail, lock, millis};
 use crate::providers::{self, Kind, Provider};
 use crate::quick;
 use crate::reach;
+use crate::ready::Said;
 use crate::rules;
 use crate::serve::{self, Asks};
 use crate::session::{About, Chat, Picture, Piece, Place, Say, Store, now, title_of};
@@ -1202,7 +1203,15 @@ impl Inner {
         }
         let mut roots = vec![root.clone()];
         roots.extend(also.iter().cloned());
-        let refused = rules::merged(ctx, &id, &roots, q.workspace.as_deref(), None).refused;
+        let refused = rules::merged(
+            ctx,
+            &id,
+            &roots,
+            q.workspace.as_deref(),
+            None,
+            &Said::default(),
+        )
+        .refused;
         let mut want = provider.options.clone();
         want.extend(q.options);
         let chat = self.store.name("chat");
@@ -1311,9 +1320,16 @@ impl Inner {
 
     /// Tells the hooks that a turn is over.
     fn over(&self, ctx: &ModuleContext, chat: &str) {
-        let Some((n, ended, error)) = self.store.see(chat, |c| {
+        let Some((n, seconds, title, ended, error)) = self.store.see(chat, |c| {
             let a = &c.about;
-            (c.asked_last(), a.ended.clone(), a.error.clone())
+            let (n, seconds) = (c.asked_last(), c.took());
+            (
+                n,
+                seconds,
+                a.title.clone(),
+                a.ended.clone(),
+                a.error.clone(),
+            )
         }) else {
             return;
         };
@@ -1322,7 +1338,7 @@ impl Inner {
         }
         let changed = files::since(&self.store, chat, n);
         let changed: Vec<PathBuf> = changed.into_iter().map(|(f, _)| f).collect();
-        let more = json!({ "ended": ended, "error": error, "files": changed });
+        let more = json!({ "ended": ended, "error": error, "files": changed, "seconds": seconds, "title": title });
         hooks::tell(ctx, &self.store, chat, On::End, more);
     }
 
@@ -1340,10 +1356,7 @@ impl Inner {
         }
         for round in 0..=hooks::ROUNDS {
             let n = self.store.see(chat, Chat::asked_last).unwrap_or(0);
-            let changed: Vec<PathBuf> = files::since(&self.store, chat, n)
-                .into_iter()
-                .map(|(f, _)| f)
-                .collect();
+            let changed = files::since(&self.store, chat, n);
             let halted = self.store.see(chat, |c| c.stop) != Some(false);
             if stop != "end_turn" || halted || changed.is_empty() {
                 break;
@@ -3169,6 +3182,7 @@ impl Module for AiModule {
                     "ai.suggest.taken",
                     "ai.swarm.changed",
                     "ai.hooks.changed",
+                    crate::checks::LONG_DONE,
                     "ai.rules.changed",
                     "ai.skills.changed",
                 ]),
@@ -3229,7 +3243,8 @@ impl Module for AiModule {
                 roots.extend(q.also);
                 let agent = q.agent.unwrap_or_default();
                 let place = q.workspace.as_deref();
-                let m = rules::merged(ctx, &agent, &roots, place, q.session.as_deref());
+                let ready = crate::ready::said(ctx, &roots).await;
+                let m = rules::merged(ctx, &agent, &roots, place, q.session.as_deref(), &ready);
                 Ok(json!({
                     "text": m.text(),
                     "sections": m.sections,
@@ -3657,7 +3672,7 @@ impl Module for AiModule {
                 let (text, agent) = inner.store.need(&q.chat, told)?;
                 Ok(json!({ "text": text, "agent": agent }))
             }
-            c if c.starts_with("ai.rules.") => rules::command(ctx, c, p),
+            c if c.starts_with("ai.rules.") => rules::command(ctx, c, p).await,
             c if c.starts_with("ai.hooks.") => {
                 crate::hook_book::command(ctx, &inner.store, c, p).await
             }

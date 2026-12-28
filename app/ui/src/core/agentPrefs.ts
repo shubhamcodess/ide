@@ -98,6 +98,8 @@ export const [voiceSet, setVoiceSet] = createSignal({
   /** Seconds of silence after which it is sent; 0 for never. */
   send_after: 0,
   speed: 1,
+  /** A short sound when the microphone opens or closes and reading begins or stops. */
+  sounds: true,
 });
 export function readVoice(read: (key: string) => unknown) {
   const num = (k: string, or: number, least: number, most: number) => {
@@ -109,8 +111,12 @@ export function readVoice(read: (key: string) => unknown) {
     microphone: String(read("voice.listen.microphone") ?? ""),
     send_after: num("voice.listen.send_after", 0, 0, 60),
     speed: num("voice.read.speed", 1, 0.5, 2),
+    sounds: read("voice.sounds") !== false,
   });
 }
+
+/** A sound when a long turn is done, a hook of the app's own (ADR-0133). */
+export const [longSound, setLongSound] = createSignal(false);
 
 const AWAKE = "ai.sessions.awake";
 export async function saveAwake(on: boolean) {
@@ -142,6 +148,8 @@ export const loadAgentPrefs = (read: (key: string) => unknown) => {
   setTeamsOn(read("ai.tools.enabled") !== false && read("ai.tools.swarm") !== "off");
   readSuggest(read);
   readVoice(read);
+  const long = (read("ai.ready.hooks") as Record<string, unknown> | undefined)?.long;
+  setLongSound(long === true || (long as { on?: boolean } | undefined)?.on === true);
   // Sessions of before may have left changes to look at, or still be at work.
   if (localStorage.getItem(USED))
     setTimeout(() => void import("./agents").then((a) => a.look()), 1500);

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::hook_bring;
 use crate::hooks::{self, Deed, Does, HOOKS, Hook, On, Told};
 use crate::peer::fail;
+use crate::ready;
 use crate::session::{Store, now, own_dir, put_own};
 
 /// Setting: whether the person's own hooks count at all.
@@ -142,8 +143,13 @@ fn count(ctx: &ModuleContext) -> bool {
 /// All that count in these folders, in their order; everywhere without folders.
 pub(crate) fn all(ctx: &ModuleContext, roots: Option<&[PathBuf]>) -> Vec<Hook> {
     let own = if count(ctx) { listed(ctx) } else { Vec::new() };
+    let ready = if flag(ctx, COUNT) || ctx.setting_locked(ready::HOOKS) {
+        ready::hooks(ctx)
+    } else {
+        Vec::new()
+    };
     let projects = flag(ctx, PROJECTS);
-    if own.is_empty() && !projects {
+    if own.is_empty() && ready.is_empty() && !projects {
         return Vec::new();
     }
     let book: Book = read(ctx, BOOK);
@@ -152,15 +158,16 @@ pub(crate) fn all(ctx: &ModuleContext, roots: Option<&[PathBuf]>) -> Vec<Hook> {
         .iter()
         .filter(|(at, _)| projects && roots.is_none_or(|l| l.iter().any(|r| r.starts_with(at))))
         .flat_map(|(_, a)| a.hooks.iter());
-    own.iter()
-        .chain(of_projects)
-        .filter_map(|v| match hook(v) {
-            Ok(h) => Some(h),
-            Err(e) => {
-                tracing::warn!(error = %e, "ignoring a hook that cannot be read");
-                None
-            }
-        })
+    let listed = own.iter().chain(of_projects).filter_map(|v| match hook(v) {
+        Ok(h) => Some(h),
+        Err(e) => {
+            tracing::warn!(error = %e, "ignoring a hook that cannot be read");
+            None
+        }
+    });
+    ready
+        .into_iter()
+        .chain(listed)
         .filter(|h| !h.off)
         .filter(|h| h.on == On::Before || book.marks.get(&h.id).is_none_or(|m| m.off.is_none()))
         .collect()
@@ -175,6 +182,13 @@ pub(crate) fn cut(text: &str, most: usize) -> String {
         from += 1;
     }
     format!("…{}", &text[from..])
+}
+
+/// It did its work and has nothing to tell.
+pub(crate) fn well(ctx: &ModuleContext, h: &Hook) {
+    if read::<Book>(ctx, BOOK).marks.contains_key(&h.id) {
+        let _ = change(ctx, BOOK, |b: &mut Book| b.marks.remove(&h.id));
+    }
 }
 
 /// Writes down a run. A hook that fails again and again is switched off, but
@@ -311,8 +325,21 @@ fn list(ctx: &ModuleContext, at: &At) -> Value {
             Some(out)
         })
         .collect();
+    let ready: Vec<Value> = ready::hooks_listed(ctx)
+        .into_iter()
+        .map(|mut r| {
+            let id = format!("ide:{}", r["id"].as_str().unwrap_or_default());
+            if let Some(m) = book.marks.get(&id) {
+                r["fails"] = json!(m.fails);
+                r["off_since"] = json!(m.off);
+                r["why"] = json!(m.why);
+            }
+            r
+        })
+        .collect();
     let runs: Vec<Run> = read(ctx, RUNS);
     json!({
+        "ready": ready,
         "own": own, "counts": count(ctx), "projects": projects, "runs": runs,
         "projects_count": flag(ctx, PROJECTS),
     })

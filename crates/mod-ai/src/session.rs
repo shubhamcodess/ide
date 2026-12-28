@@ -685,6 +685,12 @@ impl Chat {
         last.map_or(0, |i| i.n)
     }
 
+    /// Seconds since the words of the person that began the last turn.
+    pub(crate) fn took(&self) -> u64 {
+        let last = self.items.iter().rev().find(|i| i.of_person());
+        last.map_or(0, |i| now().saturating_sub(i.at) / 1000)
+    }
+
     /// The kind and the files of a step.
     pub(crate) fn step(&self, id: &str) -> Option<(String, Vec<PathBuf>)> {
         self.items.iter().rev().find_map(|i| match &i.what {

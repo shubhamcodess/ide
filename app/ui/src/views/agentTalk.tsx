@@ -93,7 +93,7 @@ import {
   watchSkills,
 } from "../core/skills";
 import { partOf, setLeads } from "../core/swarm";
-import { finish, type Into, talking } from "../core/voice";
+import { beginning, finish, type Into, talking } from "../core/voice";
 import { cursor } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
@@ -107,7 +107,7 @@ import { fileKind } from "./fileKinds";
 import { GitSteps } from "./gitSteps";
 import { SkillFiles } from "./skillFiles";
 import { SwarmPlan } from "./swarm";
-import { MicButton, VoiceOffer } from "./voice";
+import { Listening, MicButton, VoiceOffer } from "./voice";
 
 /** What the agent wants to do, and the answers it takes. */
 export function Question(props: { q: Asked; chat: string; agent: string }) {
@@ -297,11 +297,18 @@ export function WordsField(props: {
 }
 
 /** The frame round the words: what goes along above, the choices and the button below. */
-export function TalkBox(props: { children: JSX.Element; foot: JSX.Element; top?: JSX.Element }) {
+export function TalkBox(props: {
+  children: JSX.Element;
+  foot: JSX.Element;
+  top?: JSX.Element;
+  /** One talks into it: its words are not settled yet. */
+  talks?: boolean;
+}) {
   let box: HTMLDivElement | undefined;
   return (
     <div
       class="say-in"
+      classList={{ talks: props.talks }}
       ref={box}
       onPointerDown={(e) => {
         if ((e.target as Element).closest("button, textarea, input")) return;
@@ -840,6 +847,7 @@ export function Talk(props: { s?: Session }) {
           />
         </Show>
         <TalkBox
+          talks={talks()}
           top={
             <Show
               when={
@@ -909,21 +917,23 @@ export function Talk(props: { s?: Session }) {
               >
                 <Icon name="attach" size={16} />
               </button>
-              <Modes list={choices()} change={change} />
-              <span class="grow" />
-              <Show when={!props.s && agent()}>
-                {(a) => (
-                  <Before
-                    agent={a().id}
-                    root={root()}
-                    ask={() => {
-                      setWarm(true);
-                      void readOffer(a().id, root(), true);
-                    }}
-                  />
-                )}
+              <Show when={!talks()} fallback={<Listening />}>
+                <Modes list={choices()} change={change} />
+                <span class="grow" />
+                <Show when={!props.s && agent()}>
+                  {(a) => (
+                    <Before
+                      agent={a().id}
+                      root={root()}
+                      ask={() => {
+                        setWarm(true);
+                        void readOffer(a().id, root(), true);
+                      }}
+                    />
+                  )}
+                </Show>
+                <ModelPick list={choices()} change={change} />
               </Show>
-              <ModelPick list={choices()} change={change} />
               <MicButton chat={id()} into={into} />
               <SendButton
                 label={props.s?.running ? "Say it next" : props.s ? "Send" : "Start"}
@@ -949,7 +959,9 @@ export function Talk(props: { s?: Session }) {
             label={props.s ? "Tell this session" : "What a new session is to do"}
             place={
               talks()
-                ? "Listening…"
+                ? beginning()
+                  ? "The microphone opens…"
+                  : "Listening…"
                 : props.s?.running
                   ? "Say what comes next"
                   : props.s

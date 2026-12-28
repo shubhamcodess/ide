@@ -6,6 +6,7 @@ import { savePref } from "../core/prefs";
 import { aboutTokens, refresh, told, trouble, watchRules } from "../core/rules";
 import { AgentMark } from "./agentMark";
 import { Group, Line, OnOff } from "./agentParts";
+import { FromIde } from "./ready";
 import "./toolsPage.css";
 import "./agentsPage.css";
 
@@ -51,8 +52,9 @@ export function RulesPage(props: {
         {flag(
           "ai.instructions.own",
           "Your own instructions",
-          "Those you wrote, for the agents and projects you chose.",
+          "Those you wrote and those of the IDE, for the agents and projects you chose.",
         )}
+        <FromIde of="instructions" page={() => openPage("rules")} />
         {flag(
           "ai.instructions.from_projects",
           "Files of projects",

@@ -43,6 +43,7 @@ async fn a_change_counts_from_the_next_message_for_those_chosen() {
     let other = repo(&base, "other");
     write(&dir, "AGENTS.md", "## Build\nUse Gradle.\n");
     let k = start(&base).await;
+    set(&k, "ai.ready.instructions", json!({ "tools": false }));
 
     let words = json!({ "title": "Words", "text": "Answer in short.", "agents": ["kind:codex"] });
     let id = keep(&k, words.clone()).await;

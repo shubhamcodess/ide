@@ -51,6 +51,7 @@ import { Rows } from "../kit/Rows";
 import { Select } from "../kit/Select";
 import { OnOff, Row } from "./agentParts";
 import type { Tools } from "./agentTools";
+import { ReadyGroup } from "./ready";
 import { Thing, ThingGroup, Things } from "./things";
 import { inWords, kindName, Whom } from "./whom";
 import "./agents.css";
@@ -258,6 +259,12 @@ export function AgentHooks() {
                   {(k) => row(k)}
                 </Rows>
               </ThingGroup>
+              <ReadyGroup
+                of="hooks"
+                counts={counts()}
+                again={refresh}
+                anew={(id) => again(`ide:${id}`)}
+              />
               <Show when={found()}>
                 {(f) => <Elsewhere files={f()} close={() => setFound(null)} />}
               </Show>
