@@ -176,6 +176,12 @@ async fn settings_say_who_gets_what() {
         named.contains("git_status") && !named.contains("kube_"),
         "{named}"
     );
+    // Those in place of `grep` are there in full from the start, others not.
+    let near = |n: &str| {
+        let t = all.iter().find(|t| t["name"] == n);
+        t.is_some_and(|t| t["_meta"]["anthropic/alwaysLoad"] == true)
+    };
+    assert!(near("symbol") && near("search_text") && !near("tool_find"));
     println!("{} bytes of tools at the start", list.to_string().len());
     assert!(list.to_string().len() < 12_000);
     let (text, _) = use_tool(

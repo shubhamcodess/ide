@@ -74,7 +74,7 @@ impl Check {
     /// Whether it has something to say to a step at all.
     pub(crate) fn about(self, d: &Deed) -> bool {
         if let (Self::Search, Some(p)) = (self, &d.pattern) {
-            return guards::name_in(p).is_some()
+            return !guards::names_in(p).is_empty()
                 && !d.files.iter().any(|f| Path::new(f).extension().is_some());
         }
         let Some(command) = &d.command else {
@@ -92,7 +92,7 @@ impl Check {
                 .parts
                 .iter()
                 .enumerate()
-                .any(|(i, p)| guards::searched(i, p).is_some()),
+                .any(|(i, p)| !guards::searched(i, p).is_empty()),
             Self::Secrets | Self::Message => commits(&l).next().is_some(),
             _ => false,
         }
@@ -147,34 +147,41 @@ fn told(root: &Path, file: &Path) -> String {
 /// through.
 static HELD: std::sync::Mutex<Vec<(PathBuf, String, String)>> = std::sync::Mutex::new(Vec::new());
 const MOST_HELD: usize = 500;
+const MOST_NAMES: usize = 5;
 
 async fn search(ctx: &ModuleContext, root: &Path, data: &Value) -> Ran {
     let line = Line::of(data["command"].as_str().unwrap_or_default());
-    let name = data["pattern"]
+    let mut names = data["pattern"]
         .as_str()
-        .and_then(guards::name_in)
-        .or_else(|| {
-            let mut parts = line.parts.iter().enumerate();
-            parts.find_map(|(i, p)| guards::searched(i, p))
-        });
-    let lent = ctx.setting(crate::serve::ENABLED) != Some(Value::Bool(false));
-    let Some(name) = name.filter(|_| lent) else {
+        .map(guards::names_in)
+        .unwrap_or_default();
+    for (i, p) in line.parts.iter().enumerate() {
+        names.extend(guards::searched(i, p));
+    }
+    if ctx.setting(crate::serve::ENABLED) == Some(Value::Bool(false)) {
         return ok("");
-    };
-    let q = json!({ "query": name, "limit": 50, "roots": [root] });
-    // Without an index there is nothing better than its own search.
-    let Ok(v) = ctx.invoke("search.symbols", q).await else {
-        return ok("");
-    };
-    let mut at = Vec::new();
-    for x in v["symbols"].as_array().into_iter().flatten() {
-        if x["name"] != name.as_str() || !matches!(x["lang"].as_str(), Some("java" | "kotlin")) {
-            continue;
+    }
+    // The first that is known speaks for all of them.
+    let (mut name, mut at) = (String::new(), Vec::new());
+    for n in names.into_iter().take(MOST_NAMES) {
+        let q = json!({ "query": n, "limit": 50, "roots": [root] });
+        // Without an index there is nothing better than its own search.
+        let Ok(v) = ctx.invoke("search.symbols", q).await else {
+            return ok("");
+        };
+        for x in v["symbols"].as_array().into_iter().flatten() {
+            if x["name"] != n.as_str() || !matches!(x["lang"].as_str(), Some("java" | "kotlin")) {
+                continue;
+            }
+            for l in x["locations"].as_array().into_iter().flatten() {
+                let line = l["line"].as_u64().unwrap_or(0) + 1;
+                let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+                at.push(format!("{} {}:{line}", text(&x["kind"]), text(&l["path"])));
+            }
         }
-        for l in x["locations"].as_array().into_iter().flatten() {
-            let line = l["line"].as_u64().unwrap_or(0) + 1;
-            let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-            at.push(format!("{} {}:{line}", text(&x["kind"]), text(&l["path"])));
+        if !at.is_empty() {
+            name = n;
+            break;
         }
     }
     if at.is_empty() {

@@ -255,6 +255,7 @@ const TOOLS: &str = "\
 - Look at a changed file with `problems` before you build.
 - Run and test with `run_start`, `run_logs` and `test_run`: the user sees them, and only failures come back.
 - To see why something goes wrong, stop at the line with `debug_break` and read the values, in place of adding log lines.
+- Name a file by its path in the project and the line, such as `src/main/java/shop/Order.java:12`, not by its name alone: the user opens it with a click.
 - Use the shell for what no tool does.";
 const SMALL: &str = "\
 - Change only what the task needs. Leave names, order and formatting of other lines as they are.

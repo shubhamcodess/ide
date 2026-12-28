@@ -33,6 +33,14 @@ const ON_DEMAND: &str = "ai.tools.on_demand";
 /// Finds tools, and uses one that was found.
 pub(crate) const FIND: &str = "tool_find";
 pub(crate) const USE: &str = "tool_use";
+/// Those of them that an agent is to have in full from the start.
+const NEAR: &[&str] = &[
+    "search_text",
+    "find_symbol",
+    "find_files",
+    "symbol",
+    "spring_links",
+];
 /// Those that are seen at once: used in nearly every session, or named in
 /// what we tell an agent. Those for a swarm are, too, where there is one.
 const AT_ONCE: &[&str] = &[
@@ -342,6 +350,13 @@ pub(crate) fn list(ctx: &ModuleContext, store: &Store, s: &Speaker) -> Value {
         .iter()
         .partition(|t| t.group == tools::TEAM || AT_ONCE.contains(&t.name));
     let mut list: Vec<Value> = seen.iter().map(|t| t.told()).collect();
+    // Claude Code shows the names of tools only and looks each up before its
+    // first use; those that take the place of `grep` have to be as near.
+    for t in &mut list {
+        if NEAR.iter().any(|n| t["name"] == *n) {
+            t["_meta"] = json!({ "anthropic/alwaysLoad": true });
+        }
+    }
     if !rest.is_empty() {
         list.extend(on_demand(&rest));
     }

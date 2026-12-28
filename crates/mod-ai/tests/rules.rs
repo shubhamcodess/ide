@@ -220,3 +220,38 @@ async fn what_an_agent_writes_is_read_by_the_person_first() {
     let _ = turn.await.unwrap();
     k.shutdown().await.unwrap();
 }
+
+/// A session of before the instructions, or one marked as told without being
+/// so, hears them with its next message, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_of_before_is_told_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let log = policy(&base, 0, "");
+    let dir = repo(&base, "shop");
+    let k = start(&base).await;
+    let q = json!({ "agent": "test", "root": dir });
+    let chat = call(&k, "ai.chat.start", q).await["chat"].clone();
+    let q = json!({ "chat": chat, "text": "hello", "wait": true });
+    call(&k, "ai.chat.send", q.clone()).await;
+    k.shutdown().await.unwrap();
+
+    let at = base.join("home/agents/sessions");
+    let at = at.join(chat.as_str().unwrap()).join("about.json");
+    let mut about: Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+    let told = about.as_object_mut().unwrap().remove("rules_said").unwrap();
+    about["rules_told"] = told;
+    std::fs::write(&at, about.to_string()).unwrap();
+    std::fs::write(&log, "").unwrap();
+
+    let k = start(&base).await;
+    call(&k, "ai.chat.send", q.clone()).await;
+    call(&k, "ai.chat.send", q).await;
+    let said: Vec<bool> = received(&log)
+        .iter()
+        .filter(|m| m["method"] == "session/prompt")
+        .map(|m| m.to_string().contains("Read only what is needed"))
+        .collect();
+    assert_eq!(said, [true, false]);
+    k.shutdown().await.unwrap();
+}

@@ -196,6 +196,10 @@ async fn finds(files: &[(&str, &str)]) {
         "{why}"
     );
     assert_eq!(grep(Some("grep -rn Prices src"), None).await, "");
+    // One of several names is enough to be held, and once as well.
+    let both = Some("grep -rnE '/x|Nowhere|OtherOne|Other' --include='*.java' --include='*.kt' .");
+    assert!(grep(both, None).await.contains(files[2].0));
+    assert_eq!(grep(both, None).await, "");
     assert!(grep(None, Some("class Till")).await.contains(till));
     for other in ["grep -rn OrderBook .", "grep -rn price .", "ls"] {
         assert_eq!(grep(Some(other), None).await, "", "{other}");

@@ -21,6 +21,7 @@ import {
   folderHere,
   keep,
   openAt,
+  openNamed,
   setDraft,
   setTalkTick,
   stepsOf,
@@ -864,7 +865,7 @@ function LargeDoc(props: { chat: string; path: string }) {
               text={text() ?? ""}
               code
               open={web}
-              file={(p, line) => openAt(props.chat, p, line)}
+              file={(p, line) => void openNamed(props.chat, p, line)}
             />
           </Show>
         </Show>

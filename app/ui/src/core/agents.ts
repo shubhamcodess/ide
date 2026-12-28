@@ -9,7 +9,7 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import { relative } from "../editor/navigate";
 import { activeFile, openQuietly } from "../editor/state";
 import { failed, text } from "./access";
-import { splitPath, whatIsAt, wholePath } from "./agentFiles";
+import { meantBy, splitPath, whatIsAt, wholePath } from "./agentFiles";
 import { wantOf } from "./agentOffers";
 import {
   type AgentLog,
@@ -354,6 +354,30 @@ export function openAt(id: string, path: string, line?: number | null, quiet = f
     if (line) g.goTo(at.root, at.path, line);
     else openView("editor", { props: at });
   });
+}
+
+/** Opens what an answer calls a file, also when it says less than its path. */
+export async function openNamed(id: string, path: string, line?: number) {
+  const s = state.chats[id];
+  try {
+    const all = await meantBy(s ? rootsOf(s) : [""], path);
+    const only = all[0];
+    if (!only)
+      return void notify({ kind: "info", text: `${lastPart(path)} is not in this project.` });
+    if (all.length === 1) return openAt(id, only, line);
+    openPicker({
+      title: `Which ${lastPart(path)}`,
+      placeholder: "File",
+      items: () =>
+        all.map((f) => ({
+          id: f,
+          label: s && f.startsWith(`${s.root}/`) ? f.slice(s.root.length + 1) : f,
+          run: () => openAt(id, f, line),
+        })),
+    });
+  } catch (e) {
+    failed(e);
+  }
 }
 
 /** A file of no open folder: here when it is text or a picture, else in its own app. */

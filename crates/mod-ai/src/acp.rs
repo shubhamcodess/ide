@@ -1358,11 +1358,9 @@ impl Agent {
                 if let Some(words) = c.bare.take_if(|_| self.vendor != Vendor::Claude) {
                     add(words);
                 }
-                // A session of before is not told again what it was told then.
-                let old = c.about.instructed && c.about.rules_told.is_none();
                 let before = c.about.rules_told.replace(rules.clone());
                 let before = before.unwrap_or_default();
-                if !old && before != rules {
+                if before != rules {
                     add(crate::rules::around(&rules, !before.is_empty()));
                 }
                 if c.about.team && !std::mem::replace(&mut c.about.team_told, true) {

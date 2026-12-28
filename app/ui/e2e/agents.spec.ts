@@ -998,6 +998,51 @@ test("a picture an agent made is shown, and a command of its answer runs", async
   });
 });
 
+test("a name in an answer opens the file it means, wherever it is", async ({ page }) => {
+  const daemon = new Daemon();
+  const c = daemon.chat({ running: false, state: "done" });
+  const root = String(c.root);
+  const text =
+    "Called in `Prices.java:4-6`, `pages/Vets.js:2`, `pom.xml`, `Till.java:1` and `Gone.java:9`.";
+  const files = ["vets/src/Prices.java", "web/old/Vets.js", "web/pages/Vets.js"];
+  files.push("a/src/Till.java", "b/src/Till.java", "a/src/NoPrices.java");
+  daemon.steps[c.chat] = [
+    { kind: "said", who: "agent", n: 1, at: 1, until: 1, rev: ++daemon.rev, text },
+  ];
+  const plain = daemon.answer.bind(daemon);
+  daemon.answer = async (command, p) => {
+    if (command === "file.here")
+      return (p.paths as string[]).map((x) =>
+        x === `${root}/pom.xml` ? { size: 1, dir: false, modified: 1 } : null,
+      );
+    if (command === "search.files") return { files: files.map((path) => ({ root, path })) };
+    return plain(command, p);
+  };
+  await openWith(page, daemon);
+  await page.getByRole("option", { name: /Repair the total/ }).click();
+  const link = (name: string) => page.getByRole("link", { name });
+  const read = () =>
+    daemon.asked
+      .filter(([, p]) => /\.(java|js|xml)$/.test(String(p.path)))
+      .map(([, p]) => String(p.path));
+  const opens = async (name: string, path: string) => {
+    await link(name).click();
+    await expect.poll(() => read().some((r) => r.endsWith(path))).toBe(true);
+  };
+  await opens("Prices.java:4-6", "vets/src/Prices.java");
+  await opens("pages/Vets.js:2", "web/pages/Vets.js");
+  await opens("pom.xml", "pom.xml");
+  // Two of that name: the person says which.
+  await link("Till.java:1").click();
+  await page.getByRole("option", { name: "b/src/Till.java" }).click();
+  await expect.poll(() => read().some((r) => r.endsWith("b/src/Till.java"))).toBe(true);
+  // None: it is said, and no tab of a file that never was is opened.
+  await link("Gone.java:9").click();
+  await expect(page.getByText("Gone.java is not in this project.")).toBeVisible();
+  expect(read().filter((r) => /Gone|old\/|NoPrices|a\/src/.test(r))).toEqual([]);
+  expect(read()).not.toContain(`${root}/Prices.java`);
+});
+
 test("the talk stays where it is while an agent works below a picture", async ({ page }) => {
   const daemon = new Daemon();
   const c = daemon.chat({ running: true, state: "works" });

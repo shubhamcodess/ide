@@ -2157,6 +2157,8 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-404 | Agents ask small questions by name (`symbol`, `spring_links`); no tool explains a class; the language server starts with the first question that needs it (ADR-0134) | The agent knows what it needs; nothing runs or is read before that (product owner, 2026-12-29) |
 | D-405 | *Read only what is needed* is told by itself, the hook that holds a `grep` for a known name is chosen (ADR-0134) | A word costs nothing; a held step does |
 | D-406 | Once the app closes, the supervisor starts no program any more | A turn that began while it closed started one behind the stop; the app then waited for it for ever |
+| D-407 | The five tools that take the place of `grep` are marked `anthropic/alwaysLoad`, so that Claude Code has them in full from the start; a session of before the instructions is told them once | Seen with a real session: it knew our tools by name only and was marked as told, so it searched in the shell |
+| D-408 | A file name in an answer opens what it means: the path as written, else the file whose path ends so, else the one of that name; of several the person picks, none is said | Agents shorten paths; a tab of a file that never was says "deleted" and is wrong |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

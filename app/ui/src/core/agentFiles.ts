@@ -63,6 +63,31 @@ export interface Here {
   modified: number | null;
 }
 export const whatIsAt = (paths: string[]) => call<(Here | null)[]>("file.here", { paths }, 10_000);
+const bare = (p: string) =>
+  p
+    .replace(/\\/g, "/")
+    .replace(/^(?:\.{1,3}|…)(?=\/)/, "")
+    .replace(/^\/+/, "");
+/**
+ * The files that a name in an answer can mean. Agents shorten paths: what is
+ * not there as it is written is looked for by its end, then by its name.
+ */
+export async function meantBy(roots: readonly string[], path: string): Promise<string[]> {
+  const whole = roots.map((r) => wholePath(r, path));
+  const there = await whatIsAt(whole);
+  const at = whole.find((_, i) => there[i]);
+  if (at) return [at];
+  const end = bare(path);
+  const name = end.split("/").pop() ?? "";
+  const { files } = await call<{ files: { root: string; path: string }[] }>("search.files", {
+    query: name,
+    roots,
+    limit: 200,
+  });
+  const named = files.filter((f) => f.path === name || f.path.endsWith(`/${name}`));
+  const ends = named.filter((f) => f.path === end || f.path.endsWith(`/${end}`));
+  return (ends.length ? ends : named).map((f) => wholePath(f.root, f.path));
+}
 export interface Made extends Here {
   path: string;
 }

@@ -337,8 +337,9 @@ pub(crate) struct About {
     /// Instructions for just this session.
     #[serde(default)]
     pub(crate) rules: String,
-    /// All of them, as they were told last; nothing is known of old sessions.
-    #[serde(default)]
+    /// All of them, as they were told last. Under a name of its own: before,
+    /// it was also set for sessions that were told nothing.
+    #[serde(default, rename = "rules_said")]
     pub(crate) rules_told: Option<String>,
     /// It may lead other agents (ADR-0115), and was told how.
     #[serde(default)]

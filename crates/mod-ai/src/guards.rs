@@ -415,10 +415,24 @@ pub(crate) fn name_in(pattern: &str) -> Option<String> {
     name.then(|| p.to_owned())
 }
 
-/// What a `grep` or `rg` over the whole project is for, when it is one name
+/// All of them, where a search is for one or the other.
+pub(crate) fn names_in(pattern: &str) -> Vec<String> {
+    let p = pattern.trim().trim_start_matches('(').trim_end_matches(')');
+    let whole = if p.contains('|') { p } else { pattern };
+    whole
+        .split('|')
+        .filter_map(|one| name_in(one.strip_suffix('\\').unwrap_or(one)))
+        .collect()
+}
+
+/// What a `grep` or `rg` over the whole project is for, when it is names
 /// and Java or Kotlin may have it. `nth` is its place in the line: a later one
 /// without a path reads what another command said.
-pub(crate) fn searched(nth: usize, p: &Part) -> Option<String> {
+pub(crate) fn searched(nth: usize, p: &Part) -> Vec<String> {
+    pattern_of(nth, p).map_or_else(Vec::new, |p| names_in(&p))
+}
+
+fn pattern_of(nth: usize, p: &Part) -> Option<String> {
     let rg = matches!(p.program(), "rg" | "ag");
     if !rg && !matches!(p.program(), "grep" | "egrep" | "fgrep") {
         return None;
@@ -481,7 +495,7 @@ pub(crate) fn searched(nth: usize, p: &Part) -> Option<String> {
     {
         return None;
     }
-    name_in(&pattern)
+    Some(pattern)
 }
 
 #[cfg(test)]
@@ -598,7 +612,8 @@ mod tests {
     fn a_search_for_one_name_in_the_code_is_known() {
         let of = |line: &str| {
             let l = Line::of(line);
-            l.parts.iter().enumerate().find_map(|(i, p)| searched(i, p))
+            let mut all = l.parts.iter().enumerate();
+            all.find_map(|(i, p)| searched(i, p).into_iter().next())
         };
         for line in [
             "grep -rn OrderService .",
@@ -607,6 +622,9 @@ mod tests {
             "rg -t kotlin \"OrderService(\"",
             "grep -r --include '*.kt' -e OrderService src | head -20",
             "grep -rnE 'implements\\s+OrderService' src",
+            "grep -rnE 'OrderService|PriceService' src",
+            "cd a; grep -rnE \"/orders\\b|OrderService|orders\\.\" --include='*.java' --include='*.js' . | grep -v x",
+            "grep -rn 'OrderService\\|PriceService' src",
         ] {
             assert_eq!(of(line).as_deref(), Some("OrderService"), "{line}");
         }
@@ -618,7 +636,6 @@ mod tests {
             "grep -rn TODO .",
             "grep -rn timeout src",
             "grep -rn OrderService --include=*.yml .",
-            "grep -rnE 'OrderService|PriceService' src",
         ] {
             assert_eq!(of(line), None, "{line}");
         }
