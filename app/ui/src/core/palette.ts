@@ -18,6 +18,14 @@ export interface PickItem {
   disabled?: boolean;
   run: () => void;
   preview?: () => void;
+  /** How deep it stands in a tree. */
+  depth?: number;
+  /** A folder, open or not; Right and Left open and close it too. */
+  open?: boolean;
+  /** Choosing it leaves the list as it is. */
+  stay?: boolean;
+  /** Letters that were found, when the rows answer the text themselves. */
+  hits?: number[];
 }
 
 export interface Picker {
@@ -31,6 +39,10 @@ export interface Picker {
   inside?: boolean;
   /** Asked from the search, which comes back when nothing is chosen. */
   back?: boolean;
+  /** Buttons beside the title, for the list as a whole. */
+  tools?: { label: string; title: string; icon: IconName; busy: () => boolean; run: () => void }[];
+  /** Quiet words before them. */
+  says?: () => string;
   /** Text the field starts with (renaming starts from the current name). */
   initial?: string;
 }

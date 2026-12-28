@@ -474,6 +474,19 @@ export function Changes() {
                 <button
                   type="button"
                   class="icon-btn"
+                  title={`Search the branches of ${short(r().root)}, here and on the server`}
+                  aria-label={`Branches of ${short(r().root)}`}
+                  onClick={() => void openBranches(r().root)}
+                >
+                  <Icon name="branch" size={14} />
+                </button>
+              )}
+            </Show>
+            <Show when={current()}>
+              {(r) => (
+                <button
+                  type="button"
+                  class="icon-btn"
                   title={`Shelve changes of ${short(r().root)}…`}
                   aria-label={`Shelve changes of ${short(r().root)}`}
                   disabled={!sources(r()).length}

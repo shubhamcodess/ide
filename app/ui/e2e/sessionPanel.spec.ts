@@ -321,3 +321,49 @@ test("a session is compacted, and tells what fills it", async ({ page }) => {
   await expect.poll(() => asked.find(([c]) => c === "settings.set")?.[1]).toEqual({ key: "ai.sessions.compact_at", value: 70 });
   await expect(pop).toContainText("Compacts by itself at 140k, 64k left");
 });
+
+test("a wider or narrower panel selects nothing and keeps the text one reads", async ({ page }) => {
+  const words = "the price of an order is kept in cents and rounded once at the very end ".repeat(9);
+  const before = steps.length;
+  for (let i = 0; i < 24; i++) steps.push(said(40 + i, "agent", `Part ${i}: ${words}`) as never);
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await open(page, { running: false, state: "done" });
+  steps.length = before;
+  await page.evaluate(async () => {
+    (await import("/src/core/agentPrefs.ts" as string)).showWork(true);
+    (await import("/src/core/tools.ts" as string)).openTool("changes");
+  });
+  const list = page.locator(".agent-steps");
+  await expect(list).toContainText("Part 23");
+  const edge = page.locator(".desk-main .gutter.dir-row").first();
+  await expect(edge).toBeVisible();
+  // Somewhere in the middle; the wheel is one's own way up.
+  const l = await list.boundingBox();
+  if (!l) throw new Error("no list");
+  await page.mouse.move(l.x + 60, l.y + 200);
+  await page.mouse.wheel(0, -2500);
+  await page.waitForTimeout(300);
+  const first = () =>
+    list.evaluate((el) => {
+      const top = el.getBoundingClientRect().top;
+      const p = [...el.querySelectorAll("p")].find((x) => x.getBoundingClientRect().bottom > top + 1);
+      const r = p?.getBoundingClientRect();
+      return { text: p?.textContent?.slice(0, 8), part: r ? (top - r.top) / r.height : 0 };
+    });
+  const was = await first();
+  const g = await edge.boundingBox();
+  if (!g) throw new Error("no edge");
+  const y = g.y + 300;
+  await page.mouse.move(g.x, y);
+  await page.mouse.down();
+  for (const by of [-40, -120, -60, 80, 140, 20, -90]) {
+    await page.mouse.move(g.x + by, y + by, { steps: 4 });
+    await page.waitForTimeout(30);
+    const now = await first();
+    expect(now.text).toBe(was.text);
+    expect(Math.abs(now.part - was.part)).toBeLessThan(0.12);
+  }
+  await page.mouse.up();
+  expect((await edge.boundingBox())?.x).not.toBe(g.x);
+  expect(await page.evaluate(() => String(getSelection()))).toBe("");
+});

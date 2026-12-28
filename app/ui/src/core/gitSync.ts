@@ -231,6 +231,16 @@ export const syncNow = async (root: string, sure = false) =>
     if (now.ahead || !now.upstream) return push(root, sure, got);
     notify({ kind: "success", text: `${got}${short(root)} is up to date.` });
   });
+/** Every branch of every server of it, also those that a narrow clone left out. */
+export async function branchesNow(root: string, again: () => void) {
+  let got: { updated: number; missed?: string[] } | undefined;
+  await busy(root, "Fetching…", async () => {
+    await settled(root);
+    got = await remote("git.fetch", { root, all: true }, again);
+    noteAsked(root);
+  });
+  return got;
+}
 /** Only looks what is new. */
 export const lookNow = (root: string) =>
   busy(root, "Fetching…", async () => {

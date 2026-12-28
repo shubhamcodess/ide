@@ -19,6 +19,7 @@ import {
 } from "solid-js";
 import type { Cell, Column } from "../core/db";
 import { cut, textOf } from "../core/dbSql";
+import { noPicking } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 
 const ROW = 22;
@@ -239,6 +240,7 @@ export function Grid(props: GridProps): JSX.Element {
               </button>
               <span
                 class="db-edge"
+                onMouseDown={noPicking}
                 onPointerDown={(e) => drag(e, p.i, p.c.name, p.w)}
                 onDblClick={(e) => {
                   e.stopPropagation();

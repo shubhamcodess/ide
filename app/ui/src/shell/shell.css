@@ -737,10 +737,21 @@ body.dragging {
   flex-direction: column;
 }
 .pl-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
   padding: var(--sp-4) var(--sp-5) 0;
   font-size: var(--fs-2);
   font-weight: var(--w-label);
   color: var(--c-fg-3);
+}
+.pl-title > .btn {
+  margin-right: calc(-1 * var(--sp-3));
+  gap: var(--sp-2);
+}
+.pl-says {
+  flex: none;
+  font-weight: 400;
 }
 .pl-input {
   display: flex;

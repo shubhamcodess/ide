@@ -692,6 +692,9 @@ struct RemoteP {
     /// gives up soon, takes nothing away and leaves no trace in the history.
     #[serde(default)]
     quiet: bool,
+    /// Every branch of every remote, also those a narrow clone does not follow.
+    #[serde(default)]
+    all: bool,
 }
 
 /// Settings kept in the repository's own folder that make `git fetch` start a
@@ -813,8 +816,56 @@ fn remote_refs(repo: &Repo, remote: &str) -> R<Vec<String>> {
         .collect())
 }
 
+/// Everything of every remote. The first one has to answer; another that does
+/// not (a fork that is gone) is named and does not stand in the way.
+fn fetch_all(repo: &Repo) -> R<Outcome> {
+    let mut names: Vec<String> = repo.run(["remote"])?.lines().map(str::to_owned).collect();
+    names.sort_by_key(|n| n != "origin");
+    let (mut updated, mut missed) = (0, Vec::new());
+    for (i, remote) in names.iter().enumerate() {
+        let before = remote_refs(repo, remote)?;
+        let refs = format!("+refs/heads/*:refs/remotes/{remote}/*");
+        let out = repo.exec(
+            ["fetch", "--prune", "--quiet", "--", remote, &refs],
+            &[],
+            None,
+        )?;
+        if i == 0 {
+            out.into_result().map_err(g)?;
+        } else if !out.ok() {
+            missed.push(remote.clone());
+            continue;
+        }
+        updated += changed_refs(&before, &remote_refs(repo, remote)?);
+    }
+    let reply = json!({ "remotes": names, "updated": updated, "missed": missed });
+    if updated == 0 {
+        return Ok(Outcome::reply(reply));
+    }
+    Ok(Outcome::with(
+        reply,
+        "git.fetched",
+        json!({
+            "branch": repo.branch()?,
+            "summary": format!("Fetched all: {updated} branch{} updated", if updated == 1 { "" } else { "es" }),
+        }),
+    ))
+}
+
+/// How many are new, moved or gone.
+fn changed_refs(before: &[String], after: &[String]) -> usize {
+    let gone = |r: &&String| {
+        let name = r.split(' ').next();
+        !after.iter().any(|a| a.split(' ').next() == name)
+    };
+    after.iter().filter(|r| !before.contains(r)).count() + before.iter().filter(gone).count()
+}
+
 pub(crate) fn fetch(repo: &Repo, p: Value) -> R<Outcome> {
     let q: RemoteP = params(p)?;
+    if q.all {
+        return fetch_all(repo);
+    }
     let remote = remote_name(&q)?;
     let before = remote_refs(repo, &remote)?;
     if q.quiet {
@@ -825,14 +876,7 @@ pub(crate) fn fetch(repo: &Repo, p: Value) -> R<Outcome> {
             .map_err(g)?;
     }
     let after = remote_refs(repo, &remote)?;
-    let changed = after.iter().filter(|r| !before.contains(r)).count()
-        + before
-            .iter()
-            .filter(|r| {
-                let name = r.split(' ').next().unwrap_or("");
-                !after.iter().any(|a| a.split(' ').next() == Some(name))
-            })
-            .count();
+    let changed = changed_refs(&before, &after);
     let reply = json!({ "remote": remote, "updated": changed });
     if changed == 0 || q.quiet {
         return Ok(Outcome::reply(reply));

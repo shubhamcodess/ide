@@ -37,7 +37,7 @@ export function rank(items: PickItem[], q: string): Row[] {
 const build = (text: string): Row[] => {
   const p = picker();
   if (!p) return [];
-  if (p.asTyped) return p.items(text).map((it) => ({ ...it, hits: [], score: 0 }));
+  if (p.asTyped) return p.items(text).map((it) => ({ ...it, hits: it.hits ?? [], score: 0 }));
   return rank(p.items(text), text);
 };
 
@@ -95,6 +95,7 @@ export function PickerBody() {
   const accept = (i: number) => {
     const row = rows()[i];
     if (!row || row.disabled) return;
+    if (row.stay) return row.run();
     const inside = picker()?.inside;
     closePalette(false);
     row.run();
@@ -109,7 +110,10 @@ export function PickerBody() {
     else if (e.key === "PageDown") setSel((s) => firstEnabled(Math.min(s + 10, n - 1), 1));
     else if (e.key === "PageUp") setSel((s) => firstEnabled(Math.max(s - 10, 0), -1));
     else if (e.key === "Enter") accept(sel());
-    else if (e.key === "Escape") closePalette(true);
+    else if (!paletteText() && e.key === (rows()[sel()]?.open ? "ArrowLeft" : "ArrowRight")) {
+      if (rows()[sel()]?.open === undefined) return;
+      accept(sel());
+    } else if (e.key === "Escape") closePalette(true);
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -117,7 +121,33 @@ export function PickerBody() {
 
   return (
     <>
-      <Show when={picker()}>{(p) => <div class="pl-title">{p().title}</div>}</Show>
+      <Show when={picker()}>
+        {(p) => (
+          <div class="pl-title">
+            <span class="truncate grow">{p().title}</span>
+            <span class="pl-says">{p().says?.()}</span>
+            <For each={p().tools}>
+              {(t) => (
+                <button
+                  type="button"
+                  class="btn ghost sm"
+                  title={t.title}
+                  aria-busy={t.busy()}
+                  disabled={t.busy()}
+                  // The field keeps the keyboard.
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => t.run()}
+                >
+                  <Show when={!t.busy()} fallback={<span class="busy-ring" aria-hidden="true" />}>
+                    <Icon name={t.icon} size={13} />
+                  </Show>
+                  {t.label}
+                </button>
+              )}
+            </For>
+          </div>
+        )}
+      </Show>
       <div class="pl-input">
         <Icon name="search" size={14} />
         <input
@@ -159,6 +189,14 @@ export function PickerBody() {
                 tabIndex={-1}
                 aria-selected={sel() === i()}
                 title={row.description ? `${row.label}\n${row.description}` : row.label}
+                aria-label={
+                  row.open === undefined
+                    ? undefined
+                    : `${row.label}, ${row.description}, ${row.open ? "open" : "closed"}`
+                }
+                style={
+                  row.depth ? { "padding-left": `calc(var(--sp-5) + ${row.depth * 16}px)` } : {}
+                }
                 data-i={i()}
                 onPointerMove={() => !row.disabled && sel() !== i() && setSel(i())}
                 onPointerDown={(e) => {
@@ -166,6 +204,9 @@ export function PickerBody() {
                   accept(i());
                 }}
               >
+                <Show when={row.open !== undefined}>
+                  <Icon name="chevron" size={12} class={row.open ? "" : "rot"} />
+                </Show>
                 <Show when={row.file}>{(p) => <FileIcon kind={fileKind(p())} />}</Show>
                 <Show when={row.icon}>{(ic) => <Icon name={ic()} size={14} />}</Show>
                 <Label text={row.label} hits={row.hits} />

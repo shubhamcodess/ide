@@ -545,6 +545,32 @@ async fn how_a_branch_stands_with_the_server() {
     assert_eq!(call(&k, "git.fetch", quiet).await["updated"], 0);
     assert_eq!(call(&k, "git.fetch", at(&one)).await["updated"], 1);
 
+    // A narrow clone knows one branch; all of them come when they are asked for,
+    // and a server that is gone does not stand in the way.
+    git(&base, &["clone", "-q", "--single-branch", &url, "narrow"]);
+    git(&two, &["push", "-q", "origin", "HEAD:refs/heads/team/far"]);
+    let narrow = base.join("narrow");
+    git(
+        &narrow,
+        &["remote", "add", "fork", "file:///nowhere/at/all.git"],
+    );
+    let got = call(
+        &k,
+        "git.fetch",
+        json!({ "root": root(&narrow), "all": true }),
+    )
+    .await;
+    assert_eq!(got["missed"], json!(["fork"]));
+    let all = call(&k, "git.branches", at(&narrow)).await;
+    assert!(
+        all["remote"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["name"] == "origin/team/far"),
+        "{all}"
+    );
+
     // A folder nobody trusts yet may name a program: not run by the app itself.
     git(&one, &["config", "core.sshCommand", "never-run-this"]);
     let said = err(

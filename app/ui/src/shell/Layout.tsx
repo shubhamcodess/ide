@@ -56,6 +56,7 @@ import { areaOfFile } from "../editor/areas";
 import { isLibrary } from "../editor/library";
 import { dirtyFiles, goneFiles } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
+import { noPicking } from "../kit/Grip";
 import { Icon } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { fileKind } from "../views/fileKinds";
@@ -257,7 +258,15 @@ function Gutter(props: { split: SplitNode; a: number; b: number }) {
     const now = row() ? e.clientX : e.clientY;
     resize(props.split.id, props.a, props.b, was, now - from);
   };
-  return <div class={`gutter dir-${props.split.dir}`} onPointerDown={down} onPointerMove={move} />;
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: an edge to drag, no place for the keyboard
+    <div
+      class={`gutter dir-${props.split.dir}`}
+      onMouseDown={noPicking}
+      onPointerDown={down}
+      onPointerMove={move}
+    />
+  );
 }
 
 export function StackView(props: { stack: StackNode; ws: Workspace }) {

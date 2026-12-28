@@ -71,6 +71,7 @@ import { followTeams, partOf, teamOf } from "../core/swarm";
 import { copyText } from "../editor/gitActions";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
+import { keepPlace } from "../kit/keepPlace";
 import { keyWords } from "../shell/RunPanel";
 import { Sessions, StateSign } from "./agentList";
 import { AgentMark } from "./agentMark";
@@ -426,6 +427,8 @@ function Open(props: { s: Session; at: number }) {
   const changed = () => files().length > 0 && !shownAside(s().chat, "changes");
   /** Where it stood last: only one's own way up ends the following. */
   let top = 0;
+  /** The text one reads, held while the panel gets wider or narrower. */
+  let held: ReturnType<typeof keepPlace> | undefined;
   /** The message that was gone to, however far up. */
   const [reach, setReach] = createSignal<number>();
   const toEnd = () => {
@@ -457,7 +460,10 @@ function Open(props: { s: Session; at: number }) {
   );
   onMount(() => {
     if (!list) return;
+    const place = keepPlace(list);
+    held = place;
     const watch = new ResizeObserver(() => {
+      place.resized(!end());
       // Steps can go away: then there may be nothing to scroll to.
       if (list && list.scrollHeight - list.clientHeight < 24) setEnd(true);
       if (end()) toEnd();
@@ -465,7 +471,10 @@ function Open(props: { s: Session; at: number }) {
     });
     watch.observe(list);
     for (const x of list.children) watch.observe(x);
-    onCleanup(() => watch.disconnect());
+    onCleanup(() => {
+      watch.disconnect();
+      place.stop();
+    });
   });
   const more = (e: MouseEvent & { currentTarget: HTMLElement }) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -595,6 +604,7 @@ function Open(props: { s: Session; at: number }) {
             if (el.scrollHeight - el.scrollTop - el.clientHeight < 24) setEnd(true);
             else if (el.scrollTop < top - 1) setEnd(false);
             top = el.scrollTop;
+            held?.scrolled();
           }}
         >
           <div class="agent-column">

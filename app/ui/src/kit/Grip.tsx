@@ -28,6 +28,15 @@ export function remembered<T extends number | boolean>(key: string, normally: T)
   ] as const;
 }
 
+/**
+ * For what is dragged: else WebKit begins to select the words beside it, and
+ * scrolls them when the pointer leaves the window. Holding the pointer does not stop that.
+ */
+export function noPicking(e: MouseEvent & { currentTarget: HTMLElement }) {
+  e.preventDefault();
+  if (e.currentTarget.tabIndex >= 0) e.currentTarget.focus({ preventScroll: true });
+}
+
 /** `grows` is the way to drag to make it wider: a pane on the right grows to the left. */
 export function Grip(props: {
   label: string;
@@ -57,6 +66,7 @@ export function Grip(props: {
       aria-valuemin={props.min}
       aria-valuemax={props.max}
       tabIndex={0}
+      onMouseDown={noPicking}
       onPointerDown={(e) => {
         from = e.clientX;
         size = Math.min(props.size, props.seen?.() || props.size);

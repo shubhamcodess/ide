@@ -1,11 +1,13 @@
 /** Branches (U4): switch, make, rename and delete, from one list you type into. */
+import { createSignal } from "solid-js";
 import { Told } from "../core/access";
 import type { RepoState } from "../core/estate";
 import { ago } from "../core/estate";
 import { openView, ws } from "../core/layout";
 import { notify } from "../core/notify";
-import { match, openPicker, type PickItem } from "../core/palette";
+import { match, matchWords, openPicker, type PickItem } from "../core/palette";
 import { call } from "../core/rpc";
+import { folders } from "./branchTree";
 import { headOf } from "./compare";
 import {
   activeFile,
@@ -399,23 +401,199 @@ export async function deleteBranch(root: string, name: string) {
   await go(false);
 }
 
+/** Folders one opened or closed, by repository, while the app runs. */
+const folded = new Map<string, boolean>();
+/** So many of one folder or place; the rest is found by typing. */
+const MOST = 200;
+/** With more than this, folders begin closed. */
+const FEW = 20;
+
+type Ref = { name: string; date: string; here?: Local };
+/** The branches of one place: here, or a server. */
+export interface Place {
+  id: string;
+  label: string;
+  refs: Ref[];
+}
+/** Here first, then each server with everything it has. */
+export function placesOf(b: Branches): Place[] {
+  const places: Place[] = [
+    { id: "", label: "Local", refs: b.local.map((x) => ({ name: x.name, date: x.date, here: x })) },
+  ];
+  for (const r of b.remote) {
+    const cut = r.name.indexOf("/");
+    const id = r.name.slice(0, cut);
+    const name = r.name.slice(cut + 1);
+    let at = places.find((p) => p.id === id);
+    if (!at) {
+      at = { id, label: id, refs: [] };
+      places.push(at);
+    }
+    const here = b.local.find((x) => x.upstream === r.name) ?? b.local.find((x) => x.name === name);
+    at.refs.push({ name, date: r.date, here });
+  }
+  return places;
+}
+
+const standsAs = (r: Ref, local: boolean) => {
+  const x = r.here;
+  const where = x?.current ? "current" : x?.worktree ? `open in ${short(x.worktree)}` : "";
+  return [
+    where || (!local && x ? "also here" : ""),
+    local && x?.ahead ? `↑${x.ahead}` : "",
+    local && x?.behind ? `↓${x.behind}` : "",
+    local && x?.upstream_gone ? "gone from the remote" : "",
+    ago(r.date),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+};
+
+/** The rows of all places: folders while nothing is typed, else what holds the words. */
+export function branchRows(
+  places: Place[],
+  q: string,
+  isOpen: (key: string, first: boolean) => boolean,
+  fold: (key: string, open: boolean) => void,
+  go: (name: string) => void,
+): PickItem[] {
+  const row = (p: Place, r: Ref): PickItem => ({
+    id: `${p.id}/${r.name}`,
+    label: r.name,
+    description: standsAs(r, !p.id),
+    icon: r.here?.current ? "check" : p.id ? "server" : "branch",
+    disabled: !!r.here && (r.here.current || !!r.here.worktree),
+    // What is here already is taken from here, not made once more.
+    run: () => go(r.here?.name ?? (p.id ? `${p.id}/${r.name}` : r.name)),
+  });
+  const rest = (p: Place, key: string, n: number, more: Partial<PickItem>): PickItem[] =>
+    n > 0
+      ? [
+          {
+            id: `+more:${p.id}:${key}`,
+            label: `${n} more, type to find them`,
+            disabled: true,
+            run: () => {},
+            ...more,
+          },
+        ]
+      : [];
+  if (q.trim()) {
+    const found = (by: typeof match) =>
+      places.flatMap((p) => {
+        const all = p.refs
+          .flatMap((r) => {
+            const m = by(q.trim(), r.name);
+            return m ? [{ r, m }] : [];
+          })
+          .sort((a, b) => b.m.score - a.m.score);
+        return [
+          ...all.slice(0, MOST).map(({ r, m }) => ({ ...row(p, r), hits: m.hits, group: p.label })),
+          ...rest(p, "", all.length - MOST, { group: p.label }),
+        ];
+      });
+    const exact = found(matchWords);
+    return exact.length ? exact : found(match);
+  }
+  return places.flatMap((p) => {
+    const top = isOpen(p.id, true);
+    const head: PickItem = {
+      id: `+place:${p.id}`,
+      label: p.label,
+      description: `${p.refs.length}${p.id ? " on the server" : ""}`,
+      group: "Branches",
+      depth: 0,
+      open: top,
+      stay: true,
+      run: () => fold(p.id, !top),
+    };
+    if (!top) return [head];
+    const few = p.refs.length <= FEW;
+    const at = p.refs.find((r) => r.here?.current)?.name ?? "";
+    const seen = new Map<string, number>();
+    const out: PickItem[] = [];
+    const end = (key: string) =>
+      out.push(
+        ...rest(p, key, (seen.get(key) ?? 0) - MOST, {
+          group: "Branches",
+          depth: key ? key.split("/").length + 1 : 1,
+        }),
+      );
+    for (const x of folders(p.refs, (k) => isOpen(`${p.id}:${k}`, few || at.startsWith(`${k}/`)))) {
+      const depth = x.depth + 1;
+      if (x.item) {
+        const within = x.key.slice(0, x.key.length - x.label.length);
+        const n = (seen.get(within) ?? 0) + 1;
+        seen.set(within, n);
+        if (n > MOST) continue;
+        out.push({ ...row(p, x.item), label: x.label, depth, group: "Branches" });
+      } else {
+        out.push({
+          id: `+dir:${p.id}:${x.key}`,
+          label: x.label,
+          description: `${x.count}`,
+          icon: "folder",
+          group: "Branches",
+          depth,
+          open: !!x.open,
+          stay: true,
+          run: () => fold(`${p.id}:${x.key}`, !x.open),
+        });
+      }
+    }
+    for (const key of seen.keys()) if ((seen.get(key) ?? 0) > MOST) end(key);
+    return [head, ...out];
+  });
+}
+
 export async function openBranches(root: string) {
-  let b: Branches;
+  const read = () => call<Branches>("git.branches", { root });
+  let first: Branches;
   try {
-    b = await call<Branches>("git.branches", { root });
+    first = await read();
   } catch (e) {
     notify({ kind: "error", text: said(e) });
     return;
   }
-  const here = b.local.find((x) => x.current);
-  const mine = new Set(b.local.map((x) => x.name));
+  const [b, setB] = createSignal(first);
+  const [turn, setTurn] = createSignal(0);
+  const [asking, setAsking] = createSignal(false);
+  const [says, setSays] = createSignal("");
+  const places = () => placesOf(b());
+  const isOpen = (key: string, begin: boolean) => {
+    turn();
+    return folded.get(`${root}|${key}`) ?? begin;
+  };
+  const fold = (key: string, open: boolean) => {
+    folded.set(`${root}|${key}`, open);
+    setTurn((n) => n + 1);
+  };
+  const getAll = async () => {
+    if (asking()) return;
+    setAsking(true);
+    setSays("");
+    const { branchesNow } = await import("../core/gitSync");
+    const got = await branchesNow(root, () => void openBranches(root));
+    if (got) {
+      setB(await read().catch(() => b()));
+      const n = got.updated;
+      setSays(
+        got.missed?.length
+          ? `${got.missed.join(", ")} did not answer`
+          : n
+            ? `${n} ${n === 1 ? "branch" : "branches"} updated`
+            : "Up to date",
+      );
+    }
+    setAsking(false);
+  };
   const pickOne = (title: string, run: (name: string) => void) =>
     openPicker({
       title,
       placeholder: "Branch",
       items: (q) =>
-        b.local
-          .filter((x) => !x.current && !x.worktree && match(q, x.name))
+        b()
+          .local.filter((x) => !x.current && !x.worktree && match(q, x.name))
           .map((x) => ({
             id: x.name,
             label: x.name,
@@ -424,66 +602,66 @@ export async function openBranches(root: string) {
             run: () => run(x.name),
           })),
     });
-  const track = (x: Local) =>
-    [
-      x.current ? "current" : x.worktree ? `open in ${short(x.worktree)}` : "",
-      x.ahead ? `↑${x.ahead}` : "",
-      x.behind ? `↓${x.behind}` : "",
-      x.upstream_gone ? "gone from the remote" : "",
-      ago(x.date),
-    ]
-      .filter(Boolean)
-      .join(" · ");
+  const here = () => b().local.find((x) => x.current);
+  const actions = (): PickItem[] => {
+    const now = here();
+    return [
+      { id: "+new", label: "New branch…", icon: "plus", run: () => newBranch(root) },
+      { id: "+log", label: "Show the log", icon: "commit", run: () => openLog(root) },
+      { id: "+stashes", label: "Stashes…", icon: "layers", run: () => void openStashes(root) },
+      ...(now
+        ? [
+            {
+              id: "+rename",
+              label: "Rename the current branch…",
+              icon: "edit" as const,
+              run: () => renameBranch(root, now.name),
+            },
+          ]
+        : []),
+      ...(b().local.length > 1
+        ? [
+            {
+              id: "+delete",
+              label: "Delete a branch…",
+              icon: "trash" as const,
+              run: () => pickOne("Delete a branch", (n) => void deleteBranch(root, n)),
+            },
+          ]
+        : []),
+    ];
+  };
   openPicker({
     title: `Branches of ${short(root)}`,
-    placeholder: `On ${here?.name ?? "no branch"}. Type to find a branch or an action`,
+    placeholder: `On ${here()?.name ?? "no branch"}. Type to find a branch, here or on the server, or an action`,
+    asTyped: true,
+    says,
+    tools: [
+      {
+        label: "Fetch all",
+        title: "Get every branch from the server, and let go of those deleted there",
+        icon: "reload",
+        busy: asking,
+        run: () => void getAll(),
+      },
+    ],
     items: (q) => {
-      const actions: PickItem[] = [
-        { id: "+new", label: "New branch…", icon: "plus", run: () => newBranch(root) },
-        { id: "+log", label: "Show the log", icon: "commit", run: () => openLog(root) },
-      ];
-      actions.push({
-        id: "+stashes",
-        label: "Stashes…",
-        icon: "layers",
-        run: () => void openStashes(root),
+      const rows = branchRows(places(), q, isOpen, fold, (name) => switchBranch(root, name));
+      if (!q.trim()) return [...actions().map((a) => ({ ...a, group: "Actions" })), ...rows];
+      const can = actions().flatMap((a) => {
+        const m = matchWords(q.trim(), a.label);
+        return m ? [{ ...a, hits: m.hits, group: "Actions" }] : [];
       });
-      if (here)
-        actions.push({
-          id: "+rename",
-          label: "Rename the current branch…",
-          icon: "edit",
-          run: () => renameBranch(root, here.name),
-        });
-      if (b.local.length > 1)
-        actions.push({
-          id: "+delete",
-          label: "Delete a branch…",
-          icon: "trash",
-          run: () => pickOne("Delete a branch", (n) => void deleteBranch(root, n)),
-        });
-      const local = b.local.map((x) => ({
-        id: x.name,
-        label: x.name,
-        description: track(x),
-        icon: (x.current ? "check" : "branch") as "check" | "branch",
-        group: "Local",
-        disabled: x.current || !!x.worktree,
-        run: () => switchBranch(root, x.name),
-      }));
-      const remote = b.remote
-        .filter((x) => !mine.has(x.name.slice(x.name.indexOf("/") + 1)))
-        .map((x) => ({
-          id: x.name,
-          label: x.name,
-          description: ago(x.date),
-          icon: "server" as const,
-          group: "Remote",
-          run: () => switchBranch(root, x.name),
-        }));
-      return [...actions.map((a) => ({ ...a, group: "Actions" })), ...local, ...remote].filter(
-        (i) => match(q, i.label),
-      );
+      const ask: PickItem = {
+        id: "+ask",
+        label: asking() ? "Asking the server…" : "Not here? Fetch all and look again",
+        icon: "reload",
+        group: "Actions",
+        stay: true,
+        disabled: asking(),
+        run: () => void getAll(),
+      };
+      return [...rows, ...can, ask];
     },
   });
 }

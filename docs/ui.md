@@ -105,6 +105,9 @@ way a person would be, never as magic:
 - **The top bar** is two sides with the same share of the width and the search between them; nothing in it is placed
   freely, so nothing can lie on something else. A smaller window drops, in this order: the keys of Back and Forward,
   the repository beside the branch, the words of the search, Back and Forward. Names are cut before any button goes.
+- **Edges that are dragged** select no words, and a talk keeps the text one reads at its place while its width changes.
+- **Branches** are one list: *Local* and each server as places, `/` in names as folders, closed at first when there are
+  many. Typing looks through all of them by any words of the name. *Fetch all* stands beside its title.
 - **Context of a session** is one bar of all it can hold and a line for each part, the largest first: sign, name,
   tokens, share. A kind keeps its colour (MCP tools, messages, system tools, system prompt), the rest is grey. When it
   is compacted is chosen there. What is only available stands apart and has no share.

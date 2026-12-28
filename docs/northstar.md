@@ -2103,6 +2103,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-375 | What is said is cleaned and what is read is shortened by rule, not by a model; reading aloud is by a button under an answer, not while the answer comes (ADR-0128; product owner, 2026-12-28) | No tokens and no wait; the product owner wants a button, not a streaming voice |
 | D-376 | An agent at work has a sign of our own, a caret between brackets that does what the agent does, in place of a turning ring | Tells reading, editing, testing and running apart at a glance; only moves places and opacity |
 | D-377 | The top bar is two sides of equal share with the search between them, all in one row of the layout; when a session is compacted is chosen in its context panel too | A search placed freely in the middle came to lie on the branch in a small window; the panel is where one sees how full it is (product owner, 2026-12-28) |
+| D-378 | The branch list has folders for what is here and for each server, one search over all of it, and *Fetch all*, which gets every branch of every remote, also those a narrow clone does not follow | One finds a branch of a colleague without a terminal; a remote that is gone is named and does not stand in the way (product owner, 2026-12-28) |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
