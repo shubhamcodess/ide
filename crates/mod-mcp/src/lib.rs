@@ -261,6 +261,9 @@ impl McpModule {
         #[derive(Deserialize)]
         struct P {
             agent: String,
+            /// What kind of agent the account is of.
+            #[serde(default)]
+            kind: String,
             #[serde(default)]
             roots: Vec<PathBuf>,
         }
@@ -272,7 +275,7 @@ impl McpModule {
             .await?
             .into_iter()
             .map(|k| k.server)
-            .filter(|s| s.fits(&p.agent, &p.roots) && server::may(ctx, s).is_ok())
+            .filter(|s| s.fits(&p.agent, &p.kind, &p.roots) && server::may(ctx, s).is_ok())
             .map(|s| s.name)
             .collect();
         Ok(json!({ "servers": names }))

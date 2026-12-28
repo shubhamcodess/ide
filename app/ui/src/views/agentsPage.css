@@ -118,3 +118,10 @@
   color: var(--c-fg-2);
   font-size: var(--fs-2);
 }
+/* Where a lock or a choice takes too much room, it goes below the words. */
+.agents-line:has(> .pref-lock) {
+  flex-wrap: wrap;
+}
+.agents-line:has(> .pref-lock) > .grow {
+  flex: 1 1 220px;
+}

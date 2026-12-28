@@ -1,0 +1,16 @@
+/* For which agents, and where */
+.whom {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: start;
+}
+.whom-kind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-5);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}

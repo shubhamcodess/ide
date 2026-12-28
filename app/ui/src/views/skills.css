@@ -93,3 +93,18 @@
   margin-top: var(--sp-3);
   overflow: auto;
 }
+.skills-for {
+  margin-right: var(--sp-2);
+  max-width: 220px;
+}
+.skills-whom {
+  margin: var(--sp-4) 0;
+  padding: var(--sp-3) 0;
+  border-block: var(--line-w) solid var(--c-line);
+}
+.skills-whom > h4 {
+  margin: 0 0 var(--sp-2);
+}
+.skills-whom > p {
+  margin: var(--sp-2) 0 0;
+}

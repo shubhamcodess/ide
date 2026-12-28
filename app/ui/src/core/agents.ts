@@ -121,7 +121,7 @@ export const sessions = (): Session[] => inOrder(Object.values(state.chats));
 export const stepsOf = (id: string): Step[] | undefined => state.steps[id];
 export const current = (): Session | undefined => state.chats[chosen()];
 
-const under = (path: string, root: string) =>
+export const under = (path: string, root: string) =>
   path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`);
 /** Those of the open folder, of a project in it, or of what it lies in. */
 export const isHereRoot = (r: string) => {

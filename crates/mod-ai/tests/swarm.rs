@@ -129,6 +129,17 @@ async fn parts_are_done_apart_and_brought_in_by_the_person() {
     let skill = "---\nname: money\ndescription: Amounts\n---\nWhole cents.\n";
     write(&dir, ".claude/skills/money/SKILL.md", skill);
 
+    // It is asked of the one who does the part, not of the one who leads.
+    let whom = |a: &str| set(&k, "ai.skills.for.money", json!({ "agents": [a] }));
+    whom("kind:copilot");
+    let bad = json!({ "goal": "x", "parts": [vat.clone()] });
+    let (text, failed) = use_tool(&k, &chat, "propose_plan", bad).await;
+    assert!(
+        failed && text.contains("test has no skill `money`"),
+        "{text}"
+    );
+    whom("test");
+
     write(&dir, "notes.txt", "mine\n");
     let parts = json!([
         vat,

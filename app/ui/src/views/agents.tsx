@@ -282,7 +282,7 @@ function Page() {
         <ToList />
         <h2 class="truncate grow">{now()[0]}</h2>
         <Anew />
-        <ToSettings />
+        <ToSettings of={now()[0]} />
         <button
           type="button"
           class="icon-btn"
@@ -393,14 +393,16 @@ function Anew() {
 }
 
 /** The settings of the agents, without the list. */
-function ToSettings() {
+function ToSettings(props: { of?: string }) {
+  const part = () => (props.of === "Skills" || props.of === "MCP servers" ? props.of : "Agents");
+  const says = () => (part() === "Agents" ? "Agent settings" : `Settings of ${part()}`);
   return (
     <button
       type="button"
       class="icon-btn to-settings"
-      title="Agent settings"
-      aria-label="Agent settings"
-      onClick={() => openSettings("Agents")}
+      title={says()}
+      aria-label={says()}
+      onClick={() => openSettings(part())}
     >
       <Icon name="settings" size={15} />
     </button>

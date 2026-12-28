@@ -58,7 +58,7 @@ pub(crate) struct Server {
     pub(crate) headers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cwd: Option<PathBuf>,
-    /// Only for these accounts; all when empty.
+    /// Only for these accounts, or kinds as `kind:claude`; all when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) agents: Vec<String>,
     /// Only below these folders; everywhere when empty.
@@ -357,13 +357,10 @@ impl Server {
     }
 
     /// Whether a session gets it.
-    pub(crate) fn fits(&self, agent: &str, roots: &[PathBuf]) -> bool {
+    pub(crate) fn fits(&self, agent: &str, kind: &str, roots: &[PathBuf]) -> bool {
         !self.off
-            && (self.agents.is_empty() || self.agents.iter().any(|a| a == agent))
-            && (self.projects.is_empty()
-                || roots
-                    .iter()
-                    .any(|r| self.projects.iter().any(|p| r.starts_with(p))))
+            && plugin_sdk::reaches_agent(&self.agents, agent, kind)
+            && plugin_sdk::reaches_place(&self.projects, roots)
     }
 
     fn check(&self, plain: bool) -> Result<(), String> {
@@ -732,8 +729,8 @@ mod tests {
             projects: vec!["/w/a".into()],
             ..Server::default()
         };
-        assert!(s.fits("claude", &["/w/a/b".into()]));
-        assert!(!s.fits("claude", &["/w/ab".into()]));
-        assert!(!s.fits("copilot", &["/w/a".into()]));
+        assert!(s.fits("claude", "claude", &["/w/a/b".into()]));
+        assert!(!s.fits("claude", "claude", &["/w/ab".into()]));
+        assert!(!s.fits("copilot", "copilot", &["/w/a".into()]));
     }
 }

@@ -398,3 +398,122 @@ async fn a_panel_is_shown_changed_and_kept() {
     assert_eq!(panels[0]["parts"][0]["of"][0]["state"], "good");
     k.shutdown().await.unwrap();
 }
+
+/// Another account that is the same made-up program.
+fn account(base: &Path, id: &str, kind: &str) -> String {
+    format!(
+        "[settings.ai.agents.{id}]\nkind = \"{kind}\"\ncommand = [{}, \"acp\"]\nenv = {{ AI_TEST_LOG = {} }}\n",
+        toml_str(SERVER),
+        toml_str(&base.join("server.log").to_string_lossy()),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_skill_is_for_the_agents_and_places_chosen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let more = [
+        account(&base, "work", "copilot"),
+        account(&base, "mine", "codex"),
+    ]
+    .concat();
+    let log = policy(&base, 0, &more);
+    let dir = repo(&base, "shop");
+    for (name, words) in [("tickets", "Look at the board."), ("notes", "Note all.")] {
+        let t = text(name, &format!("About {name}"), words);
+        write(&dir, &format!("skills-kept/{name}.md"), &t);
+    }
+    let k = start(&base).await;
+    for name in ["tickets", "notes"] {
+        let t = std::fs::read_to_string(dir.join(format!("skills-kept/{name}.md"))).unwrap();
+        call(&k, "ai.skills.save", json!({ "text": t })).await;
+    }
+    let put = async |key: &str, value: Value| set(&k, key, value);
+    put(
+        "ai.skills.for.tickets",
+        json!({ "agents": ["kind:copilot"] }),
+    )
+    .await;
+    put(
+        "ai.skills.for.notes",
+        json!({ "projects": [base.join("other")] }),
+    )
+    .await;
+    put("ai.skills.always", json!(["tickets"])).await;
+
+    let open = async |agent: &str| {
+        let c = call(&k, "ai.chat.start", json!({ "agent": agent, "root": dir })).await;
+        c["chat"].as_str().unwrap().to_owned()
+    };
+    let say = async |chat: &str| {
+        let q = json!({ "chat": chat, "text": "hello", "wait": true });
+        call(&k, "ai.chat.send", q).await;
+        sent(&log)
+    };
+    // Told, always on and read by the one it is for; the other knows nothing of it.
+    let (work, mine) = (open("work").await, open("mine").await);
+    let s = say(&work).await;
+    assert!(
+        s.contains("- tickets: About") && s.contains("Look at the board."),
+        "{s}"
+    );
+    assert!(!s.contains("- notes:"), "{s}");
+    let s = say(&mine).await;
+    assert!(
+        !s.contains("tickets") && !s.contains("Look at the board."),
+        "{s}"
+    );
+    assert!(!read(&k, &work, "tickets").await.1);
+    let (t, failed) = read(&k, &mine, "tickets").await;
+    assert!(failed && !t.contains("Look at the board."), "{t}");
+
+    // The person's own word in a session goes before it.
+    let q = json!({ "chat": mine, "name": "tickets", "on": true });
+    call(&k, "ai.chat.lasting", q).await;
+    assert!(say(&mine).await.contains("Look at the board."));
+
+    // The page is told for whom, and what each account hears at the start.
+    let l = call(&k, "ai.skills.list", json!({ "roots": [dir] })).await;
+    let of = |id: &str| {
+        let r = l["room"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["agent"] == id);
+        r.unwrap()["letters"].as_u64().unwrap()
+    };
+    assert!(of("work") > of("mine"), "{}", l["room"]);
+    let t = l["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "tickets");
+    assert_eq!(t.unwrap()["for"], json!({ "agents": ["kind:copilot"] }));
+
+    // An entry nobody can read opens nothing.
+    put("ai.skills.for.tickets", json!({ "agents": "copilot" })).await;
+    assert!(read(&k, &work, "tickets").await.1);
+    // Fewer at the start, none of projects, none with programs.
+    put("ai.skills.for.tickets", json!({})).await;
+    put("ai.skills.at_start", json!(0)).await;
+    let s = say(&open("mine").await).await;
+    assert!(
+        !s.contains("- tickets:") && s.contains("`skills` lists all"),
+        "{s}"
+    );
+    let own = text("of-shop", "Of the shop", "Shop.");
+    write(&dir, ".agents/skills/of-shop/SKILL.md", &own);
+    write(&dir, ".agents/skills/of-shop/run.sh", "echo 1\n");
+    let shop = async || {
+        let l = all(&k, &dir).await;
+        l.iter()
+            .find(|s| s["name"] == "of-shop")
+            .map(|s| s["stands"].clone())
+    };
+    assert_eq!(shop().await, Some(json!("asks")));
+    put("ai.skills.programs", json!("never")).await;
+    assert_eq!(shop().await, Some(json!("barred")));
+    put("ai.skills.from_projects", json!(false)).await;
+    assert_eq!(shop().await, None);
+    k.shutdown().await.unwrap();
+}

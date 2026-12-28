@@ -252,6 +252,14 @@ fn env_of(v: &Value) -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
+/// The kind of an account, as `kind:…` names it; empty for one we do not know.
+pub(crate) fn kind_of(ctx: &ModuleContext, id: &str) -> &'static str {
+    agents(|k| ctx.setting(k))
+        .iter()
+        .find(|p| p.id == id)
+        .map_or("", |p| p.vendor.id())
+}
+
 /// Agent providers: one of each known vendor, changed and joined by the
 /// entries of `ai.agents`. Invalid entries are skipped with a warning.
 #[must_use]

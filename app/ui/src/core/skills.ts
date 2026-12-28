@@ -1,6 +1,7 @@
 /**
  * Skills (ADR-0118): tested ways to do a kind of work, from the projects and
- * the person's own. Every agent can use every skill that is on.
+ * the person's own. Every agent can use every skill that is on, unless it is
+ * for some agents or projects only (ADR-0129).
  */
 import { createSignal } from "solid-js";
 import { filePiece } from "./agentPieces";
@@ -13,6 +14,7 @@ import {
   openPage,
   setDraft,
   setTalkTick,
+  under,
 } from "./agents";
 import { type Piece, rootsOf, withPieces } from "./agentText";
 import { ws } from "./layout";
@@ -20,8 +22,9 @@ import { notify } from "./notify";
 import { lastPart } from "./places";
 import { locked, savePref } from "./prefs";
 import { call, subscribe } from "./rpc";
+import { type ForWhom, reaches } from "./whom";
 
-export type Stands = "on" | "off" | "asks" | "behind" | "elsewhere";
+export type Stands = "on" | "off" | "asks" | "barred" | "behind" | "elsewhere";
 export interface Skill {
   name: string;
   about: string;
@@ -39,22 +42,31 @@ export interface Skill {
   lasting?: boolean;
   /** The settings have it on in every session. */
   always?: boolean;
+  /** For which agents, and where; everyone and everywhere when nothing is named. */
+  for?: Partial<ForWhom>;
+}
+/** What an account is told of skills as a session starts. */
+export interface Room {
+  agent: string;
+  skills: number;
+  letters: number;
 }
 
 export const saidOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const [skills, setSkills] = createSignal<Skill[] | null>(null);
 const [lent, setLent] = createSignal(true);
+const [room, setRoom] = createSignal<Room[]>([]);
 const [trouble, setTrouble] = createSignal("");
 /** The one the page shows. */
 export const [shown, setShown] = createSignal("");
-export { lent, skills, trouble };
+export { lent, room, skills, trouble };
 
 /** The folders the page is about: the project one is in, and all that is open. */
 export const placesHere = () =>
   [...new Set([folderHere(), ws()?.root ?? ""])].filter(Boolean) as string[];
 
 const list = (roots: string[]) =>
-  call<{ skills: Skill[]; lent: boolean }>("ai.skills.list", { roots }, 30_000);
+  call<{ skills: Skill[]; lent: boolean; room?: Room[] }>("ai.skills.list", { roots }, 30_000);
 
 let turn = 0;
 export async function refresh() {
@@ -64,6 +76,7 @@ export async function refresh() {
     if (mine !== turn) return;
     setSkills(r.skills);
     setLent(r.lent);
+    setRoom(r.room ?? []);
     setTrouble("");
   } catch (e) {
     if (mine === turn) setTrouble(saidOf(e));
@@ -116,12 +129,34 @@ export const setAlways = (name: string, on: boolean) => {
   const now = (skills() ?? []).filter((s) => s.always && s.name !== name).map((s) => s.name);
   return savePref(ALWAYS, [...new Set(on ? [...now, name] : now)]).then(refresh);
 };
-/** Those that count for every message of a session: its own word goes before the settings. */
-export const lastingIn = (here: Record<string, boolean> = {}) =>
+/** Whether an account gets it when it works in these folders. */
+export const isFor = (s: Skill, a: { id: string; vendor: string }, roots: string[]) =>
+  reaches(s.for?.agents, a.id, a.vendor) &&
+  (!s.for?.projects?.length || roots.some((r) => s.for?.projects?.some((p) => under(r, p))));
+const FOR = "ai.skills.for";
+/** All that is said of one goes together, so that nothing of before is left over. */
+export const setFor = (name: string, to: ForWhom) =>
+  savePref(`${FOR}.${name}`, {
+    ...(to.agents.length && { agents: to.agents }),
+    ...(to.projects.length && { projects: to.projects }),
+  }).then(refresh);
+export const forLocked = (name: string) =>
+  locked().some((l) => l === FOR || l === `${FOR}.${name}` || l.startsWith(`${FOR}.${name}.`));
+
+/**
+ * Those that count for every message of a session: its own word goes before the
+ * settings, and before for whom one is.
+ */
+export const lastingIn = (
+  here: Record<string, boolean> = {},
+  a?: { id: string; vendor: string },
+  roots: string[] = [],
+) =>
   (skills() ?? []).filter(
     (s) =>
       s.stands === "on" &&
-      (locked().includes(ALWAYS) && s.always ? true : (here[s.name] ?? s.always)),
+      (locked().includes(ALWAYS) && s.always ? true : (here[s.name] ?? s.always)) &&
+      (here[s.name] === true || !a || isFor(s, a, roots)),
   );
 export const alwaysLocked = () => locked().includes(ALWAYS);
 

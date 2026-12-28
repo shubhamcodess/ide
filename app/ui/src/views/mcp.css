@@ -127,12 +127,6 @@
 .mcp-pair > :first-child {
   flex: 0 1 180px;
 }
-.mcp-for {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2) var(--sp-4);
-}
 .mcp-said {
   margin: 0;
   padding: var(--sp-2) var(--sp-5);

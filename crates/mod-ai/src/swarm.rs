@@ -760,11 +760,6 @@ impl Inner {
                 return Err("each part has a name, a title and a brief".to_owned());
             }
             let root = repository(&roots, g.folder.as_deref())?;
-            if let Some(n) = skills::unknown(ctx, vec![root.clone()], &g.skills).await {
-                return Err(format!(
-                    "there is no skill `{n}` for that folder; `skills` lists them"
-                ));
-            }
             // Where an account may not work, its copies are no way around it.
             if let Some(a) = &g.agent {
                 Self::may_work(ctx, a, &root)
@@ -776,6 +771,14 @@ impl Inner {
                 .who_for(ctx, chat, size, &root, g.agent.as_deref())
                 .await
                 .ok_or("no account may work in this folder")?;
+            // Skills are asked of the one who does the part, not of the one who leads.
+            let its = vec![root.clone()];
+            if let Some(n) = skills::unknown(ctx, &who.agent, its, &g.skills).await {
+                return Err(format!(
+                    "{} has no skill `{n}` for that folder; `skills` lists yours",
+                    who.agent
+                ));
+            }
             if let Some(m) = g.model.as_deref().filter(|m| !m.trim().is_empty()) {
                 let m = self.model_named(ctx, &who.agent, &root, m).await?;
                 who.want.insert("model".to_owned(), json!(m));
@@ -1087,9 +1090,24 @@ impl Inner {
             ));
         }
         text.push_str("\n\nCheck your work. At the end say in a few lines what you did, what you checked and what is open.");
-        let mut pieces: Vec<_> = p.skills.iter().map(|n| skills::picked(n)).collect();
+        let at = vec![dir.clone(), p.root.clone()];
+        let mut pieces = Vec::new();
+        for n in &p.skills {
+            // The person may have given the part to an agent this skill is not for.
+            let one = std::slice::from_ref(n);
+            if skills::unknown(ctx, &p.agent, at.clone(), one)
+                .await
+                .is_some()
+            {
+                text.push_str(&format!(
+                    "\n\nThe plan names the skill `{n}`, which you do not have: say so at the end."
+                ));
+            } else {
+                pieces.push(skills::picked(n));
+            }
+        }
         // One that went away since the plan was made: it is said, not passed over.
-        if let Err(e) = skills::fill(ctx, vec![dir.clone(), p.root.clone()], &mut pieces).await {
+        if let Err(e) = skills::fill(ctx, at, &mut pieces).await {
             pieces.clear();
             text.push_str(&format!(
                 "\n\nYou were to work by skills that cannot be read: {e}"

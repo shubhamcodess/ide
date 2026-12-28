@@ -20,7 +20,7 @@ pub fn canonical(p: &Path) -> PathBuf {
     ))
 }
 
-fn toml_str(s: &str) -> String {
+pub fn toml_str(s: &str) -> String {
     serde_json::to_string(s).unwrap()
 }
 
@@ -87,6 +87,12 @@ pub async fn call(k: &Kernel, cmd: &str, params: Value) -> Value {
         .invoke(cmd, params)
         .await
         .unwrap_or_else(|e| panic!("{cmd}: {e}"))
+}
+
+/// As the person sets it.
+pub fn set(k: &Kernel, key: &str, value: Value) {
+    let h = k.handle();
+    h.settings().write().unwrap().set_user(key, value).unwrap();
 }
 
 pub async fn err(k: &Kernel, cmd: &str, params: Value) -> String {

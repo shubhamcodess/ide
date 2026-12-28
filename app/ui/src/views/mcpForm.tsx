@@ -2,7 +2,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { Portal } from "solid-js/web";
-import { accounts, folderHere, loadAccounts } from "../core/agents";
+import { loadAccounts } from "../core/agents";
 import {
   connect,
   type Form,
@@ -20,10 +20,10 @@ import {
   WAY,
 } from "../core/mcp";
 import { call } from "../core/rpc";
+import type { ForWhom } from "../core/whom";
 import { Check, Row } from "../kit/FormRow";
 import { Icon } from "../kit/icons";
-import { Select } from "../kit/Select";
-import { AgentMark } from "./agentMark";
+import { Whom } from "./whom";
 
 type Read = NonNullable<Parameters<typeof formOf>[0]>;
 const KINDS: [Kind, string][] = [
@@ -82,57 +82,6 @@ function Pairs(props: {
       >
         Add {props.what}
       </button>
-    </div>
-  );
-}
-
-type ForWhom = Pick<Form, "agents" | "projects">;
-/** In which projects, and for which agents. */
-function Whom(props: { at: ForWhom; set: (w: Partial<ForWhom>) => void }) {
-  const here = () => folderHere();
-  return (
-    <div class="mcp-for">
-      <Select
-        label="In which projects"
-        value={props.at.projects.length ? "some" : "all"}
-        options={[
-          { value: "all", label: "Every project" },
-          {
-            value: "some",
-            label: props.at.projects.length
-              ? props.at.projects.map((p) => p.split(/[\\/]/).pop()).join(", ")
-              : `Only ${here().split(/[\\/]/).pop() || "this project"}`,
-          },
-        ]}
-        onChange={(v) =>
-          props.set({
-            projects:
-              v === "all" || !here() ? [] : props.at.projects.length ? props.at.projects : [here()],
-          })
-        }
-      />
-      <For each={accounts() ?? []}>
-        {(a) => (
-          <label class="run-check">
-            <input
-              type="checkbox"
-              checked={!props.at.agents.length || props.at.agents.includes(a.id)}
-              onChange={(e) => {
-                const all = (accounts() ?? []).map((x) => x.id);
-                const now = (props.at.agents.length ? props.at.agents : all).filter(
-                  (x) => x !== a.id,
-                );
-                const next = e.currentTarget.checked ? [...now, a.id] : now;
-                // None would mean all again: the last one stays.
-                if (!next.length) e.currentTarget.checked = true;
-                else props.set({ agents: next.length === all.length ? [] : next });
-              }}
-            />
-            <AgentMark agent={a.id} size={13} />
-            <span>{a.name}</span>
-          </label>
-        )}
-      </For>
     </div>
   );
 }
@@ -389,7 +338,7 @@ export function McpForm(props: { of?: Known; done: (name?: string) => void }) {
           when={!many()}
           fallback={
             <>
-              <Row label="For">
+              <Row label="For" hint="A kind of agent also counts for accounts you add later.">
                 <Whom at={f} set={(w) => set(w)} />
               </Row>
               <Show when={foot()} keyed>
@@ -474,7 +423,7 @@ export function McpForm(props: { of?: Known; done: (name?: string) => void }) {
               />
             </Row>
           </Show>
-          <Row label="For">
+          <Row label="For" hint="A kind of agent also counts for accounts you add later.">
             <Whom at={f} set={(w) => set(w)} />
           </Row>
           <Show when={!web()}>

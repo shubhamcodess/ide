@@ -11,11 +11,13 @@ import { call } from "../core/rpc";
 import {
   alwaysLocked,
   askForOne,
+  forLocked,
   lent,
   refresh,
   type Skill,
   saidOf,
   setAlways,
+  setFor,
   setOn,
   setShown,
   shown,
@@ -33,6 +35,7 @@ import { Rows } from "../kit/Rows";
 import { OnOff } from "./agentParts";
 import { bodyOf, SkillFiles } from "./skillFiles";
 import { Thing, ThingGroup, Things } from "./things";
+import { inWords, Whom } from "./whom";
 import "./agents.css";
 import "./kafka.css";
 import "./toolsPage.css";
@@ -97,9 +100,11 @@ const word = (s: Skill): [string, string] | null =>
     ? ["bad", s.problem]
     : s.stands === "asks"
       ? ["warn", "Has programs: look at it once before agents get it"]
-      : s.stands === "behind"
-        ? ["", "Not used: another one of this name goes first"]
-        : null;
+      : s.stands === "barred"
+        ? ["", "Not used: it has programs, and Settings, Skills lets none with programs be used"]
+        : s.stands === "behind"
+          ? ["", "Not used: another one of this name goes first"]
+          : null;
 
 export function Skills() {
   const [words, setWords] = createSignal("");
@@ -185,7 +190,7 @@ export function Skills() {
         </Show>
       }
       hint={[word(s())?.[1], s().about, tidy(s().dir)].filter(Boolean).join("\n")}
-      dim={s().stands === "off" || s().stands === "behind"}
+      dim={["off", "behind", "barred"].includes(s().stands)}
       chosen={shown() === s().dir}
       open={() => setShown(shown() === s().dir ? "" : s().dir)}
       remove={
@@ -199,6 +204,13 @@ export function Skills() {
           : (x, y, by) => openContextMenu(x, y, menu(s()), by ? { back: by } : undefined)
       }
     >
+      <Show when={switchable(s()) && inWords(s().for)}>
+        {(w) => (
+          <span class="meta truncate skills-for" title={w()}>
+            {w()}
+          </span>
+        )}
+      </Show>
       <Show when={s().always && s().stands === "on"}>
         <span class="meta" title="Counts for every message, in every session">
           Always on
@@ -315,7 +327,7 @@ export function Skills() {
                 </Show>
                 <ThingGroup
                   title="Yours"
-                  says="Every agent can use these, in every project."
+                  says="For every agent and project, unless you choose for whom."
                   count={own().length}
                   add={{ label: "New skill", run: anew, menu: true }}
                 >
@@ -498,6 +510,7 @@ function Detail(props: {
   // The list may have lost it a moment ago.
   const s = createMemo<Skill>((was) => props.s ?? was, props.s);
   const foreign = () => s().stands === "elsewhere";
+  const whom = () => ({ agents: s().for?.agents ?? [], projects: s().for?.projects ?? [] });
   return (
     <aside
       class="activity-detail mcp-detail"
@@ -554,6 +567,21 @@ function Detail(props: {
           It has programs: {s().programs.join(", ")}. Read them first. An agent that runs one still
           asks as for any command.
         </p>
+      </Show>
+      <Show when={!foreign() && s().stands !== "behind"}>
+        <section class="skills-whom" aria-label={`Who gets ${s().name}`}>
+          <h4>For</h4>
+          <Whom
+            at={whom()}
+            off={forLocked(s().name)}
+            set={(w) => void setFor(s().name, { ...whom(), ...w })}
+          />
+          <p class="meta">
+            {forLocked(s().name)
+              ? "Your organisation decides this."
+              : "Pick it for a message, or switch it on in a session, and that agent gets it all the same."}
+          </p>
+        </section>
       </Show>
       <SkillFiles dir={s().dir} files={s().files} programs={s().programs} sum={s().sum} />
     </aside>

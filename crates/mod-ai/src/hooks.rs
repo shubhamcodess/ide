@@ -76,7 +76,7 @@ pub(crate) struct Hook {
     /// For the agent.
     #[serde(default)]
     text: String,
-    /// Only for these accounts.
+    /// Only for these accounts, or kinds as `kind:claude`.
     #[serde(default)]
     agents: Vec<String>,
     #[serde(default)]
@@ -176,6 +176,10 @@ pub(crate) fn of(ctx: &ModuleContext, on: On, agent: &str) -> Vec<Hook> {
     let Some(Value::Array(list)) = ctx.setting(HOOKS) else {
         return Vec::new();
     };
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let kind = crate::providers::kind_of(ctx, agent);
     list.into_iter()
         .filter_map(|v| match serde_json::from_value::<Hook>(v) {
             Ok(h) => Some(h),
@@ -185,7 +189,7 @@ pub(crate) fn of(ctx: &ModuleContext, on: On, agent: &str) -> Vec<Hook> {
             }
         })
         .filter(|h| h.on == on && !h.off)
-        .filter(|h| h.agents.is_empty() || h.agents.iter().any(|a| a == agent))
+        .filter(|h| plugin_sdk::reaches_agent(&h.agents, agent, kind))
         .collect()
 }
 

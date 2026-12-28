@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 9, 0);
+pub const API_VERSION: Version = Version::new(1, 10, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +389,47 @@ impl Attribution {
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
     }
+}
+
+/// For which agents something of the person is, and where (ADR-0129): the same
+/// for skills, MCP servers, hooks and all that comes after them. Nothing named
+/// is everyone and everywhere. Since API 1.10.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Audience {
+    /// Accounts by their id, or all of a kind as `kind:claude`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<String>,
+    /// Folders; what is below them counts as well.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<std::path::PathBuf>,
+}
+
+impl Audience {
+    /// Whether it is for this account of this kind, at work in these folders.
+    #[must_use]
+    pub fn reaches(&self, agent: &str, kind: &str, roots: &[std::path::PathBuf]) -> bool {
+        reaches_agent(&self.agents, agent, kind) && reaches_place(&self.projects, roots)
+    }
+}
+
+/// Whether a list of accounts and kinds has this account.
+#[must_use]
+pub fn reaches_agent(agents: &[String], agent: &str, kind: &str) -> bool {
+    agents.is_empty()
+        || agents.iter().any(|a| match a.strip_prefix("kind:") {
+            Some(k) => !kind.is_empty() && k == kind,
+            None => a == agent,
+        })
+}
+
+/// Whether one of the folders is in a list of places.
+#[must_use]
+pub fn reaches_place(projects: &[std::path::PathBuf], roots: &[std::path::PathBuf]) -> bool {
+    projects.is_empty()
+        || roots
+            .iter()
+            .any(|r| projects.iter().any(|p| r.starts_with(p)))
 }
 
 /// Host-side plumbing for attributions and nested calls. Hosts run every
@@ -959,6 +1000,23 @@ pub trait Module: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_audience_is_all_kinds_or_single_accounts() {
+        let to = |a: &[&str], p: &[&str]| Audience {
+            agents: a.iter().map(|s| (*s).to_owned()).collect(),
+            projects: p.iter().map(Into::into).collect(),
+        };
+        let shop = [std::path::PathBuf::from("/w/shop/api")];
+        assert!(to(&[], &[]).reaches("work", "claude", &shop));
+        assert!(to(&["kind:claude"], &["/w/shop"]).reaches("work", "claude", &shop));
+        assert!(!to(&["kind:claude"], &[]).reaches("claude", "copilot", &shop));
+        assert!(to(&["work"], &[]).reaches("work", "claude", &shop));
+        assert!(!to(&["claude"], &[]).reaches("work", "claude", &shop));
+        assert!(!to(&[], &["/w/sho"]).reaches("work", "claude", &shop));
+        // Who is of no kind we know is none of them.
+        assert!(!to(&["kind:"], &[]).reaches("outside", "", &shop));
+    }
 
     #[test]
     fn manifest_parses_and_checks_compatibility() {

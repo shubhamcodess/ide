@@ -741,7 +741,14 @@ impl Lent<'_> {
             ));
         }
         if tool.group == crate::skills::GROUP && tool.need == Need::Free {
-            return crate::skills::tool(self.ctx, &self.who.roots, tool.name, &args).await;
+            return crate::skills::tool(
+                self.ctx,
+                &self.who.agent,
+                &self.who.roots,
+                tool.name,
+                &args,
+            )
+            .await;
         }
         let mut attribution = Attribution::new(&self.who.agent, self.who.chat.as_deref());
         if !attribution.is_valid() {
@@ -900,7 +907,14 @@ impl Lent<'_> {
             self.asks.logs.told(self.ctx);
         }
         if tool.group == crate::skills::GROUP {
-            return crate::skills::tool(self.ctx, &self.who.roots, tool.name, &args).await;
+            return crate::skills::tool(
+                self.ctx,
+                &self.who.agent,
+                &self.who.roots,
+                tool.name,
+                &args,
+            )
+            .await;
         }
         work.run(tool.name, at.as_ref(), asked).await
     }
@@ -1097,7 +1111,8 @@ pub(crate) fn in_short(ctx: &ModuleContext) -> bool {
 
 /// Which of them a session gets.
 pub(crate) async fn wanted(ctx: &ModuleContext, agent: &str, roots: &[PathBuf]) -> Vec<String> {
-    let ask = json!({ "agent": agent, "roots": roots });
+    let kind = crate::providers::kind_of(ctx, agent);
+    let ask = json!({ "agent": agent, "kind": kind, "roots": roots });
     match ctx.invoke("mcp.handed", ask).await {
         Ok(v) => serde_json::from_value(v["servers"].clone()).unwrap_or_default(),
         Err(e) => {

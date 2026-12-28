@@ -1243,7 +1243,15 @@ impl Agent {
         // What only answers a question of the app has no tools to read one.
         let (skills, news, lasting) = match roots {
             Some((r, here, commands)) => {
-                crate::skills::told(&self.shared.ctx, self.vendor, r, &here, &commands).await
+                crate::skills::told(
+                    &self.shared.ctx,
+                    &self.shared.agent,
+                    self.vendor,
+                    r,
+                    &here,
+                    &commands,
+                )
+                .await
             }
             None => (String::new(), String::new(), Vec::new()),
         };

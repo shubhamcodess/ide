@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-use plugin_sdk::{ModuleContext, PluginError};
+use plugin_sdk::{Audience, ModuleContext, PluginError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use yaml_rust2::{Yaml, YamlLoader};
@@ -22,6 +22,15 @@ pub(crate) const GROUP: &str = "skills";
 const OFF: &str = "ai.skills.off";
 /// Names of skills that count for every message (ADR-0123).
 const ALWAYS: &str = "ai.skills.always";
+/// For whom a skill is, by its name; all others are for every agent (ADR-0129).
+const FOR: &str = "ai.skills.for";
+/// Whether those of projects are read, and those of other tools shown.
+const PROJECTS: &str = "ai.skills.from_projects";
+const OTHERS: &str = "ai.skills.from_tools";
+/// `ask` once for each skill with programs, or `never` use one.
+const PROGRAMS: &str = "ai.skills.programs";
+/// How many are told with their purpose at the start.
+const AT_START: &str = "ai.skills.at_start";
 const CHANGED: &str = "ai.skills.changed";
 const FILE: &str = "SKILL.md";
 /// What the person agreed to: the sums of contents.
@@ -101,7 +110,7 @@ const MOST_BYTES: u64 = 20 * 1024 * 1024;
 const MOST_TEXT: u64 = 256 * 1024;
 /// A reminder goes with every message, so it is short.
 const REMINDS: usize = 300;
-/// So many are told with their purpose; the rest is found with the tool.
+/// So many are told with their purpose unless the settings say another number; the rest is found with the tool.
 const TOLD: usize = 60;
 /// How much of what a skill says about itself is told at the start.
 const ABOUT: usize = 200;
@@ -153,6 +162,8 @@ pub(crate) enum Stands {
     Off,
     /// It has programs the person has not agreed to, in just this form.
     Asks,
+    /// It has programs, and the settings use none with programs.
+    Barred,
     /// Another one with the same name goes before it.
     Behind,
     /// It is only in another tool.
@@ -181,6 +192,9 @@ pub(crate) struct Skill {
     lasting: bool,
     /// The settings have it on in every session.
     always: bool,
+    /// For which agents, and where.
+    #[serde(rename = "for")]
+    whom: Audience,
 }
 
 /// The head of a `SKILL.md` and the words below it.
@@ -335,6 +349,7 @@ fn read(dir: &Path, from: From, of: &'static str, root: Option<&Path>) -> Option
         stands: Stands::On,
         lasting: false,
         always: false,
+        whom: Audience::default(),
     };
     let done = (|| {
         if size > MOST_TEXT {
@@ -444,7 +459,7 @@ fn agree(ctx: &ModuleContext, sum: &str) -> R<()> {
 }
 
 /// Gives each its standing: projects before one's own, in the order given.
-fn settle(all: &mut [Skill], off: &[String], agreed: &Agreed) {
+fn settle(all: &mut [Skill], off: &[String], agreed: &Agreed, never: bool) {
     let mut taken: Vec<String> = Vec::new();
     for s in all {
         s.stands = if s.from == From::Tool {
@@ -455,6 +470,8 @@ fn settle(all: &mut [Skill], off: &[String], agreed: &Agreed) {
             taken.push(s.name.clone());
             if off.contains(&s.name) {
                 Stands::Off
+            } else if never && !s.programs.is_empty() && s.from != From::Ide {
+                Stands::Barred
             } else if !s.programs.is_empty() && !agreed.sums.contains(&s.sum) {
                 Stands::Asks
             } else {
@@ -486,7 +503,13 @@ fn with_inner(roots: &[PathBuf]) -> Vec<PathBuf> {
 /// The skills for sessions in these folders; with `others` those of other tools too.
 fn find(ctx: &ModuleContext, roots: &[PathBuf], others: bool) -> Vec<Skill> {
     let mut all = Vec::new();
-    for root in with_inner(roots) {
+    let said = |key: &str| ctx.setting(key).and_then(|v| v.as_bool()).unwrap_or(true);
+    let places = if said(PROJECTS) {
+        with_inner(roots)
+    } else {
+        Vec::new()
+    };
+    for root in places {
         for at in PROJECT {
             all_in(&root.join(at), From::Project, "", Some(&root), &mut all);
         }
@@ -499,7 +522,7 @@ fn find(ctx: &ModuleContext, roots: &[PathBuf], others: bool) -> Vec<Skill> {
         // A stray folder there is none of ours.
         all.retain(|s| s.from != From::Ide || OURS.iter().any(|(n, _)| *n == s.name));
     }
-    if let Some(home) = crate::reach::user_home().filter(|_| others) {
+    if let Some(home) = crate::reach::user_home().filter(|_| others && said(OTHERS)) {
         for (of, at) in TOOLS {
             all_in(&home.join(at), From::Tool, of, None, &mut all);
         }
@@ -508,15 +531,56 @@ fn find(ctx: &ModuleContext, roots: &[PathBuf], others: bool) -> Vec<Skill> {
         .setting(OFF)
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
-    settle(&mut all, &off, &agreed(ctx));
+    let never = ctx.setting(PROGRAMS).is_some_and(|v| v == "never");
+    settle(&mut all, &off, &agreed(ctx), never);
+    let whom = audiences(ctx);
     let always: Vec<String> = ctx
         .setting(ALWAYS)
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
     for s in &mut all {
         s.always = always.contains(&s.name);
+        if s.from != From::Tool
+            && let Some(to) = whom.get(&s.name)
+        {
+            s.whom = to.clone();
+        }
     }
     all
+}
+
+/// One entry that cannot be read is for nobody rather than for everyone.
+fn audiences(ctx: &ModuleContext) -> BTreeMap<String, Audience> {
+    let Some(Value::Object(map)) = ctx.setting(FOR) else {
+        return BTreeMap::new();
+    };
+    map.into_iter()
+        .map(|(name, v)| {
+            let to = serde_json::from_value(v).unwrap_or_else(|e| {
+                tracing::warn!(skill = %name, error = %e, "for whom a skill is cannot be read");
+                Audience {
+                    agents: vec!["kind:".to_owned()],
+                    ..Audience::default()
+                }
+            });
+            (name, to)
+        })
+        .collect()
+}
+
+/// Those that this agent may have in these folders.
+async fn found_for(ctx: &ModuleContext, agent: &str, roots: Vec<PathBuf>) -> Vec<Skill> {
+    let kind = crate::providers::kind_of(ctx, agent);
+    let mut all = found(ctx, roots.clone(), false).await;
+    all.retain(|s| s.whom.reaches(agent, kind, &roots));
+    all
+}
+
+fn at_start(ctx: &ModuleContext) -> usize {
+    ctx.setting(AT_START)
+        .and_then(|v| v.as_u64())
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(TOLD)
 }
 
 /// Finds them off the threads that answer: it reads many small files.
@@ -616,6 +680,7 @@ fn has_itself(s: &Skill, commands: &[Value]) -> bool {
 /// that are on for every message.
 pub(crate) async fn told(
     ctx: &ModuleContext,
+    agent: &str,
     vendor: Vendor,
     roots: Vec<PathBuf>,
     here: &BTreeMap<String, bool>,
@@ -625,16 +690,55 @@ pub(crate) async fn told(
         return (String::new(), String::new(), Vec::new());
     }
     let first = roots.first().cloned().unwrap_or_default();
-    let mut all = found(ctx, roots, false).await;
+    let kind = crate::providers::kind_of(ctx, agent);
+    let mut all = found(ctx, roots.clone(), false).await;
+    // What the person switched on in this session they gave to this agent.
+    all.retain(|s| here.get(&s.name) == Some(&true) || s.whom.reaches(agent, kind, &roots));
     let on = lasting(&all, here, ctx.setting_locked(ALWAYS));
-    all.retain(|s| {
-        !finds(vendor)
-            .iter()
-            .any(|p| s.dir.starts_with(first.join(p)))
-    });
-    let whole = lines(&all, TOLD);
+    all.retain(|s| s.whom.reaches(agent, kind, &roots));
+    all.retain(|s| !finds_itself(s, vendor, &first));
+    let most = at_start(ctx);
+    let whole = lines(&all, most);
     all.retain(|s| !has_itself(s, commands));
-    (whole, lines(&all, TOLD), on)
+    (whole, lines(&all, most), on)
+}
+
+fn finds_itself(s: &Skill, vendor: Vendor, first: &Path) -> bool {
+    finds(vendor)
+        .iter()
+        .any(|p| s.dir.starts_with(first.join(p)))
+}
+
+/// What each account is told at the start of a session in these folders: how
+/// many skills, and how many letters that takes.
+fn room(ctx: &ModuleContext, all: &[Skill], roots: &[PathBuf]) -> Vec<Value> {
+    let first = roots.first().cloned().unwrap_or_default();
+    let locked = ctx.setting_locked(ALWAYS);
+    crate::providers::agents(|k| ctx.setting(k))
+        .iter()
+        .map(|p| {
+            let its: Vec<Skill> = all
+                .iter()
+                .filter(|s| s.whom.reaches(&p.id, p.vendor.id(), roots))
+                .cloned()
+                .collect();
+            let whole: usize = lasting(&its, &BTreeMap::new(), locked)
+                .iter()
+                .map(|l| l.text.chars().count())
+                .sum();
+            let its: Vec<Skill> = its
+                .into_iter()
+                .filter(|s| s.stands == Stands::On && !finds_itself(s, p.vendor, &first))
+                .collect();
+            let list = lines(&its, at_start(ctx));
+            let told = if list.is_empty() {
+                0
+            } else {
+                words(&list).chars().count()
+            };
+            json!({ "agent": p.id, "skills": its.len(), "letters": told + whole })
+        })
+        .collect()
 }
 
 fn lines(all: &[Skill], most: usize) -> String {
@@ -716,6 +820,7 @@ fn whole(s: &Skill) -> Result<String, String> {
 /// The tools `skills` and `skill_read`.
 pub(crate) async fn tool(
     ctx: &ModuleContext,
+    agent: &str,
     roots: &[PathBuf],
     name: &str,
     args: &serde_json::Map<String, Value>,
@@ -730,7 +835,7 @@ pub(crate) async fn tool(
             args.get("files"),
         );
     }
-    let all = found(ctx, roots.to_vec(), false).await;
+    let all = found_for(ctx, agent, roots.to_vec()).await;
     if name == "skills" {
         let list = lines(&all, usize::MAX);
         return Ok(if list.is_empty() {
@@ -749,6 +854,12 @@ pub(crate) async fn tool(
         Stands::Asks => {
             return Err(format!(
                 "`{}` has programs the person has not agreed to yet; they can do so on the page Skills",
+                s.name
+            ));
+        }
+        Stands::Barred => {
+            return Err(format!(
+                "`{}` has programs, and the settings let no skill with programs be used",
                 s.name
             ));
         }
@@ -779,6 +890,12 @@ pub(crate) async fn fill(ctx: &ModuleContext, roots: Vec<PathBuf>, pieces: &mut 
                 s.name
             )));
         }
+        if s.stands == Stands::Barred {
+            return Err(fail(format!(
+                "`{}` has programs, and the settings let no skill with programs be used",
+                s.name
+            )));
+        }
         p.text = whole(s).map_err(fail)?;
         if let Some(at) = &mut p.at {
             at.path = s.dir.join(FILE).to_string_lossy().into_owned();
@@ -787,16 +904,17 @@ pub(crate) async fn fill(ctx: &ModuleContext, roots: Vec<PathBuf>, pieces: &mut 
     Ok(())
 }
 
-/// Which of these there are not, for one who names them.
+/// Which of these this agent does not have, for one who names them.
 pub(crate) async fn unknown(
     ctx: &ModuleContext,
+    agent: &str,
     roots: Vec<PathBuf>,
     names: &[String],
 ) -> Option<String> {
     if names.is_empty() {
         return None;
     }
-    let all = found(ctx, roots, false).await;
+    let all = found_for(ctx, agent, roots).await;
     let on = |n: &String| all.iter().any(|s| s.name == *n && s.stands == Stands::On);
     names.iter().find(|n| !on(n)).cloned()
 }
@@ -1314,10 +1432,14 @@ fn at(ctx: &ModuleContext, q: &Ask) -> R<Skill> {
 
 fn run(ctx: &ModuleContext, command: &str, q: Ask) -> R<Value> {
     match command {
-        "ai.skills.list" => Ok(json!({
-            "lent": crate::serve::group_on(ctx, GROUP),
-            "skills": find(ctx, &q.roots, true),
-        })),
+        "ai.skills.list" => {
+            let all = find(ctx, &q.roots, true);
+            Ok(json!({
+                "lent": crate::serve::group_on(ctx, GROUP),
+                "room": room(ctx, &all, &q.roots),
+                "skills": all,
+            }))
+        }
         "ai.skills.look" => Ok(json!({ "skill": at(ctx, &q)? })),
         "ai.skills.read" => {
             let s = at(ctx, &q)?;
@@ -1515,7 +1637,7 @@ mod tests {
         let mut all = Vec::new();
         all_in(&theirs, From::Project, "", Some(&root), &mut all);
         all_in(&own, From::Own, "", None, &mut all);
-        settle(&mut all, &[], &Agreed::default());
+        settle(&mut all, &[], &Agreed::default(), false);
         let how: Vec<_> = all.iter().map(|s| (s.name.as_str(), s.stands)).collect();
         assert_eq!(
             how,
@@ -1532,12 +1654,14 @@ mod tests {
         let yes = Agreed {
             sums: [all[0].sum.clone()].into(),
         };
-        settle(&mut all, &["release".into()], &yes);
+        settle(&mut all, &["release".into()], &yes, false);
         assert_eq!((all[0].stands, all[1].stands), (Stands::On, Stands::Off));
         std::fs::write(kt.join("run.kts"), "println(2)").unwrap();
         let mut again = vec![read(&kt, From::Project, "", Some(&root)).unwrap()];
-        settle(&mut again, &[], &yes);
+        settle(&mut again, &[], &yes, false);
         assert_eq!(again[0].stands, Stands::Asks);
+        settle(&mut again, &[], &yes, true);
+        assert_eq!(again[0].stands, Stands::Barred);
         // No way out of its folder.
         assert!(text_of(&kt, "../release/SKILL.md").is_err());
         assert_eq!(text_of(&kt, "NOTES").unwrap(), "words");

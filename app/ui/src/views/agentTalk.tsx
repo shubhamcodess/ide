@@ -50,6 +50,7 @@ import {
   stepsOf,
   stop,
   talkTick,
+  vendorOf,
 } from "../core/agents";
 import {
   type Asked,
@@ -576,7 +577,10 @@ export function Talk(props: { s?: Session }) {
   /** On for all of this session, until it is taken off. */
   onMount(watchSkills);
   const chosenHere = () => (props.s ? props.s.lasting : draft().lasting) ?? {};
-  const lasting = () => lastingIn(chosenHere());
+  const lasting = () => {
+    const id = props.s?.agent ?? agent()?.id;
+    return lastingIn(chosenHere(), id ? { id, vendor: vendorOf(id) } : undefined, roots());
+  };
   const lasts = (name: string) => lasting().some((s) => s.name === name);
   const setLast = (name: string, on: boolean) =>
     props.s
