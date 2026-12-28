@@ -78,7 +78,7 @@ import { Passes } from "./agentPasses";
 import { PickedBar } from "./agentPicked";
 import { Changes, done, Tasks } from "./agentShelf";
 import { Fresh } from "./agentStart";
-import { Steps } from "./agentSteps";
+import { Ghosts, Steps } from "./agentSteps";
 import { Talk } from "./agentTalk";
 import { PanelTabs, PanelToggle, SessionPanel } from "./sessionPanel";
 import { Swarm } from "./swarm";
@@ -606,6 +606,7 @@ function Open(props: { s: Session; at: number }) {
             <Show when={s().state === "works"}>
               <Now s={s()} />
             </Show>
+            <Ghosts s={s()} />
           </div>
         </div>
         <Show when={box()}>{(b) => <PickedBar host={b()} />}</Show>

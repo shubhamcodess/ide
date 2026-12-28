@@ -2044,6 +2044,38 @@ button.say-piece:hover {
   width: 20px;
   height: 20px;
 }
+/* Said, but not heard yet: where it will stand, only its outline. */
+.unheard {
+  align-self: flex-end;
+  width: fit-content;
+  min-width: 300px;
+  max-width: 82%;
+  margin: var(--sp-4) 0 0 auto;
+  padding: var(--sp-3) var(--sp-4) var(--sp-2);
+  border: var(--line-w) dashed var(--c-line-strong);
+  border-radius: var(--radius);
+}
+.unheard-text {
+  max-height: 120px;
+  overflow: auto;
+  color: var(--c-fg-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.unheard-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.unheard-foot .btn {
+  color: var(--c-fg-2);
+}
+.unheard-foot .btn:hover {
+  color: var(--c-fg);
+}
 /* A narrow panel: the state is told by its sign alone. */
 @container (max-width: 420px) {
   .agent-head > .agent-state {
@@ -2410,4 +2442,105 @@ button.say-piece:hover {
   color: var(--c-fg-2);
   font-size: var(--fs-2);
   border-bottom: var(--line-w) solid var(--c-line);
+}
+
+/* Where what was said before became a summary. */
+.act-cut {
+  margin: var(--sp-4) 0;
+}
+.act-cut-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.act-cut-line::before,
+.act-cut-line::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--c-line);
+}
+.act-cut-line button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.act-cut-line button:hover {
+  color: var(--c-fg);
+}
+.act-cut .act-note {
+  text-align: center;
+}
+.act-cut-text {
+  max-height: 320px;
+  margin-top: var(--sp-3);
+  overflow: auto;
+  color: var(--c-fg-2);
+  white-space: pre-wrap;
+}
+
+/* What fills the memory of a session. */
+.fills {
+  display: grid;
+  gap: var(--sp-1);
+  margin: var(--sp-2) 0;
+  padding: 0;
+  list-style: none;
+}
+.fills li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px 48px;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 22px;
+  color: var(--c-fg-2);
+}
+.fills.plain li {
+  grid-template-columns: minmax(0, 1fr) 48px;
+}
+.fills .num {
+  color: var(--c-fg-3);
+  text-align: right;
+}
+.fills li > i {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--glass-hover);
+}
+.fills li > i > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--c-fg-3);
+}
+.fills-more summary {
+  min-height: 24px;
+  color: var(--c-fg-2);
+}
+.fills-text {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.fills-deeds {
+  display: flex;
+  gap: var(--sp-2);
+}
+.sp-memory {
+  padding: 0 var(--sp-3);
+}
+.sp-memory .fills-deeds {
+  margin: var(--sp-1) 0 var(--sp-1) calc(-1 * var(--sp-3));
+}
+.sp-memory > p.num {
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
 }

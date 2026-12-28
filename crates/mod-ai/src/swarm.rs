@@ -1357,7 +1357,7 @@ impl Inner {
         };
         let queued = self.store.with(chat, |c, _| {
             if c.running {
-                c.queue.push(say.clone());
+                c.wait(&say, false);
             }
             c.running
         });
@@ -1443,7 +1443,7 @@ impl Inner {
         };
         let queued = self.store.with(&worker, |c, _| {
             if c.running {
-                c.queue.push(say.clone());
+                c.wait(&say, false);
             }
             c.running
         });

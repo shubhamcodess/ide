@@ -31,6 +31,7 @@ pub mod commit;
 pub mod copilot;
 mod does;
 mod files;
+mod fills;
 pub mod git_agent;
 pub mod git_goals;
 mod git_tools;

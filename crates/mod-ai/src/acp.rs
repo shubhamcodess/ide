@@ -57,6 +57,8 @@ const PICTURES: usize = 8;
 /// Words into a turn under way, as the agents of Claude and Codex take them.
 const STEER: &str = "_session/steering";
 const STEER_TIMEOUT: Duration = Duration::from_secs(20);
+/// A summary of a long session takes its time.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(600);
 /// ACP "authentication required".
 const AUTH_REQUIRED: i64 = -32000;
 
@@ -704,7 +706,7 @@ impl Agent {
                 "terminal": terminals,
                 // Those that run their commands themselves tell what came out.
                 "_meta": { "terminal_output": terminals },
-                "session": { "configOptions": { "boolean": {} }, "cursors": {} },
+                "session": { "configOptions": { "boolean": {} }, "cursors": {}, "compaction": {} },
             },
             "clientInfo": { "name": core_product::DISPLAY_NAME, "version": core_product::VERSION },
         });
@@ -1295,8 +1297,30 @@ impl Agent {
         }
     }
 
+    /// Gives it a command of its own (`/compact`), with nothing beside it.
+    pub(crate) async fn give(&self, chat: &str, words: &str) -> Result<Value, PluginError> {
+        let session = self.shared.store.need(chat, |c| c.about.session.clone())?;
+        let _busy = self.peer.busy();
+        let q = json!({
+            "sessionId": session.unwrap_or_default(),
+            "prompt": [{ "type": "text", "text": words }],
+        });
+        match self
+            .peer
+            .client
+            .request("session/prompt", q, COMMAND_TIMEOUT)
+            .await
+        {
+            Ok(r) => Ok(r.get("stopReason").cloned().unwrap_or(Value::Null)),
+            Err(LspError::Server { code, message }) if code == AUTH_REQUIRED => {
+                Err(self.sign_in(&message))
+            }
+            Err(e) => Err(rpc("the command failed", e)),
+        }
+    }
+
     /// Whether it takes words into the turn that is under way.
-    fn steers(&self) -> bool {
+    pub(crate) fn steers(&self) -> bool {
         ["/_meta", "/agentCapabilities/_meta"]
             .iter()
             .any(|at| self.info.pointer(&format!("{at}/steering/supported")) == Some(&json!(true)))

@@ -186,6 +186,24 @@ pub enum What {
         /// `{kind, of}`, checked before.
         parts: Vec<Value>,
     },
+    /// The agent put what was said into a summary, to have room again.
+    Compacted {
+        /// The agent's id for it.
+        id: String,
+        /// `in_progress`, `completed`, `failed`, `cancelled`.
+        status: String,
+        /// What it goes on from, where the agent tells it.
+        #[serde(default)]
+        summary: String,
+        /// What went wrong.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+        /// Tokens before and after, as the agent told them; 0: not told.
+        #[serde(default)]
+        before: u64,
+        #[serde(default)]
+        after: u64,
+    },
     /// A question to the person.
     Asked {
         /// Ours, unique for all agents.
@@ -306,6 +324,9 @@ pub(crate) struct About {
     pub(crate) options: Vec<Value>,
     pub(crate) commands: Vec<Value>,
     pub(crate) usage: Value,
+    /// What fills its memory, as it told last: `{at, used, groups, text}`.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub(crate) fills: Value,
     /// What it did when: `[kind, from, to]`.
     pub(crate) line: Vec<(String, u64, u64)>,
     /// How the last turn ended.
@@ -353,6 +374,13 @@ pub(crate) struct Say {
     pub(crate) pieces: Vec<Piece>,
     #[serde(default)]
     pub(crate) pictures: Vec<Picture>,
+    /// Its number while it waits.
+    #[serde(default, skip_deserializing)]
+    pub(crate) id: u64,
+    /// It goes into the turn under way by itself, when the person had time to
+    /// take it back.
+    #[serde(default, skip_deserializing)]
+    pub(crate) soon: bool,
 }
 
 /// A session at work or at rest.
@@ -370,6 +398,8 @@ pub(crate) struct Chat {
     pub(crate) cut: u64,
     pub(crate) running: bool,
     pub(crate) queue: Vec<Say>,
+    /// The number of the last one that waited.
+    pub(crate) waited: u64,
     pub(crate) instructions: String,
     /// Said before in a session that cannot be gone on with.
     pub(crate) carry: Option<String>,
@@ -379,6 +409,9 @@ pub(crate) struct Chat {
     pub(crate) edits: u64,
     /// The person stopped the turn, perhaps before the agent was there.
     pub(crate) stop: bool,
+    /// The answer to a question of the app's own in this session, which is not
+    /// part of what is said. Not kept.
+    pub(crate) aside: Option<String>,
     /// Why it is silent: `{host, from, why}`. Not kept.
     pub(crate) note: Option<Value>,
     /// Where it is in the files: `{path, line, text, tool, call, live, at}`. Not kept.
@@ -432,7 +465,7 @@ impl Chat {
     }
 
     fn state(&self) -> &'static str {
-        if self.running {
+        if self.running && self.aside.is_none() {
             return if self.asks() { "asks" } else { "works" };
         }
         match self.about.ended.as_deref() {
@@ -524,7 +557,7 @@ impl Chat {
             "lasting": a.lasting,
             "at": a.at,
             "turns": a.turns,
-            "running": self.running,
+            "running": self.running && self.aside.is_none(),
             "state": self.state(),
             "ended": a.ended,
             "error": a.error,
@@ -535,8 +568,9 @@ impl Chat {
             "commands": a.commands,
             "terminals": self.at_work_in(),
             "usage": a.usage,
+            "fills": a.fills,
             "line": a.line,
-            "queue": self.queue.iter().map(|q| &q.text).collect::<Vec<_>>(),
+            "queue": self.queue.iter().map(|q| json!({ "id": q.id, "text": q.text, "soon": q.soon })).collect::<Vec<_>>(),
             "asks": asks,
             "note": self.note,
             "spot": self.spot,
@@ -569,6 +603,26 @@ impl Chat {
         self.items.last().is_some_and(|i| {
             !i.of_person() && !matches!(&i.what, What::Ended { reason, .. } if reason != "end_turn")
         })
+    }
+
+    /// Puts words behind those that wait; their number.
+    pub(crate) fn wait(&mut self, say: &Say, soon: bool) -> u64 {
+        self.waited += 1;
+        let mut say = say.clone();
+        (say.id, say.soon) = (self.waited, soon);
+        self.queue.push(say);
+        self.waited
+    }
+
+    /// Takes words out of those that wait, with their place.
+    pub(crate) fn no_wait(&mut self, id: u64) -> Option<(usize, Say)> {
+        let i = self.queue.iter().position(|q| q.id == id)?;
+        Some((i, self.queue.remove(i)))
+    }
+
+    /// Whether the agent has a command of this name.
+    pub(crate) fn knows(&self, name: &str) -> bool {
+        self.about.commands.iter().any(|c| c["name"] == name)
     }
 
     /// What the person said, the first one first.
@@ -1240,6 +1294,7 @@ impl Store {
                         text,
                         pieces,
                         pictures: Vec::new(),
+                        ..Say::default()
                     },
                     pictures,
                 ))
@@ -1362,6 +1417,17 @@ impl Store {
         let kind = update.get("sessionUpdate").and_then(Value::as_str)?;
         let done = self.with(id, |c, rev| {
             let t = now();
+            if let (Some(told), true) = (&mut c.aside, kind.ends_with("_chunk")) {
+                if kind == "agent_message_chunk" {
+                    told.push_str(
+                        update
+                            .pointer("/content/text")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                    );
+                }
+                return None;
+            }
             if !kind.ends_with("_update") || kind == "tool_call_update" {
                 c.note = None;
             }
@@ -1425,12 +1491,29 @@ impl Store {
                     }
                     None
                 }
+                "compaction_update" => {
+                    compacting(c, update, rev, t);
+                    None
+                }
+                "compaction_summary_chunk" => {
+                    let of = update.get("compactionId").and_then(Value::as_str);
+                    let more = update.pointer("/content/text").and_then(Value::as_str);
+                    if let Some(i) = c.items.iter_mut().rev().find(|i| {
+                        matches!(&i.what, What::Compacted { id, .. } if Some(id.as_str()) == of)
+                    }) && let What::Compacted { summary, .. } = &mut i.what
+                    {
+                        summary.push_str(more.unwrap_or_default());
+                        i.rev = rev;
+                    }
+                    None
+                }
                 "usage_update" => {
                     c.about.usage = json!({
                         "used": update.get("used"),
                         "size": update.get("size"),
                         "cost": update.get("cost"),
                     });
+                    after_compacting(c, rev);
                     None
                 }
                 "session_info_update" => {
@@ -1716,6 +1799,61 @@ impl Store {
         self.save(id);
     }
 
+    /// An agent without a message for it was told to compact and holds less now.
+    pub(crate) fn holds_less(&self, id: &str, before: u64) {
+        self.with(id, |c, rev| {
+            let after = c.about.usage["used"].as_u64().unwrap_or(before);
+            let n = c.asked_last();
+            let told = |i: &Item| i.n >= n && matches!(i.what, What::Compacted { .. });
+            if after < before && !c.items.iter().any(told) {
+                let what = What::Compacted {
+                    id: String::new(),
+                    status: "completed".to_owned(),
+                    summary: String::new(),
+                    error: None,
+                    before,
+                    after,
+                };
+                let i = c.push(what, rev);
+                i.until = Some(i.at);
+                tell_anew(c);
+            }
+        });
+    }
+
+    /// A compaction that the person wished for did not come about.
+    pub(crate) fn not_compacted(&self, id: &str, why: &str) {
+        self.with(id, |c, rev| {
+            let what = What::Compacted {
+                id: String::new(),
+                status: "failed".to_owned(),
+                summary: String::new(),
+                error: Some(why.to_owned()),
+                before: 0,
+                after: 0,
+            };
+            let i = c.push(what, rev);
+            i.until = Some(i.at);
+        });
+        self.save(id);
+    }
+
+    /// What the app itself asked is answered; no turn of the person ended.
+    pub(crate) fn rest(&self, id: &str, reason: &str) {
+        self.with(id, |c, rev| {
+            c.running = false;
+            c.stop = false;
+            c.note = None;
+            c.aside = None;
+            c.about.working = false;
+            if reason != "end_turn" {
+                c.about.ended = Some(reason.to_owned());
+            }
+            close(c, rev);
+        });
+        self.save(id);
+    }
+
     /// The turn is over.
     pub(crate) fn ended(&self, id: &str, reason: &str, error: Option<String>) {
         self.with(id, |c, rev| {
@@ -1743,6 +1881,92 @@ impl Store {
             i.until = Some(i.at);
         });
         self.save(id);
+    }
+}
+
+/// A summary holds none of the rules we told at the beginning: they are told
+/// again with the next words.
+fn tell_anew(c: &mut Chat) {
+    let a = &mut c.about;
+    a.instructed = false;
+    a.team_told = false;
+    a.skills_told.clear();
+    a.lasting_told.clear();
+    a.fills = Value::Null;
+}
+
+/// How a compaction stands.
+fn compacting(c: &mut Chat, update: &Value, rev: u64, t: u64) {
+    let of = update
+        .get("compactionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let used = c.about.usage["used"].as_u64().unwrap_or(0);
+    let known = |i: &Item| matches!(&i.what, What::Compacted { id, .. } if id == of);
+    if !c.items.iter().rev().any(known) {
+        let what = What::Compacted {
+            id: of.to_owned(),
+            status: "in_progress".to_owned(),
+            summary: String::new(),
+            error: None,
+            before: used,
+            after: 0,
+        };
+        c.push(what, rev);
+    }
+    let Some(i) = c.items.iter_mut().rev().find(|i| known(i)) else {
+        return;
+    };
+    let What::Compacted {
+        status,
+        summary,
+        error,
+        ..
+    } = &mut i.what
+    else {
+        return;
+    };
+    if let Some(s) = update.get("status").and_then(Value::as_str) {
+        s.clone_into(status);
+    }
+    if let Some(parts) = update.get("summary").and_then(Value::as_array) {
+        let words: Vec<&str> = parts.iter().filter_map(|p| p["text"].as_str()).collect();
+        if !words.is_empty() {
+            *summary = words.join("\n");
+        }
+    }
+    if let Some(e) = update.get("error").and_then(Value::as_str) {
+        *error = Some(e.to_owned());
+    }
+    i.rev = rev;
+    if status != "in_progress" {
+        i.until = Some(t);
+    }
+    if status == "completed" {
+        tell_anew(c);
+    }
+}
+
+/// The first count after a compaction says what it brought.
+fn after_compacting(c: &mut Chat, rev: u64) {
+    let used = c.about.usage["used"].as_u64().unwrap_or(0);
+    if let Some(i) = c
+        .items
+        .iter_mut()
+        .rev()
+        .find(|i| matches!(i.what, What::Compacted { .. }))
+        && let What::Compacted {
+            status,
+            before,
+            after,
+            ..
+        } = &mut i.what
+        && status == "completed"
+        && *after == 0
+        && used < *before
+    {
+        *after = used;
+        i.rev = rev;
     }
 }
 
@@ -1785,6 +2009,11 @@ fn close(c: &mut Chat, rev: u64) {
         match &mut i.what {
             What::Did { status, .. } if status == "pending" || status == "in_progress" => {
                 "failed".clone_into(status);
+                i.until.get_or_insert(t);
+                i.rev = rev;
+            }
+            What::Compacted { status, .. } if status == "in_progress" => {
+                "cancelled".clone_into(status);
                 i.until.get_or_insert(t);
                 i.rev = rev;
             }

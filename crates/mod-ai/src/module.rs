@@ -74,6 +74,8 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.folders",
     "ai.chat.unqueue",
     "ai.chat.now",
+    "ai.chat.compact",
+    "ai.chat.context",
     "ai.chat.changes",
     "ai.chat.keep",
     "ai.chat.undo",
@@ -144,6 +146,12 @@ const AT_ONCE: &str = "ai.sessions.at_once";
 const DEFAULT_AT_ONCE: u64 = 4;
 /// Setting: the computer does not fall asleep while an agent works.
 const AWAKE: &str = "ai.sessions.awake";
+/// Setting: seconds that words wait before they go into the turn under way.
+const STEER_AFTER: &str = "ai.sessions.steer_after";
+const DEFAULT_STEER_AFTER: u64 = 6;
+/// Setting: how full, in percent, a session is compacted by itself; 0 leaves it
+/// to the agent, which does it when nothing fits any more.
+const COMPACT_AT: &str = "ai.sessions.compact_at";
 /// Setting: an agent gives its sessions their names.
 const NAMES: &str = "ai.sessions.names";
 /// As [`TERM_BY`], only the model.
@@ -535,7 +543,7 @@ struct Group {
 #[derive(Debug, Deserialize)]
 struct Unqueue {
     chat: String,
-    index: usize,
+    id: u64,
 }
 
 /// A file of a session, or all of them.
@@ -1373,21 +1381,173 @@ impl Inner {
         Ok(stop)
     }
 
-    /// Says something into the turn under way, where the agent takes it.
-    async fn steer(&self, chat: &str, say: &Say) -> Result<bool, PluginError> {
-        let works = self.store.need(chat, |c| c.running && !c.stop)?;
+    /// Whether words could go into the turn under way.
+    fn steers(&self, chat: &str, say: &Say) -> Result<bool, PluginError> {
+        let works = self
+            .store
+            .need(chat, |c| c.running && !c.stop && c.aside.is_none())?;
         // A command of the agent is for a turn of its own.
-        if !works || say.text.trim_start().starts_with('/') {
-            return Ok(false);
-        }
-        let Some(agent) = self.chat_agent(chat)? else {
-            return Ok(false);
+        let words = !say.text.trim_start().starts_with('/');
+        Ok(works && words && self.chat_agent(chat)?.is_some_and(|a| a.steers()))
+    }
+
+    /// Says what waits into the turn under way, which goes on with its work.
+    /// Where that is not to be, the words are given back and still wait, unless
+    /// somebody took them meanwhile.
+    async fn say_in(
+        self: &Arc<Self>,
+        ctx: &ModuleContext,
+        chat: &str,
+        id: u64,
+    ) -> Result<(bool, Option<Say>), PluginError> {
+        let Some((i, say)) = self.store.with(chat, |c, _| c.no_wait(id)).flatten() else {
+            return Ok((false, None));
         };
-        let heard = agent.steer(chat, say).await?;
-        if heard {
-            self.store.said(chat, say);
+        let heard = match self.chat_agent(chat)? {
+            Some(a) if self.steers(chat, &say)? => a.steer(chat, &say).await,
+            _ => Ok(false),
+        };
+        if let Ok(true) = heard {
+            self.store.said(chat, &say);
+            return Ok((true, None));
         }
-        Ok(heard)
+        self.store.with(chat, |c, _| {
+            let mut say = say.clone();
+            say.soon = false;
+            c.queue.insert(i.min(c.queue.len()), say);
+        });
+        // The turn may have ended while it was asked.
+        self.next_said(ctx, chat);
+        heard.map(|_| (false, Some(say)))
+    }
+
+    /// The same by itself, after a moment in which it can be taken back.
+    fn say_soon(self: &Arc<Self>, ctx: &ModuleContext, chat: String, id: u64) {
+        let after = ctx.setting(STEER_AFTER).and_then(|v| v.as_u64());
+        let after = Duration::from_secs(after.unwrap_or(DEFAULT_STEER_AFTER).min(600));
+        let (me, ctx) = (Arc::clone(self), ctx.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            if let Err(e) = me.say_in(&ctx, &chat, id).await {
+                tracing::info!(error = %e, "words wait for the end of the turn");
+            }
+        });
+    }
+
+    /// Whether the person wants a session as full as this one compacted.
+    fn too_full(&self, ctx: &ModuleContext, chat: &str) -> bool {
+        let at = ctx
+            .setting(COMPACT_AT)
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        at > 0
+            && self.store.see(chat, |c| {
+                let u = &c.about.usage;
+                let (used, size) = (u["used"].as_u64(), u["size"].as_u64());
+                c.about.ended.as_deref() == Some("end_turn")
+                    && c.persons_words().last() != Some("/compact")
+                    && size.is_some_and(|s| s > 0 && used.unwrap_or(0) * 100 >= at.min(95) * s)
+                    && c.knows("compact")
+            }) == Some(true)
+    }
+
+    /// Takes a session for a command that the app gives, not the person.
+    async fn aside(
+        &self,
+        ctx: &ModuleContext,
+        chat: &str,
+        name: &str,
+        hidden: bool,
+    ) -> Result<String, PluginError> {
+        let (id, roots) = self
+            .store
+            .need(chat, |c| (c.about.agent.clone(), c.about.roots()))?;
+        let provider = Self::agent_provider(ctx, &id)?;
+        for root in &roots {
+            Self::check_place(ctx, &provider, root).await?;
+        }
+        self.store
+            .with(chat, |c, _| {
+                if c.running {
+                    return Err(fail("the agent is at work; try again when it is done"));
+                }
+                if c.about.session.is_none() {
+                    return Err(fail("nothing was said in this session yet"));
+                }
+                if !c.knows(name) {
+                    return Err(fail(format!("this agent has no command /{name}")));
+                }
+                c.running = true;
+                c.stop = false;
+                c.aside = hidden.then(String::new);
+                Ok(())
+            })
+            .ok_or_else(|| fail(format!("unknown chat `{chat}`")))??;
+        self.wake.notify_one();
+        let before = self
+            .store
+            .see(chat, |c| c.about.usage["used"].as_u64().unwrap_or(0));
+        let done = async {
+            let agent = self.agent(ctx, &id).await?;
+            let _busy = agent.peer().busy();
+            agent.open(chat).await?;
+            agent.give(chat, &format!("/{name}")).await
+        }
+        .await;
+        let told = self
+            .store
+            .see(chat, |c| c.aside.clone())
+            .flatten()
+            .unwrap_or_default();
+        let reason = match &done {
+            Ok(r) if !hidden => r.as_str().unwrap_or("end_turn").to_owned(),
+            _ => "end_turn".to_owned(),
+        };
+        self.store.rest(chat, &reason);
+        if done.is_ok() && name == "compact" {
+            self.store.holds_less(chat, before.unwrap_or(0));
+        }
+        self.wake.notify_one();
+        done.map(|_| told)
+    }
+
+    /// Has the agent put a session into a summary.
+    async fn compact(&self, ctx: &ModuleContext, chat: &str) -> Result<(), PluginError> {
+        self.aside(ctx, chat, "compact", false).await.map(|_| ())
+    }
+
+    /// What was said meanwhile goes on now.
+    fn next_said(self: &Arc<Self>, ctx: &ModuleContext, chat: &str) {
+        let next = self.store.with(chat, |c, _| {
+            (!c.running && !c.queue.is_empty()).then(|| {
+                c.running = true;
+                c.queue.remove(0)
+            })
+        });
+        if let Some(say) = next.flatten() {
+            self.go(ctx, chat.to_owned(), say);
+        }
+    }
+
+    /// Asks the agent what fills its memory of a session.
+    async fn fills(&self, ctx: &ModuleContext, chat: &str) -> Result<Value, PluginError> {
+        self.store.load(chat);
+        let text = self.aside(ctx, chat, "context", true).await?;
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(fail("the agent did not tell what fills its memory"));
+        }
+        let groups = crate::fills::read(text);
+        let fills = self.store.with(chat, |c, _| {
+            // The words are only needed where they could not be read.
+            let words = if groups.is_empty() { text } else { "" };
+            c.about.fills = json!({
+                "at": now(), "used": c.about.usage["used"], "groups": groups, "text": words,
+            });
+            c.about.fills.clone()
+        });
+        self.store.save(chat);
+        Ok(fills.unwrap_or(Value::Null))
     }
 
     async fn talk(
@@ -1453,6 +1613,11 @@ impl Inner {
                 if let Err(e) = me.turn(&ctx, &chat, &say).await {
                     tracing::info!(error = %e, "a turn of an agent failed");
                     break;
+                }
+                if me.too_full(&ctx, &chat)
+                    && let Err(e) = me.compact(&ctx, &chat).await
+                {
+                    tracing::info!(error = %e, "a session was not compacted");
                 }
                 next = me
                     .store
@@ -3260,6 +3425,7 @@ impl Module for AiModule {
                             text,
                             pieces,
                             pictures,
+                            ..Say::default()
                         },
                     );
                 }
@@ -3271,23 +3437,24 @@ impl Module for AiModule {
                 skills::fill(ctx, roots.unwrap_or_default(), &mut q.say.pieces).await?;
                 inner.asks.logs.spoke(&q.chat);
                 if !q.wait {
-                    if !q.later && inner.steer(&q.chat, &q.say).await? {
-                        return Ok(json!({ "queued": false, "steered": true }));
-                    }
+                    let soon = !q.later && inner.steers(&q.chat, &q.say)?;
                     let waits = inner
                         .store
                         .with(&q.chat, |c, _| {
-                            if c.running {
-                                c.queue.push(q.say.clone());
-                            }
-                            c.running
+                            let soon = soon && !c.stop;
+                            c.running.then(|| (c.wait(&q.say, soon), soon))
                         })
                         .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
-                    if !waits {
-                        inner.take(ctx, &q.chat)?;
-                        inner.go(ctx, q.chat, q.say);
+                    let queued = waits.is_some();
+                    match waits {
+                        None => {
+                            inner.take(ctx, &q.chat)?;
+                            inner.go(ctx, q.chat, q.say);
+                        }
+                        Some((id, true)) => inner.say_soon(ctx, q.chat, id),
+                        Some(_) => {}
                     }
-                    return Ok(json!({ "queued": waits }));
+                    return Ok(json!({ "queued": queued, "soon": soon && queued }));
                 }
                 inner.take(ctx, &q.chat)?;
                 let r = inner.turn(ctx, &q.chat, &q.say).await;
@@ -3356,29 +3523,38 @@ impl Module for AiModule {
             }
             "ai.chat.now" => {
                 let q: Unqueue = params(p)?;
-                let one = |c: &mut Chat| (q.index < c.queue.len()).then(|| c.queue.remove(q.index));
-                let say = inner.store.with(&q.chat, |c, _| one(c)).flatten();
-                let Some(say) = say else {
-                    return Ok(json!({ "steered": false, "said": null }));
-                };
-                let steered = match inner.steer(&q.chat, &say).await {
-                    Ok(s) => s,
-                    Err(e) => {
-                        // It waits again, where it was.
-                        inner.store.with(&q.chat, |c, _| {
-                            c.queue.insert(q.index.min(c.queue.len()), say);
-                        });
-                        return Err(e);
+                let (steered, said) = inner.say_in(ctx, &q.chat, q.id).await?;
+                Ok(json!({ "steered": steered, "said": said }))
+            }
+            "ai.chat.compact" => {
+                let q: ChatRef = params(p)?;
+                inner.store.load(&q.chat);
+                // It may take a minute; the session tells how it stands.
+                let (me, of) = (Arc::clone(inner), ctx.clone());
+                if !inner.store.need(&q.chat, |c| c.knows("compact"))? {
+                    return Err(fail("this agent has no command /compact"));
+                }
+                if inner.store.need(&q.chat, |c| c.running)? {
+                    return Err(fail("the agent is at work; try again when it is done"));
+                }
+                tokio::spawn(async move {
+                    if let Err(e) = me.compact(&of, &q.chat).await {
+                        me.store.not_compacted(&q.chat, &e.to_string());
                     }
-                };
-                Ok(json!({ "steered": steered, "said": say }))
+                    me.next_said(&of, &q.chat);
+                });
+                Ok(json!({ "ok": true }))
+            }
+            "ai.chat.context" => {
+                let q: ChatRef = params(p)?;
+                let told = inner.fills(ctx, &q.chat).await;
+                inner.next_said(ctx, &q.chat);
+                told
             }
             "ai.chat.unqueue" => {
                 let q: Unqueue = params(p)?;
-                let say = inner.store.with(&q.chat, |c, _| {
-                    (q.index < c.queue.len()).then(|| c.queue.remove(q.index))
-                });
-                Ok(json!({ "said": say.flatten() }))
+                let say = inner.store.with(&q.chat, |c, _| c.no_wait(q.id));
+                Ok(json!({ "said": say.flatten().map(|s| s.1) }))
             }
             "ai.chat.changes" => {
                 let q: ChatRef = params(p)?;

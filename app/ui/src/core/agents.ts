@@ -876,6 +876,10 @@ export async function answer(q: Asked, option: string) {
 const quietly = (command: string, q: object) => call(command, q, 30_000).catch(failed);
 export const choose = (chat: string, id: string, value: unknown) =>
   quietly("ai.chat.option", { chat, id, value });
+/** Has the agent put a session into a summary; the session shows how it stands. */
+export const compact = (chat: string) => quietly("ai.chat.compact", { chat });
+/** Asks the agent what fills its memory; the session holds the answer then. */
+export const askFills = (chat: string) => call("ai.chat.context", { chat }, 60_000).catch(failed);
 /** The folders a session works in besides its first; its next turn has them. */
 export async function setFolders(chat: string, root: string, also: string[]) {
   await quietly("ai.chat.folders", { chat, root, also });
@@ -885,12 +889,12 @@ export async function setFolders(chat: string, root: string, also: string[]) {
  * One that waits is said now: into the turn where the agent takes it, else the
  * turn is stopped for it. The others go on waiting.
  */
-export async function sayNow(chat: string, index: number): Promise<void> {
+export async function sayNow(chat: string, id: number): Promise<void> {
   let left: Draft[] = [];
   try {
     const r = await call<{ steered: boolean; said: Draft | null }>(
       "ai.chat.now",
-      { chat, index },
+      { chat, id },
       30_000,
     );
     if (r.steered || !r.said) return;
@@ -921,7 +925,17 @@ export async function sayNow(chat: string, index: number): Promise<void> {
       });
   }
 }
-export const unqueue = (chat: string, index: number) => quietly("ai.chat.unqueue", { chat, index });
+/** Words that wait are not said; an empty box has them again. */
+export async function unqueue(chat: string, id: number) {
+  try {
+    const r = await call<{ said: Draft | null }>("ai.chat.unqueue", { chat, id }, 30_000);
+    const now = draftOf(chat);
+    if (r.said && !now.text.trim() && !now.pieces?.length && !now.pictures?.length)
+      setDraft(chat, { text: r.said.text, pieces: r.said.pieces, pictures: r.said.pictures });
+  } catch (e) {
+    failed(e);
+  }
+}
 
 export function rename(s: Session) {
   openPicker({

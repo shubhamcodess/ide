@@ -56,6 +56,20 @@ const NUMBERS: [string, string, string, number, number][] = [
   ["ai.sessions.at_once", "Sessions at work at once", "The next ones wait for their turn.", 4, 1],
   ["ai.sessions.days", "Days a session is kept", "0 keeps them for ever.", 90, 0],
   [
+    "ai.sessions.steer_after",
+    "Seconds a message waits before a working agent hears it",
+    "Until then it can be cancelled, or sent at once.",
+    6,
+    0,
+  ],
+  [
+    "ai.sessions.compact_at",
+    "Compact a session when it is this full, in %",
+    "After a turn, with agents that know /compact. 0 leaves it to the agent.",
+    0,
+    0,
+  ],
+  [
     "ai.idle_minutes",
     "Minutes until an idle agent is stopped",
     "It starts again by itself.",
@@ -90,7 +104,7 @@ const WINDOW: [Flag, string, string][] = [
   [
     "steer",
     "Messages reach a working agent at once",
-    "Claude and Codex take them into what they do. Off, or with other agents, they wait for the end of the turn.",
+    "Claude and Codex take them into what they do and go on. Off, or with other agents, they wait for the end of the turn.",
   ],
   [
     "passes",

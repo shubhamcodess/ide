@@ -121,6 +121,31 @@ export interface Ended extends Base {
   reason: string;
   error: string | null;
 }
+/** What was said was put into a summary, to have room again. */
+export interface Compacted extends Base {
+  kind: "compacted";
+  status: string;
+  summary: string;
+  error?: string;
+  /** Tokens, as the agent told them; 0: not told. */
+  before: number;
+  after: number;
+}
+/** Words that wait while the agent works. */
+export interface Waiting {
+  id: number;
+  text: string;
+  /** They go into its work by themselves in a moment; else after the turn. */
+  soon: boolean;
+}
+/** What fills the memory of a session: the first group is the whole. */
+export interface Fills {
+  at: number;
+  used?: number | null;
+  groups: { title: string; parts: { name: string; tokens: number }[] }[];
+  /** The answer as it came, where it could not be read. */
+  text: string;
+}
 export type PanelState = "good" | "warn" | "bad" | "busy" | "off";
 type Stated = { state?: PanelState | null };
 /** A part of a panel, as the daemon checked it. */
@@ -161,7 +186,7 @@ export interface PanelStep extends Base {
   title: string;
   parts: PanelPart[];
 }
-export type Step = Said | Did | Plan | Asked | Ended | PanelStep;
+export type Step = Said | Did | Plan | Asked | Ended | PanelStep | Compacted;
 export type State = "new" | "works" | "asks" | "done" | "failed" | "stopped" | "halted";
 /** Where an agent is in the files, as its last step tells it. */
 export interface At {
@@ -203,8 +228,9 @@ export interface Session {
   options: Choice[];
   commands: { name: string; description?: string }[];
   usage: { used?: number; size?: number; cost?: { amount?: number; currency?: string } } | null;
+  fills?: Fills | null;
   line: Span[];
-  queue: string[];
+  queue: Waiting[];
   /** Commands that still run in terminals of the app. */
   terminals?: { term: number; title: string }[];
   asks: Asked[];

@@ -1035,13 +1035,14 @@ async fn words_reach_a_turn_under_way() {
     let tmp = tempfile::tempdir().unwrap();
     let base = canonical(tmp.path());
     let server = SERVER.replace('\\', "/");
-    let more =
-        format!("[settings.ai.agents.steers]\ncommand = [\"{server}\", \"acp\", \"steers\"]\n");
+    let more = format!(
+        "[settings.ai.agents.steers]\ncommand = [\"{server}\", \"acp\", \"steers\"]\n[settings.ai.sessions]\nsteer_after = 0\n"
+    );
     policy(&base, 0, &more);
     let repo = repo(&base, "svc");
     let k = start(&base).await;
     for (agent, steers) in [("steers", true), ("test", false)] {
-        let q = json!({ "agent": agent, "root": repo, "text": "slow one" });
+        let q = json!({ "agent": agent, "root": repo, "text": "slow slow one" });
         let chat = call(&k, "ai.chat.start", q).await["chat"].clone();
         let chat = chat.as_str().unwrap();
         // It is asked something as soon as it is known to the agent.
@@ -1053,8 +1054,7 @@ async fn words_reach_a_turn_under_way() {
         .await;
         let say = json!({ "chat": chat, "text": "also this", "wait": false });
         let r = call(&k, "ai.chat.send", say).await;
-        assert_eq!(r["steered"] == true, steers, "{r}");
-        assert_eq!(r["queued"], !steers);
+        assert_eq!((&r["queued"], &r["soon"]), (&json!(true), &json!(steers)));
         let turns = if steers { 1 } else { 2 };
         let u = wait_for("the end", || async {
             let u = steps(&k, chat).await;
@@ -1066,5 +1066,45 @@ async fn words_reach_a_turn_under_way() {
         let said = u["items"].as_array().unwrap().iter();
         assert_eq!(said.filter(|i| i["who"] == "person").count(), 2);
     }
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_session_is_compacted_and_tells_what_fills_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    policy(&base, 0, "[settings.ai.sessions]\ncompact_at = 80\n");
+    let repo = repo(&base, "svc");
+    let k = start(&base).await;
+    let q = json!({ "agent": "test", "root": repo, "text": "please fill it" });
+    let chat = call(&k, "ai.chat.start", q).await["chat"].clone();
+    let chat = chat.as_str().unwrap();
+    let u = wait_for("the summary", || async {
+        let u = steps(&k, chat).await;
+        let all = u["items"].as_array().unwrap();
+        let there = all
+            .iter()
+            .any(|i| i["kind"] == "compacted" && i["after"] == 10);
+        let all = u["chats"].as_array().unwrap();
+        let c = all.iter().find(|c| c["chat"] == chat)?;
+        (there && c["running"] == false).then_some(u)
+    })
+    .await;
+    let all = u["items"].as_array().unwrap();
+    let c = all.iter().find(|i| i["kind"] == "compacted").unwrap();
+    assert_eq!(
+        (&c["before"], &c["status"]),
+        (&json!(90), &json!("completed"))
+    );
+    assert_eq!(c["summary"], "All in short");
+    let said = all.iter().filter(|i| i["who"] == "person").count();
+    assert_eq!(said, 1, "the person did not say it");
+    let f = call(&k, "ai.chat.context", json!({ "chat": chat })).await;
+    assert_eq!(
+        f["groups"][0]["parts"][1],
+        json!({ "name": "Messages", "tokens": 40000 })
+    );
+    let n = steps(&k, chat).await["items"].as_array().unwrap().len();
+    assert_eq!(n, all.len(), "the question is not among the steps");
     k.shutdown().await.unwrap();
 }

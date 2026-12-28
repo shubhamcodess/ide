@@ -69,6 +69,7 @@ import { Icon } from "../kit/icons";
 import { loaded } from "../kit/loaded";
 import { Markdown } from "../kit/Markdown";
 import { Rows } from "../kit/Rows";
+import { MemoryDeeds } from "./agentChoice";
 import { fileWays } from "./agentMade";
 import { ChangedFile, counts, TaskList } from "./agentShelf";
 import { Size, web } from "./agentSteps";
@@ -392,6 +393,13 @@ function Context(props: { s?: Session; full?: number }) {
             {Math.round(props.full ?? 0)} %
           </span>
         </div>
+      </Show>
+      <Show when={props.s}>
+        {(s) => (
+          <div class="sp-memory">
+            <MemoryDeeds s={s()} />
+          </div>
+        )}
       </Show>
       <Show when={cost()}>
         <div class="sp-row">

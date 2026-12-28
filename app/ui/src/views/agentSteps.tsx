@@ -19,10 +19,21 @@ import { text } from "../core/access";
 import { signIn } from "../core/accounts";
 import { pictureAt, whatIsAt, wholePath } from "../core/agentFiles";
 import { agentPrefs } from "../core/agentPrefs";
-import { branch, nameOf, openAt, rewindTo, sayAgain, session, stepsOf } from "../core/agents";
+import {
+  branch,
+  nameOf,
+  openAt,
+  rewindTo,
+  sayAgain,
+  sayNow,
+  session,
+  stepsOf,
+  unqueue,
+} from "../core/agents";
 import { openTerminalOf, typedIn } from "../core/agentTerminal";
 import {
   type Asked,
+  type Compacted,
   cameOut,
   type Did,
   givenTo,
@@ -34,6 +45,7 @@ import {
   type Piece,
   readable,
   type Said,
+  type Session,
   type Step,
   stepOf,
   sumOf,
@@ -202,6 +214,9 @@ export function Steps(props: {
                 </Suspense>
               )}
             </Match>
+            <Match when={s().kind === "compacted" && (s() as Compacted)}>
+              {(x) => <InShort s={x()} />}
+            </Match>
             <Match when={s().kind === "end" && (s() as End)}>
               {(x) => <Foot e={x()} chat={props.chat} last={!props.live && x().n === last()} />}
             </Match>
@@ -209,6 +224,54 @@ export function Steps(props: {
         )}
       </Rows>
     </>
+  );
+}
+
+const thousands = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`);
+/** The line where what was said before became a summary. */
+function InShort(props: { s: Compacted }) {
+  const [open, setOpen] = createSignal(false);
+  const size = () =>
+    props.s.before && props.s.after
+      ? `${thousands(props.s.before)} to ${thousands(props.s.after)} tokens`
+      : "";
+  const said = () => {
+    const w = props.s.status;
+    if (w === "in_progress") return "Compacting the session";
+    if (w === "completed") return "Session compacted";
+    return w === "failed" ? "The session was not compacted" : "Compacting was stopped";
+  };
+  return (
+    <div class="act-cut">
+      <div class="act-cut-line" role="status">
+        <Show when={props.s.status === "in_progress"}>
+          <span class="busy-ring" />
+        </Show>
+        <Show
+          when={props.s.summary && props.s.status === "completed"}
+          fallback={<span>{said()}</span>}
+        >
+          <button
+            type="button"
+            aria-expanded={open()}
+            title="What the agent goes on from"
+            onClick={() => setOpen(!open())}
+          >
+            {said()}
+            <Icon name="chevron" size={12} class={open() ? "" : "turn-right"} />
+          </button>
+        </Show>
+        <Show when={size()}>
+          <span class="num">{size()}</span>
+        </Show>
+      </div>
+      <Show when={props.s.error}>
+        <p class="act-note selectable">{props.s.error}</p>
+      </Show>
+      <Show when={open()}>
+        <div class="act-cut-text selectable">{props.s.summary}</div>
+      </Show>
+    </div>
   );
 }
 
@@ -367,6 +430,53 @@ export function Words(props: { s: Said; chat: string; whole: boolean; live?: boo
         </div>
       </Match>
     </Switch>
+  );
+}
+
+/** Words that wait while the agent works: still to be taken back, or said at once. */
+export function Ghosts(props: { s: Session }) {
+  return (
+    <For each={props.s.queue}>
+      {(q) => (
+        <Show
+          when={!newsIn(q.text)}
+          fallback={
+            <p class="act-note">
+              <Icon name="team" size={13} /> It hears next what its swarm did
+            </p>
+          }
+        >
+          <div class="unheard">
+            <div class="unheard-text">{q.text}</div>
+            <div class="unheard-foot">
+              <Icon name="clock" size={12} />
+              <span class="grow">
+                {q.soon ? "Goes into its work in a moment" : "Waits for the end of this turn"}
+              </span>
+              <button
+                type="button"
+                class="btn ghost sm"
+                title={
+                  q.soon
+                    ? "It hears this now and goes on with its work"
+                    : "This may stop what it does now, to say this first"
+                }
+                onClick={() => void sayNow(props.s.chat, q.id)}
+              >
+                Send now
+              </button>
+              <button
+                type="button"
+                class="btn ghost sm"
+                onClick={() => void unqueue(props.s.chat, q.id)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </Show>
+      )}
+    </For>
   );
 }
 

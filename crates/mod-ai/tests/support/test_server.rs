@@ -236,7 +236,7 @@ fn acp() {
                 send_line(
                     &out,
                     &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":format!("sess-{sessions}"),"update":{
-                        "sessionUpdate":"available_commands_update","availableCommands":[{"name":"plan","description":"Plan first"}]}}}),
+                        "sessionUpdate":"available_commands_update","availableCommands":[{"name":"plan","description":"Plan first"},{"name":"compact"},{"name":"context"}]}}}),
                 );
                 send_line(
                     &out,
@@ -322,6 +322,32 @@ fn acp() {
                         );
                         rx.recv().unwrap()
                     };
+                    let end = || {
+                        send_line(
+                            &out,
+                            &json!({"jsonrpc":"2.0","id":msg["id"],"result":{"stopReason":"end_turn"}}),
+                        );
+                    };
+                    if text == "/context" {
+                        update(
+                            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":
+                            "### By category\n| Category | Tokens |\n|---|---|\n| System prompt | 2.6k |\n| Messages | 40k |\n"}}),
+                        );
+                        return end();
+                    }
+                    if text == "/compact" {
+                        for u in [
+                            json!({"sessionUpdate":"compaction_update","compactionId":"k1","status":"in_progress"}),
+                            json!({"sessionUpdate":"compaction_update","compactionId":"k1","status":"completed","summary":[{"type":"text","text":"All in short"}]}),
+                            json!({"sessionUpdate":"usage_update","used":10,"size":100}),
+                        ] {
+                            update(u);
+                        }
+                        return end();
+                    }
+                    if text.contains("fill it") {
+                        update(json!({"sessionUpdate":"usage_update","used":90,"size":100}));
+                    }
                     update(
                         json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"thinking"}}),
                     );

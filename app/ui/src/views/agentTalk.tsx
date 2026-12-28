@@ -41,7 +41,6 @@ import {
   folderHere,
   nameOf,
   openPage,
-  sayNow,
   send,
   sessions,
   setDraft,
@@ -50,7 +49,6 @@ import {
   stepsOf,
   stop,
   talkTick,
-  unqueue,
 } from "../core/agents";
 import {
   type Asked,
@@ -744,33 +742,6 @@ export function Talk(props: { s?: Session }) {
         {(q) => <Question q={q} chat={id()} agent={props.s?.agent ?? ""} />}
       </For>
       <Show when={!shownAside(id(), "running") && props.s}>{(s) => <StillRuns s={s()} />}</Show>
-      <For each={props.s?.queue ?? []}>
-        {(q, i) => (
-          <div class="agent-next">
-            <Icon name="clock" size={13} />
-            <span class="grow truncate">{newsIn(q) ? "It hears next what its swarm did" : q}</span>
-            <Show when={!newsIn(q)}>
-              <button
-                type="button"
-                class="btn ghost sm"
-                title="Say it now. An agent that cannot take it in while it works is stopped for it."
-                onClick={() => void sayNow(id(), i())}
-              >
-                Send now
-              </button>
-            </Show>
-            <button
-              type="button"
-              class="icon-btn"
-              title="Do not say it"
-              aria-label="Do not say it"
-              onClick={() => void unqueue(id(), i())}
-            >
-              <Icon name="close" size={12} />
-            </button>
-          </div>
-        )}
-      </For>
       <Show when={nobody()}>
         <div class="agent-card agent-none">
           <p>

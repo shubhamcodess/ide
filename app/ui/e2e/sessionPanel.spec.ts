@@ -266,7 +266,7 @@ test("steps say what they were for, and open to all of it; wide tables scroll", 
     did(26, "read", "Total.kt", { within: "h", files: [{ path: "src/Total.kt" }] }),
   ];
   steps.push(...(more as never[]));
-  chat.queue.push("Then update the docs" as never);
+  chat.queue.push({ id: 1, text: "Then update the docs", soon: true } as never);
   const asked: unknown[] = [];
   page.on("request", (r) => { if (r.postData()?.includes("ai.chat.now")) asked.push(1); });
   await open(page);
@@ -280,10 +280,36 @@ test("steps say what they were for, and open to all of it; wide tables scroll", 
   const table = page.locator(".doc-table").last();
   expect(await table.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
   expect(await table.locator("td").nth(3).evaluate((e) => e.clientWidth)).toBeGreaterThan(150);
-  await expect(page.getByRole("button", { name: "Send now" })).toBeVisible();
+  const ghost = page.locator(".unheard");
+  await expect(ghost).toContainText("Then update the docs");
+  await expect(ghost.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await ghost.getByRole("button", { name: "Send now" }).scrollIntoViewIfNeeded();
   await page.waitForTimeout(200);
   await shot(page, "steps");
   await page.setViewportSize({ width: 1000, height: 800 });
   await page.waitForTimeout(300);
   await shot(page, "tasks");
+});
+
+test("a session is compacted, and tells what fills it", async ({ page }) => {
+  steps.push({ n: 30, at: t, until: t, rev: 30, kind: "compacted", id: "k", status: "completed", summary: "Prices are in cents now.", before: 176_000, after: 31_000 } as never);
+  const asked = await open(page, {
+    running: false, state: "done", ended: "end_turn", asks: [], queue: [],
+    commands: [{ name: "compact" }, { name: "context" }],
+    fills: { at: t, used: 76_000, text: "", groups: [
+      { title: "", parts: [{ name: "System prompt", tokens: 3100 }, { name: "MCP tools", tokens: 14_000 }, { name: "Messages", tokens: 58_900 }, { name: "Autocompact buffer", tokens: 33_000 }] },
+      { title: "MCP tools", parts: [{ name: "find_issue", tokens: 900 }, { name: "run_tests", tokens: 1200 }] } ] },
+  });
+  steps.pop();
+  await page.getByRole("button", { name: "Session compacted" }).click();
+  await expect(page.locator(".act-cut")).toContainText("176k to 31k tokens");
+  await expect(page.locator(".act-cut-text")).toContainText("in cents");
+  const memory = page.locator(".sp-memory");
+  await expect(memory).toContainText("46 % left until it compacts by itself");
+  await expect(memory.getByRole("listitem").first()).toContainText("System prompt");
+  await memory.getByRole("button", { name: "Compact now" }).click();
+  await expect.poll(() => asked.some(([c]) => c === "ai.chat.compact")).toBe(true);
+  await page.locator(".pick.memory").click();
+  await page.waitForTimeout(200);
+  await shot(page, "memory");
 });
