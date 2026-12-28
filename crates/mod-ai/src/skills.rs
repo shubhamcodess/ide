@@ -14,6 +14,7 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::kinds::Vendor;
 use crate::peer::fail;
+use crate::serve::Place;
 use crate::session::{Piece, own_dir, put_own};
 
 /// The tools of this group read skills.
@@ -437,6 +438,10 @@ fn put_ours(ctx: &ModuleContext) -> Option<PathBuf> {
 struct Agreed {
     #[serde(default)]
     sums: BTreeSet<String>,
+    /// For whom one is, as the person said when an agent brought it; the
+    /// settings go before it.
+    #[serde(default)]
+    whom: BTreeMap<String, Audience>,
 }
 
 fn agreed(ctx: &ModuleContext) -> Agreed {
@@ -447,11 +452,17 @@ fn agreed(ctx: &ModuleContext) -> Agreed {
 }
 
 fn agree(ctx: &ModuleContext, sum: &str) -> R<()> {
+    keep(ctx, |now| {
+        now.sums.insert(sum.to_owned());
+    })
+}
+
+fn keep(ctx: &ModuleContext, change: impl FnOnce(&mut Agreed)) -> R<()> {
     let dir = ctx
         .data_dir("agents")
         .ok_or_else(|| fail("there is no folder for agents"))?;
     let mut now = agreed(ctx);
-    now.sums.insert(sum.to_owned());
+    change(&mut now);
     let kept = |e: std::io::Error| fail(format!("it could not be kept: {e}"));
     own_dir(&dir).map_err(kept)?;
     let bytes = serde_json::to_vec(&now).unwrap_or_default();
@@ -551,21 +562,22 @@ fn find(ctx: &ModuleContext, roots: &[PathBuf], others: bool) -> Vec<Skill> {
 
 /// One entry that cannot be read is for nobody rather than for everyone.
 fn audiences(ctx: &ModuleContext) -> BTreeMap<String, Audience> {
-    let Some(Value::Object(map)) = ctx.setting(FOR) else {
-        return BTreeMap::new();
+    let said = match ctx.setting(FOR) {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
     };
-    map.into_iter()
-        .map(|(name, v)| {
-            let to = serde_json::from_value(v).unwrap_or_else(|e| {
-                tracing::warn!(skill = %name, error = %e, "for whom a skill is cannot be read");
-                Audience {
-                    agents: vec!["kind:".to_owned()],
-                    ..Audience::default()
-                }
-            });
-            (name, to)
-        })
-        .collect()
+    let mut all = agreed(ctx).whom;
+    all.extend(said.into_iter().map(|(name, v)| {
+        let to = serde_json::from_value(v).unwrap_or_else(|e| {
+            tracing::warn!(skill = %name, error = %e, "for whom a skill is cannot be read");
+            Audience {
+                agents: vec!["kind:".to_owned()],
+                ..Audience::default()
+            }
+        });
+        (name, to)
+    }));
+    all
 }
 
 /// Those that this agent may have in these folders.
@@ -826,15 +838,6 @@ pub(crate) async fn tool(
     args: &serde_json::Map<String, Value>,
 ) -> Result<String, String> {
     let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default();
-    if name == "skill_write" {
-        return write(
-            ctx,
-            text("name"),
-            text("about"),
-            text("text"),
-            args.get("files"),
-        );
-    }
     let all = found_for(ctx, agent, roots.to_vec()).await;
     if name == "skills" {
         let list = lines(&all, usize::MAX);
@@ -1091,6 +1094,12 @@ fn save(ctx: &ModuleContext, q: &Ask) -> R<Value> {
     })
     .map_err(fail)?;
     if let Some(o) = old.as_ref().filter(|o| o.dir != to) {
+        if let Some(w) = agreed(ctx).whom.remove(&o.name) {
+            keep(ctx, |now| {
+                now.whom.remove(&o.name);
+                now.whom.insert(name.clone(), w);
+            })?;
+        }
         std::fs::remove_dir_all(&o.dir).map_err(|e| fail(format!("the old folder stays: {e}")))?;
     }
     // What the person wrote or was shown needs no second yes; programs that
@@ -1103,6 +1112,57 @@ fn save(ctx: &ModuleContext, q: &Ask) -> R<Value> {
     }
     changed(ctx);
     Ok(json!({ "name": name }))
+}
+
+/// A new one for a project, from what the person was shown.
+fn save_in(ctx: &ModuleContext, root: &Path, q: &Ask) -> R<PathBuf> {
+    let text = must(q.text.as_ref(), "text")?;
+    let (name, about, _) = head(text).map_err(fail)?;
+    let name = must(name, "name")?;
+    if let Some(p) = problem(&name, Some(&name), about.as_deref()) {
+        return Err(fail(p));
+    }
+    let to = in_project(root, &name)?;
+    placed(&to, &name, |part| {
+        for f in &q.files {
+            put_file(part, f)?;
+        }
+        std::fs::write(part.join(FILE), text).map_err(|e| e.to_string())?;
+        files_in(part).map(|_| ())
+    })
+    .map_err(fail)?;
+    if let Some(s) = read(&to, From::Project, "", Some(root)) {
+        agree(ctx, &s.sum)?;
+    }
+    changed(ctx);
+    Ok(to)
+}
+
+/// Whether the project can take one of this name.
+pub(crate) fn free_in(root: &Path, name: &str) -> bool {
+    in_project(root, name).is_ok()
+}
+
+/// Keeps for whom a new one of the person is.
+fn meant(ctx: &ModuleContext, name: &str, place: &Place) -> R<()> {
+    let whom = match place {
+        Place::Here(root) => Some(Audience {
+            projects: vec![root.clone()],
+            ..Audience::default()
+        }),
+        _ => None,
+    };
+    if whom.is_none() && !agreed(ctx).whom.contains_key(name) {
+        return Ok(());
+    }
+    keep(ctx, |now| {
+        now.whom.remove(name);
+        if let Some(w) = whom {
+            now.whom.insert(name.to_owned(), w);
+        }
+    })?;
+    changed(ctx);
+    Ok(())
 }
 
 /// Whether the person has a skill of this name.
@@ -1253,12 +1313,14 @@ async fn fetch(ctx: &ModuleContext, source: &str) -> R<Vec<Skill>> {
 /// What an agent wants to add, and all the person has to see of it.
 pub(crate) struct Offered {
     skill: Skill,
-    /// Its folder in the project, when it is for the project.
-    to: Option<PathBuf>,
     pub(crate) shown: String,
 }
 
 impl Offered {
+    pub(crate) fn name(&self) -> &str {
+        &self.skill.name
+    }
+
     /// For the question: all its files, to be read there.
     pub(crate) fn look(&self) -> Value {
         json!({
@@ -1279,8 +1341,7 @@ pub(crate) fn hint(ctx: &ModuleContext, text: &str) -> Option<&'static str> {
     (about && crate::serve::group_on(ctx, GROUP)).then_some(
         "If the person wants a skill added or installed from this address, use the IDE's tool \
          `skill_add` with it, not a terminal and not your own way: it shows them the skill and \
-         gives it to every agent. It goes to their own skills, also when they say `here`; set \
-         `project` only when they name the project or repository.",
+         they pick where it goes. Set `project` when they said it is for the project.",
     )
 }
 
@@ -1304,12 +1365,7 @@ pub(crate) fn is_address(url: &str) -> bool {
 }
 
 /// Fetches the skill an agent names. Nothing of it is used yet.
-pub(crate) async fn offered(
-    ctx: &ModuleContext,
-    url: &str,
-    name: &str,
-    project: Option<PathBuf>,
-) -> Result<Offered, String> {
+pub(crate) async fn offered(ctx: &ModuleContext, url: &str, name: &str) -> Result<Offered, String> {
     let mut all = fetch(ctx, url).await.map_err(|e| e.to_string())?;
     let names: Vec<String> = all.iter().map(|s| s.name.clone()).collect();
     if !name.is_empty() {
@@ -1335,25 +1391,18 @@ pub(crate) async fn offered(
         return Err(format!("`{}` cannot be added: {why}", skill.name));
     }
     let mut shown = format!("Add the skill {} from {url}", skill.name);
-    let to = project
-        .map(|root| in_project(&root, &skill.name))
-        .transpose()
-        .map_err(|e| e.to_string())?;
-    shown.push_str(&match &to {
-        Some(to) => format!("\nInto the project: {}", to.display()),
-        None => "\nTo your own skills, for every project".to_owned(),
-    });
-    if to.is_none() && own_one(ctx, &skill.name).is_ok() {
-        shown.push_str("\nIt takes the place of your skill of this name.");
+    if own_one(ctx, &skill.name).is_ok() {
+        shown.push_str("\nYou have a skill of this name: for you, it takes the place of that one.");
     }
     shown.push_str(&format!("\n\n{}", skill.about.trim()));
-    Ok(Offered { skill, to, shown })
+    Ok(Offered { skill, shown })
 }
 
 /// Adds just what was shown, after the yes.
-pub(crate) async fn add(ctx: &ModuleContext, o: Offered) -> Result<String, String> {
-    if let Some(to) = o.to {
-        let e = |e: PluginError| e.to_string();
+pub(crate) async fn add(ctx: &ModuleContext, o: Offered, place: &Place) -> Result<String, String> {
+    let e = |e: PluginError| e.to_string();
+    if let Place::Project(root) = place {
+        let to = in_project(root, &o.skill.name).map_err(e)?;
         // Exactly what was shown, and nothing that came meanwhile.
         let files = files_in(&o.skill.dir)?;
         if sum_of(&o.skill.dir, &files).ok().as_ref() != Some(&o.skill.sum) || to.exists() {
@@ -1368,24 +1417,33 @@ pub(crate) async fn add(ctx: &ModuleContext, o: Offered) -> Result<String, Strin
         ));
     }
     let q = json!({ "dir": o.skill.dir, "sum": o.skill.sum, "replace": true });
-    command(ctx, "ai.skills.take", q)
-        .await
-        .map_err(|e| e.to_string())?;
+    command(ctx, "ai.skills.take", q).await.map_err(e)?;
+    meant(ctx, &o.skill.name, place).map_err(e)?;
     Ok(format!(
-        "Added as `{}`; every agent can use it from the next message on.",
-        o.skill.name
+        "Added as `{}`, {}; it can be used from the next message on.",
+        o.skill.name,
+        said(place)
     ))
 }
 
+pub(crate) fn said(place: &Place) -> String {
+    match place {
+        Place::Everywhere => "for every project".to_owned(),
+        Place::Here(r) => format!("only for {}", r.display()),
+        Place::Project(r) => format!("in the project {}", r.display()),
+    }
+}
+
 /// Keeps what an agent wrote and the person agreed to.
-fn write(
+pub(crate) fn write(
     ctx: &ModuleContext,
-    name: &str,
-    about: &str,
-    body: &str,
-    files: Option<&Value>,
+    args: &serde_json::Map<String, Value>,
+    place: &Place,
 ) -> Result<String, String> {
-    let mut files: Vec<Given> = files
+    let word = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default();
+    let (name, about, body) = (word("name"), word("about"), word("text"));
+    let mut files: Vec<Given> = args
+        .get("files")
         .map(|f| serde_json::from_value(f.clone()))
         .transpose()
         .map_err(|e| format!("`files` has the wrong form: {e}"))?
@@ -1408,9 +1466,24 @@ fn write(
         files,
         ..Ask::default()
     };
-    run(ctx, "ai.skills.save", q).map_err(|e| e.to_string())?;
+    let e = |e: PluginError| e.to_string();
+    let known = q.was.is_some();
+    if let Place::Project(root) = place {
+        save_in(ctx, root, &q).map_err(e)?;
+    } else {
+        run(ctx, "ai.skills.save", q).map_err(e)?;
+        // One that is changed stays for whom it was.
+        if !known {
+            meant(ctx, name, place).map_err(e)?;
+        }
+    }
     Ok(format!(
-        "Kept as `{name}`; every agent can use it from the next message on."
+        "Kept as `{name}`{}; it can be used from the next message on.",
+        if known {
+            String::new()
+        } else {
+            format!(", {}", said(place))
+        }
     ))
 }
 
@@ -1477,6 +1550,7 @@ fn run(ctx: &ModuleContext, command: &str, q: Ask) -> R<Value> {
             let s = own_one(ctx, &must(q.name, "name")?)?;
             std::fs::remove_dir_all(&s.dir)
                 .map_err(|e| fail(format!("it could not be removed: {e}")))?;
+            meant(ctx, &s.name, &Place::Everywhere)?;
             changed(ctx);
             Ok(json!({}))
         }
@@ -1653,6 +1727,7 @@ mod tests {
         // A yes is for just this content.
         let yes = Agreed {
             sums: [all[0].sum.clone()].into(),
+            ..Agreed::default()
         };
         settle(&mut all, &["release".into()], &yes, false);
         assert_eq!((all[0].stands, all[1].stands), (Stands::On, Stands::Off));

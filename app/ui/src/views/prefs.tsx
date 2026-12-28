@@ -90,6 +90,7 @@ import {
 import { McpPage } from "./agentMcp";
 import { AgentsPage } from "./agentsPage";
 import { KeysPage } from "./keys";
+import { RulesPage } from "./rulesPage";
 import { SkillsPage } from "./skillsPage";
 import { TemplatesPage } from "./templatesPage";
 import { ToolsPage } from "./toolsPage";
@@ -160,6 +161,7 @@ const SECTIONS = [
   "Agents",
   "Voice",
   "Skills",
+  "Instructions",
   "MCP servers",
   "Editor",
   "Templates",
@@ -768,9 +770,16 @@ export function Settings() {
   const mcp = () => section() === "MCP servers" && !query();
   const ownPage = () =>
     !query() &&
-    ["Accounts", "Agents", "MCP servers", "Skills", "Templates", "Tools", "Voice"].includes(
-      section(),
-    );
+    [
+      "Accounts",
+      "Agents",
+      "Instructions",
+      "MCP servers",
+      "Skills",
+      "Templates",
+      "Tools",
+      "Voice",
+    ].includes(section());
   const rows = createMemo(() => {
     const q = query().trim().toLowerCase();
     const all = [...known, ...advanced()];
@@ -829,6 +838,9 @@ export function Settings() {
           </Show>
           <Show when={section() === "Skills" && !query()}>
             <SkillsPage locked={isLocked} read={effective} again={() => void refetch()} />
+          </Show>
+          <Show when={section() === "Instructions" && !query()}>
+            <RulesPage locked={isLocked} read={effective} again={() => void refetch()} />
           </Show>
           <Show when={section() === "Templates" && !query()}>
             <TemplatesPage locked={isLocked("editor.templates")} />

@@ -394,7 +394,10 @@ function Anew() {
 
 /** The settings of the agents, without the list. */
 function ToSettings(props: { of?: string }) {
-  const part = () => (props.of === "Skills" || props.of === "MCP servers" ? props.of : "Agents");
+  const part = () =>
+    ["Skills", "Instructions", "MCP servers"].includes(props.of ?? "")
+      ? (props.of ?? "")
+      : "Agents";
   const says = () => (part() === "Agents" ? "Agent settings" : `Settings of ${part()}`);
   return (
     <button

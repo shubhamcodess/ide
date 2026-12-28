@@ -243,6 +243,23 @@ pub(crate) struct Call {
     step: Option<String>,
 }
 
+/// Where something new goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// The person's own, for every project.
+    Everywhere,
+    /// The person's own, in this project only.
+    Here(PathBuf),
+    /// A file of the project, shared with whoever has it.
+    Project(PathBuf),
+}
+
+fn option(id: &str, name: &str) -> Value {
+    json!({ "optionId": id, "name": name, "kind": id })
+}
+
+const REFUSED: &str = "The person refused this. Do not try it in another way; go on without it or ask them what they want.";
+
 struct Who {
     /// It may lead others.
     leads: bool,
@@ -490,17 +507,7 @@ impl Lent<'_> {
                 return Err("The person does not want this address to be fetched.".to_owned());
             }
         }
-        let project = if args.get("project") == Some(&Value::Bool(true)) {
-            let root = self
-                .who
-                .chat
-                .as_deref()
-                .and_then(|c| self.store.see(c, |c| c.about.roots().into_iter().next()));
-            Some(root.flatten().ok_or("this session has no project")?)
-        } else {
-            None
-        };
-        crate::skills::offered(self.ctx, url, word("name"), project).await
+        crate::skills::offered(self.ctx, url, word("name")).await
     }
 
     async fn ask(
@@ -512,6 +519,33 @@ impl Lent<'_> {
         keep: Option<(String, String)>,
         look: Option<(&str, Value)>,
     ) -> Result<bool, String> {
+        let mut options = vec![option("allow_once", "Allow once")];
+        if keep.is_some() {
+            options.push(option("allow_always", "Allow for this session"));
+        }
+        let picked = self.ask_which(tool, args, step, title, options, look);
+        match picked.await?.as_deref() {
+            Some("allow_always") => {
+                if let Some(k) = keep {
+                    lock(&self.asks.kept).insert(k);
+                }
+                Ok(true)
+            }
+            Some(_) => Ok(true),
+            None => Ok(false),
+        }
+    }
+
+    /// Asks with answers of its own beside *Refuse*: the one picked, or none.
+    async fn ask_which(
+        &self,
+        tool: &Tool,
+        args: &Map<String, Value>,
+        step: Option<&str>,
+        title: &str,
+        mut options: Vec<Value>,
+        look: Option<(&str, Value)>,
+    ) -> Result<Option<String>, String> {
         let nobody = || {
             Err(format!(
                 "`{}` needs a yes of the person, and there is nobody to ask here",
@@ -524,11 +558,6 @@ impl Lent<'_> {
         if self.store.see(chat, |c| c.running) != Some(true) {
             return nobody();
         }
-        let option = |id: &str, name: &str| json!({ "optionId": id, "name": name, "kind": id });
-        let mut options = vec![option("allow_once", "Allow once")];
-        if keep.is_some() {
-            options.push(option("allow_always", "Allow for this session"));
-        }
         options.push(option("reject_once", "Refuse"));
         let mut call = json!({
             "toolCallId": step, "title": title, "kind": tool.step(), "rawInput": args, "ours": true,
@@ -540,16 +569,49 @@ impl Lent<'_> {
             .asks
             .put(self.ctx, self.store, chat, &self.who.agent, &call, &options)
             .await?;
-        match picked.as_str() {
-            "allow_once" => Ok(true),
-            "allow_always" => {
-                if let Some(k) = keep {
-                    lock(&self.asks.kept).insert(k);
-                }
-                Ok(true)
+        let agreed = options
+            .iter()
+            .any(|o| o["optionId"] == picked && o["kind"] != "reject_once");
+        Ok(agreed.then_some(picked))
+    }
+
+    /// Asks where something new of the person goes (ADR-0130). What the agent
+    /// named stands first; the person decides.
+    async fn ask_where(
+        &self,
+        tool: &Tool,
+        args: &Map<String, Value>,
+        step: Option<&str>,
+        title: &str,
+        shared: Option<&str>,
+        look: Option<(&str, Value)>,
+    ) -> Result<Option<Place>, String> {
+        let root = self.who.roots.first().cloned();
+        let name = |r: &PathBuf| {
+            r.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let one =
+            |id: &str, name: &str| json!({ "optionId": id, "name": name, "kind": "allow_once" });
+        let mut options = vec![one("everywhere", "For me, everywhere")];
+        if let Some(r) = &root {
+            options.push(one("here", &format!("For me, only in {}", name(r))));
+            if let Some(words) = shared {
+                let first = args.get("project") == Some(&Value::Bool(true));
+                let at = if first { 0 } else { options.len() };
+                options.insert(at, one("project", words));
             }
-            _ => Ok(false),
         }
+        let picked = self
+            .ask_which(tool, args, step, title, options, look)
+            .await?;
+        Ok(match (picked.as_deref(), root) {
+            (Some("everywhere"), _) => Some(Place::Everywhere),
+            (Some("here"), Some(r)) => Some(Place::Here(r)),
+            (Some("project"), Some(r)) => Some(Place::Project(r)),
+            _ => None,
+        })
     }
 
     /// Lets a look go into a repository beside those of the session: another
@@ -818,12 +880,12 @@ impl Lent<'_> {
             note.by = "rule";
             return Err(rules.refusal());
         }
-        // Fetched before the question, so that the person sees what it is.
-        let offered = if tool.name == "skill_add" {
-            Some(self.fetched(tool, &args, q.step.as_deref()).await?)
-        } else {
-            None
-        };
+        if matches!(tool.name, "skill_add" | "skill_write" | "instruction_write") {
+            note.by = "person";
+            return self
+                .something_new(tool, &args, q.step.as_deref(), &note.says)
+                .await;
+        }
         if tool.name == "git_plan" {
             note.by = "person";
             return self.git_plan(tool, &args, &work, q.step.as_deref()).await;
@@ -861,38 +923,17 @@ impl Lent<'_> {
             if let Some(whole) = tool.whole(&args) {
                 title = format!("{title}\n\n{whole}");
             }
-            if tool.name == "skill_write"
-                && args
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .is_some_and(|n| crate::skills::has(self.ctx, n))
-            {
-                title = format!("It changes your skill of this name.\n{title}");
-            }
-            if let Some(o) = &offered {
-                title.clone_from(&o.shown);
-            }
             if let Some(r) = &ready {
                 title.clone_from(&r.shown);
             }
             let keep = keep.filter(|_| need != Need::Always && rules.says != Some(Does::Ask));
             if !self
-                .ask(
-                    tool,
-                    &args,
-                    q.step.as_deref(),
-                    &title,
-                    keep,
-                    offered.as_ref().map(|o| ("skill", o.look())),
-                )
+                .ask(tool, &args, q.step.as_deref(), &title, keep, None)
                 .await?
             {
-                return Err("The person refused this. Do not try it in another way; go on without it or ask them what they want.".to_owned());
+                return Err(REFUSED.to_owned());
             }
             asked = true;
-        }
-        if let Some(o) = offered {
-            return crate::skills::add(self.ctx, o).await;
         }
         if let Some(r) = ready {
             return work.pull_do(r).await;
@@ -917,6 +958,78 @@ impl Lent<'_> {
             .await;
         }
         work.run(tool.name, at.as_ref(), asked).await
+    }
+
+    /// A skill or an instruction an agent brings: the person sees all of it,
+    /// and says where it goes.
+    async fn something_new(
+        &self,
+        tool: &Tool,
+        args: &Map<String, Value>,
+        step: Option<&str>,
+        says: &str,
+    ) -> Result<String, String> {
+        let word = |k: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+        };
+        let whole = tool.whole(args).unwrap_or_default();
+        let root = self.who.roots.first();
+        if tool.name == "instruction_write" {
+            let n = crate::rules::New::of(word("title"), word("text"))?;
+            // One of theirs is changed where it is.
+            if crate::rules::has(self.ctx, &n) {
+                let title = format!("It changes your instruction of this name.\n{says}\n\n{whole}");
+                if !self.ask(tool, args, step, &title, None, None).await? {
+                    return Err(REFUSED.to_owned());
+                }
+                return crate::rules::write(self.ctx, &n, &Place::Everywhere);
+            }
+            let (shared, warns) = crate::rules::in_file(root.map(PathBuf::as_path), &n);
+            let title = format!("{says}{warns}\n\n{whole}");
+            let place = if n.whole_file() {
+                let Some(root) = root else {
+                    return Err("this session has no project; name a `title`".to_owned());
+                };
+                let yes = vec![option("allow_once", &shared)];
+                self.ask_which(tool, args, step, &title, yes, None)
+                    .await?
+                    .map(|_| Place::Project(root.clone()))
+            } else {
+                self.ask_where(tool, args, step, &title, Some(&shared), None)
+                    .await?
+            };
+            return crate::rules::write(self.ctx, &n, &place.ok_or(REFUSED)?);
+        }
+        if tool.name == "skill_add" {
+            // Fetched before the question, so that the person sees what it is.
+            let o = self.fetched(tool, args, step).await?;
+            let free = root.is_some_and(|r| crate::skills::free_in(r, o.name()));
+            let shared = free.then_some("Into the project, shared");
+            let look = Some(("skill", o.look()));
+            let place = self
+                .ask_where(tool, args, step, &o.shown, shared, look)
+                .await?;
+            return crate::skills::add(self.ctx, o, &place.ok_or(REFUSED)?).await;
+        }
+        let name = word("name");
+        let mut place = Some(Place::Everywhere);
+        if crate::skills::has(self.ctx, name) {
+            let title = format!("It changes your skill of this name.\n{says}\n\n{whole}");
+            if !self.ask(tool, args, step, &title, None, None).await? {
+                place = None;
+            }
+        } else {
+            let free = root.is_some_and(|r| crate::skills::free_in(r, name));
+            let shared = free.then_some("Into the project, shared");
+            let title = format!("{says}\n\n{whole}");
+            place = self
+                .ask_where(tool, args, step, &title, shared, None)
+                .await?;
+        }
+        crate::skills::write(self.ctx, args, &place.ok_or(REFUSED)?)
     }
 
     /// The log that a tool is about, and whether the person is asked before

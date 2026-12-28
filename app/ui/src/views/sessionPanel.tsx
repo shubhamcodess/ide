@@ -405,6 +405,17 @@ function Context(props: { s?: Session }) {
           <span class="meta">skills used</span>
         </div>
       </Show>
+      <Show when={props.s?.turns}>
+        <button
+          type="button"
+          class="sp-row sp-go"
+          onClick={() => void import("../core/rules").then((m) => m.showSent())}
+        >
+          <Icon name="page" size={14} />
+          <span class="truncate grow">Instructions</span>
+          <span class="meta">what it was told</span>
+        </button>
+      </Show>
       <Show when={read().length}>
         <button
           type="button"

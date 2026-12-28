@@ -334,6 +334,12 @@ pub(crate) struct About {
     pub(crate) error: Option<String>,
     /// The instructions were sent.
     pub(crate) instructed: bool,
+    /// Instructions for just this session.
+    #[serde(default)]
+    pub(crate) rules: String,
+    /// All of them, as they were told last; nothing is known of old sessions.
+    #[serde(default)]
+    pub(crate) rules_told: Option<String>,
     /// It may lead other agents (ADR-0115), and was told how.
     #[serde(default)]
     pub(crate) team: bool,
@@ -400,7 +406,6 @@ pub(crate) struct Chat {
     pub(crate) queue: Vec<Say>,
     /// The number of the last one that waited.
     pub(crate) waited: u64,
-    pub(crate) instructions: String,
     /// Said before in a session that cannot be gone on with.
     pub(crate) carry: Option<String>,
     /// The agent tells the past again; we have it.
@@ -1379,6 +1384,8 @@ impl Store {
                     options: a.options.clone(),
                     commands: a.commands.clone(),
                     instructed: a.instructed,
+                    rules: a.rules.clone(),
+                    rules_told: a.rules_told.clone(),
                     want: a.want.clone(),
                     ..About::default()
                 },
@@ -1893,6 +1900,7 @@ impl Store {
 fn tell_anew(c: &mut Chat) {
     let a = &mut c.about;
     a.instructed = false;
+    a.rules_told = None;
     a.team_told = false;
     a.skills_told.clear();
     a.lasting_told.clear();

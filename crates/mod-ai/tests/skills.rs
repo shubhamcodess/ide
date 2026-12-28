@@ -215,7 +215,8 @@ async fn skills_are_found_agreed_to_told_and_picked() {
     assert!(title.contains("You did not give"), "{title}");
     assert_eq!(other.await.unwrap()["failed"], true);
     let work = add(&url, "sagas-kt");
-    let title = asked("allow_once").await;
+    // Only for this project, as the person says in the question.
+    let title = asked("here").await;
     assert!(
         title.contains("Sagas in Kotlin") && title.contains("\"programs\":[\"run.kts\"]"),
         "{title}"
@@ -228,13 +229,20 @@ async fn skills_are_found_agreed_to_told_and_picked() {
         (&s["stands"], &s["files"]),
         (&json!("on"), &json!(["run.kts"]))
     );
+    assert_eq!(s["for"]["projects"], json!([dir]));
+    let other = repo(&base, "elsewhere");
+    let l = call(&k, "ai.skills.list", json!({ "roots": [other] })).await;
+    assert!(
+        l["skills"].to_string().contains("sagas-kt"),
+        "still seen: {l}"
+    );
     // Into the project, when the person says so.
     let args = json!({ "url": url, "name": "sagas-kt", "project": true });
     let q = json!({ "session": chat, "name": "skill_add", "arguments": args });
     let h = k.handle();
     let work = tokio::spawn(async move { h.plugins().invoke("ai.tools.call", q).await.unwrap() });
-    let title = asked("allow_once").await;
-    assert!(title.contains("Into the project"), "{title}");
+    let title = asked("project").await;
+    assert!(title.contains("takes the place"), "{title}");
     assert_eq!(work.await.unwrap()["failed"], false);
     let l = all(&k, &dir).await;
     let s = l.iter().find(|s| s["name"] == "sagas-kt").unwrap();
@@ -272,7 +280,14 @@ async fn skills_are_found_agreed_to_told_and_picked() {
             .contains("echo made-up"),
         "{q}"
     );
-    let yes = json!({ "id": q["id"], "option": "allow_once" });
+    let ids: Vec<_> = q["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["optionId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["everywhere", "here", "project", "reject_once"]);
+    let yes = json!({ "id": q["id"], "option": "everywhere" });
     call(&k, "ai.chat.answer", yes).await;
     let done = work.await.unwrap();
     assert_eq!(done["failed"], false, "{done}");

@@ -44,6 +44,13 @@ import "./skills.css";
 
 const [width, setWidth] = remembered("skills.detail", 520);
 const OFF = "ai.skills.off";
+const WHICH = [
+  ["all", "All"],
+  ["always", "Always on"],
+  ["some", "Only for some"],
+] as const;
+/** Which are listed; it stays while one goes to another page and back. */
+const [which, setWhich] = createSignal<(typeof WHICH)[number][0]>("all");
 const vendorNamed = (of: string) => (/claude/i.test(of) ? "claude" : of.toLowerCase());
 const roots = () => {
   const r = folderHere();
@@ -115,6 +122,8 @@ export function Skills() {
   createEffect(on(folderHere, () => void refresh(), { defer: true }));
   const fits = (s: Skill) => {
     const w = words().trim().toLowerCase();
+    if (which() === "always" && !(s.always && s.stands === "on")) return false;
+    if (which() === "some" && !(inWords(s.for) && s.stands !== "elsewhere")) return false;
     return !w || `${s.name} ${s.about}`.toLowerCase().includes(w);
   };
   const all = createMemo(() => (skills() ?? []).filter(fits));
@@ -300,6 +309,21 @@ export function Skills() {
                   value={words()}
                   onInput={(e) => setWords(e.currentTarget.value)}
                 />
+                <fieldset class="segmented" aria-label="Which skills">
+                  <For each={WHICH}>
+                    {([id, title]) => (
+                      <button
+                        type="button"
+                        class="btn sm"
+                        classList={{ on: which() === id }}
+                        aria-pressed={which() === id}
+                        onClick={() => setWhich(id)}
+                      >
+                        {title}
+                      </button>
+                    )}
+                  </For>
+                </fieldset>
               </div>
               <Show when={bring()}>
                 <Bring
@@ -338,7 +362,11 @@ export function Skills() {
                         <p class="thing-none">
                           {words()
                             ? "None with these words."
-                            : "None yet. A skill tells agents once how you do a kind of work: a release note, a migration, a test of a Kafka listener in Java or Kotlin."}
+                            : which() === "always"
+                              ? "None of yours. One that is always on counts for every message: right-click a skill to choose it."
+                              : which() === "some"
+                                ? "None of yours. Open a skill to choose which agents and projects get it."
+                                : "None yet. A skill tells agents once how you do a kind of work: a release note, a migration, a test of a Kafka listener in Java or Kotlin."}
                         </p>
                       </Show>
                     }

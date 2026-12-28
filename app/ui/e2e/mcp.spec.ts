@@ -59,8 +59,10 @@ class Daemon {
         return {
           sections: [
             { heading: "Security", body: "Never print a token.", level: "org", locked: true },
-            { heading: "Style", body: "Small commits.", level: "repo", locked: false },
+            { heading: "Style", body: "Small commits.", level: "repo", path: "/pretend/shop/AGENTS.md", locked: false, itself: false },
           ],
+          text: "",
+          replaced: [],
           sources: [{ level: "org", path: null }, { level: "repo", path: "/pretend/shop/AGENTS.md" }],
           refused: [{ heading: "Security", level: "repo", path: "/pretend/shop/AGENTS.md" }],
         };

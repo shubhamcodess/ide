@@ -142,12 +142,14 @@ function Card(props: { s: Session; now: number }) {
 }
 function CardAsk(props: { s: Session; q: Asked }) {
   const of = (kind: string) => props.q.options.find((o) => o.kind?.startsWith(kind));
+  /** Where something new goes is chosen where all of it can be read. */
+  const several = () => props.q.options.filter((o) => o.kind === "allow_once").length > 1;
   return (
     <div class="live-foot">
       {/* A plan is agreed to where its parts can be read. */}
       <For
         each={
-          props.q.plan || props.q.skill || props.q.git
+          props.q.plan || props.q.skill || props.q.git || several()
             ? []
             : [of("allow_once") ?? of("allow"), of("reject")]
         }

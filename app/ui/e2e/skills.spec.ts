@@ -260,8 +260,20 @@ test("a skill is given to some agents only, and the settings of skills say so", 
   await expect.poll(given).toEqual({ agents: ["kind:copilot", "work"] });
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/skill-for.png` });
 
+  // The list can show just those that are for some, or always on.
+  const which = (name: string) => page.getByRole("group", { name: "Which skills" }).getByRole("button", { name, exact: true });
+  await which("Only for some").click();
+  await expect(row(page, "order-tests")).toBeHidden();
+  await expect(row(page, "release-notes")).toContainText("Only GitHub Copilot, At work");
+  await which("Always on").click();
+  await expect(row(page, "release-notes")).toBeHidden();
+  await expect(page.getByText(/None of yours\. One that is always on/)).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/skill-which.png` });
+  await which("All").click();
+  await expect(row(page, "order-tests")).toBeVisible();
+
   await page.getByRole("button", { name: "Settings of Skills" }).click();
-  await expect(page.getByRole("region", { name: "Only for some" })).toContainText("Only GitHub Copilot, At work");
+  await expect(page.getByRole("region", { name: "Only for some" })).toHaveCount(0);
   // A lock leaves the words their room in a narrow page.
   const words = page.getByText("Those that come with this app are not asked for.");
   expect((await words.boundingBox())?.width).toBeGreaterThan(150);
@@ -272,12 +284,7 @@ test("a skill is given to some agents only, and the settings of skills say so", 
   await page.getByRole("button", { name: "Skills told with their purpose" }).click();
   await page.getByRole("menuitemradio", { name: "Up to 20" }).click();
   await expect.poll(() => daemon.settings["ai.skills.at_start"]).toBe(20);
-  await page.getByRole("button", { name: "Have one always on" }).click();
-  await page.getByRole("menuitemradio", { name: /release-notes/ }).click();
-  await expect(page.getByRole("switch", { name: "release-notes always on" })).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/skills-page.png` });
-  await page.getByRole("button", { name: "Give release-notes to everyone" }).click();
-  await expect.poll(given).toEqual({});
   await page.getByRole("switch", { name: "Skills for agents" }).click();
   await expect.poll(() => daemon.settings["ai.tools.skills"]).toBe("off");
   await expect(page.getByRole("switch", { name: "Skills of projects" })).toBeDisabled();

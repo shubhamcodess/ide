@@ -2424,6 +2424,28 @@ button.say-piece:hover {
   padding: var(--sp-3) 0;
   border-top: var(--line-w) solid var(--c-line);
 }
+.rules-part.dim > :not(header) {
+  opacity: 0.6;
+}
+.rules-head h3 {
+  margin: 0;
+}
+.rules .meta {
+  color: var(--c-fg-3);
+}
+.rules-head > :not(.grow) {
+  flex: none;
+}
+.rules > .things {
+  padding: 0;
+}
+.rules-whole {
+  margin-top: var(--sp-5);
+}
+.rules-globs {
+  margin-top: var(--sp-3);
+  width: 100%;
+}
 .rules-part > header {
   display: flex;
   align-items: center;

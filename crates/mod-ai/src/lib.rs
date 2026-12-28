@@ -50,6 +50,7 @@ pub mod providers;
 mod quick;
 pub mod reach;
 mod rest;
+mod rules;
 mod serve;
 pub mod session;
 mod skills;

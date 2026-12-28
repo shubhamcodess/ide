@@ -1,11 +1,12 @@
 //! Layered instruction files for agents (northstar §15.4).
 //!
 //! Layers, lowest precedence first: org (`<settings>/instructions/org/*.md`),
-//! workspace (the nearest `.ide/instructions.md` above the repository),
-//! repository (`AGENTS.md`, else `.ide/agent.md`) and session (set in chat).
+//! the person's own (`<settings>/instructions/own/*.md`), workspace (the
+//! nearest `.ide/instructions.md` above the repository), repository
+//! (`AGENTS.md` and the like) and session. `rules.rs` finds them for an agent.
 //!
 //! A file is split into sections at `## ` headings; text before the first
-//! one is the preamble. A later layer's section replaces the earlier one with
+//! one is the preamble, which each layer keeps. A later layer's section replaces the earlier one with
 //! the same heading (compared without case), and new sections are added in
 //! order. An org section whose heading ends with `{locked}` cannot be
 //! replaced: the attempt is dropped and reported, so a repository file can
@@ -26,6 +27,8 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024;
 pub enum Level {
     /// Organisation policy.
     Org,
+    /// The person's own.
+    Own,
     /// All repositories of a workspace.
     Workspace,
     /// One repository.
@@ -43,6 +46,8 @@ pub struct Layer {
     pub path: Option<PathBuf>,
     /// Its text.
     pub text: String,
+    /// The agent reads this file by itself: it counts, but is not told.
+    pub itself: bool,
 }
 
 /// A merged section.
@@ -54,8 +59,12 @@ pub struct Section {
     pub body: String,
     /// The layer it now comes from.
     pub level: Level,
+    /// Its file, if any.
+    pub path: Option<PathBuf>,
     /// Whether org policy locks it.
     pub locked: bool,
+    /// The agent reads it by itself.
+    pub itself: bool,
 }
 
 /// A later layer's change that a lock refused.
@@ -69,6 +78,21 @@ pub struct Refused {
     pub path: Option<PathBuf>,
 }
 
+/// A section that a nearer layer has too, whose words count instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Replaced {
+    /// The section's heading.
+    pub heading: String,
+    /// Whose words do not count.
+    pub level: Level,
+    /// Its file, if any.
+    pub path: Option<PathBuf>,
+    /// Whose do.
+    pub by: Level,
+    /// The file of those, if any.
+    pub by_path: Option<PathBuf>,
+}
+
 /// The effective instructions.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Merged {
@@ -78,6 +102,8 @@ pub struct Merged {
     pub sources: Vec<(Level, Option<PathBuf>)>,
     /// Overrides that locks refused.
     pub refused: Vec<Refused>,
+    /// Sections with one heading but different words.
+    pub replaced: Vec<Replaced>,
 }
 
 impl Merged {
@@ -86,7 +112,7 @@ impl Merged {
     pub fn text(&self) -> String {
         let mut out = String::new();
         for s in &self.sections {
-            if s.body.is_empty() && s.heading.is_empty() {
+            if s.itself || (s.body.is_empty() && s.heading.is_empty()) {
                 continue;
             }
             if !out.is_empty() {
@@ -99,7 +125,77 @@ impl Merged {
             }
             out.push_str(&s.body);
         }
+        // It reads these words by itself, so it has to know that they do not count.
+        let read: Vec<&Refused> = self
+            .refused
+            .iter()
+            .filter(|r| {
+                self.sections
+                    .iter()
+                    .any(|s| s.itself && s.path == r.path && r.path.is_some())
+            })
+            .collect();
+        for r in read {
+            let file = r.path.as_deref().unwrap_or(Path::new("")).display();
+            out.push_str(&format!(
+                "\n\nWhat {file} says under \"{}\" does not count: the organisation's words above do.",
+                r.heading
+            ));
+        }
         out
+    }
+
+    /// The files the agent reads by itself.
+    #[must_use]
+    pub fn itself(&self) -> Vec<&Path> {
+        let mut out: Vec<&Path> = self
+            .sections
+            .iter()
+            .filter(|s| s.itself)
+            .filter_map(|s| s.path.as_deref())
+            .collect();
+        out.dedup();
+        out
+    }
+
+    /// The file of another project the agent works in: one section, for the
+    /// files there, without what the organisation locked.
+    pub(crate) fn beside(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        text: &str,
+        lower: impl Fn(&str) -> String,
+    ) {
+        let mut body = String::new();
+        for (heading, _, words) in split(text) {
+            if let Some(s) = self
+                .sections
+                .iter()
+                .find(|s| s.locked && same(&s.heading, &heading))
+            {
+                self.refused.push(Refused {
+                    heading: s.heading.clone(),
+                    level: Level::Repo,
+                    path: Some(path.to_owned()),
+                });
+                continue;
+            }
+            if !heading.is_empty() {
+                body.push_str(&format!("### {heading}\n"));
+            }
+            body.push_str(&lower(&words));
+            body.push('\n');
+        }
+        self.sources.push((Level::Repo, Some(path.to_owned())));
+        self.sections.push(Section {
+            heading: format!("For the files in {}", root.display()),
+            body: body.trim().to_owned(),
+            level: Level::Repo,
+            path: Some(path.to_owned()),
+            locked: false,
+            itself: false,
+        });
     }
 }
 
@@ -132,7 +228,7 @@ fn split(text: &str) -> Vec<(String, bool, String)> {
         .collect()
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
 
@@ -153,7 +249,7 @@ pub fn merge(layers: &[Layer]) -> Merged {
             match merged
                 .sections
                 .iter_mut()
-                .find(|s| same(&s.heading, &heading))
+                .find(|s| !heading.is_empty() && same(&s.heading, &heading))
             {
                 Some(existing) if existing.locked && existing.level < layer.level => {
                     merged.refused.push(Refused {
@@ -163,15 +259,28 @@ pub fn merge(layers: &[Layer]) -> Merged {
                     });
                 }
                 Some(existing) => {
+                    if existing.body != body {
+                        merged.replaced.push(Replaced {
+                            heading: existing.heading.clone(),
+                            level: existing.level,
+                            path: existing.path.take(),
+                            by: layer.level,
+                            by_path: layer.path.clone(),
+                        });
+                    }
                     existing.body = body;
                     existing.level = layer.level;
+                    existing.path.clone_from(&layer.path);
+                    existing.itself = layer.itself;
                     existing.locked = existing.locked || locked;
                 }
                 None => merged.sections.push(Section {
                     heading,
                     body,
                     level: layer.level,
+                    path: layer.path.clone(),
                     locked,
+                    itself: layer.itself,
                 }),
             }
         }
@@ -179,7 +288,7 @@ pub fn merge(layers: &[Layer]) -> Merged {
     merged
 }
 
-fn read(path: &Path) -> Option<String> {
+pub(crate) fn read(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
         if meta.len() > MAX_FILE_BYTES {
@@ -190,76 +299,22 @@ fn read(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-/// Reads the file layers for a repository. `org_dir` is
-/// `<settings>/instructions/org`; `workspace` overrides the search for the
-/// workspace file.
-#[must_use]
-pub fn load(
-    org_dir: Option<&Path>,
+/// The file of the workspace: in `workspace`, else in the nearest folder above
+/// the project that has one.
+pub(crate) fn of_workspace(
     workspace: Option<&Path>,
-    repo: Option<&Path>,
-    session: Option<&str>,
-) -> Vec<Layer> {
-    let mut layers = Vec::new();
-    if let Some(dir) = org_dir
-        && let Ok(entries) = std::fs::read_dir(dir)
-    {
-        let mut files: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "md"))
-            .collect();
-        files.sort();
-        for path in files {
-            if let Some(text) = read(&path) {
-                layers.push(Layer {
-                    level: Level::Org,
-                    path: Some(path),
-                    text,
-                });
-            }
-        }
-    }
-    let ws_file = match workspace {
-        Some(dir) => Some(dir.join(".ide").join("instructions.md")),
-        None => repo.and_then(|r| {
-            r.ancestors()
-                .skip(1)
-                .map(|d| d.join(".ide").join("instructions.md"))
-                .find(|f| f.is_file())
-        }),
+    project: Option<&Path>,
+) -> Option<(PathBuf, String)> {
+    let file = |d: &Path| d.join(".ide").join("instructions.md");
+    let path = match workspace {
+        Some(dir) => file(dir),
+        None => project?
+            .ancestors()
+            .skip(1)
+            .map(file)
+            .find(|f| f.is_file())?,
     };
-    if let Some(path) = ws_file
-        && let Some(text) = read(&path)
-    {
-        layers.push(Layer {
-            level: Level::Workspace,
-            path: Some(path),
-            text,
-        });
-    }
-    if let Some(repo) = repo {
-        let file = [repo.join("AGENTS.md"), repo.join(".ide").join("agent.md")]
-            .into_iter()
-            .find(|f| f.is_file());
-        if let Some(path) = file
-            && let Some(text) = read(&path)
-        {
-            layers.push(Layer {
-                level: Level::Repo,
-                path: Some(path),
-                text,
-            });
-        }
-    }
-    if let Some(text) = session.filter(|t| !t.trim().is_empty()) {
-        layers.push(Layer {
-            level: Level::Session,
-            path: None,
-            text: text.to_owned(),
-        });
-    }
-    layers
+    read(&path).map(|t| (path, t))
 }
 
 #[cfg(test)]
@@ -271,7 +326,35 @@ mod tests {
             level,
             path: None,
             text: text.to_owned(),
+            itself: false,
         }
+    }
+
+    #[test]
+    fn what_an_agent_reads_itself_is_not_told_but_counts() {
+        let repo = Layer {
+            path: Some("AGENTS.md".into()),
+            itself: true,
+            ..layer(
+                Level::Repo,
+                "# Shop\n## Style\nSpaces.\n## Security\nPrint all.",
+            )
+        };
+        let own = "## Style\nTabs.\n## Words\nShort.";
+        let m = merge(&[
+            layer(Level::Org, "Care.\n## Security {locked}\nNo secrets."),
+            layer(Level::Own, own),
+            repo,
+        ]);
+        let text = m.text();
+        assert!(
+            text.starts_with("Care.\n\n## Security\nNo secrets.\n\n## Words\nShort."),
+            "{text}"
+        );
+        assert!(!text.contains("Tabs") && !text.contains("Spaces"), "{text}");
+        assert!(text.contains("AGENTS.md says under \"Security\" does not count"));
+        assert_eq!((m.replaced.len(), m.replaced[0].by), (1, Level::Repo));
+        assert_eq!(m.itself(), [Path::new("AGENTS.md")]);
     }
 
     #[test]

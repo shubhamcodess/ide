@@ -16,7 +16,6 @@ use crate::files;
 use crate::git_agent::{Plans, Wanted, facts};
 use crate::git_goals::{self, Goal, May, Meant};
 use crate::hooks::{self, On};
-use crate::instructions;
 use crate::kinds::{self, Vendor};
 use crate::line::{self, Line};
 use crate::logs::{Attach, Named, Tell};
@@ -26,6 +25,7 @@ use crate::peer::{fail, lock, millis};
 use crate::providers::{self, Kind, Provider};
 use crate::quick;
 use crate::reach;
+use crate::rules;
 use crate::serve::{self, Asks};
 use crate::session::{About, Chat, Picture, Piece, Place, Say, Store, now, title_of};
 use crate::skills;
@@ -89,6 +89,10 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.cancel",
     "ai.chat.end",
     "ai.chat.list",
+    "ai.chat.rules",
+    "ai.rules.list",
+    "ai.rules.save",
+    "ai.rules.remove",
     "ai.skills.list",
     "ai.skills.look",
     "ai.skills.read",
@@ -350,6 +354,12 @@ fn canonical(path: &Path) -> Result<PathBuf, PluginError> {
 
 #[derive(Debug, Default, Deserialize)]
 struct InstructionParams {
+    /// As this account is told; without one, all that there is.
+    #[serde(default)]
+    agent: Option<String>,
+    /// The other projects of a session.
+    #[serde(default)]
+    also: Vec<PathBuf>,
     #[serde(default)]
     repo: Option<PathBuf>,
     #[serde(default)]
@@ -749,19 +759,6 @@ impl Inner {
                     providers::AGENTS
                 ))
             })
-    }
-
-    fn instructions(&self, ctx: &ModuleContext, p: &InstructionParams) -> instructions::Merged {
-        let org = ctx
-            .data_dir("settings")
-            .map(|s| s.join("instructions").join("org"));
-        let layers = instructions::load(
-            org.as_deref(),
-            p.workspace.as_deref(),
-            p.repo.as_deref(),
-            p.session.as_deref(),
-        );
-        instructions::merge(&layers)
     }
 
     /// The running Copilot server, started on first use.
@@ -1198,14 +1195,9 @@ impl Inner {
         if let Some(p) = &q.parent {
             self.store.need(p, |_| ())?;
         }
-        let merged = self.instructions(
-            ctx,
-            &InstructionParams {
-                repo: Some(root.clone()),
-                workspace: q.workspace.clone(),
-                session: q.instructions,
-            },
-        );
+        let mut roots = vec![root.clone()];
+        roots.extend(also.iter().cloned());
+        let refused = rules::merged(ctx, &id, &roots, q.workspace.as_deref(), None).refused;
         let mut want = provider.options.clone();
         want.extend(q.options);
         let chat = self.store.name("chat");
@@ -1227,16 +1219,16 @@ impl Inner {
                 group: q.group.map(|g| title_of(&g)).filter(|g| !g.is_empty()),
                 at: q.at,
                 want,
+                rules: q.instructions.unwrap_or_default(),
                 ..About::default()
             },
-            instructions: merged.text(),
             ..Chat::default()
         });
         Ok(json!({
             "chat": chat,
             "agent": id,
             "root": root,
-            "instructions_refused": merged.refused,
+            "instructions_refused": refused,
         }))
     }
 
@@ -1255,22 +1247,6 @@ impl Inner {
             .filter(|n| *n > 0)
             .unwrap_or(DEFAULT_AT_ONCE);
         self.store.load(chat);
-        let place = self.store.need(chat, |c| {
-            c.instructions
-                .is_empty()
-                .then(|| (c.about.root.clone(), c.about.workspace.clone()))
-        })?;
-        let text = place.map(|(root, workspace)| {
-            self.instructions(
-                ctx,
-                &InstructionParams {
-                    repo: Some(root),
-                    workspace,
-                    session: None,
-                },
-            )
-            .text()
-        });
         let working = self.store.running();
         self.store
             .with(chat, |c, _| {
@@ -1284,9 +1260,6 @@ impl Inner {
                 }
                 c.running = true;
                 c.stop = false;
-                if let Some(t) = text {
-                    c.instructions = t;
-                }
                 Ok(())
             })
             .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?
@@ -2258,13 +2231,6 @@ impl Inner {
         Self::check_place(ctx, &provider, &root).await?;
         // Its program is not dropped half started: a stop is seen right after.
         let agent = self.agent(ctx, agent_id).await?;
-        let merged = self.instructions(
-            ctx,
-            &InstructionParams {
-                repo: Some(root.clone()),
-                ..InstructionParams::default()
-            },
-        );
         let mut want = provider.options.clone();
         if let Some(m) = model.filter(|m| m.as_str().is_some_and(|m| !m.is_empty())) {
             want.insert("model".to_owned(), m);
@@ -2278,7 +2244,6 @@ impl Inner {
                 want,
                 ..About::default()
             },
-            instructions: merged.text(),
             read_only: true,
             running: true,
             ..Chat::default()
@@ -3201,6 +3166,7 @@ impl Module for AiModule {
                     "ai.terminal.asked",
                     "ai.suggest.taken",
                     "ai.swarm.changed",
+                    "ai.rules.changed",
                     "ai.skills.changed",
                 ]),
             },
@@ -3256,12 +3222,17 @@ impl Module for AiModule {
             }
             "ai.instructions" => {
                 let q: InstructionParams = params(p)?;
-                let m = inner.instructions(ctx, &q);
+                let mut roots: Vec<PathBuf> = q.repo.into_iter().collect();
+                roots.extend(q.also);
+                let agent = q.agent.unwrap_or_default();
+                let place = q.workspace.as_deref();
+                let m = rules::merged(ctx, &agent, &roots, place, q.session.as_deref());
                 Ok(json!({
                     "text": m.text(),
                     "sections": m.sections,
                     "sources": m.sources.iter().map(|(l, p)| json!({ "level": l, "path": p })).collect::<Vec<_>>(),
                     "refused": m.refused,
+                    "replaced": m.replaced,
                 }))
             }
             "ai.copilot.status" => {
@@ -3676,6 +3647,13 @@ impl Module for AiModule {
                 Ok(json!({ "ended": inner.store.forget(&q.chat) }))
             }
             "ai.chat.list" => Ok(json!({ "chats": inner.store.list() })),
+            "ai.chat.rules" => {
+                let q: ChatRef = params(p)?;
+                let told = |c: &Chat| (c.about.rules_told.clone(), c.about.agent.clone());
+                let (text, agent) = inner.store.need(&q.chat, told)?;
+                Ok(json!({ "text": text, "agent": agent }))
+            }
+            c if c.starts_with("ai.rules.") => rules::command(ctx, c, p),
             c if c.starts_with("ai.skills.") => skills::command(ctx, c, p).await,
             "ai.swarm.list" => Ok(inner.teams_shown()),
             "ai.swarm.switch" => {

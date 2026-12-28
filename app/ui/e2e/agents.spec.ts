@@ -724,24 +724,26 @@ test("a skill an agent wants to add is read in its question", async ({ page }) =
     asks: [
       {
         ...{ kind: "asked", n: 3, at: 3, until: null, rev: 3, id: "q1", call: "t1", ours: true, answer: null, by: null },
-        title: "Add the skill slides from https://git.example/skills\nTo your own skills, for every project\n\nMakes slides",
+        title: "Add the skill slides from https://git.example/skills\n\nMakes slides",
         skill: { dir: "/cache/slides", files: ["notes.md", ...Array.from({ length: 40 }, (_, i) => `schemas/part-${i}.xsd`), "scripts/make.py"], programs: ["scripts/make.py"] },
         options: [
-          { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+          { optionId: "everywhere", name: "For me, everywhere", kind: "allow_once" },
+          { optionId: "here", name: "For me, only in shop", kind: "allow_once" },
+          { optionId: "project", name: "Into the project, shared", kind: "allow_once" },
           { optionId: "reject_once", name: "Refuse", kind: "reject_once" },
         ],
       },
     ],
   });
   await openWith(page, daemon);
-  await expect(page.locator(".live-card").getByRole("button", { name: "Allow once" })).toHaveCount(0);
+  await expect(page.locator(".live-card").getByRole("button", { name: "For me, everywhere" })).toHaveCount(0);
   await page.getByRole("button", { name: "See the skill" }).click();
   const ask = page.getByRole("group", { name: "The agent asks" });
-  await expect(ask).toContainText("for every project");
+  await expect(ask.getByRole("button", { name: "Into the project, shared" })).toBeVisible();
   await expect(ask.getByRole("heading", { name: "Slides" })).toBeVisible();
   await ask.getByRole("button", { name: "scripts/make.py" }).click();
   await expect(ask.locator("pre", { hasText: "made up" })).toBeVisible();
-  const go = ask.getByRole("button", { name: "Allow once" });
+  const go = ask.getByRole("button", { name: "For me, only in shop" });
   await expect(go).toBeInViewport({ ratio: 1 });
   if (process.env.SHOTS) {
     await page.waitForTimeout(300);

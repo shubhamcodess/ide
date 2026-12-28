@@ -1310,11 +1310,11 @@ pub(crate) const TOOLS: &[Tool] = &[
         SKILLS,
         Always,
         "Add a skill",
-        "Adds a skill with all its files from a Git address, also of a folder in it (https://github.com/team/repo/tree/main/skills/x). The person sees what is in it first. Never copy one yourself.",
+        "Adds a skill with all its files from a Git address, also of a folder in it (https://github.com/team/repo/tree/main/skills/x). The person sees what is in it first, and says where it goes. Never copy one yourself.",
         &[
             must("url", "As the person gave it"),
             may("name", "Which one, when there are several in it"),
-            yes("project", "Into the project: only when they name it"),
+            yes("project", "They said it is for the project"),
         ],
     ),
     tool(
@@ -1322,7 +1322,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         SKILLS,
         Always,
         "Keep a skill",
-        "Writes or changes a skill of the person, only when they asked. They read it first. Keep it short: the steps, the commands, the pitfalls.",
+        "Writes or changes a skill of the person, only when they asked. They read it first and say where it goes. Keep it short: the steps, the commands, the pitfalls.",
         &[
             must(
                 "name",
@@ -1339,6 +1339,25 @@ pub(crate) const TOOLS: &[Tool] = &[
                 false,
                 "Scripts and other files beside it, new or changed; name them in the text",
                 &[],
+            ),
+            yes("project", "They said it is for the project"),
+        ],
+    ),
+    tool(
+        "instruction_write",
+        SKILLS,
+        Always,
+        "Keep an instruction",
+        "Writes or changes an instruction that agents get at the start: how to work here, only when the person asked. They read it and say where it goes. Only what an agent cannot see in the code, in few words.",
+        &[
+            may(
+                "title",
+                "Its heading. Without one, `text` is the whole AGENTS.md of the project",
+            ),
+            must("text", "The words, in Markdown"),
+            yes(
+                "project",
+                "Into AGENTS.md of the project: only when they say so",
             ),
         ],
     ),
@@ -1652,6 +1671,12 @@ impl Tool {
                     all.push_str(&format!("\n\n--- {}\n{}", word("path"), word("text")));
                 }
                 return Some(all);
+            }
+            "instruction_write" => {
+                let t = text("title")
+                    .map(|t| format!("## {t}\n\n"))
+                    .unwrap_or_default();
+                return Some(format!("{t}{}", text("text")?));
             }
             "git_commit" => "message",
             "pull_request_note" => {

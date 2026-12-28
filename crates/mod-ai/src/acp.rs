@@ -1082,6 +1082,7 @@ impl Agent {
             c.about.session = Some(session.clone());
             c.about.fork = None;
             c.about.instructed = false;
+            c.about.rules_told = None;
             c.about.team_told = false;
             c.about.skills_told.clear();
             c.about.lasting_told.clear();
@@ -1237,6 +1238,18 @@ impl Agent {
                 (a.roots(), a.lasting.clone(), a.commands.clone())
             })
         })?;
+        let rules = {
+            let (ctx, agent) = (self.shared.ctx.clone(), self.shared.agent.clone());
+            let (all, workspace, own) = self.shared.store.need(chat, |c| {
+                let a = &c.about;
+                (a.roots(), a.workspace.clone(), a.rules.clone())
+            })?;
+            tokio::task::spawn_blocking(move || {
+                crate::rules::merged(&ctx, &agent, &all, workspace.as_deref(), Some(&own)).text()
+            })
+            .await
+            .map_err(|e| fail(e.to_string()))?
+        };
         let hint = roots
             .as_ref()
             .and_then(|_| crate::skills::hint(&self.shared.ctx, &say.text));
@@ -1264,8 +1277,12 @@ impl Agent {
                 if let Some(words) = c.bare.take_if(|_| self.vendor != Vendor::Claude) {
                     add(words);
                 }
-                if !c.about.instructed && !c.instructions.trim().is_empty() {
-                    add(format!("{RULES} (from the user's organisation, workspace and repository; follow them):\n\n{}", c.instructions));
+                // A session of before is not told again what it was told then.
+                let old = c.about.instructed && c.about.rules_told.is_none();
+                let before = c.about.rules_told.replace(rules.clone());
+                let before = before.unwrap_or_default();
+                if !old && before != rules {
+                    add(crate::rules::around(&rules, !before.is_empty()));
                 }
                 if c.about.team && !std::mem::replace(&mut c.about.team_told, true) {
                     add(format!("{RULES} (from the IDE):\n\n{}", crate::swarm::LEADS));
