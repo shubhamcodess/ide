@@ -703,7 +703,9 @@ export async function say(
   pictures: Picture[] = [],
 ): Promise<boolean> {
   try {
-    await call("ai.chat.send", { chat: id, text: words, pieces, pictures, wait: false }, 30_000);
+    const later = !agentPrefs().steer;
+    const q = { chat: id, text: words, pieces, pictures, wait: false, later };
+    await call("ai.chat.send", q, 30_000);
     void turn();
     return true;
   } catch (e) {
@@ -878,6 +880,46 @@ export const choose = (chat: string, id: string, value: unknown) =>
 export async function setFolders(chat: string, root: string, also: string[]) {
   await quietly("ai.chat.folders", { chat, root, also });
   void turn();
+}
+/**
+ * One that waits is said now: into the turn where the agent takes it, else the
+ * turn is stopped for it. The others go on waiting.
+ */
+export async function sayNow(chat: string, index: number): Promise<void> {
+  let left: Draft[] = [];
+  try {
+    const r = await call<{ steered: boolean; said: Draft | null }>(
+      "ai.chat.now",
+      { chat, index },
+      30_000,
+    );
+    if (r.steered || !r.said) return;
+    left = [r.said];
+    const c = await call<{ waiting: Draft[] }>("ai.chat.cancel", { chat }, 30_000);
+    left.push(...(c.waiting ?? []));
+    for (let i = 0; i < 80 && state.chats[chat]?.running; i++)
+      await new Promise((r) => setTimeout(r, 100));
+    while (left[0]) {
+      const d = left[0];
+      const q = { chat, text: d.text, pieces: d.pieces, pictures: d.pictures };
+      await call("ai.chat.send", { ...q, wait: false, later: true }, 30_000);
+      left.shift();
+    }
+    void turn();
+  } catch (e) {
+    failed(e);
+    // Nothing that was written is lost.
+    const all = [...left, draftOf(chat)];
+    if (left.length)
+      setDraft(chat, {
+        text: all
+          .map((w) => w.text)
+          .filter(Boolean)
+          .join("\n\n"),
+        pieces: all.flatMap((w) => w.pieces ?? []),
+        pictures: all.flatMap((w) => w.pictures ?? []),
+      });
+  }
 }
 export const unqueue = (chat: string, index: number) => quietly("ai.chat.unqueue", { chat, index });
 

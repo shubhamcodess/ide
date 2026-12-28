@@ -73,6 +73,7 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.lasting",
     "ai.chat.folders",
     "ai.chat.unqueue",
+    "ai.chat.now",
     "ai.chat.changes",
     "ai.chat.keep",
     "ai.chat.undo",
@@ -266,6 +267,8 @@ pub(crate) struct Inner {
     reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Looks after attached logs, while there are any.
     watcher: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Questions for names of sessions that are under way.
+    names: Mutex<tokio::task::JoinSet<()>>,
     wake: tokio::sync::Notify,
 }
 
@@ -311,6 +314,7 @@ impl Default for AiModule {
                 idle_override: Mutex::new(None),
                 reaper: Mutex::new(None),
                 watcher: Mutex::new(None),
+                names: Mutex::default(),
                 wake: tokio::sync::Notify::new(),
             }),
         }
@@ -428,6 +432,9 @@ struct ChatSend {
     /// Without, a session that works takes it as the next thing to do.
     #[serde(default = "yes")]
     wait: bool,
+    /// Heard after this turn, also where the agent could take it in now.
+    #[serde(default)]
+    later: bool,
 }
 
 fn yes() -> bool {
@@ -1366,6 +1373,23 @@ impl Inner {
         Ok(stop)
     }
 
+    /// Says something into the turn under way, where the agent takes it.
+    async fn steer(&self, chat: &str, say: &Say) -> Result<bool, PluginError> {
+        let works = self.store.need(chat, |c| c.running && !c.stop)?;
+        // A command of the agent is for a turn of its own.
+        if !works || say.text.trim_start().starts_with('/') {
+            return Ok(false);
+        }
+        let Some(agent) = self.chat_agent(chat)? else {
+            return Ok(false);
+        };
+        let heard = agent.steer(chat, say).await?;
+        if heard {
+            self.store.said(chat, say);
+        }
+        Ok(heard)
+    }
+
     async fn talk(
         &self,
         ctx: &ModuleContext,
@@ -1457,7 +1481,9 @@ impl Inner {
             return;
         }
         let (me, ctx, chat) = (Arc::clone(self), ctx.clone(), chat.to_owned());
-        tokio::spawn(async move {
+        let mut names = lock(&self.names);
+        while names.try_join_next().is_some() {}
+        names.spawn(async move {
             // The turn goes first: only once it is answered a second question is asked.
             let mut begun = false;
             for _ in 0..400 {
@@ -1817,6 +1843,8 @@ impl Inner {
     }
 
     async fn stop_all(&self) {
+        // Nobody waits for the name of a session when the app ends.
+        lock(&self.names).abort_all();
         let Ok(ctx) = self.ctx() else { return };
         if let Some(s) = self.copilot.lock().await.take() {
             s.peer().stop(ctx, true).await;
@@ -3243,6 +3271,9 @@ impl Module for AiModule {
                 skills::fill(ctx, roots.unwrap_or_default(), &mut q.say.pieces).await?;
                 inner.asks.logs.spoke(&q.chat);
                 if !q.wait {
+                    if !q.later && inner.steer(&q.chat, &q.say).await? {
+                        return Ok(json!({ "queued": false, "steered": true }));
+                    }
                     let waits = inner
                         .store
                         .with(&q.chat, |c, _| {
@@ -3322,6 +3353,25 @@ impl Module for AiModule {
             "ai.chat.folders" => {
                 let q: Folders = params(p)?;
                 inner.folders(ctx, q).await
+            }
+            "ai.chat.now" => {
+                let q: Unqueue = params(p)?;
+                let one = |c: &mut Chat| (q.index < c.queue.len()).then(|| c.queue.remove(q.index));
+                let say = inner.store.with(&q.chat, |c, _| one(c)).flatten();
+                let Some(say) = say else {
+                    return Ok(json!({ "steered": false, "said": null }));
+                };
+                let steered = match inner.steer(&q.chat, &say).await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        // It waits again, where it was.
+                        inner.store.with(&q.chat, |c, _| {
+                            c.queue.insert(q.index.min(c.queue.len()), say);
+                        });
+                        return Err(e);
+                    }
+                };
+                Ok(json!({ "steered": steered, "said": say }))
             }
             "ai.chat.unqueue" => {
                 let q: Unqueue = params(p)?;

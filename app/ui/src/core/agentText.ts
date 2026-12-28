@@ -92,6 +92,8 @@ export interface Did extends Base {
   input?: Record<string, unknown> | null;
   /** The tool of this app that it used; the title says what for. */
   ours?: string;
+  /** The step of a helper that it belongs to. */
+  within?: string;
 }
 export interface Plan extends Base {
   kind: "plan";
@@ -470,6 +472,52 @@ export function lasted(ms: number): string {
 }
 
 /** The verb of a step and what it is about, so that a list of them reads quickly. */
+/** A command without the way to its folder before it: that is no news. */
+export function commandIn(command: string): string {
+  const way = /^\s*cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;|\n)\s*/;
+  let c = command;
+  while (way.test(c) && c.replace(way, "").trim()) c = c.replace(way, "");
+  const lines = c
+    .trim()
+    .split("\n")
+    .filter((l) => l.trim() && !/^\s*#/.test(l));
+  return (lines[0] ?? c.trim()) + (lines.length > 1 ? " …" : "");
+}
+/** Steps that only keep the agent's own list, which is shown as such. */
+export const keepsList = (d: Did) =>
+  Array.isArray(d.input?.todos) ||
+  (d.tool === "think" && /^((create|update|get) task\b|list tasks|update todos)/i.test(d.title));
+/** What came out, in a few words for the end of the line. */
+export function cameOut(d: Did): string {
+  const bad = d.out.find((o) => typeof o.exit === "number" && o.exit !== 0);
+  if (bad) return `exit ${bad.exit}`;
+  if (d.status === "failed") return "failed";
+  if (d.status !== "completed" || !["read", "search"].includes(d.tool) || d.ours) return "";
+  const text = unfenced(d.out.map((o) => o.text ?? "").join("\n")).trim();
+  const n = text ? text.split("\n").length : 0;
+  return n > 1 ? `${n} lines` : "";
+}
+/** What it was given, but for what the line or the parts below say already. */
+export function givenTo(d: Did): [string, string][] {
+  if (["edit", "delete", "move"].includes(d.tool)) return [];
+  return Object.entries(d.input ?? {}).flatMap(([k, v]): [string, string][] => {
+    if (v === null || v === "" || (d.tool === "execute" && ["command", "description"].includes(k)))
+      return [];
+    const t = typeof v === "string" ? v : JSON.stringify(v, null, 2);
+    return [[k.replace(/_/g, " "), t.length > 4000 ? `${t.slice(0, 4000)}…` : t]];
+  });
+}
+/** What came out, as one reads it: JSON in lines of its own. */
+export function readable(text: string): string {
+  const t = unfenced(text).replace(/\n+$/, "");
+  if (!/^\s*[[{]/.test(t) || t.length > 200_000) return t;
+  try {
+    return JSON.stringify(JSON.parse(t), null, 2);
+  } catch {
+    return t;
+  }
+}
+
 export function stepOf(d: Did): { verb: string; about: string; code: boolean } {
   const command = typeof d.input?.command === "string" ? d.input.command : "";
   const file = d.files[0]?.path ?? d.out.find((o) => o.path)?.path;
@@ -478,6 +526,9 @@ export function stepOf(d: Did): { verb: string; about: string; code: boolean } {
   const files = name ? (more > 1 ? `${name} and ${more - 1} more` : name) : "";
   const title = d.title.replace(/^`(.*)`$/s, "$1");
   if (d.ours) return { verb: "", about: title.split("\n")[0] ?? "", code: false };
+  const about = d.input?.description;
+  if ((d.input?.subagent_type || d.input?.agent_type) && typeof about === "string" && about)
+    return { verb: "Helper:", about, code: false };
   switch (d.tool) {
     case "read":
       return { verb: "Read", about: files || title, code: !!files };
@@ -496,9 +547,18 @@ export function stepOf(d: Did): { verb: string; about: string; code: boolean } {
     case "fetch":
       return { verb: "Fetched", about: title.replace(/^fetch(ed)?\s+/i, ""), code: false };
     case "execute":
-      return { verb: "Ran", about: (command || title).split("\n")[0] ?? "", code: true };
+      return typeof d.input?.description === "string" && d.input.description.trim()
+        ? { verb: "", about: d.input.description.trim(), code: false }
+        : { verb: "Ran", about: commandIn(command || title), code: true };
     default:
-      return { verb: "", about: title || "Something", code: false };
+      return {
+        verb: "",
+        about: /^toolsearch$/i.test(title)
+          ? "Looked for tools"
+          : title.replace(/^mcp__(.+?)__(.+)$/, (_, s, t) => `${s}: ${t.replace(/_/g, " ")}`) ||
+            "Something",
+        code: false,
+      };
   }
 }
 

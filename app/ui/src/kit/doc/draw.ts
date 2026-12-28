@@ -311,12 +311,18 @@ function one(
 
 function drawTable(text: string, b: Block, ways: Ways, refs: Refs): HTMLElement {
   const table = el("table");
-  b.lines.forEach((l, i) => {
+  const all = b.lines.map((l) => cellsOf(text.slice(l.from, l.to)));
+  b.lines.forEach((_, i) => {
     const row = el("tr");
-    const cells = cellsOf(text.slice(l.from, l.to));
+    const cells = all[i] ?? [];
     (b.align ?? []).forEach((a, c) => {
       const cell = el(i ? "td" : "th");
       if (a) cell.style.textAlign = a;
+      // Room for a few words in each line; what is wider than the page scrolls.
+      if (!i) {
+        const most = Math.max(...all.map((r) => (r[c]?.text ?? "").trim().length));
+        cell.style.minWidth = `${Math.min(most, 26)}ch`;
+      }
       const t = (cells[c]?.text ?? "").trim().replace(/\\\|/g, "|");
       cell.append(drawNodes(t, nodesOf(t, refs), ways));
       row.append(cell);

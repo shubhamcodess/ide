@@ -24,6 +24,8 @@ export interface AgentPrefs {
   usage: boolean;
   /** A mark for each message of the person, beside a wide conversation. */
   passes: boolean;
+  /** What one says while it works is heard at once, where the agent can. */
+  steer: boolean;
   /** Commands of an answer can be run in a terminal. */
   run: boolean;
   /** What came out goes back to the agent by itself. */
@@ -49,6 +51,7 @@ export const USUAL: AgentPrefs = {
   thinking: true,
   usage: true,
   passes: true,
+  steer: true,
   run: true,
   output: false,
   send: "enter",

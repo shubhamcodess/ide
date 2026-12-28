@@ -11,7 +11,7 @@ import type { Did, Piece, Step } from "./agentText";
 import { openContextMenu } from "./menu";
 
 export const PARTS = [
-  { id: "plan", title: "Plan", icon: "check" },
+  { id: "plan", title: "Tasks", icon: "check" },
   { id: "changes", title: "Changes", icon: "compare" },
   { id: "made", title: "Made", icon: "file" },
   { id: "running", title: "Running", icon: "play" },

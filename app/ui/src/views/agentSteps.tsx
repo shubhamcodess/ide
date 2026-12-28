@@ -19,21 +19,24 @@ import { text } from "../core/access";
 import { signIn } from "../core/accounts";
 import { pictureAt, whatIsAt, wholePath } from "../core/agentFiles";
 import { agentPrefs } from "../core/agentPrefs";
-import { branch, nameOf, openAt, rewindTo, sayAgain, session } from "../core/agents";
+import { branch, nameOf, openAt, rewindTo, sayAgain, session, stepsOf } from "../core/agents";
 import { openTerminalOf, typedIn } from "../core/agentTerminal";
 import {
   type Asked,
+  cameOut,
   type Did,
+  givenTo,
+  keepsList,
   lasted,
   newsIn,
   type Out,
   type PanelStep,
   type Piece,
+  readable,
   type Said,
   type Step,
   stepOf,
   sumOf,
-  unfenced,
 } from "../core/agentText";
 import { notify } from "../core/notify";
 import { copyToClipboard, openWeb } from "../core/os";
@@ -82,6 +85,8 @@ export function shownSteps(steps: readonly Step[], whole: boolean, thinking: boo
     else out.push(...run);
     run = [];
   };
+  const calls = new Set(steps.flatMap((s) => (s.kind === "did" ? s.call : [])));
+  const listed = steps.some((s) => s.kind === "plan");
   let asked: Said | undefined;
   let words = "";
   let turn: End["turn"] = { since: 0, words: "", did: [] };
@@ -90,6 +95,8 @@ export function shownSteps(steps: readonly Step[], whole: boolean, thinking: boo
       const told = s.input?.command;
       if (typeof told === "string") turn.did.push(told);
       if (LOUD.includes(s.tool)) turn.did.push(...s.out.map((o) => o.path ?? ""));
+      // What a helper did stands with the helper, the list of tasks above the box.
+      if (!whole && ((s.within && calls.has(s.within)) || (listed && keepsList(s)))) continue;
     }
     if (s.kind === "did" && !LOUD.includes(s.tool) && s.status === "completed") {
       run.push(s);
@@ -610,7 +617,18 @@ function Tool(props: { s: Did; chat: string; live: boolean; open: boolean }) {
   const diffs = () => s().out.filter((o) => o.path);
   const first = () =>
     s().files[0] ?? (diffs()[0]?.path ? { path: diffs()[0]?.path ?? "" } : undefined);
-  const more = () => s().out.length > 0 || typeof s().input?.command === "string";
+  const under = createMemo(() =>
+    s().input?.subagent_type || s().input?.agent_type
+      ? (stepsOf(props.chat) ?? []).filter(
+          (x): x is Did => x.kind === "did" && x.within === s().call,
+        )
+      : [],
+  );
+  const more = () =>
+    s().out.length > 0 ||
+    typeof s().input?.command === "string" ||
+    under().length > 0 ||
+    (!first() && givenTo(s()).length > 0);
   const took = () => (s().until ? (s().until ?? 0) - s().at : 0);
   const size = createMemo(() => (loud() ? sizeOf(s().out) : undefined));
   const go = () => {
@@ -655,6 +673,21 @@ function Tool(props: { s: Did; chat: string; live: boolean; open: boolean }) {
               </span>
             )}
           </Show>
+          <Show when={under().length}>
+            <span class="meta num">
+              {under().length} {under().length === 1 ? "step" : "steps"}
+            </span>
+          </Show>
+          <Show when={cameOut(s())}>
+            {(t) => (
+              <span
+                class="meta num"
+                classList={{ "act-bad": s().status === "failed" || /^exit/.test(t()) }}
+              >
+                {t()}
+              </span>
+            )}
+          </Show>
           <Show when={took() >= 2000 && !loud()}>
             <span class="meta num">{lasted(took())}</span>
           </Show>
@@ -691,6 +724,13 @@ function Tool(props: { s: Did; chat: string; live: boolean; open: boolean }) {
       </div>
       <Show when={isOpen()}>
         <div class="act-in">
+          <Show when={under().length}>
+            <div class="act-under">
+              <Rows each={under()} by={(x) => String(x.n)}>
+                {(x) => <Tool s={x()} chat={props.chat} live={props.live} open={false} />}
+              </Rows>
+            </div>
+          </Show>
           <Inside s={s()} brief={says() && !open()} />
         </div>
       </Show>
@@ -706,7 +746,10 @@ export function Inside(props: { s: Did; brief?: boolean }) {
   return (
     <>
       <Show when={!props.brief && s().tool === "execute" && typeof s().input?.command === "string"}>
-        <pre class="act-out command selectable">{String(s().input?.command)}</pre>
+        <Piecemeal name="Command" text={String(s().input?.command)} />
+      </Show>
+      <Show when={!props.brief && !s().files.length}>
+        <For each={givenTo(s())}>{([name, text]) => <Piecemeal name={name} text={text} />}</For>
       </Show>
       <For each={s().out.filter((o) => o.path)}>
         {(d) => <Change d={d} line={s().files.find((f) => f.path === d.path)?.line ?? 1} />}
@@ -719,9 +762,28 @@ export function Inside(props: { s: Did; brief?: boolean }) {
         )}
       </For>
       <For each={s().out.filter((o) => !o.path && !o.terminal && o.text?.trim())}>
-        {(o) => <pre class="act-out selectable">{unfenced(o.text ?? "").replace(/\n+$/, "")}</pre>}
+        {(o) => (
+          <Piecemeal
+            name={s().status === "failed" ? "Error" : "Result"}
+            text={readable(o.text ?? "")}
+          />
+        )}
       </For>
     </>
+  );
+}
+
+/** One part of a step: its name, and the text to read or copy. */
+function Piecemeal(props: { name: string; text: string }) {
+  const short = () => props.text.length < 90 && !props.text.includes("\n");
+  return (
+    <div class="act-part" classList={{ short: short() && props.name !== "Command" }}>
+      <div class="act-part-head">
+        <span>{props.name.charAt(0).toUpperCase() + props.name.slice(1)}</span>
+        <CopyButton words={props.text} what={`Copy: ${props.name.toLowerCase()}`} />
+      </div>
+      <pre class="act-out selectable">{props.text}</pre>
+    </div>
   );
 }
 

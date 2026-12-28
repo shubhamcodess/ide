@@ -1080,6 +1080,58 @@ section.live,
 .act-line:is(:hover, :focus-within) .act-go {
   opacity: 1;
 }
+.act-row > .act-verb {
+  color: var(--c-fg-3);
+}
+.act-row > .act-bad {
+  color: var(--c-danger);
+}
+/* The parts of a step hang on a line from it. */
+.act:not(.loud) > .act-in:not(.thought) {
+  margin: 0 0 var(--sp-3) 6px;
+  padding: 0 0 0 var(--sp-5);
+  border-left: var(--line-w) solid var(--c-line);
+}
+.act-part {
+  margin: var(--sp-2) 0;
+  overflow: hidden;
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius);
+  background: var(--c-panel);
+}
+.act-part-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+  padding: 0 var(--sp-2) 0 var(--sp-5);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.act-part > .act-out {
+  margin: 0;
+  padding: 0 var(--sp-5) var(--sp-4);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.act-part.short {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+}
+.act-part.short > .act-part-head {
+  flex: none;
+  min-width: 90px;
+  padding: 0;
+}
+.act-part.short > .act-part-head > button {
+  display: none;
+}
+.act-part.short > .act-out {
+  padding: 0;
+}
 /* A change stands out: that is what one wants to see. */
 .act.loud > .act-line {
   width: fit-content;

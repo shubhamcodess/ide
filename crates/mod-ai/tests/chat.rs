@@ -1029,3 +1029,42 @@ async fn an_agent_runs_its_commands_in_terminals_of_the_app() {
     assert_eq!(list["chats"][0]["terminals"], json!([]), "{list}");
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn words_reach_a_turn_under_way() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let server = SERVER.replace('\\', "/");
+    let more =
+        format!("[settings.ai.agents.steers]\ncommand = [\"{server}\", \"acp\", \"steers\"]\n");
+    policy(&base, 0, &more);
+    let repo = repo(&base, "svc");
+    let k = start(&base).await;
+    for (agent, steers) in [("steers", true), ("test", false)] {
+        let q = json!({ "agent": agent, "root": repo, "text": "slow one" });
+        let chat = call(&k, "ai.chat.start", q).await["chat"].clone();
+        let chat = chat.as_str().unwrap();
+        // It is asked something as soon as it is known to the agent.
+        wait_for("its session", || async {
+            let u = steps(&k, chat).await;
+            let all = u["items"].as_array().unwrap().clone();
+            all.iter().any(|i| i["who"] == "thought").then_some(())
+        })
+        .await;
+        let say = json!({ "chat": chat, "text": "also this", "wait": false });
+        let r = call(&k, "ai.chat.send", say).await;
+        assert_eq!(r["steered"] == true, steers, "{r}");
+        assert_eq!(r["queued"], !steers);
+        let turns = if steers { 1 } else { 2 };
+        let u = wait_for("the end", || async {
+            let u = steps(&k, chat).await;
+            let all = u["chats"].as_array().unwrap();
+            let c = all.iter().find(|c| c["chat"] == chat)?;
+            (c["turns"] == turns && c["running"] == false).then_some(u)
+        })
+        .await;
+        let said = u["items"].as_array().unwrap().iter();
+        assert_eq!(said.filter(|i| i["who"] == "person").count(), 2);
+    }
+    k.shutdown().await.unwrap();
+}

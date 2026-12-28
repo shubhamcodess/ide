@@ -169,6 +169,9 @@ pub enum What {
         /// The tool of the IDE that it is, if it is one.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         ours: String,
+        /// The step of a helper that it belongs to, if a helper did it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        within: String,
     },
     /// The agent's list of what it means to do; the last one counts.
     Plan {
@@ -1477,30 +1480,17 @@ impl Store {
                     None
                 }
                 "plan" => {
-                    let steps = update
-                        .get("entries")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    match c
-                        .items
-                        .iter_mut()
-                        .rev()
-                        .take_while(|i| !matches!(i.what, What::Ended { .. }))
-                        .find(|i| matches!(i.what, What::Plan { .. }))
-                    {
-                        Some(i) => {
-                            i.what = What::Plan { steps };
-                            i.until = Some(t);
-                            i.rev = rev;
-                        }
-                        None => {
-                            c.push(What::Plan { steps }, rev);
-                        }
-                    }
+                    let steps = update.get("entries").and_then(Value::as_array);
+                    planned(c, steps.cloned().unwrap_or_default(), rev, t);
                     None
                 }
-                "tool_call" | "tool_call_update" => tool(c, update, rev, t),
+                "tool_call" | "tool_call_update" => {
+                    // Some keep their list with a tool and tell no plan of it.
+                    if let Some(steps) = listed(update) {
+                        planned(c, steps, rev, t);
+                    }
+                    tool(c, update, rev, t)
+                }
                 _ => None,
             }
         })?;
@@ -1870,6 +1860,60 @@ fn said_in_terminal(terms: &mut BTreeMap<String, Value>, out: &mut Vec<Value>, u
     }
 }
 
+/// What the agent means to do: one list for each turn, as it is now.
+fn planned(c: &mut Chat, steps: Vec<Value>, rev: u64, t: u64) {
+    let this = c
+        .items
+        .iter_mut()
+        .rev()
+        .take_while(|i| !matches!(i.what, What::Ended { .. }))
+        .find(|i| matches!(i.what, What::Plan { .. }));
+    if let Some(i) = this {
+        i.what = What::Plan { steps };
+        i.until = Some(t);
+        i.rev = rev;
+    } else if !steps.is_empty() {
+        c.push(What::Plan { steps }, rev);
+    }
+}
+
+/// The list in a call of a tool that keeps one: `todos`, as a list of
+/// `{content, status}` or as lines with boxes to tick.
+fn listed(update: &Value) -> Option<Vec<Value>> {
+    let todos = update.pointer("/rawInput/todos")?;
+    let steps: Vec<Value> = match todos {
+        Value::Array(l) => l
+            .iter()
+            .filter_map(|x| {
+                let content = ["content", "title", "description"]
+                    .iter()
+                    .find_map(|k| x.get(*k).and_then(Value::as_str))?;
+                let status = match x.get("status").and_then(Value::as_str) {
+                    Some("completed" | "done") => "completed",
+                    Some("in_progress" | "in-progress") => "in_progress",
+                    _ => "pending",
+                };
+                Some(json!({ "content": cut(content, 400), "status": status }))
+            })
+            .collect(),
+        Value::String(s) => s
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim_start().trim_start_matches(['-', '*', ' ']);
+                let (mark, said) = l.strip_prefix('[')?.split_once(']')?;
+                let status = match mark.trim() {
+                    "" => "pending",
+                    "x" | "X" => "completed",
+                    _ => "in_progress",
+                };
+                Some(json!({ "content": cut(said.trim(), 400), "status": status }))
+            })
+            .collect(),
+        _ => return None,
+    };
+    (!steps.is_empty()).then_some(steps)
+}
+
 /// A tool call, or more of one.
 fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
     let call_id = u.get("toolCallId").and_then(Value::as_str)?;
@@ -1888,6 +1932,7 @@ fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
                 out: Vec::new(),
                 input: Value::Null,
                 ours: String::new(),
+                within: String::new(),
             },
             rev,
         );
@@ -1903,6 +1948,7 @@ fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
         out,
         input,
         ours,
+        within,
         ..
     } = &mut item.what
     else {
@@ -1915,6 +1961,12 @@ fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
         .or_else(|| text("title"));
     if let Some(t) = named.and_then(crate::serve::ours) {
         t.name.clone_into(ours);
+    }
+    if let Some(up) = u.pointer("/_meta/claudeCode/parentToolUseId") {
+        up.as_str()
+            .filter(|p| *p != call_id)
+            .unwrap_or_default()
+            .clone_into(within);
     }
     if let Some(x) = text("title") {
         *title = cut(x, 2_000);
@@ -2222,6 +2274,19 @@ mod tests {
         let out =
             step(json!({"_meta":{"terminal_output":{"terminal_id":"c","data":"one\ntwo\nthree"}}}));
         assert_eq!(out[0]["text"], "one\ntwo\nthree");
+    }
+
+    #[test]
+    fn a_list_kept_with_a_tool_is_a_plan() {
+        let of = |todos: Value| listed(&json!({ "rawInput": { "todos": todos } }));
+        let a =
+            of(json!([{ "content": "Look", "status": "in_progress" }, { "title": "Do" }])).unwrap();
+        assert_eq!(a[0]["status"], "in_progress");
+        assert_eq!(a[1], json!({ "content": "Do", "status": "pending" }));
+        let b = of(json!("- [x] Look\n- [ ] Do\nno box")).unwrap();
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[0]["status"], "completed");
+        assert!(of(json!(3)).is_none());
     }
 
     #[test]

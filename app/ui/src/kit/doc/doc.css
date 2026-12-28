@@ -236,6 +236,7 @@
 .doc-table {
   max-width: 100%;
   overflow-x: auto;
+  scrollbar-width: thin;
 }
 .doc-table table,
 .doc-html table {

@@ -88,6 +88,11 @@ const WINDOW: [Flag, string, string][] = [
   ],
   ["thinking", "Show its thinking", "Among the steps, folded."],
   [
+    "steer",
+    "Messages reach a working agent at once",
+    "Claude and Codex take them into what they do. Off, or with other agents, they wait for the end of the turn.",
+  ],
+  [
     "passes",
     "Marks for your messages",
     "At the left of a wide conversation; a click goes to the message.",

@@ -216,6 +216,7 @@ fn acp() {
                 &out,
                 &reply(json!({
                     "protocolVersion": 1,
+                    "_meta": { "steering": { "supported": std::env::args().any(|a| a == "steers") } },
                     "agentCapabilities": {
                         "loadSession": false,
                         "quota": std::env::args().any(|a| a == "resume").then(|| json!({})),
@@ -270,6 +271,13 @@ fn acp() {
                     .lock()
                     .unwrap()
                     .insert(msg["params"]["sessionId"].as_str().unwrap().to_owned());
+            }
+            "_session/steering" => {
+                assert_eq!(
+                    msg["params"]["_meta"]["steering"]["idleBehavior"],
+                    "promptRequired"
+                );
+                send_line(&out, &reply(json!({ "outcome": "injected" })));
             }
             "session/prompt" => {
                 let out = Arc::clone(&out);

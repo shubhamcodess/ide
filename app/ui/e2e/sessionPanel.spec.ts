@@ -82,7 +82,7 @@ test("the session panel shows what belongs to the session, and one of it at full
   await open(page, { running: false, state: "done" });
   const panel = page.getByRole("complementary", { name: "This session" });
   const card = (name: string) => panel.getByRole("region", { name, exact: true });
-  await expect(card("Plan")).toContainText("1/3");
+  await expect(card("Tasks")).toContainText("1/3");
   await expect(card("Changes")).toContainText("Total.kt");
   await expect(card("Made")).toContainText("NOTES.md");
   await expect(card("Running")).toContainText("./gradlew test");
@@ -107,7 +107,7 @@ test("the session panel shows what belongs to the session, and one of it at full
   await expect(panel.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
   await shot(page, "panel-doc");
   await page.keyboard.press("Escape");
-  await expect(card("Plan")).toBeVisible();
+  await expect(card("Tasks")).toBeVisible();
 
   await panel.getByRole("button", { name: "Choose what is shown here" }).click();
   await page.getByRole("menuitemradio", { name: "Helpers" }).click();
@@ -251,4 +251,39 @@ test("Up in the message box brings back what was said before", async ({ page }) 
   await expect(box).toHaveValue("Change prices to cents");
   await box.press("ArrowDown");
   await expect(box).toHaveValue("a draft");
+});
+
+test("steps say what they were for, and open to all of it; wide tables scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 1250 });
+  const wide = `| Service | Main class | Port | Endpoints | Notes |\n|---|---|---|---|---|\n${["visits", "customers"].map((s) => `| ${s} | \`org.springframework.samples.petclinic.${s}.Application\` | 8080 | GET /owners/{ownerId}/pets/{petId}/visits and POST for the same path | Reads from the discovery server at the start and waits for it |`).join("\n")}`;
+  const more = [
+    did(20, "execute", "cd /pretend/shop && ls", { input: { command: "cd /pretend/shop && find . -name '*Application.java'", description: "Find the startup classes" }, out: [{ text: "visits/VisitsApplication.java\ncustomers/CustomersApplication.java" }], until: t - 53_000 }),
+    said(21, "agent", "Two services start here."),
+    did(22, "execute", "./gradlew test", { input: { command: "./gradlew test" }, status: "failed", out: [{ text: "FAILURE: Build failed" }] }),
+    said(23, "agent", wide),
+    did(24, "other", "mcp__tracker__find_issue", { input: { query: "price", limit: 5 }, out: [{ text: '{"issues":[{"id":1}]}' }] }),
+    did(25, "think", "Explore", { call: "h", input: { subagent_type: "Explore", description: "Look at the Kotlin side" }, status: "in_progress" }),
+    did(26, "read", "Total.kt", { within: "h", files: [{ path: "src/Total.kt" }] }),
+  ];
+  steps.push(...(more as never[]));
+  chat.queue.push("Then update the docs" as never);
+  const asked: unknown[] = [];
+  page.on("request", (r) => { if (r.postData()?.includes("ai.chat.now")) asked.push(1); });
+  await open(page);
+  steps.splice(-more.length);
+  chat.queue.pop();
+  await page.getByRole("button", { name: /Find the startup classes/ }).click();
+  await page.getByRole("button", { name: /tracker: find issue/ }).click();
+  await page.getByRole("button", { name: /Look at the Kotlin side/ }).last().click();
+  await expect(page.locator(".act-under")).toContainText("Total.kt");
+  await expect(page.locator(".act-part").first()).toContainText("*Application.java");
+  const table = page.locator(".doc-table").last();
+  expect(await table.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+  expect(await table.locator("td").nth(3).evaluate((e) => e.clientWidth)).toBeGreaterThan(150);
+  await expect(page.getByRole("button", { name: "Send now" })).toBeVisible();
+  await page.waitForTimeout(200);
+  await shot(page, "steps");
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.waitForTimeout(300);
+  await shot(page, "tasks");
 });

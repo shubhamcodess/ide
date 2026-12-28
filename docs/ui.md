@@ -100,6 +100,10 @@ way a person would be, never as magic:
   files, tabs, sessions and the pages of the agents alike; a panel at the side is no place of its own.
 - **Panels of agents** are one hairline box in the talk with parts of the app. States differ in shape, not only in
   colour; a chart has at most five series in fixed colours, one axis from zero, and can be read as a table.
+- **Steps of an agent** are one line: what it was for in the agent's words, else the command without its `cd`. The
+  end of the line says what went wrong, how much came out and how long it took. Open, its parts hang on a hairline:
+  command, input, result, each to copy. Steps of a helper stand inside the helper.
+- **Tables in answers** give each column room for a few words and scroll sideways when they are wider than the talk.
 - **Up and Down in the message box** lead through earlier messages of the session, as in a terminal; in words
   of one's own the cursor moves first. The draft comes back at the end.
 - **Skills that are always on** stand as words beside *Skills* in the message box, in the accent colour, with a

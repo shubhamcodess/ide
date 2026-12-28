@@ -54,6 +54,9 @@ const SILENT: Duration = Duration::from_secs(8);
 const AGAIN: Duration = Duration::from_secs(15);
 /// Pictures one can send at once.
 const PICTURES: usize = 8;
+/// Words into a turn under way, as the agents of Claude and Codex take them.
+const STEER: &str = "_session/steering";
+const STEER_TIMEOUT: Duration = Duration::from_secs(20);
 /// ACP "authentication required".
 const AUTH_REQUIRED: i64 = -32000;
 
@@ -625,6 +628,14 @@ impl std::fmt::Debug for Agent {
 
 fn rpc(what: &str, e: LspError) -> PluginError {
     fail(format!("{what}: {e}"))
+}
+
+/// The pictures and the words of the person, last in what is sent.
+fn words_in(blocks: &mut Vec<Value>, say: &Say) {
+    for p in &say.pictures {
+        blocks.push(json!({ "type": "image", "mimeType": p.mime, "data": p.data }));
+    }
+    blocks.push(json!({ "type": "text", "text": say.text }));
 }
 
 impl Agent {
@@ -1261,10 +1272,7 @@ impl Agent {
                 (c.about.session.clone().unwrap_or_default(), blocks)
             })
             .ok_or_else(|| fail(format!("unknown chat `{chat}`")))?;
-        for p in &say.pictures {
-            blocks.push(json!({ "type": "image", "mimeType": p.mime, "data": p.data }));
-        }
-        blocks.push(json!({ "type": "text", "text": say.text }));
+        words_in(&mut blocks, say);
         self.shared.terms.turn(chat);
         let _busy = self.peer.busy();
         let turn = self.peer.client.request(
@@ -1284,6 +1292,44 @@ impl Agent {
                 Err(self.sign_in(&message))
             }
             Err(e) => Err(rpc("the turn failed", e)),
+        }
+    }
+
+    /// Whether it takes words into the turn that is under way.
+    fn steers(&self) -> bool {
+        ["/_meta", "/agentCapabilities/_meta"]
+            .iter()
+            .any(|at| self.info.pointer(&format!("{at}/steering/supported")) == Some(&json!(true)))
+    }
+
+    /// Says something while it works: it hears it with its next step. False
+    /// where it cannot, or where the turn was over by then.
+    pub(crate) async fn steer(&self, chat: &str, say: &Say) -> Result<bool, PluginError> {
+        if !self.steers() || !self.holds(chat) {
+            return Ok(false);
+        }
+        self.pictures(say)?;
+        let session = self.shared.store.need(chat, |c| c.about.session.clone())?;
+        let Some(session) = session else {
+            return Ok(false);
+        };
+        let mut blocks: Vec<Value> = say.pieces.iter().map(piece).collect();
+        words_in(&mut blocks, say);
+        let _busy = self.peer.busy();
+        // A turn of its own would be one that nobody follows here.
+        let q = json!({
+            "sessionId": session, "prompt": blocks,
+            "_meta": { "steering": { "idleBehavior": "promptRequired" } },
+        });
+        let r = self.peer.client.request(STEER, q, STEER_TIMEOUT).await;
+        match r {
+            Ok(r) => Ok(r["outcome"] == "injected"),
+            Err(LspError::Server { message, .. }) => {
+                tracing::info!(error = %message, "an agent did not take words into its turn");
+                Ok(false)
+            }
+            // It may have heard them: they are not said a second time.
+            Err(e) => Err(rpc("it is not known whether the agent heard this", e)),
         }
     }
 

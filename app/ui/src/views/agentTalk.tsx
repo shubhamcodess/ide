@@ -41,6 +41,7 @@ import {
   folderHere,
   nameOf,
   openPage,
+  sayNow,
   send,
   sessions,
   setDraft,
@@ -748,6 +749,16 @@ export function Talk(props: { s?: Session }) {
           <div class="agent-next">
             <Icon name="clock" size={13} />
             <span class="grow truncate">{newsIn(q) ? "It hears next what its swarm did" : q}</span>
+            <Show when={!newsIn(q)}>
+              <button
+                type="button"
+                class="btn ghost sm"
+                title="Say it now. An agent that cannot take it in while it works is stopped for it."
+                onClick={() => void sayNow(id(), i())}
+              >
+                Send now
+              </button>
+            </Show>
             <button
               type="button"
               class="icon-btn"
