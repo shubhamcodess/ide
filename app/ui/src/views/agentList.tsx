@@ -487,6 +487,7 @@ const PAGES: [Exclude<AgentPage, "">, string, IconName, string][] = [
   ["mcp", "MCP servers", "cable", "Servers and their tools, for every agent"],
   ["skills", "Skills", "skill", "Ways to do a kind of work, for every agent"],
   ["rules", "Instructions", "page", "What every agent is told"],
+  ["hooks", "Hooks", "bolt", "What happens by itself while an agent works"],
   ["work", "Activity", "activity", "What the agents did"],
 ];
 /** Whose agents they are, and how they work. */

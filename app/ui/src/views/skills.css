@@ -3,7 +3,7 @@
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  margin: var(--sp-4) var(--sp-4) 0;
+  margin: 0 0 var(--sp-5);
   color: var(--c-fg-3);
 }
 .skills-search > input {
@@ -31,7 +31,7 @@
   min-width: 200px;
 }
 .skills-bring {
-  margin: var(--sp-4);
+  margin: 0 0 var(--sp-5);
   padding: var(--sp-4);
   border: var(--line-w) solid var(--c-line);
   border-radius: var(--radius);

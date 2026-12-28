@@ -356,11 +356,13 @@ impl Shared {
             tool: "execute".to_owned(),
             ..Deed::default()
         };
-        let rule = if hooks::of(&self.ctx, On::Before, &self.agent).is_empty() {
+        let rule = if hooks::here(&self.ctx, &self.store, chat, On::Before).is_empty() {
             hooks::Verdict::default()
         } else {
             let programs = self.vendor != Vendor::Claude;
-            hooks::before(&self.ctx, &self.store, chat, &deed, programs).await
+            hooks::before(&self.ctx, &self.store, chat, &deed, programs)
+                .await
+                .unchanged()
         };
         match rule.says {
             Some(Does::Refuse) => return Err(bad(&rule.refusal())),

@@ -110,7 +110,9 @@ export function watchRules() {
   if (watched) return;
   watched = true;
   let soon: ReturnType<typeof setTimeout> | undefined;
-  void subscribe(["ai.rules.", "settings.changed"], () => {
+  const mine = ["ai.rules.", "settings.changed"];
+  void subscribe(mine, (e) => {
+    if (!mine.some((m) => String(e.topic).startsWith(m))) return;
     clearTimeout(soon);
     soon = setTimeout(() => void refresh(), 120);
   }).catch(() => {

@@ -90,6 +90,11 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.end",
     "ai.chat.list",
     "ai.chat.rules",
+    "ai.hooks.list",
+    "ai.hooks.try",
+    "ai.hooks.again",
+    "ai.hooks.project",
+    "ai.hooks.found",
     "ai.rules.list",
     "ai.rules.save",
     "ai.rules.remove",
@@ -1306,18 +1311,13 @@ impl Inner {
 
     /// Tells the hooks that a turn is over.
     fn over(&self, ctx: &ModuleContext, chat: &str) {
-        let Some((agent, n, ended, error)) = self.store.see(chat, |c| {
+        let Some((n, ended, error)) = self.store.see(chat, |c| {
             let a = &c.about;
-            (
-                a.agent.clone(),
-                c.asked_last(),
-                a.ended.clone(),
-                a.error.clone(),
-            )
+            (c.asked_last(), a.ended.clone(), a.error.clone())
         }) else {
             return;
         };
-        if hooks::of(ctx, On::End, &agent).is_empty() {
+        if hooks::here(ctx, &self.store, chat, On::End).is_empty() {
             return;
         }
         let changed = files::since(&self.store, chat, n);
@@ -1335,7 +1335,7 @@ impl Inner {
         chat: &str,
         mut stop: Value,
     ) -> Result<Value, PluginError> {
-        if hooks::of(ctx, On::Edit, &agent.id()).is_empty() {
+        if hooks::here(ctx, &self.store, chat, On::Edit).is_empty() {
             return Ok(stop);
         }
         for round in 0..=hooks::ROUNDS {
@@ -1358,6 +1358,7 @@ impl Inner {
             }
             let say = Say {
                 text,
+                by_hook: true,
                 ..Say::default()
             };
             stop = agent.prompt(chat, &say).await?;
@@ -1489,8 +1490,8 @@ impl Inner {
             _ => "end_turn".to_owned(),
         };
         self.store.rest(chat, &reason);
-        if done.is_ok() && name == "compact" {
-            self.store.holds_less(chat, before.unwrap_or(0));
+        if done.is_ok() && name == "compact" && self.store.holds_less(chat, before.unwrap_or(0)) {
+            hooks::tell(ctx, &self.store, chat, On::Compacted, json!({}));
         }
         self.wake.notify_one();
         done.map(|_| told)
@@ -1498,6 +1499,7 @@ impl Inner {
 
     /// Has the agent put a session into a summary.
     async fn compact(&self, ctx: &ModuleContext, chat: &str) -> Result<(), PluginError> {
+        hooks::tell(ctx, &self.store, chat, On::Compact, json!({}));
         self.aside(ctx, chat, "compact", false).await.map(|_| ())
     }
 
@@ -3166,6 +3168,7 @@ impl Module for AiModule {
                     "ai.terminal.asked",
                     "ai.suggest.taken",
                     "ai.swarm.changed",
+                    "ai.hooks.changed",
                     "ai.rules.changed",
                     "ai.skills.changed",
                 ]),
@@ -3358,7 +3361,7 @@ impl Module for AiModule {
                     hooks::Does::Allow => "allow",
                     _ => "ask",
                 });
-                Ok(json!({ "says": says, "why": v.refusal() }))
+                Ok(json!({ "says": says, "why": v.refusal(), "command": v.changed }))
             }
             "ai.accounts" => Ok(inner.accounts(ctx)),
             "ai.account.check" => {
@@ -3638,6 +3641,7 @@ impl Module for AiModule {
                 if let Ok(Some(a)) = inner.chat_agent(&q.chat) {
                     a.end(&q.chat);
                 }
+                hooks::tell(ctx, &inner.store, &q.chat, On::Close, json!({}));
                 inner.team_forget(ctx, &q.chat).await;
                 inner.asks.forget(&inner.store, &q.chat);
                 for id in inner.asks.opened(&q.chat) {
@@ -3654,6 +3658,9 @@ impl Module for AiModule {
                 Ok(json!({ "text": text, "agent": agent }))
             }
             c if c.starts_with("ai.rules.") => rules::command(ctx, c, p),
+            c if c.starts_with("ai.hooks.") => {
+                crate::hook_book::command(ctx, &inner.store, c, p).await
+            }
             c if c.starts_with("ai.skills.") => skills::command(ctx, c, p).await,
             "ai.swarm.list" => Ok(inner.teams_shown()),
             "ai.swarm.switch" => {

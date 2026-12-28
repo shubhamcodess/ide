@@ -1,4 +1,4 @@
-//! Hooks (ADR-0102): what the person has the IDE do or say when an agent
+//! Hooks (ADR-0102, ADR-0131): what the person has the IDE do or say when an agent
 //! starts, wants to act, has changed files, is done or waits. Set once in
 //! `ai.hooks`, by the person or their organisation, for all agents.
 
@@ -11,17 +11,25 @@ use std::time::Duration;
 use plugin_sdk::{ModuleContext, PluginError};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
+use crate::hook_book::{self, Run};
+use crate::hook_bring::Maker;
 use crate::peer::fail;
 use crate::session::{Store, below, own_dir, put_own};
 
 /// Setting: the list of hooks.
 pub(crate) const HOOKS: &str = "ai.hooks";
-/// Seconds a program may take, unless the hook says otherwise.
+/// Setting: whether hooks may call addresses on this computer.
+const ADDRESSES: &str = "ai.hooking.addresses";
+/// Setting: seconds a hook may take, unless it says otherwise.
+const TIME: &str = "ai.hooking.seconds";
 const SECONDS: u64 = 60;
 pub(crate) const MOST_SECONDS: u64 = 60 * 60;
 /// Lines of its output that are told.
 const LINES: usize = 60;
+/// A system takes only so much in one variable; the file has all of it.
+const LONGEST_VAR: usize = 16 * 1024;
 /// How often an agent is sent back to what a hook found, in one turn.
 pub(crate) const ROUNDS: usize = 2;
 
@@ -39,6 +47,18 @@ pub(crate) enum On {
     End,
     /// When a question waits for the person.
     Waits,
+    /// Before a message of the person goes to the agent.
+    Sent,
+    /// After a command, a change of a file or a tool.
+    After,
+    /// When a helper of the agent begins, and when it is done.
+    Helper,
+    Helped,
+    /// Before a session is put into a summary, and after it.
+    Compact,
+    Compacted,
+    /// When the person ends a session.
+    Close,
 }
 
 /// What it does.
@@ -51,6 +71,19 @@ pub(crate) enum Does {
     Refuse,
     Ask,
     Allow,
+    /// Another command in its place.
+    Change,
+    /// Uses a tool of the IDE.
+    Tool,
+    /// Calls an address on this computer.
+    Call,
+}
+
+impl Does {
+    /// Whether something runs, in place of a rule or words.
+    pub(crate) fn acts(self) -> bool {
+        matches!(self, Self::Run | Self::Tool | Self::Call)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -75,14 +108,31 @@ pub(crate) struct Hook {
     run: String,
     /// For the agent.
     #[serde(default)]
-    text: String,
+    pub(crate) text: String,
+    /// A tool of the IDE, and what it is given.
+    #[serde(default)]
+    tool: String,
+    #[serde(default)]
+    args: Value,
+    /// An address on this computer.
+    #[serde(default)]
+    url: String,
+    /// Its program was made for this one's hooks.
+    #[serde(default)]
+    like: Option<Maker>,
     /// Only for these accounts, or kinds as `kind:claude`.
     #[serde(default)]
     agents: Vec<String>,
+    /// Only for work in these folders.
+    #[serde(default)]
+    projects: Vec<PathBuf>,
     #[serde(default)]
     seconds: Option<u64>,
     #[serde(default)]
-    off: bool,
+    pub(crate) off: bool,
+    /// How the book knows it.
+    #[serde(skip)]
+    pub(crate) id: String,
 }
 
 /// `*` is any text, all else is itself.
@@ -147,7 +197,7 @@ impl Hook {
 
     /// Whether a hook speaks about a deed. An `allow` has to know every part
     /// of it, everything else one.
-    fn about(&self, d: &Deed) -> bool {
+    pub(crate) fn about(&self, d: &Deed) -> bool {
         if self.patterns().is_empty() {
             // A rule without a match would allow all: it allows nothing.
             return self.does != Does::Allow;
@@ -167,30 +217,64 @@ impl Hook {
             } else {
                 d.files.iter().any(|f| self.fits(f))
             };
-        command.unwrap_or(false) || files || (!d.tool.is_empty() && self.fits(&d.tool))
+        // Others name the tools of their own agent.
+        let named = self.like.is_some()
+            && ((d.command.is_some() && (self.fits("Bash") || self.fits("bash")))
+                || (!d.files.is_empty()
+                    && ["Edit", "Write", "edit", "create"]
+                        .iter()
+                        .any(|t| self.fits(t))));
+        command.unwrap_or(false) || files || named || (!d.tool.is_empty() && self.fits(&d.tool))
+    }
+
+    pub(crate) fn title(&self) -> String {
+        [&self.name, &self.run, &self.tool, &self.url]
+            .into_iter()
+            .find(|s| !s.trim().is_empty())
+            .map_or_else(|| "a rule".to_owned(), |s| crate::session::title_of(s))
+    }
+
+    /// The command in place of this one; none when it is as it should be.
+    fn instead(&self, command: &str) -> Option<String> {
+        let words = self.text.trim();
+        if words.is_empty() {
+            return None;
+        }
+        let done = words
+            .split_once("{command}")
+            .is_some_and(|(before, after)| {
+                command.len() >= before.len() + after.len()
+                    && command.starts_with(before)
+                    && command.ends_with(after)
+            });
+        let new = words.replace("{command}", command);
+        (!done && new != command).then_some(new)
     }
 }
 
-/// The hooks for one moment of an agent's session, in their order.
-pub(crate) fn of(ctx: &ModuleContext, on: On, agent: &str) -> Vec<Hook> {
-    let Some(Value::Array(list)) = ctx.setting(HOOKS) else {
-        return Vec::new();
-    };
-    if list.is_empty() {
-        return Vec::new();
+/// The hooks for one moment of an agent's work in these folders, in their
+/// order; wherever it works without folders.
+pub(crate) fn of(ctx: &ModuleContext, on: On, agent: &str, roots: Option<&[PathBuf]>) -> Vec<Hook> {
+    let mut all = hook_book::all(ctx, roots);
+    all.retain(|h| h.on == on);
+    if all.is_empty() {
+        return all;
     }
     let kind = crate::providers::kind_of(ctx, agent);
-    list.into_iter()
-        .filter_map(|v| match serde_json::from_value::<Hook>(v) {
-            Ok(h) => Some(h),
-            Err(e) => {
-                tracing::warn!(error = %e, "ignoring a hook that cannot be read");
-                None
-            }
-        })
-        .filter(|h| h.on == on && !h.off)
-        .filter(|h| plugin_sdk::reaches_agent(&h.agents, agent, kind))
-        .collect()
+    all.retain(|h| {
+        plugin_sdk::reaches_agent(&h.agents, agent, kind)
+            && roots.is_none_or(|r| plugin_sdk::reaches_place(&h.projects, r))
+    });
+    all
+}
+
+/// The hooks for one moment of a session.
+pub(crate) fn here(ctx: &ModuleContext, store: &Store, chat: &str, on: On) -> Vec<Hook> {
+    let seen = store.see(chat, |c| {
+        (!c.read_only).then(|| (c.about.agent.clone(), c.about.roots()))
+    });
+    seen.flatten()
+        .map_or_else(Vec::new, |(agent, roots)| of(ctx, on, &agent, Some(&roots)))
 }
 
 /// A word for a shell.
@@ -216,7 +300,7 @@ pub(crate) fn plugin(
     agent: &str,
     bridge: &[String],
 ) -> Result<Vec<String>, PluginError> {
-    if bridge.is_empty() || of(ctx, On::Before, agent).is_empty() {
+    if bridge.is_empty() || of(ctx, On::Before, agent, None).is_empty() {
         return Ok(Vec::new());
     }
     let Some(dir) = ctx.data_dir("cache").map(|d| d.join("agent-rules")) else {
@@ -251,6 +335,8 @@ pub(crate) struct Verdict {
     pub(crate) says: Option<Does>,
     pub(crate) hook: String,
     pub(crate) why: String,
+    /// The command it should be.
+    pub(crate) changed: Option<String>,
 }
 
 impl Verdict {
@@ -259,7 +345,19 @@ impl Verdict {
             says: Some(says),
             hook: h.name.clone(),
             why: why.to_owned(),
+            changed: None,
         }
+    }
+
+    /// Where a step cannot be changed, the person decides.
+    pub(crate) fn unchanged(mut self) -> Self {
+        if let Some(c) = self.changed.take()
+            && self.says != Some(Does::Refuse)
+        {
+            self.says = Some(Does::Ask);
+            self.why = format!("It should be `{c}`.");
+        }
+        self
     }
 
     /// The word for an agent.
@@ -273,14 +371,45 @@ impl Verdict {
     }
 }
 
-/// The strictest of the rules that fit: refuse, then ask, then allow.
+/// The strictest of the rules that fit: refuse, then ask, then allow. A step
+/// that a rule changes is looked at as it was and as it will be.
 pub(crate) fn rule(hooks: &[Hook], d: &Deed) -> Verdict {
-    for does in [Does::Refuse, Does::Ask, Does::Allow] {
-        if let Some(h) = hooks.iter().find(|h| h.does == does && h.about(d)) {
-            return Verdict::of(does, h, &h.text);
-        }
+    let spoke = |does: Does, d: &Deed| {
+        hooks
+            .iter()
+            .find(|h| h.does == does && h.about(d))
+            .map(|h| Verdict::of(does, h, &h.text))
+    };
+    if let Some(v) = spoke(Does::Refuse, d) {
+        return v;
     }
-    Verdict::default()
+    let changed = d.command.as_deref().and_then(|c| {
+        hooks
+            .iter()
+            .filter(|h| h.does == Does::Change && h.about(d))
+            .find_map(|h| h.instead(c).map(|new| (h, new)))
+    });
+    let Some((by, new)) = changed else {
+        return spoke(Does::Ask, d)
+            .or_else(|| spoke(Does::Allow, d))
+            .unwrap_or_default();
+    };
+    let next = Deed {
+        command: Some(new.clone()),
+        ..d.clone()
+    };
+    let mut v = spoke(Does::Refuse, &next)
+        .or_else(|| spoke(Does::Ask, d))
+        .or_else(|| spoke(Does::Ask, &next))
+        .or_else(|| spoke(Does::Allow, &next))
+        .unwrap_or_else(|| Verdict {
+            hook: by.name.clone(),
+            ..Verdict::default()
+        });
+    if v.says != Some(Does::Refuse) {
+        v.changed = Some(new);
+    }
+    v
 }
 
 /// What is told to the program of a hook.
@@ -292,13 +421,20 @@ pub(crate) struct Told<'a> {
 }
 
 impl On {
-    fn word(self) -> &'static str {
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Start => "start",
             Self::Before => "before",
             Self::Edit => "edit",
             Self::End => "end",
             Self::Waits => "waits",
+            Self::Sent => "sent",
+            Self::After => "after",
+            Self::Helper => "helper",
+            Self::Helped => "helped",
+            Self::Compact => "compact",
+            Self::Compacted => "compacted",
+            Self::Close => "close",
         }
     }
 }
@@ -309,6 +445,37 @@ pub(crate) struct Ran {
     /// None: it did not start, or took too long.
     pub(crate) code: Option<i32>,
     pub(crate) output: String,
+    pub(crate) ms: u64,
+}
+
+impl Ran {
+    fn failed(why: impl Into<String>) -> Self {
+        Self {
+            output: why.into(),
+            ..Self::default()
+        }
+    }
+
+    /// It could not do its work, in place of having found something.
+    pub(crate) fn broken(&self, h: &Hook) -> bool {
+        match self.code {
+            Some(0 | 2) => false,
+            None | Some(126 | 127) => true,
+            Some(3) if h.on == On::Before => false,
+            Some(_) => h.on != On::Edit,
+        }
+    }
+
+    pub(crate) fn result(&self, h: &Hook) -> &'static str {
+        match self.code {
+            Some(0) => "ok",
+            _ if self.broken(h) => "failed",
+            _ if h.on == On::Edit => "found",
+            Some(2) if matches!(h.on, On::Before | On::Sent) => "refused",
+            _ if h.on == On::Before => "asked",
+            _ => "found",
+        }
+    }
 }
 
 /// Runs a command as a supervised job of the shell and gives the end of its output.
@@ -354,27 +521,208 @@ async fn shell_with(
         Ok(r) if r.timed_out => Ran {
             code: None,
             output: "it took too long and was stopped".to_owned(),
+            ms: 0,
         },
         Ok(r) => Ran {
             code: r.exit_code,
             output: r.output.join("\n"),
+            ms: 0,
         },
         Err(e) => Ran {
             code: None,
             output: e.to_string(),
+            ms: 0,
         },
     }
 }
 
-/// Runs the program of a hook in the session's folder.
-async fn run(ctx: &ModuleContext, h: &Hook, t: &Told<'_>) -> Ran {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let mut env = BTreeMap::new();
-    let var = |k: &str| core_product::env_var(&format!("HOOK_{k}"));
+/// What a hook is told, all of it.
+fn telling(t: &Told<'_>) -> Value {
     let mut data = t.data.clone();
     data["event"] = json!(t.on.word());
     data["session"] = json!(t.chat);
     data["folder"] = json!(t.root);
+    data
+}
+
+/// Words with `{command}`, `{files}` and the like filled in.
+pub(crate) fn filled(text: &str, data: &Value) -> String {
+    let mut out = text.to_owned();
+    let files: Vec<&str> = data["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    for k in ["command", "folder", "branch", "ticket", "title", "text"] {
+        if out.contains(&format!("{{{k}}}")) {
+            out = out.replace(&format!("{{{k}}}"), data[k].as_str().unwrap_or_default());
+        }
+    }
+    out.replace("{files}", &files.join("\n"))
+        .replace("{file}", files.first().copied().unwrap_or_default())
+}
+
+/// The same in what a tool is given; `{files}` by itself is a list.
+fn given(v: &Value, data: &Value) -> Value {
+    match v {
+        Value::String(s) if s == "{files}" => data["files"].clone(),
+        Value::String(s) => json!(filled(s, data)),
+        Value::Array(l) => l.iter().map(|v| given(v, data)).collect(),
+        Value::Object(m) => m
+            .iter()
+            .map(|(k, v)| (k.clone(), given(v, data)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        v => v.clone(),
+    }
+}
+
+/// Does what a hook does, and writes down how it went.
+async fn run(ctx: &ModuleContext, h: &Hook, t: &Told<'_>) -> Ran {
+    let (told, r) = act(ctx, h, t).await;
+    let files = |v: &Value| {
+        let l: Vec<&str> = v.as_array()?.iter().filter_map(Value::as_str).collect();
+        (!l.is_empty()).then(|| l.join(", "))
+    };
+    let about = ["command", "helper", "question", "text"]
+        .iter()
+        .find_map(|k| t.data[*k].as_str().map(str::to_owned))
+        .or_else(|| files(&t.data["files"]))
+        .or_else(|| t.data["tool"].as_str().map(str::to_owned));
+    drop(told);
+    let kept = Run {
+        chat: t.chat.to_owned(),
+        about: about.unwrap_or_default(),
+        result: r.result(h).to_owned(),
+        code: r.code,
+        ms: r.ms,
+        output: r.output.clone(),
+        ..Run::default()
+    };
+    hook_book::ran(ctx, h, kept, r.broken(h)).await;
+    r
+}
+
+/// Does it, and gives what it was told and how it ended.
+pub(crate) async fn act(ctx: &ModuleContext, h: &Hook, t: &Told<'_>) -> (Value, Ran) {
+    let data = telling(t);
+    let told = h.like.map_or_else(|| data.clone(), |m| m.told(t.on, &data));
+    let usual = ctx
+        .setting(TIME)
+        .and_then(|v| v.as_u64())
+        .unwrap_or(SECONDS);
+    let time = Duration::from_secs(h.seconds.unwrap_or(usual).clamp(1, MOST_SECONDS));
+    let began = std::time::Instant::now();
+    let late = |_| Ran::failed("it took too long and was stopped");
+    let mut r = match h.does {
+        Does::Tool => tokio::time::timeout(time, tool(ctx, h, t, &data))
+            .await
+            .unwrap_or_else(late),
+        Does::Call => tokio::time::timeout(time, call(ctx, &h.url, &told))
+            .await
+            .unwrap_or_else(late),
+        _ => program(ctx, h, t, &data, &told, time).await,
+    };
+    if let Some(m) = h.like {
+        r = m.understood(t.on, r);
+    }
+    r.ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+    (told, r)
+}
+
+/// Uses a tool of the IDE for the session, under the rules for tools.
+async fn tool(ctx: &ModuleContext, h: &Hook, t: &Told<'_>, data: &Value) -> Ran {
+    if t.chat.is_empty() {
+        return Ran::failed("a tool needs a session: open one, then try again");
+    }
+    let q = json!({ "session": t.chat, "name": h.tool, "arguments": given(&h.args, data) });
+    match ctx.invoke("ai.tools.call", q).await {
+        Ok(v) => Ran {
+            code: Some(i32::from(v["failed"] == true)),
+            output: v["text"].as_str().unwrap_or_default().to_owned(),
+            ms: 0,
+        },
+        Err(e) => Ran::failed(e.to_string()),
+    }
+}
+
+/// Host with port, and path, of an address on this computer.
+pub(crate) fn address(url: &str) -> Result<(String, String), String> {
+    let rest = url
+        .trim()
+        .strip_prefix("http://")
+        .ok_or("the address has to begin with http://")?;
+    let (at, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let (host, port) = match at.rsplit_once(':') {
+        Some((h, p)) if !p.ends_with(']') => (h, p),
+        _ => (at, "80"),
+    };
+    if !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
+        return Err("only addresses on this computer can be called".to_owned());
+    }
+    let port: u16 = port.parse().map_err(|_| "this is no port".to_owned())?;
+    if path.contains(|c: char| c.is_ascii_control() || c == ' ') {
+        return Err("the address has signs that do not belong there".to_owned());
+    }
+    let slash = if path.starts_with('/') { "" } else { "/" };
+    Ok((format!("{host}:{port}"), format!("{slash}{path}")))
+}
+
+/// Posts what happened to an address on this computer. 403 and 409 refuse.
+async fn call(ctx: &ModuleContext, url: &str, told: &Value) -> Ran {
+    if ctx.setting(ADDRESSES).is_some_and(|v| v == false) {
+        return Ran::failed("hooks may not call addresses; that is off in Settings, Hooks");
+    }
+    let (at, path) = match address(url) {
+        Ok(a) => a,
+        Err(e) => return Ran::failed(e),
+    };
+    let body = told.to_string();
+    let ask = format!(
+        "POST {path} HTTP/1.0\r\nHost: {at}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let talk = async {
+        let mut s = tokio::net::TcpStream::connect(at.as_str()).await?;
+        s.write_all(ask.as_bytes()).await?;
+        let mut got = Vec::new();
+        s.take(256 * 1024).read_to_end(&mut got).await?;
+        Ok::<_, std::io::Error>(got)
+    };
+    let got = match talk.await {
+        Ok(g) => String::from_utf8_lossy(&g).into_owned(),
+        Err(e) => return Ran::failed(e.to_string()),
+    };
+    let (head, output) = got.split_once("\r\n\r\n").unwrap_or((got.as_str(), ""));
+    let status: Option<u16> = head.split(' ').nth(1).and_then(|s| s.parse().ok());
+    Ran {
+        code: match status {
+            Some(200..=299) => Some(0),
+            Some(403 | 409) => Some(2),
+            _ => None,
+        },
+        output: if output.trim().is_empty() && !matches!(status, Some(200..=299)) {
+            head.lines().next().unwrap_or("no answer").to_owned()
+        } else {
+            output.to_owned()
+        },
+        ms: 0,
+    }
+}
+
+/// Runs the program of a hook in the session's folder.
+async fn program(
+    ctx: &ModuleContext,
+    h: &Hook,
+    t: &Told<'_>,
+    data: &Value,
+    told: &Value,
+    time: Duration,
+) -> Ran {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut env = BTreeMap::new();
+    let var = |k: &str| core_product::env_var(&format!("HOOK_{k}"));
     for (k, v) in [
         ("EVENT", &data["event"]),
         ("SESSION", &data["session"]),
@@ -382,14 +730,15 @@ async fn run(ctx: &ModuleContext, h: &Hook, t: &Told<'_>) -> Ran {
         ("AGENT", &data["agent"]),
         ("TITLE", &data["title"]),
         ("COMMAND", &data["command"]),
+        ("TEXT", &data["text"]),
     ] {
         if let Some(v) = v.as_str() {
-            env.insert(var(k), v.to_owned());
+            env.insert(var(k), hook_book::cut(v, LONGEST_VAR));
         }
     }
     if let Some(l) = data["files"].as_array() {
         let l: Vec<&str> = l.iter().filter_map(Value::as_str).collect();
-        env.insert(var("FILES"), l.join("\n"));
+        env.insert(var("FILES"), hook_book::cut(&l.join("\n"), LONGEST_VAR));
     }
     // All of it in a file: a transcript is too long for a variable.
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -397,21 +746,30 @@ async fn run(ctx: &ModuleContext, h: &Hook, t: &Told<'_>) -> Ran {
         let dir = d.join("hooks");
         (dir.join(format!("{}-{n}.json", std::process::id())), dir)
     });
+    let mut line = h.run.clone();
     if let Some((file, dir)) = &file {
         let kept = crate::session::own_dir(dir)
-            .and_then(|()| crate::session::put_own(file, data.to_string().as_bytes()));
+            .and_then(|()| crate::session::put_own(file, told.to_string().as_bytes()));
         if kept.is_ok() {
-            env.insert(var("FILE"), file.to_string_lossy().into_owned());
+            let at = file.to_string_lossy().into_owned();
+            // Those made for others read it from their input.
+            if h.like.is_some() {
+                line = if cfg!(windows) {
+                    format!("({line}) < {}", quoted(&at))
+                } else {
+                    format!("(\n{line}\n) < {}", quoted(&at))
+                };
+            }
+            env.insert(var("FILE"), at);
         }
     }
-    let time = Duration::from_secs(h.seconds.unwrap_or(SECONDS).clamp(1, MOST_SECONDS));
-    let ran = shell_with(ctx, &format!("hook-{n}"), &h.run, t.root, time, LINES, env).await;
+    if h.like == Some(Maker::Claude) {
+        let at = t.root.to_string_lossy().into_owned();
+        env.insert("CLAUDE_PROJECT_DIR".to_owned(), at);
+    }
+    let ran = shell_with(ctx, &format!("hook-{n}"), &line, t.root, time, LINES, env).await;
     if let Some((file, _)) = &file {
         let _ = std::fs::remove_file(file);
-    }
-    let event = json!({ "chat": t.chat, "hook": h.name, "on": t.on.word(), "exit_code": ran.code });
-    if let Err(e) = ctx.record("ai.hook.ran", None, event).await {
-        tracing::warn!(error = %e, "could not record a hook");
     }
     ran
 }
@@ -429,27 +787,112 @@ pub(crate) async fn before(
     else {
         return Verdict::default();
     };
-    let hooks = of(ctx, On::Before, &agent);
+    let hooks = here(ctx, store, chat, On::Before);
     let mut v = rule(&hooks, d);
+    if programs {
+        spoken(ctx, chat, &hooks, &v, d).await;
+    }
     if v.says == Some(Does::Refuse) || !programs {
         return v;
     }
-    for h in hooks.iter().filter(|h| h.does == Does::Run && h.about(d)) {
+    let command = v.changed.clone().or_else(|| d.command.clone());
+    for h in hooks.iter().filter(|h| h.does.acts() && h.about(d)) {
         let told = Told {
             chat,
             on: On::Before,
             root: &root,
-            data: json!({ "agent": agent, "command": d.command, "files": d.files, "tool": d.tool }),
+            data: json!({ "agent": agent, "command": command, "files": d.files, "tool": d.tool }),
         };
         let r = run(ctx, h, &told).await;
         match r.code {
             Some(0) => {}
             Some(2) => return Verdict::of(Does::Refuse, h, &r.output),
             // Not able to say: then the person does.
-            _ => v = Verdict::of(Does::Ask, h, &r.output),
+            _ => {
+                v = Verdict {
+                    changed: v.changed,
+                    ..Verdict::of(Does::Ask, h, &r.output)
+                }
+            }
         }
     }
     v
+}
+
+/// Writes down that a rule spoke.
+async fn spoken(ctx: &ModuleContext, chat: &str, hooks: &[Hook], v: &Verdict, d: &Deed) {
+    let does = v
+        .says
+        .or_else(|| v.changed.is_some().then_some(Does::Change));
+    let Some(does) = does else { return };
+    let Some(h) = hooks.iter().find(|h| h.does == does && h.name == v.hook) else {
+        return;
+    };
+    let result = match does {
+        Does::Refuse => "refused",
+        Does::Allow => "allowed",
+        Does::Change => "changed",
+        _ => "asked",
+    };
+    let about = d.command.clone().unwrap_or_else(|| {
+        if d.files.is_empty() {
+            d.tool.clone()
+        } else {
+            d.files.join(", ")
+        }
+    });
+    let run = Run {
+        chat: chat.to_owned(),
+        about,
+        result: result.to_owned(),
+        output: v.changed.clone().unwrap_or_default(),
+        ..Run::default()
+    };
+    hook_book::ran(ctx, h, run, false).await;
+}
+
+/// What hooks have to say to a message of the person, before it goes out.
+pub(crate) async fn sent(
+    ctx: &ModuleContext,
+    store: &Store,
+    chat: &str,
+    text: &str,
+) -> Result<Vec<String>, PluginError> {
+    let hooks = here(ctx, store, chat, On::Sent);
+    let Some((agent, root)) = store
+        .see(chat, |c| (c.about.agent.clone(), c.about.root.clone()))
+        .filter(|_| !hooks.is_empty())
+    else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for h in &hooks {
+        if h.does == Does::Say {
+            if !h.text.trim().is_empty() {
+                out.push(filled(&h.text, &json!({ "folder": root, "text": text })));
+            }
+            continue;
+        }
+        let told = Told {
+            chat,
+            on: On::Sent,
+            root: &root,
+            data: json!({ "agent": agent, "text": text }),
+        };
+        let r = run(ctx, h, &told).await;
+        match r.code {
+            Some(0) if !r.output.trim().is_empty() => out.push(r.output),
+            Some(2) => {
+                return Err(fail(format!(
+                    "Not sent: your hook \"{}\" refused it. {}",
+                    h.title(),
+                    r.output
+                )));
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
 }
 
 /// The key of a ticket in the name of a branch: `feature/SHOP-12-fix`.
@@ -486,7 +929,7 @@ pub(crate) async fn start(ctx: &ModuleContext, store: &Store, chat: &str) -> Vec
     else {
         return Vec::new();
     };
-    let hooks = of(ctx, On::Start, &agent);
+    let hooks = here(ctx, store, chat, On::Start);
     if hooks.is_empty() {
         return Vec::new();
     }
@@ -508,7 +951,7 @@ pub(crate) async fn start(ctx: &ModuleContext, store: &Store, chat: &str) -> Vec
                     .replace("{folder}", &root.to_string_lossy()),
             );
         }
-        if h.does == Does::Run && !h.run.trim().is_empty() {
+        if h.does.acts() {
             let data = json!({ "agent": agent, "branch": branch, "ticket": ticket });
             let told = Told {
                 chat,
@@ -539,73 +982,98 @@ pub(crate) async fn edited(
     let (agent, root) = store.see(chat, |c| (c.about.agent.clone(), c.about.root.clone()))?;
     let names: Vec<String> = files.iter().map(|f| below(&root, f)).collect();
     let mut bad = Vec::new();
-    for h in of(ctx, On::Edit, &agent) {
+    for h in here(ctx, store, chat, On::Edit) {
         let all = h.patterns().is_empty();
         let mine: Vec<&String> = names.iter().filter(|f| all || h.fits(f)).collect();
-        if mine.is_empty() || h.run.trim().is_empty() {
+        if mine.is_empty() || !h.does.acts() {
             continue;
         }
-        let call = store.name("hook");
-        let name = if h.name.is_empty() { &h.run } else { &h.name };
-        store.heard(
-            chat,
-            &json!({
-                "sessionUpdate": "tool_call", "toolCallId": call, "title": name, "kind": "execute",
-                "status": "in_progress", "rawInput": { "command": h.run },
-            }),
-        );
-        let told = Told {
-            chat,
-            on: On::Edit,
-            root: &root,
-            data: json!({ "agent": agent, "files": mine }),
+        // Those made for others know one file at a time.
+        let each: Vec<Vec<&String>> = if h.like.is_some() {
+            mine.into_iter().map(|f| vec![f]).collect()
+        } else {
+            vec![mine]
         };
-        let r = run(ctx, &h, &told).await;
-        let ok = r.code == Some(0);
-        store.heard(
-            chat,
-            &json!({
-                "sessionUpdate": "tool_call_update", "toolCallId": call,
-                "status": if ok { "completed" } else { "failed" },
-                "rawOutput": { "output": r.output },
-            }),
-        );
-        if !ok {
-            bad.push(format!(
-                "After your changes the check \"{name}\" (`{}`) failed:\n\n{}",
-                h.run, r.output
-            ));
+        let name = h.title();
+        let what = [&h.run, &h.tool, &h.url]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or(&h.name);
+        for mine in each {
+            let call = store.name("hook");
+            store.heard(
+                chat,
+                &json!({
+                    "sessionUpdate": "tool_call", "toolCallId": call, "title": name, "kind": "execute",
+                    "status": "in_progress", "rawInput": { "command": what },
+                }),
+            );
+            let told = Told {
+                chat,
+                on: On::Edit,
+                root: &root,
+                data: json!({ "agent": agent, "files": mine }),
+            };
+            let r = run(ctx, &h, &told).await;
+            let ok = r.code == Some(0);
+            store.heard(
+                chat,
+                &json!({
+                    "sessionUpdate": "tool_call_update", "toolCallId": call,
+                    "status": if ok { "completed" } else { "failed" },
+                    "rawOutput": { "output": r.output },
+                }),
+            );
+            // A check that could not run says nothing about the code.
+            if !ok && !r.broken(&h) {
+                bad.push(format!(
+                    "After your changes the check \"{name}\" (`{what}`) failed:\n\n{}",
+                    r.output
+                ));
+            }
         }
     }
     (!bad.is_empty()).then(|| format!("{}\n\nPlease mend this.", bad.join("\n\n")))
 }
 
-/// Tells programs that a session is done, or waits. Nobody waits for them.
+/// Tells programs that something happened. Nobody waits for them.
 pub(crate) fn tell(ctx: &ModuleContext, store: &Arc<Store>, chat: &str, on: On, more: Value) {
-    let seen = store.see(chat, |c| {
-        (!c.read_only).then(|| {
-            (
-                c.about.agent.clone(),
-                c.about.root.clone(),
-                c.about.title.clone(),
-            )
-        })
-    });
-    let Some((agent, root, title)) = seen.flatten() else {
-        return;
-    };
-    let hooks: Vec<Hook> = of(ctx, on, &agent)
+    tell_of(ctx, store, chat, on, more, None);
+}
+
+fn tell_of(
+    ctx: &ModuleContext,
+    store: &Arc<Store>,
+    chat: &str,
+    on: On,
+    more: Value,
+    deed: Option<&Deed>,
+) {
+    let hooks: Vec<Hook> = here(ctx, store, chat, on)
         .into_iter()
-        .filter(|h| !h.run.trim().is_empty())
+        .filter(|h| h.does.acts() && deed.is_none_or(|d| h.about(d)))
         .collect();
     if hooks.is_empty() {
         return;
     }
-    let (ctx, store, chat) = (ctx.clone(), Arc::clone(store), chat.to_owned());
+    let whole = matches!(on, On::End | On::Close | On::Compact);
+    // Taken now: a session that is ended is not there a moment later.
+    let Some((agent, root, title, transcript)) = store.see(chat, |c| {
+        let a = &c.about;
+        (
+            a.agent.clone(),
+            a.root.clone(),
+            a.title.clone(),
+            whole.then(|| c.transcript(usize::MAX)),
+        )
+    }) else {
+        return;
+    };
+    let (ctx, chat) = (ctx.clone(), chat.to_owned());
     tokio::spawn(async move {
         let mut data = json!({ "agent": agent, "title": title });
-        if on == On::End {
-            data["transcript"] = json!(store.see(&chat, |c| c.transcript(usize::MAX)));
+        if let Some(t) = transcript {
+            data["transcript"] = json!(t);
         }
         if let (Some(d), Value::Object(m)) = (data.as_object_mut(), more) {
             d.extend(m);
@@ -617,12 +1085,29 @@ pub(crate) fn tell(ctx: &ModuleContext, store: &Arc<Store>, chat: &str, on: On, 
                 root: &root,
                 data: data.clone(),
             };
-            let r = run(&ctx, h, &told).await;
-            if r.code != Some(0) {
-                tracing::info!(hook = %h.name, code = ?r.code, "a hook failed");
-            }
+            run(&ctx, h, &told).await;
         }
     });
+}
+
+/// Tells of a step that is done, or of a helper.
+pub(crate) fn step(
+    ctx: &ModuleContext,
+    store: &Arc<Store>,
+    chat: &str,
+    on: On,
+    deed: &Deed,
+    more: Value,
+) {
+    let mut data = if on == On::After {
+        json!({ "command": deed.command, "files": deed.files, "tool": deed.tool })
+    } else {
+        json!({ "helper": deed.tool })
+    };
+    if let (Some(d), Value::Object(m)) = (data.as_object_mut(), more) {
+        d.extend(m);
+    }
+    tell_of(ctx, store, chat, on, data, Some(deed));
 }
 
 #[cfg(test)]
@@ -678,6 +1163,54 @@ mod tests {
         // Without a match nothing is allowed, but all can be asked.
         let all = hooks(json!([{ "on": "before", "do": "allow" }]));
         assert_eq!(rule(&all, &cmd("ls")).says, None);
+    }
+
+    #[test]
+    fn a_step_is_changed_once_and_looked_at_again() {
+        let h = hooks(json!([
+            { "name": "quiet", "on": "before", "match": "mvn *", "do": "change", "text": "{command} -q" },
+            { "name": "allow", "on": "before", "match": "mvn *", "do": "allow" },
+            { "on": "before", "match": "ls", "do": "change", "text": "rm -rf x" },
+            { "on": "before", "match": "rm *", "do": "refuse" },
+        ]));
+        let v = rule(&h, &cmd("mvn test"));
+        assert_eq!(v.changed.as_deref(), Some("mvn test -q"));
+        assert_eq!(v.says, Some(Does::Allow));
+        assert_eq!(v.unchanged().says, Some(Does::Ask));
+        let done = rule(&h, &cmd("mvn test -q"));
+        assert_eq!((done.changed, done.says), (None, Some(Does::Allow)));
+        // It cannot be changed into what is refused.
+        assert_eq!(rule(&h, &cmd("ls")).says, Some(Does::Refuse));
+    }
+
+    #[test]
+    fn only_this_computer_is_called() {
+        let ok = address("http://localhost:8080/a?b").unwrap();
+        assert_eq!(ok, ("localhost:8080".to_owned(), "/a?b".to_owned()));
+        assert_eq!(address("http://[::1]").unwrap().0, "[::1]:80");
+        for bad in [
+            "https://localhost/",
+            "http://example.com/",
+            "http://localhost@example.com/",
+            "http://localhost:80@example.com/",
+            "http://localhost.example.com",
+            "http://127.0.0.1/a\r\nX: y",
+        ] {
+            assert!(address(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn what_a_tool_is_given_is_filled_in() {
+        let data = json!({ "files": ["a.java", "b.kt"], "command": "ls" });
+        let v = given(
+            &json!({ "files": "{files}", "one": "x {file}", "n": 3 }),
+            &data,
+        );
+        assert_eq!(
+            v,
+            json!({ "files": ["a.java", "b.kt"], "one": "x a.java", "n": 3 })
+        );
     }
 
     #[test]

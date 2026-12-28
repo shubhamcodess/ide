@@ -874,8 +874,12 @@ impl Lent<'_> {
         };
         let rules = match &self.who.chat {
             Some(chat) => hooks::before(self.ctx, self.store, chat, &deed, true).await,
-            None => hooks::rule(&hooks::of(self.ctx, On::Before, "outside"), &deed),
-        };
+            None => {
+                let all = hooks::of(self.ctx, On::Before, "outside", Some(&self.who.roots));
+                hooks::rule(&all, &deed)
+            }
+        }
+        .unchanged();
         if rules.says == Some(Does::Refuse) {
             note.by = "rule";
             return Err(rules.refusal());

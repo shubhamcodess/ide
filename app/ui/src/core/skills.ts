@@ -88,7 +88,9 @@ export function watchSkills() {
   if (watched) return;
   watched = true;
   let soon: ReturnType<typeof setTimeout> | undefined;
-  void subscribe(["ai.skills.", "settings.changed"], () => {
+  const mine = ["ai.skills.", "settings.changed"];
+  void subscribe(mine, (e) => {
+    if (!mine.some((m) => String(e.topic).startsWith(m))) return;
     clearTimeout(soon);
     soon = setTimeout(() => void refresh(), 120);
   }).catch(() => {

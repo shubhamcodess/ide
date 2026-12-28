@@ -506,7 +506,9 @@ test("a session works in several projects, and says what is used", async ({ page
   // Each project of the session has its own instructions.
   await page.getByRole("button", { name: "Instructions", exact: true }).click();
   const rules = page.getByRole("region", { name: "Instructions" });
-  await expect(rules.getByRole("button", { name: "Project: orders" })).toBeVisible();
+  await expect
+    .poll(() => daemon.of("ai.instructions").at(-1))
+    .toMatchObject({ repo: "/pretend/shop/orders", also: ["/pretend/shop/prices"] });
   await rules.getByRole("button", { name: "Back to the session" }).click();
   await expect(rules).toBeHidden();
   await expect(page.getByRole("button", { name: "Projects: orders, prices" })).toBeVisible();

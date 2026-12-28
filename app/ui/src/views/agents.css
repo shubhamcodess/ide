@@ -2402,49 +2402,49 @@ button.say-piece:hover {
 .rules {
   flex: 1;
   min-height: 0;
-  padding: var(--sp-3) var(--sp-5) var(--sp-5);
 }
-.rules-head {
+.rules-as {
   display: flex;
-  align-items: flex-start;
+  flex: none;
+  align-items: center;
   gap: var(--sp-4);
-}
-.rules-head > p {
-  max-width: 90ch;
-  margin: 0;
 }
 .rules-files {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-1);
-  margin: var(--sp-2) 0;
+  margin-left: calc(-1 * var(--sp-3));
+}
+.rules-files:empty {
+  display: none;
 }
 .rules-part {
-  max-width: 100ch;
-  padding: var(--sp-3) 0;
+  padding: var(--sp-4) 0;
   border-top: var(--line-w) solid var(--c-line);
 }
 .rules-part.dim > :not(header) {
   opacity: 0.6;
 }
-.rules-head h3 {
-  margin: 0;
-}
 .rules .meta {
   color: var(--c-fg-3);
 }
-.rules-head > :not(.grow) {
-  flex: none;
-}
-.rules > .things {
-  padding: 0;
-}
 .rules-whole {
-  margin-top: var(--sp-5);
+  padding: var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.rules-whole > p {
+  margin: 0 0 var(--sp-3);
+}
+.rules-whole > p:last-child {
+  margin-bottom: 0;
 }
 .rules-globs {
   margin-top: var(--sp-3);
   width: 100%;
+}
+.things-page .rules-whole > .rules-part > :is(header, header ~ *) {
+  padding-inline: 0;
+  background: none;
 }
 .rules-part > header {
   display: flex;

@@ -3,6 +3,7 @@
  * as a list, the chosen one as a conversation, and the box one talks in. They
  * stand beside the code and the tools; there is no other mode to go to.
  */
+
 import {
   createEffect,
   createMemo,
@@ -62,6 +63,7 @@ import {
 } from "../core/agentText";
 import { openSettings } from "../core/commands";
 import { dropTarget } from "../core/drag";
+import { mindHooks } from "../core/hooks";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { saveText } from "../core/os";
@@ -188,6 +190,7 @@ function Panes(props: { beside: boolean; phone?: boolean }) {
   onMount(() => {
     onCleanup(watching());
     followTeams();
+    mindHooks();
     void loadAccounts().catch(() => undefined);
   });
   onMount(() => {
@@ -271,6 +274,7 @@ const PAGES = {
     "Instructions",
     lazy(() => import("./agentRules").then((m) => ({ default: m.AgentRules }))),
   ],
+  hooks: ["Hooks", lazy(() => import("./agentHooks").then((m) => ({ default: m.AgentHooks })))],
   work: ["Activity", lazy(() => import("./agentActivity").then((m) => ({ default: m.Work })))],
 } as const;
 /** What belongs to all sessions, in place of the one that is open. */
@@ -395,7 +399,7 @@ function Anew() {
 /** The settings of the agents, without the list. */
 function ToSettings(props: { of?: string }) {
   const part = () =>
-    ["Skills", "Instructions", "MCP servers"].includes(props.of ?? "")
+    ["Skills", "Instructions", "Hooks", "MCP servers"].includes(props.of ?? "")
       ? (props.of ?? "")
       : "Agents";
   const says = () => (part() === "Agents" ? "Agent settings" : `Settings of ${part()}`);

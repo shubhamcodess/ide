@@ -3,7 +3,28 @@
   width: 100%;
   margin: 0 auto;
 }
-.thing {
+/* One column for all of a page: what stands above or below the groups begins
+   and ends where they do. */
+.things-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: var(--sp-5);
+}
+.things-page > .tools-page {
+  max-width: none;
+  padding: 0;
+}
+.things-page > .view-empty {
+  margin: 0 0 var(--sp-5);
+  padding: 0;
+  text-align: left;
+}
+.things-page > .skills-search {
+  margin: 0 0 var(--sp-5);
+}
+.tools-row.thing {
   min-width: 0;
   min-height: 48px;
   margin: 0;

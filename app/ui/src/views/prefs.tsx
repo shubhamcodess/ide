@@ -89,6 +89,7 @@ import {
 } from "../kit/theme";
 import { McpPage } from "./agentMcp";
 import { AgentsPage } from "./agentsPage";
+import { HooksPage } from "./hooksPage";
 import { KeysPage } from "./keys";
 import { RulesPage } from "./rulesPage";
 import { SkillsPage } from "./skillsPage";
@@ -162,6 +163,7 @@ const SECTIONS = [
   "Voice",
   "Skills",
   "Instructions",
+  "Hooks",
   "MCP servers",
   "Editor",
   "Templates",
@@ -773,6 +775,7 @@ export function Settings() {
     [
       "Accounts",
       "Agents",
+      "Hooks",
       "Instructions",
       "MCP servers",
       "Skills",
@@ -841,6 +844,9 @@ export function Settings() {
           </Show>
           <Show when={section() === "Instructions" && !query()}>
             <RulesPage locked={isLocked} read={effective} again={() => void refetch()} />
+          </Show>
+          <Show when={section() === "Hooks" && !query()}>
+            <HooksPage locked={isLocked} read={effective} again={() => void refetch()} />
           </Show>
           <Show when={section() === "Templates" && !query()}>
             <TemplatesPage locked={isLocked("editor.templates")} />

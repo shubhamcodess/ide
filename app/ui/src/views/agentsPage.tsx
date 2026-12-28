@@ -30,7 +30,6 @@ import { VendorMark } from "../kit/agentMarks";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { AgentCommit, AgentGit, AgentSuggest, AgentTerminal } from "./agentCommit";
-import { AgentHooks } from "./agentHooks";
 import { Group, Line, OnOff } from "./agentParts";
 import { AgentSwarm } from "./agentSwarm";
 import { AgentTools } from "./agentTools";
@@ -600,7 +599,6 @@ export function AgentsPage(props: {
       </Group>
 
       <AgentTools read={props.read} locked={props.locked} save={save} />
-      <AgentHooks read={props.read} locked={props.locked} save={save} />
 
       <AgentCommit read={props.read} locked={props.locked} save={save} />
       <AgentGit read={props.read} locked={props.locked} save={save} />

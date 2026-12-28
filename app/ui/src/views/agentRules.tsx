@@ -37,7 +37,7 @@ import { loaded } from "../kit/loaded";
 import { Markdown } from "../kit/Markdown";
 import { Rows } from "../kit/Rows";
 import { Select } from "../kit/Select";
-import { OnOff } from "./agentParts";
+import { Group, OnOff } from "./agentParts";
 import { Thing, ThingGroup, Things } from "./things";
 import { inWords, Whom } from "./whom";
 import "./agents.css";
@@ -142,38 +142,40 @@ export function AgentRules() {
       keyed
       fallback={
         <div class="scroll rules">
-          <Show when={trouble()}>
-            <p class="s-danger">{trouble()}</p>
-          </Show>
-          <Things label="Instructions">
-            <ThingGroup
-              title="Yours"
-              says={
-                counts()
-                  ? "For every agent and project, unless you choose for whom."
-                  : "Not told: they are switched off in Settings, Instructions."
-              }
-              count={rules()?.length}
-              add={{ label: "New instruction", run: anew, menu: true }}
-            >
-              <Show
-                when={rules()?.length}
-                fallback={
-                  <Show when={rules()}>
-                    <p class="thing-none">
-                      None yet. Say once how you want agents to work: answer in short, no new
-                      libraries without asking, tests in Java and Kotlin beside every change.
-                    </p>
-                  </Show>
+          <div class="things-page">
+            <Show when={trouble()}>
+              <p class="s-danger">{trouble()}</p>
+            </Show>
+            <Things label="Instructions">
+              <ThingGroup
+                title="Yours"
+                says={
+                  counts()
+                    ? "For every agent and project, unless you choose for whom."
+                    : "Not told: they are switched off in Settings, Instructions."
                 }
+                count={rules()?.length}
+                add={{ label: "New instruction", run: anew, menu: true }}
               >
-                <Rows each={rules() ?? []} by={(r) => r.id}>
-                  {(r) => row(r)}
-                </Rows>
-              </Show>
-            </ThingGroup>
-          </Things>
-          <Whole edit={(path) => setForm(rules()?.find((r) => r.path === path) ?? null)} />
+                <Show
+                  when={rules()?.length}
+                  fallback={
+                    <Show when={rules()}>
+                      <p class="thing-none">
+                        None yet. Say once how you want agents to work: answer in short, no new
+                        libraries without asking, tests in Java and Kotlin beside every change.
+                      </p>
+                    </Show>
+                  }
+                >
+                  <Rows each={rules() ?? []} by={(r) => r.id}>
+                    {(r) => row(r)}
+                  </Rows>
+                </Show>
+              </ThingGroup>
+            </Things>
+            <Whole edit={(path) => setForm(rules()?.find((r) => r.path === path) ?? null)} />
+          </div>
         </div>
       }
     >
@@ -213,143 +215,145 @@ function Whole(props: { edit: (path: string) => void }) {
   const at = (path: string | null, level: Part["level"]) =>
     path ? `${lastPart(path)} (${FROM[level].toLowerCase()})` : FROM[level].toLowerCase();
   return (
-    <section class="rules-whole" aria-label="What an agent is told">
-      <div class="rules-head">
-        <h3 class="grow">What an agent is told</h3>
-        <Show when={all() && !sent()}>
-          <span class="meta num" title="Reckoned at four letters a token">
-            {aboutTokens(all()?.text.length ?? 0)}
-          </span>
-        </Show>
-        <Select
-          label="As whom"
-          value={sent() ? SENT : (agent() ?? "")}
-          options={[
-            ...known().map((a) => ({ value: a.id, label: nameOf(a.id) })),
-            ...(current()
-              ? [{ value: SENT, label: "This session", about: "What was sent to it" }]
-              : []),
-          ]}
-          onChange={setAsWhom}
-        />
-      </div>
-      <p class="meta">
+    <Group
+      title="What an agent is told"
+      says={
+        sent()
+          ? "As this session was told last."
+          : "What is nearest counts: the project before yours."
+      }
+      end={
+        <div class="rules-as">
+          <Show when={all() && !sent()}>
+            <span class="meta num" title="Reckoned at four letters a token">
+              {aboutTokens(all()?.text.length ?? 0)}
+            </span>
+          </Show>
+          <Select
+            label="As whom"
+            value={sent() ? SENT : (agent() ?? "")}
+            options={[
+              ...known().map((a) => ({ value: a.id, label: nameOf(a.id) })),
+              ...(current()
+                ? [{ value: SENT, label: "This session", about: "What was sent to it" }]
+                : []),
+            ]}
+            onChange={setAsWhom}
+          />
+        </div>
+      }
+    >
+      <div class="rules-whole">
         <Show
-          when={sent()}
-          fallback="With the next message, and again only when it changed. A nearer heading goes before the same one farther away: organisation, yours, all projects here, this project."
+          when={!sent()}
+          fallback={
+            <Show
+              when={was()?.text}
+              fallback={
+                <p class="meta">
+                  {was()?.text === ""
+                    ? "It was told no instructions."
+                    : was()
+                      ? "Nothing was sent yet, or it was before this could be seen."
+                      : "Reading…"}
+                </p>
+              }
+            >
+              {(t) => <Markdown text={t()} open={(url) => void openWeb(url)} />}
+            </Show>
+          }
         >
-          As this session was told last.
-        </Show>
-      </p>
-      <Show
-        when={!sent()}
-        fallback={
+          <div class="rules-files">
+            <For
+              each={all()?.sources.filter(
+                (s, i, l) =>
+                  s.path && s.level !== "own" && l.findIndex((x) => x.path === s.path) === i,
+              )}
+            >
+              {(s) => (
+                <button
+                  type="button"
+                  class="btn ghost sm"
+                  disabled={!relative(s.path ?? "")}
+                  title={s.path ?? ""}
+                  onClick={() => open(s.path ?? "")}
+                >
+                  <Icon name="page" size={12} />
+                  {FROM[s.level]}: {tidy(s.path ?? "")}
+                </button>
+              )}
+            </For>
+          </div>
+          <For each={itself()}>
+            {(p) => (
+              <p class="meta">
+                {nameOf(agent() ?? "")} reads {lastPart(p)} by itself, so it is not told twice.
+              </p>
+            )}
+          </For>
+          <For each={all()?.refused}>
+            {(r) => (
+              <p class="s-danger">
+                {r.heading} of {FROM[r.level].toLowerCase()} is not used: your organisation has
+                locked this heading.
+              </p>
+            )}
+          </For>
+          <For each={all()?.replaced}>
+            {(r) => (
+              <p class="s-warn">
+                “{r.heading}” is said in two ways: that of {at(r.by_path, r.by)} counts, that of{" "}
+                {at(r.path, r.level)} does not.
+              </p>
+            )}
+          </For>
           <Show
-            when={was()?.text}
+            when={all()?.sections.length}
             fallback={
-              <p class="view-empty">
-                {was()?.text === ""
-                  ? "It was told no instructions."
-                  : was()
-                    ? "Nothing was sent yet, or it was before this could be seen."
-                    : "Reading…"}
+              <p class="meta">
+                {all()
+                  ? "Nothing yet. What every agent should know about a project goes into its AGENTS.md."
+                  : "Reading…"}
               </p>
             }
           >
-            {(t) => <Markdown text={t()} open={(url) => void openWeb(url)} />}
-          </Show>
-        }
-      >
-        <div class="rules-files">
-          <For
-            each={all()?.sources.filter(
-              (s, i, l) =>
-                s.path && s.level !== "own" && l.findIndex((x) => x.path === s.path) === i,
-            )}
-          >
-            {(s) => (
-              <button
-                type="button"
-                class="btn ghost sm"
-                disabled={!relative(s.path ?? "")}
-                title={s.path ?? ""}
-                onClick={() => open(s.path ?? "")}
-              >
-                <Icon name="page" size={12} />
-                {FROM[s.level]}: {tidy(s.path ?? "")}
-              </button>
-            )}
-          </For>
-        </div>
-        <For each={itself()}>
-          {(p) => (
-            <p class="meta">
-              {nameOf(agent() ?? "")} reads {lastPart(p)} by itself, so it is not told twice.
-            </p>
-          )}
-        </For>
-        <For each={all()?.refused}>
-          {(r) => (
-            <p class="s-danger">
-              {r.heading} of {FROM[r.level].toLowerCase()} is not used: your organisation has locked
-              this heading.
-            </p>
-          )}
-        </For>
-        <For each={all()?.replaced}>
-          {(r) => (
-            <p class="s-warn">
-              “{r.heading}” is said in two ways: that of {at(r.by_path, r.by)} counts, that of{" "}
-              {at(r.path, r.level)} does not.
-            </p>
-          )}
-        </For>
-        <Show
-          when={all()?.sections.length}
-          fallback={
-            <p class="view-empty">
-              {all()
-                ? "Nothing yet. What every agent should know about a project goes into its AGENTS.md."
-                : "Reading…"}
-            </p>
-          }
-        >
-          <For each={all()?.sections.filter((s) => s.heading || s.body)}>
-            {(s) => (
-              <section class="rules-part" classList={{ dim: s.itself }}>
-                <header>
-                  <h3 class="grow">{s.heading || "At the beginning"}</h3>
-                  <Show when={s.itself}>
-                    <span class="meta">Reads it by itself</span>
-                  </Show>
-                  <Show when={s.locked}>
-                    <span class="meta">
-                      <Icon name="lock" size={12} /> Locked
+            <For each={all()?.sections.filter((s) => s.heading || s.body)}>
+              {(s) => (
+                <section class="rules-part" classList={{ dim: s.itself }}>
+                  <header>
+                    <h3 class="grow">{s.heading || "At the beginning"}</h3>
+                    <Show when={s.itself}>
+                      <span class="meta">Reads it by itself</span>
+                    </Show>
+                    <Show when={s.locked}>
+                      <span class="meta">
+                        <Icon name="lock" size={12} /> Locked
+                      </span>
+                    </Show>
+                    <Show when={s.level === "own" && s.path}>
+                      {(p) => (
+                        <button
+                          type="button"
+                          class="btn ghost sm"
+                          aria-label={`Change ${s.heading}`}
+                          onClick={() => props.edit(p())}
+                        >
+                          Change
+                        </button>
+                      )}
+                    </Show>
+                    <span class="meta" title={s.path ?? ""}>
+                      {FROM[s.level]}
                     </span>
-                  </Show>
-                  <Show when={s.level === "own" && s.path}>
-                    {(p) => (
-                      <button
-                        type="button"
-                        class="btn ghost sm"
-                        aria-label={`Change ${s.heading}`}
-                        onClick={() => props.edit(p())}
-                      >
-                        Change
-                      </button>
-                    )}
-                  </Show>
-                  <span class="meta" title={s.path ?? ""}>
-                    {FROM[s.level]}
-                  </span>
-                </header>
-                <Markdown text={s.body} open={(url) => void openWeb(url)} />
-              </section>
-            )}
-          </For>
+                  </header>
+                  <Markdown text={s.body} open={(url) => void openWeb(url)} />
+                </section>
+              )}
+            </For>
+          </Show>
         </Show>
-      </Show>
-    </section>
+      </div>
+    </Group>
   );
 }
 

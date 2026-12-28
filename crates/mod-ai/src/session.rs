@@ -387,6 +387,9 @@ pub(crate) struct Say {
     /// take it back.
     #[serde(default, skip_deserializing)]
     pub(crate) soon: bool,
+    /// What a hook found, in place of words of the person.
+    #[serde(skip)]
+    pub(crate) by_hook: bool,
 }
 
 /// A session at work or at rest.
@@ -710,6 +713,44 @@ impl Chat {
     }
 
     /// The conversation as text, the newest part when it is long.
+    /// A step as hooks know it, and what came out of it.
+    pub(crate) fn did(&self, of: &str) -> Option<(crate::hooks::Deed, String)> {
+        self.items.iter().rev().find_map(|i| match &i.what {
+            What::Did {
+                call,
+                tool,
+                files,
+                out,
+                input,
+                ours,
+                ..
+            } if call == of => {
+                let mut paths: Vec<String> = ["file_path", "notebook_path", "path"]
+                    .iter()
+                    .filter_map(|k| input[*k].as_str().map(str::to_owned))
+                    .collect();
+                paths.extend(
+                    files
+                        .iter()
+                        .filter_map(|f| f["path"].as_str().map(str::to_owned)),
+                );
+                paths.sort();
+                paths.dedup();
+                let text: Vec<&str> = out.iter().filter_map(|o| o["text"].as_str()).collect();
+                let deed = crate::hooks::Deed {
+                    command: input["command"].as_str().map(str::to_owned),
+                    files: paths,
+                    tool: ["subagent_type", "agent_type", "agent_name"]
+                        .iter()
+                        .find_map(|k| input[*k].as_str().map(str::to_owned))
+                        .unwrap_or_else(|| if ours.is_empty() { tool } else { ours }.clone()),
+                };
+                Some((deed, text.join("\n")))
+            }
+            _ => None,
+        })
+    }
+
     pub(crate) fn transcript(&self, most: usize) -> String {
         let mut out = String::new();
         for i in &self.items {
@@ -1810,8 +1851,8 @@ impl Store {
     }
 
     /// An agent without a message for it was told to compact and holds less now.
-    pub(crate) fn holds_less(&self, id: &str, before: u64) {
-        self.with(id, |c, rev| {
+    pub(crate) fn holds_less(&self, id: &str, before: u64) -> bool {
+        let less = self.with(id, |c, rev| {
             let after = c.about.usage["used"].as_u64().unwrap_or(before);
             let n = c.asked_last();
             let told = |i: &Item| i.n >= n && matches!(i.what, What::Compacted { .. });
@@ -1827,8 +1868,11 @@ impl Store {
                 let i = c.push(what, rev);
                 i.until = Some(i.at);
                 tell_anew(c);
+                return true;
             }
+            false
         });
+        less.unwrap_or(false)
     }
 
     /// A compaction that the person wished for did not come about.

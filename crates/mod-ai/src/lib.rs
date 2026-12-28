@@ -35,6 +35,8 @@ mod fills;
 pub mod git_agent;
 pub mod git_goals;
 mod git_tools;
+mod hook_book;
+mod hook_bring;
 mod hooks;
 pub mod instructions;
 pub mod kinds;

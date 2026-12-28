@@ -292,135 +292,138 @@ export function Skills() {
         <div class="mcp">
           <div class="mcp-in">
             <div class="mcp-list scroll">
-              <Show when={trouble()}>
-                <p class="view-empty s-danger">{trouble()}</p>
-              </Show>
-              <Show when={!lent()}>
-                <p class="view-empty">
-                  Skills are switched off for agents in Settings, Agents, at the tools they get.
-                </p>
-              </Show>
-              <div class="skills-search">
-                <Icon name="search" size={14} />
-                <input
-                  aria-label="Search the skills"
-                  placeholder="Search the skills"
-                  spellcheck={false}
-                  value={words()}
-                  onInput={(e) => setWords(e.currentTarget.value)}
-                />
-                <fieldset class="segmented" aria-label="Which skills">
-                  <For each={WHICH}>
-                    {([id, title]) => (
-                      <button
-                        type="button"
-                        class="btn sm"
-                        classList={{ on: which() === id }}
-                        aria-pressed={which() === id}
-                        onClick={() => setWhich(id)}
+              <div class="things-page">
+                <Show when={trouble()}>
+                  <p class="view-empty s-danger">{trouble()}</p>
+                </Show>
+                <Show when={!lent()}>
+                  <p class="view-empty">
+                    Skills are switched off for agents in Settings, Agents, at the tools they get.
+                  </p>
+                </Show>
+                <div class="skills-search">
+                  <Icon name="search" size={14} />
+                  <input
+                    aria-label="Search the skills"
+                    placeholder="Search the skills"
+                    spellcheck={false}
+                    value={words()}
+                    onInput={(e) => setWords(e.currentTarget.value)}
+                  />
+                  <fieldset class="segmented" aria-label="Which skills">
+                    <For each={WHICH}>
+                      {([id, title]) => (
+                        <button
+                          type="button"
+                          class="btn sm"
+                          classList={{ on: which() === id }}
+                          aria-pressed={which() === id}
+                          onClick={() => setWhich(id)}
+                        >
+                          {title}
+                        </button>
+                      )}
+                    </For>
+                  </fieldset>
+                </div>
+                <Show when={bring()}>
+                  <Bring
+                    found={(from, list) => {
+                      setBrought({ from, list });
+                      setShown(list.length === 1 ? (list[0]?.dir ?? "") : "");
+                    }}
+                    close={() => {
+                      setBring(false);
+                      setBrought(null);
+                    }}
+                  />
+                </Show>
+                <Things label="Skills">
+                  <Show when={brought()}>
+                    {(b) => (
+                      <ThingGroup
+                        title={`In ${lastPart(b().from) || b().from}`}
+                        says="Nothing of it is used before you look at one and take it."
+                        count={b().list.length}
                       >
-                        {title}
-                      </button>
+                        {rows(b().list)}
+                      </ThingGroup>
                     )}
-                  </For>
-                </fieldset>
-              </div>
-              <Show when={bring()}>
-                <Bring
-                  found={(from, list) => {
-                    setBrought({ from, list });
-                    setShown(list.length === 1 ? (list[0]?.dir ?? "") : "");
-                  }}
-                  close={() => {
-                    setBring(false);
-                    setBrought(null);
-                  }}
-                />
-              </Show>
-              <Things label="Skills">
-                <Show when={brought()}>
-                  {(b) => (
-                    <ThingGroup
-                      title={`In ${lastPart(b().from) || b().from}`}
-                      says="Nothing of it is used before you look at one and take it."
-                      count={b().list.length}
-                    >
-                      {rows(b().list)}
-                    </ThingGroup>
-                  )}
-                </Show>
-                <ThingGroup
-                  title="Yours"
-                  says="For every agent and project, unless you choose for whom."
-                  count={own().length}
-                  add={{ label: "New skill", run: anew, menu: true }}
-                >
-                  <Show
-                    when={own().length}
-                    fallback={
-                      <Show when={skills()}>
-                        <p class="thing-none">
-                          {words()
-                            ? "None with these words."
-                            : which() === "always"
-                              ? "None of yours. One that is always on counts for every message: right-click a skill to choose it."
-                              : which() === "some"
-                                ? "None of yours. Open a skill to choose which agents and projects get it."
-                                : "None yet. A skill tells agents once how you do a kind of work: a release note, a migration, a test of a Kafka listener in Java or Kotlin."}
-                        </p>
-                      </Show>
-                    }
-                  >
-                    {rows(own())}
                   </Show>
-                </ThingGroup>
-                <For each={projects()}>
-                  {(root) => {
-                    const its = () => all().filter((s) => s.root === root && s.from === "project");
-                    return (
-                      <ThingGroup
-                        title={`In ${lastPart(root)}`}
-                        says="They come with the project, and go before yours of the same name."
-                        count={its().length}
-                      >
-                        {rows(its())}
-                      </ThingGroup>
-                    );
-                  }}
-                </For>
-                <Show when={ides().length}>
                   <ThingGroup
-                    title="Come with this app"
-                    says="They know its tools. Copy one to yours to change it; yours goes first."
-                    count={ides().length}
+                    title="Yours"
+                    says="For every agent and project, unless you choose for whom."
+                    count={own().length}
+                    add={{ label: "New skill", run: anew, menu: true }}
                   >
-                    {rows(ides())}
+                    <Show
+                      when={own().length}
+                      fallback={
+                        <Show when={skills()}>
+                          <p class="thing-none">
+                            {words()
+                              ? "None with these words."
+                              : which() === "always"
+                                ? "None of yours. One that is always on counts for every message: right-click a skill to choose it."
+                                : which() === "some"
+                                  ? "None of yours. Open a skill to choose which agents and projects get it."
+                                  : "None yet. A skill tells agents once how you do a kind of work: a release note, a migration, a test of a Kafka listener in Java or Kotlin."}
+                          </p>
+                        </Show>
+                      }
+                    >
+                      {rows(own())}
+                    </Show>
                   </ThingGroup>
-                </Show>
-                <For each={tools()}>
-                  {(of) => {
-                    const its = () => all().filter((s) => s.of === of && s.from === "tool");
-                    return (
-                      <ThingGroup
-                        title={of === "Several agents" ? "In ~/.agents" : `In ${of}`}
-                        says={
-                          of === "Several agents"
-                            ? "Some agents read these by themselves. Take one to give it to every agent."
-                            : `Only ${of} has these. Take one to give it to every agent.`
-                        }
-                        sign={
-                          of === "Several agents" ? undefined : (
-                            <VendorMark vendor={vendorNamed(of)} size={14} />
-                          )
-                        }
-                        count={its().length}
-                      >
-                        {rows(its())}
-                      </ThingGroup>
-                    );
-                  }}
-                </For>
-              </Things>
+                  <For each={projects()}>
+                    {(root) => {
+                      const its = () =>
+                        all().filter((s) => s.root === root && s.from === "project");
+                      return (
+                        <ThingGroup
+                          title={`In ${lastPart(root)}`}
+                          says="They come with the project, and go before yours of the same name."
+                          count={its().length}
+                        >
+                          {rows(its())}
+                        </ThingGroup>
+                      );
+                    }}
+                  </For>
+                  <Show when={ides().length}>
+                    <ThingGroup
+                      title="Come with this app"
+                      says="They know its tools. Copy one to yours to change it; yours goes first."
+                      count={ides().length}
+                    >
+                      {rows(ides())}
+                    </ThingGroup>
+                  </Show>
+                  <For each={tools()}>
+                    {(of) => {
+                      const its = () => all().filter((s) => s.of === of && s.from === "tool");
+                      return (
+                        <ThingGroup
+                          title={of === "Several agents" ? "In ~/.agents" : `In ${of}`}
+                          says={
+                            of === "Several agents"
+                              ? "Some agents read these by themselves. Take one to give it to every agent."
+                              : `Only ${of} has these. Take one to give it to every agent.`
+                          }
+                          sign={
+                            of === "Several agents" ? undefined : (
+                              <VendorMark vendor={vendorNamed(of)} size={14} />
+                            )
+                          }
+                          count={its().length}
+                        >
+                          {rows(its())}
+                        </ThingGroup>
+                      );
+                    }}
+                  </For>
+                </Things>
+              </div>
             </div>
             <Show when={one()?.dir} keyed>
               <Grip

@@ -144,10 +144,12 @@ way a person would be, never as magic:
   with its state in a word, what one does next as a button, the rest behind the dots. Its copies of the
   project are not listed among the changes, and a part that is done tells it there, not in a notice.
   What was tried together is the last line, under a rule (ADR-0117).
-- **For whom something is** (skills, MCP servers, instructions; hooks to come, ADR-0129) is chosen with `Whom`
+- **For whom something is** (skills, MCP servers, instructions, hooks; ADR-0129) is chosen with `Whom`
   only: where, then a box for each kind of agent, and behind it one for each account when there are several. The last
   box cannot be cleared. In a row it is said in words (*Only GitHub Copilot*), and nothing is said when it is
   everyone. The settings icon of a page opens the settings of that page.
+- **Pages of things for the agents** (MCP servers, skills, instructions, hooks) are one column, `.things-page`: search,
+  notes and groups begin and end at the same line, and the sign of a row stands under the title of its group.
   The things themselves are on the page, the settings hold only the rules for them (D-389).
 - **An agent that brings something to keep** asks where it goes, one button for each place, what it named first; the
   short card of a session shows *Look at it* in place of the buttons, so that all of it is read first (D-388).

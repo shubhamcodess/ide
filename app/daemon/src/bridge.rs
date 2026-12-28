@@ -560,12 +560,31 @@ fn deed(told: &Value) -> Option<(Maker, Value)> {
 fn verdict(maker: Maker, says: &str, why: &str) -> Value {
     let word = if says == "refuse" { "deny" } else { says };
     let why = if says == "refuse" { why } else { "" };
-    let mut v = json!({ "permissionDecision": word, "permissionDecisionReason": why });
+    let mut v = if says.is_empty() {
+        json!({})
+    } else {
+        json!({ "permissionDecision": word, "permissionDecisionReason": why })
+    };
     if maker == Maker::Claude {
         v["hookEventName"] = json!("PreToolUse");
         return json!({ "hookSpecificOutput": v });
     }
     v
+}
+
+/// Has the agent run another command; all else of the step stays as it was.
+fn change(maker: Maker, told: &Value, command: &str, v: &mut Value) {
+    let input = match maker {
+        Maker::Claude => &told["tool_input"],
+        Maker::Copilot => &told["toolArgs"],
+    };
+    let read = input.as_str().and_then(|t| serde_json::from_str(t).ok());
+    let mut input: Value = read.unwrap_or_else(|| input.clone());
+    input["command"] = json!(command);
+    match maker {
+        Maker::Claude => v["hookSpecificOutput"]["updatedInput"] = input,
+        Maker::Copilot => v["modifiedArgs"] = input,
+    }
 }
 
 /// Answers an agent before it does something.
@@ -582,18 +601,23 @@ async fn hook(line: &Line, session: Option<String>) -> Result<(), String> {
     if let Some(s) = session {
         ask["session"] = json!(s);
     }
+    let mut instead = None;
     let (says, why) = match line.invoke("ai.hook", ask).await {
-        Ok(v) => match v["says"].as_str() {
-            None => return Ok(()),
-            Some(s) => (
-                s.to_owned(),
-                v["why"].as_str().unwrap_or_default().to_owned(),
-            ),
-        },
+        Ok(v) => {
+            instead = v["command"].as_str().map(str::to_owned);
+            let says = v["says"].as_str().unwrap_or_default().to_owned();
+            if says.is_empty() && instead.is_none() {
+                return Ok(());
+            }
+            (says, v["why"].as_str().unwrap_or_default().to_owned())
+        }
         // The rules cannot be asked: then the person is.
         Err(e) => ("ask".to_owned(), e),
     };
-    let v = verdict(maker, &says, &why);
+    let mut v = verdict(maker, &says, &why);
+    if let Some(command) = instead {
+        change(maker, &told, &command, &mut v);
+    }
     let mut out = tokio::io::stdout();
     out.write_all(v.to_string().as_bytes())
         .await
@@ -670,6 +694,23 @@ mod tests {
             verdict(Maker::Copilot, "refuse", "no"),
             json!({ "permissionDecision": "deny", "permissionDecisionReason": "no" })
         );
+        let told = json!({ "tool_input": { "command": "a", "timeout": 5 } });
+        let mut v = verdict(Maker::Claude, "", "");
+        change(Maker::Claude, &told, "b", &mut v);
+        assert_eq!(
+            v,
+            json!({ "hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "updatedInput": { "command": "b", "timeout": 5 },
+            } })
+        );
+        let mut v = verdict(Maker::Copilot, "", "");
+        change(
+            Maker::Copilot,
+            &json!({ "toolArgs": "{\"command\":\"a\"}" }),
+            "b",
+            &mut v,
+        );
+        assert_eq!(v, json!({ "modifiedArgs": { "command": "b" } }));
         let v = verdict(Maker::Claude, "allow", "x");
         assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "allow");
         assert_eq!(v["hookSpecificOutput"]["permissionDecisionReason"], "");

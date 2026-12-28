@@ -114,6 +114,10 @@ pub(crate) struct Shared {
     questions: Mutex<HashMap<String, Question>>,
     /// Chats whose files will be looked at in a moment.
     looking: Mutex<HashSet<String>>,
+    /// Steps under way in which a helper works.
+    helpers: Mutex<HashSet<String>>,
+    /// Sessions that the IDE gave a command, such as to make a summary.
+    compacts: Mutex<HashSet<String>>,
     /// Sessions are opened side by side, but not while one is put to rest.
     opening: tokio::sync::RwLock<()>,
     look: tokio::sync::Mutex<()>,
@@ -174,10 +178,10 @@ impl Shared {
             }
             return;
         };
-        let Some(done) = params
-            .get("update")
-            .and_then(|u| self.store.heard(&chat, u))
-        else {
+        let update = params.get("update").unwrap_or(&Value::Null);
+        let done = self.store.heard(&chat, update);
+        self.told_hooks(&chat, update);
+        let Some(done) = done else {
             return;
         };
         if self.read_only(&chat) {
@@ -194,7 +198,73 @@ impl Shared {
                 "status": done.status,
             }),
         );
+        let me = Arc::clone(self);
+        let (of, call, status) = (chat.clone(), done.call.clone(), done.status.clone());
+        tokio::spawn(async move { me.step_done(&of, &call, &status) });
         self.look_soon(chat, done);
+    }
+
+    /// Hooks for a helper that begins, and for a session put into a summary.
+    fn told_hooks(self: &Arc<Self>, chat: &str, update: &Value) {
+        let tell = |on: On, more: Value| {
+            let (me, chat) = (Arc::clone(self), chat.to_owned());
+            tokio::spawn(async move { hooks::tell(&me.ctx, &me.store, &chat, on, more) });
+        };
+        match update["sessionUpdate"].as_str() {
+            Some("compaction_update") => match update["status"].as_str() {
+                Some("completed") => tell(On::Compacted, json!({})),
+                // One that the IDE asked for was told already.
+                Some("in_progress") if !self.by_us(chat) => tell(On::Compact, json!({})),
+                _ => {}
+            },
+            Some("tool_call" | "tool_call_update") => {
+                let input = &update["rawInput"];
+                let kind = ["subagent_type", "agent_type", "agent_name"]
+                    .iter()
+                    .find_map(|k| input[*k].as_str());
+                let (Some(kind), Some(call)) = (kind, update["toolCallId"].as_str()) else {
+                    return;
+                };
+                if self.read_only(chat) || !lock(&self.helpers).insert(call.to_owned()) {
+                    return;
+                }
+                let deed = Deed {
+                    tool: kind.to_owned(),
+                    ..Deed::default()
+                };
+                let text = input["prompt"].as_str().unwrap_or_default().to_owned();
+                let (me, chat) = (Arc::clone(self), chat.to_owned());
+                tokio::spawn(async move {
+                    let more = json!({ "text": text });
+                    hooks::step(&me.ctx, &me.store, &chat, On::Helper, &deed, more);
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the IDE has it put into a summary at this moment.
+    fn by_us(&self, chat: &str) -> bool {
+        lock(&self.compacts).contains(chat)
+    }
+
+    /// Hooks for a step that is done.
+    fn step_done(&self, chat: &str, call: &str, status: &str) {
+        let helper = lock(&self.helpers).remove(call);
+        let on = if helper { On::Helped } else { On::After };
+        if hooks::here(&self.ctx, &self.store, chat, on).is_empty() {
+            return;
+        }
+        let Some((mut deed, output)) = self.store.see(chat, |c| c.did(call)).flatten() else {
+            return;
+        };
+        if let Some(root) = self.roots_of(chat).and_then(|r| r.into_iter().next()) {
+            for f in &mut deed.files {
+                *f = crate::session::below(&root, Path::new(f.as_str()));
+            }
+        }
+        let more = json!({ "status": status, "output": output });
+        hooks::step(&self.ctx, &self.store, chat, on, &deed, more);
     }
 
     /// Looks at the files after a step that may have written.
@@ -307,7 +377,8 @@ impl Shared {
     /// A question of the agent: rules of the person answer first.
     fn ask(self: &Arc<Self>, params: Value, reply: Responder) {
         let chat = self.chat_of(&params).filter(|c| !self.read_only(c));
-        let Some(chat) = chat.filter(|_| !hooks::of(&self.ctx, On::Before, &self.agent).is_empty())
+        let Some(chat) =
+            chat.filter(|c| !hooks::here(&self.ctx, &self.store, c, On::Before).is_empty())
         else {
             return self.ask_person(params, Reply::Agent(reply), hooks::Verdict::default());
         };
@@ -317,7 +388,7 @@ impl Shared {
             // Claude Code asked the programs already, before its own rules.
             let programs = me.vendor != Vendor::Claude;
             let v = hooks::before(&me.ctx, &me.store, &chat, &deed, programs).await;
-            me.ask_person(params, Reply::Agent(reply), v);
+            me.ask_person(params, Reply::Agent(reply), v.unchanged());
         });
     }
 
@@ -695,6 +766,8 @@ impl Agent {
             early: Mutex::new(Vec::new()),
             questions: Mutex::new(HashMap::new()),
             looking: Mutex::new(HashSet::new()),
+            helpers: Mutex::new(HashSet::new()),
+            compacts: Mutex::new(HashSet::new()),
             opening: tokio::sync::RwLock::new(()),
             look: tokio::sync::Mutex::new(()),
         });
@@ -755,10 +828,6 @@ impl Agent {
             bridge,
             terminals,
         })
-    }
-
-    pub(crate) fn id(&self) -> String {
-        self.shared.agent.clone()
     }
 
     pub(crate) fn command(&self) -> &Command {
@@ -870,7 +939,8 @@ impl Agent {
         if self.vendor != Vendor::Claude {
             return;
         }
-        if !hooks::of(ctx, On::Before, &self.shared.agent).is_empty() && !self.bridge.is_empty() {
+        let asks = !hooks::here(ctx, &self.shared.store, chat, On::Before).is_empty();
+        if asks && !self.bridge.is_empty() {
             let line = hooks::line(&self.bridge, &["hook", "--session", chat]);
             let run = json!({ "type": "command", "command": line, "timeout": hooks::MOST_SECONDS });
             options.insert(
@@ -1214,11 +1284,19 @@ impl Agent {
             .shared
             .store
             .need(chat, |c| !c.about.instructed && !c.read_only)?;
-        let from_hooks = if fresh {
-            hooks::start(&self.shared.ctx, &self.shared.store, chat).await
+        let (of, store) = (&self.shared.ctx, &self.shared.store);
+        // First whether it goes out at all.
+        let to_words = if say.by_hook || say.text.trim_start().starts_with('/') {
+            Vec::new()
+        } else {
+            hooks::sent(of, store, chat, &say.text).await?
+        };
+        let mut from_hooks = if fresh {
+            hooks::start(of, store, chat).await
         } else {
             Vec::new()
         };
+        from_hooks.extend(to_words);
         // Claude lists its own skills a moment after a session began; those are
         // not told to it again.
         if self.vendor == Vendor::Claude {
@@ -1369,12 +1447,14 @@ impl Agent {
             "sessionId": session.unwrap_or_default(),
             "prompt": [{ "type": "text", "text": words }],
         });
-        match self
+        lock(&self.shared.compacts).insert(chat.to_owned());
+        let done = self
             .peer
             .client
             .request("session/prompt", q, COMMAND_TIMEOUT)
-            .await
-        {
+            .await;
+        lock(&self.shared.compacts).remove(chat);
+        match done {
             Ok(r) => Ok(r.get("stopReason").cloned().unwrap_or(Value::Null)),
             Err(LspError::Server { code, message }) if to_sign_in(code, &message) => {
                 Err(self.sign_in(&message))

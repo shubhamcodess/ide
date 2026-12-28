@@ -143,49 +143,32 @@ export function McpServers() {
         <div class="mcp">
           <div class="mcp-in">
             <div class="mcp-list scroll">
-              <Show when={trouble()}>
-                <p class="view-empty s-danger">{trouble()}</p>
-              </Show>
-              <Show when={!enabled()}>
-                <p class="view-empty">MCP servers are switched off in Settings, MCP servers.</p>
-              </Show>
-              <Things label="MCP servers">
-                <ThingGroup
-                  title="Added by you"
-                  says="Every agent gets these, unless you say otherwise at a server."
-                  count={own().length}
-                  add={{ label: "Add a server", run: () => setForm({}) }}
-                >
-                  <Rows
-                    each={own()}
-                    by={(k) => k.server.name}
-                    fallback={
-                      <Show when={servers()}>
-                        <p class="thing-none">
-                          None yet. A server gives agents more tools: tickets, documents, a browser.
-                        </p>
-                      </Show>
-                    }
-                  >
-                    {(k) => (
-                      <Mine
-                        k={k()}
-                        chosen={chosen() === k().server.name}
-                        choose={() =>
-                          setChosen(chosen() === k().server.name ? "" : k().server.name)
-                        }
-                        change={change}
-                      />
-                    )}
-                  </Rows>
-                </ThingGroup>
-                <Show when={given().length}>
+              <div class="things-page">
+                <Show when={trouble()}>
+                  <p class="view-empty s-danger">{trouble()}</p>
+                </Show>
+                <Show when={!enabled()}>
+                  <p class="view-empty">MCP servers are switched off in Settings, MCP servers.</p>
+                </Show>
+                <Things label="MCP servers">
                   <ThingGroup
-                    title="From the settings"
-                    says="They come with the settings of this project or your organisation, and are changed there."
-                    count={given().length}
+                    title="Added by you"
+                    says="Every agent gets these, unless you say otherwise at a server."
+                    count={own().length}
+                    add={{ label: "Add a server", run: () => setForm({}) }}
                   >
-                    <Rows each={given()} by={(k) => k.server.name}>
+                    <Rows
+                      each={own()}
+                      by={(k) => k.server.name}
+                      fallback={
+                        <Show when={servers()}>
+                          <p class="thing-none">
+                            None yet. A server gives agents more tools: tickets, documents, a
+                            browser.
+                          </p>
+                        </Show>
+                      }
+                    >
                       {(k) => (
                         <Mine
                           k={k()}
@@ -198,25 +181,45 @@ export function McpServers() {
                       )}
                     </Rows>
                   </ThingGroup>
-                </Show>
-                <For each={tools()}>
-                  {(of) => {
-                    const its = () => found().filter((f) => f.of === of);
-                    return (
-                      <ThingGroup
-                        title={`In ${of}`}
-                        says={`Only ${of} has these. Add one to give it to every agent.`}
-                        sign={<VendorMark vendor={vendorNamed(of)} size={14} />}
-                        count={its().length}
-                      >
-                        <Rows each={its()} by={(f) => `${f.file}\n${f.project}\n${f.name}`}>
-                          {(f) => <Theirs f={f()} done={setChosen} />}
-                        </Rows>
-                      </ThingGroup>
-                    );
-                  }}
-                </For>
-              </Things>
+                  <Show when={given().length}>
+                    <ThingGroup
+                      title="From the settings"
+                      says="They come with the settings of this project or your organisation, and are changed there."
+                      count={given().length}
+                    >
+                      <Rows each={given()} by={(k) => k.server.name}>
+                        {(k) => (
+                          <Mine
+                            k={k()}
+                            chosen={chosen() === k().server.name}
+                            choose={() =>
+                              setChosen(chosen() === k().server.name ? "" : k().server.name)
+                            }
+                            change={change}
+                          />
+                        )}
+                      </Rows>
+                    </ThingGroup>
+                  </Show>
+                  <For each={tools()}>
+                    {(of) => {
+                      const its = () => found().filter((f) => f.of === of);
+                      return (
+                        <ThingGroup
+                          title={`In ${of}`}
+                          says={`Only ${of} has these. Add one to give it to every agent.`}
+                          sign={<VendorMark vendor={vendorNamed(of)} size={14} />}
+                          count={its().length}
+                        >
+                          <Rows each={its()} by={(f) => `${f.file}\n${f.project}\n${f.name}`}>
+                            {(f) => <Theirs f={f()} done={setChosen} />}
+                          </Rows>
+                        </ThingGroup>
+                      );
+                    }}
+                  </For>
+                </Things>
+              </div>
             </div>
             <Show when={one()?.server.name} keyed>
               <Grip
