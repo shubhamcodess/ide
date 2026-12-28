@@ -25,7 +25,7 @@ const CONNECT: Duration = Duration::from_secs(10);
 const INSTRUCTIONS: &str = "The tools of the IDE that the user works in. Prefer them to shell commands where both would do: \
 search_text, find_symbol and symbol answer from an index and the compiler, problems tells errors of a file without a build, \
 run_start, run_logs and test_run use the user's own run settings and show them what happens, and connections to clusters, \
-databases and Kafka are used by their name, without passwords. Some calls wait for the user's yes.";
+databases and Kafka are used by their name, without passwords. Tools that you do not see are found with tool_find and used with tool_use. Some calls wait for the user's yes.";
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -40,6 +40,8 @@ struct Asked {
     /// A server of others to speak for, and for which agent.
     server: Option<String>,
     agent: Option<String>,
+    /// Long lists of tools are told in short.
+    short: bool,
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Option<Result<Asked, String>> {
@@ -51,6 +53,7 @@ fn parse(args: impl Iterator<Item = String>) -> Option<Result<Asked, String>> {
             "--home" => out.home = args.next().map(Into::into),
             "--session" if what.is_some() => out.session = args.next(),
             "--server" if what.is_some() => out.server = args.next(),
+            "--short" if what.is_some() => out.short = true,
             "--agent" if what.is_some() => out.agent = args.next(),
             "mcp" | "hook" if what.is_none() => what = Some(a),
             _ if what.is_none() => return None,
@@ -201,7 +204,7 @@ type Out = mpsc::UnboundedSender<Value>;
 async fn mcp(line: Arc<Line>, a: Asked) -> Result<(), String> {
     let folder = std::env::current_dir().ok();
     let mut who = json!({ "session": a.session, "folder": folder });
-    let theirs = a.server.is_some();
+    let (theirs, short) = (a.server.is_some(), a.short);
     if theirs {
         who["server"] = json!(a.server);
         who["agent"] = json!(a.agent);
@@ -258,7 +261,11 @@ async fn mcp(line: Arc<Line>, a: Asked) -> Result<(), String> {
             id,
             tokio::spawn(async move {
                 if theirs {
-                    pass(&line, who, m, &method, &out).await;
+                    if short && method == "tools/call" && m["params"]["name"] == HELP {
+                        help(&line, who, &m, &out).await;
+                    } else {
+                        pass(&line, who, m, &method, &out, short).await;
+                    }
                 } else {
                     answer(line, who, m, method, out).await;
                 }
@@ -323,7 +330,7 @@ async fn alive<T>(work: impl Future<Output = T>, token: &Value, out: &Out) -> T 
 }
 
 /// Passes a message for a server of others on, and its answer back.
-async fn pass(line: &Line, mut ask: Value, m: Value, method: &str, out: &Out) {
+async fn pass(line: &Line, mut ask: Value, m: Value, method: &str, out: &Out, short: bool) {
     let id = &m["id"];
     if method == "ping" {
         let _ = out.send(json!({ "jsonrpc": "2.0", "id": id, "result": {} }));
@@ -348,10 +355,119 @@ async fn pass(line: &Line, mut ask: Value, m: Value, method: &str, out: &Out) {
                 let asked = m["params"]["protocolVersion"].as_str();
                 result["protocolVersion"] = json!(version(asked.unwrap_or_default()));
             }
+            if short && method == "tools/list" {
+                in_short(&mut result);
+            }
             json!({ "jsonrpc": "2.0", "id": id, "result": result })
         }
         Err(e) => refuse(id, -32603, &e),
     });
+}
+
+/// Our own tool in a server of others, whose tools are told in short.
+const HELP: &str = "tool_help";
+/// A list below this many bytes is told as it is.
+const LONG: usize = 8_000;
+/// How much of what a tool says about itself is told at once.
+const FIRST_WORDS: usize = 120;
+
+/// Makes a long list short: every tool keeps its name, so that rules and
+/// questions still go by it, its first words and the shape of its arguments.
+fn in_short(result: &mut Value) {
+    if result.to_string().len() < LONG {
+        return;
+    }
+    let Some(tools) = result["tools"].as_array_mut() else {
+        return;
+    };
+    if tools.iter().any(|t| t["name"] == HELP) {
+        return;
+    }
+    for t in tools.iter_mut() {
+        if let Some(about) = t["description"].as_str() {
+            let first = about.trim().lines().next().unwrap_or_default();
+            let mut words: String = first.chars().take(FIRST_WORDS).collect();
+            if words.len() < about.trim().len() {
+                words.push('…');
+            }
+            t["description"] = json!(words);
+        }
+        if let Some(t) = t.as_object_mut() {
+            t.remove("outputSchema");
+            if let Some(s) = t.get_mut("inputSchema") {
+                shape(s);
+            }
+        }
+    }
+    tools.push(json!({
+        "name": HELP,
+        "description": "The tools of this server are told in short. This gives all of what one says about itself and its arguments; ask before you use one that is not clear.",
+        "inputSchema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } },
+        "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+    }));
+}
+
+/// Takes the words out of a schema and leaves its shape.
+fn shape(s: &mut Value) {
+    match s {
+        Value::Object(m) => {
+            for k in ["description", "title", "examples", "$comment"] {
+                if m.get(k).is_some_and(|v| v.is_string() || v.is_array()) {
+                    m.remove(k);
+                }
+            }
+            for (k, v) in m.iter_mut() {
+                match k.as_str() {
+                    // Here the keys are names of arguments.
+                    "properties" | "$defs" | "definitions" | "patternProperties" => {
+                        for v in v.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
+                            shape(v);
+                        }
+                    }
+                    "enum" | "const" | "default" | "required" => {}
+                    _ => shape(v),
+                }
+            }
+        }
+        Value::Array(l) => l.iter_mut().for_each(shape),
+        _ => {}
+    }
+}
+
+/// Answers `tool_help` with the tool as its server tells it.
+async fn help(line: &Line, mut ask: Value, m: &Value, out: &Out) {
+    let name = &m["params"]["arguments"]["name"];
+    ask["method"] = json!("tools/list");
+    let mut text = "This server has no such tool.".to_owned();
+    let mut cursor = Value::Null;
+    // Long lists come in pages.
+    for _ in 0..20 {
+        ask["params"] = if cursor.is_null() {
+            json!({})
+        } else {
+            json!({ "cursor": cursor })
+        };
+        let r = match alive(line.invoke("mcp.forward", ask.clone()), &Value::Null, out).await {
+            Ok(r) => r,
+            Err(e) => {
+                text = e;
+                break;
+            }
+        };
+        let tools = r["result"]["tools"].as_array();
+        if let Some(t) = tools.into_iter().flatten().find(|t| t["name"] == *name) {
+            text = t.to_string();
+            break;
+        }
+        cursor = r["result"]["nextCursor"].clone();
+        if cursor.is_null() {
+            break;
+        }
+    }
+    let _ = out.send(json!({
+        "jsonrpc": "2.0", "id": m["id"],
+        "result": { "content": [{ "type": "text", "text": text }], "isError": false },
+    }));
 }
 
 fn refuse(id: &Value, code: i64, message: &str) -> Value {
@@ -502,6 +618,26 @@ mod tests {
         assert!(!a.hook);
         assert!(p("hook --session x").unwrap().unwrap().hook);
         assert!(p("mcp --what").unwrap().is_err());
+    }
+
+    #[test]
+    fn long_lists_are_told_in_short() {
+        let long = "What it does.\n".repeat(400);
+        let mut r = json!({ "tools": [{ "name": "find", "description": long, "inputSchema": {
+            "type": "object", "description": "all", "required": ["description"],
+            "properties": { "description": { "type": "string", "description": "words", "enum": ["a"] } },
+        } }] });
+        in_short(&mut r);
+        assert_eq!(r["tools"][0]["description"], "What it does.…");
+        assert_eq!(
+            r["tools"][0]["inputSchema"],
+            json!({ "type": "object", "required": ["description"],
+                "properties": { "description": { "type": "string", "enum": ["a"] } } })
+        );
+        assert_eq!(r["tools"][1]["name"], HELP);
+        let mut few = json!({ "tools": [{ "name": "a", "description": "b" }] });
+        in_short(&mut few);
+        assert_eq!(few["tools"].as_array().unwrap().len(), 1);
     }
 
     #[test]

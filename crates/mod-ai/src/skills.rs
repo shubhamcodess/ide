@@ -99,6 +99,8 @@ const MOST_TEXT: u64 = 256 * 1024;
 const REMINDS: usize = 300;
 /// So many are told with their purpose; the rest is found with the tool.
 const TOLD: usize = 60;
+/// How much of what a skill says about itself is told at the start.
+const ABOUT: usize = 200;
 /// Files that are read, not run.
 const PLAIN: &[&str] = &[
     "md",
@@ -617,7 +619,12 @@ fn lines(all: &[Skill], most: usize) -> String {
         .iter()
         .take(most)
         .map(|s| {
-            let about = s.about.split_whitespace().collect::<Vec<_>>().join(" ");
+            // Only what says when to read it; the whole is a call away.
+            let mut about = s.about.split_whitespace().collect::<Vec<_>>().join(" ");
+            if let Some((end, _)) = about.char_indices().nth(ABOUT) {
+                about.truncate(end);
+                about.push('…');
+            }
             format!("- {}: {about}", s.name)
         })
         .collect();

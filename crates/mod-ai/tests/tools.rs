@@ -164,7 +164,46 @@ async fn settings_say_who_gets_what() {
     let chat = chat_in(&k, &repo).await;
     let list = call(&k, "ai.tools.list", json!({ "session": chat })).await;
     let have = names(&list);
-    assert!(have.contains(&"git_status"), "{have:?}");
+    assert!(
+        have.contains(&"search_text") && have.contains(&"tool_find"),
+        "{have:?}"
+    );
+    assert!(!have.contains(&"git_status"), "it is only named: {have:?}");
+    let all = list["tools"].as_array().unwrap();
+    let find = all.iter().find(|t| t["name"] == "tool_find").unwrap();
+    let named = find["description"].as_str().unwrap();
+    assert!(
+        named.contains("git_status") && !named.contains("kube_"),
+        "{named}"
+    );
+    println!("{} bytes of tools at the start", list.to_string().len());
+    assert!(list.to_string().len() < 12_000);
+    let (text, _) = use_tool(
+        &k,
+        &chat,
+        "tool_find",
+        json!({ "what": "git_status, runs" }),
+    )
+    .await;
+    assert!(
+        text.contains("## git_status") && text.contains("## runs"),
+        "{text}"
+    );
+    assert!(!text.contains("## git_log"), "{text}");
+    let (text, _) = use_tool(
+        &k,
+        &chat,
+        "tool_find",
+        json!({ "what": "who changed a line" }),
+    )
+    .await;
+    assert!(text.contains("## git_blame"), "{text}");
+    let through = json!({ "name": "git_status", "arguments": { "project": "svc" } });
+    let (text, failed) = use_tool(&k, &chat, "tool_use", through).await;
+    assert!(!failed, "{text}");
+    let hidden = json!({ "name": "kube_clusters", "arguments": {} });
+    let (text, failed) = use_tool(&k, &chat, "tool_use", hidden).await;
+    assert!(failed, "what is off stays off: {text}");
     assert!(!have.iter().any(|n| n.starts_with("kube_")), "{have:?}");
     assert!(
         !have.iter().any(|n| n.starts_with("kafka_")),

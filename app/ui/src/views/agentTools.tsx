@@ -134,6 +134,18 @@ export function AgentTools(props: PageParts) {
           What changes something in production is always asked, whatever is chosen here.
         </p>
         <Line
+          title="Tools and MCP servers in short"
+          says="An agent sees the names at the start and reads the rest of a tool when it needs it. That leaves more room for the work. Counts for new sessions."
+          locked={props.locked("ai.tools.on_demand")}
+        >
+          <OnOff
+            label="Tools and MCP servers in short"
+            on={props.read("ai.tools.on_demand") !== false}
+            off={props.locked("ai.tools.on_demand")}
+            set={(v) => void props.save("ai.tools.on_demand", v)}
+          />
+        </Line>
+        <Line
           title="Agents that run outside this app"
           says="A program that starts this app's MCP server by itself, such as an agent in your own terminal."
           locked={props.locked("ai.tools.outside")}

@@ -28,6 +28,23 @@ const ENABLED: &str = "ai.tools.enabled";
 /// Setting: agents that the IDE did not start get some, too.
 const OUTSIDE: &str = "ai.tools.outside";
 const GROUP: &str = "ai.tools.";
+/// Setting: an agent sees few tools at once and looks for the others.
+const ON_DEMAND: &str = "ai.tools.on_demand";
+/// Finds tools, and uses one that was found.
+pub(crate) const FIND: &str = "tool_find";
+pub(crate) const USE: &str = "tool_use";
+/// Those that are seen at once: used in nearly every session, or named in
+/// what we tell an agent. Those for a swarm are, too, where there is one.
+const AT_ONCE: &[&str] = &[
+    "projects",
+    "search_text",
+    "find_symbol",
+    "symbol",
+    "problems",
+    "skills",
+    "skill_read",
+    "panel",
+];
 
 /// What the person lets a group do unasked, in `ai.tools.<group>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,8 +314,97 @@ pub(crate) fn list(ctx: &ModuleContext, store: &Store, s: &Speaker) -> Value {
             && mode != Mode::Off
             && (w.chat.is_some() || mode.lets(t.need))
     };
-    let list: Vec<Value> = tools::TOOLS.iter().filter(there).map(Tool::told).collect();
+    let all: Vec<&Tool> = tools::TOOLS.iter().filter(there).collect();
+    if w.chat.is_none() || !on(ctx, ON_DEMAND, true) {
+        let list: Vec<Value> = all.iter().map(|t| t.told()).collect();
+        return json!({ "tools": list });
+    }
+    let (seen, rest): (Vec<&Tool>, Vec<&Tool>) = all
+        .iter()
+        .partition(|t| t.group == tools::TEAM || AT_ONCE.contains(&t.name));
+    let mut list: Vec<Value> = seen.iter().map(|t| t.told()).collect();
+    if !rest.is_empty() {
+        list.extend(on_demand(&rest));
+    }
     json!({ "tools": list })
+}
+
+/// The two tools that stand for all the others, which are only named.
+fn on_demand(rest: &[&Tool]) -> [Value; 2] {
+    let mut names = String::new();
+    for g in tools::GROUPS {
+        let of: Vec<&str> = rest
+            .iter()
+            .filter(|t| t.group == g.key)
+            .map(|t| t.name)
+            .collect();
+        if !of.is_empty() {
+            names.push_str(&format!("\n- {}: {}", g.title, of.join(", ")));
+        }
+    }
+    let about = format!(
+        "More tools of the IDE, better than shell commands for the same. Gives what each does and \
+         its arguments; then call them with `{USE}`. Ask for names of this list, or say in a few \
+         words what you need.{names}"
+    );
+    [
+        json!({
+            "name": FIND, "title": "Find tools", "description": about,
+            "inputSchema": { "type": "object", "required": ["what"], "properties": {
+                "what": { "type": "string", "description": "Names with commas between, or words" },
+            } },
+            "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        }),
+        json!({
+            "name": USE, "title": "Use a tool",
+            "description": format!("Uses a tool that `{FIND}` told about."),
+            "inputSchema": { "type": "object", "required": ["name"], "properties": {
+                "name": { "type": "string" },
+                "arguments": { "type": "object", "additionalProperties": true },
+            } },
+        }),
+    ]
+}
+
+/// What `tool_find` answers: the tools named, or those that fit the words best.
+fn found(all: &[&'static Tool], what: &str) -> String {
+    let what = what.to_lowercase();
+    let words: Vec<&str> = what
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|w| w.len() > 1)
+        .collect();
+    let mut hits: Vec<(usize, &Tool)> = all
+        .iter()
+        .map(|t| {
+            let group = tools::GROUPS.iter().find(|g| g.key == t.group);
+            let title = group.map_or("", |g| g.title).to_lowercase();
+            let about = t.about.to_lowercase();
+            let of = |w: &&str| {
+                let w = w.trim_end_matches('s');
+                match t.name {
+                    n if n.trim_end_matches('s') == w => 100,
+                    n if n.contains(w) || t.group.contains(w) || title.contains(w) => 5,
+                    _ if about.contains(w) => 1,
+                    _ => 0,
+                }
+            };
+            (words.iter().map(of).sum(), *t)
+        })
+        .filter(|(n, _)| *n > 0)
+        .collect();
+    hits.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    if hits.iter().any(|(n, _)| *n >= 100) {
+        hits.retain(|(n, _)| *n >= 100);
+    }
+    if hits.is_empty() {
+        return "No tool fits these words. The names are in the description of this tool."
+            .to_owned();
+    }
+    let told = hits
+        .iter()
+        .take(12)
+        .map(|(_, t)| format!("## {}\n{}\nArguments: {}", t.name, t.about, t.schema()));
+    told.collect::<Vec<_>>().join("\n\n")
 }
 
 /// All groups with their tools and what is set, for Settings.
@@ -882,13 +988,35 @@ fn host_line(at: &str) -> String {
 }
 
 /// Does what an agent asks for. A failure is told to the agent, not thrown.
-pub(crate) async fn call(inner: &Arc<Inner>, ctx: &ModuleContext, q: Call) -> Value {
+pub(crate) async fn call(inner: &Arc<Inner>, ctx: &ModuleContext, mut q: Call) -> Value {
     let (store, asks) = (&inner.store, &inner.asks);
     let told = |text: String, failed: bool| json!({ "text": text, "failed": failed });
     let who = match who(ctx, store, &q.who) {
         Ok(w) => w,
         Err(e) => return told(e, true),
     };
+    if q.name == FIND {
+        let there = |t: &&Tool| {
+            Mode::of(ctx, t.group) != Mode::Off && (t.group != tools::TEAM || who.leads)
+        };
+        let all: Vec<&Tool> = tools::TOOLS.iter().filter(there).collect();
+        let what = q.arguments["what"].as_str().unwrap_or_default();
+        return told(found(&all, what), false);
+    }
+    if q.name == USE {
+        // From here on it is as if that tool was called itself, with its own question.
+        let name = q.arguments["name"].as_str().unwrap_or_default().to_owned();
+        let args = q
+            .arguments
+            .as_object_mut()
+            .and_then(|a| a.remove("arguments"));
+        let mut args = args.unwrap_or(Value::Null);
+        // Some give it as a text.
+        if let Some(v) = args.as_str().and_then(|t| serde_json::from_str(t).ok()) {
+            args = v;
+        }
+        (q.name, q.arguments) = (name, args);
+    }
     let (name, began) = (q.name.clone(), Instant::now());
     let mut note = Note::default();
     let lent = Lent {
@@ -929,7 +1057,13 @@ pub(crate) fn handed(bridge: &[String], chat: &str) -> Value {
 
 /// Servers of others for a session (ADR-0104): each under its own name, all
 /// through our program, so that every agent can use every kind of them.
-pub(crate) fn others(bridge: &[String], chat: &str, agent: &str, names: &[String]) -> Vec<Value> {
+pub(crate) fn others(
+    bridge: &[String],
+    chat: &str,
+    agent: &str,
+    names: &[String],
+    short: bool,
+) -> Vec<Value> {
     let Some((program, first)) = bridge.split_first() else {
         return Vec::new();
     };
@@ -940,9 +1074,17 @@ pub(crate) fn others(bridge: &[String], chat: &str, agent: &str, names: &[String
             args.extend(
                 ["mcp", "--session", chat, "--agent", agent, "--server", n].map(str::to_owned),
             );
+            if short {
+                args.push("--short".to_owned());
+            }
             json!({ "name": n, "command": program, "args": args, "env": [] })
         })
         .collect()
+}
+
+/// Whether tools are told in short, the whole of one when it is wanted.
+pub(crate) fn in_short(ctx: &ModuleContext) -> bool {
+    on(ctx, ON_DEMAND, true)
 }
 
 /// Which of them a session gets.
@@ -1003,13 +1145,13 @@ mod tests {
         let bridge = ["/opt/ide/daemon", "--home", "/h"].map(str::to_owned);
         let names = ["jira".to_owned()];
         assert_eq!(
-            others(&bridge, "c1", "claude", &names),
+            others(&bridge, "c1", "claude", &names, false),
             [json!({
                 "name": "jira", "command": "/opt/ide/daemon", "env": [],
                 "args": ["--home", "/h", "mcp", "--session", "c1", "--agent", "claude", "--server", "jira"],
             })]
         );
-        assert!(others(&[], "c1", "claude", &names).is_empty());
+        assert!(others(&[], "c1", "claude", &names, false).is_empty());
     }
 
     #[test]

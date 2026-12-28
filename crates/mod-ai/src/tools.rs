@@ -1346,7 +1346,7 @@ pub(crate) fn find(name: &str) -> Option<&'static Tool> {
 
 impl Tool {
     /// Its parameters as JSON Schema.
-    fn schema(&self) -> Value {
+    pub(crate) fn schema(&self) -> Value {
         let mut all = Map::new();
         for a in self.args {
             let mut p = match a.kind {

@@ -831,7 +831,13 @@ impl Agent {
             let shared = &self.shared;
             let names = serve::wanted(&shared.ctx, &shared.agent, &roots).await;
             if let Some(list) = place["mcpServers"].as_array_mut() {
-                list.extend(serve::others(&self.bridge, chat, &shared.agent, &names));
+                list.extend(serve::others(
+                    &self.bridge,
+                    chat,
+                    &shared.agent,
+                    &names,
+                    serve::in_short(&shared.ctx),
+                ));
             }
         }
         if !also.is_empty() && self.takes_folders() {

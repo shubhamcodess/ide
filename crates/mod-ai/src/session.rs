@@ -2191,6 +2191,12 @@ fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
     if let Some(t) = named.and_then(crate::serve::ours) {
         t.name.clone_into(ours);
     }
+    let one_of_two =
+        |n: &str| named.is_some_and(|x| x.contains(crate::serve::SERVER) && x.contains(n));
+    let (finds, uses) = (
+        one_of_two(crate::serve::FIND),
+        one_of_two(crate::serve::USE),
+    );
     if let Some(up) = u.pointer("/_meta/claudeCode/parentToolUseId") {
         up.as_str()
             .filter(|p| *p != call_id)
@@ -2217,6 +2223,18 @@ fn tool(c: &mut Chat, u: &Value, rev: u64, t: u64) -> Option<Finished> {
     said_in_terminal(&mut c.terms, out, u);
     if let Some(i) = input_of(u) {
         *input = i;
+    }
+    if finds {
+        "Looked for tools of the app".clone_into(title);
+        "search".clone_into(tool);
+    }
+    // It is told as the tool that was used through it.
+    let through = input["name"].as_str().and_then(crate::tools::find);
+    if let Some(t) =
+        through.filter(|t| (uses || *ours == t.name) && input.get("arguments").is_some())
+    {
+        t.name.clone_into(ours);
+        *input = input["arguments"].take();
     }
     // A tool of ours is told in our words, whatever the agent calls it.
     if let Some(t) = crate::tools::find(ours) {
@@ -2516,6 +2534,32 @@ mod tests {
         assert_eq!(b.len(), 2);
         assert_eq!(b[0]["status"], "completed");
         assert!(of(json!(3)).is_none());
+    }
+
+    #[test]
+    fn a_tool_used_through_another_is_told_as_itself() {
+        let s = Store::default();
+        s.add(Chat {
+            about: About {
+                id: "a".into(),
+                ..About::default()
+            },
+            ..Chat::default()
+        });
+        let u = json!({ "sessionUpdate": "tool_call", "toolCallId": "1", "title": "mcp__workbench__tool_use",
+            "rawInput": { "name": "git_log", "arguments": { "project": "svc" } } });
+        s.heard("a", &u);
+        s.heard("a", &json!({ "sessionUpdate": "tool_call_update", "toolCallId": "1", "status": "completed" }));
+        s.see("a", |c| {
+            let What::Did { ours, input, .. } = &c.items[0].what else {
+                panic!()
+            };
+            assert_eq!(
+                (ours.as_str(), &input["project"]),
+                ("git_log", &json!("svc"))
+            );
+        })
+        .unwrap();
     }
 
     #[test]
