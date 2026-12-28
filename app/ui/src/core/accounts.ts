@@ -173,15 +173,19 @@ export async function chooseAccount(vendor: string, title: string, text?: string
         description: standing(a, who()[a.id]),
         run: () => void take(a),
       })),
-      {
-        id: "+",
-        label: `Another ${title} account…`,
-        description: "Your own subscription, beside the others. You sign in in the browser.",
-        run: () =>
-          void addOwn(vendor, title).then(async (id) => {
-            if (id && (await signIn(id))) start(id, text);
-          }),
-      },
+      ...(mine.some((a) => a.several === false)
+        ? []
+        : [
+            {
+              id: "+",
+              label: `Another ${title} account…`,
+              description: "Your own subscription, beside the others. You sign in in the browser.",
+              run: () =>
+                void addOwn(vendor, title).then(async (id) => {
+                  if (id && (await signIn(id))) start(id, text);
+                }),
+            },
+          ]),
     ],
   });
 }

@@ -12,6 +12,8 @@ export interface Signed {
 }
 interface Known {
   own_sign_in: boolean;
+  /** False where a maker keeps one sign-in on a computer. */
+  several?: boolean;
   id: string;
   vendor: string;
 }

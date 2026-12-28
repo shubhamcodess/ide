@@ -67,6 +67,7 @@ Planned in CI: `cargo deny` for licences and advisories, `cargo audit`.
 | Kotlin server 271.4960.0 (JetBrains, alpha) | Kotlin code intelligence (ADR-0062); 370 MB from download.jetbrains.com, checked by SHA-256, run as published | repository Apache-2.0; parts are closed source, the archive names no licence of its own |
 | claude-agent-acp 0.119.2 (github.com/agentclientprotocol, holds Anthropic's own CLI) | Claude Code as an agent (ADR-0093); 226 MB, checked by SHA-256, run as published, the person signs in to it | adapter Apache-2.0; the CLI under Anthropic's commercial terms |
 | codex-acp 2.18.0 (npm, `--ignore-scripts`) | Codex as an agent; uses the Codex that is installed when it is new enough | Apache-2.0 |
+| IBM Bob Shell 2.2.0 (npm `@ibm/bob`, `--ignore-scripts`) | IBM Bob as an agent; 6.9 MB, 29 MB unpacked with its own optional packages (`node-pty`, `keyring`, `ripgrep`, MIT); checked by npm; never shipped or changed by us | IBM's licence, accepted by the person in Bob |
 | GitHub Copilot CLI 1.0.129 | Copilot as an agent; 173 MB, checked by SHA-256 | GitHub Copilot CLI licence |
 | `kotlin-compiler-embeddable` (the project's own, never fetched by us) | compiles the Kotlin of mixed repositories for the Java server (ADR-0063); run from the local Maven repository or Gradle cache | Apache-2.0 |
 

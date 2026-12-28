@@ -19,6 +19,8 @@ pub enum Vendor {
     Codex,
     /// GitHub Copilot's CLI, which speaks ACP itself.
     Copilot,
+    /// IBM Bob, which speaks ACP itself.
+    Bob,
     /// Any other program that speaks ACP.
     Other,
 }
@@ -29,6 +31,7 @@ pub const CODEX_AT_LEAST: (u32, u32, u32) = (0, 166, 0);
 const CLAUDE_VERSION: &str = "0.119.2";
 const CODEX_VERSION: &str = "2.18.0";
 const COPILOT_VERSION: &str = "1.0.129";
+const BOB_VERSION: &str = "2.2.0";
 
 /// Something that can be got after a yes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -55,6 +58,7 @@ impl Vendor {
             "claude" => Self::Claude,
             "codex" => Self::Codex,
             "copilot" => Self::Copilot,
+            "bob" => Self::Bob,
             "other" => Self::Other,
             _ => return None,
         })
@@ -67,6 +71,7 @@ impl Vendor {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Copilot => "copilot",
+            Self::Bob => "bob",
             Self::Other => "other",
         }
     }
@@ -78,18 +83,20 @@ impl Vendor {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
             Self::Copilot => "GitHub Copilot",
+            Self::Bob => "IBM Bob",
             Self::Other => "Other",
         }
     }
 
-    /// The variable that names the folder of an account.
+    /// The variable that names the folder of an account; Bob tells of none, so
+    /// it has one sign-in on a computer.
     #[must_use]
     pub fn home(self) -> Option<&'static str> {
         match self {
             Self::Claude => Some("CLAUDE_CONFIG_DIR"),
             Self::Codex => Some("CODEX_HOME"),
             Self::Copilot => Some("COPILOT_HOME"),
-            Self::Other => None,
+            Self::Bob | Self::Other => None,
         }
     }
 
@@ -100,6 +107,7 @@ impl Vendor {
             Self::Claude => Some("claude-agent-acp"),
             Self::Codex => Some("codex-acp"),
             Self::Copilot => Some("copilot"),
+            Self::Bob => Some("bob"),
             Self::Other => None,
         }
     }
@@ -111,17 +119,19 @@ impl Vendor {
             Self::Claude => Some("claude"),
             Self::Codex => Some("codex"),
             Self::Copilot => Some("copilot"),
+            Self::Bob => Some("bob"),
             Self::Other => None,
         }
     }
 
-    /// The words after the program that sign in.
+    /// The words after the program that sign in. Bob does it when it is opened,
+    /// and has the person read its licence there; we never accept that for them.
     #[must_use]
     pub fn sign_in(self) -> &'static str {
         match self {
             Self::Claude => "auth login",
             Self::Codex | Self::Copilot => "login",
-            Self::Other => "",
+            Self::Bob | Self::Other => "",
         }
     }
 
@@ -173,8 +183,25 @@ impl Vendor {
                 sha256: "",
                 licence: "Apache-2.0",
             }),
+            Self::Bob => Some(Offer {
+                version: BOB_VERSION,
+                file: format!("@ibm/bob@{BOB_VERSION}"),
+                url: "https://registry.npmjs.org".to_owned(),
+                size: 6_889_038,
+                sha256: "",
+                licence: "IBM's own, which Bob shows you before its first use",
+            }),
             Self::Other => None,
         }
+    }
+
+    /// Whether a program of this name on the computer is the vendor's. Others
+    /// have a `bob`, too: Bob's desktop app and a manager of Neovim versions.
+    #[must_use]
+    pub fn is_its(self, program: &Path) -> bool {
+        self != Self::Bob
+            || std::fs::canonicalize(program)
+                .is_ok_and(|p| p.components().any(|c| c.as_os_str() == "@ibm"))
     }
 }
 
@@ -344,6 +371,20 @@ mod tests {
             }
             assert!(v.offer("plan9", "mips").is_none());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn another_bob_is_not_taken_for_ibms() {
+        let dir = tempfile::tempdir().unwrap();
+        let ibms = dir.path().join("node_modules/@ibm/bob/dist");
+        std::fs::create_dir_all(&ibms).unwrap();
+        std::fs::write(ibms.join("bob.js"), "").unwrap();
+        std::os::unix::fs::symlink(ibms.join("bob.js"), dir.path().join("bob")).unwrap();
+        std::fs::write(dir.path().join("other"), "").unwrap();
+        assert!(Vendor::Bob.is_its(&dir.path().join("bob")));
+        assert!(!Vendor::Bob.is_its(&dir.path().join("other")));
+        assert!(Vendor::Codex.is_its(&dir.path().join("other")));
     }
 
     #[test]

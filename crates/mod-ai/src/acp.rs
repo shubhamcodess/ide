@@ -62,6 +62,13 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(600);
 /// ACP "authentication required".
 const AUTH_REQUIRED: i64 = -32000;
 
+/// Whether the person has to sign in first, or to accept the licence, which
+/// Bob asks for in the same place.
+fn to_sign_in(code: i64, message: &str) -> bool {
+    let m = message.to_lowercase();
+    code == AUTH_REQUIRED || m.contains("license") && m.contains("accept")
+}
+
 /// A permission question waiting for the user.
 struct Question {
     chat: String,
@@ -901,7 +908,7 @@ impl Agent {
             .await
         {
             Ok(r) => r,
-            Err(LspError::Server { code, message }) if code == AUTH_REQUIRED => {
+            Err(LspError::Server { code, message }) if to_sign_in(code, &message) => {
                 return Err(self.sign_in(&message));
             }
             Err(e) => return Err(rpc("the agent did not say what it offers", e)),
@@ -955,7 +962,7 @@ impl Agent {
                 .request(method, params, REQUEST_TIMEOUT)
                 .await
                 .map_err(|e| match e {
-                    LspError::Server { code, message } if code == AUTH_REQUIRED => {
+                    LspError::Server { code, message } if to_sign_in(code, &message) => {
                         self.sign_in(&message)
                     }
                     e => rpc("the agent did not say what is used", e),
@@ -1013,7 +1020,7 @@ impl Agent {
                     return self.options(chat, &r).await;
                 }
                 Ok(_) => {}
-                Err(LspError::Server { code, message }) if code == AUTH_REQUIRED => {
+                Err(LspError::Server { code, message }) if to_sign_in(code, &message) => {
                     return Err(self.sign_in(&message));
                 }
                 Err(e) => {
@@ -1040,7 +1047,7 @@ impl Agent {
                     Err(e) => {
                         lock(&self.shared.by_session).remove(&session);
                         if let LspError::Server { code, message } = &e
-                            && *code == AUTH_REQUIRED
+                            && to_sign_in(*code, message)
                         {
                             return Err(self.sign_in(message));
                         }
@@ -1056,7 +1063,7 @@ impl Agent {
             .await;
         let r = match r {
             Ok(r) => r,
-            Err(LspError::Server { code, message }) if code == AUTH_REQUIRED => {
+            Err(LspError::Server { code, message }) if to_sign_in(code, &message) => {
                 return Err(self.sign_in(&message));
             }
             Err(e) => return Err(rpc("the agent did not open a chat", e)),
@@ -1296,7 +1303,7 @@ impl Agent {
         };
         match r {
             Ok(r) => Ok(r.get("stopReason").cloned().unwrap_or(Value::Null)),
-            Err(LspError::Server { code, message }) if code == AUTH_REQUIRED => {
+            Err(LspError::Server { code, message }) if to_sign_in(code, &message) => {
                 Err(self.sign_in(&message))
             }
             Err(e) => Err(rpc("the turn failed", e)),
@@ -1318,7 +1325,7 @@ impl Agent {
             .await
         {
             Ok(r) => Ok(r.get("stopReason").cloned().unwrap_or(Value::Null)),
-            Err(LspError::Server { code, message }) if code == AUTH_REQUIRED => {
+            Err(LspError::Server { code, message }) if to_sign_in(code, &message) => {
                 Err(self.sign_in(&message))
             }
             Err(e) => Err(rpc("the command failed", e)),

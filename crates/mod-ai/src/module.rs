@@ -1795,6 +1795,8 @@ impl Inner {
                     "vendor_title": p.vendor.title(),
                     "name": p.name,
                     "own_sign_in": p.own_sign_in,
+                    // Whether there can be another sign-in beside this one.
+                    "several": p.vendor.home().is_some(),
                     "only_in": p.only_in,
                     "options": p.options,
                     "allowed": providers::allowed(policy.clone(), &p.id, p.vendor),
@@ -1869,7 +1871,7 @@ impl Inner {
             return Ok(json!({ "got": true, "offer": offer }));
         }
         if offer.sha256.is_empty() {
-            self.get_by_npm(ctx, &offer.file, &dest).await?;
+            self.get_by_npm(ctx, p.vendor, &offer.file, &dest).await?;
         } else {
             let format = core_fetch::Format::of(&offer.file)
                 .ok_or_else(|| fail(format!("{} is no archive", offer.file)))?;
@@ -1906,6 +1908,7 @@ impl Inner {
     async fn get_by_npm(
         &self,
         ctx: &ModuleContext,
+        vendor: kinds::Vendor,
         package: &str,
         dest: &Path,
     ) -> Result<(), PluginError> {
@@ -1914,7 +1917,7 @@ impl Inner {
         })?;
         // A Codex that is here already is used; it is large.
         let mut own = false;
-        if let Some(codex) = kinds::find("codex") {
+        if let Some(codex) = kinds::find("codex").filter(|_| vendor == kinds::Vendor::Codex) {
             let r = ctx
                 .run_job(plugin_sdk::JobSpec {
                     name: "agent-version".to_owned(),

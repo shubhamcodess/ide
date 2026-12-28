@@ -138,7 +138,7 @@ impl Provider {
         }
         toolchains
             .and_then(|t| kinds::got(t, self.vendor))
-            .or_else(|| kinds::find(self.vendor.speaks()?))
+            .or_else(|| kinds::find(self.vendor.speaks()?).filter(|p| self.vendor.is_its(p)))
     }
 
     /// The vendor's own program, which signs in.
@@ -181,6 +181,7 @@ impl Provider {
                 // Our tools ask the person themselves (ADR-0101).
                 format!("--allow-tool={}", crate::serve::SERVER),
             ],
+            None if self.vendor == Vendor::Bob => vec!["acp".into()],
             None => Vec::new(),
         };
         Ok(Command {
@@ -255,7 +256,7 @@ fn env_of(v: &Value) -> std::collections::BTreeMap<String, String> {
 /// entries of `ai.agents`. Invalid entries are skipped with a warning.
 #[must_use]
 pub fn agents(setting: impl Fn(&str) -> Option<Value>) -> Vec<Provider> {
-    let mut out: Vec<Provider> = [Vendor::Claude, Vendor::Codex, Vendor::Copilot]
+    let mut out: Vec<Provider> = [Vendor::Claude, Vendor::Codex, Vendor::Copilot, Vendor::Bob]
         .iter()
         .map(|v| Provider::new(v.id(), Kind::Agent, *v))
         .collect();
@@ -376,10 +377,10 @@ mod tests {
         });
         let list = agents(|k| (k == AGENTS).then(|| settings.clone()));
         let ids: Vec<&str> = list.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["claude", "codex", "work"]);
+        assert_eq!(ids, ["claude", "codex", "bob", "work"]);
         assert_eq!(list[0].command.as_ref().unwrap().program, "claude-code-acp");
         assert_eq!(list[0].env.get("A").map(String::as_str), Some("1"));
-        let work = &list[2];
+        let work = &list[3];
         assert_eq!((work.vendor, work.name.as_str()), (Vendor::Claude, "Work"));
         assert_eq!(work.only_in, ["acme"]);
         let env = work.environment(Some(Path::new("/d")), &[]);

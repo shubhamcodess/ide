@@ -103,7 +103,7 @@ pub fn address(
         Vendor::Claude => "api.anthropic.com",
         Vendor::Copilot => "api.githubcopilot.com",
         // Codex takes its server from a file of its own; others are unknown.
-        Vendor::Codex | Vendor::Other => return None,
+        Vendor::Codex | Vendor::Bob | Vendor::Other => return None,
     };
     let mut found = Address {
         host: host.to_owned(),

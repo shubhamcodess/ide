@@ -41,6 +41,7 @@ const VENDORS = [
   { value: "claude", label: "Claude Code" },
   { value: "codex", label: "Codex" },
   { value: "copilot", label: "GitHub Copilot" },
+  { value: "bob", label: "IBM Bob" },
   { value: "other", label: "Another agent that speaks ACP" },
 ];
 /** Steps that may be allowed without a question. */
@@ -387,7 +388,7 @@ export function AgentsPage(props: {
                   Get it…
                 </button>
               </Show>
-              <Show when={isReady(a) && alone(a)}>
+              <Show when={isReady(a) && alone(a) && a.several !== false}>
                 <button
                   type="button"
                   class="btn sm"
@@ -505,13 +506,14 @@ export function AgentsPage(props: {
                 </div>
               </div>
               <Show
-                when={!builtIn(d()) || d().own}
+                when={(!builtIn(d()) && d().kind !== "bob") || d().own}
                 fallback={
                   <div class="signin-row">
                     <span class="fg2 signin-label">Sign-in</span>
                     <p class="meta grow">
-                      The one your terminal uses. For another one, add an account: both stay side by
-                      side.
+                      {d().kind === "bob"
+                        ? "The one your terminal uses. Bob keeps one sign-in on a computer."
+                        : "The one your terminal uses. For another one, add an account: both stay side by side."}
                     </p>
                   </div>
                 }

@@ -59,6 +59,8 @@ export interface Account {
   vendor_title: string;
   name: string;
   own_sign_in: boolean;
+  /** False where a maker keeps one sign-in on a computer. */
+  several?: boolean;
   only_in: string[];
   options: Record<string, unknown>;
   allowed: boolean;
