@@ -343,24 +343,27 @@ pub(crate) fn list(ctx: &ModuleContext, store: &Store, s: &Speaker) -> Value {
     };
     let all: Vec<&Tool> = tools::TOOLS.iter().filter(there).collect();
     if w.chat.is_none() || !on(ctx, ON_DEMAND, true) {
-        let list: Vec<Value> = all.iter().map(|t| t.told()).collect();
+        let list: Vec<Value> = all.iter().map(|t| told(t)).collect();
         return json!({ "tools": list });
     }
     let (seen, rest): (Vec<&Tool>, Vec<&Tool>) = all
         .iter()
         .partition(|t| t.group == tools::TEAM || AT_ONCE.contains(&t.name));
-    let mut list: Vec<Value> = seen.iter().map(|t| t.told()).collect();
-    // Claude Code shows the names of tools only and looks each up before its
-    // first use; those that take the place of `grep` have to be as near.
-    for t in &mut list {
-        if NEAR.iter().any(|n| t["name"] == *n) {
-            t["_meta"] = json!({ "anthropic/alwaysLoad": true });
-        }
-    }
+    let mut list: Vec<Value> = seen.iter().map(|t| told(t)).collect();
     if !rest.is_empty() {
         list.extend(on_demand(&rest));
     }
     json!({ "tools": list })
+}
+
+/// Claude Code shows the names of tools only and looks each up before its
+/// first use; those that take the place of `grep` have to be as near.
+fn told(t: &Tool) -> Value {
+    let mut v = t.told();
+    if NEAR.contains(&t.name) {
+        v["_meta"] = json!({ "anthropic/alwaysLoad": true });
+    }
+    v
 }
 
 /// The two tools that stand for all the others, which are only named.
