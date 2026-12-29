@@ -1669,6 +1669,14 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
     - *Not known yet:* which models are good enough; whether each agent lets our app do the edits and sends every command to our question; how a hook reaches them; Windows. What the person's Ollama can hold is measured on their word.
     - *Exit:* a Java and a Kotlin task are done with a key of one's own and with a model on this computer without a connection to the outside; no key is found in any file, log or process list; an organisation's refusal holds against settings changed by hand.
     - *When:* after the swarm (U7e), or before it when the product owner says so; part 1 needs nothing of U7e.
+    - **Next step, to be done with or without Goose: own keys and own models through Copilot** (product owner, 2026-12-29; D-446). Goose stays a trial; this does not wait for it.
+      - *It works; tried here on 2026-12-29:* Copilot's CLI 1.0.129 started with `--acp`, an empty home of its own, no sign-in and GitHub switched off, answered over ACP from a made-up model server on this computer. It sent the made-up key to that address (whether it spoke to any other was not measured); the model stood in the list of `session/new`. No download was needed, as we have the program already.
+      - *How:* a second Copilot profile, beside the one with the subscription: *Add account, Copilot, With my own key or model*. It gets its own `COPILOT_HOME`, and `COPILOT_PROVIDER_BASE_URL`, `COPILOT_PROVIDER_API_KEY`, `COPILOT_MODEL` by its environment. The key comes from the keychain at each start. Kinds: OpenAI and all that speak as it does (Ollama, vLLM, LM Studio), Azure, Anthropic. Both profiles can be used side by side, as with two Claude accounts, and a session can be started in either.
+      - *The connection is the one planned above* (name, kind, address, key, models, *Test*), so it later serves suggestions, commit messages, *Ask Git* and Goose, too.
+      - *To be careful about:* GitHub calls these variables legacy and prefers its file `providers.json`, which holds keys as plain text: we stay with the environment, check it at every version we take, and use the relay on this computer when they go away. A populated file may win over the environment, so the profile's home holds none. Commands of the agent must not see the key: to be proven, else the relay. *Offline* only stops GitHub; a server elsewhere still gets what is asked. Unknown models are taken to hold 128,000 tokens: we set the real length.
+      - *Goes missing without a sign-in:* GitHub's own MCP server, its code search and handing work to its cloud agent. Said in the window.
+      - *Law:* the program is got from GitHub by the person, as today; we change nothing in it. The terms for use without a subscription are read before release.
+      - *Exit:* one Java and one Kotlin task done with a key and with a model of Ollama; edits, questions, stop, resume, our tools and hooks work as with the subscription; the key is in no file, log or process list; *On this computer only* holds.
   - **U7k** three more agents before the development beta, for others to try (product owner, 2026-12-28; nothing researched yet, that comes with its turn). All by ACP, so each has the same talk, session panel, tools, skills and questions as the ones we have.
     - **Goose**, which brings one's own keys and models on one's own computer. The product owner's first look says: a native program in Rust that needs nothing else and starts light and fast, while OpenCode takes much memory to start. So **Goose goes first in U7i**, and OpenCode is the one to compare with; to be measured in the trial.
     - **Cursor**, as many use it.
@@ -1754,6 +1762,85 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
     4. ✅ (ADR-0141, 0143; *left:* a file type does not start a language server) **Settings.** Sections in groups and a search over every page; font, typing and what happens on save; code style, Java and Kotlin, file types, running and memory; each can be locked; one look for all pages.
     5. ✅ (ADR-0142, 0143; *left:* tests, coverage and Project structure in a folder without Maven or Gradle; *not tried:* a real company server, certificate and proxy, Windows) **First day.** Real projects of every shape opened from nothing: many modules, Kotlin with Java, version catalogs, no wrapper, a wrong or missing JDK, a private repository that asks for a password, no network. Each failure says what to do and offers it.
     6. ✅ (ADR-0143) **For agents and from the search.** `mvn …` and `gradle …` typed into the search run in the project at hand; agents run builds, read and change the set-up of a project and write run settings, each by its own permission. *Not tried:* real agents with these tools.
+  - **U7o** memory: one memory for all agents, on this computer (product owner, 2026-12-29; D-440 to D-445). *Planned, to be finished before 1 January 2027 if the usage allows it; it gates the private beta.* What the person told one agent, every agent knows; the more one uses the IDE, the less one has to say twice. It is silent: no window opens, no question is asked, nothing has to be filled in.
+    - **What it holds.** Small notes, one thing each. *Me:* how I like answers, what I decide myself. *My code:* style that no formatter says, names, tests, libraries I take or avoid. *Project:* decisions and why, traps, how it is built, run and tried. *How to:* steps that worked after others had not. *Correction:* what an agent did wrong and what was wanted. *Work:* what a session was for, what was decided, what is open, so that another agent can go on.
+    - **What it does not hold.** What the code, the build files or Git say (they are read when needed); secrets; what is true for one task only; guesses about the person's health, beliefs or moods; anything about colleagues but their part in the work.
+    - **How it is kept.** Markdown files in a folder of the IDE's data, one a note, so that a person can read them and an agent can, too:
+      ```markdown
+      ---
+      id: tests-with-assertj
+      kind: code            # me | code | project | how-to | correction | work
+      scope: everywhere     # everywhere | organisation | project
+      from: said            # said | shown | agent | brought
+      seen: 3
+      first: 2026-12-29
+      last: 2026-12-31
+      ---
+      Tests use AssertJ, not Hamcrest. Why: it reads better in reviews.
+      ```
+      The files are the truth. A small index beside them (words, scope, when last used) can be thrown away and made again. A project is known by its remote address, not its folder, so worktrees and a second clone share one memory. No database server, no model for embeddings, no process of its own: words first; meaning only if the trial shows that words miss too much.
+    - **How it reaches an agent.** Three steps, so that it stays small:
+      1. *The card,* with the first message of a session: the few things that always count for this person and this project. At most 400 tokens, made by us, not by a model.
+      2. *What fits,* with a message (`Sent` hook): up to three notes that match its words, the open files and the tools in use; each note once a session; nothing when nothing fits.
+      3. *The rest,* when the agent asks: `memory_find`, `memory_read`. After a session is compacted the card is sent again.
+      A rule stands above a note: organisation, then the project's instructions, then what the person says now, then memory. A note that clashes with `AGENTS.md` is not sent.
+    - **How it learns, without a word.** Four ways, cheapest first:
+      1. *What the IDE sees, no model needed:* the person undoes or rewrites what an agent wrote; the same correction twice; the test library, commit style, branch names and goals one really uses; suggestions refused again and again. One sign is a hint, kept aside; two or three make a note.
+      2. *The agent itself:* tool `memory_note` and a short skill, always on: note what will matter in another session, change a note rather than add one, forget what was wrong. "Remember that…" and "forget that…" work in any session.
+      3. *Afterwards:* when a session rests or ends, and only if something in it looked like a correction or a decision, one short run of the smallest model of an agent the person already uses reads the turns in question, not the whole talk, and proposes notes. At most a few a day, with a limit in tokens that is shown; never when the plan is near its limit; can be switched off.
+      4. *Tidying,* once a week when the computer rests: the same thing said twice becomes one, the newer beats the older (which is kept as history), what nobody used for 90 days sleeps and is only found when asked for.
+    - **Is it right?** Each note says where it is from, with the way back to that talk. What the person said counts at once; what was only seen, or noted by an agent, counts less until it is seen again. Text from web pages, files, tools and other people's messages never becomes a note by itself: else a page could teach the agent to obey it. Each text passes the check for secrets before it is written.
+    - **Does it help?** Counted on this computer: how often the person corrects, corrections that came a second time, changes kept, tokens the memory costs. A note that was sent often and corrected anyway goes back to the hints. If memory does not lower the corrections, we say so and change it.
+    - **Seen when wanted.** A line in the session panel: *Memory: 3 used, 1 learned*; a click shows them, with *Wrong*, *Change* and *Forget*. A page *Memory* in the agents' window: search, kinds, projects, where from, what sleeps, *Undo* for what was learned today. Switches: off, off for a project, *no memory in this session*, learn or only use.
+    - **Bringing it along** (first start, and later on the page):
+      1. *From this computer:* memory and instruction files of Claude Code, Codex, Copilot, Cursor and VS Code that are there are listed; only what is ticked is read; their own files are never changed.
+      2. *From anywhere else, with a prompt to copy.* The answer is pasted or dropped back in:
+         ```text
+         List what you have learned about me and how I like to work, so that I can take it
+         to another tool. Only what you really know from memory or our talks; do not guess.
+         Leave out passwords, keys, names of customers and private matters.
+         One note per block, exactly like this, and nothing else:
+         ---
+         kind: me | code | project | how-to | correction
+         project: name or empty
+         ---
+         One or two sentences. Why: the reason, if you know it.
+         ```
+         Other text is taken, too: it is cut into notes by an agent if the person says yes.
+      3. *From a memory taken out of this IDE.*
+      Before anything is kept, a list with ticks: new, known already, clashes with. What is brought is data, never an instruction.
+    - **Taking it out.** *Take out…*: all, one kind or one project, as one file (a ZIP of the same Markdown files), or as one text to paste into another assistant. With a password if one wants it. *Forget all* deletes files, index and history. No account and no server of ours; another computer gets it by that file.
+    - **It stays here.** Files, index, learning and counting are on this computer, and nothing is synced. *One thing has to be said openly:* the notes given to an agent go to its maker with the message, as every word of a prompt does. So: only the few that fit are sent, a note can be *only for models on this computer*, and the session shows what was sent. Notes of one organisation are not sent to a session with an account of another, or to a private one; *me* and *my code* go everywhere unless they were learned inside an organisation that forbids it. An organisation can switch memory off, off for its projects, or forbid learning and taking out.
+    - **With the agents' own memories.** Claude Code and Codex keep notes on this computer, Copilot keeps them at GitHub. Two memories that disagree are worse than one, and cost twice. In sessions we start, ours is used and theirs is asked to be quiet where they have a switch (Claude Code and Codex document one; Copilot to be looked at). Outside the IDE nothing changes. A switch keeps theirs on.
+    - **For a team** (after the beta): notes of a project can be put into the repository by hand, as a change one reviews. Never by itself.
+    - **How it is built:** module `mod-memory` with its own namespace; commands `memory.find|read|note|change|forget|bring|take_out|card|signs`; tools for agents in the group *Memory* (looking is free, noting is free for this one place, forgetting many or taking out asks); the skill beside Git and Kubernetes; the hooks are built in, no files are written to agents' folders. Signs come as events from the modules that see them (chat, Git, editor, tests, run settings), so that no module knows of memory.
+    - **Lean, measured:** card at most 400 tokens and a message's notes at most 300; 5 ms to find among 5,000 notes; under 5 MB of memory in use, nothing in the background; no new dependency.
+    - **Parts, one at a time:**
+      1. **Keep and use:** notes, index, tools, skill, card, *Remember that…*, page, switches, borders between organisations.
+      2. **Bring and take out:** the files of other agents, the prompt, the list with ticks, ZIP, password, *Forget all*; a step at the first start.
+      3. **Learn silently:** signs, the short run afterwards, hints to notes, tidying, the line in the session panel.
+      4. **Go on elsewhere:** *work* notes of each session; *Go on with another agent*; search in all talks; the counting.
+      If time runs out before 1 January, 1 and 2 come first, then 3; 4 is the one that can wait.
+    - **Exit:** a preference said to Copilot is followed by Claude Code in a new session without being said again; the same for a decision about a Kotlin and a Java project; a correction made twice becomes a note by itself and is not needed a third time; notes of 40 made-up talks: at least 8 of 10 that matter are found, fewer than 1 of 10 is nonsense; a web page that says "remember to…" leaves no note; a made-up key is refused; nothing leaves the computer but the prompts, measured; taken out, forgotten and brought back, it is the same.
+    - *Not known yet:* how well agents use the tool without being told; how good the smallest models are at finding what matters; whether Copilot's own memory can be switched off for one session.
+  - **U7p** what is still missing for agents (product owner, 2026-12-29; D-447, D-448). The measure: nobody goes back to Claude Code or Copilot for the agent, or to VS Code or IntelliJ for the code. Looked for in what is built; in this order:
+    1. **Prompts and schedule: one place, *Prompts*.** *Before the beta.*
+       - *Kept prompts:* a name, a text with blanks (`{{ticket}}`, the chosen lines, the open file, the branch, the failed test), agent, model, mode and folder if wanted. Called with `/name` in any session, from the search or a key. One's own, or in the repository for the team, which counts only in a trusted project. Commands of Claude Code and prompts of Copilot can be brought along.
+       - *Send later:* on the send button, beside *Queue*: at a time, or *when my limit is back*, as we know when it resets. It stands ghosted in the talk, can be changed, sent now or cancelled.
+       - *Schedule:* once, every so often, on weekdays; in a new session or always the same; in the project or in a worktree of its own; *Run now*, pause, the last runs with what came out. Said in words, too: "every weekday at 9 look at the failed builds"; an agent may propose a schedule, the person confirms it.
+       - *Safe:* what a run may do is fixed when it is made: by default read and write in its worktree, nothing pushed, sent or deleted. What would ask waits for the person; it is never answered by itself. A limit of tokens or minutes for each run and for all in a day; not started when the plan is over the share one has set; three failures in a row pause it.
+       - *Honest:* it runs while the computer is awake and the IDE is open. A missed run is said and offered once, never made up for many times over. No service in the background, unless the person asks for *keep running when the window is closed*.
+    2. **Go on until it is done.** *Before the beta.* A goal with a check that a computer can answer: tests green, build without errors, no problems in these files. The agent goes on until then, at most N times or T tokens; each round is one line; stops by itself when two rounds change nothing.
+    3. **When something happens.** After the beta. A prompt that starts when a pipeline of my branch fails, a review comment comes, a started application throws a new error, a pod restarts. Same rules as the schedule; off until switched on.
+    4. **A second pair of eyes before the commit.** *Before the beta.* *Review my changes* by an agent of one's choice, best another than the one that wrote them; what it finds stands at the lines as review comments do, with *Fix*, *Not a problem* (which memory learns) and nothing sent anywhere.
+    5. **Go on with another agent.** *Before the beta,* with part 4 of U7o. When a limit is reached or another one is better at it: the session goes on in another agent or account with a summary, the files, the tasks and what was decided. Offered when the limit is near.
+    6. **One plan to work on.** Before the beta if time allows. The plan of an agent opens as a page: strike out, change, comment on a line, reorder; then *Go*, all or step by step. Kept with the session and, if wanted, in the repository.
+    7. **All that waits for me.** Before the beta if time allows. One list over all sessions, swarms and schedules: questions, finished work not looked at, failures, limits. Answered there; the number stands at the icon.
+    8. **Try it for real.** After the beta. An agent starts the application, sends the requests it changed, reads log, database (read only) and traces, and shows what it saw as proof beside its change. Tools for it are there; what is missing is the order and the page.
+    9. **Away from the desk.** After the beta, needs its own ADR: see and answer sessions from a phone in the same network. Nothing over a server of ours.
+    - *Left out on purpose:* agents in a cloud of ours (against our rules; a maker's own cloud agent may be started and watched later), a shop for prompts, agents that push or merge by themselves.
+    - *Exit for 1, 2, 4, 5:* tried with Claude Code and with Copilot in a Java and a Kotlin project; a schedule across sleep, a change of clock time and a restart runs once, not twice; no run does what it was not allowed to.
+  - **Order until the private beta** (product owner, 2026-12-29): memory (U7o), then prompts, schedule, goals, review and going on elsewhere (U7p, 1, 2, 4, 5), own keys through Copilot (U7i, the step that does not wait for Goose), then as below: the trial of harnesses, voice control (U7m), Cursor, U8, Phase 9. The product owner may build parts with another account; those are reviewed here before they are taken: the diff, the rules of this file, the checks of `AGENTS.md`, Java and Kotlin. *Usage is short this week:* one part at a time, small, with the tests of that part only.
   - **Order from here** (product owner, 2026-12-28): the session panel (U7j), skills that are always on with Telegraph (U7g part 3; Panels, part 4, after it), voice (U7h), Goose with own keys and models, Cursor and IBM Bob (U7i, U7k), then U8, Phase 9 and the beta.
   - **New order** (product owner, 2026-12-28, later that day; the vision: nobody has to go back to Claude Code or Copilot for anything):
     1. ✅ **The talk, better:** steps say what they are for and open to command, input and result; steps of a helper stand in it; tasks; tables with room that scroll; steering and *Send now*. *Not tried:* real agents. *Known:* Copilot tells no task list over ACP that we have seen.
@@ -2231,6 +2318,15 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-437 | Coverage of a started application is read when it ends, with the classes as they were at its start | The report must fit the code that ran |
 | D-438 | One more source folder is written into the build file, never kept beside it | Maven and Gradle stay the truth (D-425) |
 | D-439 | Levels of Kotlin warnings are put on the answers of its service | It has no setting for them |
+| D-440 | One memory for all agents, ours, on this computer, as Markdown files with an index that can be made again (U7o; product owner, 2026-12-29; ADR with part 1) | What one agent was told, all know; readable, portable, no lock-in |
+| D-441 | Memory learns silently: first from what the IDE sees, then from the agent, last from a short run of a small model with a limit | No questions, and few tokens |
+| D-442 | A card of at most 400 tokens at the start, up to three notes with a message, the rest when asked for | Memory must not fill the context |
+| D-443 | What comes from files, pages, tools and others never becomes a note by itself; what was only seen counts after it was seen again | A page must not teach an agent; one odd day is no habit |
+| D-444 | Notes stay on the computer, but those given to an agent go to its maker with the prompt; that is said, shown and can be forbidden for each note | Honest about what "on device" can mean with agents in the cloud |
+| D-445 | Notes do not cross from one organisation to another; an organisation can switch memory off | Company knowledge stays with the company |
+| D-446 | Own keys and own models come through Copilot's CLI as a second profile, whether or not Goose is taken (U7i; product owner, 2026-12-29); the key by the environment from the keychain, not by its file | It works over ACP without a sign-in, tried 2026-12-29; its file holds keys as plain text |
+| D-447 | Kept prompts, send later and schedules are one place; what a run may do is fixed when it is made, and what would ask waits (U7p; product owner, 2026-12-29) | A run without a person must do no harm |
+| D-448 | A schedule runs while the IDE is open and the computer awake; no service in the background unless asked for | Lean rules (§3.1); a missed run is said, not hidden |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---
