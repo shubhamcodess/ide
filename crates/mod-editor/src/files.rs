@@ -716,7 +716,38 @@ pub(crate) fn changed(
         .collect()
 }
 
-pub(crate) fn list(root: &Path, rel: &str, chains: bool) -> R<Vec<Entry>> {
+/// Type of a file by the person's own patterns (`files.types`: pattern to
+/// type): a name of that type, to choose the reader by.
+pub fn read_as(types: Option<&Value>, path: &str) -> Option<String> {
+    let (_, kind) = types?.as_object()?.iter().find(|(pattern, kind)| {
+        kind.is_string() && core_index::Globs::new(&[(*pattern).clone()]).matches(path)
+    })?;
+    let kind = kind.as_str()?;
+    Some(match kind {
+        "dockerfile" => "Dockerfile".to_owned(),
+        // `file.text` is no known name: plain text.
+        _ => format!("file.{kind}"),
+    })
+}
+
+/// Patterns of `files.hidden`.
+pub(crate) fn hidden(setting: Option<&Value>) -> core_index::Globs {
+    let list: Vec<String> = setting
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    core_index::Globs::new(&list)
+}
+
+pub(crate) fn list(
+    root: &Path,
+    rel: &str,
+    chains: bool,
+    hidden: &core_index::Globs,
+) -> R<Vec<Entry>> {
+    let above = normal(rel);
     let dir = if normal(rel).is_empty() {
         core_index::canonical(root)
     } else {
@@ -735,7 +766,14 @@ pub(crate) fn list(root: &Path, rel: &str, chains: bool) -> R<Vec<Entry>> {
                 only: (chains && meta.is_dir()).then(|| only(&e.path())).flatten(),
             })
         })
-        .filter(|e| e.name != ".git")
+        .filter(|e| {
+            let at = if above.is_empty() {
+                e.name.clone()
+            } else {
+                format!("{above}/{}", e.name)
+            };
+            e.name != ".git" && !hidden.matches(&at)
+        })
         .collect();
     out.sort_by(|a, b| {
         b.dir

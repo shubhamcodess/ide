@@ -682,3 +682,40 @@ async fn a_selection_grows_and_the_value_before_a_dot_is_told() {
     .await;
     assert_eq!(r["values"], json!([]));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_read_as_chosen_and_left_out_when_hidden() {
+    use serde_json::Value;
+    let types = json!({ "*.tpl": "yaml", "own/*.java": "text", "*.odd": 3 });
+    let as_ = |p: &str| mod_editor::read_as(Some(&types), p);
+    assert_eq!(as_("deep/a.tpl").as_deref(), Some("file.yaml"));
+    assert_eq!(as_("own/A.java").as_deref(), Some("file.text"));
+    assert_eq!(as_("src/A.java"), None);
+    assert_eq!(as_("a.odd"), None);
+    let tmp = tempfile::tempdir().unwrap();
+    let base = core_index::canonical(tmp.path());
+    let repo = repo(&base);
+    std::fs::write(repo.join("x.iml"), "").unwrap();
+    std::fs::write(repo.join("a.tpl"), "a: 1\n").unwrap();
+    std::fs::create_dir_all(base.join("home/settings")).unwrap();
+    std::fs::write(
+        base.join("home/settings/user.toml"),
+        "[files]\nhidden = [\"*.iml\"]\ntypes = { \"*.tpl\" = \"yaml\" }\n",
+    )
+    .unwrap();
+    let k = start(&base).await;
+    let root = repo.to_string_lossy().into_owned();
+    let l = call(&k, "file.list", json!({ "root": root })).await;
+    let names: Vec<&str> = l["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"a.tpl") && !names.contains(&"x.iml"),
+        "{names:?}"
+    );
+    let d: Value = call(&k, "doc.open", json!({ "root": root, "path": "a.tpl" })).await;
+    assert_eq!(d["language"], "yaml", "{d}");
+}

@@ -23,6 +23,8 @@ mod symbols;
 mod trigram;
 mod view;
 
+pub use glob::Globs;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};

@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use crate::style::Indent;
+
 /// EditorConfig properties for `file`, read from `.editorconfig` files from
 /// the file's directory up to `stop` (inclusive) or a file with
 /// `root = true`. Closer files win; later sections win within a file. Keys
@@ -349,10 +351,15 @@ pub fn java_profile(root: &Path, explicit: Option<&str>) -> Option<Profile> {
 }
 
 /// LSP `FormattingOptions` for a file: EditorConfig first, then the
-/// formatter profile's indentation, then 4 spaces. Returns the options and
+/// formatter profile's indentation, then the person's. Returns the options and
 /// where each came from.
 #[must_use]
-pub fn options(file: &Path, root: &Path, profile: Option<&Profile>) -> (Value, Value) {
+pub fn options(
+    file: &Path,
+    root: &Path,
+    profile: Option<&Profile>,
+    usual: Indent,
+) -> (Value, Value) {
     let ec = editorconfig(file, root);
     let mut o = Map::new();
     let mut from = Map::new();
@@ -381,7 +388,7 @@ pub fn options(file: &Path, root: &Path, profile: Option<&Profile>) -> (Value, V
             let spaces = profile
                 .and_then(|p| p.tab_char.as_deref())
                 .map(|c| c != "tab");
-            o.insert("insertSpaces".into(), json!(spaces.unwrap_or(true)));
+            o.insert("insertSpaces".into(), json!(spaces.unwrap_or(usual.spaces)));
             from.insert(
                 "insertSpaces".into(),
                 json!(if spaces.is_some() {
@@ -397,7 +404,7 @@ pub fn options(file: &Path, root: &Path, profile: Option<&Profile>) -> (Value, V
         from.insert("tabSize".into(), json!("editorconfig"));
     } else {
         let n = profile.and_then(|p| p.tab_size);
-        o.insert("tabSize".into(), json!(n.unwrap_or(4)));
+        o.insert("tabSize".into(), json!(n.unwrap_or(usual.size)));
         from.insert(
             "tabSize".into(),
             json!(if n.is_some() {
@@ -462,13 +469,13 @@ mod tests {
         let ec = editorconfig(&f, root);
         assert_eq!(ec["indent_style"], "tab");
         assert_eq!(ec["indent_size"], "2");
-        let (o, from) = options(&f, root, None);
+        let (o, from) = options(&f, root, None, Indent::default());
         assert_eq!(
             o,
             json!({"insertSpaces": false, "tabSize": 2, "insertFinalNewline": true, "trimFinalNewlines": true})
         );
         assert_eq!(from["tabSize"], "editorconfig");
-        let (o, from) = options(&root.join("Other.kt"), root, None);
+        let (o, from) = options(&root.join("Other.kt"), root, None, Indent::default());
         assert_eq!(o["tabSize"], 4);
         assert_eq!(o["insertSpaces"], true);
         assert_eq!(from["insertSpaces"], "editorconfig");
@@ -488,7 +495,7 @@ mod tests {
         let p = java_profile(root, None).unwrap();
         assert_eq!(p.prefs.len(), 2);
         assert_eq!(p.tab_char.as_deref(), Some("tab"));
-        let (o, from) = options(&root.join("A.java"), root, Some(&p));
+        let (o, from) = options(&root.join("A.java"), root, Some(&p), Indent::default());
         assert_eq!(o["insertSpaces"], false);
         assert_eq!(from["insertSpaces"], "formatter profile");
 

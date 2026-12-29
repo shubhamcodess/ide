@@ -16,6 +16,7 @@ import {
 import { indentMore } from "@codemirror/commands";
 import { EditorState, Prec } from "@codemirror/state";
 import { type EditorView, keymap } from "@codemirror/view";
+import { codePref } from "../core/codePrefs";
 import { call } from "../core/rpc";
 import type { CompletionItem, LspFile } from "./lsp";
 import { signatures } from "./signature";
@@ -233,6 +234,7 @@ export const shown = (...sources: Source[]) => [
   autocompletion({
     override: sources,
     icons: false,
+    activateOnTyping: codePref("editor.suggest_typing"),
     activateOnTypingDelay: 120,
     addToOptions: [
       {

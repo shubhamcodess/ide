@@ -42,6 +42,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use versions::Act;
 
+pub use files::read_as;
 pub use review::ReviewProjector;
 
 /// Commands this module contributes.
@@ -485,10 +486,11 @@ impl EditorModule {
             }
             "file.list" => {
                 let l: ListParams = params(p)?;
+                let hidden = files::hidden(ctx.setting("files.hidden").as_ref());
                 // The mark first: what changes while reading is then read again.
                 let (stamp, entries) = blocking(move || {
                     let stamp = files::stamp(&l.root, &l.path);
-                    Ok((stamp, files::list(&l.root, &l.path, l.chains)?))
+                    Ok((stamp, files::list(&l.root, &l.path, l.chains, &hidden)?))
                 })
                 .await?;
                 Ok(json!({ "entries": entries, "stamp": stamp }))
@@ -564,6 +566,7 @@ impl EditorModule {
                     (None, None) => return Err(fail(format!("`{path}` does not exist"))),
                 };
                 let registry = self.registry()?;
+                let read_as = files::read_as(ctx.setting("files.types").as_ref(), &path);
                 let text = files::line_ends(&text, false);
                 if disk_version.is_some() {
                     // As it was before anyone changes it; the editor does not wait.
@@ -572,8 +575,13 @@ impl EditorModule {
                         versions::seen(&ctx, &root, &path, "opened", &Act::default()).await;
                     });
                 }
-                self.docs
-                    .open(&registry, root, path, text, (encoding, crlf), disk_version)
+                self.docs.open(
+                    &registry,
+                    (root, path, read_as),
+                    text,
+                    (encoding, crlf),
+                    disk_version,
+                )
             }
             "doc.edit" => {
                 let done = self.docs.edit(&params(p)?)?;

@@ -1,0 +1,51 @@
+/** What the Java compiler can warn about; the daemon knows the same names (`style.rs`). */
+export const WARNINGS: { id: string; title: string; says: string; usual: string }[] = [
+  { id: "unused_import", title: "Import that is not used", says: "", usual: "warning" },
+  { id: "unused_local", title: "Variable that is not used", says: "", usual: "warning" },
+  {
+    id: "unused_private",
+    title: "Private member that is not used",
+    says: "Fields, methods and classes.",
+    usual: "warning",
+  },
+  { id: "unused_parameter", title: "Parameter that is not used", says: "", usual: "not shown" },
+  { id: "dead_code", title: "Code that never runs", says: "", usual: "warning" },
+  { id: "deprecated", title: "Use of something deprecated", says: "", usual: "warning" },
+  {
+    id: "not_closed",
+    title: "Resource that is not closed",
+    says: "Streams, connections and the like.",
+    usual: "warning",
+  },
+  {
+    id: "null_use",
+    title: "Use of a value that may be null",
+    says: "As far as one method shows it.",
+    usual: "warning or not shown",
+  },
+  {
+    id: "raw_type",
+    title: "Generic type without its type",
+    says: "List in place of List<Order>.",
+    usual: "warning",
+  },
+  { id: "unchecked", title: "Unchecked conversion", says: "", usual: "warning" },
+  { id: "missing_override", title: "Missing @Override", says: "", usual: "not shown" },
+  { id: "fall_through", title: "Case that falls through", says: "", usual: "not shown" },
+  {
+    id: "missing_case",
+    title: "Switch without every case of an enum",
+    says: "",
+    usual: "warning",
+  },
+  { id: "empty_block", title: "Empty block without a comment", says: "", usual: "not shown" },
+  { id: "hidden_field", title: "Name that hides a field", says: "", usual: "not shown" },
+  { id: "needless_cast", title: "Cast that is not needed", says: "", usual: "not shown" },
+  { id: "no_effect", title: "Assignment without effect", says: "x = x", usual: "warning" },
+  {
+    id: "equals_without_hash",
+    title: "equals() without hashCode()",
+    says: "",
+    usual: "not shown",
+  },
+];

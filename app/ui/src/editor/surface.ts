@@ -38,6 +38,7 @@ import {
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
+  highlightWhitespace,
   keymap,
   lineNumbers,
   ViewPlugin,
@@ -46,6 +47,7 @@ import {
 import { createEffect, createRoot, on } from "solid-js";
 import { suggestSet, used } from "../core/agentPrefs";
 import { bookmarks, marksOf } from "../core/bookmarks";
+import { codePref, trimmed } from "../core/codePrefs";
 import { followDisk, type Stamp } from "../core/disk";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -408,7 +410,10 @@ export function detectIndent(text: string): string {
     }
   }
   if (tabs > spaced) return "\t";
-  if (!spaced) return "    ";
+  if (!spaced) {
+    const said = codePref("code.indent");
+    return said === "tab" ? "\t" : " ".repeat(Number(said) || 4);
+  }
   // The largest step that fits nearly every indented line.
   const fit = [8, 4, 2].find((n) => (steps.get(n) ?? 0) >= spaced * 0.9) ?? 4;
   return " ".repeat(fit);
@@ -637,6 +642,32 @@ export async function openSurface(
   const agentSlot = new Compartment();
   const ghostSlot = new Compartment();
   const completionSlot = new Compartment();
+  const indentSlot = new Compartment();
+  // Nothing is indented yet: the repository's rules say how, else the setting.
+  if (!/^[\t ]+\S/m.test(doc.text) && !isLibrary(root))
+    call<{ insertSpaces: boolean; tabSize: number }>("lsp.indent", { path: file })
+      .then((o) => {
+        if (!view.dom.isConnected || typeof o?.tabSize !== "number") return;
+        const unit = o.insertSpaces ? " ".repeat(Math.max(1, o.tabSize)) : "\t";
+        view.dispatch({ effects: indentSlot.reconfigure(indentUnit.of(unit)) });
+      })
+      .catch(() => undefined);
+  const looksSlot = new Compartment();
+  /** Blanks as signs, and the line at a column. */
+  const looks = () => {
+    const at = codePref("editor.margin");
+    return paged()
+      ? []
+      : [
+          codePref("editor.whitespace") ? highlightWhitespace() : [],
+          at
+            ? EditorView.contentAttributes.of({
+                class: "with-margin",
+                style: `--margin-at: ${at}ch`,
+              })
+            : [],
+        ];
+  };
   /** Completion loads as its own chunk after the file shows; the index answers until the server is ready. */
   const enableCompletion = async () => {
     const [m, x] = await Promise.all([import("./complete"), import("./expand")]);
@@ -656,7 +687,11 @@ export async function openSurface(
             ? m.shown(requests)
             : m.shown(queries, settings, words);
     view.dispatch({
-      effects: completionSlot.reconfigure([made, m.pairs(path), m.tabTakes(x.expandWord)]),
+      effects: completionSlot.reconfigure([
+        made,
+        codePref("editor.close_brackets") ? m.pairs(path) : [],
+        m.tabTakes(x.expandWord),
+      ]),
     });
   };
   /** What the editing commands and templates know of the code here. */
@@ -767,8 +802,29 @@ export async function openSurface(
     clearTimeout(saveTimer);
     if (autoSave()) saveTimer = setTimeout(() => void autoSaveNow(), 1000);
   };
+  /** What is to be done before a save that the person asked for. */
+  const tidy = async () => {
+    const imports = lsp && codePref("editor.save.imports");
+    const format = lsp && codePref("editor.save.format");
+    if (imports || format) {
+      const r = await import("./refactor");
+      if (imports) await r.organizeImports();
+      if (format) await r.formatFile();
+    }
+    if (!view.dom.isConnected) return;
+    const what = { trim: codePref("editor.save.trim"), newline: codePref("editor.save.newline") };
+    if (!what.trim && !what.newline) return;
+    // Two blanks at the end of a line mean something in Markdown.
+    if (/\.(md|markdown)$/i.test(path)) what.trim = false;
+    const { state } = view;
+    const changes = trimmed(state.doc.toString(), what, state.selection.main.head);
+    if (changes.length) view.dispatch({ changes: changes.reverse(), userEvent: "input.tidy" });
+  };
   const save = () => {
-    saveNow().catch(failed);
+    tidy()
+      .catch(() => undefined)
+      .then(saveNow)
+      .catch(failed);
     return true;
   };
 
@@ -777,7 +833,7 @@ export async function openSurface(
     state: EditorState.create({
       doc: doc.text,
       extensions: [
-        indentUnit.of(detectIndent(doc.text)),
+        indentSlot.of(indentUnit.of(detectIndent(doc.text))),
         doc.snap.language === "xml" ? markup : [],
         braceIndent,
         indentOnInput(),
@@ -851,6 +907,7 @@ export async function openSurface(
         searchSlot.of([]),
         wrapSlot.of(wrap()),
         outlineState,
+        looksSlot.of(looks()),
         stickySlot.of(stickyLinesOn() && !paged() ? stickyLines : []),
         completionSlot.of([]),
         // ⌘/Ctrl+click goes to the definition.
@@ -1168,6 +1225,25 @@ export async function openSurface(
       on(
         guideLines,
         (shown) => view.dispatch({ effects: guideSlot.reconfigure(shown && !pages ? guides : []) }),
+        { defer: true },
+      ),
+    );
+    createEffect(
+      on(
+        () =>
+          (
+            [
+              "editor.whitespace",
+              "editor.margin",
+              "editor.font.family",
+              "editor.font.size",
+              "editor.font.line_height",
+            ] as const
+          ).map((k) => codePref(k)),
+        () => {
+          view.dispatch({ effects: looksSlot.reconfigure(looks()) });
+          view.requestMeasure();
+        },
         { defer: true },
       ),
     );

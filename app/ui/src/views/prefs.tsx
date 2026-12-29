@@ -6,6 +6,7 @@
 
 import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { keysAsk } from "../core/access";
+import { codePref, fontsHere, setCodePref } from "../core/codePrefs";
 import { commands, setSettingsAt, settingsAt } from "../core/commands";
 import {
   MINUTES,
@@ -89,15 +90,19 @@ import {
   saveAppearance,
 } from "../kit/theme";
 import { McpPage } from "./agentMcp";
+import { Group, Line, OnOff } from "./agentParts";
 import { AgentsPage } from "./agentsPage";
 import { BuildPage } from "./buildPrefs";
+import { JavaPage, RunningPage, StylePage } from "./codePages";
 import { HooksPage } from "./hooksPage";
 import { KeysPage } from "./keys";
 import { PluginsPage } from "./pluginsPage";
 import { RulesPage } from "./rulesPage";
+import { onPages, SECTIONS } from "./settingsIndex";
 import { SkillsPage } from "./skillsPage";
 import { TemplatesPage } from "./templatesPage";
 import { ToolsPage } from "./toolsPage";
+import { TypesPage } from "./typesPage";
 import { VoicePage } from "./voicePage";
 
 type Tree = Record<string, unknown>;
@@ -137,20 +142,6 @@ function Choice<T extends string>(props: {
   );
 }
 
-function OnOff(props: { value: boolean; disabled?: boolean; onPick: (on: boolean) => void }) {
-  return (
-    <Choice
-      value={props.value ? "on" : "off"}
-      disabled={props.disabled}
-      options={[
-        ["on", "On"],
-        ["off", "Off"],
-      ]}
-      onPick={(v) => props.onPick(v === "on")}
-    />
-  );
-}
-
 interface Row {
   key: string;
   section: string;
@@ -158,28 +149,6 @@ interface Row {
   description: string;
   control: () => JSX.Element;
 }
-
-const SECTIONS = [
-  "Appearance",
-  "Tools",
-  "Agents",
-  "Voice",
-  "Skills",
-  "Instructions",
-  "Hooks",
-  "Agent plugins",
-  "MCP servers",
-  "Editor",
-  "Templates",
-  "Keymap",
-  "Accounts",
-  "Git",
-  "Build tools",
-  "HTTP requests",
-  "Security",
-  "Advanced",
-  "Company policy",
-] as const;
 
 export function Settings() {
   const [query, setQuery] = createSignal("");
@@ -214,6 +183,14 @@ export function Settings() {
     saveAppearancePref(next);
   };
 
+  const fonts = createMemo(() => {
+    const now = codePref("editor.font.family");
+    const here = fontsHere();
+    return [
+      { value: "", label: "The system's own" },
+      ...[...new Set([...(now ? [now] : []), ...here])].map((f) => ({ value: f, label: f })),
+    ];
+  });
   const effective = (key: string): unknown =>
     key
       .split(".")
@@ -322,6 +299,107 @@ export function Settings() {
       ),
     },
     {
+      key: "editor.font.family",
+      section: "Editor",
+      title: "Font of the code",
+      description: "In files, terminals, logs and differences.",
+      control: () => (
+        <Select
+          label="Font of the code"
+          value={codePref("editor.font.family")}
+          options={fonts()}
+          onChange={(v) => void setCodePref("editor.font.family", v)}
+        />
+      ),
+    },
+    {
+      key: "editor.font.size",
+      section: "Editor",
+      title: "Size of the code",
+      description: "In pixels, and how far lines are apart.",
+      control: () => (
+        <>
+          <input
+            class="input mono pref-num"
+            type="number"
+            min="8"
+            max="32"
+            step="0.5"
+            aria-label="Size of the code"
+            value={codePref("editor.font.size")}
+            disabled={isLocked("editor.font.size")}
+            onChange={(e) => {
+              void setCodePref("editor.font.size", Number(e.currentTarget.value) || 12);
+              e.currentTarget.value = String(codePref("editor.font.size"));
+            }}
+          />
+          <Select
+            label="Height of lines"
+            value={String(codePref("editor.font.line_height"))}
+            options={[
+              { value: "1.4", label: "Close" },
+              { value: "1.6", label: "Usual" },
+              { value: "1.8", label: "Wide" },
+              { value: "2", label: "Very wide" },
+            ]}
+            onChange={(v) => void setCodePref("editor.font.line_height", Number(v))}
+          />
+        </>
+      ),
+    },
+    ...(
+      [
+        [
+          "editor.font.ligatures",
+          "Joined signs",
+          "Draws -> and != as one sign, in fonts that can.",
+        ],
+        ["editor.whitespace", "Show blanks", "Dots for spaces and arrows for tabs."],
+        [
+          "editor.suggest_typing",
+          "Suggest while I type",
+          "Off: only when asked with Ctrl+Space. Counts for files opened from now on.",
+        ],
+        [
+          "editor.close_brackets",
+          "Close brackets and quotes",
+          "An opening one brings the closing one. Counts for files opened from now on.",
+        ],
+      ] as const
+    ).map(
+      ([key, title, description]): Row => ({
+        key,
+        section: "Editor",
+        title,
+        description,
+        control: () => (
+          <OnOff
+            label={title}
+            on={codePref(key)}
+            off={isLocked(key)}
+            set={(on) => void setCodePref(key, on)}
+          />
+        ),
+      }),
+    ),
+    {
+      key: "editor.margin",
+      section: "Editor",
+      title: "Line at a column",
+      description: "Shows where a line gets too long.",
+      control: () => (
+        <Select
+          label="Line at a column"
+          value={String(codePref("editor.margin"))}
+          options={["0", "80", "100", "120", "140", "160"].map((v) => ({
+            value: v,
+            label: v === "0" ? "None" : v,
+          }))}
+          onChange={(v) => void setCodePref("editor.margin", Number(v))}
+        />
+      ),
+    },
+    {
       key: "editor.autosave",
       section: "Editor",
       title: "Autosave",
@@ -329,9 +407,10 @@ export function Settings() {
         "Saves a second after you stop typing, and when you leave the tab or the window. A file that changed outside is never overwritten.",
       control: () => (
         <OnOff
-          value={autoSave()}
-          disabled={isLocked("editor.autosave")}
-          onPick={(on) => void saveAutoSave(on)}
+          label="Autosave"
+          on={autoSave()}
+          off={isLocked("editor.autosave")}
+          set={(on) => void saveAutoSave(on)}
         />
       ),
     },
@@ -371,9 +450,10 @@ export function Settings() {
         "How often classes, methods and fields are used, beside them. Click a count to list the usages.",
       control: () => (
         <OnOff
-          value={usageCounts()}
-          disabled={isLocked("ui.editor.usages")}
-          onPick={setUsageCounts}
+          label="Usage counts"
+          on={usageCounts()}
+          off={isLocked("ui.editor.usages")}
+          set={setUsageCounts}
         />
       ),
     },
@@ -384,7 +464,12 @@ export function Settings() {
       description:
         "What a number, a text or null is for, and the type where the code leaves it out.",
       control: () => (
-        <OnOff value={inlaysOn()} disabled={isLocked("ui.editor.inlays")} onPick={setInlaysOn} />
+        <OnOff
+          label="Parameter names and types in the code"
+          on={inlaysOn()}
+          off={isLocked("ui.editor.inlays")}
+          set={setInlaysOn}
+        />
       ),
     },
     {
@@ -393,7 +478,12 @@ export function Settings() {
       title: "Authors above classes and methods",
       description: "Who changed them, and when.",
       control: () => (
-        <OnOff value={whoAbove()} disabled={isLocked("ui.editor.authors")} onPick={setWhoAbove} />
+        <OnOff
+          label="Authors above classes and methods"
+          on={whoAbove()}
+          off={isLocked("ui.editor.authors")}
+          set={setWhoAbove}
+        />
       ),
     },
     {
@@ -402,7 +492,12 @@ export function Settings() {
       title: "Author at the end of the line",
       description: "Who changed the line the cursor is on.",
       control: () => (
-        <OnOff value={whoAtLine()} disabled={isLocked("ui.editor.who")} onPick={setWhoAtLine} />
+        <OnOff
+          label="Author at the end of the line"
+          on={whoAtLine()}
+          off={isLocked("ui.editor.who")}
+          set={setWhoAtLine}
+        />
       ),
     },
     {
@@ -411,7 +506,12 @@ export function Settings() {
       title: "Wrap long lines",
       description: "Off, long lines scroll sideways.",
       control: () => (
-        <OnOff value={wrapLines()} disabled={isLocked("ui.editor.wrap")} onPick={setWrapLines} />
+        <OnOff
+          label="Wrap long lines"
+          on={wrapLines()}
+          off={isLocked("ui.editor.wrap")}
+          set={setWrapLines}
+        />
       ),
     },
     {
@@ -421,9 +521,10 @@ export function Settings() {
       description: "Drawn without stars and slashes; the icon beside one shows its source.",
       control: () => (
         <OnOff
-          value={readComments()}
-          disabled={isLocked("ui.editor.comments")}
-          onPick={setReadComments}
+          label="Comments as text"
+          on={readComments()}
+          off={isLocked("ui.editor.comments")}
+          set={setReadComments}
         />
       ),
     },
@@ -433,7 +534,12 @@ export function Settings() {
       title: "Markdown as a page",
       description: "Read and write on the page; off, the source.",
       control: () => (
-        <OnOff value={readPages()} disabled={isLocked("ui.editor.pages")} onPick={setReadPages} />
+        <OnOff
+          label="Markdown as a page"
+          on={readPages()}
+          off={isLocked("ui.editor.pages")}
+          set={setReadPages}
+        />
       ),
     },
     {
@@ -443,9 +549,10 @@ export function Settings() {
       description: "A thin line down each block; stronger around the cursor.",
       control: () => (
         <OnOff
-          value={guideLines()}
-          disabled={isLocked("ui.editor.guides")}
-          onPick={setGuideLines}
+          label="Indent lines in the code"
+          on={guideLines()}
+          off={isLocked("ui.editor.guides")}
+          set={setGuideLines}
         />
       ),
     },
@@ -457,9 +564,10 @@ export function Settings() {
         "Prompts, tables, statuses and log levels. What a program colours itself stays as it is.",
       control: () => (
         <OnOff
-          value={termTints()}
-          disabled={isLocked("ui.terminal.colours")}
-          onPick={setTermTints}
+          label="Colours for plain terminal output"
+          on={termTints()}
+          off={isLocked("ui.terminal.colours")}
+          set={setTermTints}
         />
       ),
     },
@@ -469,7 +577,12 @@ export function Settings() {
       title: "Indent lines in the file tree",
       description: "A thin line down each open folder.",
       control: () => (
-        <OnOff value={treeLines()} disabled={isLocked("ui.files.guides")} onPick={setTreeLines} />
+        <OnOff
+          label="Indent lines in the file tree"
+          on={treeLines()}
+          off={isLocked("ui.files.guides")}
+          set={setTreeLines}
+        />
       ),
     },
     {
@@ -479,9 +592,10 @@ export function Settings() {
       description: "The lines around the code in view stay at the top while scrolling.",
       control: () => (
         <OnOff
-          value={stickyLinesOn()}
-          disabled={isLocked("ui.editor.sticky")}
-          onPick={setStickyLines}
+          label="Pin class and method lines"
+          on={stickyLinesOn()}
+          off={isLocked("ui.editor.sticky")}
+          set={setStickyLines}
         />
       ),
     },
@@ -609,9 +723,10 @@ export function Settings() {
         "Git typed in a new terminal signs in with the key of the repository it was opened in, on that key's server only. Off, git uses this computer's own sign-in.",
       control: () => (
         <OnOff
-          value={effective("terminal.lend_keys") === true}
-          disabled={isLocked("terminal.lend_keys")}
-          onPick={async (on) => {
+          label="Use the keys in terminals"
+          on={effective("terminal.lend_keys") === true}
+          off={isLocked("terminal.lend_keys")}
+          set={async (on) => {
             if (await savePref("terminal.lend_keys", on)) void refetch();
           }}
         />
@@ -625,9 +740,10 @@ export function Settings() {
         "On this computer only, compressed, whoever changes them: this app, a terminal, Git or another program.",
       control: () => (
         <OnOff
-          value={effective("localhistory.enabled") !== false}
-          disabled={isLocked("localhistory.enabled")}
-          onPick={async (on) => {
+          label="Keep every version of files"
+          on={effective("localhistory.enabled") !== false}
+          off={isLocked("localhistory.enabled")}
+          set={async (on) => {
             if (await savePref("localhistory.enabled", on)) void refetch();
           }}
         />
@@ -712,9 +828,10 @@ export function Settings() {
         "Sends the names and versions of your projects' libraries to osv.dev, the open database of known security holes, when a build is loaded and once a day. Nothing else is sent.",
       control: () => (
         <OnOff
-          value={effective("build.library_holes") === true}
-          disabled={isLocked("build.library_holes")}
-          onPick={async (on) => {
+          label="Look for known holes in libraries"
+          on={effective("build.library_holes") === true}
+          off={isLocked("build.library_holes")}
+          set={async (on) => {
             if (await savePref("build.library_holes", on)) void refetch();
           }}
         />
@@ -742,7 +859,13 @@ export function Settings() {
     return (
       flatten(eff)
         // These have a page or a view of their own.
-        .filter(([k]) => !/^editor\.(templates|bookmarks)\b/.test(k))
+        .filter(
+          ([k]) =>
+            isLocked(k) ||
+            !/^(editor\.(templates|bookmarks|save)|code|build\.(maven|gradle)|project\.jdk|run\.(templates|cds|crac)|jdk\.homes|trust|lsp\.(java\.(heap_mb|format_profile)|kotlin\.heap_mb|idle_minutes|max_servers)|resources|files)\b/.test(
+              k,
+            ),
+        )
         .filter(([k]) => !k.startsWith("ui.") && !known.some((r) => r.key === k))
         .map(([key, value]) => ({
           key,
@@ -782,7 +905,11 @@ export function Settings() {
       "Agent plugins",
       "Agents",
       "Build tools",
+      "Code style",
+      "File types",
       "Hooks",
+      "Java and Kotlin",
+      "Running",
       "Instructions",
       "MCP servers",
       "Skills",
@@ -797,22 +924,36 @@ export function Settings() {
     return all.filter((r) => r.section === section());
   });
 
+  const show = (s: string) => {
+    setQuery("");
+    setSection(s);
+  };
+  const elsewhere = createMemo(() => {
+    const q = query().trim().toLowerCase();
+    return q ? onPages((t) => has(t, q)) : [];
+  });
+
   return (
     <div class="prefs">
       <nav class="prefs-nav" aria-label="Settings sections">
         <For each={SECTIONS}>
-          {(s) => (
-            <button
-              type="button"
-              class="row"
-              classList={{ on: !query() && section() === s }}
-              onClick={() => {
-                setQuery("");
-                setSection(s);
-              }}
-            >
-              {s}
-            </button>
+          {(g) => (
+            <>
+              <div class="prefs-part">{g.group}</div>
+              <For each={g.items}>
+                {(s) => (
+                  <button
+                    type="button"
+                    class="row"
+                    classList={{ on: !query() && section() === s }}
+                    aria-current={!query() && section() === s ? "page" : undefined}
+                    onClick={() => show(s)}
+                  >
+                    {s}
+                  </button>
+                )}
+              </For>
+            </>
           )}
         </For>
       </nav>
@@ -843,7 +984,29 @@ export function Settings() {
             <AgentsPage locked={isLocked} read={effective} again={() => void refetch()} />
           </Show>
           <Show when={section() === "Build tools" && !query()}>
-            <BuildPage locked={isLocked} read={effective} again={() => void refetch()} />
+            <div class="prefs-page">
+              <BuildPage locked={isLocked} read={effective} again={() => void refetch()} />
+            </div>
+          </Show>
+          <Show when={section() === "Code style" && !query()}>
+            <div class="prefs-page">
+              <StylePage locked={isLocked} read={effective} again={() => void refetch()} />
+            </div>
+          </Show>
+          <Show when={section() === "Java and Kotlin" && !query()}>
+            <div class="prefs-page">
+              <JavaPage locked={isLocked} read={effective} again={() => void refetch()} />
+            </div>
+          </Show>
+          <Show when={section() === "Running" && !query()}>
+            <div class="prefs-page">
+              <RunningPage locked={isLocked} read={effective} again={() => void refetch()} />
+            </div>
+          </Show>
+          <Show when={section() === "File types" && !query()}>
+            <div class="prefs-page">
+              <TypesPage locked={isLocked} read={effective} again={() => void refetch()} />
+            </div>
           </Show>
           <Show when={section() === "Voice" && !query()}>
             <VoicePage locked={isLocked} read={effective} again={() => void refetch()} />
@@ -863,56 +1026,67 @@ export function Settings() {
           <Show when={section() === "Templates" && !query()}>
             <TemplatesPage locked={isLocked("editor.templates")} />
           </Show>
-          <For
-            each={ownPage() ? [] : rows()}
-            fallback={
-              <div class="prefs-empty" hidden={ownPage()}>
-                {section() === "Company policy" && !query()
-                  ? "Your organisation has not locked any settings."
-                  : "No settings match."}
-              </div>
-            }
-          >
-            {(r) => (
-              <div class="pref">
-                <div class="pref-text">
-                  <div class="pref-title">
-                    <span class={r.description ? "" : "mono"}>{r.title}</span>
-                    <Show when={isLocked(r.key)}>
-                      <span class="pref-lock" title="Set by your organisation">
-                        <Icon name="lock" size={12} /> Set by your organisation
-                      </span>
-                    </Show>
-                  </div>
-                  <Show when={r.description}>
-                    <div class="pref-desc">{r.description}</div>
-                  </Show>
-                </div>
-                <div class="pref-control">{r.control()}</div>
-                <Show
-                  when={
-                    (r.key === BAR_KEY || r.key.startsWith("ui.appearance.")) && !isLocked(r.key)
-                  }
-                >
-                  <button
-                    type="button"
-                    class="btn ghost sm"
-                    onClick={() =>
-                      r.key === BAR_KEY
-                        ? void saveBar({})
-                        : setAppearance({
-                            [r.key.split(".").pop() ?? ""]: (DEFAULT_APPEARANCE as unknown as Tree)[
-                              r.key.split(".").pop() ?? ""
-                            ],
-                          } as Partial<Appearance>)
-                    }
-                  >
-                    Reset
-                  </button>
-                </Show>
-              </div>
-            )}
-          </For>
+          <div class="prefs-page">
+            <Show when={!ownPage() && rows().length}>
+              <Group title={query() ? "Settings" : section()}>
+                <For each={rows()}>
+                  {(r) => (
+                    <Line
+                      title={r.title}
+                      says={
+                        query() && r.description ? `${r.section}. ${r.description}` : r.description
+                      }
+                      locked={isLocked(r.key)}
+                    >
+                      <Show
+                        when={
+                          (r.key === BAR_KEY || r.key.startsWith("ui.appearance.")) &&
+                          !isLocked(r.key)
+                        }
+                      >
+                        <button
+                          type="button"
+                          class="btn ghost sm"
+                          onClick={() =>
+                            r.key === BAR_KEY
+                              ? void saveBar({})
+                              : setAppearance({
+                                  [r.key.split(".").pop() ?? ""]: (
+                                    DEFAULT_APPEARANCE as unknown as Tree
+                                  )[r.key.split(".").pop() ?? ""],
+                                } as Partial<Appearance>)
+                          }
+                        >
+                          Reset
+                        </button>
+                      </Show>
+                      <div class="pref-control">{r.control()}</div>
+                    </Line>
+                  )}
+                </For>
+              </Group>
+            </Show>
+            <Show when={elsewhere().length}>
+              <Group title="On other pages">
+                <For each={elsewhere()}>
+                  {(p) => (
+                    <button type="button" class="tools-row pref-go" onClick={() => show(p.section)}>
+                      <span class="grow truncate">{p.title}</span>
+                      <span class="meta">{p.section}</span>
+                      <Icon name="arrowRight" size={12} />
+                    </button>
+                  )}
+                </For>
+              </Group>
+            </Show>
+          </div>
+          <Show when={!ownPage() && !rows().length && !elsewhere().length}>
+            <div class="prefs-empty">
+              {section() === "Company policy" && !query()
+                ? "Your organisation has not locked any settings."
+                : "No settings match."}
+            </div>
+          </Show>
         </div>
       </div>
     </div>

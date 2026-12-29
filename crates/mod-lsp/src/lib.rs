@@ -24,6 +24,7 @@ pub mod lombok;
 mod module;
 pub mod nav;
 pub mod servers;
+mod style;
 pub mod watch;
 
 pub use module::{COMMANDS, LspModule, bare_project, default_heap_mb, find_root, trusted};

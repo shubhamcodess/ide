@@ -163,13 +163,13 @@ impl Docs {
     pub(crate) fn open(
         &self,
         registry: &Registry,
-        root: PathBuf,
-        path: String,
+        // `read_as`: a name to choose the reader by in place of its own.
+        (root, path, read_as): (PathBuf, String, Option<String>),
         text: String,
         (encoding, crlf): (Encoding, bool),
         disk: Option<String>,
     ) -> R<Value> {
-        let name = std::path::Path::new(&path);
+        let name = std::path::Path::new(read_as.as_deref().unwrap_or(&path));
         let bad = |e: core_syntax::SyntaxError| fail(e.to_string());
         let doc = if let Some(lang) = registry.for_path(name) {
             let d = Document::new(lang, text.clone()).map_err(bad)?;

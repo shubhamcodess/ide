@@ -7,12 +7,14 @@
 
 /// Compiled set of patterns.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Globs {
+pub struct Globs {
     pats: Vec<Vec<String>>,
 }
 
 impl Globs {
-    pub(crate) fn new(patterns: &[String]) -> Self {
+    /// Reads the patterns; empty ones are left out.
+    #[must_use]
+    pub fn new(patterns: &[String]) -> Self {
         let pats = patterns
             .iter()
             .map(|p| p.trim())
@@ -33,11 +35,15 @@ impl Globs {
         Self { pats }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    /// No pattern at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.pats.is_empty()
     }
 
-    pub(crate) fn matches(&self, path: &str) -> bool {
+    /// Whether one of them takes `path`, whose parts are divided by `/`.
+    #[must_use]
+    pub fn matches(&self, path: &str) -> bool {
         let segs: Vec<&str> = path.split('/').collect();
         self.pats.iter().any(|p| segments(p, &segs))
     }

@@ -318,7 +318,9 @@ impl Inner {
             .and_then(Value::as_str)
             .and_then(core_lsp::uri_to_path)
             .ok_or_else(|| fail("the refactoring names no file"))?;
-        let (options, _) = crate::format::options(&path, &find_root(&path), None);
+        let ctx = self.ctx()?;
+        let usual = crate::style::indent(&|k| ctx.setting(k));
+        let (options, _) = crate::format::options(&path, &find_root(&path), None, usual);
         let r = self
             .request(
                 server,
@@ -767,11 +769,22 @@ impl Inner {
         self.edit_of(&server, action).await
     }
 
-    pub(super) async fn format(&self, q: FormatParams) -> Result<Value, PluginError> {
+    /// How a file is to be indented, by its repository or else the person:
+    /// for a file without code yet. Starts nothing.
+    pub(super) fn indent(&self, q: &FormatParams) -> Result<Value, PluginError> {
         let path = file(&q.path)?;
-        let root = find_root(&path);
-        let explicit = self
-            .ctx()?
+        let (options, _, _) = self.layout_of(&path)?;
+        Ok(options)
+    }
+
+    /// The formatting options of a file and where they come from.
+    fn layout_of(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<(Value, Value, Option<String>), PluginError> {
+        let ctx = self.ctx()?;
+        let root = find_root(path);
+        let explicit = ctx
             .setting("lsp.java.format_profile")
             .and_then(|v| v.as_str().map(str::to_owned));
         let profile = if path.extension().is_some_and(|e| e == "java") {
@@ -779,7 +792,14 @@ impl Inner {
         } else {
             None
         };
-        let (options, from) = crate::format::options(&path, &root, profile.as_ref());
+        let usual = crate::style::indent(&|k| ctx.setting(k));
+        let (options, from) = crate::format::options(path, &root, profile.as_ref(), usual);
+        Ok((options, from, profile.map(|p| p.source)))
+    }
+
+    pub(super) async fn format(&self, q: FormatParams) -> Result<Value, PluginError> {
+        let path = file(&q.path)?;
+        let (options, from, source) = self.layout_of(&path)?;
         let (server, uri) = self.ensure_open(&path).await?;
         let (method, mut req) = match q.line {
             Some(line) => (
@@ -804,7 +824,7 @@ impl Inner {
             "edit": edit,
             "options": options,
             "options_from": from,
-            "formatter": profile.map(|p| p.source),
+            "formatter": source,
         }))
     }
 }

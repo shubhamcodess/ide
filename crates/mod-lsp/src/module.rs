@@ -63,6 +63,7 @@ pub const COMMANDS: &[&str] = &[
     "lsp.extract",
     "lsp.organize_imports",
     "lsp.format",
+    "lsp.indent",
     "lsp.apply_edit",
     "lsp.stop",
     "lsp.configure",
@@ -1044,15 +1045,14 @@ impl Inner {
             .setting("lsp.java.format_profile")
             .and_then(|v| v.as_str().map(str::to_owned));
         let profile = crate::format::java_profile(root, explicit.as_deref());
+        let read = |k: &str| ctx.setting(k);
+        let keys = crate::style::java_keys(&read, profile.as_ref());
         let shadow = crate::java::write_shadow(
             &workspace,
             &project,
             cp.as_ref(),
             wanted.or(repo_jdk.as_ref().map(|j| j.major)),
-            profile
-                .as_ref()
-                .map(|p| p.prefs.as_slice())
-                .unwrap_or_default(),
+            &keys,
         )
         .map_err(|e| fail(format!("cannot write the Java project files: {e}")))?;
 
@@ -1071,6 +1071,7 @@ impl Inner {
                 "inlayHints": { "parameterNames": { "enabled": "all" } },
             }
         });
+        crate::style::java_settings(&read, &mut settings);
         if let Some(p) = &profile
             && let Some(xml) = &p.xml
         {
@@ -1092,10 +1093,7 @@ impl Inner {
             java_major: wanted.or(repo_jdk.as_ref().map(|j| j.major)),
             platform: None,
             server: None,
-            formatter: profile
-                .as_ref()
-                .map(|p| p.prefs.clone())
-                .unwrap_or_default(),
+            formatter: keys,
             sources: Mutex::new(shadow.folders),
             marks: Mutex::new(marks),
             fingerprint: Mutex::new(project.fingerprint.clone()),
@@ -1931,6 +1929,7 @@ impl Module for LspModule {
             "lsp.extract" => inner.extract(params(p)?).await,
             "lsp.organize_imports" => inner.organize_imports(params(p)?).await,
             "lsp.format" => inner.format(params(p)?).await,
+            "lsp.indent" => inner.indent(&params(p)?),
             "lsp.apply_edit" => actions::apply_edit(params(p)?).await,
             "lsp.stop" => {
                 let StopParams { path, language } = params(p)?;

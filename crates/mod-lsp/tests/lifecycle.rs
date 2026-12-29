@@ -620,6 +620,12 @@ async fn code_changes_come_back_as_edits() {
         ".editorconfig",
         "root = true\n[*.java]\nindent_style = tab\nindent_size = 8\ninsert_final_newline = true\n",
     );
+    // A file without code yet is typed as the repository says.
+    let new = call(&k, "lsp.indent", json!({ "path": f })).await;
+    assert_eq!(
+        (&new["insertSpaces"], &new["tabSize"]),
+        (&json!(false), &json!(8))
+    );
     let fmt = call(&k, "lsp.format", json!({ "path": f })).await;
     assert_eq!(fmt["options_from"]["tabSize"], "editorconfig");
     assert!(
