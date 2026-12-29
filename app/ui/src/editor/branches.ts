@@ -1,4 +1,5 @@
 /** Branches (U4): switch, make, rename and delete, from one list you type into. */
+
 import { createSignal } from "solid-js";
 import { Told } from "../core/access";
 import type { RepoState } from "../core/estate";
@@ -9,6 +10,7 @@ import type { MenuEntry } from "../core/menu";
 import { notify } from "../core/notify";
 import { match, matchWords, openPicker, type PickItem } from "../core/palette";
 import { call } from "../core/rpc";
+import { has } from "../core/wild";
 import { folders } from "./branchTree";
 import { headOf } from "./compare";
 import {
@@ -104,7 +106,7 @@ export const reposHere = async () => (await reposByOrg()).map((r) => r.path);
 export function fits(all: RepoAt[], q: string): RepoAt[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const text = (r: RepoAt) => `${r.org}/${r.name} ${r.branch}`.toLowerCase();
-  const exact = all.filter((r) => words.every((w) => text(r).includes(w)));
+  const exact = all.filter((r) => words.every((w) => has(text(r), w)));
   return exact.length ? exact : all.filter((r) => match(q.trim(), r.name));
 }
 

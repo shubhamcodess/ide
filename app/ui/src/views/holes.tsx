@@ -1,10 +1,12 @@
 /** Libraries with known security holes: which, how bad, and the version that closes them (ADR-0089). */
+
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import { allow, asking, check, type Holed, holes, look } from "../core/holes";
 import { openWeb } from "../core/os";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { repoName } from "../core/running";
+import { has } from "../core/wild";
 import { reposHere } from "../editor/branches";
 import { lookAtBuild } from "../editor/build";
 import { copyText } from "../editor/fileActions";
@@ -60,7 +62,7 @@ export function Holes(props: ViewProps) {
     return (state()?.found ?? []).filter(
       (f) =>
         (withTests() || !f.test) &&
-        (!want || `${f.name} ${f.holes.map((h) => h.cve).join(" ")}`.toLowerCase().includes(want)),
+        (!want || has(`${f.name} ${f.holes.map((h) => h.cve).join(" ")}`.toLowerCase(), want)),
     );
   });
   const tests = () => (state()?.found ?? []).filter((f) => f.test).length;

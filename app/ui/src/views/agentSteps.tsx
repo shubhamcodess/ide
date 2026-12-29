@@ -3,6 +3,7 @@
  * answered, and between them its steps, each a quiet line that opens to its
  * change or its output.
  */
+
 import {
   createEffect,
   createMemo,
@@ -51,6 +52,7 @@ import {
   stepOf,
   sumOf,
 } from "../core/agentText";
+import { pastedPiece } from "../core/attach";
 import { notify } from "../core/notify";
 import { copyToClipboard, openWeb } from "../core/os";
 import type { DiffHandle } from "../editor/diffKit";
@@ -610,6 +612,10 @@ function Anew(props: { s: Said; chat: string; shut: () => void }) {
           set={setWords}
           send={() => void send()}
           cancel={props.shut}
+          long={(text) => {
+            const p = pastedPiece(text, pieces());
+            if (p) setPieces([...pieces(), p]);
+          }}
           label="Your words"
           place="Your words"
         />

@@ -107,6 +107,11 @@ const WINDOW: [Flag, string, string][] = [
     "Claude and Codex take them into what they do and go on. Off, or with other agents, they wait for the end of the turn.",
   ],
   [
+    "paste",
+    "Long pasted text goes along as a piece",
+    "More than 15 lines or 1,500 letters. A click shows it, and puts it into the box if you like. Off: it always goes into the box.",
+  ],
+  [
     "passes",
     "Marks for your messages",
     "At the left of a wide conversation; a click goes to the message.",

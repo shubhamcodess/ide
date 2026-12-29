@@ -10,6 +10,7 @@ import { openContextMenu } from "../core/menu";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { alive, configs, preparing, refreshRuns, runningOf } from "../core/running";
+import { has } from "../core/wild";
 import { copyText } from "../editor/fileActions";
 import type { LivePart } from "../editor/springLive";
 import {
@@ -70,7 +71,7 @@ export function grouped(
       ? lines.filter((l) => {
           const all =
             `${l.tag ?? ""} ${l.text ?? ""} ${l.meta ?? ""} ${l.note ?? ""}`.toLowerCase();
-          return want.every((w) => all.includes(w));
+          return want.every((w) => has(all, w));
         })
       : lines;
     if (!found.length) return [];

@@ -544,3 +544,7 @@ The product owner's rule (2026-12-19): nothing may feel like a website. The base
 - Impeccable by pbakaus: `reference/craft-floor.md`, `reference/colorize.md`, and the
   catalogue at impeccable.style/slop.
 - The product owner's "Delivery Desk" UI skeleton (tokens, layout and component kit).
+- **Wildcards** (`core/wild.ts`, `Wild` in the index): `*` for any letters, `?` for one, in every search for names and
+  every filter of a list, whatever the case. A new filter uses `has` in place of `includes`. The search for text in
+  files takes them as they are written; it has regular expressions.
+- **A long pasted text** in the box of an agent is a piece with its number of lines, not words in the box.

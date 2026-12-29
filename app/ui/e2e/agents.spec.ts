@@ -674,6 +674,32 @@ test("files and pictures go along with a question", async ({ page }) => {
     });
 });
 
+test("a long pasted text goes along as a piece", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  const box = page.getByLabel("What a new session is to do");
+  const paste = (text: string) =>
+    box.evaluate((el, t) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", t);
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, text);
+  const log = Array.from({ length: 412 }, (_, i) => `line ${i} of the log`).join("\n");
+  await box.fill("Why does it fail?");
+  await paste(log);
+  await paste(`second\n${log}`);
+  await expect(box).toHaveValue("Why does it fail?");
+  const chip = page.getByRole("button", { name: /^Pasted text 412 lines/ });
+  await chip.click();
+  await expect(page.getByRole("region", { name: "Pasted text" })).toContainText("line 411 of the log");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pasted.png` });
+  await page.getByRole("button", { name: "Leave out Pasted text 2" }).click();
+  await box.press("Enter");
+  await expect
+    .poll(() => daemon.of("ai.chat.start")[0])
+    .toMatchObject({ text: "Why does it fail?", pieces: [{ title: "Pasted text", text: log }] });
+});
+
 test("a skill goes along with a message, picked or typed", async ({ page }) => {
   const daemon = new Daemon();
   await openWith(page, daemon);

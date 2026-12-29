@@ -47,6 +47,32 @@ async function pictureOf(f: File): Promise<Picture> {
   return { name, mime: "image/jpeg", data: await base64(made) };
 }
 
+/** From here on a pasted text goes along as one piece, not as words in the box. */
+const LONG_LINES = 15;
+const LONG_LETTERS = 1500;
+export const isLong = (text: string) =>
+  text.length > LONG_LETTERS || text.trimEnd().split("\n", LONG_LINES + 1).length > LONG_LINES;
+
+/** A pasted text as a piece, told apart from `had`; null when it is too much for a question. */
+export function pastedPiece(raw: string, had: readonly Piece[]): Piece | null {
+  const text = raw.replace(/\r\n?/g, "\n");
+  if (text.length > MOST_TEXT) {
+    notify({
+      kind: "error",
+      text: `Not added: ${Math.round(text.length / 1000).toLocaleString()},000 letters are too much for one question. Save it as a file in the project and name it with @, then the agent reads what it needs.`,
+    });
+    return null;
+  }
+  const no = 1 + Math.max(0, ...had.map((p) => (isPasted(p) ? Number(p.title.slice(12)) || 1 : 0)));
+  return { title: no > 1 ? `Pasted text ${no}` : "Pasted text", text };
+}
+export const isPasted = (p: Piece) => !p.at && /^Pasted text( \d+)?$/.test(p.title);
+/** "412 lines", or its letters where it is one long line. */
+export function sizeOf(text: string): string {
+  const lines = text.trimEnd().split("\n").length;
+  return lines > 1 ? `${lines.toLocaleString()} lines` : `${text.length.toLocaleString()} letters`;
+}
+
 /** Reads files; says which of them cannot go along. `had`: letters of pictures already there. */
 export async function readFiles(
   files: Iterable<File>,

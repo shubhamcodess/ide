@@ -66,6 +66,76 @@ pub(crate) fn score_path(query: &[char], path: &str) -> Option<i32> {
     score(query, path)
 }
 
+/// A name with wildcards: `*` stands for any letters or none, `?` for one.
+/// It is found anywhere in the name, whatever the case; what fills the name
+/// to its start or end is better.
+pub(crate) struct Wild {
+    parts: Vec<Vec<char>>,
+    open_start: bool,
+    open_end: bool,
+}
+
+impl Wild {
+    /// `None` when the query has no wildcard.
+    pub(crate) fn new(query: &str) -> Option<Self> {
+        let q = query.trim();
+        if !q.contains(['*', '?']) {
+            return None;
+        }
+        Some(Self {
+            parts: q
+                .split('*')
+                .map(prepare)
+                .filter(|p| !p.is_empty())
+                .collect(),
+            open_start: q.starts_with('*'),
+            open_end: q.ends_with('*'),
+        })
+    }
+
+    pub(crate) fn score(&self, cand: &str) -> Option<i32> {
+        let mut folded = String::with_capacity(cand.len());
+        // One letter for one letter, so that places stay the same.
+        folded.extend(cand.chars().map(|c| c.to_lowercase().next().unwrap_or(c)));
+        let name: Vec<char> = folded.chars().collect();
+        let fits = |part: &[char], at: usize| {
+            name.get(at..at + part.len())
+                .is_some_and(|n| n.iter().zip(part).all(|(n, p)| *p == '?' || n == p))
+        };
+        let mut from = 0;
+        let mut first = None;
+        for part in &self.parts {
+            let at = (from..=name.len().checked_sub(part.len())?).find(|&i| fits(part, i))?;
+            first.get_or_insert(at);
+            from = at + part.len();
+        }
+        let ends = self
+            .parts
+            .last()
+            .is_none_or(|p| name.len() >= p.len() && fits(p, name.len() - p.len()));
+        let mut s = 200;
+        if self.open_start || first == Some(0) {
+            s += 60;
+        }
+        if self.open_end || ends {
+            s += 60;
+        }
+        Some(s - i32::try_from(name.len().min(400)).unwrap_or(400) / 4)
+    }
+
+    /// As [`score_path`]: the name of the file, with or without its ending,
+    /// wins over the folders. A pattern with `/` is one for the path.
+    pub(crate) fn score_path(&self, path: &str) -> Option<i32> {
+        if self.parts.iter().flatten().any(|c| *c == '/') {
+            return self.score(path);
+        }
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+        let best = self.score(name).max(self.score(stem));
+        best.map(|s| s + 1000)
+    }
+}
+
 /// Lower-cases a query into chars.
 pub(crate) fn prepare(query: &str) -> Vec<char> {
     query
@@ -77,7 +147,33 @@ pub(crate) fn prepare(query: &str) -> Vec<char> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn wildcards() {
+        let w = |q: &str| Wild::new(q).unwrap();
+        assert!(Wild::new("Vet").is_none());
+        let of = |q: &str, n: &str| w(q).score(n);
+        assert!(of("*Controller", "VetController").is_some());
+        assert!(of("vet*troller", "VetController").is_some());
+        assert!(of("V?tCon*", "VetController").is_some());
+        assert!(of("*Controller*Test", "VetController").is_none());
+        assert!(of("Con*Vet", "VetController").is_none());
+        assert!(of("*", "Any").is_some());
+        assert!(of("a?????", "abc").is_none());
+        // What ends as one wrote it stands before what goes on.
+        assert!(of("*Controller", "VetController") > of("*Controller", "VetControllerTest"));
+        assert!(of("Vet*", "VetResource") > of("Vet*", "MyVetResource"));
+        let p = |q: &str, n: &str| w(q).score_path(n);
+        assert!(
+            p("*Controller", "a/VetController.java") > p("*Controller", "a/VetControllerTest.java")
+        );
+        assert!(p("*.kt", "a/b/Till.kt").is_some());
+        assert!(p("*.kt", "a/b/Till.java").is_none());
+        assert!(p("vets/*Resource", "vets/src/main/VetResource.java").is_some());
+        assert!(p("vets*Resource", "vets/src/main/Resource.java").is_none());
+    }
 
     #[test]
     fn ranks() {

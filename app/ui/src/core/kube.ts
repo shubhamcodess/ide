@@ -8,6 +8,7 @@ import { openView, uid, ws } from "./layout";
 import { notify } from "./notify";
 import { openPicker } from "./palette";
 import { call } from "./rpc";
+import { has } from "./wild";
 
 export interface Connection {
   name: string;
@@ -135,7 +136,7 @@ export async function pickNamespace(c = current()) {
     asTyped: true,
     items: (q) => {
       const want = q.trim().toLowerCase();
-      const fits = names.filter((n) => n.includes(want));
+      const fits = names.filter((n) => has(n, want));
       return [
         ...(!want ? [{ id: ALL, label: "All namespaces", run: go(ALL) }] : []),
         ...fits.map((n) => ({ id: n, label: n, run: go(n) })),

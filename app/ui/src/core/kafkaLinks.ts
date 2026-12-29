@@ -1,9 +1,11 @@
 /** Where topics stand in the code: listeners, senders, streams and settings, in Java and Kotlin. */
+
 import { createSignal } from "solid-js";
 import { goTo } from "../editor/goto";
 import { relative } from "../editor/navigate";
 import { message, place, roots } from "./kafka";
 import { call } from "./rpc";
+import { has } from "./wild";
 
 export interface Site {
   root: string;
@@ -65,12 +67,11 @@ export function rowsOf(l: Links, words = "", only = ""): Row[] {
       if (t.topic === only) out.push(...all(t));
       continue;
     }
-    const named = want.every((w) => t.topic.toLowerCase().includes(w));
+    const named = want.every((w) => has(t.topic.toLowerCase(), w));
     const sites = all(t).filter(
       (r) =>
         named ||
-        (r.kind === "site" &&
-          want.every((w) => `${t.topic} ${r.site.path}`.toLowerCase().includes(w))),
+        (r.kind === "site" && want.every((w) => has(`${t.topic} ${r.site.path}`.toLowerCase(), w))),
     );
     if (sites.length) out.push({ kind: "topic", topic: t.topic, sites: sites.length }, ...sites);
   }

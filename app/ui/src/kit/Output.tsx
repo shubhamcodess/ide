@@ -4,12 +4,14 @@
  * libraries folded, logs in JSON said in words, a search, and only the lines
  * that warn or fail when one asks for them.
  */
+
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { askEntry } from "../core/askAgent";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { fileManager, inShell, openWeb, saveText, showFile } from "../core/os";
 import { call } from "../core/rpc";
+import { has } from "../core/wild";
 import { copyText } from "../editor/gitActions";
 import { goTo } from "../editor/goto";
 import {
@@ -174,7 +176,7 @@ export function createOutput(
   const rows = createMemo<Row[]>(() => {
     const q = query();
     return q && only()
-      ? chosen().filter((l) => l.text.toLowerCase().includes(q))
+      ? chosen().filter((l) => has(l.text.toLowerCase(), q))
       : foldFrames(chosen(), opened());
   });
   /** The rows with the words, by their place. */
@@ -183,7 +185,7 @@ export function createOutput(
     if (!q) return [];
     const out: number[] = [];
     rows().forEach((x, i) => {
-      if (only() || (!("fold" in x) && x.text.toLowerCase().includes(q))) out.push(i);
+      if (only() || (!("fold" in x) && has(x.text.toLowerCase(), q))) out.push(i);
     });
     return out;
   });

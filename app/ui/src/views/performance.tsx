@@ -3,6 +3,7 @@
  * memory. The JDK's own tools are asked, only when a button here is pressed;
  * what the process uses now is read while the window is on screen.
  */
+
 import {
   createEffect,
   createMemo,
@@ -44,6 +45,7 @@ import {
   start,
 } from "../core/running";
 import { bytes } from "../core/units";
+import { has } from "../core/wild";
 import { copyText } from "../editor/gitActions";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
@@ -225,7 +227,7 @@ export function Performance() {
   const seen = () => !!view?.offsetParent && document.visibilityState === "visible";
   const recorded = () => run()?.recording_ms != null;
   const fits = (...s: (string | null | undefined)[]) =>
-    !words().trim() || s.join(" ").toLowerCase().includes(words().trim().toLowerCase());
+    !words().trim() || has(s.join(" ").toLowerCase(), words().trim().toLowerCase());
 
   return (
     <div class="tests-view perf-view" ref={view}>

@@ -443,12 +443,17 @@ impl Indexer {
     #[must_use]
     pub fn find_files(&self, query: &str, roots: &[PathBuf], limit: usize) -> Vec<FileHit> {
         let q = fuzzy::prepare(query);
+        let wild = fuzzy::Wild::new(query);
         let mut out: Vec<FileHit> = Vec::new();
         for (v, _) in self.scope(roots) {
             let v = r(&v);
             let left = self.left_out(&v.root);
             for p in v.files.keys().filter(|p| !left.has(p)) {
-                if let Some(score) = fuzzy::score_path(&q, p) {
+                let score = match &wild {
+                    Some(w) => w.score_path(p),
+                    None => fuzzy::score_path(&q, p),
+                };
+                if let Some(score) = score {
                     out.push(FileHit {
                         root: v.root.clone(),
                         path: p.clone(),

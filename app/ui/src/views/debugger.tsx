@@ -2,12 +2,14 @@
  * The Debugger window: what is stopped where, the values there, expressions to
  * watch and to work out, steps, and every breakpoint in one list.
  */
+
 import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js";
 import { runCommand } from "../core/commands";
 import { keyCaps, keyFor } from "../core/keymap";
 import { openContextMenu } from "../core/menu";
 import { openPicker } from "../core/palette";
 import { configs, start } from "../core/running";
+import { has } from "../core/wild";
 import {
   ask,
   dropFrame,
@@ -288,7 +290,7 @@ export function DebuggerView() {
                             placeholder: "Thread",
                             items: (q) =>
                               x.threads
-                                .filter((t) => t.name.toLowerCase().includes(q.toLowerCase()))
+                                .filter((t) => has(t.name.toLowerCase(), q.toLowerCase()))
                                 .map((t) => ({
                                   id: String(t.id),
                                   label: t.name,

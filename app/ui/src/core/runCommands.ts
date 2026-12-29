@@ -18,6 +18,7 @@ import {
   stop,
   stopAll,
 } from "./running";
+import { has } from "./wild";
 
 const debug = () => import("../editor/debug");
 const step = (kind: Step) => () => void debug().then((d) => d.step(kind));
@@ -159,7 +160,7 @@ export const runCommands: Command[] = [
         placeholder: "Call",
         items: (q) =>
           list
-            .filter((t) => t.label.toLowerCase().includes(q.toLowerCase()))
+            .filter((t) => has(t.label.toLowerCase(), q.toLowerCase()))
             .map((t) => ({
               id: String(t.id),
               label: t.label,

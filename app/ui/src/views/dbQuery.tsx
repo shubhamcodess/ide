@@ -1,4 +1,5 @@
 /** The query pane: a text with names of the database at hand, its parameters, and what it gave. */
+
 import type { EditorView } from "@codemirror/view";
 import {
   createEffect,
@@ -53,6 +54,7 @@ import { notify } from "../core/notify";
 import { saveText } from "../core/os";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
+import { has } from "../core/wild";
 import { copyText } from "../editor/fileActions";
 import { Icon } from "../kit/icons";
 import { Locked } from "./db";
@@ -423,7 +425,7 @@ function Pane(props: { c: Conn; book: string; open: boolean }) {
     const o = order();
     const col = o && r.columns()[o.i];
     const some = w
-      ? r.rows().filter((row) => row.some((v) => textOf(v)?.toLowerCase().includes(w)))
+      ? r.rows().filter((row) => row.some((v) => has(textOf(v)?.toLowerCase(), w)))
       : r.rows();
     return o && col ? sorted(some, o.i, col.kind, o.down) : some;
   });

@@ -2681,3 +2681,16 @@ button.say-piece:hover {
 .sp-memory {
   padding: 0 var(--sp-3);
 }
+.say-look {
+  margin: var(--sp-2) 0;
+}
+.say-look > .act-out {
+  max-height: 240px;
+  overflow: auto;
+}
+.say-look-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+}

@@ -45,6 +45,7 @@ import {
 import { createRead } from "../core/read";
 import { status } from "../core/rpc";
 import { BAR_KEY, barShows, PART_IDS, PARTS, saveBar, showPart } from "../core/statusBar";
+import { has } from "../core/wild";
 import {
   autoSave,
   guideLines,
@@ -789,8 +790,7 @@ export function Settings() {
   const rows = createMemo(() => {
     const q = query().trim().toLowerCase();
     const all = [...known, ...advanced()];
-    if (q)
-      return all.filter((r) => `${r.title} ${r.key} ${r.description}`.toLowerCase().includes(q));
+    if (q) return all.filter((r) => has(`${r.title} ${r.key} ${r.description}`.toLowerCase(), q));
     return all.filter((r) => r.section === section());
   });
 
@@ -1018,8 +1018,7 @@ export function KeymapEditor() {
       })
       .filter(
         (r) =>
-          !q ||
-          `${r.title} ${r.id} ${r.keys.map((k) => k.key).join(" ")}`.toLowerCase().includes(q),
+          !q || has(`${r.title} ${r.id} ${r.keys.map((k) => k.key).join(" ")}`.toLowerCase(), q),
       )
       .filter((r) => !onlyConflicts() || r.keys.some((k) => clashKeys().has(k.key)));
   });

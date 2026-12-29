@@ -1,4 +1,5 @@
 /** Services and addresses, config maps and secrets, and what the cluster reports. */
+
 import {
   createEffect,
   createMemo,
@@ -16,6 +17,7 @@ import { age, sayAmount } from "../core/kubeText";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { createRead } from "../core/read";
+import { has } from "../core/wild";
 import { copyText } from "../editor/fileActions";
 import { CodeBox } from "../kit/CodeBox";
 import { Icon } from "../kit/icons";
@@ -129,7 +131,7 @@ export function Things(props: { c: Connection; part: PartName; seen: () => boole
             t.of?.name,
             ...(t.keys ?? []),
             ...(t.rules ?? []).map((r) => r.host),
-          ].some((x) => x?.toLowerCase().includes(want))),
+          ].some((x) => has(x?.toLowerCase(), want))),
     );
   });
   const [open, setOpen] = createSignal(false);

@@ -1,4 +1,5 @@
 /** Plugins in one place: added after one saw all in them, switched whole or by part, removed whole. */
+
 import { createMemo, createSignal, For, type JSX, onMount, Show } from "solid-js";
 import { accounts, loadAccounts, nameOf, openPage } from "../core/agents";
 import { askConfirm } from "../core/confirm";
@@ -32,6 +33,7 @@ import {
 import { locked } from "../core/prefs";
 import { call } from "../core/rpc";
 import { setOn as setSkill, skills, watchSkills } from "../core/skills";
+import { has } from "../core/wild";
 import { VendorMark } from "../kit/agentMarks";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
@@ -140,7 +142,7 @@ export function Plugins() {
     words()
       .toLowerCase()
       .split(/\s+/)
-      .every((w) => `${p.name} ${p.title} ${p.about ?? ""} ${holds(p)}`.toLowerCase().includes(w));
+      .every((w) => has(`${p.name} ${p.title} ${p.about ?? ""} ${holds(p)}`.toLowerCase(), w));
   const add = async (p: Plugin) => {
     const from = cameFrom(p) ?? (brought()?.list.includes(p) ? brought()?.from : "") ?? "";
     try {

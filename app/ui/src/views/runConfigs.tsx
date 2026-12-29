@@ -3,6 +3,7 @@
  * IntelliJ's "Run/Debug Configurations". Secrets go to the keychain and are
  * never shown again.
  */
+
 import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from "solid-js";
 import { createStore, unwrap } from "solid-js/store";
 import { askConfirm } from "../core/confirm";
@@ -34,6 +35,7 @@ import {
   startCovered,
 } from "../core/running";
 import { keep, varsOf } from "../core/startValues";
+import { has } from "../core/wild";
 import type { Var } from "../editor/envText";
 import { copyText } from "../editor/gitActions";
 import { Icon } from "../kit/icons";
@@ -470,7 +472,7 @@ export function RunConfigs(props: ViewProps) {
       placeholder: "Repository",
       items: (q) =>
         repos()
-          .filter((r) => repoName(r).toLowerCase().includes(q.toLowerCase()))
+          .filter((r) => has(repoName(r).toLowerCase(), q.toLowerCase()))
           .map((r) => ({
             id: r,
             label: repoName(r),

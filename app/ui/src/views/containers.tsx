@@ -5,6 +5,7 @@
  * progress, a push with the person's own sign-in, a prompt inside a container)
  * is typed into a terminal where it can be seen.
  */
+
 import {
   createEffect,
   createMemo,
@@ -38,6 +39,7 @@ import { createRead, settle } from "../core/read";
 import { call } from "../core/rpc";
 import { message, repoHere } from "../core/running";
 import { bytes } from "../core/units";
+import { has } from "../core/wild";
 import { compose as composeInShell, copyText, dockerBuild } from "../editor/fileActions";
 import { goTo } from "../editor/goto";
 import { relative } from "../editor/navigate";
@@ -139,7 +141,7 @@ export function Containers(props: ViewProps) {
   const rows = createMemo<Row[]>((was) => {
     const want = words().trim().toLowerCase();
     const fits = (...of: (string | null | undefined)[]) =>
-      !want || of.some((t) => t?.toLowerCase().includes(want));
+      !want || of.some((t) => has(t?.toLowerCase(), want));
     const all: Row[] = [];
     if (tab() === "containers") {
       for (const group of groups()) {

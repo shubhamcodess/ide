@@ -126,6 +126,26 @@ fn worktrees_share_content_and_search_works() {
         "only in the other worktree"
     );
 
+    // Wildcards, in names, in full names and in paths.
+    let names = |q: &str| -> Vec<String> {
+        ix.search_symbols(q, &[], 10)
+            .unwrap_or_else(|e| unreachable!("{e}"))
+            .into_iter()
+            .map(|h| h.fqn)
+            .collect()
+    };
+    assert_eq!(names("*mentRou*")[0], "com.acme.pay.PaymentRouter");
+    assert_eq!(names("pay?ent*er")[0], "com.acme.pay.PaymentRouter");
+    assert_eq!(names("com.*.PaymentR*")[0], "com.acme.pay.PaymentRouter");
+    assert!(names("com.*.common.PaymentR*").is_empty());
+    let f = ix.find_files("*edger", std::slice::from_ref(&w.pay), 5);
+    assert_eq!(
+        f.first().map(|h| h.path.as_str()),
+        Some("src/main/java/com/acme/pay/Ledger.java")
+    );
+    assert!(!ix.find_files("main/*/Led*.java", &[], 5).is_empty());
+    assert!(ix.find_files("*Ledger.kt", &[], 5).is_empty());
+
     // Files.
     let f = ix.find_files("ledger", std::slice::from_ref(&w.pay), 5);
     assert_eq!(

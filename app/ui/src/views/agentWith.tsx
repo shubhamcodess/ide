@@ -4,6 +4,7 @@ import { text } from "../core/access";
 import { openPiece } from "../core/agentPieces";
 import { openAt, pictureOf } from "../core/agents";
 import { cutWords, lastPart, linesOf, type Piece, type Shot } from "../core/agentText";
+import { isPasted, sizeOf } from "../core/attach";
 import { notify } from "../core/notify";
 import { openWeb } from "../core/os";
 import { FileIcon } from "../kit/fileIcons";
@@ -56,6 +57,9 @@ export function PieceChip(props: {
       <span class="truncate">{props.p.title}</span>
       <Show when={at()?.kind === "method" && at()?.path}>
         {(f) => <span class="meta truncate">{lastPart(f())}</span>}
+      </Show>
+      <Show when={isPasted(props.p)}>
+        <span class="meta num">{sizeOf(props.p.text)}</span>
       </Show>
       <Show when={linesOf(props.p)}>{(l) => <span class="meta num">{l()}</span>}</Show>
     </>

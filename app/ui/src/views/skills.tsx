@@ -1,4 +1,5 @@
 /** Skills in one place: which there are, where they come from, which count, and what is in them. */
+
 import { createEffect, createMemo, createSignal, For, on, onMount, Show } from "solid-js";
 import { folderHere } from "../core/agents";
 import { askConfirm } from "../core/confirm";
@@ -27,6 +28,7 @@ import {
   watchSkills,
   whence,
 } from "../core/skills";
+import { has } from "../core/wild";
 import { VendorMark } from "../kit/agentMarks";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
@@ -125,7 +127,7 @@ export function Skills() {
     const w = words().trim().toLowerCase();
     if (which() === "always" && !(s.always && s.stands === "on")) return false;
     if (which() === "some" && !(inWords(s.for) && s.stands !== "elsewhere")) return false;
-    return !w || `${s.name} ${s.about}`.toLowerCase().includes(w);
+    return !w || has(`${s.name} ${s.about}`.toLowerCase(), w);
   };
   const all = createMemo(() => (skills() ?? []).filter(fits));
   const own = () => all().filter((s) => s.from === "own");

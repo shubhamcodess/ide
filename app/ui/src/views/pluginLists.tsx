@@ -1,4 +1,5 @@
 /** The lists of plugins: what they name, read when one asks for it. */
+
 import { createSignal, For, Show } from "solid-js";
 import { ago } from "../core/estate";
 import { openContextMenu } from "../core/menu";
@@ -6,6 +7,7 @@ import { notify } from "../core/notify";
 import { lastPart, tidy } from "../core/places";
 import { type Entry, LISTS, type ListOf, lists, readLists, saidOf } from "../core/plugins";
 import { locked, savePref } from "../core/prefs";
+import { has } from "../core/wild";
 import { Icon } from "../kit/icons";
 import { Bring } from "./bring";
 import { Thing, ThingGroup } from "./things";
@@ -41,7 +43,7 @@ export function PluginLists(props: {
     return props.words
       .toLowerCase()
       .split(/\s+/)
-      .every((w) => all.includes(w));
+      .every((w) => has(all, w));
   };
   const some = (l: ListOf) => l.plugins.filter(fits);
   const all = (l: ListOf) => open().includes(l.source);

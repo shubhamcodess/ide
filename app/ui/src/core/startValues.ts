@@ -2,8 +2,10 @@
  * What an application starts with: every variable and property, where it is
  * set, and what it took the place of.
  */
+
 import type { Var } from "../editor/envText";
 import { call } from "./rpc";
+import { has } from "./wild";
 
 export type Layer =
   "defaults" | "folder" | "profile" | "workspace" | "group" | "managed" | "instance" | "arguments";
@@ -78,9 +80,7 @@ export function rowsOf(all: StartValues, kind: "env" | "props", spring: boolean,
     .filter(
       (r) =>
         !q ||
-        [r, ...r.was].some((v) =>
-          `${r.name} ${v.value ?? ""} ${placeOf(v)}`.toLowerCase().includes(q),
-        ),
+        [r, ...r.was].some((v) => has(`${r.name} ${v.value ?? ""} ${placeOf(v)}`.toLowerCase(), q)),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
 }

@@ -1,4 +1,5 @@
 /** What runs in a namespace: workloads with their pods, and what is chosen beside them. */
+
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
 import { askEntry } from "../core/askAgent";
 import {
@@ -28,6 +29,7 @@ import { type MenuEntry, openContextMenu } from "../core/menu";
 import { settle } from "../core/read";
 import { repoHere } from "../core/running";
 import { bytes } from "../core/units";
+import { has } from "../core/wild";
 import { copyText } from "../editor/fileActions";
 import { Icon } from "../kit/icons";
 import { VirtualList } from "../kit/VirtualList";
@@ -190,7 +192,7 @@ export function Workloads(props: {
   const ofPod = (p: Pod) => worth([p], p.name, sayPod(p, clock()).tone, p.created);
   const rows = createMemo((last: Row[] | undefined): Row[] => {
     const want = words().trim().toLowerCase();
-    const has = (...s: (string | undefined)[]) => s.some((x) => x?.toLowerCase().includes(want));
+    const any = (...s: (string | undefined)[]) => s.some((x) => has(x?.toLowerCase(), want));
     const old = new Map(last?.map((r) => [r.id, r]));
     // The same row stays the same element, so that nothing flickers.
     const row = (r: Row): Row => {
@@ -203,7 +205,7 @@ export function Workloads(props: {
         .filter(
           ({ pod: p }) =>
             (!bad() || sayPod(p, clock()).tone === "bad") &&
-            (!want || has(p.name, p.node, p.ip, p.namespace, ...p.containers.map((b) => b.image))),
+            (!want || any(p.name, p.node, p.ip, p.namespace, ...p.containers.map((b) => b.image))),
         );
       const named =
         sort().by === "name" ? pods.sort((a, b) => (a.pod.name < b.pod.name ? -1 : 1)) : pods;
@@ -212,8 +214,8 @@ export function Workloads(props: {
     const list = inOrder(groups(), (g) => worth(g.pods, g.name, saidOf(g).tone, g.work?.created));
     return list.flatMap((g) => {
       if (bad() && !fails(g)) return [];
-      const own = !want || has(g.name, g.namespace, ...(g.work?.images ?? []));
-      const pods = g.pods.filter((p) => own || has(p.name, p.node));
+      const own = !want || any(g.name, g.namespace, ...(g.work?.images ?? []));
+      const pods = g.pods.filter((p) => own || any(p.name, p.node));
       if (!own && !pods.length) return [];
       const show = opened().has(g.id) || (!!want && !own);
       return [

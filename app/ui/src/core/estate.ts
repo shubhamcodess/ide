@@ -1,7 +1,9 @@
 /** Workspaces, repositories and the catalog, as the daemon knows them (U3). */
+
 import { createSignal } from "solid-js";
 import { openFolder, state } from "./layout";
 import { call } from "./rpc";
+import { has } from "./wild";
 
 export interface Space {
   id: string;
@@ -123,6 +125,6 @@ export function filterCatalog(list: CatalogRepo[], f: CatalogFilter): CatalogRep
     if (f.language && r.language !== f.language) return false;
     if (!words.length) return true;
     const hay = `${r.full_name} ${r.topics.join(" ")} ${r.tags.join(" ")}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
+    return words.every((w) => has(hay, w));
   });
 }

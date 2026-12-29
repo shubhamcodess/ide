@@ -1,4 +1,5 @@
 import { ws } from "../core/layout";
+import { has } from "../core/wild";
 /**
  * Changing code through the language server: format, organise imports,
  * rename, fixes and refactorings. Edit sets go through `applyEditSet`, which
@@ -208,7 +209,7 @@ async function actionPicker(title: string, only?: string[]) {
         run: renameSymbol,
       };
       const list = sorted
-        .filter(({ a }) => !needle || a.title.toLowerCase().includes(needle))
+        .filter(({ a }) => !needle || has(a.title.toLowerCase(), needle))
         .map(({ a, i }) => ({
           id: String(i),
           label: a.title,

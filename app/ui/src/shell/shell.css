@@ -1757,3 +1757,6 @@ body.dragging {
 .st-suggest.on {
   color: var(--c-accent);
 }
+.se-nothing > .btn {
+  margin-top: var(--sp-3);
+}

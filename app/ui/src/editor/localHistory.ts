@@ -2,11 +2,13 @@
  * Local history (ADR-0086): opening it, the rows it shows, and bringing back
  * a file, a folder or all of one action, as one change that can be undone.
  */
+
 import { activate, openView, setViewProps, ws } from "../core/layout";
 import { notify } from "../core/notify";
 import { choosePlace, inShell, pickFile } from "../core/os";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
+import { has } from "../core/wild";
 import { applyEditSet, type Change, undoRefactoring } from "./apply";
 import { unix } from "./doc";
 import { openEditors, unsavedText, withWork } from "./state";
@@ -268,7 +270,7 @@ export async function restoreDeleted(path: string) {
       title: `Deleted files in ${nameOf(path)}`,
       placeholder: "Filter",
       items: (q) => {
-        const hits = list.filter((v) => v.path.toLowerCase().includes(q.trim().toLowerCase()));
+        const hits = list.filter((v) => has(v.path.toLowerCase(), q.trim().toLowerCase()));
         return [
           ...(hits.length > 1
             ? [

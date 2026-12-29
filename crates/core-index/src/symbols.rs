@@ -7,18 +7,19 @@
 //! Exact lookups by fully qualified name or by parent drive import
 //! resolution.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
 use core_syntax::{FileInfo, SymbolDef, SymbolKind};
 use serde::Serialize;
 use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, BoostQuery, Occur, Query, TermQuery};
+use tantivy::query::{BooleanQuery, BoostQuery, Occur, Query, TermQuery, TermSetQuery};
 use tantivy::schema::{Field, IndexRecordOption, STORED, STRING, Schema, TantivyDocument, Value};
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, Term};
 
 use crate::IndexError;
-use crate::fuzzy;
+use crate::fuzzy::{self, Wild};
 use crate::oid::Oid;
 
 #[derive(Debug, Clone, Copy)]
@@ -349,6 +350,9 @@ impl SymbolIndex {
         if q.is_empty() {
             return Ok(Vec::new());
         }
+        if let Some(w) = Wild::new(q) {
+            return self.search_wild(q, &w, limit);
+        }
         let whole = q.to_lowercase();
         let hs: Vec<String> = humps(q).iter().map(|h| h.to_lowercase()).collect();
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = vec![(
@@ -403,6 +407,57 @@ impl SymbolIndex {
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.fqn.cmp(&b.1.fqn)));
         Ok(scored)
+    }
+
+    /// Names with wildcards: every name is looked at, the best are read.
+    /// With a dot the whole goes for the full name, `visits.*Resource`.
+    fn search_wild(
+        &self,
+        query: &str,
+        wild: &Wild,
+        limit: usize,
+    ) -> Result<Vec<(i32, SymbolRecord)>, IndexError> {
+        const NAMES: usize = 1000;
+        let last = query.rsplit('.').next().unwrap_or(query);
+        let dotted = last.len() < query.len();
+        let of_name = if dotted { Wild::new(last) } else { None };
+        let plain = fuzzy::prepare(last);
+        let rate = |name: &str| match (&of_name, dotted) {
+            (Some(w), _) => w.score(name),
+            (None, true) => fuzzy::score(&plain, name),
+            (None, false) => wild.score(name),
+        };
+        let mut names: HashMap<String, i32> = HashMap::new();
+        for seg in self.reader.searcher().segment_readers() {
+            let inv = seg.inverted_index(self.f.name).map_err(tv)?;
+            let mut all = inv.terms().stream().map_err(|e| tv(e.into()))?;
+            while all.advance() {
+                let Ok(name) = std::str::from_utf8(all.key()) else {
+                    continue;
+                };
+                if let Some(s) = rate(name) {
+                    names.insert(name.to_owned(), s);
+                }
+            }
+        }
+        let mut best: Vec<(String, i32)> = names.into_iter().collect();
+        best.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        best.truncate(NAMES);
+        let terms = best
+            .iter()
+            .map(|(n, _)| Term::from_field_text(self.f.name, n));
+        let found = self.run(&TermSetQuery::new(terms), (limit * 4).max(2000))?;
+        let rated: HashMap<String, i32> = best.into_iter().collect();
+        let mut out: Vec<(i32, SymbolRecord)> = found
+            .into_iter()
+            .filter(|r| !dotted || wild.score(&r.fqn).is_some())
+            .filter_map(|r| {
+                let s = rated.get(&r.name)?;
+                Some((s + if r.kind.is_type() { 20 } else { 0 }, r))
+            })
+            .collect();
+        out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.fqn.cmp(&b.1.fqn)));
+        Ok(out)
     }
 
     /// Declarations with this fully qualified name.

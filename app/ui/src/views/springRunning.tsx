@@ -3,6 +3,7 @@
  * and health, each a click from its code. In the Run window beside the log, and
  * in the Spring window.
  */
+
 import {
   createEffect,
   createMemo,
@@ -29,6 +30,7 @@ import {
   saveProfile,
   start,
 } from "../core/running";
+import { has } from "../core/wild";
 import { addLibrary } from "../editor/addLibrary";
 import { sessions } from "../editor/debug";
 import { copyText } from "../editor/fileActions";
@@ -78,7 +80,7 @@ export function rowsOf(
     const lines = want.length
       ? g.lines.filter((l) => {
           const all = [l.tag, l.text, l.meta, l.note, l.type].join(" ").toLowerCase();
-          return want.every((w) => all.includes(w));
+          return want.every((w) => has(all, w));
         })
       : g.lines;
     if (!lines.length) return [];

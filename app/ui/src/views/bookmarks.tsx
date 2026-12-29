@@ -1,9 +1,11 @@
 /** Every bookmark of what is open, by file: go to one, describe it, take it away. */
+
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { type Bookmark, dropBookmark, dropBookmarks, inOrder, sameFile } from "../core/bookmarks";
 import { goToMark, marksHere } from "../core/handCommands";
 import { openContextMenu } from "../core/menu";
 import { repoName } from "../core/running";
+import { has } from "../core/wild";
 import { askNote } from "../editor/bookmarkMarks";
 import { FileIcon } from "../kit/fileIcons";
 import { Icon } from "../kit/icons";
@@ -19,7 +21,7 @@ export function groupsOf(list: Bookmark[], words: string): Group[] {
   const out: Group[] = [];
   for (const b of inOrder(list)) {
     const says = `${b.key ?? ""} ${b.note ?? ""} ${b.text} ${b.path}`.toLowerCase();
-    if (w && !says.includes(w)) continue;
+    if (w && !has(says, w)) continue;
     const last = out.at(-1);
     if (last && sameFile(last, b)) last.list.push(b);
     else out.push({ root: b.root, path: b.path, list: [b] });

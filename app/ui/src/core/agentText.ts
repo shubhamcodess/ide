@@ -2,6 +2,7 @@
 
 import type { Step as GitStep } from "./gitAgent";
 import type { TermAsk } from "./termPast";
+import { has } from "./wild";
 
 /** `[kind, from, to]`: what a session did when. */
 export type Span = [kind: string, from: number, to: number];
@@ -485,7 +486,7 @@ export function fits(s: Session, query: string, agentName: string): boolean {
   return query
     .toLowerCase()
     .split(/\s+/)
-    .every((w) => hay.includes(w));
+    .every((w) => has(hay, w));
 }
 
 /** "12 s", "3 min", "1 h 20 min". */

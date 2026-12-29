@@ -3,6 +3,7 @@
  * it may do at the left, its model with everything that belongs to it in one
  * button at the right; and how full its memory is, in the strip below.
  */
+
 import { createEffect, createMemo, createSignal, For, onMount, Show, untrack } from "solid-js";
 import { askFills, compact } from "../core/agents";
 import {
@@ -17,6 +18,7 @@ import {
 import { type Filled, sorted } from "../core/fills";
 import { locked, savePref } from "../core/prefs";
 import { call } from "../core/rpc";
+import { has } from "../core/wild";
 import { Icon } from "../kit/icons";
 import { Popover } from "../kit/Popover";
 import { Select } from "../kit/Select";
@@ -116,7 +118,7 @@ function Models(props: { c: Choice; pick: (value: string) => void }) {
   const all = createMemo(() => valuesOf(props.c));
   const shown = () => {
     const words = text().toLowerCase().split(/\s+/).filter(Boolean);
-    return all().filter((v) => words.every((w) => v.name.toLowerCase().includes(w)));
+    return all().filter((v) => words.every((w) => has(v.name.toLowerCase(), w)));
   };
   /** The maker says the name again before the rest. */
   const about = (name: string, says?: string) => {

@@ -3,6 +3,7 @@
  * (ADR-0097): each file, command and question as a row, and what came of the
  * chosen one beside it. The sessions tell it; nothing is kept twice.
  */
+
 import {
   createEffect,
   createMemo,
@@ -38,6 +39,7 @@ import {
   type TermAsk,
   watchAsked,
 } from "../core/termPast";
+import { has } from "../core/wild";
 import { FileIcon } from "../kit/fileIcons";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
@@ -165,7 +167,7 @@ export function Work(props: { head?: JSX.Element }) {
     return newest().filter(
       (d) =>
         (!only() || d.chat === only()) &&
-        (!q || `${d.verb} ${d.about} ${fromOf(d)}`.toLowerCase().includes(q)),
+        (!q || has(`${d.verb} ${d.about} ${fromOf(d)}`.toLowerCase(), q)),
     );
   });
   const rows = createMemo(() => found().filter((d) => fits(d, sort())));

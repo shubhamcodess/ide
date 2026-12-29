@@ -1,4 +1,5 @@
 /** Consumer groups: who reads, how far behind they are, and moving where they go on. */
+
 import {
   createEffect,
   createMemo,
@@ -28,6 +29,7 @@ import {
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { createRead } from "../core/read";
+import { has } from "../core/wild";
 import { copyText } from "../editor/fileActions";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
@@ -78,7 +80,7 @@ export function Groups(props: { c: Cluster }) {
   const rows = createMemo(() => {
     const want = words().toLowerCase().split(/\s+/).filter(Boolean);
     return (groups()?.groups ?? [])
-      .filter((g) => want.every((w) => g.group.toLowerCase().includes(w)))
+      .filter((g) => want.every((w) => has(g.group.toLowerCase(), w)))
       .sort((a, b) => a.group.localeCompare(b.group));
   });
   const at = () => rows().findIndex((g) => g.group === group());

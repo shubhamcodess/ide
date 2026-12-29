@@ -68,7 +68,7 @@ import {
   withPieces,
 } from "../core/agentText";
 import { anewAt, closed, closeNear, type Near, nearing, sayWhen, used } from "../core/agentUsage";
-import { readFiles } from "../core/attach";
+import { isLong, isPasted, pastedPiece, readFiles } from "../core/attach";
 import { openSettings } from "../core/commands";
 import { dropTarget } from "../core/drag";
 import { isMac, keyFor, strokeOf } from "../core/keymap";
@@ -213,6 +213,8 @@ export function WordsField(props: {
   /** After an @ that begins a word: which file. */
   name?: () => void;
   files?: (list: File[]) => void;
+  /** A long text that was pasted. */
+  long?: (text: string) => void;
   /** Earlier messages, the newest first: Up and Down lead through them. */
   past?: () => string[];
   ref?: (el: HTMLTextAreaElement) => void;
@@ -253,9 +255,15 @@ export function WordsField(props: {
       onInput={(e) => props.set(e.currentTarget.value)}
       onPaste={(e) => {
         const list = [...(e.clipboardData?.files ?? [])];
-        if (!list.length || !props.files) return;
+        if (list.length && props.files) {
+          e.preventDefault();
+          props.files(list);
+          return;
+        }
+        const text = e.clipboardData?.getData("text/plain") ?? "";
+        if (!props.long || !agentPrefs().paste || !isLong(text)) return;
         e.preventDefault();
-        props.files(list);
+        props.long(text);
       }}
       onKeyDown={(e) => {
         // Talking begins and ends from here too.
@@ -468,6 +476,9 @@ export function Talk(props: { s?: Session }) {
     setSending(false);
     field?.focus();
   };
+  /** What goes along and is read here before it is sent. */
+  const [looked, setLooked] = createSignal<Piece>();
+  const lookedAt = () => draft().pieces.find((p) => p === looked());
   const attach = (list: Piece[]) => {
     setDraft(id(), { pieces: withPieces(draft().pieces, list) });
     focus();
@@ -881,6 +892,8 @@ export function Talk(props: { s?: Session }) {
                   {(p) => (
                     <PieceChip
                       p={p}
+                      open={looked() === p}
+                      press={p.text ? () => setLooked(looked() === p ? undefined : p) : undefined}
                       drop={() => setDraft(id(), { pieces: draft().pieces.filter((x) => x !== p) })}
                     />
                   )}
@@ -903,6 +916,36 @@ export function Talk(props: { s?: Session }) {
                   )}
                 </Show>
               </div>
+              <Show when={lookedAt()}>
+                {(p) => (
+                  <section class="say-look" aria-label={p().title}>
+                    <pre class="act-out selectable">{p().text}</pre>
+                    <div class="say-look-foot">
+                      <Show when={isPasted(p())}>
+                        <button
+                          type="button"
+                          class="btn ghost sm"
+                          onClick={() => {
+                            const { text, pieces } = draft();
+                            const at = field?.selectionStart ?? text.length;
+                            const it = p();
+                            setDraft(id(), {
+                              text: text.slice(0, at) + it.text + text.slice(at),
+                              pieces: pieces.filter((x) => x !== it),
+                            });
+                            focus();
+                          }}
+                        >
+                          Put it into the box
+                        </button>
+                      </Show>
+                      <button type="button" class="btn ghost sm" onClick={() => setLooked()}>
+                        Close
+                      </button>
+                    </div>
+                  </section>
+                )}
+              </Show>
             </Show>
           }
           foot={
@@ -956,6 +999,10 @@ export function Talk(props: { s?: Session }) {
             stop={props.s?.running ? () => void stop(id()) : undefined}
             name={nameFile}
             files={(list) => void take(list)}
+            long={(text) => {
+              const p = pastedPiece(text, draft().pieces);
+              if (p) attach([p]);
+            }}
             label={props.s ? "Tell this session" : "What a new session is to do"}
             place={
               talks()

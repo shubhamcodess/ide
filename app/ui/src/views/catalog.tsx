@@ -31,6 +31,7 @@ import {
 } from "../core/places";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
+import { has } from "../core/wild";
 import { Icon } from "../kit/icons";
 import { VirtualList } from "../kit/VirtualList";
 import { SignIn } from "./signin";
@@ -148,7 +149,7 @@ export function Catalog() {
       items: (q) => [
         { id: "", label: all, run: () => set(null) },
         ...values()
-          .filter((v) => v.toLowerCase().includes(q.toLowerCase()))
+          .filter((v) => has(v.toLowerCase(), q.toLowerCase()))
           .map((v) => ({ id: v, label: v, run: () => set(v) })),
       ],
     });

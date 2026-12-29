@@ -1,4 +1,5 @@
 /** The JVMs that run on this computer, for the debugger to join one (ADR-0072). */
+
 import { createSignal } from "solid-js";
 import { copyText } from "../editor/gitActions";
 import { ago } from "./estate";
@@ -8,6 +9,7 @@ import { openPicker, type PickItem, picker } from "./palette";
 import { holds } from "./places";
 import { call } from "./rpc";
 import { configs, message, repoHere, repoName, runningOf, runs, start } from "./running";
+import { has } from "./wild";
 
 export interface Jvm {
   pid: number;
@@ -72,7 +74,7 @@ export function rowsOf(jvms: Jvm[] | null, typed: string, a: Around, now = Date.
       // What one works with, not on, comes when it is asked for.
       if (!q) return group !== TOOLS;
       return [name, j.name, j.root ? repoName(j.root) : "", `${j.port ?? ""}`, `${j.pid}`].some(
-        (t) => t.toLowerCase().includes(q),
+        (t) => has(t.toLowerCase(), q),
       );
     })
     .sort(

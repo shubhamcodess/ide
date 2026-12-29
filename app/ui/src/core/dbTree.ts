@@ -3,6 +3,7 @@
  * table its columns, constraints, indexes and triggers. Only names are read at first; what is in a
  * table or a routine is read when it is opened.
  */
+
 import {
   type Detail,
   isView,
@@ -15,6 +16,7 @@ import {
   thingKey,
 } from "./db";
 import { links } from "./dbSql";
+import { has } from "./wild";
 
 export type TreeIcon = "layers" | "grid" | "lens" | "command" | "bolt" | "list" | "class" | "key";
 export interface Node {
@@ -101,7 +103,7 @@ export function linesOf(h: Has): Node[] {
   const want = h.words.toLowerCase().split(/\s+/).filter(Boolean);
   const fits = (schema: string | null, name: string) => {
     const all = `${schema ?? ""}.${name}`.toLowerCase();
-    return want.every((w) => all.includes(w));
+    return want.every((w) => has(all, w));
   };
   const each = <T>(list: T[], row: (x: T) => void) => {
     for (const x of list) row(x);

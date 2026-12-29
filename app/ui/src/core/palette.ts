@@ -6,6 +6,7 @@
 import { createSignal } from "solid-js";
 import type { IconName } from "../kit/icons";
 import { type MenuEntry, setContextMenu } from "./menu";
+import { isWild, wildMatch } from "./wild";
 
 export interface PickItem {
   id: string;
@@ -178,6 +179,7 @@ export function closePalette(cancelled: boolean) {
 /** Fuzzy match: in-order characters; returns score and matched positions. */
 export function match(query: string, text: string): { score: number; hits: number[] } | null {
   if (!query) return { score: 1, hits: [] };
+  if (isWild(query)) return wildMatch(query.trim(), text);
   const q = query.toLowerCase();
   const t = text.toLowerCase();
   const whole = t.indexOf(q);
@@ -207,6 +209,13 @@ export function matchWords(query: string, text: string): { score: number; hits: 
   const hits = new Set<number>();
   let score = 0;
   for (const word of query.toLowerCase().split(/\s+/).filter(Boolean)) {
+    if (isWild(word)) {
+      const m = wildMatch(word, text);
+      if (!m) return null;
+      score += m.score;
+      for (const h of m.hits) hits.add(h);
+      continue;
+    }
     let at = t.indexOf(word);
     // The start of a word counts more than its middle.
     for (let i = at; i >= 0; i = t.indexOf(word, i + 1))

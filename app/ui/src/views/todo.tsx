@@ -1,4 +1,5 @@
 /** What the code says is still to do: by repository and file, of all, the changed or the open file. */
+
 import {
   createEffect,
   createMemo,
@@ -15,6 +16,7 @@ import { openContextMenu } from "../core/menu";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { message, repoName } from "../core/running";
+import { has } from "../core/wild";
 import { copyText } from "../editor/fileActions";
 import type { Results } from "../editor/find";
 import { gitMarks, workIn } from "../editor/gitStatus";
@@ -54,7 +56,7 @@ export function todoRows(
     const list = file.todos.filter(
       (t) =>
         (!want.kind || t.kind === want.kind) &&
-        (!words || `${t.kind} ${t.who} ${t.text} ${file.path}`.toLowerCase().includes(words)),
+        (!words || has(`${t.kind} ${t.who} ${t.text} ${file.path}`.toLowerCase(), words)),
     );
     if (!list.length) continue;
     const id = absolute(file);

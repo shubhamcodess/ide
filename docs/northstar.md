@@ -2204,6 +2204,8 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-417 | The window is steered by voice through its own list of actions, not by looking at the screen (U7m; product owner, 2026-12-29) | Quick, without a network, and it does only what the list holds |
 | D-418 | Words become actions by rule; a model only chooses from the same list, and only if switched on | What is said is done, or nothing is |
 | D-419 | A key wakes it first; a spoken name comes last, off at first and lockable, with an ADR | It keeps the microphone open |
+| D-420 | Names are searched with `*` and `?` in every search and filter; text in files keeps them as letters | `import a.*` is text one looks for; regular expressions are there |
+| D-421 | A pasted text of more than 15 lines or 1,500 letters goes along with a question as a piece; it can be read, put back into the box, and switched off in Settings | The box is for what one asks |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

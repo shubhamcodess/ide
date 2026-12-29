@@ -1,8 +1,10 @@
 /** An organisation: its name, the repositories that are its own, and the accounts that open them. */
+
 import { createSignal, For, Show } from "solid-js";
 import { type Key, KINDS, nameOf, type Org, text } from "../core/access";
 import { type Identity, identityOptions } from "../core/identity";
 import { call } from "../core/rpc";
+import { has } from "../core/wild";
 import { Choice } from "./Choice";
 
 export interface Source {
@@ -49,7 +51,7 @@ export function OrgForm(props: {
   ];
   const found = () => {
     const q = words().trim().toLowerCase();
-    return q ? sources().filter((s) => s.id.includes(q)) : sources();
+    return q ? sources().filter((s) => has(s.id, q)) : sources();
   };
   const elsewhere = (in_: (o: Org) => boolean) => {
     const o = props.orgs.find((o) => o.id !== "default" && o.id !== props.org?.id && in_(o));

@@ -1,4 +1,5 @@
 /** Topics of a cluster at the left, the chosen one beside them: messages, sending, partitions, settings, code. */
+
 import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js";
 import {
   ask,
@@ -17,6 +18,7 @@ import {
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { createRead } from "../core/read";
+import { has } from "../core/wild";
 import { copyText } from "../editor/fileActions";
 import { Grip, remembered } from "../kit/Grip";
 import { Icon } from "../kit/icons";
@@ -59,9 +61,7 @@ export function Topics(props: { c: Cluster }) {
   );
   const rows = createMemo(() => {
     const want = words().toLowerCase().split(/\s+/).filter(Boolean);
-    return (topics()?.topics ?? []).filter((t) =>
-      want.every((w) => t.name.toLowerCase().includes(w)),
-    );
+    return (topics()?.topics ?? []).filter((t) => want.every((w) => has(t.name.toLowerCase(), w)));
   });
   const chosen = () => topics()?.topics.find((t) => t.name === topic());
   const at = () => rows().findIndex((t) => t.name === topic());
@@ -416,7 +416,7 @@ function Settings(props: { c: Cluster; topic: string }) {
   );
   const rows = () =>
     (of()?.configs ?? []).filter((x) =>
-      `${x.name} ${x.value ?? ""}`.toLowerCase().includes(words().toLowerCase()),
+      has(`${x.name} ${x.value ?? ""}`.toLowerCase(), words().toLowerCase()),
     );
   return (
     <Show

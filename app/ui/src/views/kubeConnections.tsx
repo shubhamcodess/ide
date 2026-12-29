@@ -1,4 +1,5 @@
 /** Connections to clusters: a kubeconfig kept under a name, got from a file, a command or a text. */
+
 import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js";
 import { createStore } from "solid-js/store";
 import { askConfirm } from "../core/confirm";
@@ -20,6 +21,7 @@ import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { inShell, pickFile } from "../core/os";
 import { call } from "../core/rpc";
+import { has } from "../core/wild";
 import { copyText } from "../editor/fileActions";
 import { Check, Row } from "../kit/FormRow";
 import { Icon } from "../kit/icons";
@@ -321,7 +323,7 @@ function Add(props: { done: () => void }) {
   const listed = createMemo(() => {
     const w = words().trim().toLowerCase();
     return (found()?.contexts ?? []).filter(
-      (c) => !w || c.name.toLowerCase().includes(w) || c.server.toLowerCase().includes(w),
+      (c) => !w || has(c.name.toLowerCase(), w) || has(c.server.toLowerCase(), w),
     );
   });
   const chosen = () => (found()?.contexts ?? []).filter((c) => picks[c.name]?.on);

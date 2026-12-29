@@ -32,6 +32,8 @@ export interface AgentPrefs {
   output: boolean;
   /** What sends what one typed: Enter, or Enter with Command or Control. */
   send: "enter" | "mod";
+  /** A long text that is pasted goes along as a piece. */
+  paste: boolean;
   /** The word before plain words in a terminal; "" for none. */
   terminal_word: string;
   /** New terminals begin in agent mode. */
@@ -55,6 +57,7 @@ export const USUAL: AgentPrefs = {
   run: true,
   output: false,
   send: "enter",
+  paste: true,
   terminal_word: "/t",
   terminal_mode: false,
   terminal_hint: true,

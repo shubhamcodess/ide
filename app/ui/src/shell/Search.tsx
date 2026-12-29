@@ -700,7 +700,19 @@ function Window(props: { tab?: boolean }) {
         </div>
         <div class="se-body" classList={{ wide: wide() }}>
           <div class="se-list" id="search-list" role="listbox" aria-label="Results" ref={list}>
-            <Show when={flat().length} fallback={<p class="meta se-nothing">{nothing()}</p>}>
+            <Show
+              when={flat().length}
+              fallback={
+                <div class="se-nothing">
+                  <p class="meta">{nothing()}</p>
+                  <Show when={q() && !waiting() && !problem() && tab() !== "all"}>
+                    <button type="button" class="btn sm" onClick={() => setSearchTab("all")}>
+                      Look in all
+                    </button>
+                  </Show>
+                </div>
+              }
+            >
               <For each={groups()}>
                 {(g) => {
                   const first = () => {

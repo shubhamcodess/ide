@@ -1,4 +1,5 @@
 /** At the left: requests that are kept, in their groups, and what was sent before. */
+
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { ago } from "../core/estate";
 import {
@@ -24,6 +25,7 @@ import {
 import type { Req } from "../core/httpText";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { openPicker } from "../core/palette";
+import { has } from "../core/wild";
 import { Icon } from "../kit/icons";
 
 /** One line of text, asked for. */
@@ -58,16 +60,16 @@ const fold = (name: string) => {
 
 export function RequestList(props: { save: () => void }) {
   const [find, setFind] = createSignal("");
-  const has = (...t: string[]) => {
+  const any = (...t: string[]) => {
     const all = t.join(" ").toLowerCase();
     return find()
       .toLowerCase()
       .split(/\s+/)
-      .every((w) => all.includes(w));
+      .every((w) => has(all, w));
   };
-  const kept = createMemo(() => lists.kept.filter((r) => has(r.name, r.group, r.method, r.url)));
+  const kept = createMemo(() => lists.kept.filter((r) => any(r.name, r.group, r.method, r.url)));
   const sent = createMemo(() =>
-    lists.sent.filter((s) => has(s.request.method, s.to, s.request.url)),
+    lists.sent.filter((s) => any(s.request.method, s.to, s.request.url)),
   );
   const of = (group: string) => kept().filter((r) => r.group === group);
 

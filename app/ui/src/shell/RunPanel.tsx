@@ -4,6 +4,7 @@
  * settings of other repositories. A click chooses, the buttons of a row start
  * and stop it.
  */
+
 import {
   createEffect,
   createMemo,
@@ -59,6 +60,7 @@ import {
   testRunOf,
   testsConfig,
 } from "../core/running";
+import { has } from "../core/wild";
 import type { Lens } from "../editor/codeTools";
 import { sessions } from "../editor/debug";
 import { activeFile } from "../editor/state";
@@ -182,7 +184,7 @@ export function groupsOf(o: {
       // The name of this repository would match everything in it.
       const of = r.root === o.root ? "" : repoName(r.root);
       const text = `${r.name} ${of} ${r.main ?? r.config?.main ?? ""}`.toLowerCase();
-      if (seen.has(r.id) || !words.every((w) => text.includes(w))) return false;
+      if (seen.has(r.id) || !words.every((w) => has(text, w))) return false;
       seen.add(r.id);
       return true;
     });

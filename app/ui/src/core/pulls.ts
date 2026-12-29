@@ -2,6 +2,7 @@
  * Pull requests of the workspace: what the daemon says about them, in which
  * part of the list each one stands, and how one is opened by number or link.
  */
+
 import { createSignal, untrack } from "solid-js";
 import { type Key, openFix, openKeys, type Tried, text } from "./access";
 import type { RepoState } from "./estate";
@@ -10,6 +11,7 @@ import { notify } from "./notify";
 import { openWeb } from "./os";
 import { openPicker } from "./palette";
 import { call } from "./rpc";
+import { has } from "./wild";
 
 /** One was opened, merged or changed from here: what shows them reads again. */
 export const [pullsTick, setPullsTick] = createSignal(0);
@@ -120,7 +122,7 @@ export function parts(repos: RepoPulls[], filter: string): Part[] {
     )
     .filter((p) => {
       const hay = `${p.title} #${p.number} ${p.repo} ${p.author} ${p.head}`.toLowerCase();
-      return words.every((w) => hay.includes(w));
+      return words.every((w) => has(hay, w));
     })
     .sort((a, b) => b.updated.localeCompare(a.updated));
   const part = (id: Part["id"], title: string, want: (p: Row) => boolean): Part => {

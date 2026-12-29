@@ -124,7 +124,13 @@ fn search_budgets() {
         .unwrap_or_else(|e| unreachable!("{e}"));
     assert_eq!(r.files.len(), worktrees, "one hit per worktree");
 
-    for sq in ["PayRouFac", "computeTotal", "OrderHandler12", "ordhan"] {
+    for sq in [
+        "PayRouFac",
+        "computeTotal",
+        "OrderHandler12",
+        "ordhan",
+        "*Handler*2",
+    ] {
         ix.search_symbols(sq, &[], 50)
             .unwrap_or_else(|e| unreachable!("{e}"));
         let mut worst = 0u128;
