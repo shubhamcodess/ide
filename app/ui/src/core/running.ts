@@ -9,6 +9,7 @@ import { inFolder, openView } from "./layout";
 import { notify } from "./notify";
 import { settle } from "./read";
 import { call, subscribe } from "./rpc";
+import { withTemplate } from "./runOptions";
 import { SQL_PROPS, saysSql } from "./sqlLog";
 import { explain } from "./startFailure";
 
@@ -47,6 +48,16 @@ export interface Profile {
   compile: boolean;
   cwd?: string | null;
   group?: string | null;
+  /** Where it is shown in the list. */
+  folder?: string | null;
+  /** Goals or tasks that run first, one list of words for each. */
+  before?: string[][];
+  test_classpath?: boolean;
+  provided?: boolean;
+  /** The run window stays as it is. */
+  quiet?: boolean;
+  /** For coverage: only these packages or classes. */
+  cover?: string[];
   [other: string]: unknown;
 }
 export interface Config {
@@ -59,6 +70,8 @@ export interface Config {
   method?: string | null;
   module?: string | null;
   group?: string | null;
+  folder?: string | null;
+  quiet?: boolean;
   /** A build that is not kept as a setting: what it runs. */
   goals?: string[];
   /** Tests that were run from the code, not kept as a setting: what to run. */
@@ -538,7 +551,7 @@ function nameFor(c: Candidate): string {
 }
 
 export function profileFor(root: string, c: Candidate): Profile {
-  return {
+  return withTemplate({
     name: nameFor(c),
     root,
     module: c.module ?? null,
@@ -559,7 +572,7 @@ export function profileFor(root: string, c: Candidate): Profile {
     ports: c.kind === "spring_boot" ? [{ name: "http", own: true }] : [],
     depends_on: [],
     compile: true,
-  };
+  });
 }
 
 export async function saveProfile(profile: Profile): Promise<Config> {
@@ -716,7 +729,7 @@ export async function start(
   givenUp.delete(c.run);
   delete lastFailure[c.run];
   // Started from a window that waits for it: that one stays in front.
-  if (!props && !record) openView("run", { singleton: true, where: "bottom" });
+  if (!props && !record && !c.quiet) openView("run", { singleton: true, where: "bottom" });
   try {
     const was = runningOf(c);
     // Run again, it stays in the group it was started for.

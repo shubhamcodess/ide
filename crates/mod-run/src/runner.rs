@@ -597,7 +597,7 @@ async fn profile_list(r: &Runner, ctx: &ModuleContext, p: Value) -> R<Value> {
             .run(&key)
             .map_or(Status::Stopped, |run| lock(&run.st).status);
         out.push(json!({
-            "run": key, "ws": ws, "name": prof.name, "root": prof.root, "group": prof.group,
+            "run": key, "ws": ws, "name": prof.name, "root": prof.root, "group": prof.group, "folder": prof.folder, "quiet": prof.quiet,
             "kind": prof.kind, "main": prof.main, "method": prof.method, "module": prof.module, "launch": prof.launch,
             "depends_on": prof.depends_on, "status": status,
         }));
@@ -1152,7 +1152,18 @@ fn cached_classpath(
     let main = sets
         .get("main")
         .ok_or_else(|| fail(format!("module `{module}` has no main classpath")))?;
-    Ok(main.runtime.clone())
+    let mut out = main.runtime.clone();
+    let tests = sets.get("test").filter(|_| prof.test_classpath);
+    let more = tests
+        .map(|t| &t.runtime)
+        .into_iter()
+        .chain(prof.provided.then_some(&main.compile));
+    for p in more.flatten() {
+        if !out.contains(p) {
+            out.push(p.clone());
+        }
+    }
+    Ok(out)
 }
 
 fn module_dir(project: Option<&mod_build::Project>, module: Option<&str>) -> Option<String> {
@@ -1167,13 +1178,14 @@ fn compile_job(service: &str) -> String {
     format!("{service}.compile")
 }
 
-/// Incremental compile of the module before a direct launch.
+/// Compiles the module before a direct launch, or runs `goals` when given.
 async fn compile(
     ctx: &ModuleContext,
     r: &Runner,
     prof: &Profile,
     root: &Path,
     service: &str,
+    step: Option<&[String]>,
 ) -> R<Option<u64>> {
     let Ok(Some(mut project)) = mod_build::read(root) else {
         return Ok(None);
@@ -1182,8 +1194,20 @@ async fn compile(
     let (program, mut args) =
         mod_build::classpath::tool_launcher(&project).map_err(|e| fail(e.to_string()))?;
     match project.tool {
+        _ if step.is_some() => {
+            let own = Profile {
+                goals: step.unwrap_or_default().to_vec(),
+                ..prof.clone()
+            };
+            args.extend(goals(&project, &own));
+        }
         mod_build::Tool::Maven => {
-            args.extend(["-B".to_owned(), "-q".to_owned(), "compile".to_owned()]);
+            let phase = if prof.test_classpath {
+                "test-compile"
+            } else {
+                "compile"
+            };
+            args.extend(["-B".to_owned(), "-q".to_owned(), phase.to_owned()]);
             if let Some(d) =
                 module_dir(Some(&project), prof.module.as_deref()).filter(|d| !d.is_empty())
             {
@@ -1192,9 +1216,14 @@ async fn compile(
         }
         mod_build::Tool::Gradle => {
             args.extend(["--console=plain".to_owned(), "-q".to_owned()]);
+            let task = if prof.test_classpath {
+                "testClasses"
+            } else {
+                "classes"
+            };
             args.push(match prof.module.as_deref() {
-                Some(m) if m != ":" => format!("{m}:classes"),
-                _ => "classes".to_owned(),
+                Some(m) if m != ":" => format!("{m}:{task}"),
+                _ => task.to_owned(),
             });
         }
     }
@@ -1220,7 +1249,8 @@ async fn compile(
         .await?;
     if !res.success() {
         return Err(fail(format!(
-            "compile failed{}:\n{}",
+            "{} failed{}:\n{}",
+            step.map_or_else(|| "compile".to_owned(), |s| s.join(" ")),
             if res.timed_out { " (timed out)" } else { "" },
             res.output.join("\n")
         )));
@@ -1442,6 +1472,15 @@ async fn prepare(
     let key = key_of(ws, &prof.name);
     let service = service_of(&key);
     let root = dir(&prof.root)?;
+    let place = if prof.module.is_some() {
+        module_dir(
+            mod_build::read(&root).ok().flatten().as_ref(),
+            prof.module.as_deref(),
+        )
+    } else {
+        None
+    };
+    let prof = &prof.filled(&root, place.as_deref());
     let mut notes = Vec::new();
     let (jdk, jdk_reason) = jvm::runtime(prof, r.jdks(ctx), &root, || {
         mod_toolchains::for_repo(ctx, r.jdks(ctx), &root).jdk
@@ -1968,12 +2007,23 @@ async fn start_one(
         }
     }
     let mut compile_ms = None;
+    for step in prof.before.iter().filter(|s| !s.is_empty()) {
+        compile(
+            ctx,
+            r,
+            prof,
+            Path::new(&prof.root),
+            &run.service,
+            Some(step),
+        )
+        .await?;
+    }
     if prof.kind != Kind::Build
         && prof.launch == Launch::Direct
         && prof.classpath.is_empty()
         && instance.compile.unwrap_or(prof.compile)
     {
-        compile_ms = compile(ctx, r, prof, Path::new(&prof.root), &run.service).await?;
+        compile_ms = compile(ctx, r, prof, Path::new(&prof.root), &run.service, None).await?;
     }
     let gate = r.gate.lock().await;
     let prev_ports = lock(&run.st).ports.clone();

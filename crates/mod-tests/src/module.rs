@@ -114,6 +114,9 @@ struct RunParams {
     /// See which lines the tests run.
     #[serde(default)]
     coverage: bool,
+    /// Look only at these packages or classes (`com.shop.*`); all when empty.
+    #[serde(default)]
+    cover: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -325,9 +328,15 @@ impl TestsModule {
             let jdk = java_home
                 .clone()
                 .ok_or_else(|| fail("coverage needs a JDK, and none was found"))?;
-            let c =
-                crate::coverage_commands::prepare(ctx, &self.covered, &project, &tests, &work, jdk)
-                    .await?;
+            let c = crate::coverage_commands::prepare(
+                ctx,
+                &self.covered,
+                &project,
+                (&tests, &p.cover),
+                &work,
+                jdk,
+            )
+            .await?;
             // First, so that options of one's own win.
             vm_args.splice(0..0, c.vm_args.iter().cloned());
             Some(c)

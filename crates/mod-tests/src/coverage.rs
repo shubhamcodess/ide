@@ -161,6 +161,7 @@ fn reached<'p>(project: &'p Project, tests: &[Selector]) -> Vec<&'p mod_build::m
 pub fn keep_sources(
     project: &Project,
     tests: &[Selector],
+    only: &[String],
     store: &Store,
 ) -> Result<Vec<Source>, TestError> {
     if store.0.exists() {
@@ -183,13 +184,18 @@ pub fn keep_sources(
                 if !had.insert(path.clone()) {
                     return;
                 }
+                let package = package_of(&String::from_utf8_lossy(&bytes));
+                let name = f.file_stem().unwrap_or_default().to_string_lossy();
+                if !wanted(only, &package, &name) {
+                    return;
+                }
                 let to = kept.join(out.len().to_string());
                 if let Err(e) = std::fs::write(&to, &bytes) {
                     failed.get_or_insert(io(&to)(e));
                 }
                 out.push(Source {
                     path,
-                    package: package_of(&String::from_utf8_lossy(&bytes)),
+                    package,
                     module: m.name.clone(),
                 });
             });
@@ -199,6 +205,17 @@ pub fn keep_sources(
         Some(e) => Err(e),
         None => Ok(out),
     }
+}
+
+/// Whether a class is among `only`: a class by its name, or all below `com.shop.*`.
+fn wanted(only: &[String], package: &str, class: &str) -> bool {
+    let name = format!("{package}/{class}").replace('/', ".");
+    let name = name.trim_start_matches('.');
+    only.is_empty()
+        || only.iter().any(|o| {
+            o.strip_suffix('*')
+                .map_or(name == o, |start| name.starts_with(start))
+        })
 }
 
 /// What the agent looks at: the project's packages, no libraries. Empty for
@@ -828,6 +845,16 @@ mod tests {
         ];
         assert_eq!(includes(&s), ["com.corp.shop.*", "com.corp.shopping.*"]);
         assert!(includes(&[src("A.java", "")]).is_empty());
+    }
+
+    #[test]
+    fn only_the_wanted_classes_are_looked_at() {
+        let only = ["com.shop.*".to_owned(), "org.x.One".to_owned()];
+        assert!(wanted(&only, "com/shop/pay", "Card"));
+        assert!(wanted(&only, "org/x", "One"));
+        assert!(!wanted(&only, "org/x", "Two"));
+        assert!(!wanted(&only, "com/shopping", "Bag"));
+        assert!(wanted(&[], "", "Main"));
     }
 
     #[test]

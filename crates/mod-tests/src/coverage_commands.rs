@@ -80,7 +80,7 @@ pub(crate) async fn prepare(
     ctx: &ModuleContext,
     covered: &Covered,
     project: &mod_build::Project,
-    tests: &[Selector],
+    (tests, cover): (&[Selector], &[String]),
     work: &Path,
     jdk: PathBuf,
 ) -> Result<Prepared, PluginError> {
@@ -104,7 +104,8 @@ pub(crate) async fn prepare(
     };
     let store = Store(work.join("coverage"));
     let (p, t, s) = (project.clone(), tests.to_vec(), store.clone());
-    let sources = blocking(move || coverage::keep_sources(&p, &t, &s)).await?;
+    let only = cover.to_vec();
+    let sources = blocking(move || coverage::keep_sources(&p, &t, &only, &s)).await?;
     if sources.is_empty() {
         return Err(fail("no sources were found to look at coverage for"));
     }

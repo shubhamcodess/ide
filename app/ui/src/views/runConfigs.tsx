@@ -12,10 +12,12 @@ import { inFolder, setViewProps, ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { openPicker } from "../core/palette";
+import { locked, savePref } from "../core/prefs";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import {
-  type Candidate,
+  alive,
+  buildProfile,
   type Config,
   candidates,
   configs,
@@ -30,102 +32,93 @@ import {
   refreshRuns,
   repoHere,
   repoName,
+  runningOf,
   saveProfile,
   start,
   startCovered,
 } from "../core/running";
+import {
+  loadTemplates,
+  SORTS,
+  type Sort,
+  shelves,
+  sortOf,
+  TEMPLATES,
+  templateOf,
+  templates,
+  withTemplate,
+} from "../core/runOptions";
 import { keep, varsOf } from "../core/startValues";
 import { has } from "../core/wild";
-import type { Var } from "../editor/envText";
 import { copyText } from "../editor/gitActions";
+import { line, words } from "../editor/words";
 import { Icon } from "../kit/icons";
-import { Combo, type Option, Select } from "../kit/Select";
-import { EnvEditor } from "./envEditor";
+import { type Option, Select } from "../kit/Select";
+import { askName } from "./newFile";
 import type { ViewProps } from "./registry";
+import { type Around, type EditForm, type Form, RunForm } from "./runForm";
 import { SharedValues } from "./sharedValues";
 import { StartValuesOf } from "./startValues";
-
-/** Splits a command line as a shell does, with both kinds of quotes. */
-export function words(line: string): string[] {
-  const out: string[] = [];
-  let word = "";
-  let open = false;
-  let quote = "";
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i] ?? "";
-    if (quote) {
-      if (c === quote) quote = "";
-      else if (c === "\\" && quote === '"' && /["\\]/.test(line[i + 1] ?? "")) word += line[++i];
-      else word += c;
-    } else if (c === '"' || c === "'") {
-      quote = c;
-      open = true;
-    } else if (/\s/.test(c)) {
-      if (open || word) out.push(word);
-      word = "";
-      open = false;
-    } else word += c;
-  }
-  if (open || word) out.push(word);
-  return out;
-}
-export const line = (list: string[]) =>
-  list
-    .map((w) =>
-      w && !/[\s"'\\]/.test(w)
-        ? w
-        : /^[^"\\]*$/.test(w)
-          ? `"${w}"`
-          : `"${w.replace(/["\\]/g, "\\$&")}"`,
-    )
-    .join(" ");
+import "./runConfigs.css";
 
 const ACTIVE = "spring.profiles.active";
 
-/** Options people look up again and again. */
-const OPTIONS: [string, string][] = [
-  ["-Xmx1g", "At most 1 GB of heap"],
-  ["-Duser.timezone=UTC", "Time zone"],
-  ["-Dfile.encoding=UTF-8", "Text encoding (before Java 18)"],
-  ["-ea", "Assertions on"],
-  ["-XX:+UseZGC", "Collector with very short pauses"],
-  ["-Xlog:gc", "Tell of every garbage collection"],
-  ["-XX:+HeapDumpOnOutOfMemoryError", "Heap dump when memory runs out"],
-  ["-Djavax.net.debug=ssl:handshake", "Show TLS handshakes"],
-  ["-Djava.net.preferIPv4Stack=true", "IPv4 only"],
-  ["-Ddebug=true", "Why Spring Boot configured what it did"],
-];
-
-interface Form {
-  before: string;
-  run: string;
-  profile: Profile;
-  args: string;
-  vm: string;
-  vars: Var[];
-  active: string;
-  port: string;
-  after: string;
-}
-const formOf = (p: Profile, run: string): Form => ({
-  before: run ? p.name : "",
+const blank = { was: "", run: "", template: false };
+export const formOf = (p: Profile, run: string): Form => ({
+  ...blank,
+  was: run ? p.name : "",
   run,
   profile: p,
   args: line(p.args),
-  // One on each line: that is how they are read and compared.
-  vm: [
+  vm: line([
     ...p.vm_args,
     ...Object.entries(p.props)
       .filter(([k]) => k !== ACTIVE)
       .map(([k, v]) => `-D${k}=${v}`),
-  ]
-    .map((o) => line([o]))
-    .join("\n"),
+  ]),
+  goals: line(p.goals ?? []),
+  before: (p.before ?? []).map(line).join("\n"),
   vars: varsOf(p.env, p.secret_env),
   active: p.props[ACTIVE] ?? "",
   port: String(p.ports.find((x) => x.name === "http")?.fixed ?? ""),
   after: p.depends_on.join(", "),
+  cover: (p.cover ?? []).join(", "),
 });
+/** The profile that a form stands for; the environment is put in when it is kept. */
+export function profileFrom(f: Form): Profile {
+  const p: Profile = structuredClone(unwrap(f.profile));
+  const list = (v: string) =>
+    v
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+  p.name = p.name.trim();
+  p.args = words(f.args);
+  p.vm_args = words(f.vm);
+  p.props = f.active.trim() ? { [ACTIVE]: f.active.trim() } : {};
+  p.goals = p.kind === "build" ? words(f.goals) : [];
+  p.before = f.before
+    .split("\n")
+    .map(words)
+    .filter((w) => w.length);
+  p.cover = list(f.cover);
+  p.depends_on = list(f.after);
+  if (p.kind !== "tests" && p.kind !== "build") {
+    const others = p.ports.filter((x) => x.name !== "http");
+    const port = Number(f.port);
+    if (f.port && !(Number.isInteger(port) && port > 0 && port < 65536))
+      throw new Error("The port is a number from 1 to 65535.");
+    p.ports =
+      p.kind === "spring_boot" || f.port
+        ? [f.port ? { name: "http", fixed: port } : { name: "http", own: true }, ...others]
+        : others;
+  }
+  for (const k of ["main", "module", "method", "cwd", "folder"] as const)
+    p[k] = p[k]?.trim() || null;
+  return p;
+}
+
+const NONE = { main: "", kind: "main" as const, file: "", line: 0, suggested_name: "" };
 
 /** Where a value is in the keychain: small letters only, as every key there. */
 const secretKey = (run: string, name: string) =>
@@ -142,6 +135,14 @@ export function RunConfigs(props: ViewProps) {
   const [dirty, setDirty] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
+  /** Fields asked for in "Modify options", which are empty still. */
+  const [asked, setAsked] = createSignal<string[]>([]);
+  /** The setting is a file of the repository, too: whether it is to be, and what it says. */
+  const [inRepo, setInRepo] = createSignal(false);
+  const [theirs, setTheirs] = createSignal<{ file: string; toml: string; other: boolean } | null>(
+    null,
+  );
+  const [closed, setClosed] = createSignal<string[]>([]);
   const [offers, setOffers] = createSignal<{ title: string; from: string }[]>([]);
   void refreshRuns().catch((e) => setError(message(e)));
   const [jdks, setJdks] = createSignal<{ version: string; major: number; vendor?: string }[]>([]);
@@ -149,11 +150,6 @@ export function RunConfigs(props: ViewProps) {
     .then((r) => setJdks(r.jdks))
     .catch(() => undefined);
   /** What the repository has to choose from, read once for each. */
-  interface Around {
-    candidates: Candidate[];
-    profiles: string[];
-    env_files: string[];
-  }
   const [around, { refetch: lookAgain }] = createRead(
     () => root() || null,
     (r) => call<Around>("run.detect", { root: r }, 60_000),
@@ -184,6 +180,77 @@ export function RunConfigs(props: ViewProps) {
     ];
   };
 
+  const fileOf = (name: string) => `.run/${name}.run.toml`;
+  /** Whether the repository has this setting, and says the same. */
+  const lookAtFile = async (run: string, name: string) => {
+    const at = root();
+    const file = fileOf(name);
+    const [f, mine] = await Promise.all([
+      call<{ text: string }>("file.read", { root: at, path: file }).catch(() => null),
+      call<{ toml: string }>("run.profile.export", { run }).catch(() => null),
+    ]);
+    if (form.at?.run !== run) return;
+    setInRepo(!!f);
+    setTheirs(f && { file, toml: f.text, other: !!mine && f.text.trim() !== mine.toml.trim() });
+  };
+  const writeFile = async (run: string, name: string) => {
+    const { toml } = await call<{ toml: string }>("run.profile.export", { run });
+    const at = { root: root(), path: fileOf(name), text: toml };
+    const there = await call("file.info", { root: at.root, path: at.path }).catch(() => null);
+    await call(there ? "file.write" : "file.create", at);
+  };
+  /** Takes what the repository says; secrets stay as they are here. */
+  const takeTheirs = async () => {
+    const f = form.at;
+    const t = theirs();
+    if (!f?.run || !t) return;
+    try {
+      const { secret_env } = f.profile;
+      const r = await call<{ run: string }>("run.profile.import", {
+        toml: t.toml,
+        root: root(),
+        ws: f.profile.ws ?? "",
+        overwrite: true,
+      });
+      const p = await profileOf(r);
+      const c = await saveProfile({ ...p, secret_env: { ...secret_env, ...p.secret_env } });
+      setForm("at", formOf(await profileOf(c), c.run));
+      setDirty(false);
+      await lookAtFile(c.run, c.name);
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  const openTemplate = async (kind: Sort) => {
+    if (!(await leave())) return;
+    const p = withTemplate({ ...profileFor(root(), NONE), kind, name: "" });
+    setForm("at", { ...formOf(p, ""), template: true });
+    setDirty(false);
+    setError("");
+    setAsked([]);
+    if (shared()) go("");
+  };
+  const templateMenu = (e: MouseEvent) => {
+    const { left, bottom } = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openContextMenu(left, bottom + 4, [
+      { label: "New ones begin with", heading: true },
+      ...SORTS.map((x) => ({
+        label: x.label,
+        icon: x.icon,
+        meta: templates()[x.id] ? "changed" : undefined,
+        run: () => void openTemplate(x.id),
+      })),
+    ]);
+  };
+  const saveTemplate = async (f: Form) => {
+    const p = profileFrom(f);
+    p.env = Object.fromEntries(f.vars.filter((v) => v.name).map((v) => [v.name, v.value]));
+    const next = { ...templates(), [sortOf(p.kind)]: templateOf(p) };
+    if (!(await savePref(TEMPLATES, next))) return;
+    loadTemplates(next);
+    setDirty(false);
+  };
+
   const go = (run: string, at = root(), show = "") =>
     setViewProps(props.view.id, { root: at, run, show, shared: "", group: "" });
   const openShared = async (folder: string) => {
@@ -211,7 +278,8 @@ export function RunConfigs(props: ViewProps) {
 
   createEffect(
     on([root, chosen, () => configsOf(root()).length], async ([r, run]) => {
-      if (form.at?.run === run && run) return;
+      // While one is saved the list changes under it: what is open stays open.
+      if (busy() || (form.at?.run === run && run)) return;
       if (!run) {
         const first = pickedFor(r);
         if (first && !form.at) go(first.run);
@@ -223,6 +291,10 @@ export function RunConfigs(props: ViewProps) {
         setForm("at", formOf(p, run));
         setDirty(false);
         setError("");
+        setAsked([]);
+        setInRepo(false);
+        setTheirs(null);
+        void lookAtFile(run, p.name);
       } catch (e) {
         setForm("at", null);
         setError(message(e));
@@ -244,7 +316,7 @@ export function RunConfigs(props: ViewProps) {
     return offers().filter((o) => !have.has(freeName(o.title, o.title)));
   });
 
-  const edit = <K extends keyof Form>(key: K, value: Form[K]) => {
+  const edit: EditForm = (key, value) => {
     setForm("at", key as never, value as never);
     setDirty(true);
   };
@@ -256,16 +328,19 @@ export function RunConfigs(props: ViewProps) {
   const save = async (): Promise<Config | null> => {
     const f = form.at;
     if (!f) return null;
+    // Of this setting; what is read meanwhile may belong to another.
+    const shareIt = inRepo();
+    const old = f.run ? theirs()?.file : undefined;
     setBusy(true);
     setError("");
     try {
-      const p: Profile = structuredClone(unwrap(f.profile));
-      p.name = p.name.trim();
-      if (f.before !== p.name && configs().some((c) => c.name === p.name))
+      if (f.template) {
+        await saveTemplate(f);
+        return null;
+      }
+      const p = profileFrom(f);
+      if (f.was !== p.name && configs().some((c) => c.name === p.name))
         throw new Error(`${p.name} is taken by another run setting.`);
-      p.args = words(f.args);
-      p.vm_args = words(f.vm);
-      p.props = f.active.trim() ? { [ACTIVE]: f.active.trim() } : {};
       // A new value has the key of this setting: a copy must not change the other's.
       const kept = await keep(
         f.vars.map((v) => (v.value ? { ...v, kept: "" } : v)),
@@ -273,33 +348,19 @@ export function RunConfigs(props: ViewProps) {
       );
       p.env = kept.plain;
       p.secret_env = kept.secret;
-      if (p.kind !== "tests") {
-        const others = p.ports.filter((x) => x.name !== "http");
-        const port = Number(f.port);
-        if (f.port && !(Number.isInteger(port) && port > 0 && port < 65536))
-          throw new Error("The port is a number from 1 to 65535.");
-        p.ports =
-          p.kind === "spring_boot" || f.port
-            ? [f.port ? { name: "http", fixed: port } : { name: "http", own: true }, ...others]
-            : others;
-      }
-      p.depends_on = f.after
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean);
-      p.main = p.main?.trim() || null;
-      p.module = p.module?.trim() || null;
-      p.method = p.method?.trim() || null;
-      p.cwd = p.cwd?.trim() || null;
       const c = await saveProfile(p);
       // A new name is a new setting: the old one goes, and its place is kept.
-      if (f.before && f.before !== p.name) {
-        await renamedIn(f.before, p.name);
+      if (f.was && f.was !== p.name) {
+        await renamedIn(f.was, p.name);
         await call("run.profile.remove", { run: f.run });
         await refreshRuns();
       }
+      if (old && (!shareIt || old !== fileOf(p.name)))
+        await call("file.delete", { root: c.root, path: old });
+      if (shareIt) await writeFile(c.run, p.name);
       setForm("at", formOf(await profileOf(c), c.run));
       setDirty(false);
+      void lookAtFile(c.run, c.name);
       setVersion((n) => n + 1);
       go(c.run, c.root);
       return c;
@@ -310,6 +371,25 @@ export function RunConfigs(props: ViewProps) {
       setBusy(false);
     }
   };
+  /** As it was when it was last kept. */
+  const revert = async () => {
+    const f = form.at;
+    if (!f) return;
+    setError("");
+    setAsked([]);
+    if (f.template) {
+      setDirty(false);
+      return openTemplate(sortOf(f.profile.kind));
+    }
+    if (!f.run) {
+      setForm("at", null);
+      setDirty(false);
+      return go(configsOf(root())[0]?.run ?? "");
+    }
+    setForm("at", formOf(await profileOf({ run: f.run }), f.run));
+    setDirty(false);
+    setInRepo(!!theirs());
+  };
   const run = async (debug: boolean) => {
     const f = form.at;
     const c = dirty() ? await save() : configs().find((x) => x.run === f?.run);
@@ -317,15 +397,18 @@ export function RunConfigs(props: ViewProps) {
   };
   const add = async (p: Profile) => {
     if (!(await leave())) return;
+    if (shared()) go("");
     setForm("at", formOf(p, ""));
     setDirty(true);
     setError("");
+    setAsked([]);
+    setInRepo(false);
+    setTheirs(null);
   };
   const addMenu = async (e: MouseEvent) => {
     const { left, bottom } = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const r = root();
     const found = await candidates(r).catch(() => []);
-    const empty = { main: "", kind: "main" as const, file: "", line: 0, suggested_name: "" };
     openContextMenu(left, bottom + 4, [
       { label: "Applications found here", heading: true },
       ...found.map((c) => ({
@@ -335,21 +418,35 @@ export function RunConfigs(props: ViewProps) {
       })),
       {
         label: "Another class…",
-        run: () => void add({ ...profileFor(r, empty), name: freeName("application") }),
+        run: () => void add({ ...profileFor(r, NONE), name: freeName("application") }),
       },
       "-",
       {
         label: "One test or test class",
-        run: () => void add({ ...profileFor(r, empty), kind: "tests", name: freeName("test") }),
+        run: () =>
+          void add(withTemplate({ ...profileFor(r, NONE), kind: "tests", name: freeName("test") })),
       },
       {
         label: "For every test of this repository",
         run: () =>
-          void add({
-            ...profileFor(r, empty),
-            kind: "tests",
-            name: freeName(`${repoName(r)}-tests`),
-          }),
+          void add(
+            withTemplate({
+              ...profileFor(r, NONE),
+              kind: "tests",
+              name: freeName(`${repoName(r)}-tests`),
+            }),
+          ),
+      },
+      "-",
+      {
+        label: "Goals or tasks of Maven or Gradle",
+        icon: "hammer",
+        run: () =>
+          void add(
+            withTemplate(
+              buildProfile({ name: freeName(`${repoName(r)}-build`), root: r, goals: [] }),
+            ),
+          ),
       },
     ]);
   };
@@ -365,8 +462,8 @@ export function RunConfigs(props: ViewProps) {
     if (!f) return;
     if (f.run) {
       const yes = await askConfirm({
-        title: `Delete ${f.before}?`,
-        body: "The run setting is taken away. An application it started goes on.",
+        title: `Delete ${f.was}?`,
+        body: `The run setting is taken away. An application it started goes on.${theirs() ? ` ${theirs()?.file} stays in the repository.` : ""}`,
         action: "Delete",
       });
       if (!yes) return;
@@ -376,28 +473,6 @@ export function RunConfigs(props: ViewProps) {
     setForm("at", null);
     setDirty(false);
     go(configsOf(root())[0]?.run ?? "");
-  };
-  const share = async () => {
-    const f = form.at;
-    if (!f?.run) return;
-    try {
-      const r = await call<{ toml: string; file_name: string }>("run.profile.export", {
-        run: f.run,
-      });
-      const path = `.run/${r.file_name}`;
-      const there = await call<{ hash?: string } | null>("file.info", {
-        root: root(),
-        path,
-      }).catch(() => null);
-      if (there) throw new Error(`${path} is there already. Delete it to write it again.`);
-      await call("file.create", { root: root(), path, text: r.toml });
-      notify({
-        kind: "success",
-        text: `${path} was written, without the secrets. Commit it to share it.`,
-      });
-    } catch (e) {
-      setError(message(e));
-    }
   };
   const command = async () => {
     const f = form.at;
@@ -434,12 +509,6 @@ export function RunConfigs(props: ViewProps) {
         disabled: !c || dirty() || f?.profile.kind === "tests",
         reason: "Save it first",
         run: () => void command(),
-      },
-      {
-        label: "Share as a file of the repository",
-        disabled: !c || dirty(),
-        reason: "Save it first",
-        run: () => void share(),
       },
       "-",
       { label: f?.run ? "Delete…" : "Discard", danger: true, run: () => void remove() },
@@ -498,34 +567,84 @@ export function RunConfigs(props: ViewProps) {
       </div>
     </div>
   );
-  const Text = (p: {
-    label: string;
-    value: string;
-    set: (v: string) => void;
-    place?: string;
-    hint?: string;
-  }) => (
-    <Row label={p.label} hint={p.hint}>
-      <input
-        class="input mono"
-        value={p.value}
-        placeholder={p.place}
-        aria-label={p.label}
-        spellcheck={false}
-        onInput={(e) => p.set(e.currentTarget.value)}
-      />
-    </Row>
-  );
-
-  const Check = (p: { on: boolean; set: (v: boolean) => void; label: string; hint?: string }) => (
-    <label class="run-check">
-      <input type="checkbox" checked={p.on} onChange={(e) => p.set(e.currentTarget.checked)} />
-      <span>{p.label}</span>
-      <Show when={p.hint}>
-        <span class="meta">{p.hint}</span>
-      </Show>
-    </label>
-  );
+  /** To a folder of the list, from the menu of a row. */
+  const moveTo = async (c: Config, folder: string | null) => {
+    try {
+      await saveProfile({ ...(await profileOf(c)), folder });
+      if (form.at?.run === c.run) setForm("at", "profile", "folder", folder);
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  const rowMenu = (e: MouseEvent, c: Config) => {
+    e.preventDefault();
+    const folders = [...new Set(configs().flatMap((x) => (x.folder ? [x.folder] : [])))].sort();
+    openContextMenu(e.clientX, e.clientY, [
+      { label: "Run", icon: "play", run: () => void start(c) },
+      ...(c.kind === "build"
+        ? []
+        : [{ label: "Debug", icon: "bug" as const, run: () => void start(c, true) }]),
+      "-",
+      { label: "Use in the top bar", run: () => pick(c) },
+      {
+        label: "Copy this setting",
+        icon: "copy",
+        run: async () => void add({ ...(await profileOf(c)), name: freeName(c.name) }),
+      },
+      "-",
+      { label: "Folder", heading: true },
+      ...folders.map((f) => ({
+        label: f,
+        checked: c.folder === f,
+        run: () => void moveTo(c, c.folder === f ? null : f),
+      })),
+      {
+        label: "New folder…",
+        run: () => askName("Folder for run settings", "", "Move to", (n) => moveTo(c, n)),
+      },
+    ]);
+  };
+  const open = async (c: Config) => {
+    if (form.at?.run === c.run && !shared()) return;
+    if (!(await leave())) return;
+    setDirty(false);
+    if (form.at?.run !== c.run) setForm("at", null);
+    go(c.run, c.root, values() ? "values" : "");
+  };
+  const toggle = (id: string) =>
+    setClosed((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
+  const Line = (p: { c: Config; deep: boolean }) => {
+    const on = () => form.at?.run === p.c.run && !shared();
+    return (
+      <button
+        type="button"
+        role="option"
+        aria-selected={on()}
+        class="row rs-row"
+        classList={{ on: on(), deep: p.deep }}
+        onClick={() => void open(p.c)}
+        onContextMenu={(e) => rowMenu(e, p.c)}
+      >
+        <span class="truncate grow">{p.c.name}</span>
+        <Show when={on() && dirty()}>
+          <span class="rs-dot changed" title="Not saved yet" />
+        </Show>
+        <Show when={alive(runningOf(p.c))}>
+          <span class="rs-dot" title="Running" />
+        </Show>
+      </button>
+    );
+  };
+  /** Up and down go through the rows, as in every list. */
+  const arrows = (e: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("button.row")];
+    const at = rows.indexOf(document.activeElement as HTMLElement);
+    const next = rows[at + (e.key === "ArrowDown" ? 1 : -1)];
+    if (!next) return;
+    e.preventDefault();
+    next.focus();
+  };
 
   return (
     <div class="run-configs">
@@ -536,6 +655,8 @@ export function RunConfigs(props: ViewProps) {
             <span class="truncate">{repoName(root()) || "Choose a repository"}</span>
             <Icon name="chevron" size={12} />
           </button>
+        </div>
+        <div class="rs-tools">
           <button
             type="button"
             class="icon-btn"
@@ -545,6 +666,31 @@ export function RunConfigs(props: ViewProps) {
             onClick={(e) => void addMenu(e)}
           >
             <Icon name="plus" size={14} />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Copy"
+            aria-label="Copy this run setting"
+            disabled={!form.at?.run || !!shared()}
+            onClick={copy}
+          >
+            <Icon name="copy" size={14} />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Delete"
+            aria-label="Delete this run setting"
+            disabled={!form.at?.run || !!shared()}
+            onClick={() => void remove()}
+          >
+            <Icon name="trash" size={14} />
+          </button>
+          <span class="grow" />
+          <button type="button" class="btn ghost sm" onClick={templateMenu}>
+            Templates
+            <Icon name="chevron" size={11} />
           </button>
         </div>
         <Show when={root()}>
@@ -559,33 +705,71 @@ export function RunConfigs(props: ViewProps) {
             <span class="truncate grow">Shared values</span>
           </button>
         </Show>
-        <div class="scroll" role="listbox" aria-label="Run settings">
-          <For each={configsOf(root())}>
-            {(c) => (
-              <button
-                type="button"
-                role="option"
-                aria-selected={form.at?.run === c.run && !shared()}
-                class="row"
-                classList={{ on: form.at?.run === c.run && !shared() }}
-                onClick={async () => {
-                  if (form.at?.run === c.run && !shared()) return;
-                  if (!(await leave())) return;
-                  setDirty(false);
-                  if (form.at?.run !== c.run) setForm("at", null);
-                  go(c.run, c.root, values() ? "values" : "");
-                }}
-              >
-                <Icon
-                  name={c.kind === "tests" ? "flask" : c.kind === "spring_boot" ? "bean" : "play"}
-                  size={13}
-                />
-                <span class="truncate grow">{c.name}</span>
-                <Show when={pickedFor(root())?.run === c.run}>
-                  <span class="meta">top bar</span>
-                </Show>
-              </button>
+        <div
+          class="scroll"
+          role="listbox"
+          aria-label="Run settings"
+          tabindex={-1}
+          onKeyDown={arrows}
+        >
+          <Show when={form.at && !form.at.run && !form.at.template && !shared() && form.at}>
+            {(f) => (
+              <div class="row rs-row rs-new on" role="option" aria-selected="true" tabindex={-1}>
+                <span class="truncate grow">{f().profile.name || "New"}</span>
+                <span class="meta">new</span>
+              </div>
             )}
+          </Show>
+          <For each={SORTS}>
+            {(sort) => {
+              const mine = () => configsOf(root()).filter((c) => sortOf(c.kind) === sort.id);
+              return (
+                <Show when={mine().length}>
+                  <button
+                    type="button"
+                    class="row rs-sort"
+                    aria-expanded={!closed().includes(sort.id)}
+                    onClick={() => toggle(sort.id)}
+                  >
+                    <Icon
+                      name="chevron"
+                      size={11}
+                      class={closed().includes(sort.id) ? "rs-shut" : undefined}
+                    />
+                    <Icon name={sort.icon} size={13} />
+                    <span class="truncate grow">{sort.label}</span>
+                    <span class="meta">{mine().length}</span>
+                  </button>
+                  <Show when={!closed().includes(sort.id)}>
+                    <For each={shelves(mine())}>
+                      {(shelf) => {
+                        const id = `${sort.id}/${shelf.folder}`;
+                        return (
+                          <>
+                            <Show when={shelf.folder}>
+                              <button
+                                type="button"
+                                class="row rs-row"
+                                aria-expanded={!closed().includes(id)}
+                                onClick={() => toggle(id)}
+                              >
+                                <Icon name="folder" size={13} />
+                                <span class="truncate grow">{shelf.folder}</span>
+                              </button>
+                            </Show>
+                            <Show when={!shelf.folder || !closed().includes(id)}>
+                              <For each={shelf.items}>
+                                {(c) => <Line c={c} deep={!!shelf.folder} />}
+                              </For>
+                            </Show>
+                          </>
+                        );
+                      }}
+                    </For>
+                  </Show>
+                </Show>
+              );
+            }}
           </For>
           <Show when={offered().length}>
             <div class="run-offers">
@@ -666,43 +850,112 @@ export function RunConfigs(props: ViewProps) {
       >
         {(f) => {
           const p = () => f().profile;
-          const tests = () => p().kind === "tests";
+          const plain = () => p().kind === "tests" || p().kind === "build" || f().template;
+          const badName = () =>
+            !f().template && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p().name.trim());
           return (
             <form
-              class="run-form"
+              class="run-form rs"
               onSubmit={(e) => {
                 e.preventDefault();
                 void save();
               }}
+              onKeyDown={(e) => {
+                if (e.altKey && e.code === "KeyM") {
+                  e.preventDefault();
+                  e.currentTarget.querySelector<HTMLElement>("[data-modify]")?.click();
+                }
+              }}
             >
-              <Show when={f().run && !tests()}>
-                <div class="run-form-head">
-                  <fieldset class="segmented" aria-label="What is shown">
-                    <button
-                      type="button"
-                      class="btn sm"
-                      classList={{ on: !values() }}
-                      aria-pressed={!values()}
-                      onClick={() => go(f().run)}
-                    >
-                      Settings
-                    </button>
-                    <button
-                      type="button"
-                      class="btn sm"
-                      classList={{ on: values() }}
-                      aria-pressed={values()}
-                      onClick={() => go(f().run, root(), "values")}
-                    >
-                      What it starts with
-                    </button>
-                  </fieldset>
+              <header class="rs-top">
+                <Show
+                  when={!f().template}
+                  fallback={
+                    <div class="grow">
+                      <h2>New settings: {SORTS.find((x) => x.id === sortOf(p().kind))?.label}</h2>
+                      <p class="meta">
+                        {locked().includes(TEMPLATES)
+                          ? "Set by your organisation."
+                          : "What is said here is filled in when one is added. Those that are there stay as they are."}
+                      </p>
+                    </div>
+                  }
+                >
+                  <label class="rs-name">
+                    <span class="rs-label">Name</span>
+                    <input
+                      class="input"
+                      value={p().name}
+                      aria-label="Name"
+                      aria-invalid={badName()}
+                      spellcheck={false}
+                      onInput={(e) => field("name", e.currentTarget.value)}
+                    />
+                  </label>
+                  <label
+                    class="run-check"
+                    title={`Kept as ${fileOf(p().name)}, without the secrets. Commit it to share it.`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={inRepo()}
+                      onChange={(e) => {
+                        setInRepo(e.currentTarget.checked);
+                        setDirty(true);
+                      }}
+                    />
+                    <span>Keep in the repository</span>
+                  </label>
+                </Show>
+              </header>
+              <Show when={badName() && p().name}>
+                <p class="rs-note bad">A name has letters, digits, dots and dashes; no spaces.</p>
+              </Show>
+              <Show when={theirs()?.other && !dirty()}>
+                <div class="rs-note">
+                  <span class="grow">{theirs()?.file} says something else.</span>
+                  <button type="button" class="btn sm" onClick={() => void takeTheirs()}>
+                    Take it over
+                  </button>
+                  <button
+                    type="button"
+                    class="btn ghost sm"
+                    onClick={() =>
+                      void writeFile(f().run, p().name)
+                        .then(() => lookAtFile(f().run, p().name))
+                        .catch((e) => setError(message(e)))
+                    }
+                  >
+                    Write mine
+                  </button>
+                </div>
+              </Show>
+              <Show when={f().run && !plain()}>
+                <div class="git-tabs rs-tabs" role="tablist" aria-label="What is shown">
+                  <button
+                    type="button"
+                    role="tab"
+                    classList={{ on: !values() }}
+                    aria-selected={!values()}
+                    onClick={() => go(f().run)}
+                  >
+                    Settings
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    classList={{ on: values() }}
+                    aria-selected={values()}
+                    onClick={() => go(f().run, root(), "values")}
+                  >
+                    What it starts with
+                  </button>
                   <Show when={values() && dirty()}>
                     <span class="meta">Without what is not saved yet</span>
                   </Show>
                 </div>
               </Show>
-              <Show when={values() && !tests() && configs().find((c) => c.run === f().run)}>
+              <Show when={values() && !plain() && configs().find((c) => c.run === f().run)}>
                 {(c) => (
                   <StartValuesOf
                     config={c()}
@@ -713,236 +966,70 @@ export function RunConfigs(props: ViewProps) {
                   />
                 )}
               </Show>
-              <Show when={!values() || tests() || !f().run}>
-                <div class="scroll org-form">
-                  <h3>{tests() ? "Tests" : "Application"}</h3>
-                  <Text
-                    label="Name"
-                    value={p().name}
-                    set={(v) => field("name", v)}
-                    hint={
-                      /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p().name)
-                        ? undefined
-                        : "Letters, digits, dots, dashes; no spaces."
-                    }
-                  />
-                  <Row label={tests() ? "Test class" : "Main class"}>
-                    <Combo
-                      label={tests() ? "Test class" : "Main class"}
-                      value={p().main ?? ""}
-                      place={tests() ? "Empty: every test" : "com.example.Application"}
-                      onInput={(v) => {
-                        field("main", v);
-                        const c = around()?.candidates.find((x) => x.main === v);
-                        if (c?.module && !tests()) field("module", c.module);
-                      }}
-                      options={async () => {
-                        if (!tests()) {
-                          await lookAgain();
-                          return (around()?.candidates ?? []).map((c) => ({
-                            value: c.main,
-                            label: c.main.split(".").pop() ?? c.main,
-                            meta: c.main.split(".").slice(0, -1).join("."),
-                          }));
-                        }
-                        const d = await call<{ modules: { classes: { id: string }[] }[] }>(
-                          "test.discover",
-                          { path: root() },
-                          120_000,
-                        ).catch(() => null);
-                        return (d?.modules ?? [])
-                          .flatMap((m) => m.classes)
-                          .map((c) => ({
-                            value: c.id,
-                            label: c.id.split(".").pop() ?? c.id,
-                            meta: c.id.split(".").slice(0, -1).join("."),
-                          }));
-                      }}
-                    />
-                  </Row>
-                  <Show when={tests()}>
-                    <Text
-                      label="Method"
-                      value={p().method ?? ""}
-                      place="Empty: the whole class"
-                      set={(v) => field("method", v)}
-                    />
-                  </Show>
-                  <Row label="Module">
-                    <Combo
-                      label="Module"
-                      value={p().module ?? ""}
-                      place="The module of the class"
-                      onInput={(v) => field("module", v)}
-                      options={() =>
-                        [
-                          ...new Set(
-                            (around()?.candidates ?? []).flatMap((c) =>
-                              c.module ? [c.module] : [],
-                            ),
-                          ),
-                        ].map((m) => ({ value: m, label: m }))
-                      }
-                    />
-                  </Row>
-                  <Show when={p().kind === "spring_boot"}>
-                    <Row label="Profiles">
-                      <Combo
-                        label="Profiles"
-                        many
-                        value={f().active}
-                        place="local,dev"
-                        onInput={(v) => edit("active", v)}
-                        options={() =>
-                          (around()?.profiles ?? []).map((x) => ({ value: x, label: x }))
-                        }
-                      />
-                    </Row>
-                  </Show>
-                  <Show when={!tests()}>
-                    <Text
-                      label="Port"
-                      value={f().port}
-                      place="As the application says"
-                      set={(v) => edit("port", v)}
-                    />
-                    <Text
-                      label="Arguments"
-                      value={f().args}
-                      set={(v) => edit("args", v)}
-                      place="--name=value other"
-                    />
-                  </Show>
-                  <h3>Java</h3>
-                  <Show when={!tests()}>
-                    <Row label="Version">
-                      <Select
-                        label="Java"
-                        value={p().runtime ?? ""}
-                        options={javas()}
-                        onChange={(v) => field("runtime", v || null)}
-                      />
-                    </Row>
-                  </Show>
-                  <Row label="JVM options">
-                    <textarea
-                      class="input mono run-vm"
-                      aria-label="JVM options"
-                      spellcheck={false}
-                      rows={Math.min(10, Math.max(2, f().vm.split("\n").length))}
-                      placeholder={"-Xmx1g\n-Dname=value"}
-                      value={f().vm}
-                      onInput={(e) => edit("vm", e.currentTarget.value)}
-                    />
-                    <button
-                      type="button"
-                      class="btn ghost sm"
-                      onClick={(e) => {
-                        const r = e.currentTarget.getBoundingClientRect();
-                        const have = words(f().vm);
-                        openContextMenu(
-                          r.left,
-                          r.bottom + 3,
-                          OPTIONS.map(([o, what]) => ({
-                            label: what,
-                            meta: o,
-                            checked: have.includes(o),
-                            run: () =>
-                              edit(
-                                "vm",
-                                (have.includes(o) ? have.filter((x) => x !== o) : [...have, o])
-                                  .map((x) => line([x]))
-                                  .join("\n"),
-                              ),
-                          })),
-                        );
-                      }}
-                    >
-                      Common options…
-                    </button>
-                  </Row>
-                  <h3>Environment</h3>
-                  <EnvEditor
-                    vars={f().vars}
+              <Show when={!values() || plain() || !f().run}>
+                <div class="scroll rs-body">
+                  <RunForm
+                    form={f()}
                     root={root()}
-                    files={around()?.env_files ?? []}
-                    secrets={!tests()}
-                    set={(v) => edit("vars", v)}
-                    change={(i, change) => {
+                    javas={javas()}
+                    around={around()}
+                    lookAgain={lookAgain}
+                    asked={asked()}
+                    ask={(id, on) => setAsked((l) => (on ? [...l, id] : l.filter((x) => x !== id)))}
+                    edit={edit}
+                    field={field}
+                    changeVar={(i, change) => {
                       setForm("at", "vars", i, change);
                       setDirty(true);
                     }}
                   />
-                  <p class="meta">
-                    {tests()
-                      ? "Tests take no secrets: what is here is kept with the setting."
-                      : "With the key on, a value goes to this computer's keychain and is not shown again."}
-                  </p>
-                  <Show when={!tests()}>
-                    <h3>Start</h3>
-                    <Text
-                      label="Folder"
-                      value={p().cwd ?? ""}
-                      place="The module's folder"
-                      set={(v) => field("cwd", v)}
-                    />
-                    <Row label="Start before">
-                      <Combo
-                        label="Start before"
-                        many
-                        value={f().after}
-                        place="Other run settings that must run first"
-                        onInput={(v) => edit("after", v)}
-                        options={() =>
-                          configs()
-                            .filter((c) => c.name !== p().name && c.kind !== "tests")
-                            .map((c) => ({ value: c.name, label: c.name, meta: repoName(c.root) }))
-                        }
-                      />
-                    </Row>
-                    <Row label="">
-                      <Check
-                        on={p().compile}
-                        set={(v) => field("compile", v)}
-                        label="Build before it starts"
-                      />
-                      <Check
-                        on={p().dev_profile}
-                        set={(v) => field("dev_profile", v)}
-                        label="Use less memory and start faster"
-                        hint="Off: exactly as in production"
-                      />
-                      <Check
-                        on={p().launch === "build_tool"}
-                        set={(v) => field("launch", v ? "build_tool" : "direct")}
-                        label="Start through Maven or Gradle"
-                      />
-                    </Row>
-                  </Show>
                 </div>
               </Show>
               <Show when={error()}>
                 <pre class="run-failure selectable">{error()}</pre>
               </Show>
               <footer class="run-form-end">
-                <button type="submit" class="btn primary" disabled={busy() || !dirty()}>
-                  Save
-                </button>
-                <button type="button" class="btn" disabled={busy()} onClick={() => void run(false)}>
-                  <Icon name="play" size={13} class="go" /> Run
-                </button>
-                <button type="button" class="btn" disabled={busy()} onClick={() => void run(true)}>
-                  <Icon name="bug" size={13} class="go" /> Debug
-                </button>
-                <span class="meta grow">{dirty() ? "Not saved yet" : ""}</span>
+                <Show when={!f().template}>
+                  <button
+                    type="button"
+                    class="btn"
+                    disabled={busy()}
+                    onClick={() => void run(false)}
+                  >
+                    <Icon name="play" size={13} class="go" /> Run
+                  </button>
+                  <Show when={p().kind !== "build"}>
+                    <button
+                      type="button"
+                      class="btn"
+                      disabled={busy()}
+                      onClick={() => void run(true)}
+                    >
+                      <Icon name="bug" size={13} class="go" /> Debug
+                    </button>
+                  </Show>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    title="More"
+                    aria-label="More"
+                    onClick={moreMenu}
+                  >
+                    <Icon name="more" size={14} />
+                  </button>
+                </Show>
+                <span class="grow" />
+                <Show when={dirty()}>
+                  <button type="button" class="btn ghost" disabled={busy()} onClick={revert}>
+                    {f().run || f().template ? "Revert" : "Discard"}
+                  </button>
+                </Show>
                 <button
-                  type="button"
-                  class="icon-btn"
-                  title="More"
-                  aria-label="More"
-                  onClick={moreMenu}
+                  type="submit"
+                  class="btn primary"
+                  disabled={busy() || !dirty() || (f().template && locked().includes(TEMPLATES))}
                 >
-                  <Icon name="more" size={14} />
+                  Save
                 </button>
               </footer>
             </form>

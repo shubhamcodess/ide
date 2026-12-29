@@ -15,6 +15,7 @@ import { type Binding, overrides, type PresetId, preset, setKeymap } from "./key
 import { notify } from "./notify";
 import { type Own, ownFrom, setOwn } from "./ownTemplates";
 import { call } from "./rpc";
+import { loadTemplates, TEMPLATES } from "./runOptions";
 import { loadBar } from "./statusBar";
 import { loadTools } from "./tools";
 
@@ -47,6 +48,7 @@ export async function loadPrefs() {
     loadTools(read(s.effective, "ui.tools"));
     loadSync(read(s.effective, "git.sync.minutes"), read(s.effective, "git.sync.way"));
     loadFileView(read(s.effective, VIEW_KEY));
+    loadTemplates(read(s.effective, TEMPLATES));
     loadBar(read(s.effective, "ui.status_bar"));
     setOwn(ownFrom(read(s.effective, "editor.templates")));
     loadBookmarks(read(s.effective, "editor.bookmarks"));

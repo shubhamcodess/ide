@@ -187,6 +187,24 @@ pub struct Profile {
     /// Service group it belongs to, for group-level layers and starts.
     #[serde(default)]
     pub group: Option<String>,
+    /// Folder it is shown in, in the list of run settings.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// Goals or tasks run one after the other before it is built and started.
+    #[serde(default)]
+    pub before: Vec<Vec<String>>,
+    /// Test classes and what they need are on the class path, too.
+    #[serde(default)]
+    pub test_classpath: bool,
+    /// So are libraries that only the compiler sees ("provided", `compileOnly`).
+    #[serde(default)]
+    pub provided: bool,
+    /// The run window stays as it is when this starts.
+    #[serde(default)]
+    pub quiet: bool,
+    /// For tests with coverage: only these packages or classes (`com.shop.*`).
+    #[serde(default)]
+    pub cover: Vec<String>,
 }
 
 const NAME_CHARS: &str = "letters, digits, '.', '_' and '-'";
@@ -203,6 +221,32 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 impl Profile {
+    /// With the places filled in that differ from computer to computer.
+    #[must_use]
+    pub fn filled(&self, root: &std::path::Path, module: Option<&str>) -> Self {
+        let dir = module.map_or_else(|| root.to_path_buf(), |m| root.join(m));
+        let home = std::env::home_dir().unwrap_or_default();
+        let at = [
+            ("$PROJECT_DIR$", root.to_string_lossy()),
+            ("$MODULE_DIR$", dir.to_string_lossy()),
+            ("$USER_HOME$", home.to_string_lossy()),
+        ];
+        let fill = |s: &mut String| {
+            if s.contains('$') {
+                for (name, value) in &at {
+                    *s = s.replace(name, value);
+                }
+            }
+        };
+        let mut p = self.clone();
+        p.args.iter_mut().for_each(fill);
+        p.vm_args.iter_mut().for_each(fill);
+        p.env.values_mut().for_each(fill);
+        p.props.values_mut().for_each(fill);
+        p.cwd.iter_mut().for_each(fill);
+        p
+    }
+
     /// Checks the fields that would make a launch fail late.
     ///
     /// # Errors
@@ -606,5 +650,30 @@ mod tests {
         assert_eq!(props["a"], "2");
         assert_eq!(props["url"], "x=y");
         assert_eq!(props["flag"], "on");
+    }
+
+    #[test]
+    fn places_are_filled_in() {
+        let p = Profile {
+            args: vec!["--conf=$MODULE_DIR$/a.yml".into(), "$5".into()],
+            cwd: Some("$PROJECT_DIR$".into()),
+            ..Profile::default()
+        };
+        let f = p.filled(std::path::Path::new("/w/shop"), Some("app"));
+        assert_eq!(f.args, ["--conf=/w/shop/app/a.yml", "$5"]);
+        assert_eq!(f.cwd.as_deref(), Some("/w/shop"));
+    }
+
+    #[test]
+    fn steps_before_survive_the_shared_file() {
+        let p = Profile {
+            name: "a".into(),
+            root: ".".into(),
+            main: Some("x.A".into()),
+            before: vec![vec!["generate-sources".into(), "-Pdev".into()]],
+            env: [("K".to_owned(), "v".to_owned())].into(),
+            ..Profile::default()
+        };
+        assert_eq!(Profile::from_toml(&p.to_toml().unwrap()).unwrap(), p);
     }
 }

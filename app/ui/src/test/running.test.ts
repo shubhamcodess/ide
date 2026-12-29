@@ -4,7 +4,7 @@ import { differs, frameName, meant, sayValue } from "../editor/debug";
 import { asText, fromText, joined, KEPT, pastedVars } from "../editor/envText";
 import { valuesBeside } from "../editor/runGutter";
 import { verdictsOf } from "../editor/testing";
-import { line, words } from "../views/runConfigs";
+import { line, words } from "../editor/words";
 
 const result = (method: string, outcome: TestResult["outcome"]): TestResult => ({
   class: "a.BillTest",

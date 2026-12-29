@@ -1,0 +1,171 @@
+/* Run settings: a tree of them, and one form for every kind. */
+.rs-tools {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.run-configs-list .rs-sort {
+  color: var(--c-fg-2);
+}
+.run-configs-list .rs-sort .rs-shut {
+  transform: rotate(-90deg);
+}
+.run-configs-list .rs-row {
+  padding-left: 38px;
+}
+.run-configs-list .rs-new {
+  padding-left: var(--sp-5);
+}
+.run-configs-list .run-pick {
+  justify-content: flex-start;
+}
+.run-configs-list .rs-row.deep {
+  padding-left: 58px;
+}
+.rs-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--c-ok);
+}
+.rs-dot.changed {
+  background: var(--c-fg-3);
+}
+.rs-top {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-6);
+  max-width: calc(760px + 2 * var(--sp-6));
+  padding: var(--sp-5) var(--sp-6) var(--sp-4);
+}
+.rs-top h2 {
+  margin: 0;
+  font-size: var(--fs-3);
+  font-weight: var(--w-title);
+}
+.rs-top > .run-check {
+  flex: none;
+}
+.rs-name {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.rs-name .input {
+  flex: 1;
+  min-width: 0;
+}
+.rs-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  max-width: 760px;
+  margin: 0 var(--sp-6) var(--sp-3);
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+}
+.rs-tabs {
+  flex: none;
+  padding-inline: calc(var(--sp-6) - var(--sp-3));
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.rs-body {
+  flex: 1;
+  padding: var(--sp-2) var(--sp-6) var(--sp-6);
+}
+.rs-body > * {
+  max-width: 760px;
+}
+.rs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--control-h);
+  margin: var(--sp-4) 0 var(--sp-2);
+}
+.run-form .rs-head h3 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.rs-field {
+  display: flex;
+  padding: 3px 0;
+}
+.rs-label {
+  flex: none;
+  width: 124px;
+  line-height: var(--control-h);
+  color: var(--c-fg-2);
+}
+.rs-value {
+  flex: 1;
+  min-width: 0;
+}
+.rs-value > .input,
+.rs-value .select {
+  width: 100%;
+}
+.rs-value > .rs-short {
+  width: 120px;
+}
+.rs-value > .run-check {
+  min-height: var(--control-h);
+}
+.rs-words {
+  position: relative;
+}
+.rs-words .input {
+  width: 100%;
+  padding-right: 54px;
+}
+.rs-in {
+  position: absolute;
+  top: 0;
+  right: 3px;
+  display: flex;
+  align-items: center;
+  height: var(--control-h);
+}
+.rs-in .icon-btn {
+  width: 22px;
+  height: 22px;
+}
+.rs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+  min-height: var(--control-h);
+}
+.rs-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 22px;
+  padding: 0 var(--sp-1) 0 var(--sp-3);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius-control);
+  background: var(--c-panel);
+  font-size: var(--fs-2);
+}
+.rs-chip button {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--c-fg-3);
+}
+.rs-chip button:hover {
+  background: var(--c-accent-soft);
+  color: var(--c-fg);
+}

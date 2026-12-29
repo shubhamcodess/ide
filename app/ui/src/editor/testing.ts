@@ -138,6 +138,7 @@ export async function runTests(
         tests: picks,
         debug,
         coverage: cover,
+        cover: cover ? (o?.cover ?? []) : [],
         vm_args: o?.vm_args ?? [],
         env: o?.env ?? {},
       },
