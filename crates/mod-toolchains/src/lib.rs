@@ -111,6 +111,8 @@ pub enum Fit {
     Compatible,
     /// The repository states nothing: `JAVA_HOME`, else the newest JDK.
     Default,
+    /// The person chose it.
+    Chosen,
     /// Nothing installed fits.
     Missing,
 }
@@ -188,6 +190,40 @@ pub fn choose(jdks: &[Jdk], reqs: Vec<Requirement>) -> Choice {
         fit,
         requirements: reqs,
     }
+}
+
+/// Setting: the JDK a person chose for a repository, by its folder.
+pub const PROJECT_JDK: &str = "project.jdk";
+
+/// The home of the JDK that was chosen for `root`, if one was.
+#[must_use]
+pub fn pinned(ctx: &ModuleContext, root: &Path) -> Option<PathBuf> {
+    let all = ctx.setting(PROJECT_JDK)?;
+    all[root.to_string_lossy().as_ref()]
+        .as_str()
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The JDK for a repository: the one that was chosen for it, else the one that
+/// fits what its files ask for.
+#[must_use]
+pub fn for_repo(ctx: &ModuleContext, jdks: &[Jdk], root: &Path) -> Choice {
+    let mut out = choose(jdks, requirements(root));
+    if let Some(home) = pinned(ctx, root) {
+        let jdk = jdks
+            .iter()
+            .find(|j| j.home == home)
+            .cloned()
+            .or_else(|| jdk::read_home(&home));
+        out.fit = if jdk.is_some() {
+            Fit::Chosen
+        } else {
+            Fit::Missing
+        };
+        out.jdk = jdk;
+    }
+    out
 }
 
 fn fail(msg: impl Into<String>) -> PluginError {
@@ -384,8 +420,7 @@ impl Module for ToolchainsModule {
                     return Err(fail(format!("{} is not a directory", r.path.display())));
                 }
                 let jdks = self.jdks(ctx, r.refresh);
-                serde_json::to_value(choose(&jdks, requirements(&r.path)))
-                    .map_err(|e| fail(e.to_string()))
+                serde_json::to_value(for_repo(ctx, &jdks, &r.path)).map_err(|e| fail(e.to_string()))
             }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }

@@ -191,12 +191,7 @@ pub fn write_shadow(
         "  <classpathentry kind=\"con\" path=\"org.eclipse.jdt.launching.JRE_CONTAINER\"/>\n",
     );
     let lib = |out: &mut String, p: &Path, test: bool| {
-        let sources = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_suffix(".jar"))
-            .map(|stem| p.with_file_name(format!("{stem}-sources.jar")))
-            .filter(|s| s.is_file());
+        let sources = mod_build::local::sources_of(p);
         let mut entry = format!(
             "  <classpathentry kind=\"lib\" path=\"{}\"",
             xml_escape(&slash(p))

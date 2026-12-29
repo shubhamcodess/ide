@@ -90,6 +90,7 @@ import {
 } from "../kit/theme";
 import { McpPage } from "./agentMcp";
 import { AgentsPage } from "./agentsPage";
+import { BuildPage } from "./buildPrefs";
 import { HooksPage } from "./hooksPage";
 import { KeysPage } from "./keys";
 import { PluginsPage } from "./pluginsPage";
@@ -173,6 +174,7 @@ const SECTIONS = [
   "Keymap",
   "Accounts",
   "Git",
+  "Build tools",
   "HTTP requests",
   "Security",
   "Advanced",
@@ -779,6 +781,7 @@ export function Settings() {
       "Accounts",
       "Agent plugins",
       "Agents",
+      "Build tools",
       "Hooks",
       "Instructions",
       "MCP servers",
@@ -838,6 +841,9 @@ export function Settings() {
           </Show>
           <Show when={section() === "Agents" && !query()}>
             <AgentsPage locked={isLocked} read={effective} again={() => void refetch()} />
+          </Show>
+          <Show when={section() === "Build tools" && !query()}>
+            <BuildPage locked={isLocked} read={effective} again={() => void refetch()} />
           </Show>
           <Show when={section() === "Voice" && !query()}>
             <VoicePage locked={isLocked} read={effective} again={() => void refetch()} />

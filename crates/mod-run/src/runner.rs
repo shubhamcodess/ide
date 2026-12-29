@@ -962,6 +962,9 @@ struct StartParams {
     target: Target,
     #[serde(flatten)]
     instance: Instance,
+    /// One that is not kept: what to start, in place of a name.
+    #[serde(default)]
+    profile: Option<Box<Profile>>,
     /// Start even when over the memory budget.
     #[serde(default)]
     force: bool,
@@ -1172,9 +1175,10 @@ async fn compile(
     root: &Path,
     service: &str,
 ) -> R<Option<u64>> {
-    let Ok(Some(project)) = mod_build::read(root) else {
+    let Ok(Some(mut project)) = mod_build::read(root) else {
         return Ok(None);
     };
+    project.options = mod_build::Options::of(ctx, root, project.tool);
     let (program, mut args) =
         mod_build::classpath::tool_launcher(&project).map_err(|e| fail(e.to_string()))?;
     match project.tool {
@@ -1195,12 +1199,13 @@ async fn compile(
         }
     }
     let mut env = BTreeMap::new();
-    if let Some(j) = mod_toolchains::choose(r.jdks(ctx), mod_toolchains::requirements(root)).jdk {
+    if let Some(j) = mod_toolchains::for_repo(ctx, r.jdks(ctx), root).jdk {
         env.insert(
             "JAVA_HOME".to_owned(),
             j.home.to_string_lossy().into_owned(),
         );
     }
+    project.options.env(project.tool, &mut env);
     let res = ctx
         .run_job(JobSpec {
             name: compile_job(service),
@@ -1288,6 +1293,63 @@ allprojects {
 }
 "#;
 
+/// Waits until a build is done. One that fails is an error: nobody starts on it.
+async fn wait_done(run: &Run) -> R<u64> {
+    loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let st = lock(&run.st);
+        if st.status.alive() {
+            continue;
+        }
+        return match &st.exit {
+            Some(e) if e.code == Some(0) => Ok(now_ms().saturating_sub(st.started_ms)),
+            _ => Err(fail(format!(
+                "the build `{}` failed; see its output",
+                run.name
+            ))),
+        };
+    }
+}
+
+/// What Maven or Gradle is told for a build of one module or all.
+fn goals(project: &mod_build::Project, prof: &Profile) -> Vec<String> {
+    let own = prof.goals.iter().filter(|g| !g.trim().is_empty());
+    match project.tool {
+        mod_build::Tool::Maven => {
+            let mut out = vec!["-B".to_owned()];
+            let dir = module_dir(Some(project), prof.module.as_deref());
+            if let Some(d) = dir.filter(|d| !d.is_empty()) {
+                out.extend(["-pl".to_owned(), d]);
+                // A phase needs the modules before it; a goal of a plugin is for this one.
+                let phases = own.clone().filter(|g| !g.starts_with('-'));
+                if phases.clone().count() > 0 && phases.clone().all(|g| !g.contains(':')) {
+                    out.push("-am".to_owned());
+                }
+            }
+            out.extend(own.cloned());
+            out
+        }
+        mod_build::Tool::Gradle => {
+            let mut out = vec!["--console=plain".to_owned()];
+            let module = prof.module.as_deref().filter(|m| *m != ":");
+            // What follows such an option is its value, not a task.
+            let mut value = false;
+            for g in own {
+                let task = !value && !g.starts_with('-') && !g.contains(':');
+                value = matches!(
+                    g.as_str(),
+                    "--tests" | "-x" | "--exclude-task" | "-p" | "-I" | "-b" | "-g"
+                );
+                match module {
+                    Some(m) if task => out.push(format!("{m}:{g}")),
+                    _ => out.push(g.clone()),
+                }
+            }
+            out
+        }
+    }
+}
+
 /// The build tool's run task, for profiles that cannot launch directly.
 fn build_tool_command(
     ctx: &ModuleContext,
@@ -1297,12 +1359,18 @@ fn build_tool_command(
     jvm: &[String],
     args: &[String],
 ) -> R<(PathBuf, Vec<String>, BTreeMap<String, String>)> {
-    let project = mod_build::read(root)
+    let mut project = mod_build::read(root)
         .map_err(|e| fail(e.to_string()))?
         .ok_or_else(|| fail("no Maven or Gradle build here"))?;
+    project.options = mod_build::Options::of(ctx, root, project.tool);
     let (program, mut a) =
         mod_build::classpath::tool_launcher(&project).map_err(|e| fail(e.to_string()))?;
     let mut env = BTreeMap::new();
+    if prof.kind == Kind::Build {
+        project.options.env(project.tool, &mut env);
+        a.extend(goals(&project, prof));
+        return Ok((program, a, env));
+    }
     match project.tool {
         mod_build::Tool::Maven => {
             a.push("-B".to_owned());
@@ -1375,7 +1443,10 @@ async fn prepare(
     let service = service_of(&key);
     let root = dir(&prof.root)?;
     let mut notes = Vec::new();
-    let (jdk, jdk_reason) = jvm::runtime(prof, r.jdks(ctx), &root).ok_or_else(|| {
+    let (jdk, jdk_reason) = jvm::runtime(prof, r.jdks(ctx), &root, || {
+        mod_toolchains::for_repo(ctx, r.jdks(ctx), &root).jdk
+    })
+    .ok_or_else(|| {
         fail("no JDK found for this profile; install one with toolchains.install or set `runtime`")
     })?;
     let physical = physical_mb();
@@ -1415,7 +1486,8 @@ async fn prepare(
     }
     let (env, props) = values(&eff, false);
     let (_, shown_props) = values(&eff, true);
-    let debug_port = if instance.debug {
+    let builds = prof.kind == Kind::Build;
+    let debug_port = if instance.debug && !builds {
         if dry_run {
             Some(0)
         } else {
@@ -1435,7 +1507,11 @@ async fn prepare(
     } else {
         None
     };
-    let mut flags = jvm::dev_flags(prof, jdk.major, physical);
+    let mut flags = if builds {
+        Vec::new()
+    } else {
+        jvm::dev_flags(prof, jdk.major, physical)
+    };
     let crac_dir = if prof.launch == Launch::Direct
         && jvm::crac_capable(&jdk)
         && ctx.setting("run.crac").and_then(|v| v.as_bool()) != Some(false)
@@ -1473,7 +1549,12 @@ async fn prepare(
         Some(c) => root.join(c),
         None => root.clone(),
     };
-    let (program, real, shown) = match prof.launch {
+    let launch = if builds {
+        Launch::BuildTool
+    } else {
+        prof.launch
+    };
+    let (program, real, shown) = match launch {
         Launch::Direct => {
             let main = prof
                 .main
@@ -1499,7 +1580,7 @@ async fn prepare(
             (jvm::java_bin(&jdk.home), real, shown)
         }
         Launch::BuildTool => {
-            projected += BUILD_TOOL_MB;
+            projected = if builds { 0 } else { projected } + BUILD_TOOL_MB;
             let jvm_opts = |p: &BTreeMap<String, String>| {
                 let mut v = flags.clone();
                 v.extend(vm_args.iter().cloned());
@@ -1511,7 +1592,9 @@ async fn prepare(
             let (_, shown, _) =
                 build_tool_command(ctx, prof, &root, &service, &jvm_opts(&shown_props), &args)?;
             process_env.extend(extra_env);
-            notes.push("launched through the build tool: freeze is a stop, and the heap numbers are the build tool's".to_owned());
+            if !builds {
+                notes.push("launched through the build tool: freeze is a stop, and the heap numbers are the build tool's".to_owned());
+            }
             (program, real, shown)
         }
     };
@@ -1885,7 +1968,8 @@ async fn start_one(
         }
     }
     let mut compile_ms = None;
-    if prof.launch == Launch::Direct
+    if prof.kind != Kind::Build
+        && prof.launch == Launch::Direct
         && prof.classpath.is_empty()
         && instance.compile.unwrap_or(prof.compile)
     {
@@ -1946,7 +2030,9 @@ async fn start_one(
             return Err(e);
         }
     };
-    let ready_ms = if wait {
+    let ready_ms = if wait && prof.kind == Kind::Build {
+        Some(wait_done(&run).await?)
+    } else if wait {
         Some(wait_ready(&run, prof, &prep.ports, first_line).await?)
     } else {
         None
@@ -2048,7 +2134,13 @@ async fn within(ctx: &ModuleContext, ws: &str, prof: &mut Profile, group: Option
 }
 
 async fn start_with_deps(r: &Runner, ctx: &ModuleContext, s: &StartParams) -> R<Value> {
-    let (ws, mut prof) = resolve(ctx, &s.target).await?;
+    let (ws, mut prof) = match &s.profile {
+        Some(p) => {
+            p.validate().map_err(fail)?;
+            (p.ws.clone().unwrap_or_default(), (**p).clone())
+        }
+        None => resolve(ctx, &s.target).await?,
+    };
     let order = start_order(ctx, &ws, prof.clone()).await?;
     let group = s.group.as_deref();
     within(ctx, &ws, &mut prof, group).await?;
@@ -2489,6 +2581,9 @@ fn list(r: &Runner, ctx: &ModuleContext) -> Value {
                 "idle_min": (last > 0).then(|| now.saturating_sub(last) / 60_000),
                 "java": st.java,
                 "kind": st.profile.kind,
+                "root": st.profile.root,
+                "module": st.profile.module,
+                "goals": st.profile.goals,
                 "launch": st.profile.launch,
                 "dev_profile": st.profile.dev_profile,
                 "frozen_with": st.frozen_with,

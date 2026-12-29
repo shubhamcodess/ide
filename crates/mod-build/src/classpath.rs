@@ -118,28 +118,34 @@ fn launcher(
 /// # Errors
 /// No wrapper and no build tool on `PATH`.
 pub fn tool_launcher(project: &Project) -> Result<(PathBuf, Vec<String>), BuildError> {
-    let (program, mut args) = match project.tool {
-        Tool::Maven => launcher(
-            &project.root,
-            "mvnw",
-            "mvnw.cmd",
-            if cfg!(windows) {
-                &["mvn.cmd", "mvn.bat"]
-            } else {
-                &["mvn"]
-            },
-        ),
-        Tool::Gradle => launcher(
-            &project.root,
-            "gradlew",
-            "gradlew.bat",
-            if cfg!(windows) {
-                &["gradle.bat", "gradle.cmd"]
-            } else {
-                &["gradle"]
-            },
-        ),
+    let own = &project.options;
+    let (program, mut args) = if let Some(p) = &own.program {
+        Ok((p.clone(), Vec::new()))
+    } else {
+        match project.tool {
+            Tool::Maven => launcher(
+                &project.root,
+                "mvnw",
+                "mvnw.cmd",
+                if cfg!(windows) {
+                    &["mvn.cmd", "mvn.bat"]
+                } else {
+                    &["mvn"]
+                },
+            ),
+            Tool::Gradle => launcher(
+                &project.root,
+                "gradlew",
+                "gradlew.bat",
+                if cfg!(windows) {
+                    &["gradle.bat", "gradle.cmd"]
+                } else {
+                    &["gradle"]
+                },
+            ),
+        }
     }?;
+    args.extend(own.args.iter().cloned());
     // Kotlin compiles in a process that all builds of the computer share.
     // It would belong to the job that starts it, and be stopped with it while
     // another job compiles.
@@ -291,6 +297,7 @@ pub fn plan(
     if let Some(h) = java_home {
         env.insert("JAVA_HOME".to_owned(), h.to_string_lossy().into_owned());
     }
+    project.options.env(project.tool, &mut env);
     Ok((
         JobSpec {
             name: name.to_owned(),

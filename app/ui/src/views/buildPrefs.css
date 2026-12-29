@@ -1,0 +1,11 @@
+.agents-line > .input.build-pref {
+  flex: 0 1 150px;
+  min-width: 90px;
+}
+.agents-line > .input.build-pref.wide {
+  flex-basis: 300px;
+  min-width: 110px;
+}
+.agents-line:has(.build-pref) > .grow {
+  flex: 1 0 170px;
+}

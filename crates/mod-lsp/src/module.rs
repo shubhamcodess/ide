@@ -1025,7 +1025,7 @@ impl Inner {
             .data_dir("cache")
             .ok_or_else(|| fail("the host has no cache directory"))?;
         let jdks = self.jdks();
-        let repo_jdk = mod_toolchains::choose(&jdks, mod_toolchains::requirements(root)).jdk;
+        let repo_jdk = mod_toolchains::for_repo(ctx, &jdks, root).jdk;
         let wanted = mod_toolchains::requirements(root).first().map(|r| r.major);
         let mut project = mod_build::read(root)
             .map_err(|e| fail(e.to_string()))?
@@ -1224,7 +1224,7 @@ impl Inner {
         let wants = mod_toolchains::requirements(root);
         let wanted = wants.first().map(|r| r.major);
         // Any JDK is better than none: without one even `String` of Java is unknown.
-        let platform = mod_toolchains::choose(&jdks, wants)
+        let platform = mod_toolchains::for_repo(ctx, &jdks, root)
             .jdk
             .or_else(|| {
                 jdks.iter()
@@ -1612,6 +1612,7 @@ pub fn bare_project(root: &Path) -> mod_build::Project {
         build_files: Vec::new(),
         fingerprint: String::new(),
         notes: vec![note.to_owned()],
+        options: mod_build::Options::default(),
     }
 }
 

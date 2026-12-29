@@ -104,6 +104,13 @@ export const GROUPS: ToolGroup[] = [
     tools: ["spring"],
   },
   {
+    id: "build",
+    title: "Maven and Gradle",
+    icon: "hammer",
+    place: { side: "right", group: "top" },
+    tools: ["build"],
+  },
+  {
     id: "database",
     title: "Database",
     icon: "database",

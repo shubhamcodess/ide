@@ -252,12 +252,7 @@ pub(crate) fn libraries(
 
 fn library(jar: &Path) -> Value {
     let mut roots = vec![json!({ "path": jar })];
-    let sources = jar
-        .file_name()
-        .and_then(|n| n.to_str())
-        .and_then(|n| n.strip_suffix(".jar"))
-        .map(|stem| jar.with_file_name(format!("{stem}-sources.jar")))
-        .filter(|s| s.is_file());
+    let sources = mod_build::local::sources_of(jar);
     if let Some(s) = sources {
         roots.push(json!({ "path": s, "type": "SOURCES" }));
     }
@@ -499,6 +494,7 @@ mod tests {
             build_files: Vec::new(),
             fingerprint: String::new(),
             notes: Vec::new(),
+            options: mod_build::Options::default(),
         };
         let dir = t.path().join("cache");
         let p = Platform {
@@ -573,6 +569,7 @@ mod tests {
                 build_files: vec![file.to_owned()],
                 fingerprint: String::new(),
                 notes: Vec::new(),
+                options: mod_build::Options::default(),
             })
             .into_iter()
             .map(|p| (p.kind, p.options.join(" ")))

@@ -19,7 +19,7 @@ export interface PortSpec {
   fixed?: number | null;
   own?: boolean;
 }
-export type Kind = "main" | "spring_boot" | "kafka_streams" | "tests" | "group";
+export type Kind = "main" | "spring_boot" | "kafka_streams" | "tests" | "build" | "group";
 /** Everything a run setting holds (`run.profile.get`). */
 export interface Profile {
   name: string;
@@ -30,6 +30,8 @@ export interface Profile {
   main?: string | null;
   method?: string | null;
   launch: "direct" | "build_tool";
+  /** Of a build: phases, goals or tasks with their options. */
+  goals?: string[];
   args: string[];
   vm_args: string[];
   env: Record<string, string>;
@@ -57,6 +59,8 @@ export interface Config {
   method?: string | null;
   module?: string | null;
   group?: string | null;
+  /** A build that is not kept as a setting: what it runs. */
+  goals?: string[];
   /** Tests that were run from the code, not kept as a setting: what to run. */
   tests?: Pick[];
 }
@@ -204,6 +208,19 @@ export interface Governor {
 }
 export const [groups, setGroups] = createSignal<Group[]>([]);
 export const [governor, setGovernor] = createSignal<Governor | null>(null);
+/** A run of Maven or Gradle that is started without being kept as a setting. */
+export const buildProfile = (c: {
+  name: string;
+  ws?: string;
+  root: string;
+  module?: string | null;
+  goals: string[];
+}): Profile => ({
+  ...{ name: c.name, ws: c.ws ?? "", root: c.root, module: c.module ?? null, goals: c.goals },
+  ...{ kind: "build", launch: "build_tool", runtime: "repo", compile: false },
+  ...{ args: [], vm_args: [], env: {}, props: {}, secret_env: {}, secret_props: {} },
+  ...{ dev_profile: false, framework_tuning: false, ports: [], depends_on: [] },
+});
 /** A group as the top bar and its list start it. */
 export const groupConfig = (g: { ws: string; name: string }): Config => ({
   run: `group:${g.ws ? `${g.ws}/` : ""}${g.name}`,
@@ -240,7 +257,7 @@ export function pickedFor(root: string): Config | undefined {
   return (
     all.find((c) => c.run === last) ??
     recentTests().find((c) => c.root === root && c.run === last) ??
-    all.find((c) => c.kind !== "tests") ??
+    all.find((c) => c.kind !== "tests" && c.kind !== "build") ??
     all[0]
   );
 }
@@ -429,7 +446,10 @@ async function endOutside(o: Outside, name: string, force = false): Promise<bool
 }
 
 let hearing = false;
+let asked = 0;
+let heard = 0;
 export async function refreshRuns() {
+  const mine = ++asked;
   if (!hearing) {
     hearing = true;
     void subscribe(["run.", "lsp.debugging"], () => void refreshRuns()).catch(() => {
@@ -444,7 +464,24 @@ export async function refreshRuns() {
       .then((l) => l?.groups ?? [])
       .catch(() => [] as Group[]),
   ]);
-  told = { configs: p.profiles, runs: r.runs };
+  // Answers may come in another order than they were asked for: an older one tells nothing new.
+  if (mine < heard) return;
+  heard = mine;
+  // Builds started from the Maven and Gradle window have no setting; they are listed all the same.
+  const loose = (r.runs as (Running & Config)[]).filter(
+    (x) => x.kind === "build" && x.goals && !p.profiles.some((c) => c.run === x.run),
+  );
+  told = {
+    configs: [
+      ...p.profiles,
+      ...loose.map(
+        ({ run, ws, name, root, module, goals }): Config => ({
+          ...{ run, ws, name, root, module, goals, kind: "build" },
+        }),
+      ),
+    ],
+    runs: r.runs,
+  };
   showAll();
   setGovernor(r.governor ?? null);
   const debugged = r.runs.filter((x) => x.debug_port && alive(x));
@@ -674,7 +711,7 @@ export async function start(
     if (o && !(await endOutside(o, c.name))) return;
     return start(own, debug, force, props, record, forGroup);
   }
-  pick(c);
+  if (!c.goals) pick(c);
   setShownRun(c.run);
   givenUp.delete(c.run);
   delete lastFailure[c.run];
@@ -689,14 +726,15 @@ export async function start(
       if (!was?.outside) await call("run.stop", { run: c.run }, 40_000);
       else if (!(await endOutside(was.outside, c.name))) return;
     }
-    await newLibraries(c.root, c.run);
+    if (c.kind !== "build") await newLibraries(c.root, c.run);
     if (givenUp.has(c.run)) return;
-    tellRun(c.run, "Building");
+    tellRun(c.run, c.kind === "build" ? "Starting" : "Building");
     const ask = () =>
       call<Started>(
         "run.start",
         {
           run: c.run,
+          ...(c.goals ? { profile: buildProfile({ ...c, goals: c.goals }) } : {}),
           debug,
           suspend: debug,
           wait: false,

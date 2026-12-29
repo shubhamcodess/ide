@@ -247,7 +247,7 @@ impl TestsModule {
             );
             mod_toolchains::detect(&probe)
         });
-        mod_toolchains::choose(jdks, mod_toolchains::requirements(root))
+        mod_toolchains::for_repo(ctx, jdks, root)
             .jdk
             .map(|j| j.home)
     }
@@ -266,9 +266,10 @@ impl TestsModule {
 
     async fn run(&self, ctx: &ModuleContext, p: RunParams) -> Result<Value, PluginError> {
         let root = dir(&p.path)?;
-        let project = mod_build::read(&root)
+        let mut project = mod_build::read(&root)
             .map_err(|e| fail(e.to_string()))?
             .ok_or_else(|| fail(format!("{} has no Maven or Gradle build", root.display())))?;
+        project.options = mod_build::Options::of(ctx, &root, project.tool);
         let mut tests = p.tests;
         // A class without its module: find the module, so only it builds.
         if tests

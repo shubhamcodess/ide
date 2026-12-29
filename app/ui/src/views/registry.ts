@@ -282,6 +282,17 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(() => import("./runGroups"), "RunGroups"),
   },
+  build: {
+    title: "Maven and Gradle",
+    icon: "hammer",
+    home: "right",
+    singleton: true,
+    more: [
+      { label: "Run a goal or task…", command: "build.run" },
+      { label: "Load changes", command: "build.load" },
+    ],
+    component: pick(() => import("./build"), "BuildTools"),
+  },
   spring: {
     title: "Spring",
     icon: "bean",

@@ -126,6 +126,9 @@ pub struct Project {
     pub fingerprint: String,
     /// Things read only partly (included builds, `buildSrc`, BOM imports).
     pub notes: Vec<String>,
+    /// How the tool is called; read from the settings by who calls it.
+    #[serde(skip)]
+    pub options: crate::Options,
 }
 
 /// Relative path with `/` separators.

@@ -124,6 +124,18 @@ export const runCommands: Command[] = [
     run: () => void import("./perf").then((p) => p.setInCode(!p.inCode())),
   },
   {
+    id: "build.show",
+    title: "Show Maven and Gradle",
+    category: "Build",
+    run: () => openView("build", { singleton: true, where: "right" }),
+  },
+  {
+    id: "build.run",
+    title: "Run a Maven goal or Gradle task",
+    category: "Build",
+    run: () => void import("./builds").then((b) => b.askGoals()),
+  },
+  {
     id: "holes.show",
     title: "Known security holes of the libraries",
     category: "Build",

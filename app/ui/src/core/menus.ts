@@ -259,6 +259,8 @@ export const MENUS: { label: string; rows: Row[] }[] = [
   {
     label: "Build",
     rows: [
+      ["build.show", "Maven and Gradle", F],
+      ["build.run", "Run a goal or task…", F],
       ["build.load", "Load Maven or Gradle changes", F],
       "-",
       ["build.addDependency", "Add a dependency…", F],

@@ -21,6 +21,7 @@ thiserror.workspace = true
 tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 core-fetch = { workspace = true, features = ["test-server"] }

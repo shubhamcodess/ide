@@ -2435,7 +2435,7 @@ Each screen lists what it shows and the backend it uses. Everything here is a vi
 - ✓ Go to file, symbol in file, line, commands. ○ Search everywhere across files, classes, symbols, actions, settings (⇧⇧ is wired; results need classes and symbols across the workspace), ✓ recent files (⌘E), recent locations (⌘⇧E), ✓ find and replace in files (U2c, 2026-12-19; ○ scopes beyond the workspace and include/exclude, saved searches), go to test / test subject, navigate to next error (F2), last edit location (⌘⇧⌫).
 
 **Project, build and tools**
-- ○ Maven and Gradle views: lifecycle and tasks, run with profiles, dependencies tree, reload project, offline mode, effective POM.
+- ● Maven and Gradle views (ADR-0138): lifecycle and tasks, run with profiles, dependencies tree, reload project, offline mode, effective POM.
 - ✔ Coverage in the gutter (U5).
 - ○ Run configurations and the run/debug toolbar (U5), test runner with tree and rerun failed, database console, Docker/containers, Kafka.
 - ◐ Diff viewer (U2c): HEAD, two files, clipboard. ○ Git (U4): branches widget, commit with partial staging and changelists, diff, blame, history, merge conflict resolver, rebase, stash, cherry-pick, PR review: the full list with its state is §9.5–§9.7.

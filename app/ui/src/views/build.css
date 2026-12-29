@@ -1,0 +1,158 @@
+.build-tools {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.build-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 var(--sp-3);
+  border-bottom: var(--line-w) solid var(--c-line);
+}
+.build-bar .icon-btn.on {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.build-gap {
+  width: var(--line-w);
+  height: 14px;
+  margin: 0 var(--sp-2);
+  background: var(--c-line);
+}
+.build-find {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+  color: var(--c-fg-3);
+}
+.build-find .input {
+  height: 28px;
+  padding: 0 var(--sp-1);
+  border: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.build-tree {
+  padding: var(--sp-1) 0;
+  outline: 0;
+}
+.build-row {
+  gap: var(--sp-2);
+  box-sizing: border-box;
+  width: 100%;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 var(--sp-4) 0 calc(var(--sp-2) + var(--depth) * 14px);
+}
+.build-row.on {
+  background: var(--c-control-hover);
+}
+.build-tree:focus .build-row.on {
+  background: var(--c-accent-soft);
+}
+.build-row.head .build-text {
+  font-weight: 600;
+}
+.build-row.off .build-text {
+  color: var(--c-fg-3);
+  text-decoration: line-through;
+}
+.build-text {
+  flex: 0 1 auto;
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.build-row .meta {
+  color: var(--c-fg-3);
+  flex: 0 1000 auto;
+  min-width: 0;
+}
+.build-row .build-mark {
+  flex: none;
+  margin-left: auto;
+}
+.build-mark.s-warn {
+  color: var(--c-warn);
+}
+.build-mark.s-danger {
+  color: var(--c-danger);
+}
+.build-twisty {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.build-twisty.none {
+  visibility: hidden;
+}
+.build-sign {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+}
+.build-sign.b-goal .icon {
+  color: var(--c-accent);
+}
+.build-sign.b-test .icon {
+  color: var(--c-ok);
+}
+.build-sign.s-danger .icon {
+  color: var(--c-danger);
+}
+.build-tick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: var(--line-w) solid var(--c-line-strong, var(--c-line));
+  border-radius: 3px;
+}
+.build-tick.on {
+  border-color: var(--c-accent);
+  background: var(--c-accent);
+}
+.build-tick.on .icon {
+  color: var(--c-on-accent, #fff);
+}
+.build-tick.quiet {
+  opacity: 0.6;
+}
+.build-live {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--c-ok);
+}
+.build-tools .spins .icon {
+  animation: busy 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .build-tools .spins .icon {
+    animation: none;
+  }
+}
+.build-note {
+  flex: none;
+  margin: 0;
+  padding: var(--sp-2) var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+}

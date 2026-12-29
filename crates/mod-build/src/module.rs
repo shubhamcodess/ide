@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::add::{Add, to_gradle, to_pom};
+use crate::asked::{self, Question};
 use crate::classpath::{self, Classpath};
 use crate::holes;
 use crate::local::{Local, finished};
@@ -27,6 +28,8 @@ pub const COMMANDS: &[&str] = &[
     "build.versions",
     "build.add",
     "build.holes",
+    "build.panel",
+    "build.ask",
 ];
 
 const DEFAULT_TIMEOUT_MS: u64 = 10 * 60 * 1000;
@@ -63,6 +66,31 @@ struct LinksParams {
     workspace: Option<String>,
     #[serde(default)]
     all: bool,
+}
+
+/// With which options the class path was resolved, beside it.
+const OPTIONS: &str = "classpath.options";
+
+#[derive(Debug, Deserialize)]
+struct PanelParams {
+    path: PathBuf,
+}
+
+/// The questions only the build tool can answer (`build.ask`).
+#[derive(Debug, Deserialize)]
+struct AskParams {
+    path: PathBuf,
+    /// `tasks`, `tree`, `effective`, `sources` or `docs` (sources too).
+    what: String,
+    /// Folder of the one module it is about.
+    #[serde(default)]
+    module: Option<String>,
+    /// Asks although an answer is kept.
+    #[serde(default)]
+    refresh: bool,
+    /// Only what is kept; the build tool is not started.
+    #[serde(default)]
+    kept: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,6 +159,8 @@ pub struct BuildModule {
     holes: Arc<holes::Store>,
     /// One resolution at a time for each folder, with what the last one said.
     resolving: Mutex<HashMap<String, Turn>>,
+    /// One question at a time for each folder.
+    asking: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// When a resolution ended and its answer.
@@ -153,6 +183,7 @@ impl BuildModule {
             fetch: OnceLock::new(),
             holes: Arc::default(),
             resolving: Mutex::default(),
+            asking: Mutex::default(),
         }
     }
 
@@ -162,11 +193,11 @@ impl BuildModule {
         Arc::new(Self::with_probe(Probe::from_env()))
     }
 
-    fn java_home(&self, root: &Path) -> Option<PathBuf> {
+    fn java_home(&self, ctx: &ModuleContext, root: &Path) -> Option<PathBuf> {
         let jdks = self
             .jdks
             .get_or_init(|| mod_toolchains::detect(&self.probe));
-        mod_toolchains::choose(jdks, mod_toolchains::requirements(root))
+        mod_toolchains::for_repo(ctx, jdks, root)
             .jdk
             .map(|j| j.home)
     }
@@ -279,6 +310,34 @@ fn byte_at(text: &str, at: usize) -> usize {
 }
 
 /// Reads files off the async runtime.
+/// Puts a whole POM among the files that are only read, and says where it is.
+fn kept_text(
+    ctx: &ModuleContext,
+    root: &Path,
+    module: Option<&str>,
+    text: &str,
+) -> Result<Value, PluginError> {
+    let library = ctx
+        .data_dir("cache")
+        .ok_or_else(|| fail("the host has no cache directory"))?
+        .join("build/library");
+    let of = module
+        .filter(|m| !m.is_empty())
+        .map_or_else(|| root.to_path_buf(), |m| root.join(m));
+    let name = of.file_name().map_or_else(
+        || "project".to_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let path = format!("{name}-{}/effective-pom.xml", key(&of));
+    let file = library.join(&path);
+    let io = |e: std::io::Error| fail(format!("cannot write {}: {e}", file.display()));
+    if let Some(d) = file.parent() {
+        std::fs::create_dir_all(d).map_err(io)?;
+    }
+    std::fs::write(&file, text).map_err(io)?;
+    Ok(json!({ "root": library, "path": path }))
+}
+
 async fn off<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, PluginError> {
     tokio::task::spawn_blocking(f)
         .await
@@ -487,6 +546,8 @@ impl Module for BuildModule {
             "build.versions" => self.versions(ctx, params(p)?).await,
             "build.add" => add(&params(p)?),
             "build.holes" => self.find_holes(ctx, params(p)?).await,
+            "build.panel" => self.panel(ctx, params(p)?).await,
+            "build.ask" => self.ask(ctx, params(p)?).await,
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }
@@ -697,26 +758,131 @@ impl BuildModule {
         Ok(said)
     }
 
+    async fn panel(&self, ctx: &ModuleContext, p: PanelParams) -> Result<Value, PluginError> {
+        let root = dir(&p.path)?;
+        let ctx = ctx.clone();
+        let local = Arc::clone(&self.local);
+        off(move || {
+            let mut project = crate::read(&root)
+                .map_err(err)?
+                .ok_or_else(|| fail(format!("{} has no Maven or Gradle build", root.display())))?;
+            project.options = crate::Options::of(&ctx, &root, project.tool);
+            Ok(asked::still(&project, &local))
+        })
+        .await?
+    }
+
+    async fn ask(&self, ctx: &ModuleContext, p: AskParams) -> Result<Value, PluginError> {
+        let q = match p.what.as_str() {
+            "tasks" => Question::Tasks,
+            "tree" => Question::Tree,
+            "effective" => Question::Effective,
+            "sources" => Question::Sources { docs: false },
+            "docs" => Question::Sources { docs: true },
+            other => return Err(fail(format!("`{other}` is not something to ask a build"))),
+        };
+        let root = dir(&p.path)?;
+        let mut project = crate::read(&root)
+            .map_err(err)?
+            .ok_or_else(|| fail(format!("{} has no Maven or Gradle build", root.display())))?;
+        project.options = crate::Options::of(ctx, &root, project.tool);
+        let java_home = self.java_home(ctx, &root);
+        let work = ctx
+            .data_dir("cache")
+            .ok_or_else(|| fail("the host has no cache directory"))?
+            .join("build")
+            .join(key(&root));
+        let keeps = matches!(q, Question::Tasks | Question::Tree);
+        let file = work.join(format!("{}.json", q.name()));
+        let of = json!([project.fingerprint, project.options.mark(), java_home]);
+        if keeps && !p.refresh {
+            let kept = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+            if let Some(k) = kept
+                && (k["of"] == of || p.kept)
+            {
+                let status = if k["of"] == of { "fresh" } else { "stale" };
+                return Ok(json!({ "status": status, "answer": k["answer"] }));
+            }
+        }
+        if p.kept {
+            return Ok(json!({ "status": "none" }));
+        }
+        let turn = {
+            let mut all = self.asking.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(all.entry(root.clone()).or_default())
+        };
+        let _turn = turn.lock().await;
+        let spec = asked::plan(
+            &project,
+            q,
+            p.module.as_deref(),
+            java_home.as_deref(),
+            &work,
+        )
+        .map_err(err)?;
+        let result = ctx.run_job(spec).await?;
+        let answer = match q {
+            Question::Tasks => json!(asked::tasks(&work)),
+            Question::Tree => json!(asked::trees(&project, &work)),
+            Question::Effective => match asked::effective(&work) {
+                Some(text) => kept_text(ctx, &root, p.module.as_deref(), &text)?,
+                None => Value::Null,
+            },
+            Question::Sources { .. } => Value::Null,
+        };
+        // A part is better than nothing: one broken module does not hide the others.
+        let empty = answer.is_null() || answer.as_object().is_some_and(serde_json::Map::is_empty);
+        if !result.success() && (empty || !keeps) {
+            return Ok(json!({
+                "status": "failed",
+                "reason": if result.timed_out {
+                    "the build tool took too long".to_owned()
+                } else {
+                    classpath::reason(&result.output)
+                        .unwrap_or_else(|| "the build tool failed".to_owned())
+                },
+                "output": result.output,
+            }));
+        }
+        if keeps && result.success() {
+            let text = json!({ "of": of, "answer": answer }).to_string();
+            if let Err(e) = std::fs::write(&file, text) {
+                tracing::warn!(error = %e, "the answer of the build tool was not kept");
+            }
+        }
+        Ok(json!({
+            "status": "asked",
+            "answer": answer,
+            "reason": if result.success() { None } else { classpath::reason(&result.output) },
+        }))
+    }
+
     async fn resolve(
         &self,
         ctx: &ModuleContext,
         cp: ClasspathParams,
     ) -> Result<Value, PluginError> {
         let root = dir(&cp.path)?;
-        let project = crate::read(&root)
+        let mut project = crate::read(&root)
             .map_err(err)?
             .ok_or_else(|| fail(format!("{} has no Maven or Gradle build", root.display())))?;
-        let java_home = self.java_home(&root);
+        project.options = crate::Options::of(ctx, &root, project.tool);
+        let java_home = self.java_home(ctx, &root);
         let cache_root = ctx
             .data_dir("cache")
             .ok_or_else(|| fail("the host has no cache directory"))?;
         let k = key(&root);
         let work = cache_root.join("build").join(&k);
         let file = work.join("classpath.json");
+        let mark = project.options.mark();
         let cached = classpath::load(&file);
         let fresh = cached
             .as_ref()
-            .is_some_and(|c| c.fingerprint == project.fingerprint && c.java_home == java_home);
+            .is_some_and(|c| c.fingerprint == project.fingerprint && c.java_home == java_home)
+            // Another profile or another `settings.xml` is another answer.
+            && std::fs::read_to_string(work.join(OPTIONS)).unwrap_or_default() == mark;
         if (fresh && !cp.force) || !cp.resolve {
             let status = match (&cached, fresh) {
                 (_, true) => "fresh",
@@ -776,6 +942,9 @@ impl BuildModule {
             modules,
         };
         classpath::save(&file, &fresh).map_err(err)?;
+        if let Err(e) = std::fs::write(work.join(OPTIONS), &mark) {
+            tracing::warn!(error = %e, "the options of the build were not kept");
+        }
         Ok(
             json!({ "status": "resolved", "fingerprint": project.fingerprint, "java_home": java_home, "classpath": fresh }),
         )

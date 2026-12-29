@@ -82,9 +82,11 @@ export const iconFor = (c: { kind: string } | undefined): IconName =>
     ? "layers"
     : c?.kind === "tests"
       ? "flask"
-      : c?.kind === "spring_boot"
-        ? "bean"
-        : "server";
+      : c?.kind === "build"
+        ? "hammer"
+        : c?.kind === "spring_boot"
+          ? "bean"
+          : "server";
 
 export interface RunLook {
   /** Class of the dot: nothing, `live`, `wait`, `bad`, `held`. */

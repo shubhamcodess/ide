@@ -14,6 +14,7 @@
 //!   and the libraries this computer has; Maven Central only when asked for.
 
 pub mod add;
+pub mod asked;
 pub mod central;
 pub mod classpath;
 mod gradle;
@@ -23,6 +24,8 @@ pub mod local;
 mod maven;
 pub mod model;
 mod module;
+pub mod options;
+pub mod panel;
 pub mod pom;
 pub mod script;
 mod xml;
@@ -33,6 +36,7 @@ pub use classpath::{Classpath, SetClasspath};
 pub use links::{Link, links};
 pub use model::{BuildModule, Coords, Dependency, Project, RootKind, Scope, SourceRoot, Tool};
 pub use module::BuildModule as BuildSystemModule;
+pub use options::Options;
 
 /// A stable short name for a worktree (16 hex characters of the SHA-1 of
 /// its canonical path), used to key its caches.
@@ -122,6 +126,7 @@ pub fn read(root: &Path) -> Result<Option<Project>, BuildError> {
         build_files,
         fingerprint,
         notes,
+        options: Options::default(),
     }))
 }
 

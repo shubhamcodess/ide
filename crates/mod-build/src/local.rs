@@ -72,6 +72,16 @@ impl Local {
     /// The pom of a library, when it is here.
     #[must_use]
     pub fn pom(&self, group: &str, artifact: &str, version: &str) -> Option<PathBuf> {
+        self.file(group, artifact, version, "pom")
+    }
+
+    /// Its jar, when it is here.
+    #[must_use]
+    pub fn jar(&self, group: &str, artifact: &str, version: &str) -> Option<PathBuf> {
+        self.file(group, artifact, version, "jar")
+    }
+
+    fn file(&self, group: &str, artifact: &str, version: &str, ending: &str) -> Option<PathBuf> {
         // Names from a file make a path: nothing may lead out of the folder.
         let safe = |s: &str| {
             !s.is_empty()
@@ -82,7 +92,7 @@ impl Local {
         if ![group, artifact, version].into_iter().all(safe) {
             return None;
         }
-        let name = format!("{artifact}-{version}.pom");
+        let name = format!("{artifact}-{version}.{ending}");
         let maven = self.maven.as_ref().map(|m| {
             m.join(group.replace('.', "/"))
                 .join(artifact)
@@ -157,6 +167,30 @@ impl Local {
             .map(|l| l.versions.clone())
             .unwrap_or_default()
     }
+}
+
+/// The sources of a library, beside its jar: in the same folder as Maven keeps
+/// them, or in one of the folders next to it as Gradle does.
+#[must_use]
+pub fn sources_of(jar: &Path) -> Option<PathBuf> {
+    let stem = jar.file_name()?.to_str()?.strip_suffix(".jar")?;
+    let name = format!("{stem}-sources.jar");
+    let near = jar.with_file_name(&name);
+    if near.is_file() {
+        return Some(near);
+    }
+    let version = jar.parent()?.parent()?;
+    let gradle = jar
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy() == "files-2.1");
+    if !gradle {
+        return None;
+    }
+    std::fs::read_dir(version)
+        .ok()?
+        .flatten()
+        .map(|e| e.path().join(&name))
+        .find(|p| p.is_file())
 }
 
 fn dirs(at: &Path) -> Vec<String> {

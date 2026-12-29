@@ -26,7 +26,12 @@ pub const NATIVE_OVERHEAD_MB: u32 = 80;
 /// repository asks for. `repo` always takes the repository's JDK; a number
 /// takes the newest JDK of that major version.
 #[must_use]
-pub fn runtime(profile: &Profile, jdks: &[Jdk], root: &Path) -> Option<(Jdk, &'static str)> {
+pub fn runtime(
+    profile: &Profile,
+    jdks: &[Jdk],
+    root: &Path,
+    repo: impl Fn() -> Option<Jdk>,
+) -> Option<(Jdk, &'static str)> {
     let usable: Vec<&Jdk> = jdks.iter().filter(|j| !j.jre_only).collect();
     let newest_of = |pred: &dyn Fn(&Jdk) -> bool| {
         usable
@@ -35,9 +40,13 @@ pub fn runtime(profile: &Profile, jdks: &[Jdk], root: &Path) -> Option<(Jdk, &'s
             .max_by_key(|j| mod_toolchains::jdk::version_parts(&j.version))
             .map(|j| (*j).clone())
     };
-    let repo = || mod_toolchains::choose(jdks, mod_toolchains::requirements(root)).jdk;
     let wanted = mod_toolchains::requirements(root).first().map(|r| r.major);
-    match profile.runtime.as_deref().unwrap_or("newest") {
+    let usual = if profile.kind == crate::profile::Kind::Build {
+        "repo"
+    } else {
+        "newest"
+    };
+    match profile.runtime.as_deref().unwrap_or(usual) {
         "repo" => repo().map(|j| (j, "the repository's JDK")),
         "newest" => newest_of(&|j| j.major >= 25 && wanted.is_none_or(|w| j.major >= w))
             .map(|j| (j, "JDK 25 or later for the dev profile"))

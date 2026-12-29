@@ -20,6 +20,8 @@ pub enum Kind {
     /// Tests, run by the test module through the build: `main` is the class
     /// (none for a whole module) and `method` the method.
     Tests,
+    /// Phases, goals or tasks of Maven or Gradle: `goals`, and done when they are.
+    Build,
 }
 
 /// How the process is started.
@@ -128,6 +130,9 @@ pub struct Profile {
     pub method: Option<String>,
     #[serde(default)]
     pub launch: Launch,
+    /// For a build: what the tool is told, one word each.
+    #[serde(default)]
+    pub goals: Vec<String>,
     /// Program arguments.
     #[serde(default)]
     pub args: Vec<String>,
@@ -209,7 +214,11 @@ impl Profile {
         if self.root.trim().is_empty() {
             return Err("a profile needs the worktree `root` it runs from".into());
         }
-        if self.kind != Kind::Tests
+        if self.kind == Kind::Build {
+            if self.goals.iter().all(|g| g.trim().is_empty()) {
+                return Err("a build needs at least one goal or task".into());
+            }
+        } else if self.kind != Kind::Tests
             && self.launch == Launch::Direct
             && self.main.as_deref().is_none_or(str::is_empty)
         {
