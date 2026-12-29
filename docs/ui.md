@@ -165,6 +165,10 @@ way a person would be, never as magic:
   other part of the app makes a sound unless the person chose it.
 - **An agent that brings something to keep** asks where it goes, one button for each place, what it named first; the
   short card of a session shows *Look at it* in place of the buttons, so that all of it is read first (D-388).
+- **Wildcards** (`core/wild.ts`, `Wild` in the index): `*` for any letters, `?` for one, in every search for names and
+  every filter of a list, whatever the case. A new filter uses `has` in place of `includes`. The search for text in
+  files takes them as they are written; it has regular expressions.
+- **A long pasted text** in the box of an agent is a piece with its number of lines, not words in the box.
 - **A page of what one can add** (MCP servers, skills, agent plugins, D-348) is made of the parts in
   `things.tsx`: groups in the look of Settings, first *Added by you* with the one button to add at its
   right, then what comes with the settings, then a group for each other tool it was found in, with its mark.
@@ -544,7 +548,3 @@ The product owner's rule (2026-12-19): nothing may feel like a website. The base
 - Impeccable by pbakaus: `reference/craft-floor.md`, `reference/colorize.md`, and the
   catalogue at impeccable.style/slop.
 - The product owner's "Delivery Desk" UI skeleton (tokens, layout and component kit).
-- **Wildcards** (`core/wild.ts`, `Wild` in the index): `*` for any letters, `?` for one, in every search for names and
-  every filter of a list, whatever the case. A new filter uses `has` in place of `includes`. The search for text in
-  files takes them as they are written; it has regular expressions.
-- **A long pasted text** in the box of an agent is a piece with its number of lines, not words in the box.
