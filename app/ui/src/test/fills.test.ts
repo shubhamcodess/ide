@@ -59,3 +59,15 @@ test("an answer without free space has no limit, and a list of its own stays", (
   expect(s.more).toHaveLength(1);
   expect(s.inside[0]?.tokens).toBe(5);
 });
+
+test("the room GitHub Copilot keeps free is not in the session", () => {
+  const parts = [
+    { name: "System prompt", tokens: 7300 },
+    { name: "Messages", tokens: 5700 },
+    { name: "Free space", tokens: 163_400 },
+    { name: "Buffer", tokens: 10_000 },
+  ];
+  const s = sorted({ at: 1, text: "", groups: [{ title: "", parts }] });
+  expect(s.inside.map((r) => r.name)).toEqual(["System prompt", "Messages"]);
+  expect([s.buffer, s.limit]).toEqual([10_000, 176_400]);
+});

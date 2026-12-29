@@ -9,7 +9,7 @@
  *
  * Everything that changes the layout is a function here, called by commands.
  */
-import { createSignal } from "solid-js";
+import { batch, createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 
 export type Size = number | null; // px, or null = take the rest
@@ -518,8 +518,18 @@ export function setLens(on?: boolean) {
   });
 }
 
+/** What goes along with the folder, changed in one step with it: from which to which. */
+export const goesAlong = new Set<(was: string, now: string) => void>();
+function moving(change: () => void) {
+  batch(() => {
+    const was = ws()?.root ?? "";
+    change();
+    const now = ws()?.root ?? "";
+    if (now !== was) for (const f of goesAlong) f(was, now);
+  });
+}
 export function switchWorkspace(id: string) {
-  setState("active", id);
+  moving(() => setState("active", id));
   localStorage.setItem(KEY, JSON.stringify(state));
 }
 
@@ -608,8 +618,10 @@ export function resetLayout() {
 
 /** Close a workspace (its files stay on disk). */
 export function closeWorkspace(id: string) {
-  setState("workspaces", (list) => list.filter((w) => w.id !== id));
-  if (state.active === id) setState("active", state.workspaces[0]?.id ?? "");
+  moving(() => {
+    setState("workspaces", (list) => list.filter((w) => w.id !== id));
+    if (state.active === id) setState("active", state.workspaces[0]?.id ?? "");
+  });
   localStorage.setItem(KEY, JSON.stringify(state));
 }
 

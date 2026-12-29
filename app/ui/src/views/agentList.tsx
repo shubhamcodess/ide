@@ -12,6 +12,7 @@ import {
   Show,
   Switch,
 } from "solid-js";
+import { elsewhere, orgOf, setWhose, whose } from "../core/agentOrgs";
 import { awake, saveAwake } from "../core/agentPrefs";
 import {
   type AgentPage,
@@ -66,6 +67,7 @@ import {
 } from "../core/agentText";
 import { openSettings } from "../core/commands";
 import { dragFrom, dropTarget } from "../core/drag";
+import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { say } from "../core/places";
 import { locked } from "../core/prefs";
@@ -163,6 +165,10 @@ interface Part extends Group {
 /** What hangs on a session folds by itself. */
 const kidsOf = (chat: string) => `kids ${chat}`;
 
+/** The one of a folded group that asks, else one at work. */
+const pressing = (list: Session[]) =>
+  list.find((s) => s.state === "asks") ?? list.find((s) => s.running);
+
 /** The title of a group; one the person made can be named anew and be taken apart. */
 function Head(props: { g: Part }) {
   const menu = (x: number, y: number, back: HTMLElement) => {
@@ -191,7 +197,8 @@ function Head(props: { g: Part }) {
         classList={{ "own-group": !!props.g.own }}
         aria-expanded={props.g.open}
         tabIndex={-1}
-        onClick={() => fold(props.g.key, props.g.open)}
+        // One of another organisation is folded until it is opened.
+        onClick={() => fold(props.g.key, props.g.open !== !!props.g.org)}
         onContextMenu={(e) => {
           if (!props.g.own) return;
           e.preventDefault();
@@ -204,6 +211,13 @@ function Head(props: { g: Part }) {
         </Show>
         <span class="truncate">{props.g.title}</span>
         <span class="num">{props.g.count}</span>
+        <Show when={props.g.org && !props.g.open && pressing(props.g.list)}>
+          {(s) => (
+            <span class="group-sign" title={stateWord(s())}>
+              <StateSign s={s()} />
+            </span>
+          )}
+        </Show>
       </button>
       <Show when={props.g.own}>
         {(own) => (
@@ -256,6 +270,7 @@ function Section(props: { g: Part; now: number; move: (e: KeyboardEvent) => void
           dropTarget(el, {
             kind: "session",
             hint: (d) => {
+              if (props.g.org) return null;
               const s = session(d.path);
               const to = own()?.name;
               if (!s || (s.group ?? undefined) === to) return null;
@@ -285,7 +300,6 @@ export function Sessions(props: { top?: JSX.Element }) {
   let field: HTMLInputElement | undefined;
   let box: HTMLElement | undefined;
   const [query, setQuery] = createSignal("");
-  const [everywhere, setEverywhere] = createSignal(false);
   const [most, setMost] = createSignal(FIRST);
   const [now, setNow] = createSignal(Date.now());
   onMount(() => {
@@ -311,13 +325,33 @@ export function Sessions(props: { top?: JSX.Element }) {
   );
   const list = createMemo(() => {
     const q = query().trim();
+    const of = whose();
     return sessions().filter(
-      (s) => (everywhere() || isHere(s)) && (!q || fits(s, q, nameOf(s.agent))),
+      (s) =>
+        (of === "*" || (of ? orgOf(s).root === of : isHere(s))) &&
+        (!q || fits(s, q, `${nameOf(s.agent)} ${orgOf(s).name}`)),
     );
   });
-  const groups = createMemo(() => inList(list(), now()));
+  /** Those of the open folder first, then each other organisation as one group. */
+  const groups = createMemo((): Group[] => {
+    if (whose() !== "*") return inList(list(), now());
+    return [
+      ...inList(list().filter(isHere), now()),
+      ...elsewhere(list()).map((o) => ({
+        key: `org ${o.root}`,
+        title: o.name,
+        list: inList(o.list, now()).flatMap((g) => g.list),
+        org: true,
+      })),
+    ];
+  });
+  const others = createMemo(() => elsewhere(sessions()));
+  const name = () => {
+    const of = whose();
+    return (of ? others().find((o) => o.root === of)?.name : ws()?.name) ?? "this folder";
+  };
   /** While one searches, nothing is folded. */
-  const closed = (key: string) => !query().trim() && isShut(key);
+  const closed = (key: string, org = false) => !query().trim() && isShut(key) !== org;
   /** Every group with its rows as they are drawn: what is folded is left out. */
   const open = createMemo(() => {
     const all = groups();
@@ -330,7 +364,7 @@ export function Sessions(props: { top?: JSX.Element }) {
         const p = up(s)?.chat;
         if (p) kids.set(p, (kids.get(p) ?? 0) + 1);
       }
-      for (const s of closed(g.key) ? [] : g.list) {
+      for (const s of closed(g.key, g.org) ? [] : g.list) {
         const p = up(s)?.chat;
         const at = p === undefined ? 0 : (deep.get(p) ?? -1) + 1;
         // Below one that is folded nothing is drawn, nor below that.
@@ -340,7 +374,7 @@ export function Sessions(props: { top?: JSX.Element }) {
       }
       const inside = all.filter((x) => x.under === g.key).map(part);
       const count = inside.reduce((n, x) => n + x.count, g.list.length);
-      const is = !closed(g.key);
+      const is = !closed(g.key, g.org);
       return { ...g, count, open: is, inside: is ? inside : [], rows };
     };
     return all.filter((g) => !g.under).map(part);
@@ -360,7 +394,7 @@ export function Sessions(props: { top?: JSX.Element }) {
     };
     return open().flatMap(cut);
   });
-  const elsewhere = () => sessions().some((s) => !isHere(s));
+  const firstOrg = createMemo(() => shown().find((g) => g.org)?.key);
   const keys = (e: KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     const all = drawn();
@@ -408,9 +442,9 @@ export function Sessions(props: { top?: JSX.Element }) {
         <button
           type="button"
           class="icon-btn"
-          classList={{ on: everywhere() }}
-          title="How the list is put together"
-          aria-label="How the list is put together"
+          classList={{ on: whose() !== "*" }}
+          title="Which sessions, and how they are put together"
+          aria-label="Which sessions, and how they are put together"
           aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
@@ -418,6 +452,26 @@ export function Sessions(props: { top?: JSX.Element }) {
               r.left,
               r.bottom + 3,
               [
+                { label: "Sessions of", heading: true },
+                {
+                  label: "All organisations",
+                  checked: whose() === "*",
+                  run: () => setWhose("*"),
+                },
+                {
+                  label: `Only ${ws()?.name ?? "this folder"}`,
+                  checked: whose() === "",
+                  run: () => setWhose(""),
+                },
+                ...others()
+                  .slice(0, 8)
+                  .map((o) => ({
+                    label: `Only ${o.name}`,
+                    meta: `${o.list.length}`,
+                    checked: whose() === o.root,
+                    run: () => setWhose(o.root),
+                  })),
+                "-",
                 { label: "Put together", heading: true },
                 { label: "By day", checked: by() === "day", run: () => setBy("day") },
                 { label: "By project", checked: by() === "project", run: () => setBy("project") },
@@ -429,13 +483,6 @@ export function Sessions(props: { top?: JSX.Element }) {
                   run: () => setDetails(!details()),
                 },
                 { label: "Lines close together", checked: dense(), run: () => setDense(!dense()) },
-                {
-                  label: "Sessions of other folders as well",
-                  checked: everywhere(),
-                  disabled: !elsewhere(),
-                  reason: "There are none",
-                  run: () => setEverywhere(!everywhere()),
-                },
               ],
               { back: e.currentTarget },
             );
@@ -460,16 +507,33 @@ export function Sessions(props: { top?: JSX.Element }) {
         )}
       </For>
       <div class="sessions-list" role="listbox" aria-label="Sessions" tabIndex={-1}>
-        <Rows
-          each={shown()}
-          by={(g) => g.key}
-          fallback={
-            <p class="sessions-none">
-              {trouble() || (query() ? "No session has these words." : "No sessions here yet.")}
-            </p>
-          }
-        >
-          {(g) => <Section g={g()} now={now()} move={keys} />}
+        <Show when={whose() !== "*" && others().length}>
+          <div class="sessions-only">
+            <span class="grow truncate">Only {name()}</span>
+            <button type="button" class="btn ghost sm" onClick={() => setWhose("*")}>
+              Show all
+            </button>
+          </div>
+        </Show>
+        <Show when={query() ? !shown().length : !shown().some((g) => !g.org)}>
+          <p class="sessions-none">
+            {trouble() ||
+              (query()
+                ? "No session has these words."
+                : whose() && whose() !== "*"
+                  ? `No sessions in ${name()}.`
+                  : "No sessions here yet.")}
+          </p>
+        </Show>
+        <Rows each={shown()} by={(g) => g.key}>
+          {(g) => (
+            <>
+              <Show when={g().org && g().key === firstOrg()}>
+                <p class="sessions-others">Other organisations</p>
+              </Show>
+              <Section g={g()} now={now()} move={keys} />
+            </>
+          )}
         </Rows>
         <Show when={drawn().length > most()}>
           <button type="button" class="btn ghost sm" onClick={() => setMost(most() + 100)}>

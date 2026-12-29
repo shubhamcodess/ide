@@ -2694,3 +2694,29 @@ button.say-piece:hover {
   gap: var(--sp-2);
   margin-top: var(--sp-1);
 }
+.sessions-others {
+  margin: var(--sp-5) 0 var(--sp-1);
+  padding: var(--sp-4) var(--sp-3) 0;
+  border-top: 1px solid var(--c-line);
+  color: var(--c-fg-3);
+  font-size: var(--fs-2);
+}
+.sessions-list > .sessions-others + [role="group"],
+.sessions-others ~ [role="group"] {
+  margin-top: 0;
+}
+.sessions-only {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0 0 var(--sp-2) var(--sp-3);
+  color: var(--c-fg-2);
+}
+.group-sign {
+  display: grid;
+  margin-left: auto;
+}
+.agent-org {
+  min-width: 0;
+  max-width: 180px;
+}

@@ -579,7 +579,7 @@ impl Chat {
             "commands": a.commands,
             "terminals": self.at_work_in(),
             "usage": a.usage,
-            "fills": a.fills,
+            "fills": crate::fills::again(&a.fills),
             "line": a.line,
             "queue": self.queue.iter().map(|q| json!({ "id": q.id, "text": q.text, "soon": q.soon })).collect::<Vec<_>>(),
             "asks": asks,

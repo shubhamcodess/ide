@@ -22,6 +22,7 @@ export interface Sorted {
   limit?: number;
 }
 
+const KEPT = /compact|^buffer$/i;
 const LATER = /\s*\(deferred\)\s*$/i;
 const plain = (s: string) => s.replace(LATER, "").trim().toLowerCase();
 
@@ -35,8 +36,8 @@ export function sorted(fills: Fills, used?: number | null): Sorted {
   const [whole, ...details] = groups;
   const all = whole?.parts ?? [];
   const free = all.find((p) => /^free\b/i.test(p.name))?.tokens;
-  const buffer = all.find((p) => /compact/i.test(p.name))?.tokens ?? 0;
-  const parts = all.filter((p) => !/^free\b|compact/i.test(p.name));
+  const buffer = all.find((p) => KEPT.test(p.name))?.tokens ?? 0;
+  const parts = all.filter((p) => !/^free\b/i.test(p.name) && !KEPT.test(p.name));
   const taken = new Set<number>();
   const rows = parts.map((p) => {
     const twice = parts.filter((o) => plain(o.name) === plain(p.name)).length > 1;

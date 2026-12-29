@@ -44,7 +44,7 @@ import {
   withPieces,
 } from "./agentText";
 import { askConfirm } from "./confirm";
-import { openView, ws } from "./layout";
+import { goesAlong, openView, ws } from "./layout";
 import { notify } from "./notify";
 import { inShell, openFile, showFile } from "./os";
 import { openPicker } from "./palette";
@@ -100,10 +100,26 @@ export const [usual, setUsual] = createSignal("");
 /** Why nothing is known of the sessions. */
 export const [trouble, setTrouble] = createSignal("");
 const PANES = "agents.panes";
-function firstPanes(): string[] {
-  const kept = listFrom(localStorage.getItem(PANES)).slice(0, 2);
-  return kept.length ? [...new Set(kept)] : [localStorage.getItem("agents.chosen") ?? ""];
+/** Which sessions stood open in each folder; once it was one list for all. */
+function keptPanes(): Record<string, string[]> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(PANES) ?? "{}");
+    if (Array.isArray(v)) return { [ws()?.root ?? ""]: v.map(String) };
+    return v && typeof v === "object" ? (v as Record<string, string[]>) : {};
+  } catch {
+    return {};
+  }
 }
+function panesOf(root: string): string[] {
+  const kept = listFrom(JSON.stringify(keptPanes()[root] ?? [])).slice(0, 2);
+  return kept.length ? [...new Set(kept)] : [""];
+}
+function keepPanes(root: string, list: string[]) {
+  const { [root]: _, ...rest } = keptPanes();
+  const all = [...Object.entries(rest), [root, list] as const].slice(-40);
+  localStorage.setItem(PANES, JSON.stringify(Object.fromEntries(all)));
+}
+const firstPanes = () => panesOf(ws()?.root ?? "");
 /** The sessions side by side, two at most; "" is a new one. */
 const [panes, setPanes] = createSignal<string[]>(firstPanes());
 /** The one of them that is worked in: what one adds and opens goes there. */
@@ -500,9 +516,25 @@ setSessionAt(() => chosen);
 function show(list: string[], at: number) {
   setPanes(list);
   setFront(Math.max(0, Math.min(list.length - 1, at)));
-  localStorage.setItem(PANES, JSON.stringify(list));
+  keepPanes(ws()?.root ?? "", list);
   for (const id of list) wantSteps(id);
 }
+/** What was being written for a new session in the folders one is not in. */
+const waiting = new Map<string, Draft>();
+/** Each folder has its own open sessions and its own words not sent yet. */
+goesAlong.add((was, root) => {
+  waiting.set(was, draftOf(""));
+  const mine = waiting.get(root);
+  waiting.delete(root);
+  setDrafts(({ "": _, ...rest }) => (mine ? { ...rest, "": mine } : rest));
+  setHeld(false);
+  const there = panesOf(root).filter((id) => {
+    const s = state.chats[id];
+    // Before the first news nothing is known of any.
+    return !id || !rev || (s && isHere(s));
+  });
+  show(there.length ? there : [""], 0);
+});
 /** A page in place of the conversation; "" for none. */
 export type AgentPage = "" | "mcp" | "skills" | "rules" | "hooks" | "plugins" | "work";
 const [page, setPage] = createSignal<AgentPage>("");
@@ -556,7 +588,8 @@ export function askBeside() {
         ? []
         : [{ id: "new", label: "New session", icon: "plus" as const, run: () => openBeside("") }]),
       ...sessions()
-        .filter((s) => isHere(s) && !panes().includes(s.chat))
+        .filter((s) => !panes().includes(s.chat))
+        .sort((a, b) => Number(isHere(b)) - Number(isHere(a)))
         .map((s) => ({
           id: s.chat,
           label: titleOf(s),
@@ -761,10 +794,17 @@ export async function send(of = chosen()): Promise<boolean> {
     setDraft(id, d);
     return false;
   }
+  const at = ws()?.root ?? "";
   const made = await start({ ...d, logs: logs()[""] });
   if (!made) return false;
-  clearDraft("");
   setLogs(({ "": _, ...rest }) => rest);
+  // One went to another folder meanwhile: it waits where it was begun.
+  if ((ws()?.root ?? "") !== at) {
+    waiting.delete(at);
+    keepPanes(at, [made]);
+    return true;
+  }
+  clearDraft("");
   // It takes the place of the box it came from, whatever one looks at by now.
   const place = panes().findIndex((x) => !state.chats[x]);
   if (place < 0) select(made);

@@ -19,6 +19,7 @@ import {
 import { Dynamic } from "solid-js/web";
 import { failed } from "../core/access";
 import { chooseAccount } from "../core/accounts";
+import { goToOrg, orgOf } from "../core/agentOrgs";
 import { agentPrefs, agentsOpen, saveAgentPref, showWork, workShown } from "../core/agentPrefs";
 import {
   accounts,
@@ -30,6 +31,7 @@ import {
   followIt,
   front,
   goPane,
+  isHere,
   listOver,
   loadAccounts,
   nameOf,
@@ -205,6 +207,7 @@ function Panes(props: { beside: boolean; phone?: boolean }) {
       }),
     );
   });
+  const shown = () => (props.phone ? [chosen()] : panes());
   createEffect(() => {
     for (const id of panes()) if (id) wantSteps(id);
   });
@@ -220,8 +223,8 @@ function Panes(props: { beside: boolean; phone?: boolean }) {
     >
       <Show when={!listOver() || railed()} fallback={<Sessions top={<ListTop />} />}>
         <Show when={!page()} fallback={<Page />}>
-          <Index each={props.phone ? [chosen()] : panes()}>
-            {(id, i) => (
+          <Index each={shown()}>
+            {(_, i) => (
               <>
                 <Show when={i === 1 && props.beside}>
                   <Grip
@@ -255,7 +258,12 @@ function Panes(props: { beside: boolean; phone?: boolean }) {
                   onFocusIn={() => props.phone || goPane(i)}
                   onPointerDown={() => props.phone || goPane(i)}
                 >
-                  <Show when={session(id())} fallback={<Begin at={i} first={i === 0} />}>
+                  {/* Asked of the list itself: when all changes at once, the one that goes is
+                      gone before anything in it looks at it again. */}
+                  <Show
+                    when={session(shown()[i] ?? "")}
+                    fallback={<Begin at={i} first={i === 0} />}
+                  >
                     {(s) => <Open s={s()} at={i} />}
                   </Show>
                 </section>
@@ -546,6 +554,16 @@ function Open(props: { s: Session; at: number }) {
         >
           <StateSign s={s()} /> {stateWord(s())}
         </span>
+        <Show when={!isHere(s())}>
+          <button
+            type="button"
+            class="btn ghost sm agent-org"
+            title={`This session works in ${orgOf(s()).name}. Go there, with its files and Git`}
+            onClick={() => void goToOrg(s())}
+          >
+            <span class="truncate">Go to {orgOf(s()).name}</span>
+          </button>
+        </Show>
         <span class="grow" />
         <Show when={partOf(s().chat) && s().parent}>
           {(up) => (

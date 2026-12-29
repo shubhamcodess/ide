@@ -399,6 +399,8 @@ export interface Group {
   own?: { root: string; name: string };
   /** The key of the group it stands in. */
   under?: string;
+  /** All sessions of another organisation. */
+  org?: boolean;
 }
 /**
  * The session one hangs on in the list: what it branched off, or what started

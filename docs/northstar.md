@@ -2206,6 +2206,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-419 | A key wakes it first; a spoken name comes last, off at first and lockable, with an ADR | It keeps the microphone open |
 | D-420 | Names are searched with `*` and `?` in every search and filter; text in files keeps them as letters | `import a.*` is text one looks for; regular expressions are there |
 | D-421 | A pasted text of more than 15 lines or 1,500 letters goes along with a question as a piece; it can be read, put back into the box, and switched off in Settings | The box is for what one asks |
+| D-422 | Each organisation has its own open sessions and words not sent yet; the list shows the sessions of all, those of the others folded by organisation, with a filter | One window is meant for all organisations: a session goes on from anywhere, and nothing of the one before stays |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

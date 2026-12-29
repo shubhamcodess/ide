@@ -14,11 +14,13 @@ import { Dynamic } from "solid-js/web";
 import { agentsOpen, workShown } from "./core/agentPrefs";
 import { type PageId, page, runCommand, setPage } from "./core/commands";
 import { focusEditor } from "./core/focus";
+import { setGitHere } from "./core/gitNews";
 import { defineContext, pendingChord, resolveKeyDown, resolveKeyUp } from "./core/keymap";
 import { setLens, ws } from "./core/layout";
 import { paletteOpen } from "./core/palette";
 import { arrived, look, remember, setHere } from "./core/places";
 import { loadReview, reviewOf } from "./core/review";
+import { setRepoHere } from "./core/running";
 import { groupOf, placeOf } from "./core/tools";
 import { breakEdit, peek, session } from "./editor/debug";
 import { filesChanged, filesTick, gitTick, setActiveFile, suggested, work } from "./editor/state";
@@ -159,7 +161,10 @@ export default function App() {
     on(
       () => ws()?.id,
       (id, was) => {
-        if (was && id !== was) setActiveFile(null);
+        if (!was || id === was) return;
+        setActiveFile(null);
+        setRepoHere(null);
+        setGitHere(null);
       },
     ),
   );

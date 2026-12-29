@@ -69,7 +69,7 @@ const readBefore = (): Before[] => {
     return [];
   }
 };
-const [before, setBefore] = createSignal(readBefore());
+export const [before, setBefore] = createSignal(readBefore());
 const keep = (l: Before[]) => {
   setBefore(l);
   localStorage.setItem(BEFORE, JSON.stringify(l));

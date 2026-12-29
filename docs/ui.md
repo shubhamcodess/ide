@@ -168,6 +168,8 @@ way a person would be, never as magic:
 - **Wildcards** (`core/wild.ts`, `Wild` in the index): `*` for any letters, `?` for one, in every search for names and
   every filter of a list, whatever the case. A new filter uses `has` in place of `includes`. The search for text in
   files takes them as they are written; it has regular expressions.
+- **Another organisation** (`goesAlong` in `core/layout.ts`): what belongs to the open folder changes in one step with
+  it. An answer that was asked for the folder before is dropped, never shown.
 - **A long pasted text** in the box of an agent is a piece with its number of lines, not words in the box.
 - **A page of what one can add** (MCP servers, skills, agent plugins, D-348) is made of the parts in
   `things.tsx`: groups in the look of Settings, first *Added by you* with the one button to add at its

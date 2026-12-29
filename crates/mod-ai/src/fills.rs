@@ -45,6 +45,31 @@ fn listed(line: &str) -> Option<Value> {
     Some(json!({ "name": name, "tokens": count(first)? }))
 }
 
+/// `· · ◎ ◎   ○ System Prompt    7.3k   (4%)`: a picture, then a line of a table.
+fn drawn(line: &str) -> Option<Value> {
+    let (l, share) = line.trim_end().rsplit_once('(')?;
+    share.strip_suffix("%)")?;
+    let (name, n) = l.trim_end().rsplit_once(char::is_whitespace)?;
+    let tokens = count(n)?;
+    let name = name.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let name = plain(name);
+    if name.is_empty() || name.len() > 60 {
+        return None;
+    }
+    // As the others write it: "System prompt", "MCP tools".
+    let mut words = name.split_whitespace();
+    let mut said = words.next()?.to_owned();
+    for w in words {
+        said.push(' ');
+        if w.chars().skip(1).any(char::is_uppercase) {
+            said.push_str(w);
+        } else {
+            said.push_str(&w.to_lowercase());
+        }
+    }
+    Some(json!({ "name": said, "tokens": tokens }))
+}
+
 /// `[{title, parts: [{name, tokens}]}]`; the first one is the whole, the others
 /// are the details of its parts.
 pub(crate) fn read(text: &str) -> Vec<Value> {
@@ -83,7 +108,10 @@ pub(crate) fn read(text: &str) -> Vec<Value> {
     }
     let mut out = once;
     if out.is_empty() {
-        let parts: Vec<Value> = text.lines().filter_map(listed).collect();
+        let parts: Vec<Value> = text
+            .lines()
+            .filter_map(|l| listed(l).or_else(|| drawn(l)))
+            .collect();
         if parts.len() > 1 {
             out.push((String::new(), parts));
         }
@@ -91,6 +119,20 @@ pub(crate) fn read(text: &str) -> Vec<Value> {
     out.into_iter()
         .map(|(title, parts)| json!({ "title": title, "parts": parts }))
         .collect()
+}
+
+/// An answer that was kept as it came, from when it could not be read yet.
+pub(crate) fn again(fills: &Value) -> Value {
+    let mut now = fills.clone();
+    let text = fills["text"].as_str().unwrap_or_default();
+    if !text.is_empty() {
+        let groups = read(text);
+        if !groups.is_empty() {
+            now["groups"] = json!(groups);
+            now["text"] = json!("");
+        }
+    }
+    now
 }
 
 #[cfg(test)]
@@ -116,5 +158,25 @@ mod tests {
         );
         assert_eq!(r[0]["parts"].as_array().unwrap().len(), 2);
         assert!(read("I cannot tell.").is_empty());
+        assert_eq!(again(&Value::Null), Value::Null);
+        let kept = json!({ "at": 1, "groups": [], "text": "a: 1 token\nb: 2 tokens" });
+        assert_eq!(again(&kept)["groups"][0]["parts"][1]["tokens"], 2);
+        assert_eq!(again(&kept)["text"], "");
+    }
+
+    #[test]
+    fn a_table_beside_a_picture_is_read() {
+        let r = read(
+            "Context Usage\n\n○ ○ ◌ ● ◉   GitHub Copilot • A Model 5.5 · 27k/200k tokens (13%)\n◉ · · · ·   ○ System Prompt           7.3k   (4%)\n· · · · ·   ● MCP Tools                667  (<1%)\n· · · · ·   · Free Space            163.4k  (82%)\n· · · ◎ ◎   ◎ Buffer                 10.0k   (5%)",
+        );
+        assert_eq!(
+            r[0]["parts"],
+            json!([
+                { "name": "System prompt", "tokens": 7300 },
+                { "name": "MCP tools", "tokens": 667 },
+                { "name": "Free space", "tokens": 163_400 },
+                { "name": "Buffer", "tokens": 10_000 },
+            ])
+        );
     }
 }

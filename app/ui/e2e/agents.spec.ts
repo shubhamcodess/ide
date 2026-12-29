@@ -567,7 +567,7 @@ test("sessions by agent, a tab for each account, and a computer kept awake", asy
   daemon.chat({ title: "One of the company", agent: "claude-company" });
   daemon.chat({ title: "One of mine" });
   await openWith(page, daemon);
-  await page.getByRole("button", { name: "How the list is put together" }).click();
+  await page.getByRole("button", { name: "Which sessions, and how they are put together" }).click();
   await page.getByRole("menuitemradio", { name: /agent/i }).or(page.getByText("By agent")).first().click();
   const company = page.getByRole("group", { name: "Claude, company" });
   await expect(company).toContainText("One of the company");
@@ -1658,4 +1658,68 @@ test("a session leads a swarm: the plan is agreed to, and its parts are brought 
   // The switch, for a session that is there already.
   await page.getByRole("button", { name: "Swarm", exact: true, pressed: true }).click();
   await expect.poll(() => daemon.of("ai.swarm.switch")).toEqual([{ chat: "c1", on: false }]);
+});
+
+test("each organisation has its own open session, and the list has those of all", async ({
+  page,
+}) => {
+  const daemon = new Daemon();
+  daemon.chat({ title: "Repair the total" });
+  daemon.chat({ title: "Rates of tomorrow", root: "/pretend/bank/rates" });
+  daemon.chat({ title: "May it write", root: "/pretend/bank/rates", state: "asks", running: true });
+  const answer = daemon.answer.bind(daemon);
+  daemon.answer = async (command, p) => {
+    if (command === "lsp.build_state") {
+      // The first organisation is slow to answer: it comes when one is in the other.
+      if (String(p.path).startsWith("/pretend/shop")) await new Promise((r) => setTimeout(r, 900));
+      return { root: String(p.path).slice(0, -2), tool: "maven" };
+    }
+    if (command === "git.file") return { repo: { root: p.root }, text: "" };
+    if (command === "git.status")
+      return { root: p.root, branch: `main-of-${String(p.root).split("/").pop()}`, upstream: null, ahead: 0, behind: 0, files: [], head: "a" };
+    return answer(command, p);
+  };
+  await openWith(page, daemon);
+  const list = page.getByRole("region", { name: "Sessions" });
+  await list.getByRole("option", { name: /Repair the total/ }).click();
+  await expect(page.locator(".agent-head h2")).toHaveText("Repair the total");
+  const go = (root: string) =>
+    page.evaluate(async (r) => {
+      (await import("/src/core/layout.ts" as string)).openFolder(r);
+    }, root);
+
+  // Into the other: its branch, a new session, its own ones in front.
+  await go("/pretend/bank");
+  await expect(page.locator(".branch-pick")).toContainText("main-of-bank");
+  await expect(page.locator(".agent-head h2")).toHaveCount(0);
+  await expect(list.getByRole("option", { name: /Rates of tomorrow/ })).toBeVisible();
+  await page.waitForTimeout(1000);
+  await expect(page.locator(".branch-pick")).toContainText("main-of-bank");
+  const box = page.getByLabel("What a new session is to do");
+  await box.fill("Half a thought");
+
+  // One of the first is there, folded, and goes on without leaving.
+  await expect(list.getByText("Other organisations")).toBeVisible();
+  await expect(list.getByRole("option", { name: /Repair the total/ })).toHaveCount(0);
+  await list.getByRole("button", { name: /^shop/ }).click();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/orgs.png` });
+  await list.getByRole("option", { name: /Repair the total/ }).click();
+  await expect(page.locator(".agent-head h2")).toHaveText("Repair the total");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/orgs-in.png` });
+  await page.getByRole("button", { name: "Go to shop" }).click();
+  await expect(page.locator(".branch-pick")).toContainText("main-of-shop");
+  await expect(page.locator(".agent-head h2")).toHaveText("Repair the total");
+  await expect(page.getByRole("button", { name: "Go to shop" })).toHaveCount(0);
+
+  // Back: a new session, with the words begun there.
+  await go("/pretend/bank");
+  await expect(box).toHaveValue("Half a thought");
+
+  // Only one of them.
+  await list.getByRole("button", { name: /^Which sessions/ }).click();
+  await page.getByText("Only shop").click();
+  await expect(list.getByRole("option")).toHaveCount(1);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/orgs-only.png` });
+  await list.getByRole("button", { name: "Show all" }).click();
+  await expect(list.getByRole("option", { name: /Rates of tomorrow/ })).toBeVisible();
 });

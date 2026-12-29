@@ -58,13 +58,16 @@ export function RunBar() {
   const look = () => lookOf(now());
   const busy = () => !!preparing()[now()?.run ?? ""];
 
+  let asked = 0;
   // The project of the file; a folder with one repository is that one.
   createEffect(
     on([activeFile, () => ws()?.root], async ([f, folder]) => {
       const at = f ? `${f.root.replace(/[\\/]+$/, "")}/${f.path}` : folder ? `${folder}/_` : "";
+      const mine = ++asked;
       if (!at) return setRepoHere(null);
       const project = await projectOf(at).catch(() => null);
-      if (activeFile() !== f) return;
+      // An answer for the folder or file of before is no news.
+      if (mine !== asked) return;
       if (project) {
         setRepoHere({ root: project, build: true });
         if (!configs().length) void refreshRuns().catch(() => undefined);
@@ -290,15 +293,18 @@ function NextStep(props: { at: Status }) {
 
 /** The branch of the open file's repository; a click gives every Git action for it. */
 export function BranchButton() {
+  let asked = 0;
   createEffect(
-    on([activeFile, repoHere, gitTick, workTick], async ([f, r]) => {
-      const at = f ? `${f.root.replace(/[\\/]+$/, "")}/${f.path}` : r ? `${r.root}/_` : "";
+    on([activeFile, repoHere, () => ws()?.root, gitTick, workTick], async ([f, r, folder]) => {
+      const dir = r?.root ?? folder;
+      const at = f ? `${f.root.replace(/[\\/]+$/, "")}/${f.path}` : dir ? `${dir}/_` : "";
+      const mine = ++asked;
       if (!at) return setGitHere(null);
       const h = await headOf(at).catch(() => null);
       const s = h?.repo
         ? await call<Status>("git.status", { root: h.repo.root }).catch(() => null)
         : null;
-      if (activeFile() !== f) return;
+      if (mine !== asked) return;
       setGitHere(s && h?.repo ? { ...s, root: h.repo.root } : null);
     }),
   );
