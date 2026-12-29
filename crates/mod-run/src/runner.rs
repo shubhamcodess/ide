@@ -135,7 +135,6 @@ struct Run {
 /// The run manager.
 pub struct Runner {
     probe: Probe,
-    jdks: OnceLock<Vec<Jdk>>,
     ctx: OnceLock<ModuleContext>,
     runs: Mutex<BTreeMap<String, Arc<Run>>>,
     /// Serialises admission and spawn, so two starts cannot both fit.
@@ -157,7 +156,6 @@ impl Runner {
     pub(crate) fn new(probe: Probe) -> Self {
         Self {
             probe,
-            jdks: OnceLock::new(),
             ctx: OnceLock::new(),
             runs: Mutex::new(BTreeMap::new()),
             gate: tokio::sync::Mutex::new(()),
@@ -191,14 +189,8 @@ impl Runner {
         }
     }
 
-    fn jdks(&self, ctx: &ModuleContext) -> &[Jdk] {
-        self.jdks.get_or_init(|| {
-            let probe = match ctx.data_dir("toolchains") {
-                Some(t) => self.probe.clone().with_managed(&t),
-                None => self.probe.clone(),
-            };
-            mod_toolchains::detect(&probe)
-        })
+    fn jdks(&self, ctx: &ModuleContext) -> Vec<Jdk> {
+        mod_toolchains::jdks_now(ctx, &self.probe)
     }
 
     fn run(&self, key: &str) -> Option<Arc<Run>> {
@@ -1119,6 +1111,11 @@ fn cached_classpath(
     }
     let cache = cache_dir(ctx)?;
     let file = mod_build::classpath_file(&cache, root);
+    if !matches!(mod_build::read(root), Ok(Some(_)) | Err(_)) {
+        return Err(fail(
+            "There is no Maven or Gradle build in this folder, and applications are built by one. Add a pom.xml or a build.gradle.kts, or give the run setting a class path of its own.",
+        ));
+    }
     let missing = || {
         PluginError::Failed(
             json!({
@@ -1228,7 +1225,7 @@ async fn compile(
         }
     }
     let mut env = BTreeMap::new();
-    if let Some(j) = mod_toolchains::for_repo(ctx, r.jdks(ctx), root).jdk {
+    if let Some(j) = mod_toolchains::for_build(ctx, &r.jdks(ctx), root) {
         env.insert(
             "JAVA_HOME".to_owned(),
             j.home.to_string_lossy().into_owned(),
@@ -1482,8 +1479,14 @@ async fn prepare(
     };
     let prof = &prof.filled(&root, place.as_deref());
     let mut notes = Vec::new();
-    let (jdk, jdk_reason) = jvm::runtime(prof, r.jdks(ctx), &root, || {
-        mod_toolchains::for_repo(ctx, r.jdks(ctx), &root).jdk
+    let chosen = mod_toolchains::pinned(ctx, &root).is_some();
+    let jdks = r.jdks(ctx);
+    let (jdk, jdk_reason) = jvm::runtime(prof, &jdks, &root, chosen, || {
+        if prof.kind == crate::profile::Kind::Build {
+            mod_toolchains::for_build(ctx, &jdks, &root)
+        } else {
+            mod_toolchains::for_repo(ctx, &jdks, &root).jdk
+        }
     })
     .ok_or_else(|| {
         fail("no JDK found for this profile; install one with toolchains.install or set `runtime`")

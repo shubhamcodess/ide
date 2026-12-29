@@ -619,11 +619,10 @@ impl Inner {
     /// Installed JDKs, including ones `jdk.install` added since the last
     /// look (detection only reads a few small files).
     fn jdks(&self) -> Vec<Jdk> {
-        let probe = match self.ctx.get().and_then(|c| c.data_dir("toolchains")) {
-            Some(tc) => self.jdk_probe.clone().with_managed(&tc),
-            None => self.jdk_probe.clone(),
-        };
-        mod_toolchains::detect(&probe)
+        match self.ctx.get() {
+            Some(ctx) => mod_toolchains::jdks_now(ctx, &self.jdk_probe),
+            None => mod_toolchains::detect(&self.jdk_probe),
+        }
     }
 
     /// The server probe, including servers `lsp.install` put in place.

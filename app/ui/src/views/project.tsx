@@ -14,9 +14,10 @@ import {
   Show,
   Switch,
 } from "solid-js";
+import { buildsHere } from "../core/builds";
 import { openSettings } from "../core/commands";
 import { askConfirm } from "../core/confirm";
-import { openView } from "../core/layout";
+import { openView, ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { pickFolder, showFile } from "../core/os";
@@ -47,7 +48,6 @@ import { createRead } from "../core/read";
 import { call, status } from "../core/rpc";
 import { message, repoHere, repoName } from "../core/running";
 import { has } from "../core/wild";
-import { reposHere } from "../editor/branches";
 import { loadBuild, loadingBuilds } from "../editor/build";
 import { copyText } from "../editor/fileActions";
 import { goTo } from "../editor/goto";
@@ -107,7 +107,7 @@ export function ProjectStructure() {
   const [tab, setTab] = createSignal<"folders" | "dependencies" | "paths">("folders");
   const [repos] = createRead(
     () => status() === "connected",
-    () => reposHere(),
+    () => buildsHere(ws()?.root),
   );
   createEffect(() => {
     const at = projectAt();
@@ -160,7 +160,7 @@ export function ProjectStructure() {
       {
         value: "",
         label: "The one that fits",
-        about: by ? `${by.source} asks for Java ${by.major}` : "The files ask for none",
+        about: by ? `${by.file} asks for Java ${by.major}` : "The files ask for none",
       },
       ...(jdks.latest ?? [])
         .filter((j) => !j.jre_only)
@@ -233,6 +233,14 @@ export function ProjectStructure() {
             <>
               {own() ? "Chosen for this repository: " : `Found by itself: ${jdkName(j())}, `}
               <span class="mono">{j().home}</span>
+              <Show when={choice.latest?.build_jdk}>
+                {(b) => (
+                  <div>
+                    The Gradle of this project does not run with it, so builds run with{" "}
+                    {jdkName(b())}.
+                  </div>
+                )}
+              </Show>
             </>
           )}
         </Show>
@@ -762,6 +770,10 @@ export function ProjectStructure() {
   const help = (t: Trouble) => {
     if (t.act === "jdk") setPart(jdks.latest?.length ? "project" : "jdks");
     if (t.act === "load") void loadBuild(file());
+    if (t.act === "help" && s()?.trouble)
+      void import("../core/builds").then((b) =>
+        b.helps(s()?.trouble ?? {}, root(), s()?.tool ?? "maven")[0]?.run(),
+      );
     if (t.act === "file" && t.file) goTo(root(), t.file, t.line ?? 1);
     if (t.act === "wrapper")
       void import("../core/builds").then((b) => {
@@ -770,7 +782,13 @@ export function ProjectStructure() {
         void b.runGoals(at);
       });
   };
-  const DOES = { jdk: "Choose a JDK", load: "Load the project", wrapper: "Add one", file: "Show" };
+  const DOES = {
+    help: "Fix",
+    jdk: "Choose a JDK",
+    load: "Load the project",
+    wrapper: "Add one",
+    file: "Show",
+  };
   const Problems = () => (
     <div class="ps-page scroll">
       <h2>Problems</h2>
@@ -785,6 +803,16 @@ export function ProjectStructure() {
                 <div>{t.text}</div>
                 <div class="meta">{t.about}</div>
               </div>
+              <Show when={t.act === "help"}>
+                <button
+                  type="button"
+                  class="btn ghost sm"
+                  disabled={busy()}
+                  onClick={() => help({ ...t, act: "load" })}
+                >
+                  Try again
+                </button>
+              </Show>
               <Show when={t.act}>
                 {(a) => (
                   <button

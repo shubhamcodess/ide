@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use mod_toolchains::{Jdk, Probe};
+use mod_toolchains::Probe;
 use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,6 +33,9 @@ pub const COMMANDS: &[&str] = &[
     "build.structure",
     "build.level",
 ];
+
+/// What the last failed look at the libraries said, beside them.
+const TROUBLE: &str = "trouble.json";
 
 const DEFAULT_TIMEOUT_MS: u64 = 10 * 60 * 1000;
 
@@ -154,7 +157,6 @@ fn name_places(root: &Path, out: &mut Value) {
 #[derive(Debug)]
 pub struct BuildModule {
     probe: Probe,
-    jdks: OnceLock<Vec<Jdk>>,
     local: Arc<Local>,
     fetch: OnceLock<Arc<core_fetch::Fetcher>>,
     /// What is known of the holes in libraries.
@@ -180,7 +182,6 @@ impl BuildModule {
     pub fn with_local(probe: Probe, local: Local) -> Self {
         Self {
             probe,
-            jdks: OnceLock::new(),
             local: Arc::new(local),
             fetch: OnceLock::new(),
             holes: Arc::default(),
@@ -196,13 +197,54 @@ impl BuildModule {
     }
 
     fn java_home(&self, ctx: &ModuleContext, root: &Path) -> Option<PathBuf> {
-        let jdks = self
-            .jdks
-            .get_or_init(|| mod_toolchains::detect(&self.probe));
-        mod_toolchains::for_repo(ctx, jdks, root)
-            .jdk
-            .map(|j| j.home)
+        let jdks = mod_toolchains::jdks_now(ctx, &self.probe);
+        mod_toolchains::for_build(ctx, &jdks, root).map(|j| j.home)
     }
+
+    /// What a failed run says, in the plainest words there are for it.
+    fn why(
+        tool: crate::Tool,
+        home: Option<&Path>,
+        output: &[String],
+    ) -> (String, Option<crate::trouble::Act>) {
+        let java = home
+            .and_then(mod_toolchains::jdk::read_home)
+            .map(|j| j.major);
+        match crate::trouble::explain(output, tool, java) {
+            Some(t) => (t.text, t.act),
+            None => (
+                classpath::reason(output).unwrap_or_else(|| "the build tool failed".to_owned()),
+                None,
+            ),
+        }
+    }
+}
+
+/// The person's file where the build tool looks for sign-ins, if there is one.
+fn keeps_sign_ins(
+    ctx: &ModuleContext,
+    tool: crate::Tool,
+    act: crate::trouble::Act,
+) -> Option<PathBuf> {
+    if act != crate::trouble::Act::SignIn {
+        return None;
+    }
+    let set = |k: &str| {
+        ctx.setting(k)
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let home = || std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let file = match tool {
+        crate::Tool::Maven => set("build.maven.settings_file")
+            .or_else(|| Some(PathBuf::from(home()?).join(".m2/settings.xml"))),
+        crate::Tool::Gradle => set("build.gradle.user_home")
+            .or_else(|| std::env::var_os("GRADLE_USER_HOME").map(PathBuf::from))
+            .or_else(|| Some(PathBuf::from(home()?).join(".gradle")))
+            .map(|d| d.join("gradle.properties")),
+    }?;
+    file.is_file().then_some(file)
 }
 
 fn dir(p: &Path) -> Result<PathBuf, PluginError> {
@@ -548,10 +590,15 @@ impl Module for BuildModule {
                 let mut projects = Vec::new();
                 let mut skipped = Vec::new();
                 for path in paths {
-                    match crate::read(&path) {
-                        Ok(Some(p)) => projects.push(p),
-                        Ok(None) => {}
-                        Err(e) => skipped.push(json!({ "root": path, "error": e.to_string() })),
+                    let roots = crate::roots(&path);
+                    for path in roots {
+                        match crate::read(&path) {
+                            Ok(Some(p)) => projects.push(p),
+                            Ok(None) => {}
+                            Err(e) => {
+                                skipped.push(json!({ "root": path, "error": e.to_string() }));
+                            }
+                        }
                     }
                 }
                 let summary: Vec<Value> = projects
@@ -810,6 +857,9 @@ impl BuildModule {
     async fn structure(&self, ctx: &ModuleContext, p: PanelParams) -> Result<Value, PluginError> {
         let root = dir(&p.path)?;
         let local = Arc::clone(&self.local);
+        let said_file = ctx
+            .data_dir("cache")
+            .map(|c| c.join("build").join(key(&root)).join(TROUBLE));
         let kept = self
             .classpath(ctx, params(json!({ "path": root, "resolve": false }))?)
             .await;
@@ -821,6 +871,11 @@ impl BuildModule {
                 serde_json::from_value::<crate::classpath::Classpath>(v["classpath"].clone()).ok()
             });
             let mut out = crate::structure::of(&project, cp.as_ref(), &local);
+            let said = said_file
+                .and_then(|f| std::fs::read_to_string(f).ok())
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .filter(|t| t["fingerprint"] == json!(project.fingerprint));
+            out["trouble"] = said.unwrap_or(Value::Null);
             out["status"] = kept.map_or(Value::Null, |v| v["status"].clone());
             Ok(out)
         })
@@ -890,14 +945,16 @@ impl BuildModule {
         // A part is better than nothing: one broken module does not hide the others.
         let empty = answer.is_null() || answer.as_object().is_some_and(serde_json::Map::is_empty);
         if !result.success() && (empty || !keeps) {
+            let (why, act) = if result.timed_out {
+                ("the build tool took too long".to_owned(), None)
+            } else {
+                Self::why(project.tool, java_home.as_deref(), &result.output)
+            };
             return Ok(json!({
                 "status": "failed",
-                "reason": if result.timed_out {
-                    "the build tool took too long".to_owned()
-                } else {
-                    classpath::reason(&result.output)
-                        .unwrap_or_else(|| "the build tool failed".to_owned())
-                },
+                "reason": why,
+                "act": act,
+                "file": act.and_then(|a| keeps_sign_ins(ctx, project.tool, a)),
                 "output": result.output,
             }));
         }
@@ -959,10 +1016,25 @@ impl BuildModule {
         .map_err(err)?;
         tracing::info!(root = %root.display(), tool = ?project.tool, "resolving classpath");
         let result = ctx.run_job(spec).await?;
-        let failed = |why: String| {
+        let trouble = work.join(TROUBLE);
+        let failed = |why: String, act: Option<crate::trouble::Act>| {
+            // Project structure says it as long as the build files stay the same.
+            let kept = json!({
+                "fingerprint": project.fingerprint,
+                "reason": why,
+                "act": act,
+                "file": act.and_then(|a| keeps_sign_ins(ctx, project.tool, a)),
+            });
+            let written = std::fs::create_dir_all(&work)
+                .and_then(|()| std::fs::write(&trouble, kept.to_string()));
+            if let Err(e) = written {
+                tracing::debug!(error = %e, "the failure was not kept");
+            }
             json!({
                 "status": "failed",
                 "reason": why,
+                "act": act,
+                "file": act.and_then(|a| keeps_sign_ins(ctx, project.tool, a)),
                 "exit_code": result.exit_code,
                 "timed_out": result.timed_out,
                 "output": result.output,
@@ -972,20 +1044,20 @@ impl BuildModule {
             })
         };
         if !result.success() {
-            let why = if result.timed_out {
-                format!("stopped after {timeout_ms} ms")
+            let (why, act) = if result.timed_out {
+                (format!("stopped after {timeout_ms} ms"), None)
             } else if result.exit_code.is_none() {
-                "it was stopped before it was done".to_owned()
+                ("it was stopped before it was done".to_owned(), None)
             } else {
-                classpath::reason(&result.output)
-                    .unwrap_or_else(|| "the build tool failed".to_owned())
+                Self::why(project.tool, java_home.as_deref(), &result.output)
             };
-            return Ok(failed(why));
+            return Ok(failed(why, act));
         }
         let modules = match classpath::collect(&collect) {
             Ok(m) => m,
-            Err(e) => return Ok(failed(e.to_string())),
+            Err(e) => return Ok(failed(e.to_string(), None)),
         };
+        let _ = std::fs::remove_file(&trouble);
         let fresh = Classpath {
             tool: project.tool,
             fingerprint: project.fingerprint.clone(),

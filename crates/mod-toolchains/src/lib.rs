@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 pub use install::{Asset, Available, Platform};
 pub use jdk::{Jdk, Probe, detect};
-pub use pin::{Requirement, Strictness, requirements};
+pub use pin::{Requirement, Strictness, gradle_runs_with, requirements};
 
 /// Commands this module contributes.
 pub const COMMANDS: &[&str] = &[
@@ -198,6 +198,30 @@ pub const JDK_HOMES: &str = "jdk.homes";
 /// Setting: the JDK a person chose for a repository, by its folder.
 pub const PROJECT_JDK: &str = "project.jdk";
 
+fn probe_for(ctx: &ModuleContext, probe: &Probe) -> Probe {
+    let mut probe = match ctx.data_dir("toolchains") {
+        Some(tc) => probe.clone().with_managed(&tc),
+        None => probe.clone(),
+    };
+    if let Some(Value::Array(own)) = ctx.setting(JDK_HOMES) {
+        probe.own.extend(
+            own.iter()
+                .filter_map(Value::as_str)
+                .filter(|h| !h.is_empty())
+                .map(PathBuf::from),
+        );
+    }
+    probe
+}
+
+/// The JDKs there are now: those of the computer, those installed here and
+/// those a person added. Asked each time, since one may have been installed
+/// a moment ago; it reads a few small files.
+#[must_use]
+pub fn jdks_now(ctx: &ModuleContext, probe: &Probe) -> Vec<Jdk> {
+    detect(&probe_for(ctx, probe))
+}
+
 /// The home of the JDK that was chosen for `root`, if one was.
 #[must_use]
 pub fn pinned(ctx: &ModuleContext, root: &Path) -> Option<PathBuf> {
@@ -227,6 +251,30 @@ pub fn for_repo(ctx: &ModuleContext, jdks: &[Jdk], root: &Path) -> Choice {
         out.jdk = jdk;
     }
     out
+}
+
+/// The JDK the build tool itself runs with: the one of the repository, unless
+/// the Gradle of its wrapper cannot run with that; then the closest that it can.
+#[must_use]
+pub fn for_build(ctx: &ModuleContext, jdks: &[Jdk], root: &Path) -> Option<Jdk> {
+    let own = for_repo(ctx, jdks, root).jdk;
+    within(jdks, own, gradle_runs_with(root))
+}
+
+fn within(jdks: &[Jdk], own: Option<Jdk>, range: Option<(u32, u32)>) -> Option<Jdk> {
+    let Some((oldest, newest)) = range else {
+        return own;
+    };
+    let runs = |j: &Jdk| (oldest..=newest).contains(&j.major);
+    if own.as_ref().is_some_and(runs) {
+        return own;
+    }
+    let far = |j: &&Jdk| own.as_ref().map_or(0, |o| o.major.abs_diff(j.major));
+    jdks.iter()
+        .filter(|j| !j.jre_only && runs(j))
+        .min_by_key(|j| (far(j), Reverse(jdk::version_parts(&j.version))))
+        .cloned()
+        .or(own)
 }
 
 fn fail(msg: impl Into<String>) -> PluginError {
@@ -299,19 +347,7 @@ impl ToolchainsModule {
     }
 
     fn probe(&self, ctx: &ModuleContext) -> Probe {
-        let mut probe = match ctx.data_dir("toolchains") {
-            Some(tc) => self.probe.clone().with_managed(&tc),
-            None => self.probe.clone(),
-        };
-        if let Some(Value::Array(own)) = ctx.setting(JDK_HOMES) {
-            probe.own.extend(
-                own.iter()
-                    .filter_map(Value::as_str)
-                    .filter(|h| !h.is_empty())
-                    .map(PathBuf::from),
-            );
-        }
-        probe
+        probe_for(ctx, &self.probe)
     }
 
     fn fetcher(&self) -> Arc<core_fetch::Fetcher> {
@@ -432,7 +468,15 @@ impl Module for ToolchainsModule {
                     return Err(fail(format!("{} is not a directory", r.path.display())));
                 }
                 let jdks = self.jdks(ctx, r.refresh);
-                serde_json::to_value(for_repo(ctx, &jdks, &r.path)).map_err(|e| fail(e.to_string()))
+                let own = for_repo(ctx, &jdks, &r.path);
+                let build = for_build(ctx, &jdks, &r.path).filter(|b| {
+                    own.jdk
+                        .as_ref()
+                        .is_none_or(|o| o.home != b.home && o.major != b.major)
+                });
+                let mut out = serde_json::to_value(own).map_err(|e| fail(e.to_string()))?;
+                out["build_jdk"] = json!(build);
+                Ok(out)
             }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }

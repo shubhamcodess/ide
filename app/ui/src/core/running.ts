@@ -629,13 +629,17 @@ export function fixOf(e: unknown): { command: string; params: Record<string, unk
 
 /** Does what an error says would help; when that fails too, its reason is the one to show. */
 export async function repair(fix: { command: string; params: Record<string, unknown> }) {
-  const r = await call<{ status?: string; reason?: string; output?: string[] } | null>(
-    fix.command,
-    fix.params,
-    900_000,
-  );
+  const r = await call<{
+    status?: string;
+    reason?: string;
+    act?: string;
+    output?: string[];
+  } | null>(fix.command, fix.params, 900_000);
   if (r?.status !== "failed") return;
-  const said = (r.output ?? []).filter((l) => /\bERROR\b|FAILURE|What went wrong/.test(l));
+  // Known causes are said in plain words; the raw lines would only hide them.
+  const said = (r.act ? [] : (r.output ?? [])).filter((l) =>
+    /\bERROR\b|FAILURE|What went wrong/.test(l),
+  );
   throw new Error(
     [
       `The build tool could not tell the libraries: ${r.reason ?? "it failed"}`,

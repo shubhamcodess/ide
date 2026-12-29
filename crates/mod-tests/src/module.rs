@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use mod_toolchains::{Jdk, Probe};
+use mod_toolchains::Probe;
 use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -216,7 +216,6 @@ struct Runs {
 pub struct TestsModule {
     finder: Arc<Finder>,
     probe: Probe,
-    jdks: OnceLock<Vec<Jdk>>,
     runs: Arc<Mutex<Runs>>,
     finished: Arc<Notify>,
     pub(crate) covered: Arc<crate::coverage_commands::Covered>,
@@ -229,7 +228,6 @@ impl TestsModule {
         Self {
             finder: Arc::new(Finder::new()),
             probe,
-            jdks: OnceLock::new(),
             runs: Arc::new(Mutex::new(Runs::default())),
             finished: Arc::new(Notify::new()),
             covered: Arc::default(),
@@ -243,16 +241,8 @@ impl TestsModule {
     }
 
     pub(crate) fn java_home(&self, ctx: &ModuleContext, root: &Path) -> Option<PathBuf> {
-        let jdks = self.jdks.get_or_init(|| {
-            let probe = ctx.data_dir("toolchains").map_or_else(
-                || self.probe.clone(),
-                |d| self.probe.clone().with_managed(&d),
-            );
-            mod_toolchains::detect(&probe)
-        });
-        mod_toolchains::for_repo(ctx, jdks, root)
-            .jdk
-            .map(|j| j.home)
+        let jdks = mod_toolchains::jdks_now(ctx, &self.probe);
+        mod_toolchains::for_build(ctx, &jdks, root).map(|j| j.home)
     }
 
     async fn discover(&self, root: PathBuf) -> Result<Discovery, PluginError> {

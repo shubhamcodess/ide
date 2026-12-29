@@ -141,6 +141,112 @@ pub fn requirements(root: &Path) -> Vec<Requirement> {
                 break;
             }
         }
+        // Spring Boot's parent says a level too, in a file of its own.
+        if out.is_empty()
+            && let Some(v) = first(
+                r"<artifactId>\s*spring-boot-starter-parent\s*</artifactId>\s*<version>\s*(\d+)\.",
+                &t,
+            )
+        {
+            let level = if v.parse::<u32>().is_ok_and(|v| v >= 3) {
+                "17"
+            } else {
+                "8"
+            };
+            out.extend(spec(level, "pom.xml", Strictness::Minimum));
+        }
+    }
+    if out.is_empty() {
+        out.extend(in_scripts(root));
     }
     out
+}
+
+/// The highest version the scripts below the root ask for: those of modules,
+/// and the shared ones in `buildSrc` and `build-logic`.
+fn in_scripts(root: &Path) -> Option<Requirement> {
+    const MOST: usize = 60;
+    if !["settings.gradle.kts", "settings.gradle"]
+        .iter()
+        .any(|f| root.join(f).is_file())
+    {
+        return None;
+    }
+    let mut found: Vec<Requirement> = Vec::new();
+    let (mut todo, mut read_so_far) = (vec![(root.to_path_buf(), 0)], 0);
+    while let Some((dir, depth)) = todo.pop() {
+        let shared = dir
+            .strip_prefix(root)
+            .is_ok_and(|r| r.starts_with("buildSrc") || r.starts_with("build-logic"));
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                let skip = name.starts_with('.')
+                    || matches!(name.as_str(), "build" | "out" | "node_modules")
+                    || (name == "src" && !shared);
+                if !skip && depth < if shared { 6 } else { 3 } {
+                    todo.push((path, depth + 1));
+                }
+                continue;
+            }
+            let script = name.ends_with(".gradle") || name.ends_with(".gradle.kts");
+            if !(script || (shared && name.ends_with(".kt"))) || read_so_far >= MOST {
+                continue;
+            }
+            read_so_far += 1;
+            let Ok(t) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let file = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let exact = first(r"JavaLanguageVersion\.of\(\s*(\d+)\s*\)", &t)
+                .or_else(|| first(r"jvmToolchain\(\s*(\d+)\s*\)", &t));
+            let least = first(
+                r#"(?:source|target)Compatibility\s*=?\s*(?:JavaVersion\.VERSION_)?['"]?([0-9._]+)"#,
+                &t,
+            );
+            found.extend(match (exact, least) {
+                (Some(v), _) => spec(&v, &file, Strictness::Exact),
+                (None, Some(v)) => spec(&v.replace('_', "."), &file, Strictness::Minimum),
+                _ => None,
+            });
+        }
+    }
+    found.into_iter().max_by_key(|r| r.major)
+}
+
+/// The oldest and the newest Java the Gradle of the repository's wrapper runs
+/// with. `None` without a wrapper, or for one that is not known.
+#[must_use]
+pub fn gradle_runs_with(root: &Path) -> Option<(u32, u32)> {
+    // From Gradle's compatibility matrix: since which version it runs with which Java.
+    const SINCE: [((u32, u32), u32); 16] = [
+        ((9, 4), 26),
+        ((9, 1), 25),
+        ((8, 14), 24),
+        ((8, 10), 23),
+        ((8, 8), 22),
+        ((8, 5), 21),
+        ((8, 3), 20),
+        ((7, 6), 19),
+        ((7, 5), 18),
+        ((7, 3), 17),
+        ((7, 0), 16),
+        ((6, 7), 15),
+        ((6, 3), 14),
+        ((6, 0), 13),
+        ((5, 4), 12),
+        ((5, 0), 11),
+    ];
+    let t = read(root, "gradle/wrapper/gradle-wrapper.properties")?;
+    let v = first(r"gradle-(\d+\.\d+)", &t)?;
+    let (major, minor) = v.split_once('.')?;
+    let have: (u32, u32) = (major.parse().ok()?, minor.parse().ok()?);
+    let newest = SINCE.iter().find(|(since, _)| have >= *since)?.1;
+    // One that is newer than this table may run with more than it says.
+    let newest = if have > (9, 4) { u32::MAX } else { newest };
+    Some((if major == "9" || have.0 > 9 { 17 } else { 8 }, newest))
 }

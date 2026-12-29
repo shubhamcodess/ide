@@ -212,3 +212,37 @@ async fn two_who_ask_at_once_share_one_resolution() {
     classpath(&k, &root, true).await;
     assert_eq!(starts(), 2);
 }
+
+/// The very first load fails: its cause is known and stays with the project
+/// until the build files change.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_first_load_is_kept_with_what_helps() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("repo");
+    let pom = "<project><modelVersion>4.0.0</modelVersion><groupId>a</groupId><artifactId>b</artifactId><version>1</version></project>";
+    write(&root, "pom.xml", pom);
+    write(
+        &root,
+        "mvnw",
+        "#!/bin/sh\necho '[ERROR] Could not transfer artifact x:y:pom:1 from/to company (https://repo.example.com/m): status code: 401'\nexit 1\n",
+    );
+    std::fs::set_permissions(root.join("mvnw"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let k = kernel(t.path()).await;
+    let f = classpath(&k, &root, true).await;
+    assert_eq!(
+        (&f["status"], &f["act"]),
+        (&json!("failed"), &json!("sign_in")),
+        "{f:#}"
+    );
+    let h = k.handle();
+    let look = || {
+        h.plugins()
+            .invoke("build.structure", json!({ "path": root }))
+    };
+    let s = look().await.unwrap();
+    assert_eq!(s["trouble"]["act"], "sign_in", "{s:#}");
+    write(&root, "pom.xml", &pom.replace("<version>1<", "<version>2<"));
+    assert!(look().await.unwrap()["trouble"].is_null());
+}

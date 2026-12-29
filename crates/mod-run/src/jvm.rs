@@ -30,6 +30,8 @@ pub fn runtime(
     profile: &Profile,
     jdks: &[Jdk],
     root: &Path,
+    // The person chose the JDK of the repository: that one, not the newest.
+    chosen: bool,
     repo: impl Fn() -> Option<Jdk>,
 ) -> Option<(Jdk, &'static str)> {
     let usable: Vec<&Jdk> = jdks.iter().filter(|j| !j.jre_only).collect();
@@ -41,7 +43,7 @@ pub fn runtime(
             .map(|j| (*j).clone())
     };
     let wanted = mod_toolchains::requirements(root).first().map(|r| r.major);
-    let usual = if profile.kind == crate::profile::Kind::Build {
+    let usual = if chosen || profile.kind == crate::profile::Kind::Build {
         "repo"
     } else {
         "newest"

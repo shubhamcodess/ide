@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
+import { helps } from "../core/builds";
 import {
   type Choice,
   changedLine,
@@ -37,7 +38,7 @@ const project = (modules: Module[], more: Partial<Structure> = {}): Structure =>
   ...more,
 });
 const jdk = (major: number): Choice => ({
-  requirement: { major: 17, source: "pom.xml" },
+  requirement: { major: 17, file: "pom.xml" },
   jdk: {
     home: "/j",
     version: `${major}`,
@@ -80,4 +81,19 @@ describe("project structure", () => {
   it("knows the line that changed", () => {
     expect(changedLine("a\nb\nc", "a\nx\nc")).toBe(2);
   });
+});
+
+test("a failed look at the libraries is said with its cause, and helps", () => {
+  const failed = {
+    ...project([module("core", 17)], { libraries: null }),
+    trouble: { reason: "The server “company” asks for a sign-in.", act: "sign_in" as const },
+  };
+  const t = troubles(failed, jdk(17));
+  expect(t[0]).toMatchObject({ kind: "error", act: "help", about: failed.trouble.reason });
+  expect(t.some((x) => x.text === "The libraries are not loaded")).toBe(false);
+  expect(
+    helps({ act: "sign_in", file: "/home/me/.m2/settings.xml" }, "/r", "maven").map((h) => h.label),
+  ).toEqual(["Open settings.xml"]);
+  expect(helps({ act: "sign_in" }, "/r", "maven")[0]?.label).toBe("Settings of the build tools");
+  expect(helps({ reason: "a test failed" }, "/r", "gradle")).toEqual([]);
 });

@@ -393,3 +393,28 @@ fn gradle_includes_over_several_lines() {
         assert!(names.iter().any(|n| n == want), "{want} in {names:?}");
     }
 }
+
+#[test]
+fn builds_below_a_folder_without_one_are_found() {
+    let t = tempfile::tempdir().unwrap();
+    let r = t.path();
+    let put = |p: &str| {
+        let f = r.join(p);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+    };
+    for p in [
+        "services/b/build.gradle.kts",
+        "services/a/pom.xml",
+        "services/a/core/pom.xml",
+        "target/x/pom.xml",
+        ".hidden/pom.xml",
+        "other/.git/HEAD",
+        "other/svc/pom.xml",
+    ] {
+        put(p);
+    }
+    let of = |d: &std::path::Path| mod_build::roots(d);
+    assert_eq!(of(r), [r.join("services/a"), r.join("services/b")]);
+    assert_eq!(of(&r.join("services/a")), [r.join("services/a")]);
+}

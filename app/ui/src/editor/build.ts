@@ -4,8 +4,10 @@
  * running Java server without a restart.
  */
 import { createStore } from "solid-js/store";
+import { helps } from "../core/builds";
 import { checkQuietly } from "../core/holes";
 import { notify } from "../core/notify";
+import type { Failure } from "../core/project";
 import { call, subscribe } from "../core/rpc";
 import { isTrusted, trust } from "../core/trust";
 import { BUILD_FILE } from "../views/fileKinds";
@@ -50,6 +52,8 @@ interface Loaded {
   root: string;
   status: "loaded" | "failed" | "untrusted";
   reason?: string;
+  act?: Failure["act"];
+  file?: string | null;
   libraries?: number;
   restart?: boolean;
 }
@@ -94,7 +98,10 @@ export async function loadBuild(file: string): Promise<void> {
       notify({
         kind: "error",
         text: `${tool} could not load the changes: ${r.reason ?? "the build failed"}`,
-        actions: [{ label: "Try again", run: () => void loadBuild(file) }],
+        actions: [
+          ...helps(r, b.root, b.tool),
+          { label: "Try again", run: () => void loadBuild(file) },
+        ],
       });
       return;
     }

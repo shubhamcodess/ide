@@ -187,6 +187,19 @@ async fn through_the_api() {
         (Some("matched"), Some("21.0.1"))
     );
     assert_eq!(r["requirement"]["file"], ".java-version");
+    assert!(r["build_jdk"].is_null());
+    // A Gradle that is too old for it runs with the closest JDK it can.
+    write(
+        &repo.join("gradle/wrapper"),
+        "gradle-wrapper.properties",
+        "distributionUrl=https\\://services.gradle.org/distributions/gradle-7.6.4-bin.zip\n",
+    );
+    let r = p
+        .invoke("jdk.for_repo", json!({ "path": repo }))
+        .await
+        .unwrap();
+    assert_eq!(r["jdk"]["major"], 21);
+    assert_eq!(r["build_jdk"]["version"], "17.0.9");
     assert!(
         p.invoke("jdk.for_repo", json!({ "path": t.path().join("nope") }))
             .await
@@ -208,4 +221,74 @@ fn registry_entries_are_detected() {
     let found = detect(&probe);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].sources, vec!["registry".to_owned()]);
+}
+
+#[test]
+fn a_level_of_modules_and_shared_scripts_counts() {
+    let t = tempfile::tempdir().unwrap();
+    let r = t.path();
+    write(r, "settings.gradle.kts", "include(\"app\")\n");
+    assert!(requirements(r).is_empty());
+    write(
+        &r.join("app"),
+        "build.gradle.kts",
+        "java { sourceCompatibility = JavaVersion.VERSION_11 }\n",
+    );
+    // What the build made is not asked.
+    write(&r.join("app/build/tmp"), "x.gradle", "jvmToolchain(25)\n");
+    write(
+        &r.join("buildSrc/src/main/kotlin"),
+        "java-conventions.gradle.kts",
+        "java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }\n",
+    );
+    let got = requirements(r);
+    assert_eq!((got[0].major, got[0].strictness), (21, Strictness::Exact));
+    assert_eq!(
+        got[0].file,
+        "buildSrc/src/main/kotlin/java-conventions.gradle.kts"
+    );
+    // The root's own word wins.
+    write(r, "build.gradle.kts", "kotlin { jvmToolchain(17) }\n");
+    assert_eq!(requirements(r)[0].major, 17);
+}
+
+#[test]
+fn spring_boot_says_a_level_when_the_project_does_not() {
+    let t = tempfile::tempdir().unwrap();
+    let pom = |v: &str, more: &str| {
+        format!(
+            "<project><parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>{v}</version></parent>{more}</project>"
+        )
+    };
+    write(t.path(), "pom.xml", &pom("3.5.0", ""));
+    assert_eq!(requirements(t.path())[0].major, 17);
+    write(t.path(), "pom.xml", &pom("2.7.18", ""));
+    assert_eq!(requirements(t.path())[0].major, 8);
+    write(
+        t.path(),
+        "pom.xml",
+        &pom(
+            "3.5.0",
+            "<properties><java.version>21</java.version></properties>",
+        ),
+    );
+    assert_eq!(requirements(t.path())[0].major, 21);
+}
+
+#[test]
+fn a_wrapper_says_which_java_its_gradle_runs_with() {
+    let t = tempfile::tempdir().unwrap();
+    let of = |v: &str| {
+        write(
+            &t.path().join("gradle/wrapper"),
+            "gradle-wrapper.properties",
+            &format!("distributionUrl=https\\://x.example.com/gradle-{v}-all.zip\n"),
+        );
+        mod_toolchains::gradle_runs_with(t.path())
+    };
+    assert_eq!(of("6.9.4"), Some((8, 15)));
+    assert_eq!(of("8.10.2"), Some((8, 23)));
+    assert_eq!(of("9.0.0"), Some((17, 24)));
+    assert_eq!(of("4.10"), None);
+    assert_eq!(of("12.0"), Some((17, u32::MAX)));
 }

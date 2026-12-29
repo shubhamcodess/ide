@@ -22,6 +22,7 @@ import {
   askGoals,
   type BuildModule,
   type BuildPanel,
+  buildsHere,
   type Dep,
   keepGoals,
   mayBuild,
@@ -40,7 +41,7 @@ import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { locked, readSettings, savePref } from "../core/prefs";
 import { createRead } from "../core/read";
-import { call, subscribe } from "../core/rpc";
+import { subscribe } from "../core/rpc";
 import {
   alive,
   configs,
@@ -51,7 +52,6 @@ import {
   runningOf,
 } from "../core/running";
 import { has } from "../core/wild";
-import { reposHere } from "../editor/branches";
 import { loadBuild, loadingBuilds } from "../editor/build";
 import { copyText } from "../editor/fileActions";
 import { goTo } from "../editor/goto";
@@ -114,10 +114,9 @@ export function BuildTools(props: ViewProps) {
 
   const root = () => props.ws.root ?? null;
   const [projects, { refetch }] = createRead(root, async (root) => {
-    const all = await reposHere().catch(() => [] as string[]);
-    const paths = [...new Set([...all, root])];
-    const r = await call<{ projects: { root: string }[] }>("build.links", { paths }, 60_000);
-    const got = await Promise.all(r.projects.map((p) => readPanel(p.root).catch(() => null)));
+    const got = await Promise.all(
+      (await buildsHere(root)).map((p) => readPanel(p).catch(() => null)),
+    );
     return got
       .filter((p): p is BuildPanel => !!p)
       .sort((a, b) => repoName(a.root).localeCompare(repoName(b.root)));

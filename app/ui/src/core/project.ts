@@ -69,6 +69,13 @@ export interface Library {
   modules: string[];
   tests: boolean;
 }
+/** Why a build tool failed, and what a button can do about it. */
+export interface Failure {
+  reason?: string;
+  act?: "sign_in" | "online" | "jdk" | null;
+  /** Where the tool looks for sign-ins. */
+  file?: string | null;
+}
 export interface Structure {
   root: string;
   tool: "maven" | "gradle";
@@ -77,6 +84,8 @@ export interface Structure {
   libraries: Library[] | null;
   status: string | null;
   notes: string[];
+  /** What the last look at the libraries said, while the build files are the same. */
+  trouble?: Failure | null;
 }
 export interface Jdk {
   home: string;
@@ -88,8 +97,10 @@ export interface Jdk {
   sources: string[];
 }
 export interface Choice {
-  requirement: { major: number; source: string } | null;
+  requirement: { major: number; file: string } | null;
   jdk: Jdk | null;
+  /** What the build tool runs with, when it cannot run with that one. */
+  build_jdk?: Jdk | null;
   fit: string;
 }
 
@@ -136,7 +147,7 @@ export interface Trouble {
   /** What helps. */
   about: string;
   kind: "error" | "warning";
-  act?: "jdk" | "load" | "wrapper" | "file";
+  act?: "jdk" | "load" | "wrapper" | "file" | "help";
   module?: string;
   file?: string;
   line?: number;
@@ -150,7 +161,7 @@ export function troubles(s: Structure, c: Choice | null): Trouble[] {
       kind: "error",
       text: c.requirement ? `No JDK ${c.requirement.major} on this computer` : "No JDK found",
       about: c.requirement
-        ? `${c.requirement.source} asks for it.`
+        ? `${c.requirement.file} asks for it.`
         : "Without one nothing compiles or runs.",
       act: "jdk",
     });
@@ -163,7 +174,14 @@ export function troubles(s: Structure, c: Choice | null): Trouble[] {
         act: "jdk",
         module: m.dir,
       });
-  if (s.libraries === null)
+  if (s.trouble?.reason)
+    out.push({
+      kind: "error",
+      text: "The libraries could not be loaded",
+      about: s.trouble.reason,
+      act: s.trouble.act ? "help" : "load",
+    });
+  else if (s.libraries === null)
     out.push({
       kind: "warning",
       text: "The libraries are not loaded",

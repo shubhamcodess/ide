@@ -3,10 +3,12 @@
  * files say at once, what only the build tool knows when it is asked for, and
  * running goals and tasks as runs of their own (ADR-0138).
  */
+
 import { createSignal } from "solid-js";
 import { notify } from "./notify";
 import { openPicker } from "./palette";
 import { savePref } from "./prefs";
+import type { Failure } from "./project";
 import { call } from "./rpc";
 import {
   alive,
@@ -266,3 +268,65 @@ export const saveProfiles = (all: Record<string, string[]>) =>
 /** Builds kept as run settings of this project. */
 export const keptBuilds = (root: string) =>
   configsOf(root).filter((c) => c.kind === "build" && !c.goals);
+
+/** Every folder with a build of its own in the repositories here, by its path. */
+export async function buildsHere(root?: string | null): Promise<string[]> {
+  const { reposHere } = await import("../editor/branches");
+  const all = await reposHere().catch(() => [] as string[]);
+  const paths = [...new Set([...all, ...(root ? [root] : [])])];
+  if (!paths.length) return [];
+  const r = await call<{ projects: { root: string }[]; skipped?: { root: string }[] }>(
+    "build.links",
+    { paths },
+    60_000,
+  );
+  // One that cannot be read is there all the same: that is where help is needed.
+  return [...new Set([...r.projects, ...(r.skipped ?? [])].map((p) => p.root))];
+}
+
+/** What helps when a build tool failed, as buttons; the first is the best. */
+export function helps(
+  f: Failure,
+  root: string,
+  tool: "maven" | "gradle",
+): { label: string; run: () => void }[] {
+  if (f.act === "jdk")
+    return [
+      {
+        label: "Choose a JDK",
+        run: () => void import("./project").then((p) => p.openProject(root)),
+      },
+    ];
+  if (f.act === "online")
+    return [
+      {
+        label: "Work online",
+        run: () =>
+          void savePref(`build.${tool}.offline`, false).then(async (ok) => {
+            if (ok) await (await import("../editor/build")).loadBuild(fileOf(root, tool));
+          }),
+      },
+    ];
+  if (f.act === "sign_in") {
+    const at = f.file?.match(/^(.*)[\\/]([^\\/]+)$/);
+    if (at?.[1] && at[2]) {
+      const [folder, name] = [at[1], at[2]];
+      return [
+        {
+          label: `Open ${name}`,
+          run: () => void import("../editor/goto").then((g) => g.goTo(folder, name, 1)),
+        },
+      ];
+    }
+    return [
+      {
+        label: "Settings of the build tools",
+        run: () => void import("./commands").then((c) => c.openSettings("Build tools")),
+      },
+    ];
+  }
+  return [];
+}
+/** A file that names the build of a folder; it need not be there. */
+const fileOf = (root: string, tool: "maven" | "gradle") =>
+  `${root}/${tool === "maven" ? "pom.xml" : "build.gradle.kts"}`;

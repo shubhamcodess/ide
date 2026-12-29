@@ -30,6 +30,7 @@ pub mod panel;
 pub mod pom;
 pub mod script;
 pub mod structure;
+pub mod trouble;
 mod xml;
 
 use std::path::{Path, PathBuf};
@@ -146,4 +147,54 @@ fn fingerprint(root: &Path, tool: Tool, files: &[String]) -> String {
         h.update(b"\0");
     }
     h.digest().to_string()
+}
+
+/// How deep builds are looked for in a repository that has none at its top.
+const DEEPEST: usize = 3;
+
+/// The folders with a build of their own: `path` itself, or else the topmost
+/// ones inside it, by name.
+#[must_use]
+pub fn roots(path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    const FILES: [&str; 5] = [
+        "pom.xml",
+        "settings.gradle.kts",
+        "settings.gradle",
+        "build.gradle.kts",
+        "build.gradle",
+    ];
+    fn look(dir: &std::path::Path, left: usize, out: &mut Vec<std::path::PathBuf>) {
+        if FILES.iter().any(|f| dir.join(f).is_file()) {
+            out.push(dir.to_path_buf());
+            return;
+        }
+        // Another repository is asked for by itself.
+        let other = left < DEEPEST && dir.join(".git").exists();
+        if left == 0 || other || out.len() >= 100 {
+            return;
+        }
+        let mut inside: Vec<_> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter(|e| {
+                let n = e.file_name();
+                let n = n.to_string_lossy();
+                !n.starts_with('.')
+                    && !matches!(
+                        &*n,
+                        "node_modules" | "target" | "build" | "out" | "dist" | "src"
+                    )
+            })
+            .map(|e| e.path())
+            .collect();
+        inside.sort();
+        for d in inside {
+            look(&d, left - 1, out);
+        }
+    }
+    let mut out = Vec::new();
+    look(path, DEEPEST, &mut out);
+    out
 }

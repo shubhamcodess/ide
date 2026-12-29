@@ -362,7 +362,9 @@ impl Inner {
             )
             .await?;
         if r["status"] == "failed" {
-            return Ok(json!({ "root": root, "status": "failed", "reason": r["reason"] }));
+            return Ok(
+                json!({ "root": root, "status": "failed", "reason": r["reason"], "act": r["act"], "file": r["file"] }),
+            );
         }
         let mut restart = false;
         for lang in [Language::Java, Language::Kotlin] {
