@@ -486,7 +486,8 @@ pub fn settings_file(project: &Project) -> Option<PathBuf> {
     })
 }
 
-fn build_file(project: &Project, dir: &str) -> String {
+/// The build file of a module, from the project's folder.
+pub(crate) fn build_file(project: &Project, dir: &str) -> String {
     let names: &[&str] = match project.tool {
         Tool::Maven => &["pom.xml"],
         Tool::Gradle => &[

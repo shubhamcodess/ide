@@ -30,6 +30,8 @@ pub const COMMANDS: &[&str] = &[
     "build.holes",
     "build.panel",
     "build.ask",
+    "build.structure",
+    "build.level",
 ];
 
 const DEFAULT_TIMEOUT_MS: u64 = 10 * 60 * 1000;
@@ -444,6 +446,33 @@ fn keep_copy(at: &Path, text: &str) -> std::io::Result<()> {
     std::fs::write(at, text)
 }
 
+#[derive(Debug, Deserialize)]
+struct LevelParams {
+    path: PathBuf,
+    /// The module's folder; empty for the root.
+    #[serde(default)]
+    dir: String,
+    release: u32,
+}
+
+/// Another language level, as the text of the build file that says it; nothing is written.
+fn set_level(p: &LevelParams, local: &crate::local::Local) -> Result<Value, PluginError> {
+    let root = dir(&p.path)?;
+    if !(6..100).contains(&p.release) {
+        return Err(fail(format!("{} is not a Java version", p.release)));
+    }
+    let project = crate::read(&root)
+        .map_err(err)?
+        .ok_or_else(|| fail(format!("{} has no Maven or Gradle build", root.display())))?;
+    let module = project
+        .modules
+        .iter()
+        .find(|m| m.dir == p.dir)
+        .ok_or_else(|| fail(format!("there is no module in `{}`", p.dir)))?;
+    let r = crate::level::set(&project, module, p.release, local).map_err(fail)?;
+    serde_json::to_value(r).map_err(|e| fail(e.to_string()))
+}
+
 fn add(p: &AddParams) -> Result<Value, PluginError> {
     let lib = Add {
         group: p.group.clone(),
@@ -548,6 +577,12 @@ impl Module for BuildModule {
             "build.holes" => self.find_holes(ctx, params(p)?).await,
             "build.panel" => self.panel(ctx, params(p)?).await,
             "build.ask" => self.ask(ctx, params(p)?).await,
+            "build.structure" => self.structure(ctx, params(p)?).await,
+            "build.level" => {
+                let p: LevelParams = params(p)?;
+                let local = Arc::clone(&self.local);
+                off(move || set_level(&p, &local)).await?
+            }
             other => Err(PluginError::UnknownCommand(other.to_owned())),
         }
     }
@@ -768,6 +803,26 @@ impl BuildModule {
                 .ok_or_else(|| fail(format!("{} has no Maven or Gradle build", root.display())))?;
             project.options = crate::Options::of(&ctx, &root, project.tool);
             Ok(asked::still(&project, &local))
+        })
+        .await?
+    }
+
+    async fn structure(&self, ctx: &ModuleContext, p: PanelParams) -> Result<Value, PluginError> {
+        let root = dir(&p.path)?;
+        let local = Arc::clone(&self.local);
+        let kept = self
+            .classpath(ctx, params(json!({ "path": root, "resolve": false }))?)
+            .await;
+        off(move || {
+            let project = crate::read(&root)
+                .map_err(err)?
+                .ok_or_else(|| fail(format!("{} has no Maven or Gradle build", root.display())))?;
+            let cp = kept.as_ref().ok().and_then(|v| {
+                serde_json::from_value::<crate::classpath::Classpath>(v["classpath"].clone()).ok()
+            });
+            let mut out = crate::structure::of(&project, cp.as_ref(), &local);
+            out["status"] = kept.map_or(Value::Null, |v| v["status"].clone());
+            Ok(out)
         })
         .await?
     }

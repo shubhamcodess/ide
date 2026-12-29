@@ -53,5 +53,30 @@ async fn modules_profiles_and_files_are_known_without_the_tool() {
     let gradle = call(&k, "build.panel", json!({ "path": gr })).await;
     let text = gradle.to_string();
     assert!(text.contains("\"app/build.gradle.kts\""), "{text}");
+
+    let s = call(&k, "build.structure", json!({ "path": mvn })).await;
+    let core = s["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["dir"] == "core")
+        .unwrap();
+    assert_eq!(core["output"], "core/target/classes");
+    assert_eq!(core["missing"][0]["path"], "core/src/main/java");
+    assert!(core["level"].is_null() && s["libraries"].is_null(), "{s}");
+    let v = call(
+        &k,
+        "build.level",
+        json!({ "path": gr, "dir": "app", "release": 21 }),
+    )
+    .await;
+    assert_eq!(v["file"], "app/build.gradle.kts");
+    assert!(
+        v["after"]
+            .as_str()
+            .unwrap()
+            .contains("JavaLanguageVersion.of(21)"),
+        "{v}"
+    );
     k.shutdown().await.unwrap();
 }

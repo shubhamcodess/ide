@@ -51,6 +51,7 @@ fn machine(t: &Path) -> Probe {
             ("system".into(), t.join("opt")),
         ],
         registry: Vec::new(),
+        own: Vec::new(),
     }
 }
 

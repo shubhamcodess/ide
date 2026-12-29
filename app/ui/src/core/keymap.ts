@@ -213,6 +213,7 @@ export function presetBindings(id: PresetId, mac: boolean): Binding[] {
     b("mod+shift+'", "ui.full.toggle"),
     b("ctrl+`", "ui.theme.pick"),
     b(mac ? "mod+," : "ctrl+alt+s", "ui.settings.open"),
+    b(mac ? "mod+;" : "ctrl+alt+shift+s", "project.structure"),
     b("mod+b", "nav.definition"),
     b("mod+f", "edit.find"),
     b("mod+r", "edit.replace"),

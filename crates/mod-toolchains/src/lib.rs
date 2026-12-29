@@ -192,6 +192,9 @@ pub fn choose(jdks: &[Jdk], reqs: Vec<Requirement>) -> Choice {
     }
 }
 
+/// Setting: folders of JDKs that are found nowhere else.
+pub const JDK_HOMES: &str = "jdk.homes";
+
 /// Setting: the JDK a person chose for a repository, by its folder.
 pub const PROJECT_JDK: &str = "project.jdk";
 
@@ -296,10 +299,19 @@ impl ToolchainsModule {
     }
 
     fn probe(&self, ctx: &ModuleContext) -> Probe {
-        match ctx.data_dir("toolchains") {
+        let mut probe = match ctx.data_dir("toolchains") {
             Some(tc) => self.probe.clone().with_managed(&tc),
             None => self.probe.clone(),
+        };
+        if let Some(Value::Array(own)) = ctx.setting(JDK_HOMES) {
+            probe.own.extend(
+                own.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|h| !h.is_empty())
+                    .map(PathBuf::from),
+            );
         }
+        probe
     }
 
     fn fetcher(&self) -> Arc<core_fetch::Fetcher> {

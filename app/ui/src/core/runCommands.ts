@@ -7,6 +7,7 @@ import type { Command } from "./commands";
 import { openView } from "./layout";
 import { notify } from "./notify";
 import { openPicker } from "./palette";
+import { openProject } from "./project";
 import {
   chosen,
   editConfigs,
@@ -122,6 +123,12 @@ export const runCommands: Command[] = [
     title: "Show or hide the numbers of a recording in the code",
     category: RUN,
     run: () => void import("./perf").then((p) => p.setInCode(!p.inCode())),
+  },
+  {
+    id: "project.structure",
+    title: "Project structure…",
+    category: "Build",
+    run: () => openProject(repoHere()?.root),
   },
   {
     id: "build.show",

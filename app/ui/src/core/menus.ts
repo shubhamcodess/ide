@@ -37,6 +37,7 @@ export const MENUS: { label: string; rows: Row[] }[] = [
       "-",
       ["workspace.openFolder", "Open folder…"],
       ["project.add", "Add projects…"],
+      ["project.structure", "Project structure…"],
       ["ui.open.catalog", "Clone from GitHub…"],
       ["nav.recentFiles", "Recent files", F],
       ["ui.view.reopen", "Reopen closed tab", F],

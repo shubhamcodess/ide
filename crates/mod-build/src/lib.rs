@@ -19,6 +19,7 @@ pub mod central;
 pub mod classpath;
 mod gradle;
 pub mod holes;
+pub mod level;
 pub mod links;
 pub mod local;
 mod maven;
@@ -28,6 +29,7 @@ pub mod options;
 pub mod panel;
 pub mod pom;
 pub mod script;
+pub mod structure;
 mod xml;
 
 use std::path::{Path, PathBuf};

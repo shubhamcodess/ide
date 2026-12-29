@@ -93,6 +93,13 @@ export const VIEW_TYPES: Record<string, ViewType> = {
     singleton: true,
     component: pick(prefs, "Settings"),
   },
+  project: {
+    title: "Project structure",
+    icon: "box",
+    home: "main",
+    singleton: true,
+    component: pick(() => import("./project"), "ProjectStructure"),
+  },
   structure: {
     title: "Structure",
     icon: "outline",

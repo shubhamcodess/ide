@@ -36,6 +36,8 @@ pub struct Probe {
     pub roots: Vec<(String, PathBuf)>,
     /// JDK homes named in the Windows registry.
     pub registry: Vec<PathBuf>,
+    /// JDK homes a person named.
+    pub own: Vec<PathBuf>,
 }
 
 impl Probe {
@@ -104,6 +106,7 @@ impl Probe {
                 .unwrap_or_default(),
             roots,
             registry: crate::registry::installed_homes(),
+            own: Vec::new(),
         }
     }
 
@@ -258,6 +261,9 @@ pub fn detect(probe: &Probe) -> Vec<Jdk> {
     }
     for home in &probe.registry {
         take(&plain(home.clone()), "registry");
+    }
+    for home in &probe.own {
+        take(&plain(home.clone()), "added by hand");
     }
     for (label, root) in &probe.roots {
         let Ok(entries) = std::fs::read_dir(root) else {
