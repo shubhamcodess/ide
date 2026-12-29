@@ -20,6 +20,8 @@ type Shared = Arc<Loaded>;
 pub(crate) struct Covered {
     now: Mutex<Option<Shared>>,
     ran: Mutex<HashMap<usize, Arc<Ran>>>,
+    /// Applications that run with coverage, by the key of their run.
+    apps: Mutex<HashMap<String, Prepared>>,
     /// The helper is built, and the report tool run, by one at a time.
     one: tokio::sync::Mutex<()>,
 }
@@ -65,6 +67,7 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// Coverage of a run that is about to start.
+#[derive(Debug)]
 pub(crate) struct Prepared {
     pub(crate) vm_args: Vec<String>,
     project: mod_build::Project,
@@ -105,10 +108,7 @@ pub(crate) async fn prepare(
     let store = Store(work.join("coverage"));
     let (p, t, s) = (project.clone(), tests.to_vec(), store.clone());
     let only = cover.to_vec();
-    let sources = blocking(move || coverage::keep_sources(&p, &t, &only, &s)).await?;
-    if sources.is_empty() {
-        return Err(fail("no sources were found to look at coverage for"));
-    }
+    let sources = sources(blocking(move || coverage::keep_sources(&p, &t, &only, &s)).await?)?;
     let vm_args = kit.vm_args(&store.exec(), &coverage::includes(&sources), helped);
     Ok(Prepared {
         vm_args,
@@ -118,12 +118,111 @@ pub(crate) async fn prepare(
         meta: Meta {
             tests: tests.to_vec(),
             at_ms: crate::module::now_ms(),
+            app: None,
             sources,
             notes,
         },
         kit,
         jdk,
     })
+}
+
+fn sources(l: Vec<coverage::Source>) -> Result<Vec<coverage::Source>, PluginError> {
+    if l.is_empty() {
+        return Err(fail("no sources were found to look at coverage for"));
+    }
+    Ok(l)
+}
+
+/// Prepares coverage of an application that is compiled and starts next.
+async fn begin(m: &TestsModule, ctx: &ModuleContext, p: Value) -> Result<Value, PluginError> {
+    let p: App = params(p)?;
+    let root = dir(&p.path)?;
+    let (kit, _) = kit(ctx)?;
+    if !kit.ready() {
+        return Err(fail(
+            "coverage needs the JaCoCo tool, which is not here yet (`test.coverage.install`)",
+        ));
+    }
+    let jdk = m
+        .java_home(ctx, &root)
+        .ok_or_else(|| fail("coverage needs a JDK, and none was found"))?;
+    let at = root.clone();
+    let project = tokio::task::spawn_blocking(move || mod_build::read(&at))
+        .await
+        .map_err(|e| fail(e.to_string()))?
+        .map_err(|e| fail(e.to_string()))?
+        .ok_or_else(|| fail("there is no Maven or Gradle build here"))?;
+    let of: Vec<Selector> = p
+        .module
+        .iter()
+        .map(|m| Selector {
+            module: Some(m.clone()),
+            ..Selector::default()
+        })
+        .collect();
+    let dest = store_of(ctx, &root)?;
+    let store = Store(dest.0.with_file_name("coverage-app").join(&p.name));
+    let (pr, t, s) = (project.clone(), of.clone(), store.clone());
+    // What was compiled for this start: it may be compiled anew while it runs.
+    let (sources, notes) = blocking(move || {
+        let l = coverage::keep_sources(&pr, &t, &p.cover, &s)?;
+        let notes = coverage::keep_classes(&pr, &t, &s)?;
+        Ok((l, notes))
+    })
+    .await
+    .and_then(|(l, notes)| Ok((self::sources(l)?, notes)))?;
+    let vm_args = kit.vm_args(&store.exec(), &coverage::includes(&sources), false);
+    let ready = Prepared {
+        vm_args: vm_args.clone(),
+        project,
+        store,
+        dest,
+        meta: Meta {
+            tests: Vec::new(),
+            at_ms: crate::module::now_ms(),
+            app: Some(p.name),
+            sources,
+            notes,
+        },
+        kit,
+        jdk,
+    };
+    lock(&m.covered.apps).insert(p.run, ready);
+    Ok(json!({ "vm_args": vm_args }))
+}
+
+/// Reads the coverage of an application that ended.
+async fn end(m: &TestsModule, ctx: &ModuleContext, p: Value) -> Result<Value, PluginError> {
+    #[derive(Deserialize)]
+    struct Of {
+        run: String,
+    }
+    let Of { run } = params(p)?;
+    let Some(p) = lock(&m.covered.apps).remove(&run) else {
+        return Ok(Value::Null);
+    };
+    let root = p.project.root.clone();
+    let done = p.finish(ctx, &m.covered).await;
+    let why = done.as_ref().err().map(ToString::to_string);
+    ctx.emit(
+        "test.covered",
+        json!({ "run": run, "root": root, "reason": why }),
+    )?;
+    done.map(|()| json!({ "root": root }))
+}
+
+#[derive(Debug, Deserialize)]
+struct App {
+    path: PathBuf,
+    /// The key of its run, and its name.
+    run: String,
+    name: String,
+    #[serde(default)]
+    module: Option<String>,
+    /// Only these packages or classes.
+    #[serde(default)]
+    cover: Vec<String>,
 }
 
 impl Prepared {
@@ -142,13 +241,17 @@ impl Prepared {
             ..
         } = self;
         if !store.exec().is_file() {
-            return Err(fail(
-                "the tests wrote no coverage; does the build start them in a JVM of their own?",
-            ));
+            return Err(fail(if meta.app.is_some() {
+                "the application wrote no coverage: it was ended before it could"
+            } else {
+                "the tests wrote no coverage; does the build start them in a JVM of their own?"
+            }));
         }
-        let (p, t, s) = (project.clone(), meta.tests.clone(), store.clone());
-        meta.notes
-            .extend(blocking(move || coverage::keep_classes(&p, &t, &s)).await?);
+        if meta.app.is_none() {
+            let (p, t, s) = (project.clone(), meta.tests.clone(), store.clone());
+            meta.notes
+                .extend(blocking(move || coverage::keep_classes(&p, &t, &s)).await?);
+        }
         let _one = covered.one.lock().await;
         let xml = vec![
             "--quiet".to_owned(),
@@ -249,6 +352,8 @@ pub(crate) async fn invoke(
             let new = coverage_tool::install(ctx, &kit, r).await?;
             return Ok(json!({ "installed": new }));
         }
+        "test.coverage.begin" => return begin(m, ctx, p).await,
+        "test.coverage.end" => return end(m, ctx, p).await,
         _ => {}
     }
     let p: At = params(p)?;
@@ -270,7 +375,7 @@ pub(crate) async fn invoke(
     }
     let Some(l) = load(m, ctx, &root).await? else {
         return if command == "test.coverage.export" {
-            Err(fail("no tests ran with coverage yet"))
+            Err(fail("nothing ran with coverage yet"))
         } else {
             Ok(Value::Null)
         };

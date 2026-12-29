@@ -60,6 +60,9 @@ pub struct Source {
 pub struct Meta {
     pub tests: Vec<Selector>,
     pub at_ms: u64,
+    /// The application it is of, in place of tests.
+    #[serde(default)]
+    pub app: Option<String>,
     pub sources: Vec<Source>,
     /// Things the numbers do not say.
     #[serde(default)]
@@ -773,7 +776,7 @@ impl Loaded {
             })
             .collect();
         serde_json::json!({
-            "root": self.root, "at_ms": self.meta.at_ms, "tests": self.meta.tests,
+            "root": self.root, "at_ms": self.meta.at_ms, "tests": self.meta.tests, "app": self.meta.app,
             "lines": all.0, "branches": all.1, "packages": list, "notes": self.meta.notes,
         })
     }

@@ -249,6 +249,23 @@ impl HostServices for Services {
             .is_locked(key)
     }
 
+    async fn set_setting(&self, module_id: &str, key: &str, value: Value) -> Result<(), String> {
+        self.settings
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_user(key, value)
+            .map_err(|e| e.to_string())?;
+        let (actor, corr) = attributed(module_id);
+        let mut draft =
+            EventDraft::new(actor, "settings", "settings.changed", json!({ "key": key }));
+        draft.corr = corr;
+        self.recorder
+            .record(draft)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
     fn data_dir(&self, kind: &str) -> Option<PathBuf> {
         match kind {
             "repos" => Some(self.paths.repos.clone()),

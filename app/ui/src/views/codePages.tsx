@@ -9,7 +9,7 @@ import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { Group, Line, OnOff } from "./agentParts";
 import { type Bindings, linked } from "./buildParts";
-import { WARNINGS } from "./codeWarnings";
+import { KOTLIN_WARNINGS, WARNINGS, type Warned } from "./codeWarnings";
 
 /** What the language servers read when they start. */
 function useFields(props: Bindings, afterSave?: () => void) {
@@ -232,15 +232,34 @@ export function StylePage(props: Bindings) {
 
 export function JavaPage(props: Bindings) {
   const { s, save, Num, Words, Switch } = useFields(props, offerRestart);
-  const chosen = createMemo(
-    () => (props.read("code.java.warnings") as Record<string, string> | undefined) ?? {},
-  );
-  const at = "code.java.warnings";
-  const setLevel = (id: string, level: string) => {
-    const next = { ...chosen() };
-    if (level) next[id] = level;
-    else delete next[id];
-    void save(at, next);
+  const Levels = (p: { at: string; of: string; list: Warned[] }) => {
+    const chosen = createMemo(() => (props.read(p.at) as Record<string, string> | undefined) ?? {});
+    const setLevel = (id: string, level: string) => {
+      const next = { ...chosen() };
+      if (level) next[id] = level;
+      else delete next[id];
+      void save(p.at, next);
+    };
+    return (
+      <For each={p.list}>
+        {(w) => (
+          <Line title={w.title} says={w.says} locked={s.locked(p.at)}>
+            <Select
+              label={`${w.title} (${p.of})`}
+              value={chosen()[w.id] ?? ""}
+              options={[
+                { value: "", label: `As usual (${w.usual})` },
+                { value: "ignore", label: "Not shown" },
+                { value: "info", label: "Hint" },
+                { value: "warning", label: "Warning" },
+                { value: "error", label: "Error" },
+              ]}
+              onChange={(v) => setLevel(w.id, v)}
+            />
+          </Line>
+        )}
+      </For>
+    );
   };
   return (
     <>
@@ -264,28 +283,14 @@ export function JavaPage(props: Bindings) {
           hint="java.awt.*, com.sun.*, sun.*"
         />
       </Group>
+      <Group title="What Java code is warned about" says="Errors of the compiler are always shown.">
+        <Levels at="code.java.warnings" of="Java" list={WARNINGS} />
+      </Group>
       <Group
-        title="What Java code is warned about"
-        says="Errors of the compiler are always shown. Kotlin has its own list, which its compiler decides."
+        title="What Kotlin code is warned about"
+        says="What else its compiler finds is shown as it says it."
       >
-        <For each={WARNINGS}>
-          {(w) => (
-            <Line title={w.title} says={w.says} locked={s.locked(at)}>
-              <Select
-                label={w.title}
-                value={chosen()[w.id] ?? ""}
-                options={[
-                  { value: "", label: `As usual (${w.usual})` },
-                  { value: "ignore", label: "Not shown" },
-                  { value: "info", label: "Hint" },
-                  { value: "warning", label: "Warning" },
-                  { value: "error", label: "Error" },
-                ]}
-                onChange={(v) => setLevel(w.id, v)}
-              />
-            </Line>
-          )}
-        </For>
+        <Levels at="code.kotlin.warnings" of="Kotlin" list={KOTLIN_WARNINGS} />
       </Group>
       <Group
         title="Services that understand the code"

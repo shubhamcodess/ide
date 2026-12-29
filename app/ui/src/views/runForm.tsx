@@ -495,13 +495,16 @@ export function RunForm(props: {
           </Field>
         </Show>
         <Show when={shown("before")}>
-          <Field label="Goals or tasks" says="One step on each line, run from top to bottom.">
+          <Field
+            label="Steps before it"
+            says="One on each line, from top to bottom: goals or tasks, or another program after $."
+          >
             <textarea
               class="input mono"
-              aria-label="Goals or tasks before it"
+              aria-label="Steps before it"
               spellcheck={false}
               rows={Math.min(8, Math.max(2, f().before.split("\n").length))}
-              placeholder="generate-sources"
+              placeholder={"generate-sources\n$ ./seed.sh local"}
               value={f().before}
               onInput={(e) => props.edit("before", e.currentTarget.value)}
             />

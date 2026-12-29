@@ -14,6 +14,14 @@ import {
   onMount,
   Show,
 } from "solid-js";
+import {
+  type BuildPlace,
+  buildLine,
+  buildPlaces,
+  goingOn,
+  nearestFirst,
+  runLine,
+} from "../core/builds";
 import { commands } from "../core/commands";
 import { keyFor, resolveKeyDown } from "../core/keymap";
 import { openView, ws } from "../core/layout";
@@ -213,6 +221,40 @@ function Window(props: { tab?: boolean }) {
     setTexts,
   );
 
+  // `mvn clean install` runs, in the project one is in or in any other here.
+  const [places, setPlaces] = createSignal<BuildPlace[] | null>(null);
+  const build = () => (inTabs("all", "commands") ? buildLine(q()) : null);
+  createEffect(() => {
+    if (!build() || places()) return;
+    buildPlaces(ws()?.root)
+      .then(setPlaces)
+      .catch(() => setPlaces([]));
+  });
+  const buildHits = (): Hit[] => {
+    const b = build();
+    if (!b) return [];
+    const f = activeFile();
+    const at = f ? `${f.root}/${f.path}` : repoHere()?.root;
+    const all = nearestFirst(places() ?? [], at).filter((p) => p.tool === b.tool);
+    const program = b.tool === "maven" ? "mvn" : "gradle";
+    const hit = (p: BuildPlace, line: string): Hit => ({
+      id: `build:${p.root}:${line}`,
+      label: `${program} ${line}`,
+      hits: [],
+      description: `in ${last(p.root)}`,
+      icon: "play",
+      group: "Build",
+      run: () => runLine(p, line),
+    });
+    const [first] = all;
+    if (!first) return [];
+    return [
+      ...(b.line ? [hit(first, b.line)] : []),
+      ...goingOn(b.tool, first.root, b.line).map((l) => hit(first, l)),
+      ...(b.line && !narrow() ? all.slice(1).map((p) => hit(p, b.line)) : []),
+    ];
+  };
+
   const marked = (label: string) => match(q(), label)?.hits ?? [];
   const repoOf = (root: string) => (root === ws()?.root ? "" : last(root));
   const fileHit = (f: FileHit, group: Group): Hit => ({
@@ -369,7 +411,7 @@ function Window(props: { tab?: boolean }) {
         return whole("", textHits());
       case "commands":
         return q()
-          ? whole("", commandHits())
+          ? [...whole("Build", buildHits()), ...whole("", commandHits())]
           : [...whole("Recent commands", commonly()), ...whole("Commands", commandHits())];
       default: {
         if (!q())
@@ -391,6 +433,7 @@ function Window(props: { tab?: boolean }) {
                 },
               ])
             : []),
+          ...whole("Build", buildHits()),
           ...mixed(
             [
               { group: "Classes", hits: symbolHits(true) },

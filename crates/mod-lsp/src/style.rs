@@ -1,6 +1,8 @@
 //! How a person or their organisation wants code to be: used where the
 //! repository says nothing itself (`.editorconfig`, a formatter profile).
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::{Value, json};
 
 use crate::format::Profile;
@@ -128,6 +130,75 @@ pub fn java_keys(read: Read<'_>, profile: Option<&Profile>) -> Vec<(String, Stri
     out
 }
 
+/// What the Kotlin compiler and its service call the warnings one can choose a level for.
+const KOTLIN_WARNINGS: &[(&str, &[&str])] = &[
+    ("deprecated", &["DEPRECATION"]),
+    ("unchecked", &["UNCHECKED_CAST"]),
+    ("needless_cast", &["USELESS_CAST", "USELESS_IS_CHECK"]),
+    ("always_same", &["SENSELESS_COMPARISON"]),
+    (
+        "needless_null",
+        &[
+            "UNNECESSARY_NOT_NULL_ASSERTION",
+            "UNNECESSARY_SAFE_CALL",
+            "USELESS_ELVIS",
+        ],
+    ),
+    ("java_type", &["PLATFORM_CLASS_MAPPED_TO_KOTLIN"]),
+    ("needless_else", &["REDUNDANT_ELSE_IN_WHEN"]),
+    ("no_effect", &["UNUSED_EXPRESSION", "UnusedExpression"]),
+    ("empty_block", &["ControlFlowWithEmptyBody"]),
+    ("deprecated_alone", &["DeprecatedCallableAddReplaceWith"]),
+];
+
+/// The levels chosen for Kotlin, by the names its service uses. It has no setting for
+/// them: they are put on its answers.
+#[must_use]
+pub fn kotlin_levels(read: Read<'_>) -> HashMap<&'static str, u8> {
+    let chosen = read("code.kotlin.warnings");
+    let mut out = HashMap::new();
+    for (name, codes) in KOTLIN_WARNINGS {
+        let level = chosen
+            .as_ref()
+            .and_then(|w| w.get(name))
+            .and_then(Value::as_str)
+            .and_then(|l| match l {
+                "ignore" => Some(0),
+                "error" => Some(1),
+                "warning" => Some(2),
+                "info" => Some(3),
+                _ => None,
+            });
+        out.extend(
+            level
+                .into_iter()
+                .flat_map(|l| codes.iter().map(move |c| (*c, l))),
+        );
+    }
+    out
+}
+
+/// Diagnostics with the chosen levels; errors stay errors, and what the compiler and an
+/// inspection both say is said once.
+#[must_use]
+pub fn with_levels(levels: &HashMap<&'static str, u8>, list: Value) -> Value {
+    let Value::Array(all) = list else { return list };
+    let mut said = HashSet::new();
+    let kept = all.into_iter().filter_map(|mut d| {
+        let level = d["code"].as_str().and_then(|c| levels.get(c)).copied();
+        if let Some(l) = level.filter(|_| d["severity"] != 1) {
+            if l == 0 {
+                return None;
+            }
+            d["severity"] = json!(l);
+        }
+        let text = d["message"].as_str().unwrap_or_default();
+        let one = format!("{}{}", d["range"], text.trim_end_matches('.'));
+        said.insert(one).then_some(d)
+    });
+    Value::Array(kept.collect())
+}
+
 /// Puts what is chosen for imports and suggestions into the Java server's settings.
 pub fn java_settings(read: Read<'_>, settings: &mut Value) {
     let java = &mut settings["java"];
@@ -220,9 +291,48 @@ mod tests {
     #[test]
     fn the_settings_page_has_the_same_names() {
         let page = include_str!("../../../app/ui/src/views/codeWarnings.ts");
+        let (page, kotlin) = page.split_once("KOTLIN_WARNINGS").unwrap();
+        for (name, _) in KOTLIN_WARNINGS {
+            assert!(kotlin.contains(&format!("id: \"{name}\"")), "{name}");
+        }
+        assert_eq!(kotlin.matches("id: \"").count(), KOTLIN_WARNINGS.len());
         for (name, _) in WARNINGS {
             assert!(page.contains(&format!("id: \"{name}\"")), "{name}");
         }
         assert_eq!(page.matches("id: \"").count(), WARNINGS.len());
+    }
+
+    #[test]
+    fn kotlin_warnings_take_the_chosen_level() {
+        let l = kotlin_levels(&|k: &str| {
+            (k == "code.kotlin.warnings").then(
+                || json!({ "deprecated": "ignore", "no_effect": "error", "unchecked": "loud" }),
+            )
+        });
+        let d = |code: &str, severity: u8, message: &str| json!({ "range": 1, "code": code, "severity": severity, "message": message });
+        let got = with_levels(
+            &l,
+            json!([
+                d("DEPRECATION", 2, "old"),
+                d("DEPRECATION", 1, "gone"),
+                d("UNUSED_EXPRESSION", 2, "Expression is unused."),
+                d("UnusedExpression", 2, "Expression is unused"),
+                d("UNCHECKED_CAST", 2, "x"),
+            ]),
+        );
+        let got: Vec<_> = got
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| (d["code"].as_str().unwrap(), d["severity"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("DEPRECATION", 1),
+                ("UNUSED_EXPRESSION", 1),
+                ("UNCHECKED_CAST", 2)
+            ]
+        );
     }
 }

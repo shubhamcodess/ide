@@ -27,7 +27,7 @@ pub struct Insert {
     pub cursor: usize,
 }
 
-fn lead_of(text: &str, at: usize) -> &str {
+pub(crate) fn lead_of(text: &str, at: usize) -> &str {
     let line = text
         .get(..at)
         .and_then(|t| t.rfind('\n'))

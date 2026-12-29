@@ -13,7 +13,7 @@ import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { openView } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
-import { call } from "../core/rpc";
+import { call, type DaemonEvent } from "../core/rpc";
 import { message, type Pick, type Profile } from "../core/running";
 import { projectOf } from "./codeTools";
 import { withWork } from "./state";
@@ -38,6 +38,8 @@ export interface Coverage {
   root: string;
   at_ms: number;
   tests: Pick[];
+  /** The application it is of, in place of tests. */
+  app?: string | null;
   lines: Count;
   branches: Count;
   packages: CoverPackage[];
@@ -109,6 +111,24 @@ async function ready(then: () => void): Promise<boolean> {
     ],
   });
   return false;
+}
+
+/** Does something that needs the coverage tool, once it is here. */
+export async function withJacoco(then: () => Promise<void>) {
+  try {
+    if (await ready(() => void withJacoco(then))) await then();
+  } catch (e) {
+    notify({ kind: "error", text: message(e) });
+  }
+}
+
+/** An application that ran with coverage ended. */
+export function appCovered(e: DaemonEvent) {
+  type Data = { root?: string; reason?: string | null };
+  const p = e.payload as ({ data?: Data } & Data) | undefined;
+  const { root, reason } = p?.data ?? p ?? {};
+  if (reason) return notify({ kind: "error", text: `The coverage could not be read: ${reason}` });
+  if (root) void covered(root, true);
 }
 
 export async function runCovered(root: string, tests: Pick[], options?: Partial<Profile>) {

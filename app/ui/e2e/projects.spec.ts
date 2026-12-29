@@ -12,7 +12,9 @@ async function open(page: Page) {
   const answer = (command: string, p: Record<string, unknown>): unknown => {
     switch (command) {
       case "build.links":
-        return { links: [], projects: [{ root: `${ROOT}/one` }, { root: `${ROOT}/two` }] };
+        return { links: [], projects: ["one", "two"].map((d) => ({ root: `${ROOT}/${d}`, tool: "maven" })) };
+      case "build.folder":
+        return { file: "pom.xml", before: "<a/>\n", after: "<a>x</a>\n" };
       case "build.structure":
         return {
           ...{ root: p.path, tool: "maven", wrapper: true, modules: [module], libraries: null },
@@ -21,6 +23,12 @@ async function open(page: Page) {
         };
       case "jdk.for_repo":
         return { requirement: { major: 26, file: "pom.xml" }, jdk: null, fit: "missing" };
+      case "run.profile.list":
+        return { profiles: [] };
+      case "run.list":
+        return { runs: [] };
+      case "run.start":
+        return { run: "build" };
       case "jdk.list":
         return { jdks: [] };
       default:
@@ -74,4 +82,17 @@ test("each build of a repository can be chosen", async ({ page }) => {
   await expect
     .poll(() => asked.some((a) => a.command === "build.structure" && a.p.path === `${ROOT}/two`))
     .toBe(true);
+});
+
+test("goals typed into the search run in a project of the workspace", async ({ page }) => {
+  const asked = await open(page);
+  await page.getByRole("button", { name: "Search or command" }).click();
+  await page.keyboard.insertText("mvn clean install -DskipTests");
+  const rows = page.getByRole("option").filter({ hasText: "mvn clean install -DskipTests" });
+  await expect(rows).toHaveCount(2);
+  await rows.filter({ hasText: "two" }).click();
+  await page.getByRole("button", { name: "Trust and go on" }).click();
+  await expect
+    .poll(() => asked.find((a) => a.command === "run.start")?.p.profile)
+    .toMatchObject({ root: `${ROOT}/two`, goals: ["clean", "install", "-DskipTests"] });
 });

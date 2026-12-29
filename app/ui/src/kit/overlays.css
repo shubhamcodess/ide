@@ -94,7 +94,8 @@
   min-width: 0;
 }
 .menu-about {
-  max-width: 300px;
+  max-width: 420px;
+  overflow-wrap: anywhere;
   color: var(--c-fg-2);
   font-size: var(--fs-2);
   line-height: 1.4;
@@ -110,6 +111,10 @@
 }
 .context-menu {
   max-width: min(680px, 92vw);
+  overflow-x: hidden;
+}
+.context-menu .menu-words {
+  min-width: 0;
 }
 
 /* Suggestions */

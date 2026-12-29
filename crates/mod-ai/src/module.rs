@@ -3155,6 +3155,7 @@ impl Module for AiModule {
                     "lsp.*",
                     "debug.*",
                     "build.*",
+                    "jdk.*",
                     "test.*",
                     "spring.*",
                     "run.*",

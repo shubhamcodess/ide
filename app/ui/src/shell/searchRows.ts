@@ -6,6 +6,7 @@ export type Group =
   | "Files"
   | "Symbols"
   | "Run"
+  | "Build"
   | "Commands"
   | "Text"
   | "Recent files"

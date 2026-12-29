@@ -54,6 +54,7 @@ mod plugin_found;
 mod plugin_lists;
 mod plugin_make;
 mod plugins;
+mod project_tools;
 pub mod providers;
 mod quick;
 pub mod reach;

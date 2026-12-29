@@ -43,14 +43,25 @@ pub fn detect(root: &Path) -> Vec<Candidate> {
             .filter(|s| s.kind == RootKind::Main)
             .map(|s| root.join(&s.path))
             .collect(),
-        None => ["src/main/java", "src/main/kotlin"]
-            .iter()
-            .map(|d| root.join(d))
-            .collect(),
+        None => Vec::new(),
     };
     let mut parser = tree_sitter::Parser::new();
     let mut out = Vec::new();
-    for (path, rel) in mod_tests::discover::source_files(root, &dirs) {
+    let files: Vec<(PathBuf, String)> = if project.is_some() {
+        mod_tests::discover::source_files(root, &dirs)
+    } else {
+        let rel = |p: &Path| {
+            p.strip_prefix(root)
+                .unwrap_or(p)
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+        crate::plain::files(root)
+            .into_iter()
+            .map(|p| (p.clone(), rel(&p)))
+            .collect()
+    };
+    for (path, rel) in files {
         let Some(lang) = Lang::of(&path) else {
             continue;
         };

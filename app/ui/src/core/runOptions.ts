@@ -73,9 +73,9 @@ export const RUN_OPTIONS: RunOption[] = [
     as: "field",
     label: "Coverage of some classes only",
     part: "Tests",
-    kinds: ["tests"],
+    kinds: ["tests", ...APPS],
   },
-  { id: "before", as: "field", label: "Goals or tasks before it", part: "Start", kinds: APPS },
+  { id: "before", as: "field", label: "Steps before it", part: "Start", kinds: APPS },
   {
     id: "build_tool",
     as: "switch",

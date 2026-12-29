@@ -92,8 +92,8 @@ test("an option is shown when asked for, kept, and goes with its cross", async (
   await page.getByRole("button", { name: "Modify options" }).click();
   await item(page, /test classes/);
   await page.getByRole("button", { name: "Modify options" }).click();
-  await item(page, /Goals or tasks before/);
-  await page.getByLabel("Goals or tasks before it").fill("generate-sources\npackage -DskipTests");
+  await item(page, /Steps before/);
+  await page.getByLabel("Steps before it").fill("generate-sources\npackage -DskipTests");
   await save(page).click();
   await expect(save(page)).toBeDisabled();
   expect(kept.get("shop")).toMatchObject({

@@ -62,6 +62,11 @@ pub(crate) const GROUPS: &[Group] = &[
         "Find and run tests, read the build",
     ),
     group(
+        "project",
+        "Projects",
+        "Run Maven goals and Gradle tasks; read and change the JDK, the Java level, profiles and run settings",
+    ),
+    group(
         "spring",
         "Spring",
         "Beans, endpoints, profiles, properties and entities",
@@ -838,6 +843,145 @@ pub(crate) const TOOLS: &[Tool] = &[
         &[
             may("module", "Only this module"),
             may("text", "Only dependencies with this in the name"),
+            PROJECT,
+        ],
+    ),
+    // --- project
+    tool(
+        "build_run",
+        "project",
+        Act,
+        "Run a build",
+        "Runs goals of Maven or tasks of Gradle in a project and waits for the end, with the project's wrapper, JDK and settings. In place of `mvn` and `gradle` in a shell: the person sees it in the Run window, and only what matters is told. For tests, `test_run`.",
+        &[
+            arg(
+                "goals",
+                Kind::List,
+                true,
+                "As one would type them: [\"clean\", \"install\", \"-DskipTests\"] or [\"build\"]",
+                &[],
+            ),
+            may("module", "Only this module"),
+            yes("output", "Much of the output, too, when it succeeds"),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "project_setup",
+        "project",
+        Free,
+        "Read the project's setup",
+        "How a Java or Kotlin project is set up: JDK, Java level with the line that says it, modules, source folders, installed JDKs and why loading failed last. `goals`: what its build offers. `dependencies`: the resolved tree, with the versions that lost.",
+        &[
+            pick(
+                "part",
+                false,
+                "Default: setup",
+                &["setup", "goals", "dependencies"],
+            ),
+            may("module", "Only this module"),
+            may(
+                "text",
+                "Dependencies: only the ways to what has this in its name",
+            ),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "project_change",
+        "project",
+        Act,
+        "Change the project's setup",
+        "Chooses the JDK of a project, writes another Java level or one more source folder into its build file, switches Maven profiles, or loads the libraries again after its build files changed.",
+        &[
+            may(
+                "jdk",
+                "A major version such as 21, the folder of a JDK, or `fits`",
+            ),
+            number("level", "Java level, such as 21"),
+            may("folder", "Folder to add, from the module's folder"),
+            pick(
+                "folder_kind",
+                false,
+                "What it holds. Default: main",
+                &["main", "test", "resources", "test_resources"],
+            ),
+            may("module", "Of the level or folder. Default: the root"),
+            list(
+                "profiles",
+                "Maven profiles that are on from now; !name is off",
+            ),
+            yes("load", "Load the libraries again"),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "jdk_install",
+        "project",
+        Always,
+        "Download a JDK",
+        "Downloads an Eclipse Temurin JDK for the IDE, when none that is installed fits.",
+        &[arg(
+            "version",
+            Kind::Number,
+            true,
+            "Major version, such as 21",
+            &[],
+        )],
+    ),
+    tool(
+        "run_setting",
+        "project",
+        Free,
+        "Read a run setting",
+        "All of a run setting. Without a name: the classes of the project that can be started, and its Spring profiles.",
+        &[may("name", "Name from `runs`"), PROJECT],
+    ),
+    tool(
+        "run_setting_write",
+        "project",
+        Act,
+        "Write a run setting",
+        "Makes a run setting, or changes one: only what you name changes. The person finds it in the list of run settings; `run_start` starts it.",
+        &[
+            must(
+                "name",
+                "Its name: letters, digits, dots, hyphens, underscores, blanks",
+            ),
+            pick(
+                "kind",
+                false,
+                "Default: main",
+                &["main", "spring_boot", "kafka_streams", "tests", "build"],
+            ),
+            may("main", "Main class, or the class of the tests"),
+            may("module", "Module of the build it is in"),
+            list("args", "Program arguments"),
+            list("vm_args", "Options of the JVM"),
+            arg(
+                "env",
+                Kind::Names,
+                false,
+                "Environment variables; an empty value takes one away. Never secrets",
+                &[],
+            ),
+            arg(
+                "props",
+                Kind::Names,
+                false,
+                "System properties, such as spring.profiles.active",
+                &[],
+            ),
+            list("goals", "Of a build: goals or tasks"),
+            list(
+                "before",
+                "Goals or tasks to run first, each step as one line; `$ program` runs another program",
+            ),
+            list("depends_on", "Names of run settings that are started first"),
+            may("jdk", "newest, repo, or a major version"),
+            may("cwd", "Folder it runs in, from the project"),
+            may("folder", "Folder in the list"),
+            yes("remove", "Delete it"),
             PROJECT,
         ],
     ),
@@ -1725,6 +1869,27 @@ impl Tool {
                     .unwrap_or_default();
                 return Some(format!("{t}{}", text("text")?));
             }
+            "run_setting_write" | "project_change" | "build_run" => {
+                let line = |v: &Value| match v {
+                    Value::String(s) => s.clone(),
+                    Value::Array(a) => a
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    Value::Object(o) => o
+                        .iter()
+                        .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or_default()))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    v => v.to_string(),
+                };
+                let all: Vec<String> = args
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", k.replace('_', " "), line(v)))
+                    .collect();
+                return Some(all.join("\n"));
+            }
             "git_commit" => "message",
             "pull_request_note" => {
                 let more = text("suggestion").map(|s| format!("\n\nSuggested lines:\n{s}"));
@@ -1772,7 +1937,7 @@ mod tests {
         }
         // All of it goes only to agents outside; a session carries far less, see `serve::list`.
         let size: usize = TOOLS.iter().map(|t| t.told().to_string().len()).sum();
-        assert!(size < 60_000, "{size}");
+        assert!(size < 66_000, "{size}");
     }
 
     #[test]

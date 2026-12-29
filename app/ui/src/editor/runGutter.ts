@@ -36,6 +36,7 @@ import {
   runs,
   setShownRun,
   start,
+  startCovered,
   stop,
   testRun,
 } from "../core/running";
@@ -97,8 +98,12 @@ async function recordLens(l: Lens, root: string) {
   }
 }
 
-function coverLens(l: Lens, root: string) {
+async function coverLens(l: Lens, root: string) {
   const t = l.target;
+  if (isMain(l))
+    return configFor(root, t?.main_class ?? "")
+      .then(startCovered)
+      .catch((e) => notify({ kind: "error", text: message(e) }));
   if (t) void runCovered(root, [{ module: t.module, class: t.class, method: t.method }]);
 }
 
@@ -170,9 +175,10 @@ function lensMenu(x: number, y: number, l: Lens, root: string) {
       run: () => void runLens(l, root, false),
     },
     { label: `Debug ${titleOf(l)}`, run: () => void runLens(l, root, true) },
-    isMain(l)
-      ? { label: `Run ${titleOf(l)} and record`, run: () => void recordLens(l, root) }
-      : { label: `Run ${titleOf(l)} with coverage`, run: () => coverLens(l, root) },
+    { label: `Run ${titleOf(l)} with coverage`, run: () => void coverLens(l, root) },
+    ...(isMain(l)
+      ? [{ label: `Run ${titleOf(l)} and record`, run: () => void recordLens(l, root) }]
+      : []),
     {
       label: "Stop",
       disabled: look.state !== "running",

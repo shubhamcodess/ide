@@ -10,6 +10,7 @@ import { openPicker } from "./palette";
 import { openProject } from "./project";
 import {
   chosen,
+  coverable,
   editConfigs,
   openGroups,
   repoHere,
@@ -57,9 +58,9 @@ export const runCommands: Command[] = [
     title: "Run with coverage",
     category: RUN,
     run: picked((c) =>
-      c.kind === "tests"
+      coverable(c)
         ? void startCovered(c)
-        : notify({ kind: "info", text: "Coverage is for tests. Choose tests in the top bar." }),
+        : notify({ kind: "info", text: "Coverage is for tests and applications." }),
     ),
   },
   {

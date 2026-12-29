@@ -198,6 +198,7 @@ export function RunView() {
     if (!alive(r) || !r || preparing()[shownRun()]) return "";
     return [
       r.debug_port ? `debug port ${r.debug_port}` : "",
+      r.covers ? "with coverage, read once it ends" : "",
       r.rss_mb ? `${r.rss_mb} MB` : "",
       r.cpu != null && r.cpu >= 1 ? `${Math.round(r.cpu)} % CPU` : "",
     ]

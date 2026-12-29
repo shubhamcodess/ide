@@ -33,6 +33,7 @@ pub const COMMANDS: &[&str] = &[
     "jdk.available",
     "jdk.install",
     "jdk.remove",
+    "jdk.choose",
 ];
 
 /// Setting: `false` turns off every tool download (JDKs and language
@@ -298,6 +299,13 @@ struct RemoveParams {
 }
 
 #[derive(Debug, Deserialize)]
+struct ChooseParams {
+    path: PathBuf,
+    /// The folder of a JDK, a major version, or `fits` for none in particular.
+    jdk: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct RepoParams {
     path: PathBuf,
     #[serde(default)]
@@ -311,6 +319,51 @@ pub struct ToolchainsModule {
     cache: Mutex<Option<Arc<Vec<Jdk>>>>,
     fetcher: OnceLock<Arc<core_fetch::Fetcher>>,
     busy: Arc<Mutex<HashSet<u32>>>,
+}
+
+impl ToolchainsModule {
+    /// Chooses the JDK of a repository and answers which one it has now.
+    async fn choose(&self, ctx: &ModuleContext, p: ChooseParams) -> Result<Value, PluginError> {
+        if !p.path.is_dir() {
+            return Err(fail(format!("{} is not a directory", p.path.display())));
+        }
+        let jdks = jdks_now(ctx, &self.probe);
+        let want = p.jdk.trim();
+        let home = if matches!(want, "" | "fits") {
+            None
+        } else if let Ok(major) = want.parse::<u32>() {
+            let best = jdks
+                .iter()
+                .filter(|j| j.major == major && !j.jre_only)
+                .max_by_key(|j| jdk::version_parts(&j.version));
+            let there: Vec<String> = jdks.iter().map(|j| j.version.clone()).collect();
+            Some(best.map(|j| j.home.clone()).ok_or_else(|| {
+                fail(format!(
+                    "there is no JDK {major} on this computer; there is: {}",
+                    there.join(", ")
+                ))
+            })?)
+        } else {
+            let home = PathBuf::from(want);
+            let is = jdk::read_home(&home).is_some_and(|j| !j.jre_only);
+            Some(
+                is.then_some(home)
+                    .ok_or_else(|| fail(format!("there is no JDK in {want}")))?,
+            )
+        };
+        let mut all = ctx
+            .setting(PROJECT_JDK)
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        let root = p.path.to_string_lossy().into_owned();
+        match home {
+            Some(h) => all.insert(root, json!(h)),
+            None => all.remove(&root),
+        };
+        ctx.set_setting(PROJECT_JDK, Value::Object(all)).await?;
+        let own = for_repo(ctx, &jdks, &p.path);
+        serde_json::to_value(own).map_err(|e| fail(e.to_string()))
+    }
 }
 
 /// Marks a feature version as being installed until dropped.
@@ -425,7 +478,11 @@ impl Module for ToolchainsModule {
                     "*.githubusercontent.com:443",
                 ]),
                 secrets: Vec::new(),
-                fs: strings(&["worktrees:read", "toolchains:write"]),
+                fs: strings(&[
+                    "worktrees:read",
+                    "toolchains:write",
+                    "settings:project.jdk:write",
+                ]),
                 process: false,
                 commands: Vec::new(),
             },
@@ -457,6 +514,11 @@ impl Module for ToolchainsModule {
                 let r: RemoveParams = serde_json::from_value(p)
                     .map_err(|e| fail(format!("invalid parameters: {e}")))?;
                 self.remove(ctx, &r.home)
+            }
+            "jdk.choose" => {
+                let c: ChooseParams = serde_json::from_value(p)
+                    .map_err(|e| fail(format!("invalid parameters: {e}")))?;
+                self.choose(ctx, c).await
             }
             "jdk.for_repo" => {
                 if p.is_null() {

@@ -8,7 +8,7 @@
 import { createSignal } from "solid-js";
 import { ws } from "../core/layout";
 import { notify } from "../core/notify";
-import { call, subscribe } from "../core/rpc";
+import { call, settingOf, subscribe } from "../core/rpc";
 import type { Issue, TextEdit } from "./doc";
 
 /** The languages with a server, and what is said about each. */
@@ -80,6 +80,10 @@ let watching = false;
 function watchStops() {
   if (watching) return;
   watching = true;
+  // Chosen here or by an agent: only a new start takes another JDK.
+  void subscribe(["settings.changed"], (e) => {
+    if (settingOf(e) === "project.jdk") void restartAll().catch(() => undefined);
+  }).catch(() => undefined);
   void subscribe(["lsp.stopped", "lsp.preparing", "lsp.kotlin_unseen"], (e) => {
     if (e.topic === "lsp.preparing")
       for (const l of LANGS) if (lspState(l) === "starting") setLspState(l, "libraries");

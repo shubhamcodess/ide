@@ -97,6 +97,8 @@ export interface Running {
   exit?: { code: number | null; signal: number | null } | null;
   /** For how long it is recorded; also once it ended, until the recording is taken. */
   recording_ms?: number | null;
+  /** Which lines it runs is seen, and read when it ends. */
+  covers?: boolean;
   /** The last line of the output before this start. */
   began?: number;
   /** Not started here: by a terminal, an agent or another program. */
@@ -465,7 +467,11 @@ export async function refreshRuns() {
   const mine = ++asked;
   if (!hearing) {
     hearing = true;
-    void subscribe(["run.", "lsp.debugging"], () => void refreshRuns()).catch(() => {
+    void subscribe(["run.", "lsp.debugging", "test.covered"], (e) => {
+      if (e.topic === "test.covered")
+        return void import("../editor/coverage").then((m) => m.appCovered(e));
+      void refreshRuns();
+    }).catch(() => {
       hearing = false;
     });
   }
@@ -525,11 +531,18 @@ export interface Candidate {
 export const candidates = async (root: string) =>
   (await call<{ candidates: Candidate[] }>("run.detect", { root }, 60_000)).candidates;
 
-/** Letters, digits, dots, dashes; and no other setting may have the name. */
+/** The same rule as the daemon's: what a file can be called on every system. */
+export const NAME_RULE = 'Up to 64 characters, without / \\ : * ? " < > | , and no dot in front.';
+export function validName(name: string): boolean {
+  const n = name.trim();
+  return !!n && [...n].length <= 64 && !/^\.|[\p{Cc}/\\:*?"<>|,]/u.test(n);
+}
+
+/** One that no other setting has. */
 export function freeName(want: string, except = ""): string {
   const base =
     want
-      .replace(/[^A-Za-z0-9._-]+/g, "-")
+      .replace(/[\p{Cc}/\\:*?"<>|,]+/gu, "-")
       .replace(/^[-.]+|[-.]+$/g, "")
       .slice(0, 58) || "run";
   const taken = new Set(
@@ -684,8 +697,16 @@ interface Started {
 }
 
 /** Runs the tests of a setting and shows which lines they reach. */
+/** What can run with coverage. */
+export const coverable = (c: Config | null | undefined): boolean =>
+  !!c && c.kind !== "group" && c.kind !== "build";
+
 export async function startCovered(c: Config) {
-  pick(c);
+  if (!c.goals) pick(c);
+  if (c.kind !== "tests") {
+    const { withJacoco } = await import("../editor/coverage");
+    return withJacoco(() => start(c, false, false, undefined, "cover"));
+  }
   if (c.tests) return (await import("../editor/coverage")).runCovered(c.root, c.tests);
   const p = await profileOf(c);
   const { runCovered } = await import("../editor/coverage");
@@ -702,8 +723,8 @@ export async function start(
   force = false,
   /** Properties for this start only. */
   props?: Record<string, string>,
-  /** Records what it does from its very start. */
-  record = false,
+  /** Records what it does from its very start, or sees which lines it runs. */
+  record: boolean | "cover" = false,
   /** Started for this group: with the values that its services share. */
   forGroup?: string,
 ): Promise<void> {
@@ -756,7 +777,8 @@ export async function start(
           suspend: debug,
           wait: false,
           force,
-          record,
+          record: record === true,
+          ...(record === "cover" ? { coverage: true } : {}),
           ...(props || saysSql(c.run)
             ? { props: { ...(saysSql(c.run) ? SQL_PROPS : {}), ...props } }
             : {}),

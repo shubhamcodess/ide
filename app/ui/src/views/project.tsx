@@ -11,6 +11,7 @@ import {
   type JSX,
   Match,
   on,
+  onCleanup,
   Show,
   Switch,
 } from "solid-js";
@@ -21,8 +22,10 @@ import { openView, ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { pickFolder, showFile } from "../core/os";
+import { tidy } from "../core/places";
 import { locked } from "../core/prefs";
 import {
+  addFolder,
   addJdk,
   chooseJdk,
   chooseLevel,
@@ -45,7 +48,7 @@ import {
   troubles,
 } from "../core/project";
 import { createRead } from "../core/read";
-import { call, status } from "../core/rpc";
+import { call, settingOf, status, subscribe } from "../core/rpc";
 import { message, repoHere, repoName } from "../core/running";
 import { has } from "../core/wild";
 import { loadBuild, loadingBuilds } from "../editor/build";
@@ -141,6 +144,24 @@ export function ProjectStructure() {
     ),
   );
   createEffect(on(root, () => setFind(""), { defer: true }));
+  // An agent may change it, too.
+  let gone = false;
+  let end: (() => void) | undefined;
+  void subscribe(["settings.changed", "jdk."], (e) => {
+    const key = settingOf(e);
+    if (key && !/^(project|jdk)\./.test(key)) return;
+    void lookAgain();
+    void chooseAgain();
+  })
+    .then((off) => {
+      end = off;
+      if (gone) end();
+    })
+    .catch(() => undefined);
+  onCleanup(() => {
+    gone = true;
+    end?.();
+  });
   const wrong = createMemo(() => {
     const now = s();
     return now ? troubles(now, choice.latest ?? null) : [];
@@ -164,7 +185,7 @@ export function ProjectStructure() {
       },
       ...(jdks.latest ?? [])
         .filter((j) => !j.jre_only)
-        .map((j) => ({ value: j.home, label: jdkName(j), about: j.home })),
+        .map((j) => ({ value: j.home, label: jdkName(j), about: tidy(j.home) })),
       { value: "+", label: "Add a JDK of this computer…" },
       { value: "get", label: "Download a JDK…" },
     ];
@@ -370,8 +391,45 @@ export function ProjectStructure() {
       {p.label}
     </button>
   );
+  const oneMore = async (m: Module, x: number, y: number) => {
+    const at = await pickFolder();
+    if (!at) return;
+    const inside = `${root()}/${m.dir ? `${m.dir}/` : ""}`;
+    const path = at.replace(/\\/g, "/");
+    if (!path.startsWith(inside))
+      return notify({ kind: "info", text: `Choose a folder inside ${m.name}: ${tidy(inside)}` });
+    const now = s();
+    if (!now) return;
+    const kinds: FolderKind[] = ["main", "test", "resources", "test_resources"];
+    openContextMenu(
+      x,
+      y,
+      kinds.map((k) => ({
+        label: KINDS[k],
+        icon: "folder" as const,
+        run: () =>
+          void addFolder(now, m, path.slice(root().length + 1), k).then((ok) => {
+            if (ok) void refetch();
+          }),
+      })),
+    );
+  };
   const Folders = (p: { m: Module }) => (
     <div class="ps-rows">
+      <Show when={!p.m.holds}>
+        <div class="ps-tools">
+          <button
+            type="button"
+            class="btn sm"
+            onClick={(e) => {
+              const { left, bottom } = e.currentTarget.getBoundingClientRect();
+              void oneMore(p.m, left, bottom + 3);
+            }}
+          >
+            Add a folder…
+          </button>
+        </div>
+      </Show>
       <For each={p.m.sources}>
         {(f) => (
           <div class="ps-row">
@@ -414,7 +472,7 @@ export function ProjectStructure() {
         </For>
       </Show>
       <p class="ps-hint">
-        {toolIs()} finds folders of these names by itself. Others are named in{" "}
+        {toolIs()} finds the usual folders by itself. Others are named in{" "}
         <button type="button" class="link" onClick={() => goTo(root(), p.m.file, 1)}>
           {p.m.file}
         </button>

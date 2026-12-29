@@ -19,7 +19,7 @@ use crate::logs::{Log, Sources};
 use crate::profile::{
     Effective, Kind, Launch, Layer, LayerSpec, PortSpec, Profile, Sets, secret_key_ok,
 };
-use crate::{R, fail, now_ms, params, perf, processes, sys};
+use crate::{R, fail, now_ms, params, perf, plain, processes, sys};
 
 mod group;
 
@@ -78,6 +78,9 @@ struct Instance {
     /// Record what it does from its very start.
     #[serde(default)]
     record: bool,
+    /// See which lines of the project it runs; read once it has ended.
+    #[serde(default)]
+    coverage: bool,
     /// Skip the compile step this once.
     #[serde(default)]
     compile: Option<bool>,
@@ -85,6 +88,8 @@ struct Instance {
 
 #[derive(Debug, Clone)]
 struct State {
+    /// Its coverage is read when it ends.
+    covers: bool,
     status: Status,
     generation: u64,
     profile: Profile,
@@ -406,6 +411,16 @@ fn service_of(key: &str) -> String {
             }
         })
         .collect();
+    // Names that differ in other characters only are two processes.
+    if key
+        .chars()
+        .any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/')))
+    {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        key.hash(&mut h);
+        return format!("run.{clean}.{:08x}", h.finish() >> 32);
+    }
     format!("run.{clean}")
 }
 
@@ -1111,10 +1126,12 @@ fn cached_classpath(
     }
     let cache = cache_dir(ctx)?;
     let file = mod_build::classpath_file(&cache, root);
-    if !matches!(mod_build::read(root), Ok(Some(_)) | Err(_)) {
-        return Err(fail(
-            "There is no Maven or Gradle build in this folder, and applications are built by one. Add a pom.xml or a build.gradle.kts, or give the run setting a class path of its own.",
-        ));
+    if matches!(mod_build::read(root), Ok(None)) {
+        let kotlin = plain::sources(root)
+            .kotlin
+            .first()
+            .and_then(|_| plain::kotlin());
+        return Ok(plain::class_path(&cache, root, kotlin.as_ref()));
     }
     let missing = || {
         PluginError::Failed(
@@ -1171,11 +1188,131 @@ fn module_dir(project: Option<&mod_build::Project>, module: Option<&str>) -> Opt
         .map(|b| b.dir.clone())
 }
 
+#[cfg(windows)]
+const JAVAC: &str = "javac.exe";
+#[cfg(not(windows))]
+const JAVAC: &str = "javac";
+
 fn compile_job(service: &str) -> String {
     format!("{service}.compile")
 }
 
-/// Compiles the module before a direct launch, or runs `goals` when given.
+/// The JDK that `prof` runs on, and why that one.
+fn runtime_of(
+    r: &Runner,
+    ctx: &ModuleContext,
+    prof: &Profile,
+    root: &Path,
+) -> R<(mod_toolchains::Jdk, &'static str)> {
+    let chosen = mod_toolchains::pinned(ctx, root).is_some();
+    let jdks = r.jdks(ctx);
+    jvm::runtime(prof, &jdks, root, chosen, || {
+        if prof.kind == crate::profile::Kind::Build {
+            mod_toolchains::for_build(ctx, &jdks, root)
+        } else {
+            mod_toolchains::for_repo(ctx, &jdks, root).jdk
+        }
+    })
+    .ok_or_else(|| {
+        fail("no JDK found for this profile; install one with toolchains.install or set `runtime`")
+    })
+}
+
+/// Compiles a folder without Maven or Gradle.
+async fn compile_plain(
+    ctx: &ModuleContext,
+    r: &Runner,
+    prof: &Profile,
+    root: &Path,
+    service: &str,
+) -> R<Option<u64>> {
+    let at = root.to_path_buf();
+    let s = tokio::task::spawn_blocking(move || plain::sources(&at))
+        .await
+        .map_err(|e| fail(e.to_string()))?;
+    if s.java.is_empty() && s.kotlin.is_empty() {
+        return Err(fail(
+            "There is no Maven or Gradle build in this folder, and no Java or Kotlin source in it or in `src`.",
+        ));
+    }
+    let kotlin = match s.kotlin.first() {
+        None => None,
+        Some(_) => Some(plain::kotlin().ok_or_else(|| {
+            fail("No Kotlin compiler was found. Install one so that `kotlinc` works in a terminal, or give the folder a Maven or Gradle build.")
+        })?),
+    };
+    let (jdk, _) = runtime_of(r, ctx, prof, root)?;
+    let to = plain::classes(&cache_dir(ctx)?, root);
+    let io = |e: std::io::Error| fail(format!("{}: {e}", to.display()));
+    // Classes whose sources are gone would still be found.
+    if to.exists() {
+        std::fs::remove_dir_all(&to).map_err(io)?;
+    }
+    std::fs::create_dir_all(&to).map_err(io)?;
+    let mut took = 0;
+    let mut steps = Vec::new();
+    if let Some(k) = &kotlin {
+        steps.push((
+            jvm::java_bin(&jdk.home),
+            plain::kotlin_args(k, &s, &to, &jdk.home, jdk.major),
+        ));
+    }
+    if !s.java.is_empty() {
+        let list = to.with_extension("args");
+        let stdlib = kotlin.as_ref().map(|k| k.stdlib.as_path());
+        std::fs::write(&list, plain::java_args(&s, stdlib, &to, jdk.major)).map_err(io)?;
+        steps.push((
+            jdk.home.join("bin").join(JAVAC),
+            vec![format!("@{}", list.display())],
+        ));
+    }
+    for (program, args) in steps {
+        took += job(
+            ctx,
+            service,
+            (program, args),
+            root,
+            BTreeMap::new(),
+            "compile",
+        )
+        .await?;
+    }
+    Ok(Some(took))
+}
+
+/// Runs a step before a start to its end; its last words when it fails.
+async fn job(
+    ctx: &ModuleContext,
+    service: &str,
+    (program, args): (PathBuf, Vec<String>),
+    root: &Path,
+    env: BTreeMap<String, String>,
+    what: &str,
+) -> R<u64> {
+    let res = ctx
+        .run_job(JobSpec {
+            name: compile_job(service),
+            program,
+            args,
+            cwd: Some(root.to_path_buf()),
+            env,
+            timeout_ms: COMPILE_TIMEOUT_MS,
+            memory_bytes: None,
+            tail_lines: 40,
+        })
+        .await?;
+    if !res.success() {
+        return Err(fail(format!(
+            "{what} failed{}:\n{}",
+            if res.timed_out { " (timed out)" } else { "" },
+            res.output.join("\n")
+        )));
+    }
+    Ok(res.elapsed_ms)
+}
+
+/// Compiles the module before a direct launch, or runs `step` when given: goals, or
+/// another program when its first word is `$`.
 async fn compile(
     ctx: &ModuleContext,
     r: &Runner,
@@ -1184,8 +1321,30 @@ async fn compile(
     service: &str,
     step: Option<&[String]>,
 ) -> R<Option<u64>> {
+    if let Some([first, program, args @ ..]) = step
+        && first == plain::PROGRAM
+    {
+        let own = root.join(program);
+        let is_path = program.contains('/') || program.contains('\\');
+        let program = if is_path && own.is_file() {
+            own
+        } else {
+            PathBuf::from(program)
+        };
+        let what = step.unwrap_or_default().join(" ");
+        let todo = (program, args.to_vec());
+        return job(ctx, service, todo, root, BTreeMap::new(), &what)
+            .await
+            .map(Some);
+    }
     let Ok(Some(mut project)) = mod_build::read(root) else {
-        return Ok(None);
+        return match step {
+            None => compile_plain(ctx, r, prof, root, service).await,
+            Some(s) => Err(fail(format!(
+                "`{}` needs a Maven or Gradle build, and there is none here. Another program is written as `$ program`.",
+                s.join(" ")
+            ))),
+        };
     };
     project.options = mod_build::Options::of(ctx, root, project.tool);
     let (program, mut args) =
@@ -1232,27 +1391,10 @@ async fn compile(
         );
     }
     project.options.env(project.tool, &mut env);
-    let res = ctx
-        .run_job(JobSpec {
-            name: compile_job(service),
-            program,
-            args,
-            cwd: Some(root.to_path_buf()),
-            env,
-            timeout_ms: COMPILE_TIMEOUT_MS,
-            memory_bytes: None,
-            tail_lines: 40,
-        })
-        .await?;
-    if !res.success() {
-        return Err(fail(format!(
-            "{} failed{}:\n{}",
-            step.map_or_else(|| "compile".to_owned(), |s| s.join(" ")),
-            if res.timed_out { " (timed out)" } else { "" },
-            res.output.join("\n")
-        )));
-    }
-    Ok(Some(res.elapsed_ms))
+    let what = step.map_or_else(|| "compile".to_owned(), |s| s.join(" "));
+    job(ctx, service, (program, args), root, env, &what)
+        .await
+        .map(Some)
 }
 
 /// Picks ports: the profile's fixed one, else this run's last one if still
@@ -1479,18 +1621,7 @@ async fn prepare(
     };
     let prof = &prof.filled(&root, place.as_deref());
     let mut notes = Vec::new();
-    let chosen = mod_toolchains::pinned(ctx, &root).is_some();
-    let jdks = r.jdks(ctx);
-    let (jdk, jdk_reason) = jvm::runtime(prof, &jdks, &root, chosen, || {
-        if prof.kind == crate::profile::Kind::Build {
-            mod_toolchains::for_build(ctx, &jdks, &root)
-        } else {
-            mod_toolchains::for_repo(ctx, &jdks, &root).jdk
-        }
-    })
-    .ok_or_else(|| {
-        fail("no JDK found for this profile; install one with toolchains.install or set `runtime`")
-    })?;
+    let (jdk, jdk_reason) = runtime_of(r, ctx, prof, &root)?;
     let physical = physical_mb();
     let ports = if dry_run {
         port_specs(prof)
@@ -1579,6 +1710,24 @@ async fn prepare(
         notes.push("it is not recorded from its start: the build tool starts it".to_owned());
         None
     };
+    let covers = instance.coverage && !dry_run;
+    if covers && prof.launch != Launch::Direct {
+        return Err(fail(
+            "coverage needs a direct start; this one is started by the build tool",
+        ));
+    }
+    if covers {
+        let v = ctx
+            .invoke(
+                "test.coverage.begin",
+                json!({
+                    "path": root, "run": key, "name": prof.name,
+                    "module": prof.module, "cover": prof.cover,
+                }),
+            )
+            .await?;
+        flags.extend(strings_of(&v["vm_args"]));
+    }
     let args = instance.args.clone().unwrap_or_else(|| prof.args.clone());
     let (vm_args, _) = prof.options();
     let mut process_env = env;
@@ -1605,6 +1754,7 @@ async fn prepare(
             let cp = cached_classpath(ctx, prof, &root, &mut notes)?;
             // While it writes its class archive a JVM does not record.
             if recording.is_none()
+                && !covers
                 && ctx.setting("run.cds").and_then(|v| v.as_bool()) != Some(false)
             {
                 let cds = cache_dir(ctx)?.join("run-cds");
@@ -1792,6 +1942,14 @@ async fn spawn(
     Ok((io.pid, generation))
 }
 
+fn strings_of(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str().map(str::to_owned))
+        .collect()
+}
+
 /// The process's output closed: it stopped, froze or exited by itself.
 async fn ended(ctx: &ModuleContext, run: &Run, generation: u64) {
     if lock(&run.st).generation != generation {
@@ -1830,6 +1988,13 @@ async fn ended(ctx: &ModuleContext, run: &Run, generation: u64) {
         for l in tail {
             log.push(l, now_ms());
         }
+    }
+    if std::mem::take(&mut lock(&run.st).covers)
+        && let Err(e) = ctx
+            .invoke("test.coverage.end", json!({ "run": run.key }))
+            .await
+    {
+        tracing::warn!(run = %run.key, error = %e, "the coverage was not read");
     }
     let event = if how == "frozen" {
         "run.frozen"
@@ -1949,6 +2114,7 @@ fn run_entry(r: &Runner, ws: &str, prof: &Profile) -> Arc<Run> {
             log: Mutex::new(Log::default()),
             input: tokio::sync::Mutex::new(None),
             st: Mutex::new(State {
+                covers: false,
                 status: Status::Stopped,
                 generation: 0,
                 profile: prof.clone(),
@@ -2049,9 +2215,11 @@ async fn start_one(
         // Started again, it is not recorded again.
         st.instance = Instance {
             record: false,
+            coverage: false,
             ..instance.clone()
         };
         st.recording.clone_from(&prep.recording);
+        st.covers = instance.coverage;
         st.started_ms = now_ms();
         st.ready_ms = None;
         st.ended_ms = None;
@@ -2641,6 +2809,7 @@ fn list(r: &Runner, ctx: &ModuleContext) -> Value {
                 "dev_profile": st.profile.dev_profile,
                 "frozen_with": st.frozen_with,
                 "command": st.shown_command,
+                "covers": st.covers,
                 "recording_ms": st.recording.as_ref().map(|(at, _)| now.saturating_sub(*at)),
             })
         })

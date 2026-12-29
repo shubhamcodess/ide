@@ -23,8 +23,10 @@ pub const COMMANDS: &[&str] = &[
     "test.stop",
     "test.lenses",
     "test.coverage",
+    "test.coverage.begin",
     "test.coverage.changed",
     "test.coverage.clear",
+    "test.coverage.end",
     "test.coverage.export",
     "test.coverage.file",
     "test.coverage.install",
@@ -693,7 +695,7 @@ impl Module for TestsModule {
             },
             contributes: plugin_sdk::Contributes {
                 commands: strings(COMMANDS),
-                ledger_events: strings(&["test.started", "test.finished"]),
+                ledger_events: strings(&["test.started", "test.finished", "test.covered"]),
             },
         }
     }

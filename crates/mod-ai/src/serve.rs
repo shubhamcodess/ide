@@ -880,6 +880,12 @@ impl Lent<'_> {
                 need = Need::Always;
             }
         }
+        // So is what goes to others.
+        if (tool.name == "build_run" && work.build_publishes())
+            || (tool.name == "run_setting_write" && work.setting_runs_programs())
+        {
+            need = Need::Always;
+        }
         // What changes production is asked each time.
         if need == Need::Act && at.as_ref().is_some_and(|a: &At| a.production) {
             need = Need::Always;

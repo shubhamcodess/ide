@@ -1149,7 +1149,7 @@ impl Do<'_> {
             .collect())
     }
 
-    async fn profile(&self, name: &str) -> R<Value> {
+    pub(crate) async fn profile(&self, name: &str) -> R<Value> {
         let all = self.profiles().await?;
         if let Some(p) = all.iter().find(|p| p["run"] == name || p["name"] == name) {
             return Ok(p.clone());
@@ -1316,7 +1316,7 @@ impl Do<'_> {
     }
 
     /// What an agent may read of a log.
-    fn clean(&self, text: String) -> String {
+    pub(crate) fn clean(&self, text: String) -> String {
         logs::clean(self.ctx, text)
     }
 
@@ -2650,6 +2650,15 @@ impl Do<'_> {
             "pull_requests" => self.pulls().await,
             "runs" => self.runs().await,
             "run_start" => self.run_start().await,
+            "build_run" => self.build_run().await,
+            "project_setup" => self.project_setup().await,
+            "project_change" => self.project_change().await,
+            "jdk_install" => {
+                let v = json!({ "feature": self.number("version") });
+                Ok(Self::told(self.ask("jdk.install", v).await?))
+            }
+            "run_setting" => self.run_setting().await,
+            "run_setting_write" => self.run_setting_write().await,
             "run_stop" => {
                 let p = self.profile(self.text("name")).await?;
                 if let Some(o) = self.outside().await.iter().find(|o| o["run"] == p["run"]) {

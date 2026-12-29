@@ -33,6 +33,7 @@ import {
   configFor,
   configs,
   configsOf,
+  coverable,
   editConfigs,
   forgetTests,
   groupLives,
@@ -340,7 +341,7 @@ export function RunPanel(props: { anchor: HTMLElement; close: () => void }) {
     const near = p ? await nearOf(p) : [];
     const items: MenuEntry[] = [
       { label: "Choose for the top bar", run: () => choose(r) },
-      ...(c?.kind === "tests"
+      ...(coverable(c)
         ? [{ label: "Run with coverage", run: () => act(r, (x) => startCovered(x)) }]
         : []),
       "-",

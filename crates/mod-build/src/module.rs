@@ -31,7 +31,9 @@ pub const COMMANDS: &[&str] = &[
     "build.panel",
     "build.ask",
     "build.structure",
+    "build.folder",
     "build.level",
+    "build.profiles",
 ];
 
 /// What the last failed look at the libraries said, beside them.
@@ -489,6 +491,39 @@ fn keep_copy(at: &Path, text: &str) -> std::io::Result<()> {
 }
 
 #[derive(Debug, Deserialize)]
+struct ProfilesParams {
+    path: PathBuf,
+    /// Those that are on; `!name` is off.
+    profiles: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FolderParams {
+    path: PathBuf,
+    /// The module's folder; empty for the root.
+    #[serde(default)]
+    dir: String,
+    /// From the module's folder.
+    folder: String,
+    kind: crate::RootKind,
+}
+
+/// One more folder of sources or resources, as the text of the build file.
+fn add_folder(p: &FolderParams) -> Result<Value, PluginError> {
+    let root = dir(&p.path)?;
+    let project = crate::read(&root)
+        .map_err(err)?
+        .ok_or_else(|| fail(format!("{} has no Maven or Gradle build", root.display())))?;
+    let module = project
+        .modules
+        .iter()
+        .find(|m| m.dir == p.dir)
+        .ok_or_else(|| fail(format!("there is no module in `{}`", p.dir)))?;
+    let r = crate::folders::add(&project, module, &p.folder, p.kind).map_err(fail)?;
+    serde_json::to_value(r).map_err(|e| fail(e.to_string()))
+}
+
+#[derive(Debug, Deserialize)]
 struct LevelParams {
     path: PathBuf,
     /// The module's folder; empty for the root.
@@ -557,7 +592,12 @@ impl Module for BuildModule {
             permissions: plugin_sdk::Permissions {
                 network: strings(&[&crate::central::HOSTS[..], &[holes::HOST]].concat()),
                 secrets: Vec::new(),
-                fs: strings(&["worktrees:read", "toolchains:read", "cache:write"]),
+                fs: strings(&[
+                    "worktrees:read",
+                    "toolchains:read",
+                    "cache:write",
+                    "settings:build.maven.profiles:write",
+                ]),
                 process: true,
                 commands: Vec::new(),
             },
@@ -625,6 +665,22 @@ impl Module for BuildModule {
             "build.panel" => self.panel(ctx, params(p)?).await,
             "build.ask" => self.ask(ctx, params(p)?).await,
             "build.structure" => self.structure(ctx, params(p)?).await,
+            "build.profiles" => {
+                let p: ProfilesParams = params(p)?;
+                let root = dir(&p.path)?;
+                let key = "build.maven.profiles";
+                let mut all = ctx
+                    .setting(key)
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                all.insert(root.to_string_lossy().into_owned(), json!(p.profiles));
+                ctx.set_setting(key, Value::Object(all)).await?;
+                Ok(json!({ "ok": true }))
+            }
+            "build.folder" => {
+                let p: FolderParams = params(p)?;
+                off(move || add_folder(&p)).await?
+            }
             "build.level" => {
                 let p: LevelParams = params(p)?;
                 let local = Arc::clone(&self.local);

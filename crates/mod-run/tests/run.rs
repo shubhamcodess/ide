@@ -949,3 +949,67 @@ async fn an_application_from_a_terminal_is_known_with_its_setting_and_stopped() 
     assert!(svc.0.try_wait().unwrap().is_some());
     k.shutdown().await.unwrap();
 }
+
+/// A folder with sources alone: compiled by the JDK, after a step of another program,
+/// for a setting whose name has blanks.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_without_a_build_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("my notes");
+    let write = |rel: &str, text: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    write(
+        "src/shop/Main.java",
+        "package shop;\npublic class Main {\n  public static void main(String[] a) throws Exception {\n    System.out.println(new String(Main.class.getResourceAsStream(\"/words.txt\").readAllBytes()) + Price.of(2));\n  }\n}\n",
+    );
+    write(
+        "src/shop/Price.java",
+        "package shop;\nclass Price { static int of(int n) { return n * 21; } }\n",
+    );
+    write("seed.sh", "#!/bin/sh\nprintf \"$1 \" > src/words.txt\n");
+    std::fs::set_permissions(root.join("seed.sh"), PermissionsExt::from_mode(0o755)).unwrap();
+    let k = start(&tmp.path().join("home")).await;
+    let found = call(&k, "run.detect", json!({ "root": root })).await;
+    assert_eq!(found["candidates"][0]["main"], "shop.Main", "{found}");
+    let mut p = json!({
+        "name": "My shop (local)", "root": root, "main": "shop.Main",
+        "before": [["$", "./seed.sh", "answer"]],
+    });
+    call(&k, "run.profile.save", json!({ "profile": p })).await;
+    call(&k, "run.start", json!({ "run": "My shop (local)" })).await;
+    wait_log(&k, "My shop (local)", "answer 42").await;
+    // It has said its word a moment before it is gone.
+    for _ in 0..200 {
+        let l = call(&k, "run.list", json!({})).await;
+        let of = |r: &&serde_json::Value| r["run"] == "My shop (local)" && r["status"] == "running";
+        if !l["runs"].as_array().unwrap().iter().any(|r| of(&r)) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    // Nothing of ours is left in the project.
+    assert!(!root.join("out").exists() && !root.join("src/shop/Main.class").exists());
+
+    write(
+        "src/shop/Price.java",
+        "package shop;\nclass Price { static int of(int n) { return m; } }\n",
+    );
+    let e = err(&k, "run.start", json!({ "run": "My shop (local)" })).await;
+    assert!(
+        e.contains("Price.java:2") && e.contains("compile failed"),
+        "{e}"
+    );
+    p["before"] = json!([["clean"]]);
+    call(&k, "run.profile.save", json!({ "profile": p })).await;
+    let e = err(&k, "run.start", json!({ "run": "My shop (local)" })).await;
+    assert!(e.contains("$ program"), "{e}");
+    p["name"] = json!("a/b");
+    let e = err(&k, "run.profile.save", json!({ "profile": p })).await;
+    assert!(e.contains("profile name"), "{e}");
+    k.shutdown().await.unwrap();
+}

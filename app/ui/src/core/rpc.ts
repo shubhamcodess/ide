@@ -22,6 +22,12 @@ export interface DaemonEvent {
   [key: string]: unknown;
 }
 
+/** The key a `settings.changed` is about. */
+export function settingOf(e: DaemonEvent): string {
+  const p = e.payload as { data?: { key?: string }; key?: string } | undefined;
+  return p?.data?.key ?? p?.key ?? "";
+}
+
 export class RpcError extends Error {
   constructor(
     readonly code: number,

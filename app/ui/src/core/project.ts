@@ -250,10 +250,7 @@ export async function chooseJdk(root: string, home: string): Promise<boolean> {
   const next = { ...kept };
   if (home) next[root] = home;
   else delete next[root];
-  if (!(await savePref("project.jdk", next))) return false;
-  const { restartAll } = await import("../editor/lsp");
-  void restartAll().catch(() => undefined);
-  return true;
+  return savePref("project.jdk", next);
 }
 
 /** Adds a JDK by its folder; says why when there is none in it. */
@@ -285,7 +282,12 @@ export async function dropJdk(home: string) {
 }
 
 /** Says another language level in the build file that says it now, and offers to load it. */
-export async function chooseLevel(s: Structure, m: Module, release: number): Promise<boolean> {
+/** Changes a build file as the daemon answers it, through the editor when it is open. */
+async function changeBuild(
+  s: Structure,
+  ask: { command: string; params: Record<string, unknown> },
+  say: { undo: string; done: (file: string) => string; failed: string },
+): Promise<boolean> {
   try {
     const [{ openEditors }, { rewrite }, { loadBuild }] = await Promise.all([
       import("../editor/state"),
@@ -297,17 +299,13 @@ export async function chooseLevel(s: Structure, m: Module, release: number): Pro
     );
     // The place is looked for on the disk, not in the editors.
     for (const e of open) if (e.text() !== e.savedText()) await e.save();
-    const r = await call<{ file: string; before: string; after: string }>("build.level", {
-      path: s.root,
-      dir: m.dir,
-      release,
-    });
+    const r = await call<{ file: string; before: string; after: string }>(ask.command, ask.params);
     if (r.before === r.after) return true;
-    await rewrite({ root: s.root, path: r.file }, r.before, r.after, `Java ${release}`);
+    await rewrite({ root: s.root, path: r.file }, r.before, r.after, say.undo);
     await openEditors.get(`${s.root}/${r.file}`)?.save();
     notify({
       kind: "success",
-      text: `${r.file} now asks for Java ${release}. Load the changes to use it.`,
+      text: `${say.done(r.file)} Load the changes to use it.`,
       actions: [
         { label: "Load changes", run: () => void loadBuild(`${s.root}/${r.file}`) },
         {
@@ -321,9 +319,40 @@ export async function chooseLevel(s: Structure, m: Module, release: number): Pro
     });
     return true;
   } catch (e) {
-    notify({ kind: "error", text: `The level was not changed: ${message(e)}.` });
+    notify({ kind: "error", text: `${say.failed}: ${message(e)}.` });
     return false;
   }
+}
+
+/** Says another language level where the build says it. */
+export const chooseLevel = (s: Structure, m: Module, release: number): Promise<boolean> =>
+  changeBuild(
+    s,
+    { command: "build.level", params: { path: s.root, dir: m.dir, release } },
+    {
+      undo: `Java ${release}`,
+      done: (file) => `${file} now asks for Java ${release}.`,
+      failed: "The level was not changed",
+    },
+  );
+
+/** Names one more folder of sources or resources; `path` is from the project's folder. */
+export async function addFolder(
+  s: Structure,
+  m: Module,
+  path: string,
+  kind: FolderKind,
+): Promise<boolean> {
+  const folder = m.dir ? path.slice(m.dir.length + 1) : path;
+  return changeBuild(
+    s,
+    { command: "build.folder", params: { path: s.root, dir: m.dir, folder, kind } },
+    {
+      undo: `Folder ${folder}`,
+      done: (file) => `${file} now names ${folder}.`,
+      failed: "The folder was not added",
+    },
+  );
 }
 export function changedLine(before: string, after: string): number {
   const [a, b] = [before.split("\n"), after.split("\n")];

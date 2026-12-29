@@ -118,6 +118,7 @@ impl Server {
             // Closed meanwhile.
             return true;
         };
+        let list = crate::style::with_levels(&self.levels, list);
         {
             let mut pushed = lock(&self.pushed);
             if let Some(old) = pushed.diagnostics.get_mut(uri)

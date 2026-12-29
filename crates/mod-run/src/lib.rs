@@ -19,6 +19,7 @@ mod jvm;
 mod logs;
 mod network;
 mod perf;
+mod plain;
 mod processes;
 mod profile;
 mod projection;
@@ -178,6 +179,9 @@ impl Module for RunModule {
                     "containers.list",
                     "containers.start",
                     "containers.stop",
+                    // Which lines an application runs.
+                    "test.coverage.begin",
+                    "test.coverage.end",
                 ]),
             },
             contributes: plugin_sdk::Contributes {

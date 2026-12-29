@@ -20,6 +20,7 @@ import {
   candidates,
   chosen,
   configs,
+  coverable,
   editConfigs,
   message,
   pick,
@@ -113,8 +114,8 @@ export function RunBar() {
       {
         label: "Run with coverage",
         command: "run.cover",
-        disabled: c?.kind !== "tests",
-        reason: "Coverage is for tests: run one from the code, or choose tests here.",
+        disabled: !coverable(c),
+        reason: "Coverage is for tests and applications",
         run: () => c && void startCovered(c),
       },
       { label: "Attach the debugger…", command: "debug.attach" },

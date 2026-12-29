@@ -29,7 +29,7 @@ fn join(dir: &str, file: &str) -> String {
 }
 
 /// Whether the build of a module compiles Kotlin.
-fn kotlin(project: &Project, m: &BuildModule) -> bool {
+pub(crate) fn kotlin(project: &Project, m: &BuildModule) -> bool {
     let own = std::fs::read_to_string(project.root.join(crate::asked::build_file(project, &m.dir)))
         .unwrap_or_default();
     let says = match project.tool {

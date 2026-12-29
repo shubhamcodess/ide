@@ -148,7 +148,12 @@ fn millis(d: Duration) -> u64 {
 /// root, else the file's directory.
 #[must_use]
 pub fn find_root(file: &Path) -> PathBuf {
-    let start = file.parent().unwrap_or(file);
+    // The folder of a repository is as good as a file in it.
+    let start = if file.is_dir() {
+        file
+    } else {
+        file.parent().unwrap_or(file)
+    };
     let mut best: Option<&Path> = None;
     for dir in start.ancestors() {
         if BUILD_FILES.iter().any(|f| dir.join(f).is_file()) {
@@ -290,6 +295,8 @@ struct Server {
     docs: Mutex<HashMap<String, Doc>>,
     last_used: Mutex<Instant>,
     started_at: Instant,
+    /// How loud its warnings are; Kotlin only.
+    levels: HashMap<&'static str, u8>,
     start_ms: u64,
     detail: Value,
     /// The server's capabilities from `initialize`.
@@ -996,6 +1003,7 @@ impl Inner {
             docs: Mutex::new(HashMap::new()),
             last_used: Mutex::new(Instant::now()),
             started_at: Instant::now(),
+            levels: crate::style::kotlin_levels(&|k| ctx.setting(k)),
             start_ms,
             detail,
             caps: init_result

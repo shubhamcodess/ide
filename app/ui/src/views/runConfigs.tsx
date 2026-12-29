@@ -22,8 +22,10 @@ import {
   candidates,
   configs,
   configsOf,
+  coverable,
   freeName,
   message,
+  NAME_RULE,
   type Profile,
   pick,
   pickedFor,
@@ -36,6 +38,7 @@ import {
   saveProfile,
   start,
   startCovered,
+  validName,
 } from "../core/running";
 import {
   loadTemplates,
@@ -493,7 +496,7 @@ export function RunConfigs(props: ViewProps) {
     const c = configs().find((x) => x.run === f?.run);
     openContextMenu(left, bottom + 3, [
       { label: "Use in the top bar", disabled: !c, run: () => c && pick(c) },
-      ...(f?.profile.kind === "tests"
+      ...(coverable(c)
         ? [
             {
               label: "Run with coverage",
@@ -851,8 +854,7 @@ export function RunConfigs(props: ViewProps) {
         {(f) => {
           const p = () => f().profile;
           const plain = () => p().kind === "tests" || p().kind === "build" || f().template;
-          const badName = () =>
-            !f().template && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p().name.trim());
+          const badName = () => !f().template && !validName(p().name);
           return (
             <form
               class="run-form rs"
@@ -909,7 +911,7 @@ export function RunConfigs(props: ViewProps) {
                 </Show>
               </header>
               <Show when={badName() && p().name}>
-                <p class="rs-note bad">A name has letters, digits, dots and dashes; no spaces.</p>
+                <p class="rs-note bad">{NAME_RULE}</p>
               </Show>
               <Show when={theirs()?.other && !dirty()}>
                 <div class="rs-note">

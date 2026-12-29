@@ -359,7 +359,8 @@ async fn the_git_skill_comes_with_the_ide() {
                 .iter()
                 .any(|p| word.starts_with(p))
                 && word.chars().all(|c| c.is_ascii_lowercase() || c == '_');
-            assert!(!tool || tools.contains(&format!("\"{word}\"")), "{word}");
+            // Most are only named in the tool that finds them.
+            assert!(!tool || tools.contains(word), "{word}");
         }
     }
     // One of one's own goes first; ours is there again without it.

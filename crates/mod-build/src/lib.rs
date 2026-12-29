@@ -17,6 +17,7 @@ pub mod add;
 pub mod asked;
 pub mod central;
 pub mod classpath;
+pub mod folders;
 mod gradle;
 pub mod holes;
 pub mod level;
@@ -110,10 +111,17 @@ pub fn read(root: &Path) -> Result<Option<Project>, BuildError> {
     let Some(tool) = detect_tool(root) else {
         return Ok(None);
     };
-    let (modules, mut build_files, notes) = match tool {
+    let (mut modules, mut build_files, notes) = match tool {
         Tool::Maven => maven::read(root)?,
         Tool::Gradle => gradle::read_build(root)?,
     };
+    for m in &mut modules {
+        for s in folders::declared(root, &m.dir, tool) {
+            if !m.sources.iter().any(|x| x.path == s.path) {
+                m.sources.push(s);
+            }
+        }
+    }
     let wrapper = match tool {
         Tool::Maven => root.join("mvnw").is_file() || root.join("mvnw.cmd").is_file(),
         Tool::Gradle => root.join("gradlew").is_file() || root.join("gradlew.bat").is_file(),

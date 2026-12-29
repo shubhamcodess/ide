@@ -171,8 +171,23 @@ fn read_script(text: &str, cat: &Catalog) -> Result<Script, BuildError> {
         unknown: Vec::new(),
     };
     let mut in_deps = 0usize;
-    for line in text.lines() {
-        let t = line.trim();
+    // A block written in one line is read as if it were in several.
+    let lines = text.lines().map(str::trim).flat_map(|t| {
+        let one = t
+            .strip_prefix("dependencies")
+            .and_then(|r| r.trim_start().strip_prefix('{'))
+            .and_then(|r| r.strip_suffix('}'));
+        one.map_or_else(
+            || vec![t],
+            |r| {
+                let mut all = vec!["dependencies {"];
+                all.extend(r.split(';').map(str::trim));
+                all.push("}");
+                all
+            },
+        )
+    });
+    for t in lines {
         if t.starts_with("dependencies") && t.contains('{') {
             in_deps = 1;
             continue;

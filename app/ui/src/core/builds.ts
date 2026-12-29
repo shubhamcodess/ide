@@ -216,6 +216,45 @@ function remember(root: string, line: string) {
   localStorage.setItem(LATELY, JSON.stringify(all));
 }
 
+const USUAL = {
+  maven: [
+    "clean install",
+    "clean verify",
+    "test",
+    "package",
+    "dependency:tree",
+    "versions:display-dependency-updates",
+  ],
+  gradle: ["build", "clean build", "test", "assemble", "check", "dependencies"],
+};
+const PROGRAM = { maven: "mvn", gradle: "gradle" };
+export interface BuildPlace {
+  root: string;
+  tool: "maven" | "gradle";
+}
+/** `mvn clean install`, as one types it in a terminal; null for anything else. */
+export function buildLine(text: string): { tool: BuildPlace["tool"]; line: string } | null {
+  const m = text.trim().match(/^(?:\.[\\/])?(mvnw?|gradlew?)(?:\.cmd|\.bat)?(?:\s+(.*))?$/i);
+  if (!m?.[1]) return null;
+  return { tool: /^m/i.test(m[1]) ? "maven" : "gradle", line: m[2]?.trim() ?? "" };
+}
+/** The build a file belongs to first, then the others by name. */
+export function nearestFirst(places: BuildPlace[], at: string | undefined): BuildPlace[] {
+  const has = (p: BuildPlace) => at === p.root || !!at?.startsWith(`${p.root}/`);
+  const near = (p: BuildPlace) => (has(p) ? p.root.length : 0);
+  return [...places].sort((a, b) => near(b) - near(a) || a.root.localeCompare(b.root));
+}
+/** Lines that go on from what is typed: the last ones first, then the usual ones. */
+export function goingOn(tool: BuildPlace["tool"], root: string | undefined, typed: string) {
+  const all = [...(root ? lately(root) : []), ...USUAL[tool]];
+  return [...new Set(all)].filter((l) => l !== typed && l.startsWith(typed)).slice(0, 5);
+}
+/** Runs a typed line in a project and keeps it among the last ones. */
+export function runLine(at: BuildPlace & { module?: string | null }, line: string) {
+  remember(at.root, line);
+  void runGoals({ root: at.root, tool: at.tool, module: at.module, goals: wordsOf(line) });
+}
+
 /** Any line one would type after `mvn` or `gradle`, with the last ones to choose from. */
 export async function askGoals(at?: { root: string; module?: string | null }): Promise<void> {
   const root = at?.root ?? repoHere()?.root;
@@ -224,22 +263,9 @@ export async function askGoals(at?: { root: string; module?: string | null }): P
     notify({ kind: "info", text: "Open a file of a Maven or Gradle project first." });
     return;
   }
-  const program = p.tool === "maven" ? "mvn" : "gradle";
-  const usual =
-    p.tool === "maven"
-      ? [
-          "clean install",
-          "clean verify",
-          "test",
-          "package",
-          "dependency:tree",
-          "versions:display-dependency-updates",
-        ]
-      : ["build", "clean build", "test", "assemble", "check", "dependencies"];
-  const go = (line: string) => {
-    remember(root, line);
-    void runGoals({ root, tool: p.tool, module: at?.module, goals: wordsOf(line) });
-  };
+  const program = PROGRAM[p.tool];
+  const usual = USUAL[p.tool];
+  const go = (line: string) => runLine({ root, tool: p.tool, module: at?.module }, line);
   const where = at?.module && at.module !== ":" ? at.module : repoName(root);
   openPicker({
     title: `Run ${p.tool === "maven" ? "a Maven goal" : "a Gradle task"} in ${where}`,
@@ -270,18 +296,21 @@ export const keptBuilds = (root: string) =>
   configsOf(root).filter((c) => c.kind === "build" && !c.goals);
 
 /** Every folder with a build of its own in the repositories here, by its path. */
-export async function buildsHere(root?: string | null): Promise<string[]> {
+export const buildsHere = async (root?: string | null) =>
+  (await buildPlaces(root)).map((p) => p.root);
+export async function buildPlaces(root?: string | null): Promise<BuildPlace[]> {
   const { reposHere } = await import("../editor/branches");
   const all = await reposHere().catch(() => [] as string[]);
   const paths = [...new Set([...all, ...(root ? [root] : [])])];
   if (!paths.length) return [];
-  const r = await call<{ projects: { root: string }[]; skipped?: { root: string }[] }>(
+  const r = await call<{ projects: BuildPlace[]; skipped?: BuildPlace[] }>(
     "build.links",
     { paths },
     60_000,
   );
   // One that cannot be read is there all the same: that is where help is needed.
-  return [...new Set([...r.projects, ...(r.skipped ?? [])].map((p) => p.root))];
+  const found = [...r.projects, ...(r.skipped ?? [])];
+  return found.filter((p, i) => found.findIndex((x) => x.root === p.root) === i);
 }
 
 /** What helps when a build tool failed, as buttons; the first is the best. */

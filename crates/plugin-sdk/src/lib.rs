@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 10, 0);
+pub const API_VERSION: Version = Version::new(1, 11, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,6 +241,14 @@ pub trait HostServices: Send + Sync + std::fmt::Debug {
     /// Whether org policy locks a setting. Since API 1.1.
     fn setting_locked(&self, _key: &str) -> bool {
         false
+    }
+
+    /// Changes a setting of the person. Since API 1.11.
+    ///
+    /// # Errors
+    /// It is locked or not valid, or the host has no settings.
+    async fn set_setting(&self, _module_id: &str, _key: &str, _value: Value) -> Result<(), String> {
+        Err("set_setting is not supported by this host".to_owned())
     }
 
     /// A host data directory: `repos`, `worktrees` or `cache`. Since API 1.1.
@@ -964,6 +972,25 @@ impl ModuleContext {
     #[must_use]
     pub fn setting(&self, key: &str) -> Option<Value> {
         self.services.setting(key)
+    }
+
+    /// Changes a setting of the person. Only one that the manifest names, as
+    /// `settings:<key>:write` in `fs`.
+    ///
+    /// # Errors
+    /// [`PluginError::PermissionDenied`] when the manifest does not name it; otherwise what the host says.
+    pub async fn set_setting(&self, key: &str, value: Value) -> Result<(), PluginError> {
+        let may = format!("settings:{key}:write");
+        if !self.manifest.permissions.fs.contains(&may) {
+            return Err(PluginError::PermissionDenied {
+                id: self.manifest.id.clone(),
+                capability: may,
+            });
+        }
+        self.services
+            .set_setting(&self.manifest.id, key, value)
+            .await
+            .map_err(PluginError::Failed)
     }
 }
 

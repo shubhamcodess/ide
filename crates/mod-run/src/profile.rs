@@ -207,8 +207,6 @@ pub struct Profile {
     pub cover: Vec<String>,
 }
 
-const NAME_CHARS: &str = "letters, digits, '.', '_' and '-'";
-
 /// A name that is safe as a file name and a process name.
 #[must_use]
 pub fn valid_name(name: &str) -> bool {
@@ -218,6 +216,23 @@ pub fn valid_name(name: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         && !name.starts_with('.')
+}
+
+/// The name of a setting: also with blanks and letters of any language, as people write
+/// them. Not what separates it from its workspace, nor what a file cannot be called.
+#[must_use]
+pub fn valid_title(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= 64
+        && name.trim() == name
+        && !name.starts_with('.')
+        && !name.chars().any(|c| {
+            c.is_control()
+                || matches!(
+                    c,
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | ','
+                )
+        })
 }
 
 impl Profile {
@@ -252,8 +267,11 @@ impl Profile {
     /// # Errors
     /// What is wrong, in words.
     pub fn validate(&self) -> Result<(), String> {
-        if !valid_name(&self.name) {
-            return Err(format!("profile name `{}`: use {NAME_CHARS}", self.name));
+        if !valid_title(&self.name) {
+            return Err(format!(
+                "profile name `{}`: up to 64 characters, none of / \\ : * ? \" < > | ,",
+                self.name
+            ));
         }
         if self.root.trim().is_empty() {
             return Err("a profile needs the worktree `root` it runs from".into());
@@ -294,6 +312,13 @@ impl Profile {
             return Err(format!(
                 "ready.port `{port}` is not one of the profile's ports"
             ));
+        }
+        if self
+            .before
+            .iter()
+            .any(|s| s.len() == 1 && s.first().is_some_and(|w| w == crate::plain::PROGRAM))
+        {
+            return Err("a step that starts with `$` needs the program after it".into());
         }
         if self.depends_on.iter().any(|d| d == &self.name) {
             return Err("a profile cannot depend on itself".into());
@@ -570,7 +595,7 @@ mod tests {
     fn validates() {
         assert!(base().validate().is_ok());
         let mut p = base();
-        p.name = "a b".into();
+        p.name = "a/b".into();
         assert!(p.validate().is_err());
         let mut p = base();
         p.main = None;

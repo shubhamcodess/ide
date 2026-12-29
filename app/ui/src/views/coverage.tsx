@@ -1,11 +1,11 @@
-/** The Coverage window: how much of the code the tests run, worst first, and of one's own changes. */
+/** The Coverage window: how much of the code tests or an application run, worst first, and of one's own changes. */
 import { createEffect, createMemo, createResource, createSignal, For, on, Show } from "solid-js";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { fileManager, inShell, openFile, pickFolder, showFile } from "../core/os";
 import { openPicker } from "../core/palette";
 import { call } from "../core/rpc";
-import { message, repoName, testRun } from "../core/running";
+import { configs, message, repoName, startCovered, testRun } from "../core/running";
 import {
   type Count,
   type Coverage,
@@ -167,6 +167,15 @@ export function CoverageView() {
   const [mine, setMine] = createSignal<Since | "">("");
   // Some tests alone say nothing about the rest of the code.
   const some = () => !!coverage()?.tests.some((t) => t.class);
+  const what = () => (coverage()?.app ? "the application" : "the same tests");
+  const again = () => `Run ${what()} with coverage again`;
+  const runAgain = (c: Coverage) => {
+    if (!c.app) return runCovered(root(), c.tests);
+    const at = configs().find((x) => x.name === c.app && x.root === root());
+    return at
+      ? startCovered(at)
+      : notify({ kind: "info", text: `There is no run setting named ${c.app} any more.` });
+  };
   const [touched, setTouched] = createSignal(some());
   createEffect(
     on(
@@ -306,8 +315,8 @@ export function CoverageView() {
         when={coverage()}
         fallback={
           <div class="view-empty">
-            No tests ran with coverage yet. Use Run with coverage in the menu beside a test, or on a
-            folder in the tree.
+            Nothing ran with coverage yet. Use Run with coverage in the menu beside a test or an
+            application, or on a folder in the tree.
           </div>
         }
       >
@@ -317,10 +326,10 @@ export function CoverageView() {
               <button
                 type="button"
                 class="icon-btn run-go"
-                title="Run the same tests with coverage again"
-                aria-label="Run the same tests with coverage again"
+                title={again()}
+                aria-label={again()}
                 disabled={running()}
-                onClick={() => void runCovered(root(), c().tests)}
+                onClick={() => void runAgain(c())}
               >
                 <Icon name="reload" size={14} />
               </button>
@@ -374,7 +383,7 @@ export function CoverageView() {
                     checked={touched()}
                     onChange={(e) => setTouched(e.currentTarget.checked)}
                   />
-                  Only classes the tests reach
+                  Only classes it reaches
                 </label>
               </Show>
               <span class="truncate grow" />
@@ -407,7 +416,7 @@ export function CoverageView() {
                 <Head by="branches" label="Branches" class="cover-cell" />
               </div>
               <div class="row cover-total">
-                <span class="grow">{touched() ? "What the tests reach" : "Everything"}</span>
+                <span class="grow">{touched() ? "What it reaches" : "Everything"}</span>
                 <Meter of={total().lines} what="lines" />
                 <Meter of={total().branches} what="branches" />
               </div>
@@ -417,7 +426,7 @@ export function CoverageView() {
                   <p class="meta tests-note">
                     {find().trim()
                       ? "No class is called that."
-                      : "These tests run none of the project's own code."}
+                      : "None of the project's own code ran."}
                   </p>
                 }
               >
@@ -509,7 +518,7 @@ function Mine(props: { of: Changed; since: Since; go: (file: string, line: numbe
         fallback={
           <p class="meta tests-note">
             {m().newer.length
-              ? "What you changed is newer than these tests. Run them again to see it."
+              ? "What you changed is newer than this. Run it again to see it."
               : "None of the changed lines hold code that can run."}
           </p>
         }
@@ -525,8 +534,8 @@ function Mine(props: { of: Changed; since: Since; go: (file: string, line: numbe
         </div>
         <Show when={m().newer.length}>
           <p class="meta tests-note">
-            {m().newer.length === 1 ? "1 file" : `${m().newer.length} files`} changed after the
-            tests ran. Those lines are not counted yet.
+            {m().newer.length === 1 ? "1 file" : `${m().newer.length} files`} changed after it ran.
+            Those lines are not counted yet.
           </p>
         </Show>
         <VirtualList items={files()} rowHeight={24} class="grow" role="list" label="Changed files">
