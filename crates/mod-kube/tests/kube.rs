@@ -37,7 +37,11 @@ case "$*" in
     sleep 1
     printf '{\n    "type": "ADDED",\n    "object": {"kind": "Pod", "metadata": {"name": "api-2", "namespace": "shop", "uid": "u2"}}\n}\n'
     exec sleep 60 ;;
-  "top pods"*) echo 'api-1 5m 20Mi' ;;
+  "top pods"*) printf 'api-1 app 5m 20Mi\napi-1 proxy 1m 2Mi\n' ;;
+  "get pods -o json"*) echo '{"items":[{"kind":"Pod","metadata":{"name":"api-1","namespace":"shop"},"spec":{"nodeName":"n1","containers":[{"name":"app","resources":{"requests":{"cpu":"100m"},"limits":{"memory":"40Mi"}}},{"name":"proxy"}]},"status":{"containerStatuses":[{"name":"app","restartCount":2,"state":{"running":{"startedAt":"2026-01-01T00:00:00Z"}},"lastState":{"terminated":{"reason":"OOMKilled","exitCode":137,"finishedAt":"2026-01-01T00:00:00Z"}}}]}}]}' ;;
+  "get services -o go-template"*) [ -f "$(dirname "$0")/prometheus" ] && echo 'mon prometheus-server 80,' ;;
+  *"container_cpu"*) t=$(date +%s); echo "{\"data\":{\"result\":[{\"metric\":{\"pod\":\"api-1\",\"container\":\"app\"},\"values\":[[$((t-600)),\"0.1\"],[$((t-300)),\"0.9\"]]}]}}" ;;
+  *"container_memory"*) t=$(date +%s); echo "{\"data\":{\"result\":[{\"metric\":{\"pod\":\"api-0\",\"container\":\"app\"},\"values\":[[$((t-900)),\"41943040\"]]}]}}" ;;
   "get secrets"*) printf 'shop\tdb\tOpaque\t2026-01-01T00:00:00Z\tpassword user \n' ;;
   "get configmaps"*) echo '{"items":[{"kind":"ConfigMap","metadata":{"name":"app","namespace":"shop"},"data":{"a":"1"}}]}' ;;
   "get deployment.apps/api -o json"*) echo '{"kind":"Deployment","metadata":{"name":"api"},"spec":{"template":{"metadata":{"labels":{"app":"api"}},"spec":{"containers":[{"name":"app","resources":{"limits":{"memory":"1Gi"}}}]}}}}' ;;
@@ -242,7 +246,7 @@ async fn what_runs_is_seen_and_changes_come_by_themselves() {
         }
     }
     assert_eq!(o["pods"][1]["name"], "api-2");
-    assert_eq!(o["uses"]["api-1"][0], 5);
+    assert_eq!(o["uses"]["api-1"][0], 6);
     let n = t.call("kube.namespaces", who.clone()).await;
     assert_eq!(n["namespaces"], json!(["shop", "other"]));
     let c = t
@@ -287,6 +291,65 @@ async fn what_stands_around_a_workload_and_what_happened_to_it() {
         .await;
     let own = own["things"].as_array().unwrap();
     assert_eq!((own.len(), &own[0]["of"]["name"]), (1, &json!("api-7d9")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn use_is_told_now_and_before() {
+    let t = Trial::start().await;
+    t.saved().await;
+    let ask = json!({"connection": "Shop test", "namespace": "shop", "name": "api"});
+    // Nobody keeps it for the cluster: it is measured here from now on.
+    let v = t.call("kube.usage", ask.clone()).await;
+    assert_eq!(v["source"], "what the IDE measured itself", "{v}");
+    let app = &v["containers"][0];
+    assert_eq!(
+        (&app["cpu"]["now"], &app["cpu"]["asks"]),
+        (&json!(5), &json!(100))
+    );
+    assert_eq!(app["memory"]["may"], 40 << 20);
+    assert_eq!(app["memory"]["before"]["peak"], 20 << 20);
+    assert_eq!(
+        (&app["last_why"], &app["restarts"]),
+        (&json!("OOMKilled"), &json!(2))
+    );
+    assert_eq!(v["containers"][1]["container"], "proxy");
+    // Told where its Prometheus is; a pod that is gone is there, too.
+    let mut with = ask.clone();
+    with["prometheus"] = json!("mon/prom:9090");
+    let v = t.call("kube.usage", with).await;
+    assert_eq!(v["source"], "Prometheus mon/prom:9090", "{v}");
+    assert_eq!(v["containers"][0]["cpu"]["before"]["peak"], 900);
+    let gone = &v["containers"][2];
+    assert_eq!(
+        (&gone["pod"], &gone["gone"]),
+        (&json!("api-0"), &json!(true))
+    );
+    let told = t.told();
+    assert!(told.contains("/api/v1/namespaces/mon/services/prom:9090/proxy/api/v1/query_range?"));
+    for (key, bad) in [("prometheus", "mon/../x"), ("name", "a\"}")] {
+        let mut p = ask.clone();
+        p[key] = json!(bad);
+        assert!(t.ask("kube.usage", p).await.is_err());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prometheus_in_the_cluster_is_found() {
+    let t = Trial::start().await;
+    t.saved().await;
+    std::fs::write(t.dir.path().join("prometheus"), "").unwrap();
+    let ask = json!({"connection": "Shop test", "namespace": "shop"});
+    let v = t.call("kube.usage", ask.clone()).await;
+    assert_eq!(v["source"], "Prometheus mon/prometheus-server:80", "{v}");
+    // Switched off, nobody else is asked.
+    let all = t.kernel.handle();
+    all.settings()
+        .write()
+        .unwrap()
+        .set_user("kube.usage.outside", json!(false))
+        .unwrap();
+    let v = t.call("kube.usage", ask).await;
+    assert_eq!(v["source"], "what the IDE measured itself");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -3,6 +3,7 @@
 //! sign in, in a terminal that they see. No secret goes through the agent: it
 //! hears whether the sign-in holds, never with what.
 
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use plugin_sdk::ModuleContext;
@@ -123,7 +124,188 @@ fn more_logins(ctx: &ModuleContext) -> Vec<String> {
     serde_json::from_value(v).unwrap_or_default()
 }
 
+pub(crate) fn cpu(m: u64) -> String {
+    format!("{m}m")
+}
+
+pub(crate) fn mib(b: u64) -> String {
+    let m = b / (1 << 20);
+    if m == 0 {
+        format!("{} KiB", b / 1024)
+    } else {
+        format!("{m} MiB")
+    }
+}
+
+/// `12:05:10` of a whole time; the day is said once above.
+fn clock(at: &str) -> &str {
+    at.get(11..19).unwrap_or(at)
+}
+
+/// One line about processor or memory, and the points of it when there is room.
+fn use_line(what: &str, v: &Value, show: fn(u64) -> String, whole: bool) -> String {
+    let n = |k: &str| v[k].as_u64();
+    let mut out = format!(
+        "  {what}: {}",
+        n("now").map_or_else(|| "now not told".to_owned(), |x| format!("now {}", show(x)))
+    );
+    let share = |x: u64| {
+        n("may").filter(|m| *m > 0).map_or_else(String::new, |m| {
+            format!(" ({} % of the limit)", x * 100 / m)
+        })
+    };
+    if let Some(x) = n("now") {
+        out.push_str(&share(x));
+    }
+    for (k, word) in [("asks", "request"), ("may", "limit")] {
+        let amount = n(k).map_or_else(|| "none".to_owned(), show);
+        let _ = write!(out, ", {word} {amount}");
+    }
+    let b = &v["before"];
+    if let Some(peak) = b["peak"].as_u64() {
+        let _ = write!(
+            out,
+            "; before: average {}, highest {}{} at {}",
+            show(b["average"].as_u64().unwrap_or(0)),
+            show(peak),
+            share(peak),
+            clock(s(b, "peak_at"))
+        );
+        if whole {
+            let points: Vec<String> = rows(b, "points")
+                .iter()
+                .map(|p| {
+                    let at = clock(p[0].as_str().unwrap_or(""));
+                    format!(
+                        "{} {}",
+                        at.get(..5).unwrap_or(at),
+                        show(p[1].as_u64().unwrap_or(0))
+                    )
+                })
+                .collect();
+            let _ = write!(out, "\n    {}", points.join(" | "));
+        }
+    }
+    out.push('\n');
+    out
+}
+
+/// How a container stands and how the one before it ended.
+fn ends(c: &Value) -> String {
+    let mut out = Vec::new();
+    if c["gone"] == true {
+        out.push("this pod is gone".to_owned());
+    }
+    if !matches!(s(c, "state"), "" | "runs") || !s(c, "why").is_empty() {
+        out.push(
+            format!("{} {}", s(c, "state"), s(c, "why"))
+                .trim()
+                .to_owned(),
+        );
+    } else if !s(c, "since").is_empty() {
+        out.push(format!("runs since {}", s(c, "since")));
+    }
+    if let Some(n) = c["restarts"].as_u64().filter(|n| *n > 0) {
+        out.push(format!("{n} restarts"));
+    }
+    if !s(c, "last_at").is_empty() {
+        out.push(format!(
+            "the one before ended at {}: {}, exit code {}",
+            s(c, "last_at"),
+            s(c, "last_why"),
+            c["last_code"].as_i64().unwrap_or(0)
+        ));
+    }
+    if out.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", out.join("; "))
+    }
+}
+
 impl Do<'_> {
+    /// Processor and memory, now and before, beside what happened to the pods.
+    pub(crate) async fn kube_usage(&self, with: impl Fn(Value) -> Value) -> R<String> {
+        let name = self.text("name").trim();
+        let ask = with(json!({
+            "name": name, "minutes": self.number("minutes"),
+            "prometheus": self.text("prometheus"),
+        }));
+        let v = self.ask("kube.usage", ask).await?;
+        let mut all = rows(&v, "containers").to_vec();
+        if all.is_empty() {
+            return Err(format!("no pod with `{name}` in its name, now or before"));
+        }
+        let highest = |c: &Value| {
+            let m = &c["memory"];
+            m["before"]["peak"].as_u64().max(m["now"].as_u64())
+        };
+        all.sort_by_key(|c| std::cmp::Reverse(highest(c)));
+        // The whole line of a few; of many only their peaks.
+        let whole = all.len() <= 6;
+        let mut out = format!(
+            "Times are UTC. CPU in thousandths of a core. From {} to {}; what was before is from {}.\n",
+            s(&v, "from"),
+            s(&v, "to"),
+            s(&v, "source")
+        );
+        for note in rows(&v, "notes").iter().filter_map(Value::as_str) {
+            let _ = writeln!(out, "Note: {note}.");
+        }
+        for c in all.iter().take(40) {
+            let ns = s(c, "namespace");
+            let _ = writeln!(
+                out,
+                "\n{ns}{}{} / {}{}",
+                if ns.is_empty() { "" } else { "/" },
+                s(c, "pod"),
+                s(c, "container"),
+                ends(c)
+            );
+            out.push_str(&use_line("CPU", &c["cpu"], cpu, whole));
+            out.push_str(&use_line("Memory", &c["memory"], mib, whole));
+        }
+        if all.len() > 40 {
+            let _ = writeln!(out, "\n[and {} more, with less memory]", all.len() - 40);
+        }
+        if !name.is_empty() {
+            out.push_str("\nEvents, newest first (a cluster keeps them for about an hour):\n");
+            match self
+                .ask("kube.things", with(json!({ "part": "events" })))
+                .await
+            {
+                Ok(e) => {
+                    let mut told = 0;
+                    for e in rows(&e, "things")
+                        .iter()
+                        .filter(|e| s(&e["of"], "name").contains(name))
+                        .take(15)
+                    {
+                        told += 1;
+                        let times = e["times"].as_u64().filter(|n| *n > 1);
+                        let _ = writeln!(
+                            out,
+                            "- {} {}{} {}: {}{}",
+                            s(e, "at"),
+                            if e["warns"] == true { "WARNING " } else { "" },
+                            s(e, "why"),
+                            s(&e["of"], "name"),
+                            s(e, "message"),
+                            times.map_or_else(String::new, |n| format!(" ({n} times)"))
+                        );
+                    }
+                    if told == 0 {
+                        out.push_str("none\n");
+                    }
+                }
+                Err(e) => {
+                    let _ = writeln!(out, "not told: {e}");
+                }
+            }
+        }
+        Ok(crate::does::short(out))
+    }
+
     /// Says beside an error of a cluster what to do about a sign-in.
     pub(crate) fn sign_in_hint(why: String) -> String {
         if signed_out(&why) {

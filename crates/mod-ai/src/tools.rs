@@ -1261,6 +1261,26 @@ pub(crate) const TOOLS: &[Tool] = &[
     on(
         "cluster",
         tool(
+            "kube_usage",
+            "kubernetes",
+            Look,
+            "Read CPU and memory",
+            "CPU and memory of pods: now, against requests and limits, and over the last half hour with peaks; also how containers ended last (OOMKilled) and, with `name`, their events. In place of `kubectl top`. Pods that are gone are told, too.",
+            &[
+                CLUSTER,
+                NAMESPACE,
+                may("name", "Pod or workload, or part of the name"),
+                number("minutes", "How far back. Default: 30"),
+                may(
+                    "prometheus",
+                    "Only if it is not found by itself: namespace/service:port",
+                ),
+            ],
+        ),
+    ),
+    on(
+        "cluster",
+        tool(
             "kube_logs",
             "kubernetes",
             Look,

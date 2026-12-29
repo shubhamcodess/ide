@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::config::{self, Context, is_name};
 use crate::tool::{Asks, Target, kubectl, shell};
-use crate::{R, around, fail, forward, lock, logs, params, shrink, watch};
+use crate::{R, around, fail, forward, lock, logs, params, shrink, usage, watch};
 
 /// A command that fetches a file may open the browser to sign in.
 const FETCH: Duration = Duration::from_secs(300);
@@ -32,6 +32,7 @@ impl Inner {
     pub(crate) async fn close(&self) {
         // The host ends the processes themselves.
         self.watches.end(None, |_| true).await;
+        self.watches.usage.end(|_| true);
         self.logs.end();
         self.forwards.end();
     }
@@ -54,6 +55,7 @@ pub(crate) async fn invoke(
         "kube.namespaces" => namespaces(inner, ctx, p).await,
         "kube.overview" => overview(inner, ctx, p).await,
         "kube.things" => things(inner, ctx, p).await,
+        "kube.usage" => used(inner, ctx, p).await,
         "kube.text" => text(inner, ctx, p).await,
         "kube.around" => around_it(inner, ctx, p).await,
         "kube.data" => data(inner, ctx, p).await,
@@ -125,7 +127,7 @@ async fn tool(inner: &Inner, ctx: &ModuleContext) -> R<Value> {
     Ok(json!({"path": path, "version": version}))
 }
 
-fn plain(e: &PluginError) -> String {
+pub(crate) fn plain(e: &PluginError) -> String {
     match e {
         PluginError::Failed(s) => s.clone(),
         other => other.to_string(),
@@ -519,6 +521,7 @@ fn files_of(ctx: &ModuleContext, c: &Connection) -> R<Vec<PathBuf>> {
 async fn end(inner: &Inner, ctx: &ModuleContext, name: &str) {
     let key = format!("{name}\n");
     inner.watches.end(Some(ctx), |k| k.starts_with(&key)).await;
+    inner.watches.usage.end(|k| k.starts_with(&key));
     inner
         .forwards
         .stop(ctx, |_, about| about["connection"] == name)
@@ -703,6 +706,33 @@ async fn overview(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
     let t = at(ctx, &p.which).await?;
     let key = format!("{}\n{}", p.which.connection, t.namespace);
     Ok(inner.watches.look(ctx, &inner.asks, &key, t, p.rev).await)
+}
+
+/// What containers use, may use and used, and how they ended.
+async fn used(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {
+    #[derive(Deserialize)]
+    struct P {
+        #[serde(flatten)]
+        which: Which,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        minutes: Option<i64>,
+        #[serde(default)]
+        prometheus: Option<String>,
+    }
+    let p: P = params(p)?;
+    let c = load(ctx, &p.which.connection).await?;
+    let t = target(ctx, &c, p.which.namespace.as_deref())?;
+    let key = format!("{}\n{}", p.which.connection, t.namespace);
+    let ask = usage::Ask {
+        name: p.name.unwrap_or_default(),
+        minutes: p.minutes.unwrap_or(30).clamp(5, 24 * 60),
+        prometheus: p.prometheus.unwrap_or_default(),
+        google: usage::google(&c.context, &c.server, &c.command),
+    };
+    let usage = &inner.watches.usage;
+    usage.tell(ctx, &inner.asks, &key, &t, ask).await
 }
 
 async fn things(inner: &Inner, ctx: &ModuleContext, p: Value) -> R<Value> {

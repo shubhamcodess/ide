@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+core-fetch.workspace = true
 core-ledger.workspace = true
 core-state.workspace = true
 getrandom.workspace = true
@@ -14,6 +15,7 @@ plugin-sdk.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 yaml-rust2.workspace = true

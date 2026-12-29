@@ -352,6 +352,32 @@ impl Fetcher {
         max_bytes: u64,
         allow: &dyn Fn(&str) -> bool,
     ) -> Result<serde_json::Value, FetchError> {
+        self.post(None, url, body, max_bytes, allow)
+    }
+
+    /// The same for somebody who is signed in: `token` goes along as a bearer.
+    ///
+    /// # Errors
+    /// Network, permission, size or parse failure.
+    pub fn post_json_as(
+        &self,
+        token: &str,
+        url: &str,
+        body: &serde_json::Value,
+        max_bytes: u64,
+        allow: &dyn Fn(&str) -> bool,
+    ) -> Result<serde_json::Value, FetchError> {
+        self.post(Some(token), url, body, max_bytes, allow)
+    }
+
+    fn post(
+        &self,
+        token: Option<&str>,
+        url: &str,
+        body: &serde_json::Value,
+        max_bytes: u64,
+        allow: &dyn Fn(&str) -> bool,
+    ) -> Result<serde_json::Value, FetchError> {
         let (target, loopback) = target_of(url)?;
         if !allow(&target) {
             return Err(FetchError::Denied(target));
@@ -362,11 +388,11 @@ impl Fetcher {
             &self.proxied
         };
         tracing::debug!(%url, "post");
-        let resp = agent
-            .post(url)
-            .header("content-type", "application/json")
-            .send(body.to_string())
-            .map_err(transport)?;
+        let mut ask = agent.post(url).header("content-type", "application/json");
+        if let Some(token) = token {
+            ask = ask.header("authorization", format!("Bearer {token}"));
+        }
+        let resp = ask.send(body.to_string()).map_err(transport)?;
         let status = resp.status().as_u16();
         if status != 200 {
             return Err(FetchError::Http {

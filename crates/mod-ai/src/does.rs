@@ -2452,6 +2452,7 @@ impl Do<'_> {
                 if let Some(e) = v["error"].as_str().filter(|e| !e.is_empty()) {
                     return Err(e.to_owned());
                 }
+                let uses = v["uses"].take();
                 for k in ["work", "pods"] {
                     let mut list = rows(&v, k).to_vec();
                     list.retain(|x| text.is_empty() || s(x, "name").contains(text));
@@ -2459,6 +2460,19 @@ impl Do<'_> {
                         if let Some(o) = x.as_object_mut() {
                             for dull in ["id", "uid", "ip", "created"] {
                                 o.remove(dull);
+                            }
+                            let name = o.get("name").and_then(Value::as_str).unwrap_or("");
+                            let ns = o.get("namespace").and_then(Value::as_str).unwrap_or("");
+                            let use_now = [name.to_owned(), format!("{ns}/{name}")]
+                                .iter()
+                                .find_map(|n| uses.get(n).cloned());
+                            if let (Some(u), "pods") = (use_now, k) {
+                                let (cpu, memory) = (u[0].as_u64(), u[1].as_u64());
+                                o.insert("cpu".into(), json!(cpu.map(crate::kube_tools::cpu)));
+                                o.insert(
+                                    "memory".into(),
+                                    json!(memory.map(crate::kube_tools::mib)),
+                                );
                             }
                         }
                     }
@@ -2510,6 +2524,7 @@ impl Do<'_> {
                     }
                 }
             }
+            "kube_usage" => self.kube_usage(with).await,
             _ => self.kube_logs(with).await,
         }
     }
@@ -2764,7 +2779,7 @@ impl Do<'_> {
                 &self.clusters().await?,
                 &["namespace", "usual_namespace", "missing"],
             )),
-            "kube_overview" | "kube_things" | "kube_describe" | "kube_logs" => {
+            "kube_overview" | "kube_things" | "kube_describe" | "kube_usage" | "kube_logs" => {
                 self.kube(name, at).await.map_err(Self::sign_in_hint)
             }
             "kube_test" => self.kube_test(at).await.map_err(Self::sign_in_hint),

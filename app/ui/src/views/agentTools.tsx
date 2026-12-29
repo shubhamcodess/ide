@@ -170,6 +170,39 @@ export function AgentTools(props: PageParts) {
           />
         </Line>
         <Line
+          title="Past CPU and memory of a cluster"
+          says="Agents may read it from Google Cloud, with your own sign-in, or from a Prometheus in the cluster. Off: only what this app measures itself."
+          locked={props.locked("kube.usage.outside")}
+        >
+          <OnOff
+            label="Past CPU and memory of a cluster"
+            on={props.read("kube.usage.outside") !== false}
+            off={props.locked("kube.usage.outside")}
+            set={(v) => void props.save("kube.usage.outside", v)}
+          />
+        </Line>
+        <Line
+          title="Go on measuring a cluster"
+          says="Minutes after an agent asked for CPU and memory that nobody else keeps. Once a minute; 0 for not at all."
+          locked={props.locked("kube.usage.keep_minutes")}
+        >
+          <input
+            class="input"
+            type="number"
+            min="0"
+            max="240"
+            aria-label="Minutes to go on measuring a cluster"
+            disabled={props.locked("kube.usage.keep_minutes")}
+            value={(props.read("kube.usage.keep_minutes") as number | undefined) ?? 30}
+            onChange={(e) =>
+              void props.save(
+                "kube.usage.keep_minutes",
+                Math.min(240, Math.max(0, Math.round(Number(e.currentTarget.value) || 0))),
+              )
+            }
+          />
+        </Line>
+        <Line
           title="Agents that run outside this app"
           says="A program that starts this app's MCP server by itself, such as an agent in your own terminal."
           locked={props.locked("ai.tools.outside")}

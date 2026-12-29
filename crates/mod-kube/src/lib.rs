@@ -17,6 +17,7 @@ mod module;
 mod projection;
 pub mod shrink;
 mod tool;
+pub mod usage;
 mod watch;
 
 use std::sync::Arc;
@@ -39,6 +40,7 @@ pub const COMMANDS: &[&str] = &[
     "kube.namespaces",
     "kube.overview",
     "kube.things",
+    "kube.usage",
     "kube.around",
     "kube.text",
     "kube.data",
@@ -112,7 +114,7 @@ impl Module for KubeModule {
                 on: strings(&["panel:kube", "command:kube.*"]),
             },
             permissions: plugin_sdk::Permissions {
-                network: Vec::new(),
+                network: strings(usage::HOSTS),
                 secrets: Vec::new(),
                 fs: strings(&["clusters:write"]),
                 process: true,

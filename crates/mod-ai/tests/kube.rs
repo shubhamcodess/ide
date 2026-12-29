@@ -32,6 +32,9 @@ esac
 case "$*" in
   "get --raw /version"*) echo '{"gitVersion":"v1.31.0"}' ;;
   "auth can-i"*) echo yes ;;
+  "top pods"*) echo 'api-1 app 450m 38Mi' ;;
+  "get pods -o json"*) echo '{"items":[{"kind":"Pod","metadata":{"name":"api-1","namespace":"shop"},"spec":{"containers":[{"name":"app","resources":{"limits":{"cpu":"500m","memory":"40Mi"}}}]},"status":{"containerStatuses":[{"name":"app","restartCount":2,"state":{"running":{"startedAt":"2026-01-01T00:00:00Z"}},"lastState":{"terminated":{"reason":"OOMKilled","exitCode":137,"finishedAt":"2026-01-01T00:00:00Z"}}}]}}]}' ;;
+  "get events"*) echo '{"items":[{"kind":"Event","type":"Warning","reason":"BackOff","message":"restarting","metadata":{"name":"b"},"involvedObject":{"kind":"Pod","name":"api-1"},"lastTimestamp":"2026-01-01T00:00:01Z"}]}' ;;
   *) echo "no answer" >&2; exit 1 ;;
 esac
 "#;
@@ -160,6 +163,27 @@ async fn a_cluster_is_connected_and_signed_in_to_from_a_session() {
     );
     let (text, failed, _) = used(&k, chat, "kube_test", json!({ "cluster": "shop" })).await;
     assert!(!failed, "{text}");
+
+    // What it uses, against what it may, and why it was killed.
+    // Never Google in a trial: only what is measured here.
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .set_user("kube.usage.outside", json!(false))
+        .unwrap();
+    let args = json!({ "cluster": "shop", "name": "api" });
+    let (text, failed, _) = used(&k, chat, "kube_usage", args).await;
+    assert!(!failed, "{text}");
+    for says in [
+        "CPU: now 450m (90 % of the limit), request none, limit 500m",
+        "Memory: now 38 MiB (95 % of the limit)",
+        "OOMKilled, exit code 137",
+        "WARNING BackOff api-1: restarting",
+        "what the IDE measured itself",
+    ] {
+        assert!(text.contains(says), "{says} is not in {text}");
+    }
     turn.abort();
     k.shutdown().await.unwrap();
 }

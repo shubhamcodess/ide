@@ -3392,6 +3392,7 @@ dependencies = [
 name = "mod-kube"
 version = "0.1.0"
 dependencies = [
+ "core-fetch",
  "core-kernel",
  "core-ledger",
  "core-secrets",
@@ -3403,6 +3404,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "time",
  "tokio",
  "tracing",
  "yaml-rust2",

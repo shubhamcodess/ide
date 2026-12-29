@@ -458,39 +458,6 @@ pub fn thing(o: &Value) -> Value {
     Value::Object(m)
 }
 
-/// The rows of `kubectl top pods`: name, thousandths of a core, bytes.
-#[must_use]
-pub fn uses(text: &str, all: bool) -> Map<String, Value> {
-    let mut out = Map::new();
-    for line in text.lines() {
-        let mut w = line.split_whitespace();
-        let namespace = if all { w.next().unwrap_or("") } else { "" };
-        let (Some(name), Some(cpu), Some(mem)) = (w.next(), w.next(), w.next()) else {
-            continue;
-        };
-        let cpu = match cpu.strip_suffix('m') {
-            Some(m) => m.parse::<u64>().ok(),
-            None => cpu.parse::<u64>().ok().map(|c| c * 1000),
-        };
-        let cut = mem.trim_end_matches(|c: char| !c.is_ascii_digit());
-        let unit = match mem.get(cut.len()..).unwrap_or("") {
-            "Ki" => 1u64 << 10,
-            "Mi" => 1 << 20,
-            "Gi" => 1 << 30,
-            _ => 1,
-        };
-        if let (Some(cpu), Ok(mem)) = (cpu, cut.parse::<u64>()) {
-            let key = if all {
-                format!("{namespace}/{name}")
-            } else {
-                name.to_owned()
-            };
-            out.insert(key, json!([cpu, mem.saturating_mul(unit)]));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -551,16 +518,5 @@ mod tests {
         assert_eq!((&d["want"], &d["ready"]), (&json!(3), &json!(1)));
         assert_eq!(d["selector"], "app=a,tier in (x,y)");
         assert_eq!(d["trouble"], "too few");
-    }
-
-    #[test]
-    fn what_pods_use_is_read() {
-        let u = uses(
-            "shop  api-1  12m  340Mi\nshop  api-2  2  1Gi\nbroken\n",
-            true,
-        );
-        assert_eq!(u["shop/api-1"], json!([12, 340 * 1024 * 1024]));
-        assert_eq!(u["shop/api-2"], json!([2000, 1024 * 1024 * 1024]));
-        assert_eq!(uses("api-1 1m 5Mi", false)["api-1"][0], 1);
     }
 }

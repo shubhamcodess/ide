@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::Notify;
 
 use crate::tool::{Asks, MEMORY, Target, kubectl, why};
-use crate::{fail, lock, shrink};
+use crate::{fail, lock, shrink, usage};
 
 /// Nobody asked for so long: it ends.
 const IDLE: Duration = Duration::from_secs(30);
@@ -55,6 +55,8 @@ type Kept = (Arc<One>, Vec<tokio::task::JoinHandle<()>>);
 #[derive(Debug, Default)]
 pub(crate) struct Watches {
     all: Mutex<HashMap<String, Kept>>,
+    /// What was measured is kept for whoever asks later.
+    pub(crate) usage: Arc<usage::Usage>,
 }
 
 fn name_of(key: &str) -> String {
@@ -171,11 +173,12 @@ async fn tell(
         full(&ctx, &asks, &one, &t).await;
         if no_uses < 2 && used.is_none_or(|u| u.elapsed() > USE_EVERY) {
             used = Some(Instant::now());
-            let own = ["top", "pods", "--no-headers"];
-            match asks.try_ask(&ctx, &t, &own).await {
+            match asks.try_ask(&ctx, &t, usage::TOP).await {
                 Ok(said) if said.ok => {
                     no_uses = 0;
-                    let u = shrink::uses(&said.text(), t.namespace == "*");
+                    let rows = usage::rows(&said.text(), t.namespace == "*");
+                    all.usage.note(&key, &rows);
+                    let u = usage::by_pod(&rows);
                     let mut s = lock(&one.seen);
                     if s.uses.as_ref() != Some(&u) {
                         s.uses = Some(u);
