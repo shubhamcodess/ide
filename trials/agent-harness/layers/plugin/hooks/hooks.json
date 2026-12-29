@@ -1,1 +1,1 @@
-{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "python3 ${PLUGIN_ROOT}/gate.py", "timeout": 120}]}]}}
+{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "\"$AGENT_PYTHON\" ${PLUGIN_ROOT}/gate.py", "timeout": 120}]}]}}

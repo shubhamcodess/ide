@@ -1,0 +1,95 @@
+HARNESS TRIAL: Goose as a coding agent with an open model, on this Mac
+======================================================================
+
+What it is
+  A benchmark. A script gives 20 small coding tasks (Java, Kotlin, Spring) to the agent
+  Goose, which works with an open model on this Mac. Hidden tests judge the result. It
+  compares Goose as it comes with Goose plus our own layers, then adds the layers one by
+  one, and gives four tasks in one long talk with a small context window.
+  It holds no code of any product: the tasks are public exercises and made-up examples.
+  Nothing paid or hosted is used. After the downloads it needs no internet.
+
+
+FOR THE CODING AGENT: please do only this
+-----------------------------------------
+  You start a script and report. Do not solve the tasks, do not edit the kit, and do not
+  wait for the end: it runs for hours by itself and costs you no tokens.
+
+  1. Put this folder where its path has no space, and not in Downloads, Desktop or
+     Documents, which macOS guards. For example ~/harness-trial
+
+  2. In that folder run
+         python3 trial.py check
+     It downloads nothing. It says whether this Mac can do it, tries the sandbox, and
+     shows the free disk and what each model needs. Tell the person these numbers.
+
+  3. Ask the person which model, unless they said it already, then run ONE of
+         python3 trial.py start --model qwen
+         python3 trial.py start --model gemma
+     It goes to the background and comes back at once.
+
+  4. After about ten minutes run
+         python3 trial.py status
+     and tell the person what it says. Then you are done.
+
+  If a command says STOPPED, tell the person the message as it is. If the message is
+  about the sandbox or the graphics part of the Mac, you are probably running inside a
+  sandbox of your own: the person can type the same command in the Terminal app.
+
+
+FOR YOU
+-------
+  Which model        qwen    Qwen 3.5 9B    5.7 GB file, about 9.3 GB free disk needed
+                     gemma   Gemma 4 12B    7.1 GB file, about 10.8 GB free disk needed
+                     Both, one after the other, works too: start the second when the
+                     first is done. The programs (0.36 GB) are fetched only once.
+
+  How far it is      python3 trial.py status
+  Pause              python3 trial.py stop
+  Go on              the same start command as before
+  Tables so far      python3 trial.py results      (at any time)
+
+  You can close the window, shut the lid, restart the Mac or lose power. Every finished
+  run is kept, and the one in progress is done again. After a restart, type the start
+  command once more. While it works the Mac does not fall asleep by itself. With the lid
+  shut it sleeps, and the work goes on when you open it.
+
+  How long           Not known for your Mac before it has run. The status says the hours
+                     left, counted from your own runs. The first 43 steps give the main
+                     comparison, and the rest makes it firmer. You can stop at any time
+                     and still have a result. For less, add  --rounds 1  to start.
+
+  When it is done    Send the file  send-this-back.json  from this folder. It holds the
+                     results and the kind of Mac, and no files of yours.
+
+  To remove it       python3 trial.py stop, then delete this folder. Nothing is installed
+                     anywhere else.
+
+
+What it does on this Mac
+------------------------
+  - Everything it fetches goes into the folder "work" here: Java, the Kotlin compiler,
+    Goose 1.64.0, the llama.cpp server and the model. Each file is checked by its
+    fingerprint.
+  - The model runs commands by itself. So Goose, all its commands and the tests run in the
+    sandbox of macOS. They can write only in the folder of the task, cannot read your home
+    folder, and reach nothing but the model on this Mac. "check" and every start test that
+    first, and nothing runs if it does not hold.
+  - Your own Goose, agents, keys and settings are not read or changed.
+
+
+Not tried
+---------
+  This was written and tried on Linux, with Python 3.9 as on macOS: the downloads, pause,
+  a hard kill, a sleeping computer, a half-written result, and the kinds of run with a
+  made-up model. It was NOT tried on a Mac. The parts that exist only there are the
+  sandbox, the graphics part (Metal) and the programs for Apple Silicon. The script checks
+  these first and stops with a message instead of guessing.
+
+
+Whose
+-----
+  Java exercises: copyright Exercism, MIT licence (kit/tasks/public/LICENSE).
+  Libraries in kit/jars: JUnit (EPL-2.0), AssertJ, Spring and theirs (mostly Apache-2.0).
+  Fetched: Goose (Apache-2.0), llama.cpp (MIT), Temurin Java (GPL-2.0 with Classpath
+  Exception), Kotlin (Apache-2.0), Gemma 4 and Qwen 3.5 (Apache-2.0).

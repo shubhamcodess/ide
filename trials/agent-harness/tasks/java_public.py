@@ -10,7 +10,13 @@ from pathlib import Path
 SEED = 2026
 
 
+CHOSEN = ["change", "ocr-numbers", "rest-api", "wordy", "two-bucket", "bowling", "go-counting", "transpose", "sgf-parsing",
+          "protein-translation"]
+KEPT = Path(__file__).resolve().parent / "public"  # copies of these ten, copyright Exercism, MIT licence
+
+
 def chosen(source, count=10):
+    """How CHOSEN was found, from a checkout of the benchmark."""
     names = sorted(p.name for p in (Path(source) / "java/exercises/practice").iterdir())
     return random.Random(SEED).sample(names, count)
 
@@ -47,8 +53,8 @@ def halve(text):
     return text, keep, len(starts)
 
 
-def make(source, name, project, hidden):
-    base = Path(source) / "java/exercises/practice" / name
+def make(name, project, hidden):
+    base = KEPT / name
     project, hidden = Path(project), Path(hidden)
     shutil.copytree(base / "src/main/java", project / "src/main/java")
     seen, every = 0, 0
@@ -60,7 +66,7 @@ def make(source, name, project, hidden):
         for root, content in ((hidden, text), (project, part)):
             (root / where).parent.mkdir(parents=True, exist_ok=True)
             (root / where).write_text(content)
-    words = "\n\n".join((base / ".docs" / f).read_text().strip() for f in ("instructions.md", "instructions.append.md")
-                        if (base / ".docs" / f).exists())
+    words = "\n\n".join((base / "docs" / f).read_text().strip() for f in ("instructions.md", "instructions.append.md")
+                        if (base / "docs" / f).exists())
     files = ", ".join(str(f.relative_to(project)) for f in sorted((project / "src/main/java").rglob("*.java")))
     return f"{words}\n\nImplement this in {files}.", seen, every

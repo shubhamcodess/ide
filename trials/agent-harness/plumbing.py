@@ -181,8 +181,8 @@ for title, step, extra in (("its own shell", call("shell", command="sleep 7331")
     reason = agent.wait(number, 20).get("result", {}).get("stopReason")
     took = time.time() - started
     time.sleep(1)
-    left = subprocess.run(["pgrep", "-fc", "^sleep 7331"], capture_output=True, text=True).stdout.strip()
-    note(f"stop ends a running command of {title}", left == "0", f"{reason} after {took:.1f} s, still running: {left}")
+    left = subprocess.run(["pgrep", "-f", "^sleep 7331"], capture_output=True, text=True).stdout.split()
+    note(f"stop ends a running command of {title}", not left, f"{reason} after {took:.1f} s, still running: {len(left)}")
     agent.close()
     subprocess.run(["pkill", "-f", "^sleep 7331"])
 
@@ -253,8 +253,7 @@ for title, settings in (("as it comes", {"bare": True}), ("set by us", {}), ("se
         ready.append(agent.ready)
         agent.prompt("hi")
         first.append(time.time() - started)
-        status = Path(f"/proc/{agent.process.pid}/smaps_rollup").read_text()
-        memory.append(int(next(l for l in status.splitlines() if l.startswith("Pss:")).split()[1]) / 1024)
+        memory.append(int(subprocess.run(["ps", "-o", "rss=", "-p", str(agent.process.pid)], capture_output=True, text=True).stdout) / 1024)
         request = max(model.requests, key=lambda r: len(json.dumps(r)))
         agent.close()
     print(f"    {title}: ready {statistics.median(ready) * 1000:.0f} ms, first answer {statistics.median(first) * 1000:.0f} ms, "

@@ -19,7 +19,7 @@ def say(text):
 class ScriptedModel:
     """`script` is a list of steps, or a function (request, number) -> step."""
 
-    def __init__(self, script, context=32768):
+    def __init__(self, script, context=32768, port=0):
         self.script, self.context = script, context
         self.requests, self.headers = [], []
         self.lock = threading.Lock()
@@ -54,6 +54,8 @@ class ScriptedModel:
                     else:
                         step = outer.script[number] if number < len(outer.script) else say("Done.")
                 size = len(json.dumps(body)) // 4
+                timings = {"prompt_n": size, "cache_n": 0, "prompt_ms": 1, "predicted_n": 20, "predicted_ms": 1,
+                           "prompt_per_second": 1, "predicted_per_second": 1}
                 usage = {"prompt_tokens": size, "completion_tokens": 20, "total_tokens": size + 20}
                 message, finish = {"role": "assistant", "content": step.get("text", "")}, "stop"
                 if "tool" in step:
@@ -62,7 +64,7 @@ class ScriptedModel:
                         "name": step["tool"], "arguments": json.dumps(step["arguments"])}}]
                 head = {"id": f"r{number}", "created": 0, "model": "scripted"}
                 if not body.get("stream"):
-                    return self._json({**head, "object": "chat.completion", "usage": usage,
+                    return self._json({**head, "object": "chat.completion", "usage": usage, "timings": timings,
                                        "choices": [{"index": 0, "message": message, "finish_reason": finish}]})
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -70,13 +72,13 @@ class ScriptedModel:
                 self.end_headers()
                 for chunk in ({"choices": [{"index": 0, "delta": message, "finish_reason": None}]},
                               {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
-                              {"choices": [], "usage": usage}):
+                              {"choices": [], "usage": usage, "timings": timings}):
                     self.wfile.write(b"data: " + json.dumps(
                         {**head, "object": "chat.completion.chunk", **chunk}).encode() + b"\n\n")
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.close_connection = True
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}/v1"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
