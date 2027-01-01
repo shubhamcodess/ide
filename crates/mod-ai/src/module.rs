@@ -72,6 +72,7 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.name",
     "ai.chat.group",
     "ai.chat.lasting",
+    "ai.chat.memory",
     "ai.chat.folders",
     "ai.chat.unqueue",
     "ai.chat.now",
@@ -422,6 +423,9 @@ pub(crate) struct ChatStart {
     /// Skills that are on or off for all of it.
     #[serde(default)]
     pub(crate) lasting: std::collections::BTreeMap<String, bool>,
+    /// `false` for a session without memory.
+    #[serde(default)]
+    pub(crate) memory: Option<bool>,
     /// Folders it works in besides `root`.
     #[serde(default)]
     pub(crate) also: Vec<PathBuf>,
@@ -550,6 +554,12 @@ pub(crate) struct UsageOf {
     /// can be asked of one that runs.
     #[serde(default)]
     pub(crate) ask: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct HasMemory {
+    chat: String,
+    on: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -830,6 +840,16 @@ impl Inner {
         let bridge = bridge.unwrap_or_else(|| serve::bridge(ctx));
         if provider.vendor == Vendor::Copilot && provider.command.is_none() {
             command.args.extend(hooks::plugin(ctx, id, &bridge)?);
+        }
+        // Two memories that disagree are worse than one (ADR-0144).
+        if provider.vendor == Vendor::Claude
+            && ctx.setting("memory.on") != Some(json!(false))
+            && ctx.setting("memory.others") != Some(json!(true))
+        {
+            command
+                .env
+                .entry("CLAUDE_CODE_DISABLE_AUTO_MEMORY".to_owned())
+                .or_insert_with(|| "1".to_owned());
         }
         let existing = lock(&self.agents).get(id).cloned();
         if let Some(a) = existing {
@@ -1242,6 +1262,7 @@ impl Inner {
                 parent: q.parent,
                 team: q.team && serve::group_on(ctx, crate::tools::TEAM),
                 lasting: q.lasting,
+                memory: crate::memory::Memory::of(q.memory),
                 group: q.group.map(|g| title_of(&g)).filter(|g| !g.is_empty()),
                 at: q.at,
                 want,
@@ -1583,6 +1604,11 @@ impl Inner {
         if self.store.see(chat, |c| c.stop) == Some(true) {
             return Ok((None, json!("cancelled")));
         }
+        // What one agent tells another is no word of the person.
+        let from_agents = self.hears_agents(chat);
+        if !say.by_hook && !from_agents {
+            crate::memory::hear(ctx, &self.store, chat, &say.text, self.in_swarm(chat)).await;
+        }
         let stop = match self.asks.logs.along(chat, Tell::of(ctx)) {
             // Only the agent reads it; the conversation shows what was said.
             Some(text) => {
@@ -1597,6 +1623,7 @@ impl Inner {
             None => agent.prompt(chat, say).await,
         };
         agent.looked(chat).await;
+        crate::memory::after(ctx, &self.store, chat, self.in_swarm(chat)).await;
         let stop = match stop {
             Ok(s) => self.mended(ctx, &agent, chat, s).await,
             e => e,
@@ -1644,6 +1671,7 @@ impl Inner {
                     .flatten();
             }
             me.rested(&ctx, &chat).await;
+            me.learn_later(&ctx, &chat);
         });
     }
 
@@ -2245,7 +2273,7 @@ impl Inner {
 
     /// Asks an agent one question in a session that only reads and is
     /// forgotten. `None` when the person did not want to wait.
-    async fn ask_once(
+    pub(crate) async fn ask_once(
         &self,
         ctx: &ModuleContext,
         agent_id: &str,
@@ -3179,6 +3207,8 @@ impl Module for AiModule {
                     "mcp.read",
                     "mcp.save",
                     "mcp.remove",
+                    // Notes of the person (ADR-0144).
+                    "memory.*",
                 ]),
             },
             contributes: plugin_sdk::Contributes {
@@ -3509,6 +3539,7 @@ impl Module for AiModule {
                 inner.take(ctx, &q.chat)?;
                 let r = inner.turn(ctx, &q.chat, &q.say).await;
                 inner.rested(ctx, &q.chat).await;
+                inner.learn_later(ctx, &q.chat);
                 r
             }
             "ai.chat.watch" => {
@@ -3546,6 +3577,16 @@ impl Module for AiModule {
                 inner
                     .store
                     .with(&q.chat, |c, _| c.about.lasting.insert(q.name.clone(), q.on))
+                    .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
+                inner.store.save(&q.chat);
+                Ok(json!({ "on": q.on }))
+            }
+            "ai.chat.memory" => {
+                let q: HasMemory = params(p)?;
+                inner.store.load(&q.chat);
+                inner
+                    .store
+                    .with(&q.chat, |c, _| c.about.memory.off = !q.on)
                     .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
                 inner.store.save(&q.chat);
                 Ok(json!({ "on": q.on }))
@@ -3633,6 +3674,10 @@ impl Module for AiModule {
                     )
                 };
                 if !q.own {
+                    if event == "ai.agent.undone" {
+                        crate::memory::undone(&inner.store, &q.chat, &done);
+                        inner.learn_later(ctx, &q.chat);
+                    }
                     ctx.record(event, None, json!({ "chat": q.chat, "files": done }))
                         .await?;
                 }

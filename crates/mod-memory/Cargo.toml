@@ -1,0 +1,33 @@
+[package]
+name = "mod-memory"
+description = "Built-in module for the memory of agents: notes of the person kept as files on this computer, each for one project, one organisation or everywhere."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+core-git.workspace = true
+core-secrets.workspace = true
+getrandom.workspace = true
+plugin-sdk.workspace = true
+ring.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+yaml-rust2.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+core-kernel.workspace = true
+core-settings.workspace = true
+mod-index.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

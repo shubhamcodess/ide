@@ -15,6 +15,7 @@ os-keychain = ["dep:keyring", "dep:security-framework"]
 
 [dependencies]
 core-product.workspace = true
+regex.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 keyring = { workspace = true, optional = true, features = ["apple-native", "windows-native", "linux-native"] }

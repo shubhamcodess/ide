@@ -355,6 +355,9 @@ pub(crate) struct About {
     /// Those that are on, as the agent was told them: their contents' sums.
     #[serde(default)]
     pub(crate) lasting_told: BTreeMap<String, String>,
+    /// What went to it from memory and came out of it (ADR-0144).
+    #[serde(default)]
+    pub(crate) memory: crate::memory::Memory,
     /// A turn is running; still true after a crash.
     pub(crate) working: bool,
     /// Choices of the person, by the id or category of the option.
@@ -566,6 +569,7 @@ impl Chat {
             "group": a.group,
             "team": a.team,
             "lasting": a.lasting,
+            "memory": a.memory.brief(),
             "at": a.at,
             "turns": a.turns,
             "running": self.running && self.aside.is_none(),
@@ -1956,6 +1960,7 @@ fn tell_anew(c: &mut Chat) {
     a.team_told = false;
     a.skills_told.clear();
     a.lasting_told.clear();
+    a.memory.tell_anew();
     a.fills = Value::Null;
 }
 

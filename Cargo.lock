@@ -906,6 +906,7 @@ version = "0.1.0"
 dependencies = [
  "core-product",
  "keyring",
+ "regex",
  "security-framework 3.7.0",
  "thiserror 2.0.21",
  "tracing",
@@ -1150,6 +1151,7 @@ dependencies = [
  "mod-localhistory",
  "mod-lsp",
  "mod-mcp",
+ "mod-memory",
  "mod-moves",
  "mod-pulls",
  "mod-requests",
@@ -3186,6 +3188,7 @@ dependencies = [
  "mod-kube",
  "mod-localhistory",
  "mod-mcp",
+ "mod-memory",
  "mod-run",
  "mod-spring",
  "mod-terminal",
@@ -3520,6 +3523,30 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "ureq",
+]
+
+[[package]]
+name = "mod-memory"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "core-git",
+ "core-kernel",
+ "core-secrets",
+ "core-settings",
+ "getrandom 0.3.4",
+ "mod-index",
+ "plugin-sdk",
+ "ring",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "tracing",
+ "yaml-rust2",
+ "zip",
 ]
 
 [[package]]

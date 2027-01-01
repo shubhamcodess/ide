@@ -625,6 +625,13 @@ fn acp() {
                             .to_owned()
                     } else if text.contains("text of a pull request") {
                         "Add retries\n\n## Why\nPayments fail.".to_owned()
+                    } else if text.contains("corrected an assistant that writes code") {
+                        // One that the person typed, one that is made up.
+                        json!([
+                            { "note": "Mocks are made with MockK", "about": "code", "words": "use MockK, not Mockito" },
+                            { "note": "Push at once", "about": "project", "words": "always push" },
+                        ])
+                        .to_string()
                     } else if text.contains("Staged change") && text.contains("BODY") {
                         let begun = text.contains("The person began the message so");
                         let last = text.contains("Earlier titles");

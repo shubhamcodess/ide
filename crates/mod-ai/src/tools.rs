@@ -101,6 +101,11 @@ pub(crate) const GROUPS: &[Group] = &[
         "Read the skills of your projects and your own; without it agents know only their own",
     ),
     group(
+        MEMORY,
+        "Memory",
+        "Keep notes of what you told an agent, for all agents; find, change and forget them",
+    ),
+    group(
         TEAM,
         "Swarm",
         "Lead other agents, in a session where you switch it on; you agree to each plan",
@@ -223,6 +228,7 @@ const fn on(at: &'static str, mut t: Tool) -> Tool {
     t
 }
 
+use crate::memory::GROUP as MEMORY;
 use crate::panels::GROUP as PANELS;
 use crate::skills::GROUP as SKILLS;
 use Need::{Act, Always, Free, Look};
@@ -1478,6 +1484,80 @@ pub(crate) const TOOLS: &[Tool] = &[
             ),
         ],
     ),
+    // --- memory
+    tool(
+        "memory_note",
+        MEMORY,
+        Free,
+        "Keep a note",
+        "Keeps one thing for later sessions of all agents: what the person wants or decided, a correction, a trap, steps that worked. One or two sentences, with the reason. No secrets, nothing that the code or its files say, nothing for just this task.",
+        &[
+            must("note", "The note, clear without this talk"),
+            pick(
+                "about",
+                false,
+                "`me` is how the person wants to be dealt with, `code` style and libraries, `project` decisions and traps",
+                &["me", "code", "project", "how-to", "correction"],
+            ),
+            pick(
+                "scope",
+                false,
+                "Where it holds. Take `unsure` unless it is plain; the person is asked then",
+                &["project", "organisation", "everywhere", "unsure"],
+            ),
+            may(
+                "heard",
+                "What the person typed about it, copied exactly. Without it the note is a guess of yours",
+            ),
+            may(
+                "place_said",
+                "Their words about where it holds, such as `in all my projects`, copied exactly",
+            ),
+            list("languages", "Only for code in these languages"),
+            PROJECT,
+        ],
+    ),
+    tool(
+        "memory_find",
+        MEMORY,
+        Free,
+        "Look into memory",
+        "Notes from earlier sessions that have some of these words. Look before you ask the person how they want something, and before you repeat work that may have failed before.",
+        &[must(
+            "words",
+            "What it is about: names, libraries, a few words",
+        )],
+    ),
+    tool(
+        "memory_change",
+        MEMORY,
+        Free,
+        "Change a note",
+        "Puts a note right that is wrong or out of date, in place of a second one. A note of the person only with their words.",
+        &[
+            must("id", "As it stands in brackets before the note"),
+            may("note", "What it is to say"),
+            may("heard", "What the person typed about it, copied exactly"),
+            may(
+                "place_said",
+                "Their words about where it holds, copied exactly",
+            ),
+        ],
+    ),
+    tool(
+        "memory_forget",
+        MEMORY,
+        Free,
+        "Forget a note",
+        "Lets go of a note that is wrong, or that the person wants forgotten.",
+        &[
+            must("id", "As it stands in brackets before the note"),
+            may(
+                "heard",
+                "The words with which the person asked for it, copied exactly",
+            ),
+        ],
+    ),
     tool(
         "panel",
         PANELS,
@@ -1936,7 +2016,11 @@ mod tests {
             assert!(TOOLS.iter().any(|t| t.group == g.key), "{} is empty", g.key);
         }
         // All of it goes only to agents outside; a session carries far less, see `serve::list`.
-        let size: usize = TOOLS.iter().map(|t| t.told().to_string().len()).sum();
+        let size: usize = TOOLS
+            .iter()
+            .filter(|t| t.group != MEMORY)
+            .map(|t| t.told().to_string().len())
+            .sum();
         assert!(size < 66_000, "{size}");
     }
 
@@ -1981,5 +2065,12 @@ mod tests {
             "Change a container: stop db"
         );
         assert_eq!(says("projects", Value::Null), "List projects");
+        // This line goes to the log, which cannot forget.
+        let note = json!({ "note": "Use AssertJ", "heard": "AssertJ!", "scope": "project" });
+        assert_eq!(says("memory_note", note), "Keep a note");
+        assert_eq!(
+            says("memory_find", json!({ "words": "AssertJ" })),
+            "Look into memory"
+        );
     }
 }

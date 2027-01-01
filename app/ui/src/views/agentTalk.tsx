@@ -73,6 +73,7 @@ import { openSettings } from "../core/commands";
 import { dropTarget } from "../core/drag";
 import { isMac, keyFor, strokeOf } from "../core/keymap";
 import { ws } from "../core/layout";
+import { setMemory } from "../core/memory";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { openWeb, pickFolder } from "../core/os";
 import { openPicker } from "../core/palette";
@@ -105,6 +106,7 @@ import { StillRuns } from "./agentTerminal";
 import { PieceChip } from "./agentWith";
 import { fileKind } from "./fileKinds";
 import { GitSteps } from "./gitSteps";
+import { AsksHere } from "./memoryParts";
 import { SkillFiles } from "./skillFiles";
 import { SwarmPlan } from "./swarm";
 import { Listening, MicButton, VoiceOffer } from "./voice";
@@ -756,6 +758,16 @@ export function Talk(props: { s?: Session }) {
           about: "The agent reads on in it by itself",
           run: () => void pickLog(id()),
         },
+        {
+          label: "No memory in this session",
+          icon: "bookmark",
+          about: "It gets no notes and keeps none",
+          checked: props.s ? !!props.s.memory?.off : draft().memory === false,
+          run: () =>
+            props.s
+              ? void setMemory(props.s.chat, !!props.s.memory?.off)
+              : setDraft("", { memory: draft().memory === false ? undefined : false }),
+        },
         "-",
         { label: "From the editor", heading: true },
         {
@@ -813,6 +825,9 @@ export function Talk(props: { s?: Session }) {
       <For each={props.s?.asks ?? []}>
         {(q) => <Question q={q} chat={id()} agent={props.s?.agent ?? ""} />}
       </For>
+      <Show when={props.s && !props.s.asks.length}>
+        <AsksHere chat={id()} />
+      </Show>
       <Show when={!shownAside(id(), "running") && props.s}>{(s) => <StillRuns s={s()} />}</Show>
       <Show when={nobody()}>
         <div class="agent-card agent-none">

@@ -54,6 +54,8 @@ const AT_ONCE: &[&str] = &[
     "skills",
     "skill_read",
     "panel",
+    "memory_note",
+    "memory_find",
 ];
 
 /// What the person lets a group do unasked, in `ai.tools.<group>`.
@@ -270,12 +272,12 @@ fn option(id: &str, name: &str) -> Value {
 
 const REFUSED: &str = "The person refused this. Do not try it in another way; go on without it or ask them what they want.";
 
-struct Who {
+pub(crate) struct Who {
     /// It may lead others.
     leads: bool,
-    chat: Option<String>,
-    agent: String,
-    roots: Vec<PathBuf>,
+    pub(crate) chat: Option<String>,
+    pub(crate) agent: String,
+    pub(crate) roots: Vec<PathBuf>,
 }
 
 fn on(ctx: &ModuleContext, key: &str, usual: bool) -> bool {
@@ -339,7 +341,7 @@ pub(crate) fn list(ctx: &ModuleContext, store: &Store, s: &Speaker) -> Value {
         // Without a session there is nobody to ask.
         (t.group != tools::TEAM || w.leads)
             && mode != Mode::Off
-            && (w.chat.is_some() || mode.lets(t.need))
+            && (w.chat.is_some() || (t.group != crate::memory::GROUP && mode.lets(t.need)))
     };
     let all: Vec<&Tool> = tools::TOOLS.iter().filter(there).collect();
     if w.chat.is_none() || !on(ctx, ON_DEMAND, true) {
@@ -827,6 +829,19 @@ impl Lent<'_> {
                 self.ctx,
                 &self.who.agent,
                 &self.who.roots,
+                tool.name,
+                &args,
+            )
+            .await;
+        }
+        if tool.group == crate::memory::GROUP {
+            let chat = self.who.chat.as_deref();
+            let chat = chat.ok_or("only a session of the IDE has memory")?;
+            return crate::memory::tool(
+                self.ctx,
+                self.store,
+                self.who,
+                self.inner.hears_agents(chat),
                 tool.name,
                 &args,
             )

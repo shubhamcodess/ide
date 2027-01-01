@@ -3,6 +3,8 @@
 //! keys such as `github/work`), never values. [`Secret`] never prints its
 //! value in `Debug` or `Display`, so it cannot leak into logs by accident.
 
+pub mod looks;
+
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 

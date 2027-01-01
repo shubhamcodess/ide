@@ -1,0 +1,110 @@
+/* Memory of the agents: its page, the question beside a session, the panel part */
+.memory-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+}
+.memory-note .thing-name > .truncate {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.memory-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4);
+  font-size: var(--fs-2);
+}
+.memory-ask > p {
+  flex: 1 1 260px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.memory-ask-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.agent-talk > .memory-ask {
+  margin-bottom: var(--sp-3);
+  border: var(--line-w) solid var(--c-line);
+  border-radius: var(--radius);
+  background: var(--c-panel);
+}
+.tools-group > .memory-ask {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.memory-edit {
+  max-width: 860px;
+  height: auto;
+  margin: 0 auto;
+}
+.memory-edit > textarea {
+  flex: none;
+  min-height: 96px;
+}
+.memory-prompt {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  overflow: auto;
+  border-radius: var(--radius-control);
+  background: var(--c-canvas);
+  font: var(--fs-code) / 1.5 var(--font-mono);
+  white-space: pre-wrap;
+}
+.memory-way {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.memory-way > p {
+  margin: 0;
+}
+.memory-way > textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+.memory-tick {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: flex-start;
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-top: var(--line-w) solid var(--c-line);
+}
+.memory-tick > label {
+  display: flex;
+  flex: 1;
+  gap: var(--sp-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.memory-tick > :not(label) {
+  flex: none;
+}
+.memory-tick p {
+  margin: 0;
+}
+.sp-note {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: flex-start;
+  padding: var(--sp-2) var(--sp-3);
+}
+.sp-note > p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sp-note > .icon-btn {
+  flex: none;
+}

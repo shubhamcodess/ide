@@ -75,6 +75,7 @@ import { ChangedFile, counts, TaskList } from "./agentShelf";
 import { Size, web } from "./agentSteps";
 import { StillRuns } from "./agentTerminal";
 import { fileKind } from "./fileKinds";
+import { MemoryPart } from "./memoryParts";
 import { Swarm } from "./swarm";
 import "./sessionPanel.css";
 
@@ -321,6 +322,22 @@ function partsFor(session: () => Session | undefined): () => Part[] {
           </Rows>
         </>
       ),
+    },
+    memory: {
+      has: () => {
+        const m = session()?.memory;
+        return !!m && (m.off || m.used.length + m.learned.length > 0);
+      },
+      sign: () => {
+        const m = session()?.memory;
+        if (!m || m.off) return "off";
+        const words = [
+          m.used.length ? `${m.used.length} used` : "",
+          m.learned.length ? `${m.learned.length} learned` : "",
+        ];
+        return words.filter(Boolean).join(", ");
+      },
+      body: () => <Show when={session()}>{(s) => <MemoryPart s={s()} />}</Show>,
     },
     context: {
       has: () => {

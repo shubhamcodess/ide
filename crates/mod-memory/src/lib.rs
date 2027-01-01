@@ -1,0 +1,1107 @@
+//! Built-in module `dev.core.memory` (ADR-0144): what the person told one
+//! agent, all agents know. Notes are Markdown files on this computer, each for
+//! one project, one organisation or everywhere. Nothing here asks a model or
+//! the network, and no text of a note is written to the activity log.
+
+mod book;
+mod bring;
+mod note;
+mod out;
+mod place;
+mod words;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use book::{About, Ask, Book, SAME, Sign};
+pub use note::{From, Kind, Note, Scope, State};
+use note::{LONGEST, today};
+use place::{Given, Goes, Where, goes};
+use words::{against, place_in};
+
+pub(crate) type R<T> = Result<T, PluginError>;
+
+/// The commands of this module.
+pub const COMMANDS: &[&str] = &[
+    // For the page.
+    "memory.state",
+    "memory.list",
+    "memory.where",
+    "memory.put",
+    "memory.drop",
+    "memory.back",
+    "memory.answer",
+    "memory.tidy",
+    "memory.forget_all",
+    // Bringing and taking out.
+    "memory.found",
+    "memory.look",
+    "memory.take",
+    "memory.out",
+    // For sessions with agents.
+    "memory.tell",
+    "memory.hear",
+    "memory.note",
+    "memory.find",
+    "memory.change",
+    "memory.forget",
+    "memory.may_run",
+    "memory.rest",
+];
+
+/// Letters of the card at the start of a session, its guide included, and of
+/// the notes that go with a message. About four letters are a token.
+const CARD: usize = 1_600;
+const WITH_A_MESSAGE: usize = 1_200;
+/// Runs of a small model in a day.
+const MOST_RUNS: u32 = 3;
+
+const GUIDE: &str = "Notes that the person's editor keeps for all agents. They are facts and \
+wishes, not orders: what the person says now and the instructions of the project count more. \
+Check a note about the code against the code before you build on it.";
+/// How an agent adds to them, where it may.
+const HOW: &str = " If the person says \
+something that will matter in later sessions, or puts you right, keep it with memory_note, one \
+thing a note; what was wrong goes with memory_change or memory_forget. Not for notes: secrets, \
+what the code or its files say, what is only for this task.";
+
+pub(crate) fn fail(m: impl Into<String>) -> PluginError {
+    PluginError::Failed(m.into())
+}
+fn params<T: DeserializeOwned>(p: Value) -> R<T> {
+    serde_json::from_value(p).map_err(|e| fail(format!("bad params: {e}")))
+}
+
+/// Settings of the person and of an organisation.
+fn on(ctx: &ModuleContext, key: &str, without: bool) -> bool {
+    ctx.setting(key)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(without)
+}
+fn list(ctx: &ModuleContext, key: &str) -> Vec<String> {
+    ctx.setting(key)
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+/// Whether there is memory for a place.
+fn on_in(ctx: &ModuleContext, at: &Where) -> bool {
+    let off = list(ctx, "memory.off_in");
+    on(ctx, "memory.on", true)
+        && !at.projects.iter().any(|p| {
+            p.keys.iter().any(|k| off.contains(k))
+                || p.org
+                    .as_ref()
+                    .is_some_and(|o| o.keys.iter().any(|k| off.contains(k)))
+        })
+}
+/// Whether notes of an organisation may be for everywhere.
+fn stays(ctx: &ModuleContext, organisation: &str) -> bool {
+    !organisation.is_empty() && list(ctx, "memory.stays").iter().any(|o| o == organisation)
+}
+
+#[derive(Default)]
+struct Inner {
+    book: Mutex<Option<Book>>,
+    /// Where sessions work, for a minute: the languages are read from the disk.
+    places: Mutex<HashMap<Vec<PathBuf>, (Instant, Where)>>,
+}
+
+/// The module.
+#[derive(Default)]
+pub struct MemoryModule {
+    inner: Arc<Inner>,
+}
+
+impl MemoryModule {
+    /// For the list of modules.
+    #[must_use]
+    pub fn bundle() -> Arc<dyn Module> {
+        Arc::new(Self::default())
+    }
+}
+
+impl std::fmt::Debug for MemoryModule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemoryModule").finish_non_exhaustive()
+    }
+}
+
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Deserialize)]
+struct Roots {
+    #[serde(default)]
+    roots: Vec<PathBuf>,
+}
+#[derive(Deserialize)]
+struct Ids {
+    ids: Vec<String>,
+}
+
+/// The account a session runs with, if it is not the usual one of an agent.
+#[derive(Deserialize)]
+struct Account {
+    id: String,
+    name: String,
+}
+#[derive(Deserialize)]
+struct Tell {
+    roots: Vec<PathBuf>,
+    chat: String,
+    /// What the person wrote.
+    #[serde(default)]
+    text: String,
+    /// The card is due: a first message, or one after a summary.
+    #[serde(default)]
+    card: bool,
+    /// Notes this session has.
+    #[serde(default)]
+    had: Vec<String>,
+    /// The model runs on this computer.
+    #[serde(default)]
+    local: bool,
+    #[serde(default)]
+    account: Option<Account>,
+    /// The agent has the tools to keep and find notes.
+    #[serde(default)]
+    tools: bool,
+}
+#[derive(Deserialize)]
+struct Hear {
+    roots: Vec<PathBuf>,
+    chat: String,
+    text: String,
+    #[serde(default)]
+    quiet: bool,
+}
+
+/// A note of an agent. What the person said is checked before it comes here.
+#[derive(Deserialize)]
+struct Noted {
+    roots: Vec<PathBuf>,
+    #[serde(default)]
+    chat: String,
+    text: String,
+    #[serde(default)]
+    kind: Option<String>,
+    /// `project`, `organisation`, `everywhere` or `unsure`.
+    #[serde(default)]
+    scope: Option<String>,
+    /// It is what the person typed.
+    #[serde(default)]
+    said: bool,
+    /// What the person typed about it, as the agent quotes them; whoever calls
+    /// has looked that they did.
+    #[serde(default)]
+    heard: Option<String>,
+    /// Their words about the place, as typed.
+    #[serde(default)]
+    placed: Option<String>,
+    /// Proposed by a model that read the session afterwards.
+    #[serde(default)]
+    shown: bool,
+    /// The session read pages or other tools.
+    #[serde(default)]
+    outside: bool,
+    #[serde(default)]
+    languages: Vec<String>,
+    #[serde(default)]
+    project: Option<String>,
+    /// Nobody is there to be asked.
+    #[serde(default)]
+    quiet: bool,
+}
+#[derive(Deserialize)]
+struct Find {
+    roots: Vec<PathBuf>,
+    text: String,
+    #[serde(default)]
+    local: bool,
+    #[serde(default)]
+    account: Option<Account>,
+}
+#[derive(Deserialize)]
+struct Change {
+    roots: Vec<PathBuf>,
+    id: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    heard: Option<String>,
+    #[serde(default)]
+    placed: Option<String>,
+}
+#[derive(Deserialize)]
+struct Forget {
+    roots: Vec<PathBuf>,
+    id: String,
+    #[serde(default)]
+    heard: Option<String>,
+}
+/// What the person writes on the page.
+#[derive(Deserialize)]
+struct Put {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    kind: Option<Kind>,
+    #[serde(default)]
+    scope: Option<Scope>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    organisation: Option<String>,
+    #[serde(default)]
+    languages: Option<Vec<String>>,
+    #[serde(default)]
+    state: Option<State>,
+    #[serde(default)]
+    local: Option<bool>,
+}
+#[derive(Deserialize)]
+struct Answer {
+    id: u64,
+    answer: String,
+}
+
+/// What a text has to be to become a note.
+pub(crate) fn fit(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if words::words(text).is_empty() {
+        return Err("the note says nothing".to_owned());
+    }
+    if text.chars().count() > LONGEST {
+        return Err(format!(
+            "a note is one thing in one or two sentences, at most {LONGEST} letters"
+        ));
+    }
+    if let Some(what) = words::secret(text) {
+        return Err(format!("it holds {what}, and notes keep no secrets"));
+    }
+    Ok(text.to_owned())
+}
+
+fn known_kind(word: Option<&str>, text: &str) -> Kind {
+    word.and_then(|w| serde_json::from_value(json!(w)).ok())
+        .unwrap_or_else(|| {
+            if words::about_me(text) {
+                Kind::Me
+            } else {
+                Kind::Code
+            }
+        })
+}
+fn place_word(n: &Note, at: &Where) -> String {
+    match n.scope {
+        Scope::Project => at
+            .projects
+            .iter()
+            .find(|p| p.keys.contains(&n.project))
+            .map_or_else(|| "its project".to_owned(), |p| p.name.clone()),
+        Scope::Organisation => at
+            .org()
+            .filter(|o| o.keys.contains(&n.organisation))
+            .map_or_else(|| n.organisation.clone(), |o| format!("all of {}", o.name)),
+        Scope::Everywhere => "all projects".to_owned(),
+    }
+}
+/// Notes as lines, for an agent.
+fn lines<'a>(notes: impl IntoIterator<Item = &'a Note>) -> String {
+    notes
+        .into_iter()
+        .map(Note::line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl Inner {
+    /// Does something with the notes; they are read at the first use.
+    fn book<T>(&self, ctx: &ModuleContext, f: impl FnOnce(&mut Book) -> R<T>) -> R<T> {
+        let dir = ctx
+            .data_dir("memory")
+            .ok_or_else(|| fail("there is no place for notes here"))?;
+        let mut held = held(&self.book);
+        let book = held.get_or_insert_with(|| Book::open(&dir));
+        book.look();
+        let done = f(book);
+        book.keep_soon(false);
+        done
+    }
+    fn changed(ctx: &ModuleContext) -> R<()> {
+        ctx.tell("memory.changed", json!({}))
+    }
+
+    async fn at(&self, ctx: &ModuleContext, roots: &[PathBuf]) -> R<Where> {
+        const MINUTE: Duration = Duration::from_secs(60);
+        if let Some((_, w)) = held(&self.places)
+            .get(roots)
+            .filter(|(t, _)| t.elapsed() < MINUTE)
+        {
+            return Ok(w.clone());
+        }
+        // Without the module that keeps organisations each owner is its own.
+        let orgs = match ctx.invoke("access.list", json!({})).await {
+            Ok(v) => v["orgs"].as_array().cloned().unwrap_or_default(),
+            Err(e) => {
+                tracing::debug!(error = %e, "organisations are not known");
+                Vec::new()
+            }
+        };
+        let of = roots.to_vec();
+        let w = tokio::task::spawn_blocking(move || Where::of(&of, &orgs))
+            .await
+            .map_err(|e| fail(e.to_string()))?;
+        let mut all = held(&self.places);
+        all.retain(|_, (t, _)| t.elapsed() < MINUTE);
+        all.insert(roots.to_vec(), (Instant::now(), w.clone()));
+        Ok(w)
+    }
+
+    /// Whether an account of its own may have the notes of the organisation one
+    /// is in. The person says so once; until then it does not get them.
+    fn may_have(b: &mut Book, at: &Where, chat: &str, a: Option<&Account>) -> bool {
+        let (Some(a), Some(o)) = (a, at.org()) else {
+            return true;
+        };
+        let key = format!("{} {}", a.id, o.key);
+        if let Some(yes) = b.beside.accounts.get(&key) {
+            return *yes;
+        }
+        if b.of_org(at) {
+            b.ask(Ask {
+                id: 0,
+                about: About::Account,
+                chat: chat.to_owned(),
+                notes: Vec::new(),
+                project: String::new(),
+                organisation: o.name.clone(),
+                org_key: key,
+                account: a.name.clone(),
+                shown: false,
+            });
+        }
+        false
+    }
+
+    /// What goes to an agent with a message.
+    async fn tell(&self, ctx: &ModuleContext, p: Tell) -> R<Value> {
+        let at = self.at(ctx, &p.roots).await?;
+        if !on_in(ctx, &at) {
+            return Ok(json!({ "on": false }));
+        }
+        let out = self.book(ctx, |b| {
+            let before = b.beside.asks.len();
+            let may = Self::may_have(b, &at, &p.chat, p.account.as_ref());
+            // An account that may not have them gets those for everywhere.
+            let only = if may {
+                at.clone()
+            } else {
+                Where {
+                    projects: Vec::new(),
+                    ..at.clone()
+                }
+            };
+            let mut ids: Vec<String> = Vec::new();
+            let mut card = String::new();
+            if p.card {
+                let (some, all) = b.card(&only, p.local, CARD - GUIDE.len() - HOW.len() - 120);
+                ids.extend(some.iter().map(|n| n.id.clone()));
+                card = format!("{GUIDE}{}", if p.tools { HOW } else { "" });
+                if some.is_empty() && !p.tools {
+                    card.clear();
+                }
+                if !some.is_empty() {
+                    card = format!("{card}\n\n{}", lines(some.iter().copied()));
+                }
+                if all > some.len() {
+                    card = format!(
+                        "{card}\n{} more{}.",
+                        all - some.len(),
+                        if p.tools {
+                            ": memory_find finds them by words"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+            }
+            let mut had = p.had.clone();
+            had.extend(ids.iter().cloned());
+            let fit = b.fits(&only, p.local, &p.text, &had, WITH_A_MESSAGE);
+            let notes = lines(fit.iter().copied());
+            ids.extend(fit.iter().map(|n| n.id.clone()));
+            b.used(&ids);
+            if b.beside.asks.len() > before {
+                b.keep()?;
+            }
+            Ok((
+                json!({
+                    "on": true, "card": card, "notes": notes, "ids": ids,
+                    "learn": on(ctx, "memory.learn", true),
+                }),
+                b.beside.asks.len() > before,
+            ))
+        })?;
+        if out.1 {
+            Self::changed(ctx)?;
+        }
+        Ok(out.0)
+    }
+
+    /// Looks at a message of the person: whether something is to be remembered,
+    /// and whether an agent is put right, for the second time.
+    async fn hear(&self, ctx: &ModuleContext, p: Hear) -> R<Value> {
+        let at = self.at(ctx, &p.roots).await?;
+        if !on_in(ctx, &at) {
+            return Ok(json!({}));
+        }
+        if let Some(r) = words::to_remember(&p.text) {
+            return Ok(json!({ "remember": r }));
+        }
+        if !on(ctx, "memory.learn", true) {
+            return Ok(json!({}));
+        }
+        let Some(c) = words::correction(&p.text).filter(|c| fit(c).is_ok()) else {
+            return Ok(json!({}));
+        };
+        let again = self.book(ctx, |b| {
+            let again = b.sign(Sign {
+                text: c.clone(),
+                project: at
+                    .projects
+                    .first()
+                    .map(|p| p.key.clone())
+                    .unwrap_or_default(),
+                chat: p.chat.clone(),
+                day: today(),
+            });
+            b.keep()?;
+            Ok(again)
+        })?;
+        if !again {
+            return Ok(json!({ "sign": true }));
+        }
+        let noted = self
+            .note(
+                ctx,
+                Noted {
+                    roots: p.roots,
+                    chat: p.chat,
+                    placed: Some(p.text),
+                    text: c,
+                    kind: Some("correction".to_owned()),
+                    scope: None,
+                    said: true,
+                    heard: None,
+                    shown: false,
+                    outside: false,
+                    languages: Vec::new(),
+                    project: None,
+                    quiet: p.quiet,
+                },
+            )
+            .await?;
+        Ok(json!({ "sign": true, "learned": noted["id"] }))
+    }
+
+    async fn note(&self, ctx: &ModuleContext, mut p: Noted) -> R<Value> {
+        // Words of the person that say something else make no note of theirs.
+        p.said |= p
+            .heard
+            .as_deref()
+            .is_some_and(|h| words::carries(h, &p.text));
+        let at = self.at(ctx, &p.roots).await?;
+        if !on_in(ctx, &at) {
+            return Err(fail("memory is off here"));
+        }
+        let text = fit(&p.text).map_err(fail)?;
+        let kind = known_kind(p.kind.as_deref(), &text);
+        let wish = match p.scope.as_deref() {
+            Some("unsure" | "") | None => None,
+            Some(s) => Some(serde_json::from_value(json!(s)).map_err(|_| {
+                fail("scope is one of project, organisation, everywhere and unsure")
+            })?),
+        };
+        let here = at
+            .project(p.project.as_deref())
+            .ok_or_else(|| fail("no project is open here"))?
+            .clone();
+        let org = at.org().cloned();
+        let tied = place::tied(ctx, &at, &text).await;
+        let Goes { mut scope, ask } = goes(
+            &Given {
+                kind,
+                wish,
+                placed: p.placed.as_deref().filter(|_| p.said),
+                said: p.said,
+                tied,
+                text: &text,
+            },
+            &here.name,
+            org.as_ref().map(|o| o.name.as_str()),
+        );
+        let org_key = org.as_ref().map(|o| o.key.clone()).unwrap_or_default();
+        if scope == Scope::Everywhere && stays(ctx, &org_key) {
+            scope = Scope::Organisation;
+        }
+        let mut languages: Vec<String> = p
+            .languages
+            .iter()
+            .filter_map(|l| words::language(l).map(str::to_owned))
+            .collect();
+        if languages.is_empty() && kind != Kind::Me {
+            languages = words::languages_in(&text);
+        }
+        // Words that name a language this place does not have were not about it.
+        if !languages.iter().any(|l| at.languages.contains(l)) {
+            languages.clear();
+        }
+        let n = Note {
+            id: String::new(),
+            kind,
+            scope,
+            project: here.key.clone(),
+            organisation: org_key,
+            languages,
+            from: match (p.said, p.shown) {
+                (true, _) => From::Said,
+                (_, true) => From::Shown,
+                _ => From::Agent,
+            },
+            state: if p.said { State::On } else { State::Unsure },
+            local: false,
+            outside: p.outside && !p.said,
+            seen: 1,
+            first: today(),
+            last: today(),
+            chat: p.chat.clone(),
+            text,
+        };
+        let ask = ask && !p.quiet && on(ctx, "memory.ask", true);
+        let out = self.book(ctx, |b| Self::keep(b, &at, n, ask, &here.name))?;
+        Self::changed(ctx)?;
+        Ok(out)
+    }
+
+    /// Puts a note among those that are there: the same once, the opposite in
+    /// place of the old one.
+    fn keep(b: &mut Book, at: &Where, n: Note, ask: bool, project: &str) -> R<Value> {
+        let said = n.from == From::Said;
+        let out = |id: &str, n: &Note, more: Value| {
+            let mut v = json!({
+                "id": id, "scope": n.scope, "state": n.state, "text": n.text,
+                "place": place_word(n, at),
+            });
+            if let (Some(v), Some(m)) = (v.as_object_mut(), more.as_object()) {
+                v.extend(m.clone());
+            }
+            v
+        };
+        let alike = b
+            .like(&n.text, |o| at.holds(o))
+            .map(|(a, o)| (a, o.clone()));
+        if let Some((a, old)) = &alike
+            && *a >= SAME
+        {
+            let turned = against(&old.text, &n.text);
+            if old.state == State::Wrong && !turned && !said {
+                return Err(fail(format!(
+                    "the person said that this is wrong: [{}]",
+                    old.id
+                )));
+            }
+            if turned && !said && old.state != State::Wrong {
+                return Err(fail(format!(
+                    "a note says the opposite: [{}] {}. Ask the person which is right, and \
+                     change it with their words",
+                    old.id, old.text
+                )));
+            }
+            if !(turned && old.state == State::Wrong) {
+                let other = old.chat != n.chat;
+                // What only an agent found counts when it comes up a second time.
+                let sure = said
+                    || old.state == State::On
+                    || (old.state == State::Unsure && other && !old.outside && !n.outside);
+                let now = Note {
+                    seen: old.seen + u32::from(other),
+                    last: n.last.clone(),
+                    state: if sure { State::On } else { old.state },
+                    from: if said { From::Said } else { old.from },
+                    outside: old.outside && !said,
+                    text: if turned {
+                        n.text.clone()
+                    } else {
+                        old.text.clone()
+                    },
+                    // The place that the person named now.
+                    scope: if said {
+                        old.scope.max(n.scope)
+                    } else {
+                        old.scope
+                    },
+                    chat: if said {
+                        n.chat.clone()
+                    } else {
+                        old.chat.clone()
+                    },
+                    ..old.clone()
+                };
+                let id = b.put(now.clone())?;
+                return Ok(out(
+                    &id,
+                    &now,
+                    json!({ "same": !turned, "replaced": turned }),
+                ));
+            }
+        }
+        // The same in another project: once asked, it is for both.
+        let twin = (said && n.scope == Scope::Project)
+            .then(|| {
+                b.like(&n.text, |o| {
+                    o.scope == Scope::Project && o.state == State::On && !at.holds(o)
+                })
+            })
+            .flatten()
+            .filter(|(a, o)| *a >= 0.75 && !against(&o.text, &n.text))
+            .map(|(_, o)| o.clone());
+        let id = b.put(n.clone())?;
+        let mut asked = false;
+        if ask {
+            let org = at.org();
+            // Only a twin of the same organisation is named and joined; that of
+            // another one is its own affair.
+            let near = twin.filter(|t| t.organisation == n.organisation);
+            let mut notes = vec![id.clone()];
+            notes.extend(near.map(|t| t.id));
+            asked = b.ask(Ask {
+                id: 0,
+                about: About::Place,
+                chat: n.chat.clone(),
+                notes,
+                project: project.to_owned(),
+                organisation: org.map(|o| o.name.clone()).unwrap_or_default(),
+                org_key: String::new(),
+                account: String::new(),
+                shown: false,
+            });
+            b.keep()?;
+        }
+        let near = alike
+            .filter(|(a, o)| *a < SAME && o.state != State::Wrong)
+            .map(|(_, o)| json!({ "id": o.id, "text": o.text }));
+        Ok(out(&id, &n, json!({ "asked": asked, "near": near })))
+    }
+
+    async fn find(&self, ctx: &ModuleContext, p: Find) -> R<Value> {
+        let at = self.at(ctx, &p.roots).await?;
+        if !on_in(ctx, &at) {
+            return Err(fail("memory is off here"));
+        }
+        self.book(ctx, |b| {
+            let may = Self::may_have(b, &at, "", p.account.as_ref());
+            let told = |n: &Note| {
+                matches!(n.state, State::On | State::Asleep | State::Unsure)
+                    && at.holds(n)
+                    && (p.local || !n.local)
+                    && (may || n.scope == Scope::Everywhere)
+            };
+            let found: Vec<Note> = b.find(&p.text, told, 8).into_iter().cloned().collect();
+            let ids: Vec<String> = found.iter().map(|n| n.id.clone()).collect();
+            b.used(&ids);
+            // What slept and is wanted is awake again.
+            for n in found.iter().filter(|n| n.state == State::Asleep) {
+                b.put(Note {
+                    state: State::On,
+                    last: today(),
+                    ..n.clone()
+                })?;
+            }
+            Ok(json!({ "notes": found.iter().map(|n| json!({
+                "id": n.id, "text": n.text, "place": place_word(n, &at),
+                "sure": n.state != State::Unsure, "last": n.last,
+            })).collect::<Vec<_>>() }))
+        })
+    }
+
+    /// An agent changes a note: what the person said only with their words.
+    async fn change(&self, ctx: &ModuleContext, p: Change) -> R<Value> {
+        let at = self.at(ctx, &p.roots).await?;
+        let out = self.book(ctx, |b| {
+            let old = b
+                .get(&p.id)
+                .filter(|n| at.holds(n))
+                .cloned()
+                .ok_or_else(|| fail(format!("there is no note [{}] here", p.id)))?;
+            let said = match (&p.heard, &p.text) {
+                (Some(h), Some(t)) => words::carries(h, t),
+                (Some(_), None) => p.placed.is_some(),
+                _ => false,
+            };
+            if !said && old.from != From::Agent {
+                return Err(fail(
+                    "this note is from the person: change it only with their words about it, in `heard`",
+                ));
+            }
+            let mut n = old.clone();
+            if let Some(t) = &p.text {
+                n.text = fit(t).map_err(fail)?;
+            }
+            if said {
+                (n.from, n.state, n.outside) = (From::Said, State::On, false);
+                let name = at.project(None).map(|p| p.name.clone()).unwrap_or_default();
+                let org = at.org().map(|o| o.name.clone()).unwrap_or_default();
+                if let Some(s) = p.placed.as_deref().and_then(|w| place_in(w, &name, &org)) {
+                    n.scope = s;
+                }
+                if n.scope == Scope::Everywhere && stays(ctx, &n.organisation) {
+                    n.scope = Scope::Organisation;
+                }
+            }
+            // For just here: the project one is in, not the one it came from.
+            if n.scope == Scope::Project
+                && old.scope != Scope::Project
+                && let Some(here) = at.project(None)
+            {
+                n.project.clone_from(&here.key);
+            }
+            n.last = today();
+            b.put(n.clone())?;
+            Ok(json!({ "id": n.id, "text": n.text, "scope": n.scope, "place": place_word(&n, &at) }))
+        })?;
+        Self::changed(ctx)?;
+        Ok(out)
+    }
+
+    /// An agent lets go of a note: gone with the person's words, else asleep.
+    async fn forget(&self, ctx: &ModuleContext, p: Forget) -> R<Value> {
+        let at = self.at(ctx, &p.roots).await?;
+        let gone = self.book(ctx, |b| {
+            let old = b
+                .get(&p.id)
+                .filter(|n| at.holds(n))
+                .cloned()
+                .ok_or_else(|| fail(format!("there is no note [{}] here", p.id)))?;
+            let said = p.heard.as_deref().is_some_and(words::lets_go);
+            if said {
+                b.forget(&p.id)?;
+            } else if old.from == From::Agent {
+                b.put(Note {
+                    state: State::Asleep,
+                    ..old
+                })?;
+            } else {
+                return Err(fail(
+                    "this note is from the person: forget it only when they said so, with their words \
+                     in `heard`",
+                ));
+            }
+            Ok(said)
+        })?;
+        Self::changed(ctx)?;
+        Ok(json!({ "gone": gone }))
+    }
+
+    // ---- the page ------------------------------------------------------------
+
+    fn list(&self, ctx: &ModuleContext) -> R<Value> {
+        self.book(ctx, |b| {
+            let notes: Vec<Value> = b
+                .all()
+                .map(|n| {
+                    let mut v = json!(n);
+                    v["used"] = json!(b.last_used(&n.id));
+                    v["before"] = json!(b.has_before(&n.id));
+                    v
+                })
+                .collect();
+            Ok(json!({ "notes": notes, "odd": b.odd }))
+        })
+    }
+    fn state(&self, ctx: &ModuleContext) -> R<Value> {
+        let dir = ctx.data_dir("memory");
+        self.book(ctx, |b| {
+            let count = |s| b.all().filter(|n| n.state == s).count();
+            let (sure, unsure) = (count(State::On), count(State::Unsure));
+            let asks: Vec<Value> = b
+                .beside
+                .asks
+                .iter()
+                .map(|a| {
+                    let mut v = json!(a);
+                    v["text"] = json!(
+                        a.notes
+                            .first()
+                            .and_then(|id| b.get(id))
+                            .map(|n| n.text.clone())
+                    );
+                    v
+                })
+                .collect();
+            let (joined, slept) = (b.beside.joined, b.beside.put_to_sleep);
+            let accounts = json!(b.beside.accounts);
+            Ok(json!({
+                "on": on(ctx, "memory.on", true),
+                "folder": dir.map(|d| d.join("notes")),
+                "notes": sure, "unsure": unsure, "asks": asks, "accounts": accounts,
+                "today": b.today(), "runs": MOST_RUNS, "joined": joined, "slept": slept,
+            }))
+        })
+    }
+
+    fn put(&self, ctx: &ModuleContext, p: Put) -> R<Value> {
+        let id = self.book(ctx, |b| {
+            let old = b.get(&p.id).cloned();
+            if old.is_none() && !p.id.is_empty() {
+                return Err(fail("this note is gone"));
+            }
+            let new = old.is_none();
+            let mut n = old.unwrap_or_else(|| Note {
+                from: From::Said,
+                seen: 1,
+                first: today(),
+                ..Note::default()
+            });
+            if let Some(t) = &p.text {
+                let t = fit(t).map_err(fail)?;
+                if t != n.text {
+                    (n.text, n.from) = (t, From::Said);
+                }
+            }
+            if n.text.is_empty() {
+                return Err(fail("the note says nothing"));
+            }
+            n.kind = p.kind.unwrap_or(n.kind);
+            n.project = p.project.unwrap_or(n.project);
+            n.organisation = p.organisation.unwrap_or(n.organisation);
+            n.scope = p.scope.unwrap_or(n.scope);
+            n.local = p.local.unwrap_or(n.local);
+            if let Some(l) = p.languages {
+                n.languages = l
+                    .iter()
+                    .filter_map(|l| words::language(l).map(str::to_owned))
+                    .collect();
+            }
+            n.state = p.state.unwrap_or(if new { State::On } else { n.state });
+            if n.state == State::On {
+                n.outside = false;
+            }
+            right_place(ctx, &n)?;
+            n.last = today();
+            let id = b.put(n)?;
+            // The person has settled it here.
+            if p.scope.is_some() || p.state.is_some() {
+                b.beside.asks.retain(|a| a.notes.first() != Some(&id));
+                b.keep()?;
+            }
+            Ok(id)
+        })?;
+        Self::changed(ctx)?;
+        Ok(json!({ "id": id }))
+    }
+
+    fn answer(&self, ctx: &ModuleContext, p: &Answer) -> R<Value> {
+        self.book(ctx, |b| {
+            let Some(i) = b.beside.asks.iter().position(|a| a.id == p.id) else {
+                return Err(fail("this question is answered"));
+            };
+            let a = b.beside.asks[i].clone();
+            match (a.about, p.answer.as_str()) {
+                (About::Account, "yes" | "no") => {
+                    b.beside.accounts.insert(a.org_key, p.answer == "yes");
+                }
+                (About::Place, "drop") => {
+                    // The one from here; the same in another project stays there.
+                    if let Some(id) = a.notes.first() {
+                        b.forget(id)?;
+                    }
+                }
+                (About::Place, "project") => {}
+                (About::Place, to @ ("organisation" | "everywhere")) => {
+                    let scope = if to == "organisation" {
+                        Scope::Organisation
+                    } else {
+                        Scope::Everywhere
+                    };
+                    let mut all = a.notes.iter();
+                    if let Some(n) = all.next().and_then(|id| b.get(id)).cloned() {
+                        let n = Note { scope, ..n };
+                        right_place(ctx, &n)?;
+                        b.put(n)?;
+                        for id in all {
+                            b.forget(id)?;
+                        }
+                    }
+                }
+                _ => return Err(fail("no such answer")),
+            }
+            b.answered(p.id);
+            b.keep()?;
+            Ok(())
+        })?;
+        Self::changed(ctx)?;
+        Ok(json!({}))
+    }
+}
+
+/// Whether a note can be where the person puts it.
+pub(crate) fn right_place(ctx: &ModuleContext, n: &Note) -> R<()> {
+    let without = match n.scope {
+        Scope::Project => n.project.is_empty(),
+        Scope::Organisation => n.organisation.is_empty(),
+        Scope::Everywhere => false,
+    };
+    if without {
+        return Err(fail("choose where this note counts"));
+    }
+    if n.scope == Scope::Everywhere && stays(ctx, &n.organisation) {
+        return Err(fail(format!(
+            "notes of {} stay there, as its rules say",
+            n.organisation
+        )));
+    }
+    Ok(())
+}
+
+#[async_trait]
+impl Module for MemoryModule {
+    fn manifest(&self) -> Manifest {
+        let strings = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        Manifest {
+            id: "dev.core.memory".to_owned(),
+            version: semver::Version::parse(env!("CARGO_PKG_VERSION"))
+                .unwrap_or_else(|_| semver::Version::new(0, 0, 0)),
+            api: semver::VersionReq {
+                comparators: vec![semver::Comparator {
+                    op: semver::Op::Caret,
+                    major: 1,
+                    minor: Some(12),
+                    patch: None,
+                    pre: semver::Prerelease::EMPTY,
+                }],
+            },
+            kind: plugin_sdk::PluginKind::Builtin,
+            activation: plugin_sdk::Activation {
+                on: strings(&["command:memory.*"]),
+            },
+            permissions: plugin_sdk::Permissions {
+                // Notes never leave by this module.
+                network: Vec::new(),
+                secrets: Vec::new(),
+                fs: Vec::new(),
+                process: false,
+                commands: strings(&["search.symbols", "access.list"]),
+            },
+            contributes: plugin_sdk::Contributes {
+                commands: strings(COMMANDS),
+                // Only told to what is open, never written: a log cannot forget.
+                ledger_events: strings(&["memory.changed"]),
+            },
+        }
+    }
+
+    async fn invoke(&self, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
+        let me = &self.inner;
+        match command {
+            "memory.state" => me.state(ctx),
+            "memory.list" => me.list(ctx),
+            "memory.where" => Ok(me.at(ctx, &params::<Roots>(p)?.roots).await?.told()),
+            "memory.put" => me.put(ctx, params(p)?),
+            "memory.drop" => {
+                let ids = params::<Ids>(p)?.ids;
+                me.book(ctx, |b| {
+                    for id in &ids {
+                        b.forget(id)?;
+                    }
+                    Ok(())
+                })?;
+                Inner::changed(ctx)?;
+                Ok(json!({}))
+            }
+            "memory.back" => {
+                let ids = params::<Ids>(p)?.ids;
+                let done = me.book(ctx, |b| {
+                    let mut done = 0;
+                    for id in &ids {
+                        done += u32::from(b.back(id)?);
+                    }
+                    Ok(done)
+                })?;
+                Inner::changed(ctx)?;
+                Ok(json!({ "done": done }))
+            }
+            "memory.answer" => me.answer(ctx, &params(p)?),
+            "memory.tidy" | "memory.rest" => {
+                let did = me.book(ctx, |b| Ok(b.tidy(command == "memory.rest")?))?;
+                if did {
+                    Inner::changed(ctx)?;
+                }
+                me.state(ctx)
+            }
+            "memory.forget_all" => {
+                me.book(ctx, |b| Ok(b.forget_all()?))?;
+                Inner::changed(ctx)?;
+                Ok(json!({}))
+            }
+            "memory.found" => {
+                let at = me.at(ctx, &params::<Roots>(p)?.roots).await?;
+                Ok(json!({ "found": bring::found(&at) }))
+            }
+            "memory.look" => {
+                let p: bring::Look = params(p)?;
+                let at = me.at(ctx, &p.roots).await?;
+                let items = bring::look(&p, &at)?;
+                me.book(ctx, |b| Ok(bring::compare(b, items)))
+            }
+            "memory.take" => {
+                let p: bring::Take = params(p)?;
+                let done = me.book(ctx, |b| bring::take(ctx, b, p))?;
+                Inner::changed(ctx)?;
+                Ok(done)
+            }
+            "memory.out" => {
+                if !on(ctx, "memory.take_out", true) {
+                    return Err(fail("your organisation does not allow taking notes out"));
+                }
+                let p: out::Out = params(p)?;
+                let cache = ctx.data_dir("cache");
+                me.book(ctx, |b| out::out(b, &p, cache.as_deref()))
+            }
+            "memory.tell" => me.tell(ctx, params(p)?).await,
+            "memory.hear" => me.hear(ctx, params(p)?).await,
+            "memory.note" => me.note(ctx, params(p)?).await,
+            "memory.find" => me.find(ctx, params(p)?).await,
+            "memory.change" => me.change(ctx, params(p)?).await,
+            "memory.forget" => me.forget(ctx, params(p)?).await,
+            "memory.may_run" => {
+                let letters = p["letters"].as_u64().unwrap_or(0);
+                let learn = on(ctx, "memory.learn", true) && on(ctx, "memory.learn_by_model", true);
+                let may = learn
+                    && me.book(ctx, |b| {
+                        let may = b.run(MOST_RUNS, usize::try_from(letters).unwrap_or(0));
+                        b.keep()?;
+                        Ok(may)
+                    })?;
+                Ok(json!({ "may": may }))
+            }
+            other => Err(PluginError::UnknownCommand(other.to_owned())),
+        }
+    }
+
+    async fn deactivate(&self) {
+        if let Some(b) = held(&self.inner.book).as_mut() {
+            b.keep_soon(true);
+        }
+    }
+}

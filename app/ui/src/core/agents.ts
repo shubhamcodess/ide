@@ -498,6 +498,8 @@ export interface Draft {
   team?: boolean;
   /** Skills switched on or off for all of the session. */
   lasting?: Record<string, boolean>;
+  /** `false`: it gets no notes and keeps none. */
+  memory?: boolean;
 }
 const EMPTY: Draft = { text: "", pieces: [], pictures: [] };
 const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
@@ -536,7 +538,7 @@ goesAlong.add((was, root) => {
   show(there.length ? there : [""], 0);
 });
 /** A page in place of the conversation; "" for none. */
-export type AgentPage = "" | "mcp" | "skills" | "rules" | "hooks" | "plugins" | "work";
+export type AgentPage = "" | "mcp" | "skills" | "rules" | "memory" | "hooks" | "plugins" | "work";
 const [page, setPage] = createSignal<AgentPage>("");
 
 export { page };
@@ -718,6 +720,7 @@ export async function start(q: {
   logs?: AgentLog[];
   team?: boolean;
   lasting?: Record<string, boolean>;
+  memory?: boolean;
 }): Promise<string | null> {
   if (!accounts()) await loadAccounts().catch(() => undefined);
   const root = q.root || folderHere();
@@ -747,6 +750,7 @@ export async function start(q: {
         team: !!q.team && teamsOn(),
         group: q.group,
         lasting: q.lasting ?? {},
+        memory: q.memory,
         text: q.text,
         pieces: q.pieces ?? [],
         pictures: q.pictures ?? [],

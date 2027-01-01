@@ -169,6 +169,12 @@ export const agentCommands: Command[] = [
     run: () => void agents().then((a) => a.openPage("rules")),
   },
   {
+    id: "agents.memory",
+    title: "Memory of the agents",
+    category: AGENTS,
+    run: () => void agents().then((a) => a.openPage("memory")),
+  },
+  {
     id: "agents.hooks",
     title: "Hooks for the agents",
     category: AGENTS,

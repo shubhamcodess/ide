@@ -1298,6 +1298,11 @@ impl Agent {
         } else {
             hooks::sent(of, store, chat, &say.text).await?
         };
+        let memory = if say.by_hook || say.text.trim_start().starts_with('/') {
+            Vec::new()
+        } else {
+            crate::memory::told(of, store, chat, &say.text).await
+        };
         let mut from_hooks = if fresh {
             hooks::start(of, store, chat).await
         } else {
@@ -1384,6 +1389,9 @@ impl Agent {
                 }
                 if let Some(hint) = hint {
                     add(format!("{RULES} (from the IDE):\n\n{hint}"));
+                }
+                for text in memory {
+                    add(text);
                 }
                 for text in from_hooks {
                     add(format!("{RULES} (from a hook of the user):\n\n{text}"));

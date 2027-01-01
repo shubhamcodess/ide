@@ -45,6 +45,7 @@ pub mod kinds;
 mod kube_tools;
 mod line;
 mod logs;
+mod memory;
 mod module;
 mod naming;
 mod panels;

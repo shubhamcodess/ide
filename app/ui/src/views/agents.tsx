@@ -282,6 +282,7 @@ const PAGES = {
     "Instructions",
     lazy(() => import("./agentRules").then((m) => ({ default: m.AgentRules }))),
   ],
+  memory: ["Memory", lazy(() => import("./agentMemory").then((m) => ({ default: m.AgentMemory })))],
   hooks: ["Hooks", lazy(() => import("./agentHooks").then((m) => ({ default: m.AgentHooks })))],
   plugins: ["Plugins", lazy(() => import("./plugins").then((m) => ({ default: m.Plugins })))],
   work: ["Activity", lazy(() => import("./agentActivity").then((m) => ({ default: m.Work })))],
@@ -408,7 +409,7 @@ function Anew() {
 /** The settings of the agents, without the list. */
 function ToSettings(props: { of?: string }) {
   const part = () =>
-    ["Skills", "Instructions", "Hooks", "MCP servers"].includes(props.of ?? "")
+    ["Skills", "Instructions", "Memory", "Hooks", "MCP servers"].includes(props.of ?? "")
       ? (props.of ?? "")
       : "Agents";
   const says = () => (part() === "Agents" ? "Agent settings" : `Settings of ${part()}`);
