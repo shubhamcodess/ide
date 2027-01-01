@@ -1319,6 +1319,7 @@ impl Store {
                 let a = &mut c.about;
                 a.line.retain(|l| l.1 < begun);
                 a.usage = Value::Null;
+                a.memory.went_back(c.items.is_empty());
                 a.error = None;
                 a.session = None;
                 a.fork = None;
@@ -1439,6 +1440,7 @@ impl Store {
                     instructed: a.instructed,
                     rules: a.rules.clone(),
                     rules_told: a.rules_told.clone(),
+                    memory: a.memory.branch(),
                     want: a.want.clone(),
                     ..About::default()
                 },

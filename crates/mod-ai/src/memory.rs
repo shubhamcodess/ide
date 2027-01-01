@@ -64,6 +64,22 @@ impl Memory {
         self.told = false;
         self.had.clear();
     }
+    /// Words were taken back: notes that went with them are gone for the agent.
+    pub(crate) fn went_back(&mut self, all: bool) {
+        self.told &= !all;
+        self.had.clear();
+        self.wanted = None;
+    }
+    /// For a session that goes on from this one: the agent knows what it was told.
+    pub(crate) fn branch(&self) -> Self {
+        Self {
+            off: self.off,
+            told: self.told,
+            had: self.had.clone(),
+            used: self.used.clone(),
+            ..Self::default()
+        }
+    }
     fn add(to: &mut Vec<String>, id: &str) {
         if !to.iter().any(|x| x == id) {
             to.push(id.to_owned());
@@ -638,6 +654,23 @@ mod tests {
         ] {
             assert!(!reads_outside(&c), "{:?}", c.items);
         }
+    }
+
+    #[test]
+    fn what_was_taken_back_is_told_again_and_a_branch_keeps_the_switch() {
+        let m = || Memory {
+            off: true,
+            told: true,
+            had: vec!["a".into()],
+            learned: vec!["b".into()],
+            ..Memory::default()
+        };
+        let (mut some, mut all) = (m(), m());
+        some.went_back(false);
+        all.went_back(true);
+        assert!(some.told && some.had.is_empty() && !all.told);
+        let b = m().branch();
+        assert!(b.off && b.told && b.had == ["a"] && b.learned.is_empty());
     }
 
     #[test]

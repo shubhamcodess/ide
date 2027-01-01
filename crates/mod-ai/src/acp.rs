@@ -1163,6 +1163,7 @@ impl Agent {
             c.about.team_told = false;
             c.about.skills_told.clear();
             c.about.lasting_told.clear();
+            c.about.memory.tell_anew();
             c.about.told.clear();
             c.carry = (c.about.turns > 0).then(|| c.transcript(CARRY));
         });
