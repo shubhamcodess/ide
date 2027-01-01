@@ -664,7 +664,25 @@ pub(crate) fn correction(said: &str) -> Option<String> {
     let low = rest.to_lowercase();
     let says = SAYS.iter().any(|w| low.starts_with(w))
         || (low.contains(", not ") || low.contains(" instead of ") || low.contains(" not "));
-    if !(led || says) || words(rest).len() < 2 {
+    // What is for this moment is no wish for later.
+    const FOR_NOW: &[&str] = &[
+        "yet",
+        "now",
+        "this time",
+        "today",
+        "tomorrow",
+        "later",
+        "until",
+        "first",
+        "abhi",
+        "the same file",
+        "that file",
+        "this file",
+        "this line",
+        "that line",
+    ];
+    let for_now = FOR_NOW.iter().any(|w| has(&plain(rest), w));
+    if !(led || says) || for_now || words(rest).len() < 2 {
         return None;
     }
     for lead in ["that ", "please "] {
@@ -818,6 +836,8 @@ mod tests {
             "Why not use Hamcrest?",
             "No",
             "no, thanks",
+            "Don't commit the changes yet",
+            "No, not in this file, in OrderService",
         ] {
             assert_eq!(c(no), None, "{no}");
         }

@@ -608,8 +608,18 @@ impl Inner {
             }
             v
         };
+        let beside = |o: &Note| {
+            o.scope == n.scope
+                && match n.scope {
+                    Scope::Project => o.project == n.project,
+                    Scope::Organisation => o.organisation == n.organisation,
+                    Scope::Everywhere => true,
+                }
+        };
         let alike = b
-            .like(&n.text, |o| at.holds(o))
+            .like(&n.text, |o| at.holds(o) && beside(o))
+            .filter(|(a, _)| *a >= SAME)
+            .or_else(|| b.like(&n.text, |o| at.holds(o)))
             .map(|(a, o)| (a, o.clone()));
         if let Some((a, old)) = &alike
             && *a >= SAME
@@ -628,7 +638,8 @@ impl Inner {
                     old.id, old.text
                 )));
             }
-            if !(turned && old.state == State::Wrong) {
+            // The opposite for just here stands beside the wider one, and counts here.
+            if !turned || (old.state != State::Wrong && beside(old)) {
                 let other = old.chat != n.chat;
                 // What only an agent found counts when it comes up a second time.
                 let sure = said

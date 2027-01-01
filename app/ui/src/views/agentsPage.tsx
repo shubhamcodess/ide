@@ -141,6 +141,8 @@ interface Draft {
   name: string;
   own: boolean;
   only: string;
+  /** Its model runs on this computer. */
+  local?: boolean;
   command: string;
 }
 /** An id out of a name, that no other account has. */
@@ -244,6 +246,7 @@ export function AgentsPage(props: {
       name: a.name,
       own: a.own_sign_in,
       only: a.only_in.join("\n"),
+      local: props.read(`ai.agents.${a.id}.local`) === true,
       command: words.join("\n"),
     });
   };
@@ -264,6 +267,7 @@ export function AgentsPage(props: {
     const {
       command: _c,
       off: _o,
+      local: _l,
       ...was
     } = (props.read(`ai.agents.${id}`) ?? {}) as Record<string, unknown>;
     const spec = {
@@ -272,6 +276,7 @@ export function AgentsPage(props: {
       name: d.name.trim(),
       own_sign_in: d.own,
       only_in: listOf(d.only),
+      ...(d.local ? { local: true } : {}),
       ...(command.length ? { command } : {}),
     };
     setSaving(true);
@@ -555,6 +560,22 @@ export function AgentsPage(props: {
                   <p class="meta">
                     Folders, or names of organisations on the Git server; a line each. It is not
                     offered for other projects.
+                  </p>
+                </div>
+              </div>
+              <div class="signin-row">
+                <span class="fg2 signin-label" />
+                <div class="grow">
+                  <label class="run-check">
+                    <input
+                      type="checkbox"
+                      checked={!!d().local}
+                      onChange={(e) => setDraft({ ...d(), local: e.currentTarget.checked })}
+                    />
+                    <span>Its model runs on this computer</span>
+                  </label>
+                  <p class="meta">
+                    Then it also gets notes that are only for models on this computer.
                   </p>
                 </div>
               </div>

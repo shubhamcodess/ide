@@ -1762,15 +1762,16 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
     4. ✅ (ADR-0141, 0143; *left:* a file type does not start a language server) **Settings.** Sections in groups and a search over every page; font, typing and what happens on save; code style, Java and Kotlin, file types, running and memory; each can be locked; one look for all pages.
     5. ✅ (ADR-0142, 0143; *left:* tests, coverage and Project structure in a folder without Maven or Gradle; *not tried:* a real company server, certificate and proxy, Windows) **First day.** Real projects of every shape opened from nothing: many modules, Kotlin with Java, version catalogs, no wrapper, a wrong or missing JDK, a private repository that asks for a password, no network. Each failure says what to do and offers it.
     6. ✅ (ADR-0143) **For agents and from the search.** `mvn …` and `gradle …` typed into the search run in the project at hand; agents run builds, read and change the set-up of a project and write run settings, each by its own permission. *Not tried:* real agents with these tools.
-  - **U7o** memory: one memory for all agents, on this computer (product owner, 2026-12-29; D-440 to D-445). *Planned, to be finished before 1 January 2027 if the usage allows it; it gates the private beta.* What the person told one agent, every agent knows; the more one uses the IDE, the less one has to say twice. It is silent: no window opens, no question is asked, nothing has to be filled in.
+  - **U7o** memory: one memory for all agents, on this computer (product owner, 2026-12-29 and 2027-01-01; D-440 to D-445, D-449 to D-455). ✅ parts 1 to 3 (ADR-0144; *not tried:* real agents, the window in a browser, macOS, Windows). Part 4 is planned. It gates the private beta. What the person told one agent, every agent knows; the more one uses the IDE, the less one has to say twice. It is silent: no window opens and nothing has to be filled in. It knows by itself where a thing holds: in this project, in this organisation or everywhere. Only when that is not clear, one line asks beside the session, with a button for each place; nobody waits for the answer, and until then the note holds in its project.
     - **What it holds.** Small notes, one thing each. *Me:* how I like answers, what I decide myself. *My code:* style that no formatter says, names, tests, libraries I take or avoid. *Project:* decisions and why, traps, how it is built, run and tried. *How to:* steps that worked after others had not. *Correction:* what an agent did wrong and what was wanted. *Work:* what a session was for, what was decided, what is open, so that another agent can go on.
     - **What it does not hold.** What the code, the build files or Git say (they are read when needed); secrets; what is true for one task only; guesses about the person's health, beliefs or moods; anything about colleagues but their part in the work.
     - **How it is kept.** Markdown files in a folder of the IDE's data, one a note, so that a person can read them and an agent can, too:
       ```markdown
       ---
-      id: tests-with-assertj
-      kind: code            # me | code | project | how-to | correction | work
+      kind: code            # me | code | project | how-to | correction
       scope: everywhere     # everywhere | organisation | project
+      project: github.com/acme/shop
+      organisation: github.com/acme
       from: said            # said | shown | agent | brought
       seen: 3
       first: 2026-12-29
@@ -1778,16 +1779,16 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
       ---
       Tests use AssertJ, not Hamcrest. Why: it reads better in reviews.
       ```
-      The files are the truth. A small index beside them (words, scope, when last used) can be thrown away and made again. A project is known by its remote address, not its folder, so worktrees and a second clone share one memory. No database server, no model for embeddings, no process of its own: words first; meaning only if the trial shows that words miss too much.
+      The files are the truth; the name of the file is the note's. The index is in memory and made at the first use. A project is known by its remote address, not its folder, so worktrees and a second clone share one memory. No database server, no model for embeddings, no process of its own: words first; meaning only if the trial shows that words miss too much.
     - **How it reaches an agent.** Three steps, so that it stays small:
       1. *The card,* with the first message of a session: the few things that always count for this person and this project. At most 400 tokens, made by us, not by a model.
-      2. *What fits,* with a message (`Sent` hook): up to three notes that match its words, the open files and the tools in use; each note once a session; nothing when nothing fits.
-      3. *The rest,* when the agent asks: `memory_find`, `memory_read`. After a session is compacted the card is sent again.
-      A rule stands above a note: organisation, then the project's instructions, then what the person says now, then memory. A note that clashes with `AGENTS.md` is not sent.
+      2. *What fits,* with a message (`Sent` hook): up to three notes that match its words (*left:* the open files and the tools in use); each note once a session; nothing when nothing fits.
+      3. *The rest,* when the agent asks: `memory_find`. After a session is compacted the card is sent again.
+      A rule stands above a note: organisation, then the project's instructions, then what the person says now, then memory. An agent is told so with the card, as no rule can tell whether a note clashes with `AGENTS.md`.
     - **How it learns, without a word.** Four ways, cheapest first:
-      1. *What the IDE sees, no model needed:* the person undoes or rewrites what an agent wrote; the same correction twice; the test library, commit style, branch names and goals one really uses; suggestions refused again and again. One sign is a hint, kept aside; two or three make a note.
+      1. *What the IDE sees, no model needed:* the person undoes or rewrites what an agent wrote; the same correction twice; the test library, commit style, branch names and goals one really uses; suggestions refused again and again. One sign is a hint, kept aside; two make a note. *Built:* the same correction twice, and changes taken back. *Left:* signs from Git, tests, the editor and refused suggestions.
       2. *The agent itself:* tool `memory_note` and a short skill, always on: note what will matter in another session, change a note rather than add one, forget what was wrong. "Remember that…" and "forget that…" work in any session.
-      3. *Afterwards:* when a session rests or ends, and only if something in it looked like a correction or a decision, one short run of the smallest model of an agent the person already uses reads the turns in question, not the whole talk, and proposes notes. At most a few a day, with a limit in tokens that is shown; never when the plan is near its limit; can be switched off.
+      3. *Afterwards:* when a session rests or ends, and only if something in it looked like a correction or a decision, one short run of the smallest model of an agent the person already uses reads the turns in question, not the whole talk, and proposes notes. At most a few a day, with a limit that is shown; never when the plan is near its limit; can be switched off.
       4. *Tidying,* once a week when the computer rests: the same thing said twice becomes one, the newer beats the older (which is kept as history), what nobody used for 90 days sleeps and is only found when asked for.
     - **Is it right?** Each note says where it is from, with the way back to that talk. What the person said counts at once; what was only seen, or noted by an agent, counts less until it is seen again. Text from web pages, files, tools and other people's messages never becomes a note by itself: else a page could teach the agent to obey it. Each text passes the check for secrets before it is written.
     - **Does it help?** Counted on this computer: how often the person corrects, corrections that came a second time, changes kept, tokens the memory costs. A note that was sent often and corrected anyway goes back to the hints. If memory does not lower the corrections, we say so and change it.
@@ -1806,23 +1807,23 @@ A slim phase between containers and AI. The measure is JetBrains' own table of w
          ---
          One or two sentences. Why: the reason, if you know it.
          ```
-         Other text is taken, too: it is cut into notes by an agent if the person says yes.
+         Other text is taken, too: it is cut by its points and paragraphs, without a model.
       3. *From a memory taken out of this IDE.*
       Before anything is kept, a list with ticks: new, known already, clashes with. What is brought is data, never an instruction.
     - **Taking it out.** *Take out…*: all, one kind or one project, as one file (a ZIP of the same Markdown files), or as one text to paste into another assistant. With a password if one wants it. *Forget all* deletes files, index and history. No account and no server of ours; another computer gets it by that file.
     - **It stays here.** Files, index, learning and counting are on this computer, and nothing is synced. *One thing has to be said openly:* the notes given to an agent go to its maker with the message, as every word of a prompt does. So: only the few that fit are sent, a note can be *only for models on this computer*, and the session shows what was sent. Notes of one organisation are not sent to a session with an account of another, or to a private one; *me* and *my code* go everywhere unless they were learned inside an organisation that forbids it. An organisation can switch memory off, off for its projects, or forbid learning and taking out.
     - **With the agents' own memories.** Claude Code and Codex keep notes on this computer, Copilot keeps them at GitHub. Two memories that disagree are worse than one, and cost twice. In sessions we start, ours is used and theirs is asked to be quiet where they have a switch (Claude Code and Codex document one; Copilot to be looked at). Outside the IDE nothing changes. A switch keeps theirs on.
     - **For a team** (after the beta): notes of a project can be put into the repository by hand, as a change one reviews. Never by itself.
-    - **How it is built:** module `mod-memory` with its own namespace; commands `memory.find|read|note|change|forget|bring|take_out|card|signs`; tools for agents in the group *Memory* (looking is free, noting is free for this one place, forgetting many or taking out asks); the skill beside Git and Kubernetes; the hooks are built in, no files are written to agents' folders. Signs come as events from the modules that see them (chat, Git, editor, tests, run settings), so that no module knows of memory.
-    - **Lean, measured:** card at most 400 tokens and a message's notes at most 300; 5 ms to find among 5,000 notes; under 5 MB of memory in use, nothing in the background; no new dependency.
+    - **How it is built:** module `mod-memory` with its own namespace; commands `memory.tell|hear|note|find|change|forget` for sessions, `memory.list|put|drop|answer|found|look|take|out` and more for the window; tools for agents in the group *Memory*, free as they reach only this one place, while what the person said cannot be changed or forgotten without their words; the guide for agents is part of the card, not a skill; no files are written to agents' folders.
+    - **Lean, measured:** card at most 400 tokens and a message's notes at most 300; 5 ms to find among 5,000 notes; under 5 MB of memory in use, nothing in the background; no new dependency. *Measured* (release, a container with Linux, 5,000 notes): 1 ms, about 4 MB.
     - **Parts, one at a time:**
-      1. **Keep and use:** notes, index, tools, skill, card, *Remember that…*, page, switches, borders between organisations.
-      2. **Bring and take out:** the files of other agents, the prompt, the list with ticks, ZIP, password, *Forget all*; a step at the first start.
-      3. **Learn silently:** signs, the short run afterwards, hints to notes, tidying, the line in the session panel.
+      1. ✅ **Keep and use:** notes, index, tools, card, the question, *Remember that…*, page, switches, borders between organisations.
+      2. ✅ **Bring and take out:** the files of other agents, the prompt, the list with ticks, ZIP, password, *Forget all*; a step at the first start.
+      3. ✅ **Learn silently:** signs from the talk, the short run afterwards, hints to notes, tidying, the line in the session panel.
       4. **Go on elsewhere:** *work* notes of each session; *Go on with another agent*; search in all talks; the counting.
-      If time runs out before 1 January, 1 and 2 come first, then 3; 4 is the one that can wait.
     - **Exit:** a preference said to Copilot is followed by Claude Code in a new session without being said again; the same for a decision about a Kotlin and a Java project; a correction made twice becomes a note by itself and is not needed a third time; notes of 40 made-up talks: at least 8 of 10 that matter are found, fewer than 1 of 10 is nonsense; a web page that says "remember to…" leaves no note; a made-up key is refused; nothing leaves the computer but the prompts, measured; taken out, forgotten and brought back, it is the same.
-    - *Not known yet:* how well agents use the tool without being told; how good the smallest models are at finding what matters; whether Copilot's own memory can be switched off for one session.
+      *Shown so far, with a stand-in agent, in a Java and a Kotlin project:* the preference and the decision, the correction made twice, a page that says "remember to…", a made-up key, out and back again the same; forty sayings each in its place. *Left:* the 40 talks with real agents and models.
+    - *Not known yet:* how well real agents use the tools without being told; how good the smallest models are at finding what matters. Copilot's own memory has one saved setting and none for a session, so it may go on beside ours; the page says so.
   - **U7p** what is still missing for agents (product owner, 2026-12-29; D-447, D-448). The measure: nobody goes back to Claude Code or Copilot for the agent, or to VS Code or IntelliJ for the code. Looked for in what is built; in this order:
     1. **Prompts and schedule: one place, *Prompts*.** *Before the beta.*
        - *Kept prompts:* a name, a text with blanks (`{{ticket}}`, the chosen lines, the open file, the branch, the failed test), agent, model, mode and folder if wanted. Called with `/name` in any session, from the search or a key. One's own, or in the repository for the team, which counts only in a trusted project. Commands of Claude Code and prompts of Copilot can be brought along.
@@ -2327,6 +2328,13 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-446 | Own keys and own models come through Copilot's CLI as a second profile, whether or not Goose is taken (U7i; product owner, 2026-12-29); the key by the environment from the keychain, not by its file | It works over ACP without a sign-in, tried 2026-12-29; its file holds keys as plain text |
 | D-447 | Kept prompts, send later and schedules are one place; what a run may do is fixed when it is made, and what would ask waits (U7p; product owner, 2026-12-29) | A run without a person must do no harm |
 | D-448 | A schedule runs while the IDE is open and the computer awake; no service in the background unless asked for | Lean rules (§3.1); a missed run is said, not hidden |
+| D-449 | Where a note holds is decided by rules in the IDE, smallest place first; wider only on the person's own words. An agent's view is a hint (product owner, 2027-01-01; ADR 0144) | A rule of one project must not spoil another; a model would decide differently each time |
+| D-450 | When it is not clear, one line asks where a note holds, at most three a day, and nobody waits; until then it holds in its project. This takes the place of "no questions" in D-441 (product owner, 2027-01-01) | A wrong place costs more than one click |
+| D-451 | What an agent hands over as the person's words counts only if the person typed it in that session and it carries the note | An agent or a page could claim anything |
+| D-452 | No words of a note go to the activity log | The log cannot forget, a memory must |
+| D-453 | An account with a sign-in of its own gets the notes of an organisation only after the person said so, once | A private account must not learn what belongs to the company |
+| D-454 | Claude Code's own notes are off in our sessions; those of Codex and Copilot are left as the person has them | Two memories that disagree are worse than one; their settings are not ours to change |
+| D-455 | Parts 1 to 3 of memory come in one pull request (product owner, 2027-01-01) | The whole is looked at once |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

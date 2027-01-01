@@ -137,6 +137,12 @@ export const noteMenu = (n: Note, change: () => void): MenuEntry[] => [
 ];
 /** The note that the page opens next. */
 export const [toChange, setToChange] = createSignal<string>();
+/** The page begins with bringing notes along. */
+export const [toBring, setToBring] = createSignal(false);
+export const bringNotes = () => {
+  setToBring(true);
+  openPage("memory");
+};
 export const changeNote = (id: string) => {
   setToChange(id);
   openPage("memory");

@@ -254,8 +254,13 @@ impl Book {
             }
             s.extend(w.chars().filter(char::is_ascii_alphanumeric));
         }
-        if s.is_empty() {
-            "note".clone_into(&mut s);
+        // Names that Windows keeps for devices, whatever the ending.
+        let device = |s: &str| {
+            matches!(s, "con" | "prn" | "aux" | "nul")
+                || (s.len() == 4 && (s.starts_with("com") || s.starts_with("lpt")))
+        };
+        if s.is_empty() || device(&s) {
+            s.insert_str(0, if s.is_empty() { "note" } else { "note-" });
         }
         let free = |id: &str| !self.notes.contains_key(id) && !self.at(id).exists();
         if free(&s) {
@@ -702,6 +707,9 @@ mod tests {
         assert_eq!(id, "assertj-hamcrest");
         let second = b.put(note("AssertJ and Hamcrest")).unwrap();
         assert_eq!(second, "assertj-hamcrest-2");
+        let device = b.put(note("Aux")).unwrap();
+        assert_eq!(device, "note-aux");
+        b.forget(&device).unwrap();
         // Changed by hand, one added, one that is none.
         let at = tmp.path().join("notes");
         let mut n = b.get(&id).unwrap().clone();

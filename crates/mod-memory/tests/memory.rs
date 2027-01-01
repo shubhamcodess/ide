@@ -348,6 +348,34 @@ async fn what_an_agent_finds_counts_when_it_comes_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_opposite_for_just_here_leaves_the_wider_note_alone() {
+    let t = T::new("").await;
+    let wide = t
+        .said(
+            &t.shop,
+            "a",
+            "Use AssertJ, not Hamcrest, in all projects",
+            "code",
+            "everywhere",
+        )
+        .await;
+    let here = t
+        .said(
+            &t.bill,
+            "b",
+            "Only here: use Hamcrest, not AssertJ",
+            "code",
+            "project",
+        )
+        .await;
+    assert_ne!(wide["id"], here["id"]);
+    let (shop, bill) = (t.told(&t.shop, "").await, t.told(&t.bill, "").await);
+    assert!(shop.contains("Use AssertJ, not Hamcrest") && !shop.contains("Only here"));
+    assert!(bill.contains("Only here") && !bill.contains("Use AssertJ, not Hamcrest"));
+    t.k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_correction_made_twice_is_a_note() {
     let t = T::new("").await;
     for (at, say) in [

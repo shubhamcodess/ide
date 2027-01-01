@@ -34,7 +34,15 @@ import { Rows } from "../kit/Rows";
 import { Select } from "../kit/Select";
 import { OnOff } from "./agentParts";
 import { Bring, TakeOut } from "./memoryBring";
-import { forget, MemoryAsk, noteMenu, setToChange, toChange } from "./memoryParts";
+import {
+  forget,
+  MemoryAsk,
+  noteMenu,
+  setToBring,
+  setToChange,
+  toBring,
+  toChange,
+} from "./memoryParts";
 import { Thing, ThingGroup, Things } from "./things";
 import "./agents.css";
 import "./toolsPage.css";
@@ -67,6 +75,11 @@ export function AgentMemory() {
     setToChange(undefined);
     setShown({ way: "note", note: n });
   });
+  createEffect(() => {
+    if (!toBring()) return;
+    setToBring(false);
+    setShown({ way: "bring" });
+  });
   const list = () => setShown({ way: "list" });
   const all = createMemo(() =>
     (notes() ?? [])
@@ -75,7 +88,10 @@ export function AgentMemory() {
           (!kind() || n.kind === kind()) &&
           (!place() || placeKey(n) === place()) &&
           (!words().trim() ||
-            has(`${n.text} ${placeWord(n)} ${n.languages.join(" ")}`, words().trim())),
+            has(
+              `${n.text} ${placeWord(n)} ${n.languages.join(" ")}`.toLowerCase(),
+              words().trim().toLowerCase(),
+            )),
       )
       .sort((a, b) => b.last.localeCompare(a.last) || a.id.localeCompare(b.id)),
   );
