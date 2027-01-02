@@ -30,9 +30,10 @@ import { reviewFor, reviewOf } from "../core/review";
 import { removeCopy, busy as removing } from "../core/reviewWork";
 import { call } from "../core/rpc";
 import { isOn } from "../core/tools";
+import { trust } from "../core/trust";
 import { openBranches, short } from "../editor/branches";
 import { compareWithHead } from "../editor/compare";
-import { BUILD, type Changed, COPY, calm, type Status, workIn } from "../editor/gitStatus";
+import { BUILD, type Changed, COPY, calm, held, type Status, workIn } from "../editor/gitStatus";
 import { openConflicts } from "../editor/replay";
 import { putAside } from "../editor/shelf";
 import { filesTick, gitTick, setFilesTick, setGitTick, workTick } from "../editor/state";
@@ -512,12 +513,29 @@ export function Changes() {
           </div>
         </Show>
         <div class="scroll grow">
+          <For each={held()}>
+            {(root) => (
+              <div class="held" role="status">
+                <span class="grow">
+                  <span class="strong">{root.split(/[\\/]/).pop()}</span> is not read: its Git
+                  settings or hooks start programs.
+                </span>
+                <button type="button" class="btn sm" onClick={() => void trust(root)}>
+                  Trust folder
+                </button>
+              </div>
+            )}
+          </For>
           <Rows
             each={projects()}
             by={(r) => r.root}
             fallback={
               <div class="view-empty">
-                {repos.loading ? "Looking for changes…" : "Nothing changed and nothing to push."}
+                {repos.loading
+                  ? "Looking for changes…"
+                  : held().length
+                    ? ""
+                    : "Nothing changed and nothing to push."}
               </div>
             }
           >

@@ -977,6 +977,8 @@ Signed binaries and installers, reproducible builds where feasible, SBOM publish
 
 Per-user installer (MSI/MSIX on Windows, DMG on macOS, AppImage/deb/rpm on Linux), no admin required. Update channels: stable / beta; updates can be disabled or pinned by policy.
 
+**Before the beta is given out** (security review, 2027-01-02). *Built 2027-01-02 (ADR-0147):* Git and agents start nothing in a folder that is not trusted. *Left:* newer versions of three dependencies, folders of the app readable only by their owner, checksums and licence notices with the release, and a closer look at the page's rights, the agents' code, containers, Kubernetes, Kafka, the updater, Windows and Linux.
+
 **Plan for the beta, without an Apple developer account** (product owner, 2027-01-02; D-463, D-464). *Built 2027-01-02 (ADR-0146):* looking, getting, checking and putting in place, the panel, the settings, the packages for macOS and the lists. *Left:* name, address and key of the product owner, Windows and Linux, the repository of releases and the website.
 
 - **Where.** Installers for macOS, Windows and Linux are files of GitHub Releases, in a public repository that holds nothing but releases, so that the repository of the code can be closed or opened by itself. Our website only links to them. The place of the update list is an address of our own website, so that the files can move later without a new app.
@@ -2374,6 +2376,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-464 | Updates by one click in the IDE, from GitHub Releases, by Tauri's updater with signatures of our own key; nothing is fetched before the click (product owner, 2027-01-02; §17.7, ADR with part 2) | No second tool, no server of ours that runs |
 | D-465 | Own keys through Copilot go over a small relay on this computer, and by GitHub's file of providers; this replaces the environment variables of D-446, which GitHub calls legacy (2027-01-02; U7i, ADR with its first step) | The agent and what it runs never hold the key |
 | D-466 | The window program, not the page, knows where updates come from, whose signature counts and what the organisation allows; two public keys from the first release on; the signature covers the version (2027-01-02, ADR-0146) | A fault in the page or a changed list cannot install anything that is not ours |
+| D-467 | What a folder brings along starts no program before the person trusts it: its Git settings and hooks, and agents in it. Files that decide what runs later are always asked for, in any mode (2027-01-02, ADR-0147) | Opening code to read it must be safe |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

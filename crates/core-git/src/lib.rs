@@ -11,7 +11,9 @@
 
 #[cfg(feature = "fixtures")]
 pub mod fixture;
+mod guard;
 mod remote;
+pub mod trust;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -42,6 +44,9 @@ pub enum GitError {
     /// Output git produced could not be understood.
     #[error("unexpected git output: {0}")]
     Parse(String),
+    /// The folder would start programs of its own, and is not trusted.
+    #[error("{0}: trust the folder first")]
+    Untrusted(String),
 }
 
 /// Result of [`Git::exec`].
@@ -163,6 +168,9 @@ pub struct Git {
     /// Where a token goes, and the token.
     auth: Option<(String, Secret)>,
     ssh_key: Option<PathBuf>,
+    care: guard::Care,
+    /// Trusted folders, where each folder is judged by itself.
+    folders: Option<serde_json::Value>,
 }
 
 impl Default for Git {
@@ -207,7 +215,42 @@ impl Git {
             program: PathBuf::from("git"),
             auth: None,
             ssh_key: None,
+            care: guard::Care::default(),
+            folders: None,
         }
+    }
+
+    /// Lets the settings and hooks that lie in a folder start programs, when
+    /// the person trusts it ([`trust::trusted`]). Without it git refuses.
+    #[must_use]
+    pub fn trusting(mut self, yes: bool) -> Self {
+        self.care = if yes {
+            guard::Care::Trust
+        } else {
+            guard::Care::Refuse
+        };
+        self
+    }
+
+    /// As [`Git::trusting`], for each folder that lies in one of these
+    /// (the setting `trust.folders`).
+    #[must_use]
+    pub fn trusting_in(mut self, folders: Option<serde_json::Value>) -> Self {
+        self.folders = folders;
+        self
+    }
+
+    /// Reads on in any folder, and leaves its filters out.
+    #[must_use]
+    pub fn without_filters(mut self) -> Self {
+        self.care = guard::Care::Mute;
+        self
+    }
+
+    /// Whether [`Git::trusting`] said yes.
+    #[must_use]
+    pub fn trusts(&self) -> bool {
+        self.care == guard::Care::Trust
     }
 
     /// Uses a token for the server of `url`, and for no other: git may talk to
@@ -231,11 +274,22 @@ impl Git {
         self.ssh_key.is_some()
     }
 
-    fn command(&self, dir: Option<&Path>) -> Command {
+    fn command<I, S>(&self, dir: Option<&Path>, args: I) -> Result<Command, GitError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
         let mut cmd = Command::new(&self.program);
         if let Some(dir) = dir {
             cmd.arg("-C").arg(dir);
+            let care = match &self.folders {
+                Some(f) if trust::trusted(Some(f), dir) => guard::Care::Trust,
+                _ => self.care,
+            };
+            cmd.args(guard::before(&self.program, care, dir, &args)?);
         }
+        cmd.args(&args);
         cmd.env("GIT_TERMINAL_PROMPT", "0")
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
@@ -253,7 +307,7 @@ impl Git {
                 .env("GIT_CONFIG_KEY_0", format!("http.{origin}/.extraHeader"))
                 .env("GIT_CONFIG_VALUE_0", basic_header(token.expose()));
         }
-        cmd
+        Ok(cmd)
     }
 
     fn output<I, S>(&self, dir: Option<&Path>, args: I) -> Result<(String, Output), GitError>
@@ -268,8 +322,7 @@ impl Git {
             .collect::<Vec<_>>()
             .join(" ");
         let out = self
-            .command(dir)
-            .args(&args)
+            .command(dir, &args)?
             .output()
             .map_err(GitError::Spawn)?;
         tracing::debug!(command = %shown, code = ?out.status.code(), "git");
@@ -317,8 +370,7 @@ impl Git {
     {
         use std::io::Write as _;
         let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
-        let mut cmd = self.command(dir);
-        cmd.args(&args);
+        let mut cmd = self.command(dir, &args)?;
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -401,8 +453,8 @@ impl Git {
         S: AsRef<OsStr>,
     {
         use std::io::Write as _;
-        let mut cmd = self.command(dir);
-        cmd.args(args).stdin(Stdio::piped());
+        let mut cmd = self.command(dir, args)?;
+        cmd.stdin(Stdio::piped());
         let mut child = cmd.spawn().map_err(GitError::Spawn)?;
         if let Some(mut stdin) = child.stdin.take() {
             // A writer thread avoids a pipe deadlock on large inputs.
@@ -514,8 +566,7 @@ impl Git {
     ) -> Result<Option<Vec<u8>>, GitError> {
         let spec = format!("{rev}:{path}");
         let out = self
-            .command(Some(dir))
-            .args(["cat-file", "blob", &spec])
+            .command(Some(dir), ["cat-file", "blob", &spec])?
             .output()
             .map_err(GitError::Spawn)?;
         Ok(out.status.success().then_some(out.stdout))
@@ -527,8 +578,7 @@ impl Git {
     /// [`GitError::Spawn`].
     pub fn merge_base(&self, dir: &Path, a: &str, b: &str) -> Result<Option<String>, GitError> {
         let out = self
-            .command(Some(dir))
-            .args(["merge-base", a, b])
+            .command(Some(dir), ["merge-base", a, b])?
             .output()
             .map_err(GitError::Spawn)?;
         let sha = String::from_utf8_lossy(&out.stdout).trim().to_owned();

@@ -64,6 +64,14 @@ impl Repo {
         Ok(Self { root: top, git })
     }
 
+    /// Whether the folder's own settings and hooks may start programs.
+    pub(crate) fn trusting(self, yes: bool) -> Self {
+        Self {
+            git: self.git.trusting(yes),
+            ..self
+        }
+    }
+
     /// How git is run here, to run it in another worktree.
     pub(crate) fn git(&self) -> Git {
         self.git.clone()
@@ -73,7 +81,7 @@ impl Repo {
     pub(crate) fn with_git(&self, git: Git) -> Self {
         Self {
             root: self.root.clone(),
-            git,
+            git: git.trusting(self.git.trusts()),
         }
     }
 

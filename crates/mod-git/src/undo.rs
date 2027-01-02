@@ -19,7 +19,7 @@ struct ListP {
 
 pub(crate) async fn list(ctx: &ModuleContext, p: Value) -> R<Value> {
     let q: ListP = params(p)?;
-    let repo = open(q.root).await?;
+    let repo = open(ctx, q.root).await?;
     let rows = ctx
         .query(
             "SELECT seq, ts, type, branch, before, after, summary, undo IS NOT NULL AS undoable, undone_by
@@ -263,7 +263,7 @@ pub(crate) async fn undo(m: &GitModule, ctx: &ModuleContext, p: Value) -> R<Valu
             ))
         })?;
     let root = s(&row, "root").unwrap_or_default().to_owned();
-    let repo = open(root).await?;
+    let repo = open(ctx, root).await?;
     let place = place(ctx, &repo, None).await?;
     let lock = m.lock(&repo.root);
     let _held = lock.lock().await;

@@ -652,7 +652,7 @@ impl EditorModule {
         }
     }
 
-    async fn diff_cmd(&self, command: &str, p: Value) -> R<Value> {
+    async fn diff_cmd(&self, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
         let to_json =
             |v: diff::TextDiffResult| serde_json::to_value(v).map_err(|e| fail(e.to_string()));
         match command {
@@ -702,8 +702,10 @@ impl EditorModule {
             }
             "diff.changes" => {
                 let c: Changes = params(p)?;
+                let trusted =
+                    core_git::trust::trusted(ctx.setting("trust.folders").as_ref(), &c.root);
                 blocking(move || {
-                    let git = Git::new();
+                    let git = Git::new().trusting(trusted);
                     let base = c.base.unwrap_or_else(|| "HEAD".to_owned());
                     let base = if c.merge_base {
                         git.merge_base(&c.root, &base, "HEAD")
@@ -920,7 +922,7 @@ impl Module for EditorModule {
             Some("file") => self.file_cmd(ctx, command, p).await,
             Some("doc") => self.doc_cmd(ctx, command, p).await,
             Some("nav") => self.nav_cmd(ctx, command, p).await,
-            Some("diff") => self.diff_cmd(command, p).await,
+            Some("diff") => self.diff_cmd(ctx, command, p).await,
             Some("review") => self.review_cmd(ctx, command, p).await,
             _ => Err(PluginError::UnknownCommand(command.to_owned())),
         }

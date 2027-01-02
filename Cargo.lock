@@ -789,6 +789,7 @@ dependencies = [
  "core-git",
  "core-secrets",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
@@ -3757,6 +3758,7 @@ name = "mod-toolchains"
 version = "0.1.0"
 dependencies = [
  "core-fetch",
+ "core-git",
  "core-kernel",
  "core-secrets",
  "core-settings",

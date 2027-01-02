@@ -645,7 +645,7 @@ async fn how_a_branch_stands_with_the_server() {
         json!({ "root": root(&one), "quiet": true }),
     )
     .await;
-    assert!(said.contains("trust it first"), "{said}");
+    assert!(said.contains("trust the folder first"), "{said}");
     git(&one, &["config", "--unset", "core.sshCommand"]);
 
     // Pulled, taken back and gone another way: their commit is not ours.

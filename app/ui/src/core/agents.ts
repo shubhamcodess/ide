@@ -52,6 +52,7 @@ import { call } from "./rpc";
 import { repoHere } from "./running";
 import { partOf } from "./swarm";
 import { openTool } from "./tools";
+import { withTrust } from "./trust";
 
 export interface Account {
   id: string;
@@ -743,27 +744,29 @@ export async function start(q: {
     return null;
   }
   try {
-    const r = await call<{ chat: string }>(
-      "ai.chat.start",
-      {
-        agent,
-        root,
-        also: q.also ?? [],
-        workspace: ws()?.root,
-        at: q.at,
-        team: !!q.team && teamsOn(),
-        group: q.group,
-        lasting: q.lasting ?? {},
-        memory: q.memory,
-        parent: q.parent,
-        title: q.title,
-        text: q.text,
-        pieces: q.pieces ?? [],
-        pictures: q.pictures ?? [],
-        logs: (q.logs ?? []).map(({ run, terminal, name }) => ({ run, terminal, name })),
-        options: wantOf(agent),
-      },
-      60_000,
+    const r = await withTrust(() =>
+      call<{ chat: string }>(
+        "ai.chat.start",
+        {
+          agent,
+          root,
+          also: q.also ?? [],
+          workspace: ws()?.root,
+          at: q.at,
+          team: !!q.team && teamsOn(),
+          group: q.group,
+          lasting: q.lasting ?? {},
+          memory: q.memory,
+          parent: q.parent,
+          title: q.title,
+          text: q.text,
+          pieces: q.pieces ?? [],
+          pictures: q.pictures ?? [],
+          logs: (q.logs ?? []).map(({ run, terminal, name }) => ({ run, terminal, name })),
+          options: wantOf(agent),
+        },
+        60_000,
+      ),
     );
     localStorage.setItem(LAST, agent);
     nowUsed();
@@ -785,7 +788,7 @@ export async function say(
   try {
     const later = !agentPrefs().steer;
     const q = { chat: id, text: words, pieces, pictures, wait: false, later };
-    await call("ai.chat.send", q, 30_000);
+    await withTrust(() => call("ai.chat.send", q, 30_000));
     void turn();
     return true;
   } catch (e) {

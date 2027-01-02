@@ -164,7 +164,7 @@ async fn protected(ctx: &ModuleContext, p: &Value) -> R<Option<Value>> {
         return Ok(None);
     }
     let named = p.get("branch").and_then(Value::as_str).map(str::to_owned);
-    let repo = open(root_of(p)?).await?;
+    let repo = open(ctx, root_of(p)?).await?;
     let Some(branch) =
         blocking(move || named.map_or_else(|| repo.branch(), |b| Ok(Some(b)))).await?
     else {
@@ -285,8 +285,16 @@ fn ws_of(p: &Value) -> Option<String> {
     p.get("ws").and_then(Value::as_str).map(str::to_owned)
 }
 
-pub(crate) async fn open(root: String) -> R<Repo> {
-    blocking(move || Repo::open(&root, Git::new())).await
+pub(crate) async fn open(ctx: &ModuleContext, root: String) -> R<Repo> {
+    let folders = ctx.setting("trust.folders");
+    blocking(move || {
+        let trusted = |p: &std::path::Path| trust::trusted(folders.as_ref(), p);
+        let repo = Repo::open(&root, Git::new())?;
+        // Somebody who works in a part of a repository trusts that part.
+        let yes = trusted(&repo.root) || trusted(root.as_ref());
+        Ok(repo.trusting(yes))
+    })
+    .await
 }
 
 /// Workspace, repository name, service groups and catalog source of a
@@ -591,7 +599,7 @@ async fn run<F>(
 where
     F: FnOnce(&Repo, Option<&Identity>) -> R<Outcome> + Send + 'static,
 {
-    let repo = open(root_of(p)?).await?;
+    let repo = open(ctx, root_of(p)?).await?;
     let place = place(ctx, &repo, ws_of(p)).await?;
     let mut remote_url = String::new();
     if network {
@@ -728,11 +736,11 @@ async fn clone(ctx: &ModuleContext, q: CloneParams) -> R<Value> {
 }
 
 /// Runs a read-only view.
-async fn view<F>(p: &Value, f: F) -> R<Value>
+async fn view<F>(ctx: &ModuleContext, p: &Value, f: F) -> R<Value>
 where
     F: FnOnce(&Repo) -> R<Value> + Send + 'static,
 {
-    let repo = open(root_of(p)?).await?;
+    let repo = open(ctx, root_of(p)?).await?;
     blocking(move || f(&repo)).await
 }
 
@@ -774,9 +782,9 @@ impl Module for GitModule {
     async fn invoke(&self, ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
         ctx.check_process()?;
         match command {
-            "git.status" => view(&p, read::status).await,
-            "git.diff" => ops::diff(p).await,
-            "git.log" => ops::log(p).await,
+            "git.status" => view(ctx, &p, read::status).await,
+            "git.diff" => ops::diff(ctx, p).await,
+            "git.log" => ops::log(ctx, p).await,
             "git.show" => {
                 let rev = p
                     .get("rev")
@@ -785,7 +793,7 @@ impl Module for GitModule {
                     .to_owned();
                 let files = p.get("files") != Some(&Value::Bool(false));
                 let ctxl = files.then(|| context_lines(&p));
-                view(&p, move |r| read::show(r, &rev, ctxl)).await
+                view(ctx, &p, move |r| read::show(r, &rev, ctxl)).await
             }
             "git.file" => {
                 let rev = p
@@ -799,7 +807,7 @@ impl Module for GitModule {
                     .ok_or_else(|| fail("`path` is required"))?
                     .to_owned();
                 let dir = PathBuf::from(root_of(&p)?);
-                view(&p, move |r| read::file_at(r, &dir, &rev, &path)).await
+                view(ctx, &p, move |r| read::file_at(r, &dir, &rev, &path)).await
             }
             "git.blame" => {
                 let path = p
@@ -808,37 +816,37 @@ impl Module for GitModule {
                     .ok_or_else(|| fail("`path` is required"))?
                     .to_owned();
                 let rev = p.get("rev").and_then(Value::as_str).map(str::to_owned);
-                view(&p, move |r| read::blame(r, &path, rev.as_deref())).await
+                view(ctx, &p, move |r| read::blame(r, &path, rev.as_deref())).await
             }
             "git.history" => {
                 let q: who::HistoryQuery = params(p.clone())?;
-                view(&p, move |r| who::history(r, &q)).await
+                view(ctx, &p, move |r| who::history(r, &q)).await
             }
             "git.timeline" => {
                 let q: who::TimelineQuery = params(p.clone())?;
-                view(&p, move |r| who::timeline(r, &q)).await
+                view(ctx, &p, move |r| who::timeline(r, &q)).await
             }
-            "git.web" => view(&p, who::web).await,
-            "git.branches" => view(&p, read::branches).await,
-            "git.tags" => view(&p, read::tags).await,
-            "git.stashes" => view(&p, read::stashes).await,
-            "git.kept" => view(&p, shelf::list).await,
-            "git.submodules" => view(&p, read::submodules).await,
-            "git.conflicts" => view(&p, read::conflicts).await,
-            "git.state" => view(&p, read::state).await,
+            "git.web" => view(ctx, &p, who::web).await,
+            "git.branches" => view(ctx, &p, read::branches).await,
+            "git.tags" => view(ctx, &p, read::tags).await,
+            "git.stashes" => view(ctx, &p, read::stashes).await,
+            "git.kept" => view(ctx, &p, shelf::list).await,
+            "git.submodules" => view(ctx, &p, read::submodules).await,
+            "git.conflicts" => view(ctx, &p, read::conflicts).await,
+            "git.state" => view(ctx, &p, read::state).await,
             "git.rebase.preview" => {
                 let q = p.clone();
-                view(&p, move |r| replay::preview(r, q)).await
+                view(ctx, &p, move |r| replay::preview(r, q)).await
             }
-            "git.reflog" => view(&p, travel::reflog).await,
-            "git.worktrees" => view(&p, travel::worktrees).await,
+            "git.reflog" => view(ctx, &p, travel::reflog).await,
+            "git.worktrees" => view(ctx, &p, travel::worktrees).await,
             "git.containing" => {
                 let rev = p
                     .get("rev")
                     .and_then(Value::as_str)
                     .ok_or_else(|| fail("`rev` is required"))?
                     .to_owned();
-                view(&p, move |r| read::containing(r, &rev)).await
+                view(ctx, &p, move |r| read::containing(r, &rev)).await
             }
             "git.patch" => {
                 let rev = p
@@ -846,7 +854,7 @@ impl Module for GitModule {
                     .and_then(Value::as_str)
                     .ok_or_else(|| fail("`rev` is required"))?
                     .to_owned();
-                view(&p, move |r| travel::patch(r, &rev)).await
+                view(ctx, &p, move |r| travel::patch(r, &rev)).await
             }
             "git.ops" => undo::list(ctx, p).await,
             "git.stage" | "git.unstage" | "git.discard" => {
@@ -944,10 +952,10 @@ impl Module for GitModule {
                 })
                 .await
             }
-            "git.review.get" => view(&p, review::get).await,
+            "git.review.get" => view(ctx, &p, review::get).await,
             "git.review.settings" => {
                 let q = p.clone();
-                view(&p, move |r| review::settings(r, q)).await
+                view(ctx, &p, move |r| review::settings(r, q)).await
             }
             "git.review.open" | "git.review.viewed" | "git.review.looked" | "git.review.update"
             | "git.review.copy" | "git.review.remove" => {
@@ -982,17 +990,6 @@ impl Module for GitModule {
             "git.clone" => clone(ctx, params(p)?).await,
             "git.fetch" => {
                 let q = p.clone();
-                if p.get("quiet") == Some(&json!(true)) {
-                    let root = root_of(&p)?;
-                    let known =
-                        trust::trusted(ctx.setting("trust.folders").as_ref(), root.as_ref());
-                    let repo = open(root).await?;
-                    if !known && blocking(move || ops::names_programs(&repo)).await? {
-                        return Err(fail(
-                            "the settings of this folder name programs of their own: trust it first",
-                        ));
-                    }
-                }
                 run(self, ctx, &p, Check::None, true, move |r, _| {
                     ops::fetch(r, q)
                 })
@@ -1162,7 +1159,7 @@ async fn rule_facts(
     p: &Value,
 ) -> R<(commit_rules::Loaded, commit_rules::Facts)> {
     let q: RuleParams = serde_json::from_value(p.clone()).unwrap_or_default();
-    let repo = open(root_of(p)?).await?;
+    let repo = open(ctx, root_of(p)?).await?;
     let setting = ctx.setting(commit_rules::SETTING);
     let locked = ctx.setting_locked(commit_rules::SETTING);
     blocking(move || {

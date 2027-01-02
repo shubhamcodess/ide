@@ -523,7 +523,8 @@ pub(crate) async fn dashboard_of(ctx: &ModuleContext, ws: &str) -> R<Value> {
     .await?;
     let checks = rows.iter().map(|r| {
         let path = PathBuf::from(str_field(r, "path").unwrap_or_default());
-        async move { blocking(move || Ok(inspect(&Git::new(), &path))).await }
+        let git = crate::git_in(ctx);
+        async move { blocking(move || Ok(inspect(&git, &path))).await }
     });
     let statuses = join_all(checks).await;
     let mut repos: BTreeMap<String, (Option<String>, Vec<Value>)> = BTreeMap::new();
@@ -545,7 +546,10 @@ pub(crate) async fn dashboard_of(ctx: &ModuleContext, ws: &str) -> R<Value> {
             .find(|w| w["status"]["exists"] == json!(true))
             .and_then(|w| w["path"].as_str().map(PathBuf::from));
         let stashes = match first {
-            Some(p) => blocking(move || Git::new().stash_count(&p)).await.ok(),
+            Some(p) => {
+                let git = crate::git_in(ctx);
+                blocking(move || git.stash_count(&p)).await.ok()
+            }
             None => None,
         };
         let last_fetch = store

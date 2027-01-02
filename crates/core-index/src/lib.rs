@@ -307,7 +307,7 @@ impl Indexer {
         Self {
             cfg,
             registry,
-            git: Git::new(),
+            git: Git::new().without_filters(),
             pools: Mutex::new(HashMap::new()),
             views: RwLock::new(HashMap::new()),
             left_out: RwLock::new(Vec::new()),
@@ -445,36 +445,17 @@ impl Indexer {
     /// Lists a worktree's files with content ids. Contents read along the
     /// way (modified and untracked files) are returned so they are not
     /// read twice.
+    ///
+    /// Where Git is held back, as its settings would start a program in a
+    /// folder nobody trusts yet, the files are found without it.
     fn scan(&self, root: &Path) -> Result<Scan, IndexError> {
-        let mut read = HashMap::new();
         if let Ok(common) = self.git.common_dir(root) {
-            let mut files: HashMap<String, Oid> = self
-                .git
-                .index_files(root)?
-                .into_iter()
-                .filter_map(|f| Oid::from_hex(&f.oid).map(|o| (f.path, o)))
-                .collect();
-            for path in self.git.changed_files(root)? {
-                let full = path.split('/').fold(root.to_path_buf(), |p, s| p.join(s));
-                match std::fs::read(&full) {
-                    Ok(bytes) if full.is_file() => {
-                        files.insert(path.clone(), Oid::of_blob(&bytes));
-                        read.insert(path, bytes);
-                    }
-                    _ => {
-                        files.remove(&path);
-                    }
-                }
+            match self.scan_git(root, &common) {
+                Err(IndexError::Git(core_git::GitError::Untrusted(_))) => {}
+                done => return done,
             }
-            let mut v: Vec<(String, Oid)> = files.into_iter().collect();
-            v.sort();
-            return Ok(Scan {
-                key: key_of(&common),
-                git: true,
-                files: v,
-                read,
-            });
         }
+        let mut read = HashMap::new();
         let mut v = Vec::new();
         for path in view::walk(root, self.cfg.max_walk_files) {
             let full = path.split('/').fold(root.to_path_buf(), |p, s| p.join(s));
@@ -486,6 +467,36 @@ impl Indexer {
         Ok(Scan {
             key: key_of(&canonical(root)),
             git: false,
+            files: v,
+            read,
+        })
+    }
+
+    fn scan_git(&self, root: &Path, common: &Path) -> Result<Scan, IndexError> {
+        let mut read = HashMap::new();
+        let mut files: HashMap<String, Oid> = self
+            .git
+            .index_files(root)?
+            .into_iter()
+            .filter_map(|f| Oid::from_hex(&f.oid).map(|o| (f.path, o)))
+            .collect();
+        for path in self.git.changed_files(root)? {
+            let full = path.split('/').fold(root.to_path_buf(), |p, s| p.join(s));
+            match std::fs::read(&full) {
+                Ok(bytes) if full.is_file() => {
+                    files.insert(path.clone(), Oid::of_blob(&bytes));
+                    read.insert(path, bytes);
+                }
+                _ => {
+                    files.remove(&path);
+                }
+            }
+        }
+        let mut v: Vec<(String, Oid)> = files.into_iter().collect();
+        v.sort();
+        Ok(Scan {
+            key: key_of(common),
+            git: true,
             files: v,
             read,
         })

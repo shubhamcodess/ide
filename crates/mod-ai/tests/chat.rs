@@ -1151,3 +1151,53 @@ async fn a_full_session_is_compacted_and_tells_what_fills_it() {
     assert_eq!(n, all.len(), "the question is not among the steps");
     k.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_starts_only_in_a_trusted_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = canonical(tmp.path());
+    let log = policy(&base, 0, "");
+    let (own, other) = (repo(&base, "own"), repo(&base, "other"));
+    let k = start(&base).await;
+    set(&k, "trust.folders", json!([own]));
+    let asks = |root: &Path, also: Vec<&Path>| json!({ "agent": "test", "root": root, "also": also, "text": "Hello" });
+    for q in [asks(&other, vec![]), asks(&own, vec![&other])] {
+        let said = err(&k, "ai.chat.start", q).await;
+        assert!(
+            said.contains(&format!("`{}` is not trusted", other.display()))
+                && said.ends_with(": trust the folder first"),
+            "{said}"
+        );
+    }
+    let said = err(
+        &k,
+        "ai.options",
+        json!({ "agent": "test", "root": other, "want": {}, "ask": true }),
+    )
+    .await;
+    assert!(said.ends_with("trust the folder first"), "{said}");
+    assert!(received(&log).is_empty(), "the agent was not even started");
+
+    // One that began while it was trusted does not go on without.
+    let chat = call(&k, "ai.chat.start", json!({ "agent": "test", "root": own })).await["chat"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    set(&k, "trust.folders", json!([]));
+    let said = err(
+        &k,
+        "ai.chat.send",
+        json!({ "chat": chat, "text": "Hello", "wait": true }),
+    )
+    .await;
+    assert!(said.ends_with("trust the folder first"), "{said}");
+    assert!(received(&log).is_empty());
+    set(&k, "trust.folders", json!([own]));
+    call(
+        &k,
+        "ai.chat.send",
+        json!({ "chat": chat, "text": "Hello", "wait": true }),
+    )
+    .await;
+    assert!(!received(&log).is_empty());
+}

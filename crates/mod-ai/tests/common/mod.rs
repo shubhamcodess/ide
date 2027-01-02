@@ -78,7 +78,9 @@ pub async fn start_more(
     ];
     c.modules.extend(extra);
     c.projectors = projectors;
-    Kernel::start(c).await.unwrap()
+    let k = Kernel::start(c).await.unwrap();
+    set(&k, "trust.folders", json!([base]));
+    k
 }
 
 pub async fn call(k: &Kernel, cmd: &str, params: Value) -> Value {

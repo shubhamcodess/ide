@@ -2,6 +2,7 @@
 import { createSignal } from "solid-js";
 import type { RepoState } from "../core/estate";
 import { call } from "../core/rpc";
+import { wantsTrust } from "../core/trust";
 
 export interface Changed {
   path: string;
@@ -42,7 +43,10 @@ const PART = /\.worktrees[\\/]agents-[^\\/]*-\d+[\\/]?$/;
 /** The clean ones of the last look: nothing to show, but their server may go on. */
 const [calm, setCalm] = createSignal<string[]>([]);
 
-export { calm };
+/** Folders Git does not look into before they are trusted. */
+const [held, setHeld] = createSignal<string[]>([]);
+
+export { calm, held };
 
 export async function workIn(w: { root: string; space?: string | null }): Promise<Status[]> {
   const found = w.space
@@ -55,6 +59,7 @@ export async function workIn(w: { root: string; space?: string | null }): Promis
     ({ status: s, path }) =>
       s.dirty || s.ahead || s.behind || s.unpushed || (s.exists !== false && COPY.test(path)),
   );
+  setHeld(all.filter((c) => wantsTrust(c.status.error ?? "")).map((c) => c.path));
   const paths = new Set(busy.map((c) => c.path));
   setCalm(
     all

@@ -35,7 +35,12 @@ export function dismiss(id: number) {
   setShown((list) => list.filter((n) => n.id !== id));
 }
 
+/** Adds the way out to an error that has one, wherever it was shown from. */
+export const repair: { of?: (text: string) => NoteAction | null } = {};
+
 export function notify(n: { kind?: NoteKind; text: string; actions?: NoteAction[] }): number {
+  const fix = n.kind === "error" && !n.actions?.length ? repair.of?.(n.text) : null;
+  if (fix) n = { ...n, actions: [fix] };
   const last = shown().at(-1);
   // The same message twice in a row is one notification; with actions the newer one
   // takes its place, so its button acts on what just happened.

@@ -1,4 +1,4 @@
-/** Asks once per folder whether its build may run; stays until answered. */
+/** Asks once per folder whether what is in it may start programs; stays until answered. */
 import { Show } from "solid-js";
 import { reviewOf } from "../core/review";
 import { askLater, trust, undecided } from "../core/trust";
@@ -13,8 +13,8 @@ export function TrustBar() {
       {(root) => (
         <div class="trust-bar" role="alertdialog" aria-label="Trust this folder">
           <span class="grow">
-            Do you trust the code in <span class="strong">{root().split(/[\\/]/).pop()}</span>? To
-            find libraries, its own Maven or Gradle build runs, and that can run any code in it.
+            Do you trust the code in <span class="strong">{root().split(/[\\/]/).pop()}</span>?
+            Agents, its build and its own Git settings can run any code in it.
             <Show when={reviewOf(root())}>
               {(r) => (
                 <span class="strong">

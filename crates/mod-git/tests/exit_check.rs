@@ -325,7 +325,14 @@ async fn ssh_signing_identity_signs_commits() {
         json!({ "root": root(&dir), "identity": "signed" }),
     )
     .await;
-    // This machine may route signing through its own program; use the stock one.
+    // This machine may route signing through its own program; use the stock one,
+    // which a folder may name only when it is trusted.
+    k.handle()
+        .settings()
+        .write()
+        .unwrap()
+        .set_user("trust.folders", json!([root(&dir)]))
+        .unwrap();
     git(
         &dir,
         &["config", "--worktree", "gpg.ssh.program", "ssh-keygen"],

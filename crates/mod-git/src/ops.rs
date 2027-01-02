@@ -60,12 +60,12 @@ fn untracked(repo: &Repo, path: &str) -> R<bool> {
         .ok())
 }
 
-pub(crate) async fn diff(p: Value) -> R<Value> {
+pub(crate) async fn diff(ctx: &ModuleContext, p: Value) -> R<Value> {
     let ctxl = crate::context_lines(&p);
     let d: DiffP = params(p)?;
-    let repo = open(d.root.clone()).await?;
+    let repo = open(ctx, d.root.clone()).await?;
     let other = match &d.other_root {
-        Some(o) => Some(open(o.clone()).await?),
+        Some(o) => Some(open(ctx, o.clone()).await?),
         None => None,
     };
     blocking(move || {
@@ -156,9 +156,9 @@ struct LogP {
     changed: Option<String>,
 }
 
-pub(crate) async fn log(p: Value) -> R<Value> {
+pub(crate) async fn log(ctx: &ModuleContext, p: Value) -> R<Value> {
     let q: LogP = params(p)?;
-    let repo = open(q.root.clone()).await?;
+    let repo = open(ctx, q.root.clone()).await?;
     blocking(move || {
         read::log(
             &repo,
@@ -698,30 +698,6 @@ struct RemoteP {
     /// Every branch of every remote, also those a narrow clone does not follow.
     #[serde(default)]
     all: bool,
-}
-
-/// Settings kept in the repository's own folder that make `git fetch` start a
-/// program. A folder that came from elsewhere may hold any of them.
-pub(crate) fn names_programs(repo: &Repo) -> R<bool> {
-    let ext = ["remote.origin.url", "remote.origin.pushurl"]
-        .iter()
-        .any(|k| {
-            repo.try_run(["config", "--get", k])
-                .ok()
-                .flatten()
-                .is_some_and(|u| u.trim_start().starts_with("ext::"))
-        });
-    Ok(ext
-        || repo
-            .try_run([
-                "config",
-                "--local",
-                "--includes",
-                "--name-only",
-                "--get-regexp",
-                r"^(core\.(sshcommand|gitproxy|askpass|fsmonitor|alternaterefscommand)|credential\..*helper|credential\.helper|remote\..*\.(uploadpack|vcs)|url\..*|protocol\..*)$",
-            ])?
-            .is_some_and(|l| !l.trim().is_empty()))
 }
 
 /// `git fetch` that nobody waits for.
@@ -1588,7 +1564,7 @@ pub(crate) async fn identity_check(ctx: &ModuleContext, p: Value, check: bool) -
         .and_then(Value::as_str)
         .ok_or_else(|| fail("`root` is required"))?
         .to_owned();
-    let repo = open(root).await?;
+    let repo = open(ctx, root).await?;
     let place = place(
         ctx,
         &repo,
@@ -1635,7 +1611,7 @@ pub(crate) async fn identity_apply(m: &GitModule, ctx: &ModuleContext, p: Value)
         .ok_or_else(|| fail("`root` is required"))?
         .to_owned();
     let asked = p.get("identity").and_then(Value::as_str).map(str::to_owned);
-    let repo = open(root).await?;
+    let repo = open(ctx, root).await?;
     let place = place(
         ctx,
         &repo,

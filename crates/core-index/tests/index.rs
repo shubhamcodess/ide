@@ -249,3 +249,25 @@ fn plain_directories_are_walked() {
         .unwrap_or_else(|e| unreachable!("{e}"));
     assert_eq!(r.total, 1);
 }
+
+#[test]
+fn a_folder_git_is_held_back_in_is_still_read() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| unreachable!("{e}"));
+    let repo = tmp.path().join("held");
+    write(&repo, "src/A.java", "class Held {}\n");
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "-A"]);
+    // A partial clone may fetch while it is read, by a program its settings name.
+    for (k, v) in [
+        ("remote.origin.url", "ssh://host.invalid/a.git"),
+        ("remote.origin.promisor", "true"),
+        ("extensions.partialClone", "origin"),
+        ("core.sshCommand", "never-run-this"),
+    ] {
+        git(&repo, &["config", k, v]);
+    }
+    let rep = indexer(&tmp.path().join("cache"))
+        .index_worktree(&repo)
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    assert_eq!(rep.files, 1);
+}

@@ -171,6 +171,11 @@ pub(crate) fn data_dir(ctx: &ModuleContext, kind: &str) -> R<PathBuf> {
 /// Git with the key for a repository: what the access module chooses, else the
 /// token of the catalog source it came from. `url` and `source` are given while
 /// it is not cloned yet, otherwise its store says them.
+/// Git that lets a folder start programs only where the person trusts it.
+pub(crate) fn git_in(ctx: &ModuleContext) -> Git {
+    Git::new().trusting_in(ctx.setting("trust.folders"))
+}
+
 pub(crate) async fn git_for(
     ctx: &ModuleContext,
     repo: &str,
@@ -194,7 +199,7 @@ pub(crate) async fn git_for(
         }
     };
     if core_git::remote_parts(&url).host.is_none() {
-        return Ok(Git::new());
+        return Ok(git_in(ctx));
     }
     let mut ssh = None;
     let key = match ctx
@@ -219,7 +224,7 @@ pub(crate) async fn git_for(
         },
         None => None,
     };
-    Ok(Git::new().with_token(token, &url).with_ssh_key(ssh))
+    Ok(git_in(ctx).with_token(token, &url).with_ssh_key(ssh))
 }
 
 pub(crate) fn str_field<'a>(row: &'a Value, k: &str) -> Option<&'a str> {
@@ -285,7 +290,7 @@ impl Module for WorkspacesModule {
                 catalog::mark(ctx, command, p).await
             }
             "repo.open" => repos::open(self, ctx, p).await,
-            "repo.scan" => local::scan(p).await,
+            "repo.scan" => local::scan(ctx, p).await,
             "repo.dashboard" => repos::dashboard(ctx, p).await,
             "repo.estate" => repos::estate(ctx).await,
             "group.save" => repos::group_save(ctx, p).await,

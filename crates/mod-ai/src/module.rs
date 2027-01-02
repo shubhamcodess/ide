@@ -933,6 +933,7 @@ impl Inner {
         provider: &Provider,
         root: &Path,
     ) -> Result<(), PluginError> {
+        Self::check_trust(ctx, root)?;
         if provider.only_in.is_empty() {
             return Ok(());
         }
@@ -950,6 +951,18 @@ impl Inner {
             "{} is only for {}",
             provider.name,
             provider.only_in.join(", ")
+        )))
+    }
+
+    /// Agents read the settings that lie in a folder, and those can start
+    /// programs unasked (ADR-0147): only where the person trusts it.
+    fn check_trust(ctx: &ModuleContext, root: &Path) -> Result<(), PluginError> {
+        if mod_toolchains::trust::trusted(ctx.setting("trust.folders").as_ref(), root) {
+            return Ok(());
+        }
+        Err(fail(format!(
+            "`{}` is not trusted yet, and an agent can start programs its files name: trust the folder first",
+            root.display()
         )))
     }
 
@@ -3568,7 +3581,11 @@ impl Module for AiModule {
             "ai.chat.send" => {
                 let mut q: ChatSend = params(p)?;
                 let roots = inner.store.see(&q.chat, |c| c.about.roots());
-                skills::fill(ctx, roots.unwrap_or_default(), &mut q.say.pieces).await?;
+                let roots = roots.unwrap_or_default();
+                for r in &roots {
+                    Inner::check_trust(ctx, r)?;
+                }
+                skills::fill(ctx, roots, &mut q.say.pieces).await?;
                 inner.asks.logs.spoke(&q.chat);
                 if !q.wait {
                     let soon = !q.later && inner.steers(&q.chat, &q.say)?;

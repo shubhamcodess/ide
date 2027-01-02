@@ -335,7 +335,10 @@ impl Shared {
         if matches!(name, "edit" | "delete") && paths.is_empty() {
             return false;
         }
-        paths.iter().all(|p| inside_any(&roots, p, false).is_ok())
+        paths.iter().all(|p| {
+            inside_any(&roots, p, false)
+                .is_ok_and(|real| name == "read" || !(decides(&roots, p) || decides(&roots, &real)))
+        })
     }
 
     /// What a question is about, for the rules of the person.
@@ -654,6 +657,48 @@ pub(crate) fn inside_any(
         }
     }
     Err(why)
+}
+
+/// Whether a file decides what runs later without a question: what git, the
+/// app and the agents keep in a folder. The person is always asked for those.
+fn decides(roots: &[PathBuf], path: &Path) -> bool {
+    const PLACES: [&str; 16] = [
+        ".git",
+        ".ide",
+        ".claude",
+        ".codex",
+        ".copilot",
+        ".bob",
+        ".agents",
+        ".cursor",
+        ".vscode",
+        ".idea",
+        ".husky",
+        ".mvn",
+        ".mcp.json",
+        ".gitmodules",
+        ".gitattributes",
+        ".envrc",
+    ];
+    let below = roots
+        .iter()
+        .filter_map(|r| {
+            let real = r.canonicalize().ok();
+            path.strip_prefix(r)
+                .ok()
+                .or_else(|| path.strip_prefix(real.as_deref()?).ok())
+                .map(Path::to_path_buf)
+        })
+        .min_by_key(|p| p.components().count())
+        .unwrap_or_else(|| path.to_path_buf());
+    let parts: Vec<String> = below
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+        .collect();
+    parts.iter().any(|p| PLACES.contains(&p.as_str()))
+        || parts
+            .windows(2)
+            .any(|w| w[0] == ".github" && w[1] == "hooks")
 }
 
 struct AgentHandler(Arc<Shared>);
@@ -1848,6 +1893,32 @@ pub(crate) fn choose_known(options: &mut [Value], id: &str, value: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_decides_later_is_always_asked_for() {
+        let roots = [PathBuf::from("/work/.git-things/shop")];
+        let at = |p: &str| decides(&roots, &roots[0].join(p));
+        for p in [
+            ".git/config",
+            ".GIT/hooks/pre-commit",
+            "sub/.git/config",
+            ".claude/settings.json",
+            ".ide/hooks.json",
+            ".github/hooks/a.json",
+            ".mcp.json",
+            ".mvn/jvm.config",
+        ] {
+            assert!(at(p), "{p}");
+        }
+        for p in [
+            "src/Main.java",
+            ".github/workflows/ci.yml",
+            ".gitignore",
+            "git/config",
+        ] {
+            assert!(!at(p), "{p}");
+        }
+    }
 
     #[test]
     fn code_cannot_leave_its_block() {

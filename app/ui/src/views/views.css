@@ -6350,3 +6350,13 @@ button.log-ref:hover {
   line-height: 1.5;
   resize: vertical;
 }
+
+/* A folder Git does not look into before it is trusted */
+.held {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--c-line);
+  color: var(--c-fg-2);
+}

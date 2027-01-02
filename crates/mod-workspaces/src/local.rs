@@ -61,20 +61,20 @@ pub fn checkouts(root: &Path) -> Vec<PathBuf> {
 }
 
 /// The repositories of a folder in the shape of `repo.dashboard`.
-pub(crate) async fn scan(p: Value) -> R<Value> {
+pub(crate) async fn scan(ctx: &ModuleContext, p: Value) -> R<Value> {
     let p: Folder = params(p)?;
     let root = p.path.clone();
     let found = tokio::task::spawn_blocking(move || checkouts(&root))
         .await
         .map_err(|e| fail(e.to_string()))?;
-    let repos: Vec<Value> = futures_util::stream::iter(found.into_iter().map(|path| async move {
+    let git = crate::git_in(ctx);
+    let repos: Vec<Value> = futures_util::stream::iter(found.into_iter().map(|path| (path, git.clone())).map(|(path, git)| async move {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let at = path.clone();
         let (status, stashes, on) = blocking(move || {
-            let git = Git::new();
             let url = git
                 .run(Some(&at), ["config", "--get", "remote.origin.url"])
                 .unwrap_or_default();
