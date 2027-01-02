@@ -38,8 +38,23 @@ pub struct Address {
     pub from: Option<PathBuf>,
 }
 
+impl Address {
+    /// That of a connection of one's own; none where a proxy stands between.
+    pub(crate) fn of(url: &str) -> Option<Self> {
+        let (host, port) = split(url)?;
+        let proxied = PROXIES
+            .iter()
+            .any(|k| std::env::var(k).is_ok_and(|v| !v.is_empty()));
+        (!proxied || core_fetch::is_loopback(&host)).then_some(Self {
+            host,
+            port,
+            from: None,
+        })
+    }
+}
+
 /// Host and port of `https://host:port/path`.
-fn split(url: &str) -> Option<(String, u16)> {
+pub(crate) fn split(url: &str) -> Option<(String, u16)> {
     let (scheme, rest) = url.trim().split_once("://")?;
     let place = rest.split(['/', '?', '#']).next()?;
     // Never a name or password in front.

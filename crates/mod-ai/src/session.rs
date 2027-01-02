@@ -324,6 +324,9 @@ pub(crate) struct About {
     pub(crate) options: Vec<Value>,
     pub(crate) commands: Vec<Value>,
     pub(crate) usage: Value,
+    /// What it used of a connection of one's own (ADR-0148).
+    #[serde(default, skip_serializing_if = "is_nothing")]
+    pub(crate) spent: crate::own_use::Spent,
     /// What fills its memory, as it told last: `{at, used, groups, text}`.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub(crate) fills: Value,
@@ -364,6 +367,10 @@ pub(crate) struct About {
     pub(crate) want: BTreeMap<String, Value>,
     /// Counts texts kept.
     pub(crate) texts: u64,
+}
+
+fn is_nothing(s: &crate::own_use::Spent) -> bool {
+    s.asked == 0
 }
 
 impl About {
@@ -583,6 +590,7 @@ impl Chat {
             "commands": a.commands,
             "terminals": self.at_work_in(),
             "usage": a.usage,
+            "spent": (a.spent.asked > 0).then_some(a.spent),
             "fills": crate::fills::again(&a.fills),
             "line": a.line,
             "queue": self.queue.iter().map(|q| json!({ "id": q.id, "text": q.text, "soon": q.soon })).collect::<Vec<_>>(),
