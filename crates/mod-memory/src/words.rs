@@ -220,6 +220,41 @@ pub(crate) fn alike(a: &[u64], b: &[u64]) -> f64 {
     f64::midpoint(of(a.len().min(b.len())), of(a.len() + b.len() - both))
 }
 
+/// How well texts fit some words, in the order they came: a rare word says
+/// more than one that many have. With each, how many of the words it has.
+pub(crate) fn scores<'a>(
+    asked: &[u64],
+    all: impl Iterator<Item = &'a [u64]> + Clone,
+) -> Vec<(f64, usize)> {
+    use std::collections::HashMap;
+    let mut has: HashMap<u64, u32> = asked.iter().map(|w| (*w, 0)).collect();
+    let mut texts = 0_u32;
+    for t in all.clone() {
+        texts += 1;
+        for w in t {
+            if let Some(n) = has.get_mut(w) {
+                *n += 1;
+            }
+        }
+    }
+    let weights: HashMap<u64, f64> = has
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(w, n)| {
+            (
+                w,
+                (1.0 + f64::from(texts) / (1.0 + f64::from(n))).ln() + 0.2,
+            )
+        })
+        .collect();
+    all.map(|t| {
+        t.iter()
+            .filter_map(|w| weights.get(w))
+            .fold((0.0, 0), |(s, n), w| (s + w, n + 1))
+    })
+    .collect()
+}
+
 /// The words of a text as numbers, in order: quick to compare, small to keep.
 pub(crate) fn marks(text: &str) -> Vec<u64> {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -278,6 +313,28 @@ pub(crate) fn against(a: &str, b: &str) -> bool {
     let (wa, wb) = (words(a), words(b));
     da.iter().any(|w| wb.contains(w) && !db.contains(w))
         || db.iter().any(|w| wa.contains(w) && !da.contains(w))
+}
+
+/// For other texts than notes.
+pub mod texts {
+    /// The words of a text as numbers, in order; small words are left out.
+    #[must_use]
+    pub fn marks(text: &str) -> Vec<u64> {
+        super::marks(text)
+    }
+    /// How well texts fit some words, and how many of them each has.
+    #[must_use]
+    pub fn scores<'a>(
+        asked: &[u64],
+        all: impl Iterator<Item = &'a [u64]> + Clone,
+    ) -> Vec<(f64, usize)> {
+        super::scores(asked, all)
+    }
+    /// What looks like a secret in a text, named and not repeated.
+    #[must_use]
+    pub fn secret(text: &str) -> Option<&'static str> {
+        super::secret(text)
+    }
 }
 
 /// Languages whose notes need not go to projects without them.

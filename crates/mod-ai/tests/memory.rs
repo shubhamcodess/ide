@@ -339,6 +339,100 @@ async fn notes_for_some_files_go_with_the_work_on_them() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_agent_finds_what_was_said_to_another_one() {
+    let t = T::new("").await;
+    set(&t.k, "ai.agents.cx.local", json!(true));
+    for (dir, other, asked, words) in [
+        (
+            &t.shop,
+            &t.bill,
+            "Why does the OrderConsumer time out after a deploy?",
+            "consumer timeout deploy",
+        ),
+        (
+            &t.bill,
+            &t.shop,
+            "Rounding of InvoiceLine: half even, decided with finance",
+            "rounding of InvoiceLine",
+        ),
+    ] {
+        let old = t.chat("gh", dir).await;
+        t.say(&old, asked).await;
+        t.say(&old, "thanks").await;
+        // One that the person wanted without memory.
+        let quiet = t.chat("gh", dir).await;
+        call(
+            &t.k,
+            "ai.chat.memory",
+            json!({ "chat": quiet, "on": false }),
+        )
+        .await;
+        t.say(&quiet, &format!("quietly: {asked}")).await;
+        // One with a model on this computer.
+        let near = t.chat("cx", dir).await;
+        t.say(&near, &format!("nearby: {asked}")).await;
+
+        let c = t.chat("cc", dir).await;
+        let (found, failed) = t.tool(&c, "past_sessions", json!({ "words": words })).await;
+        assert!(!failed && found.contains(asked), "{found}");
+        let id = old.as_str().unwrap();
+        assert!(found.contains(&format!("](session:{id}#")), "{found}");
+        assert!(
+            !found.contains("quietly") && !found.contains("nearby"),
+            "{found}"
+        );
+        // In full, with how it went on.
+        let (whole, _) = t
+            .tool(&c, "past_sessions", json!({ "session": old, "step": 1 }))
+            .await;
+        assert!(whole.contains(asked) && whole.contains("thanks"), "{whole}");
+        // Not from another project, neither by words nor by its name.
+        let there = t.chat("cc", other).await;
+        let (none, _) = t
+            .tool(&there, "past_sessions", json!({ "words": words }))
+            .await;
+        assert!(none.contains("No earlier session"), "{none}");
+        let (no, failed) = t
+            .tool(&there, "past_sessions", json!({ "session": old }))
+            .await;
+        assert!(failed && no.contains("no such session"), "{no}");
+        let (no, failed) = t
+            .tool(&quiet, "past_sessions", json!({ "words": words }))
+            .await;
+        assert!(failed && no.contains("no memory"), "{no}");
+        // The model on this computer may hear of all but the quiet one.
+        let l = t.chat("cx", dir).await;
+        let (found, _) = t.tool(&l, "past_sessions", json!({ "words": words })).await;
+        assert!(
+            found.contains("nearby") && !found.contains("quietly"),
+            "{found}"
+        );
+
+        // The person finds all of them, in every project or in one.
+        let f = call(&t.k, "ai.chat.find", json!({ "words": words })).await;
+        assert_eq!(f["found"].as_array().unwrap().len(), 3, "{f:#}");
+        let one = json!({ "words": words, "roots": [other] });
+        let f = call(&t.k, "ai.chat.find", one).await;
+        assert_eq!(f["found"], json!([]));
+    }
+    t.k.shutdown().await.unwrap();
+    // After a start it is read from the files.
+    let k = start_with(
+        t._tmp.path().canonicalize().unwrap().as_path(),
+        vec![mod_memory::MemoryModule::bundle()],
+    )
+    .await;
+    let f = call(
+        &k,
+        "ai.chat.find",
+        json!({ "words": "InvoiceLine finance" }),
+    )
+    .await;
+    assert_eq!(f["found"].as_array().unwrap().len(), 3, "{f:#}");
+    k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_rested_session_is_looked_at_once_by_a_small_model() {
     let t = T::new("[settings.memory]\nlearn_after = 0\n").await;
     let c = t.chat("gh", &t.bill).await;

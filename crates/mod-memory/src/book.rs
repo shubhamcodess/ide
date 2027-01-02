@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::note::{Note, Scope, State, days_ago, today};
 use crate::place::{Touched, Where};
-use crate::words::{against, alike, marks, names_in, whole_words};
+use crate::words::{against, alike, marks, names_in, scores, whole_words};
 
 /// As alike as this, two texts are one note.
 pub(crate) const SAME: f64 = 0.8;
@@ -553,29 +553,12 @@ impl Book {
 
     /// With how many of the words each has.
     fn rank<'a>(text: &str, among: Vec<&'a Kept>) -> Vec<(usize, &'a Kept)> {
-        let asked = marks(text);
-        let mut has: HashMap<u64, u32> = asked.iter().map(|w| (*w, 0)).collect();
-        for w in among.iter().flat_map(|k| &k.words) {
-            if let Some(n) = has.get_mut(w) {
-                *n += 1;
-            }
-        }
-        let all = f64::from(u32::try_from(among.len()).unwrap_or(u32::MAX));
-        let weights: HashMap<u64, f64> = has
-            .into_iter()
-            .filter(|(_, n)| *n > 0)
-            .map(|(w, n)| (w, (1.0 + all / (1.0 + f64::from(n))).ln() + 0.2))
-            .collect();
+        let found = scores(&marks(text), among.iter().map(|k| k.words.as_slice()));
         let mut out: Vec<(f64, usize, &Kept)> = among
             .into_iter()
-            .filter_map(|k| {
-                let (sum, n) = k
-                    .words
-                    .iter()
-                    .filter_map(|w| weights.get(w))
-                    .fold((0.0, 0), |(s, n), w| (s + w, n + 1));
-                (n > 0).then_some((sum, n, k))
-            })
+            .zip(found)
+            .filter(|(_, (_, n))| *n > 0)
+            .map(|(k, (sum, n))| (sum, n, k))
             .collect();
         out.sort_by(|a, b| {
             b.0.total_cmp(&a.0)

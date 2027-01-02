@@ -59,6 +59,9 @@ impl Memory {
             ..Self::default()
         }
     }
+    pub(crate) fn is_off(&self) -> bool {
+        self.off
+    }
     /// For a window.
     pub(crate) fn brief(&self) -> Value {
         json!({ "off": self.off, "used": self.used, "learned": self.learned })
@@ -110,12 +113,12 @@ async fn ask(ctx: &ModuleContext, command: &str, p: Value) -> Option<Value> {
 }
 
 /// Whether the model of an account runs on this computer, as the person says.
-fn on_device(ctx: &ModuleContext, agent: &str) -> bool {
+pub(crate) fn on_device(ctx: &ModuleContext, agent: &str) -> bool {
     ctx.setting(&format!("ai.agents.{agent}.local")) == Some(json!(true))
 }
 /// An account with a sign-in of its own, not kept for some places: it may be a
 /// private one in a project of work.
-fn account(ctx: &ModuleContext, agent: &str) -> Option<Value> {
+pub(crate) fn account(ctx: &ModuleContext, agent: &str) -> Option<Value> {
     Inner::agent_provider(ctx, agent)
         .ok()
         .filter(|p| p.own_sign_in && p.only_in.is_empty())

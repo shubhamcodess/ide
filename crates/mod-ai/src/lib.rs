@@ -60,6 +60,7 @@ pub mod providers;
 mod quick;
 pub mod reach;
 mod ready;
+mod recall;
 mod rest;
 mod rules;
 mod serve;

@@ -91,6 +91,8 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.cancel",
     "ai.chat.end",
     "ai.chat.list",
+    "ai.chat.find",
+    "ai.chat.said",
     "ai.chat.rules",
     "ai.hooks.list",
     "ai.hooks.try",
@@ -260,6 +262,8 @@ pub(crate) struct Inner {
     agents: Mutex<HashMap<String, Arc<Agent>>>,
     agent_start: tokio::sync::Mutex<()>,
     pub(crate) store: Arc<Store>,
+    /// What was read of earlier sessions, for a while.
+    pub(crate) recall: Arc<crate::recall::Recall>,
     getting: tokio::sync::Mutex<()>,
     /// Choices and commands of a new session, by account, folder and model.
     offers: Mutex<Option<std::collections::BTreeMap<String, Value>>>,
@@ -316,6 +320,7 @@ impl Default for AiModule {
     fn default() -> Self {
         Self {
             inner: Arc::new(Inner {
+                recall: Arc::default(),
                 teams: crate::swarm::Teams::default(),
                 ctx: OnceLock::new(),
                 copilot: tokio::sync::Mutex::new(None),
@@ -456,6 +461,17 @@ pub(crate) struct ChatStart {
     /// Logs it may read from its first words on.
     #[serde(default)]
     pub(crate) logs: Vec<Named>,
+}
+
+/// Words that were said in some session.
+#[derive(Debug, Deserialize)]
+struct FindTalks {
+    words: String,
+    /// Only those that work in one of these folders.
+    #[serde(default)]
+    roots: Vec<PathBuf>,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3732,6 +3748,24 @@ impl Module for AiModule {
                 Ok(json!({ "ended": inner.store.forget(&q.chat) }))
             }
             "ai.chat.list" => Ok(json!({ "chats": inner.store.list() })),
+            "ai.chat.find" => {
+                let q: FindTalks = params(p)?;
+                let mut of = inner.store.metas();
+                of.retain(|m| q.roots.is_empty() || m.roots.iter().any(|r| q.roots.contains(r)));
+                let most = q.limit.unwrap_or(20).clamp(1, 100);
+                let found =
+                    crate::recall::find(&inner.store, &inner.recall, of, q.words, most).await?;
+                Ok(json!({ "found": found }))
+            }
+            "ai.chat.said" => {
+                let q: StepRef = params(p)?;
+                let of = inner.store.metas().into_iter().find(|m| m.id == q.chat);
+                let of = of.ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
+                let (store, recall) = (Arc::clone(&inner.store), Arc::clone(&inner.recall));
+                let text = tokio::task::spawn_blocking(move || recall.read(&store, &of, q.n));
+                let text = text.await.map_err(|e| fail(e.to_string()))?;
+                Ok(json!({ "text": text }))
+            }
             "ai.chat.rules" => {
                 let q: ChatRef = params(p)?;
                 let told = |c: &Chat| (c.about.rules_told.clone(), c.about.agent.clone());

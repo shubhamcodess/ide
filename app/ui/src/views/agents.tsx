@@ -70,6 +70,7 @@ import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { saveText } from "../core/os";
 import { tidy } from "../core/places";
+import { goal, setGoal } from "../core/recall";
 import { panelFits, panelOpen, panelShown, shownAside } from "../core/sessionPanel";
 import { followTeams, partOf, teamOf } from "../core/swarm";
 import { copyText } from "../editor/gitActions";
@@ -466,6 +467,25 @@ function Open(props: { s: Session; at: number }) {
       },
     ),
   );
+  /** To one's words with this number. */
+  const goTo = (n: number) => {
+    setReach(n);
+    const at = list?.querySelector(`[data-pass="${n}"]`);
+    if (!list || !at) return;
+    const by = at.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    list.scrollTo({ top: list.scrollTop + by - 16 });
+    top = list.scrollTop;
+    setEnd(list.scrollHeight - top - list.clientHeight < 24);
+  };
+  /** A place that was found in this session, once its steps are here. */
+  createEffect(() => {
+    const g = goal();
+    if (g?.chat !== s().chat || !steps()?.some((x) => x.n === g.n)) return;
+    setGoal(undefined);
+    setReach(g.n);
+    // After the step to the end that comes with another session.
+    requestAnimationFrame(() => requestAnimationFrame(() => goTo(g.n)));
+  });
   /** What one says is in sight, wherever one was. */
   createEffect(
     on(
@@ -652,21 +672,7 @@ function Open(props: { s: Session; at: number }) {
         </div>
         <Show when={box()}>{(b) => <PickedBar host={b()} />}</Show>
         <Show when={agentPrefs().passes && box()}>
-          {(b) => (
-            <Passes
-              steps={steps() ?? []}
-              list={b()}
-              go={(n) => {
-                setReach(n);
-                const at = b().querySelector(`[data-pass="${n}"]`);
-                if (!at) return;
-                const by = at.getBoundingClientRect().top - b().getBoundingClientRect().top;
-                b().scrollTo({ top: b().scrollTop + by - 16 });
-                top = b().scrollTop;
-                setEnd(b().scrollHeight - top - b().clientHeight < 24);
-              }}
-            />
-          )}
+          {(b) => <Passes steps={steps() ?? []} list={b()} go={goTo} />}
         </Show>
         <Show when={!end()}>
           <button

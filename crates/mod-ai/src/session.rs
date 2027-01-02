@@ -1061,6 +1061,26 @@ impl Store {
         *kept = Some(dir);
     }
 
+    /// The file with the steps of a session.
+    pub(crate) fn steps_file(&self, id: &str) -> Option<PathBuf> {
+        Some(self.place(id)?.join("steps.jsonl"))
+    }
+    /// What is known of all sessions of the person without their steps.
+    pub(crate) fn metas(&self) -> Vec<crate::recall::Meta> {
+        lock(&self.all)
+            .values()
+            .filter(|c| !c.read_only)
+            .map(|c| crate::recall::Meta {
+                id: c.about.id.clone(),
+                title: c.about.title.clone(),
+                agent: c.about.agent.clone(),
+                roots: c.about.roots(),
+                used: c.about.used,
+                off: c.about.memory.off,
+            })
+            .collect()
+    }
+
     fn place(&self, id: &str) -> Option<PathBuf> {
         lock(&self.dir)
             .as_ref()

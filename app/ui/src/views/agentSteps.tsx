@@ -55,6 +55,7 @@ import {
 import { pastedPiece } from "../core/attach";
 import { notify } from "../core/notify";
 import { copyToClipboard, openWeb } from "../core/os";
+import { goToPlace } from "../core/recall";
 import type { DiffHandle } from "../editor/diffKit";
 import { diffLines } from "../editor/lineDiff";
 import { activeSurface } from "../editor/state";
@@ -427,6 +428,7 @@ export function Words(props: { s: Said; chat: string; whole: boolean; live?: boo
             text={props.s.text}
             open={web}
             file={(path, line, to) => void openNamed(props.chat, path, line, to)}
+            session={goToPlace}
             short
             picture={(p) => pictureOn(props.chat, p)}
             acts={(code, lang) => runActs(props.chat, props.s.n, code, lang)}

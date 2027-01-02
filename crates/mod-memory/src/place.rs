@@ -288,6 +288,17 @@ impl Where {
             .or_else(|| self.projects.first())
     }
 
+    /// Whether all that a session works in is among the projects here: what was
+    /// said in one of another project, too, is not only of this one.
+    pub(crate) fn has_all(&self, roots: &[PathBuf], orgs: &[Value]) -> bool {
+        !roots.is_empty()
+            && roots.iter().all(|r| {
+                let r = r.canonicalize().unwrap_or_else(|_| r.clone());
+                let key = project(&r, orgs).map_or_else(|| slashes(&r), |p| p.key);
+                self.projects.iter().any(|p| p.keys.contains(&key))
+            })
+    }
+
     /// Files by their project and their path in it.
     pub(crate) fn touched(&self, files: &[PathBuf]) -> Vec<Touched> {
         files

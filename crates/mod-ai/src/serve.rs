@@ -56,6 +56,7 @@ const AT_ONCE: &[&str] = &[
     "panel",
     "memory_note",
     "memory_find",
+    crate::recall::TOOL,
 ];
 
 /// What the person lets a group do unasked, in `ai.tools.<group>`.
@@ -837,6 +838,22 @@ impl Lent<'_> {
         if tool.group == crate::memory::GROUP {
             let chat = self.who.chat.as_deref();
             let chat = chat.ok_or("only a session of the IDE has memory")?;
+            if tool.name == crate::recall::TOOL {
+                let off = self.store.see(chat, |c| c.about.memory.is_off());
+                if off != Some(false) {
+                    return Err("the person wants no memory in this session".to_owned());
+                }
+                return crate::recall::tool(
+                    self.ctx,
+                    self.store,
+                    &self.inner.recall,
+                    chat,
+                    &self.who.agent,
+                    &self.who.roots,
+                    &args,
+                )
+                .await;
+            }
             return crate::memory::tool(
                 self.ctx,
                 self.store,

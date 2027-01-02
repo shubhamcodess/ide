@@ -54,6 +54,7 @@ pub const COMMANDS: &[&str] = &[
     "memory.find",
     "memory.change",
     "memory.forget",
+    "memory.borders",
     "memory.may_run",
     "memory.rest",
 ];
@@ -71,7 +72,8 @@ Check a note about the code against the code before you build on it.";
 /// How an agent adds to them, where it may.
 const HOW: &str = " If the person says \
 something that will matter in later sessions, or puts you right, keep it with memory_note, one \
-thing a note; what was wrong goes with memory_change or memory_forget. Not for notes: secrets, \
+thing a note; what was wrong goes with memory_change or memory_forget. How something was \
+solved or decided before is in past_sessions. Not for notes: secrets, \
 what the code or its files say, what is only for this task.";
 
 pub(crate) fn fail(m: impl Into<String>) -> PluginError {
@@ -195,6 +197,17 @@ struct Hear {
     quiet: bool,
 }
 
+/// Sessions of before, each with the folders it worked in.
+#[derive(Deserialize)]
+struct Borders {
+    roots: Vec<PathBuf>,
+    #[serde(default)]
+    chat: String,
+    #[serde(default)]
+    account: Option<Account>,
+    of: Vec<Vec<PathBuf>>,
+}
+
 /// A note of an agent. What the person said is checked before it comes here.
 #[derive(Deserialize)]
 struct Noted {
@@ -300,6 +313,11 @@ struct Answer {
     answer: String,
 }
 
+/// Words of texts and how well they fit, for what was said as for notes.
+pub mod texts {
+    pub use super::words::texts::*;
+}
+
 /// What a text has to be to become a note.
 pub(crate) fn fit(text: &str) -> Result<String, String> {
     let text = text.trim();
@@ -394,6 +412,56 @@ impl Inner {
         ctx.tell("memory.changed", json!({}))
     }
 
+    /// Organisations of the person. Without the module that keeps them each
+    /// owner is its own.
+    async fn orgs(ctx: &ModuleContext) -> Vec<Value> {
+        match ctx.invoke("access.list", json!({})).await {
+            Ok(v) => v["orgs"].as_array().cloned().unwrap_or_default(),
+            Err(e) => {
+                tracing::debug!(error = %e, "organisations are not known");
+                Vec::new()
+            }
+        }
+    }
+
+    /// What an agent may hear of earlier sessions: those of the projects it
+    /// works in, and with an account that may have what is of the organisation.
+    async fn borders(&self, ctx: &ModuleContext, p: Borders) -> R<Value> {
+        let at = self.at(ctx, &p.roots).await?;
+        if !on_in(ctx, &at) {
+            return Err(fail("memory is off here"));
+        }
+        let (may, asked) = self.book(ctx, |b| {
+            let before = b.beside.asks.len();
+            let may = Self::may_have(b, &at, &p.chat, p.account.as_ref(), true);
+            let asked = b.beside.asks.len() > before;
+            if asked {
+                b.keep()?;
+            }
+            Ok((may, asked))
+        })?;
+        if asked {
+            Self::changed(ctx)?;
+        }
+        let orgs = Self::orgs(ctx).await;
+        let here = tokio::task::spawn_blocking(move || {
+            let mut known: HashMap<Vec<PathBuf>, bool> = HashMap::new();
+            p.of.into_iter()
+                .map(|roots| {
+                    if let Some(k) = known.get(&roots) {
+                        return *k;
+                    }
+                    let is = at.has_all(&roots, &orgs);
+                    known.insert(roots, is);
+                    is
+                })
+                .collect::<Vec<bool>>()
+        })
+        .await
+        .map_err(|e| fail(e.to_string()))?;
+        Ok(json!({ "may": may, "here": here }))
+    }
+
     async fn at(&self, ctx: &ModuleContext, roots: &[PathBuf]) -> R<Where> {
         const MINUTE: Duration = Duration::from_secs(60);
         if let Some((_, w)) = held(&self.places)
@@ -402,14 +470,7 @@ impl Inner {
         {
             return Ok(w.clone());
         }
-        // Without the module that keeps organisations each owner is its own.
-        let orgs = match ctx.invoke("access.list", json!({})).await {
-            Ok(v) => v["orgs"].as_array().cloned().unwrap_or_default(),
-            Err(e) => {
-                tracing::debug!(error = %e, "organisations are not known");
-                Vec::new()
-            }
-        };
+        let orgs = Self::orgs(ctx).await;
         let of = roots.to_vec();
         let w = tokio::task::spawn_blocking(move || Where::of(&of, &orgs))
             .await
@@ -422,7 +483,14 @@ impl Inner {
 
     /// Whether an account of its own may have the notes of the organisation one
     /// is in. The person says so once; until then it does not get them.
-    fn may_have(b: &mut Book, at: &Where, chat: &str, a: Option<&Account>) -> bool {
+    fn may_have(
+        b: &mut Book,
+        at: &Where,
+        chat: &str,
+        a: Option<&Account>,
+        // There is something of it, notes or not.
+        there_is: bool,
+    ) -> bool {
         let (Some(a), Some(o)) = (a, at.org()) else {
             return true;
         };
@@ -430,7 +498,7 @@ impl Inner {
         if let Some(yes) = b.beside.accounts.get(&key) {
             return *yes;
         }
-        if b.of_org(at) {
+        if there_is || b.of_org(at) {
             b.ask(Ask {
                 id: 0,
                 about: About::Account,
@@ -560,7 +628,7 @@ impl Inner {
         }
         let (may, asked) = self.book(ctx, |b| {
             let before = b.beside.asks.len();
-            let may = Self::may_have(b, &at, &p.chat, p.account.as_ref());
+            let may = Self::may_have(b, &at, &p.chat, p.account.as_ref(), false);
             let asked = b.beside.asks.len() > before;
             if asked {
                 b.keep()?;
@@ -938,7 +1006,7 @@ impl Inner {
             .collect();
         let files = at.touched(&files);
         let found = self.book(ctx, |b| {
-            let may = Self::may_have(b, &at, "", p.account.as_ref());
+            let may = Self::may_have(b, &at, "", p.account.as_ref(), false);
             let told = |n: &Note| {
                 matches!(n.state, State::On | State::Asleep | State::Unsure)
                     && at.holds(n)
@@ -1358,6 +1426,7 @@ impl Module for MemoryModule {
             "memory.find" => me.find(ctx, params(p)?).await,
             "memory.change" => me.change(ctx, params(p)?).await,
             "memory.forget" => me.forget(ctx, params(p)?).await,
+            "memory.borders" => me.borders(ctx, params(p)?).await,
             "memory.may_run" => {
                 let letters = p["letters"].as_u64().unwrap_or(0);
                 let learn = on(ctx, "memory.learn", true) && on(ctx, "memory.learn_by_model", true);

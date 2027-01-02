@@ -1570,6 +1570,21 @@ pub(crate) const TOOLS: &[Tool] = &[
         ],
     ),
     tool(
+        crate::recall::TOOL,
+        MEMORY,
+        Free,
+        "Look into earlier sessions",
+        "What the person and agents of any maker said in earlier sessions of this project: how something was solved, why it was decided, what was tried. Look before you ask the person about earlier work or work it out again. Answers with places, each with a link for the person; with `session` and `step` you read one in full.",
+        &[
+            may(
+                "words",
+                "What it was about: names, libraries, an error, a few words",
+            ),
+            may("session", "To read one place: its session, as it was given"),
+            number("step", "To read one place: its step"),
+        ],
+    ),
+    tool(
         "panel",
         PANELS,
         Free,
@@ -2082,6 +2097,10 @@ mod tests {
         assert_eq!(
             says("memory_find", json!({ "words": "AssertJ" })),
             "Look into memory"
+        );
+        assert_eq!(
+            says("past_sessions", json!({ "words": "timeout" })),
+            "Look into earlier sessions"
         );
     }
 }

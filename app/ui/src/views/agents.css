@@ -2705,6 +2705,36 @@ button.say-piece:hover {
 .sessions-others ~ [role="group"] {
   margin-top: 0;
 }
+.said-row {
+  display: block;
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.said-row:hover {
+  background: var(--glass-hover);
+}
+.said-head {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 0 var(--sp-4);
+  align-items: center;
+}
+.said-text {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-inline-start: calc(14px + var(--sp-4));
+  color: var(--c-fg-2);
+  font-size: var(--fs-2);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .sessions-only {
   display: flex;
   align-items: center;
