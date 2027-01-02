@@ -27,6 +27,7 @@ import {
   showPart,
 } from "../core/statusBar";
 import { isOn } from "../core/tools";
+import { newer, setUpdateOpen, step, updateOpen } from "../core/updates";
 import { encodingLabel } from "../editor/encoding";
 import { checking, kotlinUnseen, LANGS, lspLabel, lspState, SERVERS } from "../editor/lsp";
 import {
@@ -51,10 +52,23 @@ const AgentStatus = lazy(async () => ({
 
 const About = lazy(async () => ({ default: (await import("../views/about")).About }));
 
+const UpdatePanel = lazy(async () => ({
+  default: (await import("../views/update")).UpdatePanel,
+}));
+
 const DAEMON_LABEL = {
   connected: "Connected to the local service",
   connecting: "Reconnecting to the local service",
   offline: "The local service is not running",
+};
+
+/** What the sign of a newer version says at each step. */
+const SIGN = {
+  found: "Update",
+  gets: "Downloading",
+  ready: "Restart to update",
+  puts: "Restarting",
+  failed: "Update",
 };
 
 const inFront = () => {
@@ -123,6 +137,9 @@ function more(): MenuEntry[] {
   const who = whoHere();
   return [
     { label: "About", icon: "info", command: "app.about" },
+    ...(canRestart()
+      ? [{ label: "Check for updates…", icon: "arrowDown" as const, command: "app.update" }]
+      : []),
     { label: "Reload the window", icon: "reload", command: "app.reload" },
     ...(canRestart()
       ? [{ label: "Restart…", icon: "power" as const, command: "app.restart" }]
@@ -340,6 +357,20 @@ export function StatusLine() {
             <AgentStatus />
           </Suspense>
         </Show>
+        <Show when={newer()}>
+          {(n) => (
+            <button
+              type="button"
+              class="st st-btn st-update"
+              aria-haspopup="dialog"
+              onClick={() => setUpdateOpen(true)}
+              title={`Version ${n().version} is out`}
+            >
+              <Icon name="arrowDown" size={13} />
+              {SIGN[step().at]}
+            </button>
+          )}
+        </Show>
         <Show when={barShows("keys")}>
           <button
             type="button"
@@ -378,6 +409,11 @@ export function StatusLine() {
       >
         <Icon name="info" size={14} />
       </button>
+      <Show when={updateOpen() && newer()}>
+        <Suspense>
+          <UpdatePanel at={corner} close={() => setUpdateOpen(false)} />
+        </Suspense>
+      </Show>
       <Show when={aboutOpen()}>
         <Suspense>
           <About at={corner} close={() => setAboutOpen(false)} />

@@ -11,12 +11,14 @@
 //! Workspace overrides slot in between 3 and 4 once workspaces exist
 //! (Phase 1). Keys are dotted paths such as `supervisor.idle_tick_ms`.
 
+mod keep;
 mod paths;
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub use keep::before_update;
 pub use paths::{NoDataDir, Paths};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};

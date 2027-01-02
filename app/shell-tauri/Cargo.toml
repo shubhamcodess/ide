@@ -19,13 +19,20 @@ embedded-ui = ["tauri/custom-protocol"]
 
 [dependencies]
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+base64.workspace = true
 core-product.workspace = true
 core-settings.workspace = true
+rfd = { version = "0.17", default-features = false }
+semver = "1"
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "zip"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [build-dependencies]
 core-product.workspace = true

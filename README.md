@@ -179,6 +179,16 @@ cold-start time. Checks: `npm run typecheck`, `npm run lint`, `npm test` (unit),
 `docs/ui.md`; tokens in `app/ui/src/kit/tokens.css`; theme formula in
 `app/ui/src/kit/theme.ts` (ADR-0032).
 
+### Packages and updates (ADR-0146)
+
+`node app/shell-tauri/release.mjs --notes <file>` makes the packages of the system it runs on
+(DMG, Windows installer or AppImage) and signs them, into `target/packages/<version>`. It needs
+`UPDATE_ADDRESS` and `UPDATE_KEY` in `core-product`, and the private key by
+`TAURI_SIGNING_PRIVATE_KEY_PATH` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. With the files of
+each system in that folder, `--list <address of the files> --channel stable|beta` writes the
+list that installed apps read. The key is made once by
+`app/ui/node_modules/.bin/tauri signer generate -w <file>` and never kept in this repository.
+
 ## Platform notes
 
 Linux is tested. macOS and Windows code paths compile in CI, but

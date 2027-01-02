@@ -104,6 +104,7 @@ import { SkillsPage } from "./skillsPage";
 import { TemplatesPage } from "./templatesPage";
 import { ToolsPage } from "./toolsPage";
 import { TypesPage } from "./typesPage";
+import { updateRows } from "./updateRows";
 import { VoicePage } from "./voicePage";
 
 type Tree = Record<string, unknown>;
@@ -733,6 +734,7 @@ export function Settings() {
         />
       ),
     },
+    ...updateRows({ effective, locked: isLocked, saved: () => void refetch() }),
     {
       key: "localhistory.enabled",
       section: "Local history",

@@ -2121,15 +2121,6 @@ button.say-piece:hover {
 }
 
 /* ---- What is used of a plan, and of a memory */
-.popover {
-  position: fixed;
-  z-index: 61;
-  max-width: calc(100vw - 16px);
-  max-height: 60vh;
-  padding: var(--sp-2) var(--sp-5);
-  overflow: auto;
-  outline: none;
-}
 .plan-tabs {
   display: flex;
   gap: var(--sp-5);

@@ -387,6 +387,16 @@ kbd {
   border-radius: var(--radius);
   box-shadow: var(--shadow-overlay);
 }
+/* kit/Popover.tsx: with the start, as any part of the window may open one. */
+.popover {
+  position: fixed;
+  z-index: 61;
+  max-width: calc(100vw - 16px);
+  max-height: 60vh;
+  padding: var(--sp-2) var(--sp-5);
+  overflow: auto;
+  outline: none;
+}
 .segmented {
   min-width: 0;
   margin: 0;

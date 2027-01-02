@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 mod frame;
 mod menus;
+mod updates;
 
 use core_settings::Paths;
 use serde_json::{Value, json};
@@ -445,6 +446,8 @@ fn run() -> Result<(), String> {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Got::default())
         .manage(Clip::default())
         .manage(Chosen::default())
         .invoke_handler(tauri::generate_handler![
@@ -460,7 +463,10 @@ fn run() -> Result<(), String> {
             choose_place,
             keep_file,
             show_file,
-            set_menus
+            set_menus,
+            updates::update_look,
+            updates::update_get,
+            updates::update_put
         ])
         .on_menu_event(|app, e| {
             let _ = app.emit("menu", e.id().as_ref());
@@ -498,11 +504,29 @@ fn run() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// What to do when the app does not start, as after an update that went wrong.
+fn no_start(why: &str, site: &str) -> String {
+    let more = if site.is_empty() {
+        String::new()
+    } else {
+        format!(" If it happens again, earlier versions are at {site}.")
+    };
+    format!(
+        "Open it again in a moment. Your settings and projects are kept.{more}\n\nWhat went wrong: {why}"
+    )
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{}: {e}", core_product::DISPLAY_NAME);
+            // An installed app has no terminal to say it in.
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title(format!("{} did not start", core_product::DISPLAY_NAME))
+                .set_description(no_start(&e, core_product::WEBSITE))
+                .show();
             ExitCode::FAILURE
         }
     }

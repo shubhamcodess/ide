@@ -21,6 +21,7 @@ import { loadMarks } from "./core/marks";
 import { loadPrefs } from "./core/prefs";
 import { connect, discover, noDaemon, status } from "./core/rpc";
 import { loadTrust } from "./core/trust";
+import { watchUpdates } from "./core/updates";
 import { hearErrors } from "./core/windowErrors";
 import { watchWork } from "./core/workNews";
 import { applyTheme, loadAppearance } from "./kit/theme";
@@ -38,6 +39,7 @@ createRoot(() =>
       void loadMarks();
       watchIndexing();
       watchJobs();
+      watchUpdates();
     }
   }),
 );

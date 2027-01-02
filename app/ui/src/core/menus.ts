@@ -513,6 +513,7 @@ export const MENUS: { label: string; rows: Row[] }[] = [
       ["ui.open.start", "Set up"],
       "-",
       ["app.about", "About"],
+      ["app.update", "Check for updates…"],
       ["app.reload", "Reload the window"],
       ["app.restart", "Restart"],
       "-",

@@ -21,13 +21,22 @@ export function Popover(props: {
     box.style.left = `${Math.max(8, left)}px`;
     box.style.top = `${Math.max(8, top)}px`;
   };
+  // Heard everywhere: the button one pressed in it may be gone, and the focus with it.
+  const key = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  };
   onMount(() => {
     place();
+    document.addEventListener("keydown", key);
     box.focus({ preventScroll: true });
     const watch = new ResizeObserver(place);
     watch.observe(box);
     window.addEventListener("resize", place);
     onCleanup(() => {
+      document.removeEventListener("keydown", key);
       watch.disconnect();
       window.removeEventListener("resize", place);
     });
@@ -46,11 +55,6 @@ export function Popover(props: {
         tabIndex={-1}
         ref={box}
         style={{ width: `${props.width}px` }}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape") return;
-          e.stopPropagation();
-          close();
-        }}
       >
         {props.children}
       </div>

@@ -20,6 +20,7 @@ export const SECTIONS: { group: string; items: string[] }[] = [
     ],
   },
   { group: "Work", items: ["Accounts", "Git", "Local history", "Security"] },
+  { group: "The app", items: ["Updates"] },
   { group: "All", items: ["Advanced", "Company policy"] },
 ];
 

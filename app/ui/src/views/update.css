@@ -1,0 +1,58 @@
+.update {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+}
+.update h3,
+.update p {
+  margin: 0;
+}
+.update h3 {
+  font-size: var(--fs-3);
+}
+.update-notes {
+  max-height: 260px;
+  overflow: auto;
+  user-select: text;
+}
+.update-gets {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.update-gets progress {
+  flex: 1;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--c-control);
+  accent-color: var(--c-accent);
+  appearance: none;
+}
+.update-gets progress::-webkit-progress-bar {
+  border-radius: 2px;
+  background: var(--c-control);
+}
+.update-gets progress::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--c-accent);
+}
+.update-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 28px;
+}
+.update-foot .num {
+  margin-left: auto;
+}
+.update-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.update-notes .doc {
+  padding: 0;
+  font-size: var(--fs-2);
+}

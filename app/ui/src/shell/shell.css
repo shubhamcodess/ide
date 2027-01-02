@@ -947,6 +947,9 @@ body.dragging {
   color: var(--c-fg-2);
   font-size: var(--fs-2);
 }
+.st-update {
+  color: var(--c-accent);
+}
 /* The corner under Settings: always there, always at the same place. */
 .st-corner {
   display: grid;

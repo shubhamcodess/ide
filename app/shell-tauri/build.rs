@@ -19,7 +19,17 @@ fn main() {
                 "csp": "default-src 'self'; connect-src 'self' ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:"
             }
         },
-        "bundle": { "active": false, "icon": ["icons/icon.png"] }
+        // `release.mjs` switches packaging on and adds the daemon.
+        "bundle": { "active": false, "icon": ["icons/icon.png"] },
+        // `endpoints` stays empty: `src/updates.rs` makes the address of the channel.
+        "plugins": { "updater": {
+            "endpoints": [],
+            "requireSignedVersion": true,
+            "address": core_product::UPDATE_ADDRESS,
+            "pubkey": core_product::UPDATE_KEY,
+            "spare": core_product::UPDATE_KEY_SPARE,
+            "page": core_product::WEBSITE
+        } }
     });
     let text = serde_json::to_string_pretty(&conf).unwrap_or_default();
     let path = Path::new("tauri.conf.json");

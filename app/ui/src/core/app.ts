@@ -34,8 +34,8 @@ export const infoRows = (i: AppInfo): [string, string][] => [
   ["Local service", `Process ${i.pid}`],
 ];
 
-const unsaved = () => Object.keys(dirtyFiles).filter((f) => dirtyFiles[f]);
-async function saveAll() {
+export const unsaved = () => Object.keys(dirtyFiles).filter((f) => dirtyFiles[f]);
+export async function saveAll() {
   for (const f of unsaved()) await saveBeforeMove(f);
 }
 

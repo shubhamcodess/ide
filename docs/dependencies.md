@@ -100,6 +100,7 @@ Compressed sizes are what ships in the production build (gzip). Dev-only package
 | vitest (dev) | unit tests of the UI's pure helpers (`npm test`) | MIT | — |
 | jsdom (dev) | browser globals for those tests | MIT | — |
 | @playwright/test (dev) | end-to-end smoke tests against browser mode (`npm run e2e`; downloads Chromium once) | Apache-2.0 | — |
+| @tauri-apps/cli 2.13 (dev) | packages the app and signs updates (`app/shell-tauri/release.mjs`); not shipped | MIT/Apache-2.0 | — |
 
 Drawings taken over, not a package: the marks of Claude, OpenAI (Codex) and GitHub Copilot in
 `src/kit/agentMarks.tsx`, from `microsoft/vscode-codicons` (CC BY 4.0). The marks are trademarks of
@@ -113,6 +114,9 @@ their owners and only name their programs; their terms are to be read before a r
 | arboard 3 (without pictures) | copying and pasting text through the system clipboard (OS function only, D-172) | MIT/Apache-2.0 |
 | tauri-build 2 (build) | generates the shell's context from `tauri.conf.json`, itself written from `core-product` | MIT/Apache-2.0 |
 | tauri-plugin-dialog 2 | native folder picker (OS function only, D-093) | MIT/Apache-2.0 |
+| tauri-plugin-updater 2.14 (native-tls, zip) | gets, checks and puts in place a new version of the app (ADR-0146); brings minisign-verify (MIT), osakit and objc2-osa-kit (macOS, asks for the administrator where the app's folder needs one), hyper-tls, tokio-native-tls, xattr | MIT/Apache-2.0 |
+| rfd 0.17 | says in a window of the system why the app did not start; already there through tauri-plugin-dialog | MIT |
+| base64, semver (in the shell) | the number of the key in a signature, and which of two versions is newer; already in the workspace | MIT/Apache-2.0 |
 | serde 1 | reads the description of the menus that the page sends (D-250); in the lock file already | MIT/Apache-2.0 |
 | tauri-plugin-single-instance 2 | a second launch focuses the running window (§24.2) | MIT/Apache-2.0 |
 

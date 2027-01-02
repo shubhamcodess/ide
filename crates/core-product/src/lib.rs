@@ -24,6 +24,20 @@ pub const BUNDLE_ID: &str = "dev.local.ide";
 /// trailing underscore. `env_var("HOME")` gives `IDE_HOME`.
 pub const ENV_PREFIX: &str = "IDE";
 
+/// The website, where every version can be had by hand. Empty until there is one.
+pub const WEBSITE: &str = "";
+
+/// Where the lists of versions are (`stable.json`, `beta.json`), without a
+/// slash at the end. Empty: this build looks for no updates.
+pub const UPDATE_ADDRESS: &str = "";
+
+/// The public key updates must be signed with, as `tauri signer generate`
+/// writes it. Its private half is the product owner's and never in here.
+pub const UPDATE_KEY: &str = "";
+
+/// A second public key that counts too, for the day the first has to change.
+pub const UPDATE_KEY_SPARE: &str = "";
+
 /// Product version, taken from the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

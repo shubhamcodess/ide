@@ -7,6 +7,7 @@ import { setShowJobs } from "./background";
 import { gitHere } from "./gitNews";
 import { openGitTab } from "./gitTab";
 import { setAboutOpen } from "./statusBar";
+import { lookForUpdate } from "./updates";
 
 /**
  * Command registry. Every action is a command with a stable id; buttons,
@@ -1319,6 +1320,12 @@ export function commands(): Command[] {
       title: "About: version and system",
       category: "Help",
       run: () => setAboutOpen(true),
+    },
+    {
+      id: "app.update",
+      title: "Check for updates",
+      category: "Help",
+      run: () => void lookForUpdate(true),
     },
     {
       id: "app.restart",

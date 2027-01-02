@@ -4,3 +4,6 @@
 
 # Local development daemon home (app/ui dev server reads its run/api.json)
 .dev-home/
+
+# The daemon, copied beside the shell while it is packaged
+/app/shell-tauri/binaries/

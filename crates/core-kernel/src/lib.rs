@@ -597,6 +597,16 @@ impl Kernel {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
 
+        // A copy that cannot be made is no reason not to start.
+        match core_settings::before_update(&paths, core_product::VERSION) {
+            Ok(Some(at)) => {
+                tracing::info!(at = %at.display(), "settings copied before this version")
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, "settings could not be copied before this version")
+            }
+        }
         let settings = Settings::load(&paths.settings, default_settings())?;
 
         let (ledger, state, sync) = {
