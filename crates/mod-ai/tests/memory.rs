@@ -433,6 +433,121 @@ async fn an_agent_finds_what_was_said_to_another_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_note_is_put_into_the_repository_by_hand() {
+    let t = T::new("").await;
+    let put = async |n: Value| call(&t.k, "memory.put", n).await["id"].clone();
+    let agents = "# Shop\n\n## Tests\n\n* JUnit 5\n\n## Style\n\nTabs.\n";
+    for (dir, other, project, text, files, line) in [
+        (
+            &t.shop,
+            &t.bill,
+            "github.com/acme/shop",
+            "Tests use AssertJ",
+            "*Test.java",
+            "For `*Test.java`: Tests use AssertJ",
+        ),
+        (
+            &t.bill,
+            &t.shop,
+            "github.com/acme/billing",
+            "Tests use Kotest matchers",
+            "*Test.kt",
+            "For `*Test.kt`: Tests use Kotest matchers",
+        ),
+    ] {
+        write(dir, "AGENTS.md", agents);
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-qm", "begin"]);
+        let id = put(
+            json!({ "text": text, "scope": "project", "project": project,
+                             "organisation": "github.com/acme", "kind": "code" }),
+        )
+        .await;
+        let c = t.chat("gh", dir).await;
+        t.say(&c, "how are tests written here?").await;
+        assert!(t.sent().contains(text), "{}", t.sent());
+        put(json!({ "id": id, "files": [files] })).await;
+
+        // First it is only shown, below the heading it fits.
+        let q = json!({ "id": id, "root": dir });
+        let v = call(&t.k, "memory.share", q).await;
+        assert_eq!((&v["heading"], &v["line"]), (&json!("Tests"), &json!(line)));
+        assert_eq!(v["headings"], json!(["Tests", "Style"]));
+        let want = agents.replace("* JUnit 5\n", &format!("* JUnit 5\n* {line}\n"));
+        assert_eq!(v["after"], json!(want));
+        let now = || std::fs::read_to_string(dir.join("AGENTS.md")).unwrap();
+        assert_eq!(now(), agents);
+        // Somebody changed the file since it was shown.
+        let was =
+            |w: &str| json!({ "id": id, "root": dir, "heading": "Tests", "line": line, "was": w });
+        let no = err(&t.k, "memory.share", was("older")).await;
+        assert!(no.contains("changed meanwhile"), "{no}");
+        assert_eq!(now(), agents);
+
+        call(&t.k, "memory.share", was(agents)).await;
+        assert_eq!(now(), want);
+        // A change like any other: neither staged nor committed.
+        assert_eq!(
+            git(dir, &["status", "--porcelain"]).trim_end(),
+            " M AGENTS.md"
+        );
+        let of = async || t.notes().await.into_iter().find(|n| n["id"] == id).unwrap();
+        assert_eq!(of().await["shared"][0]["name"], "AGENTS.md");
+        let no = err(&t.k, "memory.share", was(&want)).await;
+        assert!(no.contains("already"), "{no}");
+
+        // The file tells it now, so the note is not told a second time.
+        put(json!({ "id": id, "files": [] })).await;
+        let c = t.chat("cx", dir).await;
+        t.say(&c, "how are tests written here?").await;
+        assert!(!t.sent().contains(&format!("[{}]", id.as_str().unwrap())));
+        // Taken back, the note speaks again.
+        git(dir, &["checkout", "-q", "AGENTS.md"]);
+        assert_eq!(of().await["shared"], json!([]));
+        let c = t.chat("cx", dir).await;
+        t.say(&c, "how are tests written here?").await;
+        assert!(t.sent().contains(text), "{}", t.sent());
+
+        // Not for the team: of another project, about the person, a secret.
+        let q = json!({ "id": id, "root": other });
+        let no = err(&t.k, "memory.share", q).await;
+        assert!(no.contains("another project"), "{no}");
+        let me = put(
+            json!({ "text": format!("I like short answers in {project}"),
+                             "scope": "everywhere", "kind": "me" }),
+        )
+        .await;
+        let no = err(&t.k, "memory.share", json!({ "id": me, "root": dir })).await;
+        assert!(no.contains("about you"), "{no}");
+        let made_up = ["password: hunter", "2hunter", "2x"].concat();
+        let q = json!({ "id": id, "root": dir, "line": made_up });
+        let no = err(&t.k, "memory.share", q).await;
+        assert!(no.contains("secret"), "{no}");
+    }
+    // A project with a file of one maker only keeps that one: a new AGENTS.md
+    // would take its place.
+    std::fs::remove_file(t.shop.join("AGENTS.md")).unwrap();
+    let id = put(
+        json!({ "text": "Amounts are cents in a long", "scope": "everywhere",
+                         "kind": "project" }),
+    )
+    .await;
+    let q = json!({ "id": id, "root": t.shop });
+    let v = call(&t.k, "memory.share", q.clone()).await;
+    assert_eq!(
+        (&v["name"], &v["after"]),
+        (
+            &json!("AGENTS.md"),
+            &json!("## Decisions\n\n- Amounts are cents in a long\n")
+        )
+    );
+    write(&t.shop, "CLAUDE.md", "# Shop\n");
+    let v = call(&t.k, "memory.share", q).await;
+    assert_eq!(v["name"], "CLAUDE.md");
+    t.k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_session_goes_on_with_another_agent() {
     // One account is kept for another owner's projects.
     let t =

@@ -31,6 +31,7 @@ import {
 } from "../core/memory";
 import { openContextMenu } from "../core/menu";
 import { showFile } from "../core/os";
+import { lastPart } from "../core/places";
 import { globsOf } from "../core/rules";
 import { has } from "../core/wild";
 import { Icon } from "../kit/icons";
@@ -44,9 +45,12 @@ import {
   noteMenu,
   setToBring,
   setToChange,
+  setToShare,
   toBring,
   toChange,
+  toShare,
 } from "./memoryParts";
+import { ForTeam } from "./memoryTeam";
 import { Thing, ThingGroup, Things } from "./things";
 import "./agents.css";
 import "./toolsPage.css";
@@ -70,7 +74,12 @@ const GROUPS: [Group, string, string][] = [
   ["asleep", "Asleep", "Not used for 90 days, or put aside. Found when an agent looks for them."],
   ["wrong", "Wrong", "Never told, and never noted again."],
 ];
-type Shown = { way: "list" } | { way: "note"; note: Note } | { way: "bring" } | { way: "out" };
+type Shown =
+  | { way: "list" }
+  | { way: "note"; note: Note }
+  | { way: "bring" }
+  | { way: "out" }
+  | { way: "team"; note: Note };
 
 export function AgentMemory() {
   const [shown, setShown] = createSignal<Shown>({ way: "list" });
@@ -96,6 +105,12 @@ export function AgentMemory() {
     if (!n) return;
     setToChange(undefined);
     setShown({ way: "note", note: n });
+  });
+  createEffect(() => {
+    const n = notes()?.find((x) => x.id === toShare());
+    if (!n) return;
+    setToShare(undefined);
+    setShown({ way: "team", note: n });
   });
   createEffect(() => {
     if (!toBring()) return;
@@ -163,6 +178,7 @@ export function AgentMemory() {
         kindWord(n().kind),
         fromWord(n()),
         n().local ? "only models on this computer" : "",
+        ...(n().shared ?? []).map((x) => `in ${x.name} of ${lastPart(x.root)}`),
         n().used ? `used ${n().used}` : "",
       ]
         .filter(Boolean)
@@ -240,6 +256,8 @@ export function AgentMemory() {
             {(s) =>
               s.way === "note" ? (
                 <Edit of={s.note} done={list} />
+              ) : s.way === "team" ? (
+                <ForTeam of={s.note} done={list} />
               ) : s.way === "bring" ? (
                 <Bring done={list} />
               ) : (

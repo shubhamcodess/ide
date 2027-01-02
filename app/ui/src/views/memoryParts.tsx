@@ -11,6 +11,7 @@ import {
   fromWord,
   type Note,
   notes,
+  notForTeam,
   placeWord,
   putNote,
   quietly,
@@ -132,6 +133,14 @@ export const noteMenu = (n: Note, change: () => void): MenuEntry[] => [
       ]
     : []),
   {
+    label: "Put it into the project, for the team…",
+    icon: "team",
+    about: "A line in its AGENTS.md, as a change you review",
+    disabled: !!notForTeam(n),
+    reason: notForTeam(n),
+    run: () => shareWithTeam(n.id),
+  },
+  {
     label: "Only for models on this computer",
     checked: n.local,
     run: () => void quietly(putNote({ id: n.id, local: !n.local })),
@@ -147,6 +156,12 @@ export const noteMenu = (n: Note, change: () => void): MenuEntry[] => [
 ];
 /** The note that the page opens next. */
 export const [toChange, setToChange] = createSignal<string>();
+/** The note that the page shows as a line for the team next. */
+export const [toShare, setToShare] = createSignal<string>();
+const shareWithTeam = (id: string) => {
+  setToShare(id);
+  openPage("memory");
+};
 /** The page begins with bringing notes along. */
 export const [toBring, setToBring] = createSignal(false);
 export const bringNotes = () => {

@@ -9,6 +9,7 @@ mod code;
 mod note;
 mod out;
 mod place;
+mod share;
 mod words;
 
 use std::collections::{HashMap, HashSet};
@@ -37,6 +38,7 @@ pub const COMMANDS: &[&str] = &[
     "memory.where",
     "memory.check",
     "memory.put",
+    "memory.share",
     "memory.drop",
     "memory.back",
     "memory.answer",
@@ -525,6 +527,14 @@ impl Inner {
         /// A note that is set aside makes room for another one, so often.
         const ROUNDS: usize = 6;
         let mut c = Chosen::default();
+        // What the file of the project tells every agent is not told twice.
+        let shared: Vec<String> = match p.roots.first() {
+            Some(root) if on(ctx, "ai.instructions.from_projects", true) => self
+                .book(ctx, |b| Ok(b.beside.shared.clone()))
+                .map(|all| share::told_by_file(&all, root))?,
+            _ => Vec::new(),
+        };
+        c.aside.extend(shared.iter().cloned());
         let files = self.files_at_hand(ctx, at, &p.files, &p.text).await?;
         let mut looked: HashSet<String> = HashSet::new();
         for round in 0..=ROUNDS {
@@ -594,6 +604,11 @@ impl Inner {
             had.extend(c.fit.iter().map(|n| n.id.clone()));
             Ok(b.waits(&to, &had))
         })?;
+        for id in &shared {
+            if c.away.get(id).is_none_or(|a| !a.is_aside()) {
+                c.aside.remove(id);
+            }
+        }
         Ok(c)
     }
 
@@ -1139,6 +1154,11 @@ impl Inner {
                     let mut v = json!(n);
                     v["used"] = json!(b.last_used(&n.id));
                     v["before"] = json!(b.has_before(&n.id));
+                    let shared = b.beside.shared.get(&n.id).into_iter().flatten();
+                    v["shared"] = shared
+                        .filter(|s| share::stands(s))
+                        .map(|s| json!({ "root": s.root, "name": s.name }))
+                        .collect();
                     let away = b.all_away(&n.id);
                     v["aside"] = json!(away.iter().any(|(_, a)| a.is_aside()));
                     v["gone"] = away
@@ -1242,6 +1262,47 @@ impl Inner {
         Ok(json!({ "id": id }))
     }
 
+    /// A note for the team: how the file of the project would be, and with the
+    /// person's yes the line is written. Nothing is committed.
+    async fn share(&self, ctx: &ModuleContext, p: share::Share) -> R<Value> {
+        let at = self.at(ctx, std::slice::from_ref(&p.root)).await?;
+        let n = self.book(ctx, |b| {
+            let n = b.get(&p.id).cloned();
+            n.ok_or_else(|| fail("this note is gone"))
+        })?;
+        if let Some(why) = share::no(&n, &at) {
+            return Err(fail(format!("This note is not for the team: {why}")));
+        }
+        let line = fit(&p.line.unwrap_or_else(|| share::line_of(&n))).map_err(fail)?;
+        let heading = match p.heading {
+            Some(h) => h,
+            None => {
+                let first = share::heading_of(&n);
+                let v = share::ask(ctx, &p.root, first, &line, None).await?;
+                let there: Vec<String> =
+                    serde_json::from_value(v["headings"].clone()).unwrap_or_default();
+                share::fits(&n, &there).unwrap_or_else(|| first.to_owned())
+            }
+        };
+        let mut v = share::ask(ctx, &p.root, &heading, &line, p.was.as_deref()).await?;
+        if p.was.is_some() {
+            let word = |k: &str| v[k].as_str().unwrap_or_default().to_owned();
+            let s = share::Shared {
+                root: p.root,
+                name: word("name"),
+                line: word("line"),
+            };
+            self.book(ctx, |b| {
+                share::add(&mut b.beside.shared, &p.id, s);
+                Ok(b.keep()?)
+            })?;
+            Self::changed(ctx)?;
+        }
+        v["heading"] = json!(heading);
+        v["new"] = json!(share::heading_of(&n));
+        Ok(v)
+    }
+
     fn answer(&self, ctx: &ModuleContext, p: &Answer) -> R<Value> {
         self.book(ctx, |b| {
             let Some(i) = b.beside.asks.iter().position(|a| a.id == p.id) else {
@@ -1342,6 +1403,8 @@ impl Module for MemoryModule {
                     "git.file",
                     "git.history",
                     "git.show",
+                    // A note for the team, at the person's word.
+                    "ai.rules.line",
                 ]),
             },
             contributes: plugin_sdk::Contributes {
@@ -1360,6 +1423,7 @@ impl Module for MemoryModule {
             "memory.where" => Ok(me.at(ctx, &params::<Roots>(p)?.roots).await?.told()),
             "memory.check" => me.check_all(ctx, &params::<Roots>(p)?.roots).await,
             "memory.put" => me.put(ctx, params(p)?),
+            "memory.share" => me.share(ctx, params(p)?).await,
             "memory.drop" => {
                 let ids = params::<Ids>(p)?.ids;
                 me.book(ctx, |b| {

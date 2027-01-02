@@ -44,6 +44,21 @@ export interface Note {
   gone?: Gone[];
   /** All that it is about is gone somewhere: no agent is told it there. */
   aside?: boolean;
+  /** Where its words stand in a file of a project, for the team (D-460). */
+  shared?: { root: string; name: string }[];
+}
+/** How the file of a project would be with a note in it. */
+export interface Share {
+  /** `AGENTS.md`, or the one that the project has in its place. */
+  name: string;
+  path: string;
+  heading: string;
+  /** What a section for notes of this kind is called. */
+  new: string;
+  headings: string[];
+  line: string;
+  before: string;
+  after: string;
 }
 export interface Gone {
   folder: string;
@@ -76,7 +91,12 @@ export interface Stands {
 }
 /** Where one is, as the notes name it. */
 export interface Here {
-  projects: { key: string; name: string; org: { key: string; name: string } | null }[];
+  projects: {
+    key: string;
+    name: string;
+    root?: string;
+    org: { key: string; name: string } | null;
+  }[];
   organisation: { key: string; name: string } | null;
 }
 export interface Source {
@@ -183,6 +203,30 @@ const did = async (command: string, p: object) => {
 export const putNote = (n: Partial<Note>) => did("memory.put", n);
 export const dropNotes = (ids: string[]) => did("memory.drop", { ids });
 export const backTo = (id: string) => did("memory.back", { ids: [id] });
+/** Shows it only; with `was`, the file as it was shown, the line is written. */
+export const shareNote = (q: {
+  id: string;
+  root: string;
+  heading?: string;
+  line?: string;
+  was?: string;
+}) => call<Share>("memory.share", q);
+/** Projects that are open here and may have the note, by their folders. */
+export function teamsFor(n: Note): { root: string; name: string }[] {
+  return (here()?.projects ?? []).flatMap((p) => {
+    const may =
+      n.scope === "everywhere" ||
+      (n.scope === "project" ? p.key === n.project : p.org?.key === n.organisation);
+    return may && p.root ? [{ root: p.root, name: p.name }] : [];
+  });
+}
+/** Why a note is not one for the team; nothing where it is. */
+export function notForTeam(n: Note) {
+  if (n.kind === "me") return "It is about you";
+  if (n.local) return "It is only for models on this computer";
+  if (n.state !== "on") return "Keep it first";
+  return teamsFor(n).length ? undefined : "Its project is not open here";
+}
 export const answerAsk = (id: number, answer: string) => did("memory.answer", { id, answer });
 export const forgetAll = () => did("memory.forget_all", {});
 /** Whether a session gets and keeps notes. */

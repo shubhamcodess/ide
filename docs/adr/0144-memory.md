@@ -74,6 +74,15 @@ followed in another; and notes that are believed without a look at the code.
   words into one (looked at every 0.4 s while there is such a note). The card says for which
   files there are notes, so that an agent can ask (`memory_find` with `files`). It makes a note
   narrower only: how wide it counts is decided as for every other.
+- **For the team** (added 2027-01-02, D-460). By hand only: *Put it into the project, for the
+  team…* on a note shows the file as it would be, with the line to change and the heading it
+  goes below; the person puts it in, and it is a change of the working copy, neither staged nor
+  committed. The file is the one of the project that all agents are told: `AGENTS.md`, or the one
+  it has in its place, as a new `AGENTS.md` beside a lone `CLAUDE.md` would be told instead of it.
+  Everything else in it stays letter by letter, and it is not written when it changed since it
+  was shown. Not for notes about the person, for models on this computer, not kept yet, or of
+  another project or organisation. While the line stands in the file of the folder a session works
+  in, the note is not told a second time; on a branch without it, or once it is taken back, it is.
 - **Tools** `memory_note`, `memory_find`, `memory_change`, `memory_forget`. The activity log
   says that one was used, never with words of a note: a log cannot forget.
 - **Learning.** A correction the person types twice, alike, is a note. A session with a
@@ -98,12 +107,13 @@ Against U7o as it was: one question may be asked (it said none); a note that cla
 ## Consequences
 
 - Measured here with 5,000 notes (release): 0.1 s to read all at the first use, 1 ms to find
-  those for a message, 1.5 ms at most, about 4 MB, tidying 0.5 s.
+  those for a message, 1.5 ms at most, about 4 MB, tidying 0.5 s. With names of the code in all
+  of them: 1.8 ms, 3.5 ms at most, 4.7 MB, 0.8 s.
 - Notes that are sent go to the maker of the agent, like the message. One can be kept for
   models on this computer; an account has to be marked as one (`ai.agents.<id>.local`).
 - A program with the rights of the person can read and write the files, as all of theirs.
 - Forgetting deletes the note and its older words, not what was said in a session.
 - Corrections are known by how they begin ("No, …", "I said …", "don't …, use …"), in English
   and a few words of Hindi; others are left to the agent and the look afterwards.
-- Left for part 4: going on with another agent, notes of work, whether memory helps, counted.
-  Left open: signs from Git, tests and the editor.
+- Past sessions and going on with another agent came on 2027-01-02 (ADR-0145). Left for part 4:
+  whether memory helps, counted. Left open: signs from Git, tests and the editor.

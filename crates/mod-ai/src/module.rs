@@ -104,6 +104,7 @@ pub const COMMANDS: &[&str] = &[
     "ai.rules.list",
     "ai.rules.save",
     "ai.rules.remove",
+    "ai.rules.line",
     "ai.plugins.fetch",
     "ai.plugins.list",
     "ai.plugins.read",

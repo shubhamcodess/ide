@@ -164,6 +164,8 @@ pub(crate) struct Beside {
     used: BTreeMap<String, String>,
     /// What the code has not any more, by note and folder.
     gone: BTreeMap<String, BTreeMap<String, Away>>,
+    /// Lines that came of a note, in the files of projects.
+    pub(crate) shared: crate::share::All,
     /// The day it was tidied last, and what came of it.
     tidied: String,
     pub(crate) joined: u32,
@@ -394,6 +396,7 @@ impl Book {
         let b = &mut self.beside;
         b.used.remove(id);
         b.gone.remove(id);
+        b.shared.remove(id);
         b.was_asked.retain(|x| x != id);
         for a in &mut b.asks {
             a.notes.retain(|x| x != id);

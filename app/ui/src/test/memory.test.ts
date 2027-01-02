@@ -1,6 +1,6 @@
 import { createComponent } from "solid-js";
 import { render } from "solid-js/web";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ask, Item, Note } from "../core/memory";
 
 /** Memory that is made up: the daemon's answers, as `mod-memory` gives them. */
@@ -16,6 +16,7 @@ const d = vi.hoisted(() => ({
   notes: [] as unknown[],
   asks: [] as unknown[],
   items: [] as unknown[],
+  share: (_: Record<string, unknown>): unknown => ({}),
 }));
 vi.mock("../core/rpc", async (real) => ({
   ...((await real()) as object),
@@ -29,7 +30,14 @@ vi.mock("../core/rpc", async (real) => ({
         ...{ slept: 0, today: { asked: 1, runs: 0, letters: 0 } },
       }),
       "memory.where": () => ({
-        projects: [{ key: shop, name: "shop", org: { key: "github.com/acme", name: "acme" } }],
+        projects: [
+          {
+            key: shop,
+            name: "shop",
+            root: "/w/shop",
+            org: { key: "github.com/acme", name: "acme" },
+          },
+        ],
         organisation: { key: "github.com/acme", name: "acme" },
       }),
       "memory.found": () => ({
@@ -43,6 +51,7 @@ vi.mock("../core/rpc", async (real) => ({
           },
         ],
       }),
+      "memory.share": () => d.share(p),
       "memory.look": () => ({ items: d.items }),
       "memory.take": () => ({ ids: ["x"], left: [] }),
       "memory.out": () => ({ text: "## Everywhere", left: 1 }),
@@ -67,7 +76,7 @@ async function mount(what: () => Promise<unknown>) {
   end = render(() => createComponent(C, {}), root);
   await rest();
 }
-const rest = () => new Promise((r) => setTimeout(r, 20));
+const rest = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const page = () => mount(() => import("../views/agentMemory").then((m) => m.AgentMemory));
 const button = (name: string, at: ParentNode = root) => {
   const all = [...at.querySelectorAll("button")];
@@ -77,6 +86,13 @@ const button = (name: string, at: ParentNode = root) => {
 };
 const of = (command: string) => d.asked.filter(([c]) => c === command).map(([, p]) => p);
 
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
 beforeEach(() => {
   root = document.body.appendChild(document.createElement("div"));
   d.asked = [];
@@ -145,6 +161,52 @@ describe("the page of the notes", () => {
       { id: "a", holds: true },
       { id: "b", text: "BillStore.open and BillRepoOld stay" },
     ]);
+  });
+
+  it("puts a note into the project only as it was seen", async () => {
+    const before = "# Shop\n\n## Tests\n\n- JUnit 5\n";
+    d.share = (q) => ({
+      ...{ name: "AGENTS.md", path: "/w/shop/AGENTS.md", new: "Code", headings: ["Tests"] },
+      ...{ heading: q.heading ?? "Tests", line: q.line ?? "Tests use AssertJ, not Hamcrest" },
+      ...{ before, after: `${before}- ${q.line ?? "Tests use AssertJ, not Hamcrest"}\n` },
+    });
+    await page();
+    const { noteMenu } = await import("../views/memoryParts");
+    const team = (n: Note) =>
+      noteMenu(n, () => undefined).find((x) => typeof x === "object" && /team/.test(x.label)) as {
+        disabled: boolean;
+        reason?: string;
+        run: () => void;
+      };
+    expect(team(note("m", "I like short answers", { kind: "me" })).disabled).toBe(true);
+    expect(team(note("o", "x", { project: "github.com/acme/other" })).reason).toContain("not open");
+    const n = (d.notes as Note[]).find((x) => x.text.startsWith("Tests use AssertJ"));
+    if (!n) throw new Error("no note");
+    team(n).run();
+    await rest(40);
+    const calls = () => d.asked.filter(([c]) => c === "memory.share").map(([, p]) => p);
+    const go = button("Put it into AGENTS.md");
+    expect(go.disabled).toBe(false);
+    expect(calls().every((p) => p.was === undefined)).toBe(true);
+    const line = root.querySelector<HTMLTextAreaElement>("textarea[aria-label='The line']");
+    if (!line) throw new Error("no line");
+    line.value = "Tests use AssertJ";
+    line.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await rest();
+    // Not seen yet, so it cannot be put in.
+    expect(go.disabled).toBe(true);
+    await rest(200);
+    expect(go.disabled).toBe(false);
+    await vi.waitFor(
+      () => expect(root.querySelector(".act-diff")?.textContent).toContain("- Tests use AssertJ"),
+      5000,
+    );
+    go.click();
+    await rest();
+    expect(calls().at(-1)).toEqual({
+      ...{ id: n.id, root: "/w/shop", heading: "Tests", line: "Tests use AssertJ", was: before },
+    });
+    expect(root.querySelector("textarea[aria-label='The line']")).toBeNull();
   });
 
   it("is searched by words, wildcards too", async () => {
