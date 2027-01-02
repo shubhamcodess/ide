@@ -3,13 +3,17 @@
 Each runtime dependency, why it is here, and its licence. Dev-only crates
 are marked. Licences as declared in each crate's metadata (`cargo metadata`, 2026-12-12).
 
+`cargo deny check` (settings in `deny.toml`) looks for known holes, withdrawn versions, licences
+that are not on the list and packages from elsewhere. Run it when a dependency changes and before
+a release. Last run 2027-01-02: nothing found.
+
 | Crate | Why | Licence |
 |---|---|---|
 | tokio | async runtime, process spawning, signals, timers | MIT |
 | serde, serde_json | ledger records, API messages, settings | MIT/Apache-2.0 |
 | thiserror | typed errors without boilerplate | MIT/Apache-2.0 |
 | tracing, tracing-subscriber | structured logs (rule: no println) | MIT |
-| rusqlite (bundled) | derived state store; bundled SQLite avoids system lib drift | MIT |
+| rusqlite (bundled, fallible_uint) | derived state store; bundled SQLite avoids system lib drift; `fallible_uint` keeps sizes as plain numbers, refused when too large | MIT |
 | crc32c | fast hardware-accelerated record checksums | MIT/Apache-2.0 |
 | time | UTC clock for ledger timestamps; local-day windows for the daily update (`macros` feature in `mod-history`); the `date` token in commit templates; when the limit of a plan begins anew (`mod-ai`) | MIT/Apache-2.0 |
 | toml | settings, policy and plugin manifests; run profiles shared as files (`run.profile.export`); a repository's `.ide/commit.toml`; problems in TOML files; Gradle version catalogs | MIT/Apache-2.0 |

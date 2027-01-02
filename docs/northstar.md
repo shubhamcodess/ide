@@ -977,7 +977,7 @@ Signed binaries and installers, reproducible builds where feasible, SBOM publish
 
 Per-user installer (MSI/MSIX on Windows, DMG on macOS, AppImage/deb/rpm on Linux), no admin required. Update channels: stable / beta; updates can be disabled or pinned by policy.
 
-**Before the beta is given out** (security review, 2027-01-02). *Built 2027-01-02 (ADR-0147):* Git and agents start nothing in a folder that is not trusted. *Left:* newer versions of three dependencies, folders of the app readable only by their owner, checksums and licence notices with the release, and a closer look at the page's rights, the agents' code, containers, Kubernetes, Kafka, the updater, Windows and Linux.
+**Before the beta is given out** (security review, 2027-01-02). *Built 2027-01-02 (ADR-0147):* Git and agents start nothing in a folder that is not trusted. *Also built:* dependencies without known holes, checked by `cargo deny check` (`deny.toml`); the app's data folder is for its owner only, on macOS and Linux by its rights, on Windows by those of the person's profile (not tried there). *Left:* checksums and licence notices with the release, and a closer look at the page's rights, the agents' code, containers, Kubernetes, Kafka, the updater, Windows and Linux.
 
 **Plan for the beta, without an Apple developer account** (product owner, 2027-01-02; D-463, D-464). *Built 2027-01-02 (ADR-0146):* looking, getting, checking and putting in place, the panel, the settings, the packages for macOS and the lists. *Left:* name, address and key of the product owner, Windows and Linux, the repository of releases and the website.
 

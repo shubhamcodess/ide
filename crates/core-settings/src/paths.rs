@@ -89,7 +89,9 @@ impl Paths {
             .ok_or(NoDataDir(var))
     }
 
-    /// Creates every directory of the layout.
+    /// Creates every directory of the layout. The root, and what says something
+    /// of the person's work, are for their owner only, also when an earlier
+    /// version made them open to others.
     ///
     /// # Errors
     /// The first directory that cannot be created.
@@ -108,6 +110,19 @@ impl Paths {
         ] {
             std::fs::create_dir_all(dir)?;
         }
+        for dir in [
+            &self.root,
+            &self.ledger,
+            &self.settings,
+            &self.history,
+            &self.logs,
+            &self.run,
+        ] {
+            if let Err(e) = owner_only(dir) {
+                // A disk without such rights: working on beats not starting.
+                tracing::warn!(dir = %dir.display(), error = %e, "the folder could not be closed to other users");
+            }
+        }
         Ok(())
     }
 
@@ -121,6 +136,53 @@ impl Paths {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+}
+
+/// Closes a folder to everybody but its owner. On Windows the folder of the
+/// person's profile does so already, and what lies in it follows.
+#[cfg(unix)]
+fn owner_only(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let now = match std::fs::metadata(dir) {
+        Ok(m) => m.permissions().mode(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if now & 0o077 == 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+fn owner_only(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod private {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::Paths;
+
+    #[test]
+    fn what_was_open_to_others_is_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = Paths::under(tmp.path().join("home"));
+        // As an earlier version left it.
+        for d in [&p.root, &p.ledger, &p.history] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p.create_all().unwrap();
+        for d in [&p.root, &p.ledger, &p.settings, &p.history, &p.logs, &p.run] {
+            let mode = std::fs::metadata(d).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", d.display());
+        }
+        p.create_all().unwrap();
     }
 }
 

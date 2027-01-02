@@ -544,11 +544,7 @@ fn query_json(
             other => Sql::Text(other.to_string()),
         })
         .collect();
-    let names: Vec<String> = stmt
-        .column_names()
-        .iter()
-        .map(|c| (*c).to_owned())
-        .collect();
+    let names: Vec<String> = stmt.column_names().map(|c| (*c).to_owned()).collect();
     let mut rows = stmt
         .query(core_state::rusqlite::params_from_iter(bound))
         .map_err(|e| e.to_string())?;
