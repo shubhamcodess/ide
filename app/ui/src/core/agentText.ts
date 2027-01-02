@@ -208,6 +208,8 @@ export interface Session {
   also?: string[];
   /** Skills switched on or off for all of it. */
   lasting?: Record<string, boolean>;
+  /** Notes that went to it and that came of it, by their names. */
+  memory?: { off: boolean; used: string[]; learned: string[] };
   title: string;
   created: number;
   used: number;

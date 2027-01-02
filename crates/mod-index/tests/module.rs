@@ -76,6 +76,11 @@ async fn search_and_resolve_through_the_kernel() {
     let k = start(&base).await;
     let root = repo.to_string_lossy().into_owned();
 
+    // Names as they are wait for that, and say so.
+    let named = json!({ "root": root, "names": ["Greeter", "greet", "App.java", "Gone"] });
+    let r = call(&k, "search.named", named.clone()).await;
+    assert_eq!(r, json!({ "ready": false, "symbols": {}, "files": {} }));
+
     // Searching a root indexes it on first use.
     let r = call(
         &k,
@@ -85,6 +90,15 @@ async fn search_and_resolve_through_the_kernel() {
     .await;
     assert_eq!(r["total"], 1, "{r}");
     assert_eq!(r["files"][0]["path"], "src/a/Greeter.java");
+
+    let r = call(&k, "search.named", named).await;
+    assert_eq!(r["ready"], true, "{r}");
+    assert_eq!(r["symbols"]["Greeter"], json!(["src/a/Greeter.java"]));
+    assert!(r["symbols"]["Gone"].is_null() && r["symbols"]["App.java"].is_null());
+    assert_eq!(r["files"], json!({ "App.java": ["src/b/App.java"] }));
+    let below = json!({ "root": repo.join("src/a"), "names": ["Greeter", "App"] });
+    let r = call(&k, "search.named", below).await;
+    assert_eq!(r["symbols"], json!({ "Greeter": ["Greeter.java"] }));
 
     let r = call(
         &k,

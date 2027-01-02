@@ -4,18 +4,7 @@
  * change or its output.
  */
 
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  lazy,
-  Match,
-  onCleanup,
-  Show,
-  Suspense,
-  Switch,
-} from "solid-js";
+import { createMemo, createSignal, For, lazy, Match, Show, Suspense, Switch } from "solid-js";
 import { text } from "../core/access";
 import { signIn } from "../core/accounts";
 import { pictureAt, whatIsAt, wholePath } from "../core/agentFiles";
@@ -55,7 +44,7 @@ import {
 import { pastedPiece } from "../core/attach";
 import { notify } from "../core/notify";
 import { copyToClipboard, openWeb } from "../core/os";
-import type { DiffHandle } from "../editor/diffKit";
+import { goToPlace } from "../core/recall";
 import { diffLines } from "../editor/lineDiff";
 import { activeSurface } from "../editor/state";
 import { FileIcon } from "../kit/fileIcons";
@@ -68,6 +57,7 @@ import { SendButton, TalkBox, WordsField } from "./agentTalk";
 import { CommandOut } from "./agentTerminal";
 import { PersonWords, PieceChip, SentPicture } from "./agentWith";
 import { fileKind } from "./fileKinds";
+import { Change } from "./oneChange";
 import { ReadButton } from "./voice";
 import "../kit/diff.css";
 
@@ -427,6 +417,7 @@ export function Words(props: { s: Said; chat: string; whole: boolean; live?: boo
             text={props.s.text}
             open={web}
             file={(path, line, to) => void openNamed(props.chat, path, line, to)}
+            session={goToPlace}
             short
             picture={(p) => pictureOn(props.chat, p)}
             acts={(code, lang) => runActs(props.chat, props.s.n, code, lang)}
@@ -904,37 +895,5 @@ function Piecemeal(props: { name: string; text: string }) {
       </div>
       <pre class="act-out selectable">{props.text}</pre>
     </div>
-  );
-}
-
-/** One change, in the tones of every difference. */
-function Change(props: { d: Out; line: number }) {
-  let host: HTMLDivElement | undefined;
-  let handle: DiffHandle | null = null;
-  let gone = false;
-  const said = () => props.d.old != null || props.d.new != null;
-  createEffect(() => {
-    const { path, old, new: now } = props.d;
-    const line = props.line || 1;
-    if (!said()) return;
-    void import("../editor/diffKit").then((m) => {
-      if (gone || !host) return;
-      handle = m.showDiff(host, handle, {
-        before: old ?? "",
-        after: now ?? "",
-        path: path ?? "",
-        unified: true,
-        start: { old: line, new: line },
-      });
-    });
-  });
-  onCleanup(() => {
-    gone = true;
-    handle?.destroy();
-  });
-  return (
-    <Show when={said()} fallback={<p class="act-note">The change is too long to show here.</p>}>
-      <div class="diff-host act-diff" ref={host} />
-    </Show>
   );
 }

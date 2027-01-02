@@ -499,30 +499,45 @@ fn with_part(text: &str, title: &str, body: &str) -> String {
     out
 }
 
+/// A file of the project that agents are told; empty where there is none.
+fn old_text(at: &Path, name: &str) -> Result<String, String> {
+    match std::fs::read_to_string(at) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("{name}: {e}")),
+    }
+}
+/// Writes it; says where.
+fn write_shared(
+    ctx: &ModuleContext,
+    root: &Path,
+    name: &str,
+    new: &str,
+) -> Result<PathBuf, String> {
+    let at = root.join(name);
+    // A link of the project stays one: what it leads to is written.
+    let real = at.canonicalize().unwrap_or_else(|_| at.clone());
+    let inside = root.canonicalize().map_err(|e| e.to_string())?;
+    if !real.starts_with(&inside) && real != at {
+        return Err(format!("{name} leads out of the project"));
+    }
+    let part = real.with_extension("md.new");
+    std::fs::write(&part, new)
+        .and_then(|()| std::fs::rename(&part, &real))
+        .map_err(|e| format!("{name}: {e}"))?;
+    let _ = ctx.tell(CHANGED, json!({}));
+    Ok(real)
+}
+
 pub(crate) fn write(ctx: &ModuleContext, n: &New, place: &Place) -> Result<String, String> {
     if let Place::Project(root) = place {
-        let at = root.join(SHARED);
-        let old = match std::fs::read_to_string(&at) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(format!("{SHARED}: {e}")),
-        };
+        let old = old_text(&root.join(SHARED), SHARED)?;
         let new = if n.whole_file() {
             format!("{}\n", n.text)
         } else {
             with_part(&old, &n.title, &n.text)
         };
-        // A link of the project stays one: what it leads to is written.
-        let real = at.canonicalize().unwrap_or(at);
-        let inside = root.canonicalize().map_err(|e| e.to_string())?;
-        if !real.starts_with(&inside) && real != root.join(SHARED) {
-            return Err(format!("{SHARED} leads out of the project"));
-        }
-        let part = real.with_extension("md.new");
-        std::fs::write(&part, new)
-            .and_then(|()| std::fs::rename(&part, &real))
-            .map_err(|e| format!("{SHARED}: {e}"))?;
-        let _ = ctx.tell(CHANGED, json!({}));
+        let real = write_shared(ctx, root, SHARED, &new)?;
         return Ok(format!(
             "Written to {}; it counts from the next message on.",
             real.display()
@@ -542,6 +557,100 @@ pub(crate) fn write(ctx: &ModuleContext, n: &New, place: &Place) -> Result<Strin
     r.text.clone_from(&n.text);
     save(ctx, r).map_err(|e| e.to_string())?;
     Ok("Kept; it counts from the next message on.".to_owned())
+}
+
+// ---- a line for the team ----------------------------------------------------
+
+/// The headings that a line can go below.
+fn headings(text: &str) -> Vec<String> {
+    let mut fence = false;
+    text.lines()
+        .filter_map(|l| {
+            let t = l.trim_start();
+            if t.starts_with("```") || t.starts_with("~~~") {
+                fence = !fence;
+            }
+            let h = l.strip_prefix("## ").filter(|_| !fence)?;
+            let h = h.trim().trim_end_matches('#').trim();
+            (!h.is_empty()).then(|| h.to_owned())
+        })
+        .collect()
+}
+
+/// The file with one more point in this section: at the end of the section's
+/// own points, before headings below it. All else stays letter by letter.
+fn with_line(text: &str, title: &str, line: &str) -> String {
+    let Some(at) = part_of(text, title) else {
+        return with_part(text, title, &format!("- {line}"));
+    };
+    let mut fence = false;
+    let (mut end, mut from) = (at.end, at.start);
+    for l in text[at.clone()].split_inclusive('\n') {
+        let t = l.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = !fence;
+        }
+        if !fence && l.starts_with("###") {
+            end = from;
+            break;
+        }
+        from += l.len();
+    }
+    let (head, rest) = text.split_at(at.start + text[at.start..end].trim_end().len());
+    let own = &head[at.start..];
+    let last = own
+        .lines()
+        .rev()
+        .find(|l| !l.starts_with(char::is_whitespace));
+    let sign = last.and_then(|l| ["- ", "* ", "+ "].into_iter().find(|s| l.starts_with(s)));
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    // A point after others, or the first one after a paragraph or the heading.
+    let gap = if sign.is_some() { "" } else { nl };
+    let rest = if rest.is_empty() { nl } else { rest };
+    format!("{head}{nl}{gap}{}{line}{rest}", sign.unwrap_or("- "))
+}
+
+#[derive(Deserialize)]
+struct Line {
+    root: PathBuf,
+    /// The heading; a new one comes at the end.
+    title: String,
+    line: String,
+    /// The file as the person saw it: then it is written.
+    #[serde(default)]
+    was: Option<String>,
+}
+/// Puts one line into the file that all agents of a project are told, or only
+/// shows how it would be. The change is left in the working copy.
+fn line(ctx: &ModuleContext, p: Value) -> R<Value> {
+    let q: Line = serde_json::from_value(p).map_err(|e| fail(e.to_string()))?;
+    let line = q.line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let New { title, .. } = New::of(&q.title, &line).map_err(fail)?;
+    if title.is_empty() {
+        return Err(fail("it needs a heading"));
+    }
+    // The one that counts here; a new one beside it would take its place.
+    let name = of_project(&q.root).map_or(SHARED, |(name, _, _)| name);
+    let at = q.root.join(name);
+    let before = old_text(&at, name).map_err(fail)?;
+    if before.len() as u64 >= instructions::MAX_FILE_BYTES {
+        return Err(fail(format!("{name} is too long")));
+    }
+    let is = |l: &str| l.trim_start_matches(['-', '*', '+', ' ']).trim() == line;
+    if before.lines().any(is) {
+        return Err(fail(format!("{name} has this line already")));
+    }
+    let after = with_line(&before, &title, &line);
+    if let Some(was) = &q.was {
+        if *was != before {
+            return Err(fail(format!("{name} has changed meanwhile; look again")));
+        }
+        write_shared(ctx, &q.root, name, &after).map_err(fail)?;
+    }
+    Ok(json!({
+        "name": name, "path": at, "headings": headings(&before), "before": before, "after": after,
+        "line": line,
+    }))
 }
 
 // ---- what the page does ----------------------------------------------------
@@ -615,6 +724,9 @@ struct Ask {
 
 /// The commands `ai.rules.*` of the window.
 pub(crate) async fn command(ctx: &ModuleContext, command: &str, p: Value) -> R<Value> {
+    if command == "ai.rules.line" {
+        return line(ctx, p);
+    }
     let q: Ask = serde_json::from_value(p).map_err(|e| fail(e.to_string()))?;
     match command {
         "ai.rules.list" => {
@@ -714,6 +826,35 @@ mod tests {
             "# Shop\r\n\r\n## New\r\n\r\na\r\n"
         );
         assert_eq!(with_part("", "New", "a"), "## New\n\na\n");
+    }
+
+    #[test]
+    fn a_line_comes_to_the_others_of_its_section() {
+        let t = "# Shop\n\n## Tests\n\nHow we test.\n\n* JUnit 5\n  and no other.\n\n### Slow ones\n- tagged\n\n## Style\nTabs.\n";
+        assert_eq!(headings(t), ["Tests", "Style"]);
+        assert_eq!(
+            with_line(t, "tests", "AssertJ"),
+            t.replace("no other.\n", "no other.\n* AssertJ\n")
+        );
+        assert_eq!(
+            with_line(t, "Style", "Records"),
+            t.replace("Tabs.\n", "Tabs.\n\n- Records\n")
+        );
+        // A new heading at the end; an empty file; no line end; of Windows.
+        assert_eq!(
+            with_line(t, "Decisions", "Cents"),
+            format!("{t}\n## Decisions\n\n- Cents\n")
+        );
+        assert_eq!(with_line("", "Code", "a"), "## Code\n\n- a\n");
+        assert_eq!(
+            with_line("## Code\n- a", "Code", "b"),
+            "## Code\n- a\n- b\n"
+        );
+        assert_eq!(
+            with_line("## Code\r\n- a\r\n\r\n## B\r\n", "Code", "b"),
+            "## Code\r\n- a\r\n- b\r\n\r\n## B\r\n"
+        );
+        assert_eq!(with_line("## Code\n", "Code", "b"), "## Code\n\n- b\n");
     }
 
     #[test]

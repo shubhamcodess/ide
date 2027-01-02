@@ -287,8 +287,10 @@ async fn choose_place(app: tauri::AppHandle, name: String) -> Result<Option<Stri
 /// The file of an export, when `from` is one: straight in the folder for them.
 fn exported(cache: &Path, from: &str) -> Option<PathBuf> {
     let from = Path::new(from);
-    let own = cache.join("db-out");
-    (from.parent() == Some(own.as_path()) && from.is_file()).then(|| from.to_path_buf())
+    // Rows of a database, and notes of the memory.
+    let own = ["db-out", "notes-out"].map(|d| cache.join(d));
+    let is = own.iter().any(|o| from.parent() == Some(o.as_path()));
+    (is && from.is_file()).then(|| from.to_path_buf())
 }
 
 /// Moves a finished export to a place that the person chose before.
@@ -515,11 +517,12 @@ mod tests {
     fn only_the_file_of_an_export_is_moved() {
         let cache = std::env::temp_dir().join(format!("exports-{}", std::process::id()));
         std::fs::create_dir_all(cache.join("db-out/in")).unwrap();
-        for f in ["db-out/1-1", "db-out/in/2", "other"] {
+        std::fs::create_dir_all(cache.join("notes-out")).unwrap();
+        for f in ["db-out/1-1", "db-out/in/2", "notes-out/a.zip", "other"] {
             std::fs::write(cache.join(f), "x").unwrap();
         }
         let is = |p: &str| exported(&cache, &cache.join(p).display().to_string()).is_some();
-        assert!(is("db-out/1-1"));
+        assert!(is("db-out/1-1") && is("notes-out/a.zip"));
         for p in [
             "other",
             "db-out/../other",

@@ -1,7 +1,7 @@
 //! Text, symbol and file search over registered worktrees.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Instant;
 
@@ -471,6 +471,83 @@ impl Indexer {
         });
         out.truncate(limit);
         out
+    }
+}
+
+/// Where names stand in one folder.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Named {
+    /// Files that declare a class, a method or a field of this name.
+    pub symbols: BTreeMap<String, Vec<String>>,
+    /// Files that are called so, without their folder.
+    pub files: BTreeMap<String, Vec<String>>,
+}
+
+impl Indexer {
+    /// Looks names up as they are, in the folder that holds `root` if it is
+    /// indexed already; `None` when it is not. Paths are below `root`.
+    ///
+    /// # Errors
+    /// Symbol index failure.
+    pub fn named(&self, root: &Path, names: &[String]) -> Result<Option<Named>, IndexError> {
+        /// Paths that are told for one name.
+        const MOST: usize = 20;
+        let root = crate::canonical(root);
+        let Some(top) = self
+            .worktrees()
+            .into_iter()
+            .filter(|w| root.starts_with(w))
+            .max_by_key(|w| w.as_os_str().len())
+        else {
+            return Ok(None);
+        };
+        let below = root
+            .strip_prefix(&top)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let inside = |path: &str| {
+            if below.is_empty() {
+                return Some(path.to_owned());
+            }
+            let rest = path.strip_prefix(below.as_str())?.strip_prefix('/')?;
+            Some(rest.to_owned())
+        };
+        let mut out = Named::default();
+        for (pool, views) in self.by_pool(std::slice::from_ref(&top)) {
+            for name in names {
+                let all = out.symbols.entry(name.clone()).or_default();
+                for rec in pool.symbols.by_name(name, 400)? {
+                    for l in self.locate(&rec, &views) {
+                        if let Some(p) = inside(&l.path).filter(|p| !all.contains(p)) {
+                            all.push(p);
+                        }
+                    }
+                    if all.len() >= MOST {
+                        break;
+                    }
+                }
+            }
+            // A walk over all paths, so only for what looks like a file.
+            let of_files: Vec<&String> = names.iter().filter(|n| n.contains('.')).collect();
+            if of_files.is_empty() {
+                continue;
+            }
+            for v in &views {
+                for path in r(v).files.keys() {
+                    let last = path.rsplit('/').next().unwrap_or(path);
+                    if let Some(n) = of_files.iter().find(|n| n.as_str() == last)
+                        && let Some(p) = inside(path)
+                    {
+                        let all = out.files.entry((*n).clone()).or_default();
+                        if all.len() < MOST {
+                            all.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        out.symbols.retain(|_, v| !v.is_empty());
+        Ok(Some(out))
     }
 }
 

@@ -43,7 +43,8 @@ export const el = <K extends keyof HTMLElementTagNameMap>(
 };
 
 /** Only addresses that open a page, a mail or a file; no scripts. */
-export const safeUrl = (url: string) => !/^\s*(?!https?:|mailto:|sym:)[a-z][a-z\d+.-]*:/i.test(url);
+export const safeUrl = (url: string) =>
+  !/^\s*(?!https?:|mailto:|sym:|session:)[a-z][a-z\d+.-]*:/i.test(url);
 
 export function link(url: string, ways: Ways, ...kids: (Node | string)[]): HTMLElement {
   if (!url || !safeUrl(url)) return el("span", "", ...kids);

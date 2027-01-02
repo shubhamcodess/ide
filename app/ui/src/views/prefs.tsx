@@ -96,6 +96,7 @@ import { BuildPage } from "./buildPrefs";
 import { JavaPage, RunningPage, StylePage } from "./codePages";
 import { HooksPage } from "./hooksPage";
 import { KeysPage } from "./keys";
+import { MemoryPage } from "./memoryPage";
 import { PluginsPage } from "./pluginsPage";
 import { RulesPage } from "./rulesPage";
 import { onPages, SECTIONS } from "./settingsIndex";
@@ -1016,6 +1017,9 @@ export function Settings() {
           </Show>
           <Show when={section() === "Instructions" && !query()}>
             <RulesPage locked={isLocked} read={effective} again={() => void refetch()} />
+          </Show>
+          <Show when={section() === "Memory" && !query()}>
+            <MemoryPage locked={isLocked} read={effective} again={() => void refetch()} />
           </Show>
           <Show when={section() === "Hooks" && !query()}>
             <HooksPage locked={isLocked} read={effective} again={() => void refetch()} />

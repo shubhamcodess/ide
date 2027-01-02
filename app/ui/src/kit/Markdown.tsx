@@ -95,6 +95,8 @@ export function Markdown(props: {
   code?: boolean;
   /** Names of files open them. */
   file?: (path: string, line?: number, to?: number) => void;
+  /** The way back to what was said in another session: `session:chat-1#5`. */
+  session?: (chat: string, n: number) => void;
   /** Files are shown by their name; the whole path is said when one points at it. */
   short?: boolean;
   /** Pictures on this computer, as data. */
@@ -109,6 +111,8 @@ export function Markdown(props: {
     const page = drawText(props.text.replace(/\r\n/g, "\n"), {
       open: (url) => {
         if (/^https?:/i.test(url)) return props.open(url);
+        const was = /^session:([\w-]+)#(\d+)$/.exec(url);
+        if (was?.[1]) return props.session?.(was[1], Number(was[2]));
         const f = fileIn(decodeURI(url));
         if (f) props.file?.(f.path, f.line, f.to);
       },

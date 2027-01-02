@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Version of this contract. Manifests declare a compatible range in `api`.
-pub const API_VERSION: Version = Version::new(1, 11, 0);
+pub const API_VERSION: Version = Version::new(1, 12, 0);
 
 /// How a module is hosted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -962,7 +962,8 @@ impl ModuleContext {
     /// A host data directory (`repos`, `worktrees`, `cache`, since API 1.3
     /// `toolchains`, and since API 1.5 `settings`, which modules only read:
     /// org-managed files such as instruction files live there), and `history`
-    /// for the versions of files.
+    /// for the versions of files. Since API 1.12 `memory`, for the notes that
+    /// agents are told of.
     #[must_use]
     pub fn data_dir(&self, kind: &str) -> Option<std::path::PathBuf> {
         self.services.data_dir(kind)

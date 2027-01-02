@@ -65,11 +65,13 @@ import {
 } from "../core/agentText";
 import { openSettings } from "../core/commands";
 import { dropTarget } from "../core/drag";
+import { goOnElsewhere } from "../core/handover";
 import { mindHooks } from "../core/hooks";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { saveText } from "../core/os";
 import { tidy } from "../core/places";
+import { goal, setGoal } from "../core/recall";
 import { panelFits, panelOpen, panelShown, shownAside } from "../core/sessionPanel";
 import { followTeams, partOf, teamOf } from "../core/swarm";
 import { copyText } from "../editor/gitActions";
@@ -282,6 +284,7 @@ const PAGES = {
     "Instructions",
     lazy(() => import("./agentRules").then((m) => ({ default: m.AgentRules }))),
   ],
+  memory: ["Memory", lazy(() => import("./agentMemory").then((m) => ({ default: m.AgentMemory })))],
   hooks: ["Hooks", lazy(() => import("./agentHooks").then((m) => ({ default: m.AgentHooks })))],
   plugins: ["Plugins", lazy(() => import("./plugins").then((m) => ({ default: m.Plugins })))],
   work: ["Activity", lazy(() => import("./agentActivity").then((m) => ({ default: m.Work })))],
@@ -408,7 +411,7 @@ function Anew() {
 /** The settings of the agents, without the list. */
 function ToSettings(props: { of?: string }) {
   const part = () =>
-    ["Skills", "Instructions", "Hooks", "MCP servers"].includes(props.of ?? "")
+    ["Skills", "Instructions", "Memory", "Hooks", "MCP servers"].includes(props.of ?? "")
       ? (props.of ?? "")
       : "Agents";
   const says = () => (part() === "Agents" ? "Agent settings" : `Settings of ${part()}`);
@@ -465,6 +468,25 @@ function Open(props: { s: Session; at: number }) {
       },
     ),
   );
+  /** To one's words with this number. */
+  const goTo = (n: number) => {
+    setReach(n);
+    const at = list?.querySelector(`[data-pass="${n}"]`);
+    if (!list || !at) return;
+    const by = at.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    list.scrollTo({ top: list.scrollTop + by - 16 });
+    top = list.scrollTop;
+    setEnd(list.scrollHeight - top - list.clientHeight < 24);
+  };
+  /** A place that was found in this session, once its steps are here. */
+  createEffect(() => {
+    const g = goal();
+    if (g?.chat !== s().chat || !steps()?.some((x) => x.n === g.n)) return;
+    setGoal(undefined);
+    setReach(g.n);
+    // After the step to the end that comes with another session.
+    requestAnimationFrame(() => requestAnimationFrame(() => goTo(g.n)));
+  });
   /** What one says is in sight, wherever one was. */
   createEffect(
     on(
@@ -504,6 +526,13 @@ function Open(props: { s: Session; at: number }) {
       [
         { label: "New session", icon: "plus", run: newSession },
         { label: "Open another beside…", icon: "split", run: askBeside },
+        {
+          label: "Go on with another agent…",
+          icon: "agent",
+          disabled: !now.turns || !!partOf(now.chat),
+          reason: partOf(now.chat) ? "It is a part of a swarm" : "Nothing was said yet",
+          run: () => void goOnElsewhere(now),
+        },
         "-",
         { label: "Nothing folded", checked: whole(), run: () => setWhole(!whole()) },
         {
@@ -651,21 +680,7 @@ function Open(props: { s: Session; at: number }) {
         </div>
         <Show when={box()}>{(b) => <PickedBar host={b()} />}</Show>
         <Show when={agentPrefs().passes && box()}>
-          {(b) => (
-            <Passes
-              steps={steps() ?? []}
-              list={b()}
-              go={(n) => {
-                setReach(n);
-                const at = b().querySelector(`[data-pass="${n}"]`);
-                if (!at) return;
-                const by = at.getBoundingClientRect().top - b().getBoundingClientRect().top;
-                b().scrollTo({ top: b().scrollTop + by - 16 });
-                top = b().scrollTop;
-                setEnd(b().scrollHeight - top - b().clientHeight < 24);
-              }}
-            />
-          )}
+          {(b) => <Passes steps={steps() ?? []} list={b()} go={goTo} />}
         </Show>
         <Show when={!end()}>
           <button

@@ -276,6 +276,7 @@ impl HostServices for Services {
             "history" => Some(self.paths.history.clone()),
             "clusters" => Some(self.paths.clusters.clone()),
             "agents" => Some(self.paths.agents.clone()),
+            "memory" => Some(self.paths.memory.clone()),
             _ => None,
         }
     }

@@ -67,10 +67,14 @@ import {
 } from "../core/agentText";
 import { openSettings } from "../core/commands";
 import { dragFrom, dropTarget } from "../core/drag";
+import { goOnElsewhere } from "../core/handover";
 import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
+import { notify } from "../core/notify";
 import { say } from "../core/places";
 import { locked } from "../core/prefs";
+import { goToPlace, lookedFor, lookFor, type Place, places, sendAlong } from "../core/recall";
+import { partOf } from "../core/swarm";
 import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { Rows } from "../kit/Rows";
@@ -113,6 +117,13 @@ function sessionMenu(s: Session, x: number, y: number, back?: HTMLElement) {
         label: pinned().includes(s.chat) ? "Do not pin it" : "Pin it to the top",
         icon: "pin",
         run: () => pin(s.chat, !pinned().includes(s.chat)),
+      },
+      {
+        label: "Go on with another agent…",
+        icon: "agent",
+        disabled: !s.turns || !!partOf(s.chat),
+        reason: partOf(s.chat) ? "It is a part of a swarm" : "Nothing was said yet",
+        run: () => void goOnElsewhere(s),
       },
       { label: "Group", icon: "folder", items: groupItems(s) },
       { label: "Rename…", icon: "edit", run: () => rename(s) },
@@ -323,6 +334,15 @@ export function Sessions(props: { top?: JSX.Element }) {
         });
     }),
   );
+  // Names first, and then what was said.
+  createEffect(on(query, lookFor));
+  const said = createMemo(() => {
+    const of = whose();
+    return places().filter((p) => {
+      const s = session(p.chat);
+      return s && (of === "*" || (of ? orgOf(s).root === of : isHere(s)));
+    });
+  });
   const list = createMemo(() => {
     const q = query().trim();
     const of = whose();
@@ -515,7 +535,7 @@ export function Sessions(props: { top?: JSX.Element }) {
             </button>
           </div>
         </Show>
-        <Show when={query() ? !shown().length : !shown().some((g) => !g.org)}>
+        <Show when={query() ? !shown().length && !said().length : !shown().some((g) => !g.org)}>
           <p class="sessions-none">
             {trouble() ||
               (query()
@@ -540,9 +560,54 @@ export function Sessions(props: { top?: JSX.Element }) {
             {drawn().length - most()} older ones
           </button>
         </Show>
+        <Show when={query().trim() && lookedFor() && said().length}>
+          <p class="sessions-others">Said in a session</p>
+          <For each={said()}>{(p) => <SaidRow p={p} now={now()} />}</For>
+        </Show>
       </div>
       <Foot />
     </section>
+  );
+}
+
+/** A place in a session where the words stand: what was asked, and what came of it. */
+function SaidRow(props: { p: Place; now: number }) {
+  const p = () => props.p;
+  const menu = (x: number, y: number, back: HTMLElement) =>
+    openContextMenu(
+      x,
+      y,
+      [
+        { label: "Go there", icon: "target", run: () => goToPlace(p().chat, p().n) },
+        {
+          label: "Send it along with the next message",
+          icon: "plus",
+          run: () =>
+            void sendAlong(p()).catch((e) =>
+              notify({ kind: "error", text: e instanceof Error ? e.message : String(e) }),
+            ),
+        },
+      ],
+      { back },
+    );
+  return (
+    <button
+      type="button"
+      class="said-row"
+      title={`${p().title}\n${nameOf(p().agent)}, ${new Date(p().at).toLocaleString()}${p().files.length ? `\nChanged: ${p().files.join(", ")}` : ""}`}
+      onClick={() => goToPlace(p().chat, p().n)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        menu(e.clientX, e.clientY, e.currentTarget);
+      }}
+    >
+      <span class="said-head">
+        <AgentMark agent={p().agent} size={14} />
+        <span class="truncate">{p().asked}</span>
+        <span class="session-time num">{shortAgo(p().at, props.now)}</span>
+      </span>
+      <span class="said-text">{p().says}</span>
+    </button>
   );
 }
 
@@ -551,6 +616,7 @@ const PAGES: [Exclude<AgentPage, "">, string, IconName, string][] = [
   ["mcp", "MCP servers", "cable", "Servers and their tools, for every agent"],
   ["skills", "Skills", "skill", "Ways to do a kind of work, for every agent"],
   ["rules", "Instructions", "page", "What every agent is told"],
+  ["memory", "Memory", "bookmark", "What all agents know of you and your projects"],
   ["hooks", "Hooks", "bolt", "What happens by itself while an agent works"],
   ["plugins", "Plugins", "plugin", "Skills, hooks and servers that come together"],
   ["work", "Activity", "activity", "What the agents did"],

@@ -474,6 +474,15 @@ fn acp() {
                             );
                         }
                     }
+                    if let Some((_, tasks)) = text.split_once("tasks: ") {
+                        // The first one is done, the others are open.
+                        let of = |(i, t): (usize, &str)| {
+                            let status = if i == 0 { "completed" } else { "pending" };
+                            json!({"content":t.trim(),"status":status,"priority":"medium"})
+                        };
+                        let all: Vec<Value> = tasks.split(';').enumerate().map(of).collect();
+                        update(json!({"sessionUpdate":"plan","entries":all}));
+                    }
                     if text.contains("slow") {
                         std::thread::sleep(Duration::from_millis(400));
                     }
@@ -494,6 +503,10 @@ fn acp() {
                         tool(
                             json!({"status":"completed","content":[{"type":"diff","path":file,"oldText":"old","newText":"new"}]}),
                         );
+                        // It works on for a while.
+                        if text.starts_with("linger ") {
+                            std::thread::sleep(Duration::from_millis(1500));
+                        }
                     }
                     // "terminal <what>: <command>": a command of ours in a
                     // terminal of the client.
@@ -625,6 +638,13 @@ fn acp() {
                             .to_owned()
                     } else if text.contains("text of a pull request") {
                         "Add retries\n\n## Why\nPayments fail.".to_owned()
+                    } else if text.contains("corrected an assistant that writes code") {
+                        // One that the person typed, one that is made up.
+                        json!([
+                            { "note": "Mocks are made with MockK", "about": "code", "words": "use MockK, not Mockito" },
+                            { "note": "Push at once", "about": "project", "words": "always push" },
+                        ])
+                        .to_string()
                     } else if text.contains("Staged change") && text.contains("BODY") {
                         let begun = text.contains("The person began the message so");
                         let last = text.contains("Earlier titles");

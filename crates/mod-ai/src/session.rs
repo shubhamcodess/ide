@@ -355,6 +355,9 @@ pub(crate) struct About {
     /// Those that are on, as the agent was told them: their contents' sums.
     #[serde(default)]
     pub(crate) lasting_told: BTreeMap<String, String>,
+    /// What went to it from memory and came out of it (ADR-0144).
+    #[serde(default)]
+    pub(crate) memory: crate::memory::Memory,
     /// A turn is running; still true after a crash.
     pub(crate) working: bool,
     /// Choices of the person, by the id or category of the option.
@@ -566,6 +569,7 @@ impl Chat {
             "group": a.group,
             "team": a.team,
             "lasting": a.lasting,
+            "memory": a.memory.brief(),
             "at": a.at,
             "turns": a.turns,
             "running": self.running && self.aside.is_none(),
@@ -1057,6 +1061,26 @@ impl Store {
         *kept = Some(dir);
     }
 
+    /// The file with the steps of a session.
+    pub(crate) fn steps_file(&self, id: &str) -> Option<PathBuf> {
+        Some(self.place(id)?.join("steps.jsonl"))
+    }
+    /// What is known of all sessions of the person without their steps.
+    pub(crate) fn metas(&self) -> Vec<crate::recall::Meta> {
+        lock(&self.all)
+            .values()
+            .filter(|c| !c.read_only)
+            .map(|c| crate::recall::Meta {
+                id: c.about.id.clone(),
+                title: c.about.title.clone(),
+                agent: c.about.agent.clone(),
+                roots: c.about.roots(),
+                used: c.about.used,
+                off: c.about.memory.off,
+            })
+            .collect()
+    }
+
     fn place(&self, id: &str) -> Option<PathBuf> {
         lock(&self.dir)
             .as_ref()
@@ -1315,6 +1339,7 @@ impl Store {
                 let a = &mut c.about;
                 a.line.retain(|l| l.1 < begun);
                 a.usage = Value::Null;
+                a.memory.went_back(c.items.is_empty());
                 a.error = None;
                 a.session = None;
                 a.fork = None;
@@ -1435,6 +1460,7 @@ impl Store {
                     instructed: a.instructed,
                     rules: a.rules.clone(),
                     rules_told: a.rules_told.clone(),
+                    memory: a.memory.branch(),
                     want: a.want.clone(),
                     ..About::default()
                 },
@@ -1956,6 +1982,7 @@ fn tell_anew(c: &mut Chat) {
     a.team_told = false;
     a.skills_told.clear();
     a.lasting_told.clear();
+    a.memory.tell_anew();
     a.fills = Value::Null;
 }
 

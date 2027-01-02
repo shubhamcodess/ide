@@ -1163,6 +1163,7 @@ impl Agent {
             c.about.team_told = false;
             c.about.skills_told.clear();
             c.about.lasting_told.clear();
+            c.about.memory.tell_anew();
             c.about.told.clear();
             c.carry = (c.about.turns > 0).then(|| c.transcript(CARRY));
         });
@@ -1298,6 +1299,11 @@ impl Agent {
         } else {
             hooks::sent(of, store, chat, &say.text).await?
         };
+        let memory = if say.by_hook || say.text.trim_start().starts_with('/') {
+            Vec::new()
+        } else {
+            crate::memory::told(of, store, chat, say).await
+        };
         let mut from_hooks = if fresh {
             hooks::start(of, store, chat).await
         } else {
@@ -1385,6 +1391,9 @@ impl Agent {
                 if let Some(hint) = hint {
                     add(format!("{RULES} (from the IDE):\n\n{hint}"));
                 }
+                for text in memory {
+                    add(text);
+                }
                 for text in from_hooks {
                     add(format!("{RULES} (from a hook of the user):\n\n{text}"));
                 }
@@ -1432,10 +1441,13 @@ impl Agent {
             TURN_TIMEOUT,
         );
         tokio::pin!(turn);
+        let beside = async {
+            tokio::join!(self.mind_silence(chat), crate::memory::along(self, chat));
+        };
         let r = tokio::select! {
             r = &mut turn => r,
             // It never ends by itself.
-            () = self.mind_silence(chat) => turn.await,
+            () = beside => turn.await,
         };
         match r {
             Ok(r) => Ok(r.get("stopReason").cloned().unwrap_or(Value::Null)),
@@ -1468,6 +1480,10 @@ impl Agent {
             }
             Err(e) => Err(rpc("the command failed", e)),
         }
+    }
+
+    pub(crate) fn at_hand(&self) -> (&ModuleContext, &Arc<Store>) {
+        (&self.shared.ctx, &self.shared.store)
     }
 
     /// Whether it takes words into the turn that is under way.

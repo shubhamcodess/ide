@@ -7,6 +7,7 @@ import { saveAppearancePref, savePref } from "../core/prefs";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { applyTheme, loadAppearance, type Mode, saveAppearance } from "../kit/theme";
+import { bringNotes } from "./memoryParts";
 
 const MODES: [Mode, string][] = [
   ["system", "Like the system"],
@@ -123,6 +124,22 @@ export function Start() {
             </label>
           </div>
         </Show>
+        <div class="start-row">
+          <span class="start-label">Agents</span>
+          <span class="fg2">
+            What Claude Code, Codex or Copilot noted here, all agents can know.{" "}
+            <button
+              type="button"
+              class="hc-link"
+              onClick={() => {
+                finishStart();
+                bringNotes();
+              }}
+            >
+              Bring notes along
+            </button>
+          </span>
+        </div>
         <div class="start-foot">
           <button type="button" class="btn primary" onClick={finishStart}>
             Next: open your code

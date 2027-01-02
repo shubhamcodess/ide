@@ -501,8 +501,8 @@ export function Memory(props: { s: Session }) {
         class="pick memory"
         ref={button}
         classList={{ low: (full() ?? 0) >= 80 }}
-        title="How full its memory of this session is"
-        aria-label={`Its memory is ${Math.round(full() ?? 0)} % full`}
+        title="How full its context is"
+        aria-label={`Its context is ${Math.round(full() ?? 0)} % full`}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >

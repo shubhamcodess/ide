@@ -12,6 +12,8 @@
 //!   exclude, max_results, max_per_file, <scope>}`
 //! - `search.symbols {query, limit, <scope>}`
 //! - `search.files {query, limit, <scope>}`
+//! - `search.named {root, names}`: names as they are, and only where the
+//!   folder is indexed already; `ready` says whether it is
 //! - `nav.resolve {root, path, line, col, text?}`
 //!
 //! `<scope>` is `roots: [path]`, `workspaces: [id]` or `all: true`; with
@@ -39,6 +41,7 @@ pub const COMMANDS: &[&str] = &[
     "search.text",
     "search.symbols",
     "search.files",
+    "search.named",
     "nav.resolve",
     "nav.members",
 ];
@@ -115,6 +118,12 @@ struct NameParams {
 
 fn default_limit() -> usize {
     50
+}
+
+#[derive(Debug, Deserialize)]
+struct NamedParams {
+    root: PathBuf,
+    names: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -397,6 +406,13 @@ impl Module for IndexModule {
                 let roots = self.roots(ctx, &scope).await?;
                 let res = blocking(move || Ok(ix.find_files(&query, &roots, limit))).await?;
                 to_json(&json!({ "files": res }))
+            }
+            "search.named" => {
+                let q: NamedParams = params(p)?;
+                let found = blocking(move || ix.named(&q.root, &q.names)).await?;
+                let mut out = to_json(&found.clone().unwrap_or_default())?;
+                out["ready"] = json!(found.is_some());
+                Ok(out)
             }
             "nav.resolve" | "nav.members" => {
                 let members = command == "nav.members";

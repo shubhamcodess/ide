@@ -165,6 +165,15 @@ way a person would be, never as magic:
   other part of the app makes a sound unless the person chose it.
 - **An agent that brings something to keep** asks where it goes, one button for each place, what it named first; the
   short card of a session shows *Look at it* in place of the buttons, so that all of it is read first (D-388).
+- **Memory** (ADR-0144) is a page like the others, its rows the words of the notes, with where each holds and from whom
+  below. What the app is unsure of stands apart with *Keep* and *Don't keep*. Where a note holds is asked in one quiet
+  line above the message box, a small button for each place, none of them primary: nobody waits for it. The word
+  *memory* means this; how full a session is, is its *context*. A note whose class is gone stands apart too, with what
+  is gone; *Put it into the project, for the team…* shows the change of the file before it is made.
+- **Past sessions** (ADR-0145): below the names that the search of the session list finds stand the places where the
+  words were said, under *Said in a session*: what the person said, when, and two lines of what came of it. A click goes
+  there. A way back in an answer looks like any link. *Go on with another agent…* opens a new session that is not sent
+  yet: the work so far is a piece in the box like any other, to be read or left out.
 - **Wildcards** (`core/wild.ts`, `Wild` in the index): `*` for any letters, `?` for one, in every search for names and
   every filter of a list, whatever the case. A new filter uses `has` in place of `includes`. The search for text in
   files takes them as they are written; it has regular expressions.
@@ -194,7 +203,7 @@ way a person would be, never as magic:
 - **The box one writes in** is one frame of two parts. In the box, below the words: what is added and
   what the agent does and may do at the left; at the right one button for its model, with effort,
   context size and the like in the same sheet and in quiet words beside its name, then send. In the
-  strip joined to it below: whom one talks to, where it works, and how full its memory is. A mode that
+  strip joined to it below: whom one talks to, where it works, and how full its context is. A mode that
   asks nothing any more wears the warning colour. When narrow it gives up, in this order: the
   words beside the model, arrows and the word of the permissions, the name of the agent; never a row.
 - **What a session changed** is a card of the same look over the box. One file is one row with *Undo* and

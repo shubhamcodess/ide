@@ -29,6 +29,8 @@ pub struct Paths {
     pub clusters: PathBuf,
     /// Accounts of agents and what was said and done with them; for their owner only.
     pub agents: PathBuf,
+    /// Notes that agents are told of (ADR-0144); for their owner only. Not a cache.
+    pub memory: PathBuf,
     /// Installed plugins.
     pub plugins: PathBuf,
     /// Rotating logs.
@@ -62,6 +64,7 @@ impl Paths {
             history: j("history"),
             clusters: j("clusters"),
             agents: j("agents"),
+            memory: j("memory"),
             plugins: j("plugins"),
             logs: j("logs"),
             run: j("run"),

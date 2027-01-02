@@ -498,6 +498,10 @@ export interface Draft {
   team?: boolean;
   /** Skills switched on or off for all of the session. */
   lasting?: Record<string, boolean>;
+  /** `false`: it gets no notes and keeps none. */
+  memory?: boolean;
+  /** The session that it goes on with, while what was done there goes along. */
+  from?: { chat: string; title: string; piece: Piece };
 }
 const EMPTY: Draft = { text: "", pieces: [], pictures: [] };
 const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
@@ -536,7 +540,7 @@ goesAlong.add((was, root) => {
   show(there.length ? there : [""], 0);
 });
 /** A page in place of the conversation; "" for none. */
-export type AgentPage = "" | "mcp" | "skills" | "rules" | "hooks" | "plugins" | "work";
+export type AgentPage = "" | "mcp" | "skills" | "rules" | "memory" | "hooks" | "plugins" | "work";
 const [page, setPage] = createSignal<AgentPage>("");
 
 export { page };
@@ -718,6 +722,9 @@ export async function start(q: {
   logs?: AgentLog[];
   team?: boolean;
   lasting?: Record<string, boolean>;
+  memory?: boolean;
+  parent?: string;
+  title?: string;
 }): Promise<string | null> {
   if (!accounts()) await loadAccounts().catch(() => undefined);
   const root = q.root || folderHere();
@@ -747,6 +754,9 @@ export async function start(q: {
         team: !!q.team && teamsOn(),
         group: q.group,
         lasting: q.lasting ?? {},
+        memory: q.memory,
+        parent: q.parent,
+        title: q.title,
         text: q.text,
         pieces: q.pieces ?? [],
         pictures: q.pictures ?? [],
@@ -795,7 +805,8 @@ export async function send(of = chosen()): Promise<boolean> {
     return false;
   }
   const at = ws()?.root ?? "";
-  const made = await start({ ...d, logs: logs()[""] });
+  const from = d.from && d.pieces.includes(d.from.piece) ? d.from : undefined;
+  const made = await start({ ...d, logs: logs()[""], parent: from?.chat, title: from?.title });
   if (!made) return false;
   setLogs(({ "": _, ...rest }) => rest);
   // One went to another folder meanwhile: it waits where it was begun.
@@ -818,7 +829,7 @@ export async function send(of = chosen()): Promise<boolean> {
 // --- going back --------------------------------------------------------------------
 
 /** Waits until the session is quiet; one at work is stopped first. */
-async function quiet(id: string): Promise<boolean> {
+export async function quiet(id: string): Promise<boolean> {
   if (state.chats[id]?.running) await stop(id);
   for (let i = 0; i < 80 && state.chats[id]?.running; i++)
     await new Promise((r) => setTimeout(r, 100));

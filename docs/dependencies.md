@@ -16,13 +16,13 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | dirs | per-OS data directory | MIT/Apache-2.0 |
 | semver | plugin API compatibility | MIT/Apache-2.0 |
 | async-trait | object-safe async `Module` trait | MIT/Apache-2.0 |
-| getrandom | API session token, made-up values in requests, PKCE of a sign-in to an MCP server | MIT/Apache-2.0 |
+| getrandom | API session token, made-up values in requests, PKCE of a sign-in to an MCP server, salt of a locked file of notes (ADR-0144) | MIT/Apache-2.0 |
 | tokio-tungstenite | local WebSocket API; `daemon mcp` and `daemon hook` speak to the running daemon with it | MIT |
 | futures-util | stream/sink helpers for the WebSocket API, in the server and in the bridge | MIT/Apache-2.0 |
 | keyring | OS keychain access | MIT/Apache-2.0 |
 | security-framework | macOS keychain without its dialogs (ADR-0061); keyring brings it already | MIT/Apache-2.0 |
-| ring 0.17 | signs the short-lived token of a GitHub App (RS256) in `host-github`; a picture beside a document as data in `mod-editor`; already in the build through rustls | Apache-2.0 AND ISC |
-| base64 0.23 | encodes that token and reads the App's key file; hands a file to GitHub for a commit in `mod-pulls`; already in the build | MIT/Apache-2.0 |
+| ring 0.17 | signs the short-lived token of a GitHub App (RS256) in `host-github`; a picture beside a document as data in `mod-editor`; a file of notes with a password (ADR-0144); already in the build through rustls | Apache-2.0 AND ISC |
+| base64 0.23 | encodes that token and reads the App's key file; hands a file to GitHub for a commit in `mod-pulls`; a file of notes to and from the window; already in the build | MIT/Apache-2.0 |
 | nix (Unix) | signals to process groups (also what runs in a terminal), setpgid; the addresses of this computer (`net`, for sharing the address of an application); closing inherited files in children (`fs`) | MIT |
 | rlimit (Unix) | per-process memory cap | MIT |
 | win32job (Windows) | Job Objects for tree kill and memory caps | MIT |
@@ -31,14 +31,14 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | flate2 (zlib-rs) | gzip for `.tar.gz` tool archives; pure-Rust backend, shared with zip | MIT/Apache-2.0 |
 | zstd (no default features) | pieces of local history compressed (ADR-0086); its C library is built for rdkafka already | MIT (library: BSD-3-Clause) |
 | tar | archives of local history (ADR-0086); unpacking `.tar.gz` JDK and JDT LS archives (links checked by us) | MIT/Apache-2.0 |
-| zip (deflate only) | unpacking Windows JDK and Kotlin server archives (links checked by us); reading the goals of Maven plugins from their jars | MIT |
+| zip (deflate only) | unpacking Windows JDK and Kotlin server archives (links checked by us); reading the goals of Maven plugins from their jars; notes taken out and brought back (ADR-0144) | MIT |
 | winreg (Windows) | reading JDK install paths from the registry, read-only | MIT |
 | tree-sitter | incremental parsing for Tier 0 syntax (C core compiled with `cc`) | MIT |
 | tree-sitter-java | Java grammar | MIT |
 | tree-sitter-kotlin-ng | Kotlin grammar (tree-sitter-grammars org; builds against current tree-sitter) | MIT |
 | tree-sitter-xml | XML grammar (tree-sitter-grammars org) for `pom.xml` and configuration files | MIT |
 | tantivy (mmap, lz4) | symbol index: prefix grams, exact lookups by qualified name | MIT |
-| regex, regex-syntax | text search; the parsed pattern drives the trigram plan; ticket patterns in commit rules (ADR-0028); Kafka message filters and topic-to-code patterns (ADR-0029); secrets in logs (ADR-0112) | MIT/Apache-2.0 |
+| regex, regex-syntax | text search; the parsed pattern drives the trigram plan; ticket patterns in commit rules (ADR-0028); Kafka message filters and topic-to-code patterns (ADR-0029); secrets in logs (ADR-0112); what looks like a secret in code and notes, in `core-secrets` | MIT/Apache-2.0 |
 | sha1_smol | git blob ids for modified and untracked files; pool keys | BSD-3-Clause |
 | notify, notify-debouncer-mini | file watching that keeps indexes current and tells language servers about outside changes (FSEvents, inotify, ReadDirectoryChanges) | MIT/Apache-2.0, CC0-1.0 |
 | similar (inline) | line diffs (patience, with a deadline) and word emphasis | Apache-2.0 |
@@ -47,7 +47,7 @@ are marked. Licences as declared in each crate's metadata (`cargo metadata`, 202
 | rdkafka (cmake-build, ssl-vendored, libz-static, zstd, curl-static) | Kafka client (ADR-0029); librdkafka 2.16 built from source with its own OpenSSL 3, zlib, zstd and curl, so no system libraries | MIT (librdkafka BSD-2-Clause, OpenSSL Apache-2.0, curl curl licence, zstd BSD) |
 | bollard (http, pipe, ssl) | container engine client over the Docker API (ADR-0030): Unix sockets, Windows named pipes, TCP with TLS through rustls and ring (no system OpenSSL) | Apache-2.0 (bollard-stubs Apache-2.0; hyper, hyper-util MIT; rustls, tokio-rustls Apache-2.0/ISC/MIT; ring Apache-2.0 AND ISC; webpki ISC) |
 | encoding_rs | reading and saving files that are not UTF-8 | (Apache-2.0 OR MIT) AND BSD-3-Clause |
-| yaml-rust2 | reading compose files, YAML that is converted to JSON or properties, problems in YAML files, OpenAPI descriptions, kubeconfig files, the account list of `gh`, and the head of a `SKILL.md` (pure Rust) | MIT/Apache-2.0 |
+| yaml-rust2 | reading compose files, YAML that is converted to JSON or properties, problems in YAML files, OpenAPI descriptions, kubeconfig files, the account list of `gh`, the head of a `SKILL.md`, and the head of a note (pure Rust) | MIT/Apache-2.0 |
 | libloading 0.8 | loads the speech engine at run time, in the helper process only (ADR-0128); in the lock file through other crates | ISC |
 | tempfile (dev) | isolated test directories | MIT/Apache-2.0 |
 

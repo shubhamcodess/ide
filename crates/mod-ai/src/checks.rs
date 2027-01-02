@@ -10,7 +10,9 @@ use plugin_sdk::ModuleContext;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::guards::{self, Reach, Secret};
+use core_secrets::looks::Found as Secret;
+
+use crate::guards::{self, Reach};
 use crate::hooks::{Deed, On, Ran};
 use crate::shell_words::{Git, Line, git};
 
@@ -418,7 +420,7 @@ fn secrets_in_files(root: &Path, files: &[PathBuf], was: &Value) -> Ran {
         let Some(now) = text_of(f) else { continue };
         let lines = new_lines(&now, was[&name].as_str());
         found.extend(
-            guards::secrets(&name, lines)
+            core_secrets::looks::secrets(&name, lines)
                 .into_iter()
                 .map(|s| (name.clone(), s)),
         );
@@ -481,7 +483,7 @@ async fn secrets_in_commit(ctx: &ModuleContext, root: &Path, command: &str) -> R
                     (l["kind"] == "+").then(|| Some((n, l["text"].as_str()?)))?
                 })
             });
-            let here = guards::secrets(name, lines);
+            let here = core_secrets::looks::secrets(name, lines);
             found.extend(here.into_iter().map(|s| (name.to_owned(), s)));
         }
         if adds || command.is_empty() {
@@ -495,7 +497,7 @@ async fn secrets_in_commit(ctx: &ModuleContext, root: &Path, command: &str) -> R
                 if crate::suggest::secret(name) {
                     found.push((name.to_owned(), by_nature()));
                 } else if let Some(text) = text_of(&root.join(name)) {
-                    let here = guards::secrets(name, new_lines(&text, None));
+                    let here = core_secrets::looks::secrets(name, new_lines(&text, None));
                     found.extend(here.into_iter().map(|s| (name.to_owned(), s)));
                 }
             }

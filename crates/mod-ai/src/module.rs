@@ -15,6 +15,7 @@ use crate::copilot::{self, CompleteParams};
 use crate::files;
 use crate::git_agent::{Plans, Wanted, facts};
 use crate::git_goals::{self, Goal, May, Meant};
+use crate::handover;
 use crate::hooks::{self, On};
 use crate::kinds::{self, Vendor};
 use crate::line::{self, Line};
@@ -72,6 +73,7 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.name",
     "ai.chat.group",
     "ai.chat.lasting",
+    "ai.chat.memory",
     "ai.chat.folders",
     "ai.chat.unqueue",
     "ai.chat.now",
@@ -90,6 +92,9 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.cancel",
     "ai.chat.end",
     "ai.chat.list",
+    "ai.chat.find",
+    "ai.chat.said",
+    "ai.chat.handover",
     "ai.chat.rules",
     "ai.hooks.list",
     "ai.hooks.try",
@@ -99,6 +104,7 @@ pub const COMMANDS: &[&str] = &[
     "ai.rules.list",
     "ai.rules.save",
     "ai.rules.remove",
+    "ai.rules.line",
     "ai.plugins.fetch",
     "ai.plugins.list",
     "ai.plugins.read",
@@ -259,6 +265,8 @@ pub(crate) struct Inner {
     agents: Mutex<HashMap<String, Arc<Agent>>>,
     agent_start: tokio::sync::Mutex<()>,
     pub(crate) store: Arc<Store>,
+    /// What was read of earlier sessions, for a while.
+    pub(crate) recall: Arc<crate::recall::Recall>,
     getting: tokio::sync::Mutex<()>,
     /// Choices and commands of a new session, by account, folder and model.
     offers: Mutex<Option<std::collections::BTreeMap<String, Value>>>,
@@ -315,6 +323,7 @@ impl Default for AiModule {
     fn default() -> Self {
         Self {
             inner: Arc::new(Inner {
+                recall: Arc::default(),
                 teams: crate::swarm::Teams::default(),
                 ctx: OnceLock::new(),
                 copilot: tokio::sync::Mutex::new(None),
@@ -422,6 +431,9 @@ pub(crate) struct ChatStart {
     /// Skills that are on or off for all of it.
     #[serde(default)]
     pub(crate) lasting: std::collections::BTreeMap<String, bool>,
+    /// `false` for a session without memory.
+    #[serde(default)]
+    pub(crate) memory: Option<bool>,
     /// Folders it works in besides `root`.
     #[serde(default)]
     pub(crate) also: Vec<PathBuf>,
@@ -452,6 +464,24 @@ pub(crate) struct ChatStart {
     /// Logs it may read from its first words on.
     #[serde(default)]
     pub(crate) logs: Vec<Named>,
+}
+
+/// A session that another account is to go on with.
+#[derive(Debug, Deserialize)]
+struct Handover {
+    chat: String,
+    /// The account.
+    to: String,
+}
+/// Words that were said in some session.
+#[derive(Debug, Deserialize)]
+struct FindTalks {
+    words: String,
+    /// Only those that work in one of these folders.
+    #[serde(default)]
+    roots: Vec<PathBuf>,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -550,6 +580,12 @@ pub(crate) struct UsageOf {
     /// can be asked of one that runs.
     #[serde(default)]
     pub(crate) ask: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct HasMemory {
+    chat: String,
+    on: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -830,6 +866,16 @@ impl Inner {
         let bridge = bridge.unwrap_or_else(|| serve::bridge(ctx));
         if provider.vendor == Vendor::Copilot && provider.command.is_none() {
             command.args.extend(hooks::plugin(ctx, id, &bridge)?);
+        }
+        // Two memories that disagree are worse than one (ADR-0144).
+        if provider.vendor == Vendor::Claude
+            && ctx.setting("memory.on") != Some(json!(false))
+            && ctx.setting("memory.others") != Some(json!(true))
+        {
+            command
+                .env
+                .entry("CLAUDE_CODE_DISABLE_AUTO_MEMORY".to_owned())
+                .or_insert_with(|| "1".to_owned());
         }
         let existing = lock(&self.agents).get(id).cloned();
         if let Some(a) = existing {
@@ -1190,6 +1236,34 @@ impl Inner {
         Ok(json!({ "said": said, "files": files }))
     }
 
+    /// What another account needs to go on with a session. Nothing is sent:
+    /// the person reads it first.
+    async fn handover(&self, ctx: &ModuleContext, q: &Handover) -> Result<Value, PluginError> {
+        let (from, roots) = self
+            .store
+            .need(&q.chat, |c| (c.about.agent.clone(), c.about.roots()))?;
+        let to = Self::agent_provider(ctx, &q.to)?;
+        providers::check(ctx, &q.to, to.vendor)?;
+        for r in &roots {
+            Self::check_place(ctx, &to, r).await?;
+        }
+        // It may read on in the session only where its memory reaches.
+        let may = crate::recall::for_agent(ctx, &self.store, "", &q.to, &roots).await;
+        let more = may.is_ok_and(|all| all.iter().any(|m| m.id == q.chat));
+        // One whose account was taken out has only its id.
+        let name = Self::agent_provider(ctx, &from).map_or_else(|_| from.clone(), |p| p.name);
+        let (store, chat) = (Arc::clone(&self.store), q.chat.clone());
+        let text = tokio::task::spawn_blocking(move || {
+            store.load(&chat);
+            store.need(&chat, |c| handover::note(c, &name, more))
+        })
+        .await
+        .map_err(|e| fail(e.to_string()))??;
+        let text = text.ok_or_else(|| fail("nothing was said in this session yet"))?;
+        let here = |a: &str| crate::memory::on_device(ctx, a);
+        Ok(json!({ "text": text, "leaves": here(&from) && !here(&q.to) }))
+    }
+
     pub(crate) async fn start_chat(
         &self,
         ctx: &ModuleContext,
@@ -1242,6 +1316,7 @@ impl Inner {
                 parent: q.parent,
                 team: q.team && serve::group_on(ctx, crate::tools::TEAM),
                 lasting: q.lasting,
+                memory: crate::memory::Memory::of(q.memory),
                 group: q.group.map(|g| title_of(&g)).filter(|g| !g.is_empty()),
                 at: q.at,
                 want,
@@ -1583,6 +1658,11 @@ impl Inner {
         if self.store.see(chat, |c| c.stop) == Some(true) {
             return Ok((None, json!("cancelled")));
         }
+        // What one agent tells another is no word of the person.
+        let from_agents = self.hears_agents(chat);
+        if !say.by_hook && !from_agents {
+            crate::memory::hear(ctx, &self.store, chat, &say.text, self.in_swarm(chat)).await;
+        }
         let stop = match self.asks.logs.along(chat, Tell::of(ctx)) {
             // Only the agent reads it; the conversation shows what was said.
             Some(text) => {
@@ -1597,6 +1677,7 @@ impl Inner {
             None => agent.prompt(chat, say).await,
         };
         agent.looked(chat).await;
+        crate::memory::after(ctx, &self.store, chat, self.in_swarm(chat)).await;
         let stop = match stop {
             Ok(s) => self.mended(ctx, &agent, chat, s).await,
             e => e,
@@ -1644,6 +1725,7 @@ impl Inner {
                     .flatten();
             }
             me.rested(&ctx, &chat).await;
+            me.learn_later(&ctx, &chat);
         });
     }
 
@@ -2245,7 +2327,7 @@ impl Inner {
 
     /// Asks an agent one question in a session that only reads and is
     /// forgotten. `None` when the person did not want to wait.
-    async fn ask_once(
+    pub(crate) async fn ask_once(
         &self,
         ctx: &ModuleContext,
         agent_id: &str,
@@ -3179,6 +3261,8 @@ impl Module for AiModule {
                     "mcp.read",
                     "mcp.save",
                     "mcp.remove",
+                    // Notes of the person (ADR-0144).
+                    "memory.*",
                 ]),
             },
             contributes: plugin_sdk::Contributes {
@@ -3509,6 +3593,7 @@ impl Module for AiModule {
                 inner.take(ctx, &q.chat)?;
                 let r = inner.turn(ctx, &q.chat, &q.say).await;
                 inner.rested(ctx, &q.chat).await;
+                inner.learn_later(ctx, &q.chat);
                 r
             }
             "ai.chat.watch" => {
@@ -3546,6 +3631,16 @@ impl Module for AiModule {
                 inner
                     .store
                     .with(&q.chat, |c, _| c.about.lasting.insert(q.name.clone(), q.on))
+                    .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
+                inner.store.save(&q.chat);
+                Ok(json!({ "on": q.on }))
+            }
+            "ai.chat.memory" => {
+                let q: HasMemory = params(p)?;
+                inner.store.load(&q.chat);
+                inner
+                    .store
+                    .with(&q.chat, |c, _| c.about.memory.off = !q.on)
                     .ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
                 inner.store.save(&q.chat);
                 Ok(json!({ "on": q.on }))
@@ -3633,6 +3728,10 @@ impl Module for AiModule {
                     )
                 };
                 if !q.own {
+                    if event == "ai.agent.undone" {
+                        crate::memory::undone(&inner.store, &q.chat, &done);
+                        inner.learn_later(ctx, &q.chat);
+                    }
                     ctx.record(event, None, json!({ "chat": q.chat, "files": done }))
                         .await?;
                 }
@@ -3687,6 +3786,28 @@ impl Module for AiModule {
                 Ok(json!({ "ended": inner.store.forget(&q.chat) }))
             }
             "ai.chat.list" => Ok(json!({ "chats": inner.store.list() })),
+            "ai.chat.find" => {
+                let q: FindTalks = params(p)?;
+                let mut of = inner.store.metas();
+                of.retain(|m| q.roots.is_empty() || m.roots.iter().any(|r| q.roots.contains(r)));
+                let most = q.limit.unwrap_or(20).clamp(1, 100);
+                let found =
+                    crate::recall::find(&inner.store, &inner.recall, of, q.words, most).await?;
+                Ok(json!({ "found": found }))
+            }
+            "ai.chat.said" => {
+                let q: StepRef = params(p)?;
+                let of = inner.store.metas().into_iter().find(|m| m.id == q.chat);
+                let of = of.ok_or_else(|| fail(format!("unknown chat `{}`", q.chat)))?;
+                let (store, recall) = (Arc::clone(&inner.store), Arc::clone(&inner.recall));
+                let text = tokio::task::spawn_blocking(move || recall.read(&store, &of, q.n));
+                let text = text.await.map_err(|e| fail(e.to_string()))?;
+                Ok(json!({ "text": text }))
+            }
+            "ai.chat.handover" => {
+                let q: Handover = params(p)?;
+                inner.handover(ctx, &q).await
+            }
             "ai.chat.rules" => {
                 let q: ChatRef = params(p)?;
                 let told = |c: &Chat| (c.about.rules_told.clone(), c.about.agent.clone());

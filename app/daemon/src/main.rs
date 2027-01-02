@@ -196,6 +196,7 @@ async fn run(args: Args) -> Result<(), String> {
     config.modules.push(mcp);
     config.projectors.extend(mcp_projectors);
     config.modules.push(mod_voice::VoiceModule::bundle());
+    config.modules.push(mod_memory::MemoryModule::bundle());
     let kernel = Kernel::start(config).await.map_err(|e| e.to_string())?;
     if let Some(ep) = kernel.endpoint() {
         tracing::info!(url = %ep.url, file = %kernel.endpoint_path().display(), "API listening");

@@ -16,6 +16,7 @@ export const PARTS = [
   { id: "made", title: "Made", icon: "file" },
   { id: "running", title: "Running", icon: "play" },
   { id: "helpers", title: "Helpers", icon: "team" },
+  { id: "memory", title: "Memory", icon: "bookmark" },
   { id: "place", title: "Project", icon: "branch" },
   { id: "context", title: "Context", icon: "layers" },
 ] as const;
