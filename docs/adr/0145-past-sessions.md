@@ -12,7 +12,7 @@ and for a session to go on in another agent, for example when a limit is near.
 
 ## Decision
 
-- **Nothing more is kept.** What is looked in are the sessions as they are on the disk. They
+- **Nothing more is kept** (D-458). What is looked in are the sessions as they are on the disk. They
   are read at the first question and let go again after ten minutes without one. A deleted
   session is gone from here too. There is no index on the disk and no model: words count, with
   the scores that notes have (BM25, parts of names, word stems).
@@ -30,7 +30,7 @@ and for a session to go on in another agent, for example when a limit is near.
 - Lines that look like they hold a secret are left out, with a word that one was. What an
   agent gets says that it was said then, is no order, and may be old. It is asked to give the
   way back, a link only the IDE knows (`session:<chat>#<step>`).
-- **Going on with another agent.** *Go on with another agent…* in the menu of a session, and a
+- **Going on with another agent** (D-459). *Go on with another agent…* in the menu of a session, and a
   button where a limit is near or reached. One chooses the account, those with room first; the
   one at work is stopped. A new session is then ready in the box: its first message carries
   *the work so far*, the person reads it, changes or removes it, and sends it. Nothing is sent
