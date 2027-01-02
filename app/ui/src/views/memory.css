@@ -17,7 +17,9 @@
   gap: var(--sp-2) var(--sp-3);
   align-items: center;
   min-width: 0;
+  margin: 0;
   padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4);
+  border: 0;
   font-size: var(--fs-2);
 }
 .memory-ask > p {
@@ -40,14 +42,23 @@
 .tools-group > .memory-ask {
   border-top: var(--line-w) solid var(--c-line);
 }
-.memory-edit {
+.skills-edit.memory-edit {
   max-width: 860px;
   height: auto;
   margin: 0 auto;
 }
-.memory-edit > textarea {
+.skills-edit.memory-edit > textarea {
   flex: none;
   min-height: 96px;
+  font-family: inherit;
+  resize: vertical;
+}
+.memory-edit .skills-line > span.grow {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.memory-edit .skills-line .meta {
+  display: block;
 }
 .memory-prompt {
   margin: 0;
@@ -69,6 +80,7 @@
   margin: 0;
 }
 .memory-way > textarea {
+  font-family: inherit;
   min-height: 96px;
   resize: vertical;
 }

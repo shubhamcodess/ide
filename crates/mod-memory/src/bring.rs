@@ -93,10 +93,14 @@ fn found_in(home: &Path, at: &Where) -> Vec<Source> {
     add("Claude Code", claude.join("CLAUDE.md"), None, None);
     let mut all = Vec::new();
     files(&claude.join("projects"), ".md", 2, &mut all);
-    for f in all {
+    for f in &all {
         let in_memory = f.parent().is_some_and(|p| p.ends_with("memory"));
-        // Its `MEMORY.md` is a list of the others.
-        if !in_memory || f.ends_with("MEMORY.md") {
+        // Its `MEMORY.md` is a list of the others, or holds the notes itself.
+        let others = || {
+            all.iter()
+                .any(|o| o.parent() == f.parent() && !o.ends_with("MEMORY.md"))
+        };
+        if !in_memory || (f.ends_with("MEMORY.md") && others()) {
             continue;
         }
         let of = f
@@ -109,7 +113,7 @@ fn found_in(home: &Path, at: &Where) -> Vec<Source> {
             .projects
             .iter()
             .find(|p| claudes(&p.root) == of || p.keys.iter().any(|k| claudes(Path::new(k)) == of));
-        add("Claude Code", f, here, here.is_none().then_some(of));
+        add("Claude Code", f.clone(), here, here.is_none().then_some(of));
     }
     let codex = var("CODEX_HOME").unwrap_or_else(|| home.join(".codex"));
     add("Codex", codex.join("AGENTS.md"), None, None);
@@ -708,6 +712,10 @@ mod tests {
             "---\nname: b\nmetadata:\n  type: project\n---\nBuilt with Maven 4.\n",
         );
         put(".claude/projects/-w-shop/talk.jsonl", "{}");
+        put(
+            ".claude/projects/-w-old/memory/MEMORY.md",
+            "- Start Docker before the tests\n",
+        );
         put(".codex/memories/MEMORY.md", "- Commits are short\n");
         put(
             ".copilot/copilot-instructions.md",
@@ -743,19 +751,20 @@ mod tests {
             [
                 ("Claude Code", 2, false, false),
                 ("Claude Code", 1, false, true),
+                ("Claude Code", 1, false, true),
                 ("Claude Code", 1, true, false),
                 ("Codex", 1, false, false),
                 ("Copilot", 1, false, false),
                 ("VS Code", 1, false, false),
             ]
         );
-        let mut one = cut(&found[2].path, note);
+        let mut one = cut(&found[3].path, note);
         one[0].settle(&at(), at().projects.first());
         assert_eq!(
             (one.len(), one[0].note.kind, one[0].place),
             (1, Kind::Correction, false)
         );
-        assert_eq!(std::fs::read_to_string(&found[2].path).unwrap(), note);
+        assert_eq!(std::fs::read_to_string(&found[3].path).unwrap(), note);
     }
 
     #[test]

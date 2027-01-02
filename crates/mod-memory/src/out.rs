@@ -23,6 +23,8 @@ const ROUNDS: u32 = 600_000;
 /// Limits for what is read from a file of someone.
 const MOST_FILES: usize = 20_000;
 const MOST_LETTERS: u64 = 64 * 1024;
+/// And of all notes of a file together.
+const MOST_IN_ALL: usize = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub(crate) struct Out {
@@ -126,6 +128,7 @@ pub(crate) fn unpack(bytes: &[u8]) -> R<Vec<(String, String)>> {
     let mut z =
         zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| bad(e.to_string()))?;
     let mut out = Vec::new();
+    let mut in_all = 0;
     for i in 0..z.len().min(MOST_FILES) {
         let f = z.by_index(i).map_err(|e| bad(e.to_string()))?;
         let name = f.name().map(|n| n.into_owned()).unwrap_or_default();
@@ -134,6 +137,10 @@ pub(crate) fn unpack(bytes: &[u8]) -> R<Vec<(String, String)>> {
         }
         let mut text = String::new();
         if f.take(MOST_LETTERS).read_to_string(&mut text).is_ok() {
+            in_all += text.len();
+            if in_all > MOST_IN_ALL {
+                return Err(bad("it is too large to be notes".to_owned()));
+            }
             out.push((name, text));
         }
     }

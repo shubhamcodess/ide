@@ -2344,6 +2344,7 @@ After U8: the pre-UI smoke tests above are repeated through the UI on the produc
 | D-459 | A session goes on with another agent with the work so far, put together by plain code when it is wanted and read by the person before it is sent. There are no work notes of every session (product owner, 2027-01-02; ADR 0145) | It has to work when the first account has nothing left; a note nobody reads gets old |
 | D-460 | A note comes into the repository by hand only, as a change of the working copy, in the file that all agents of the project are told (product owner, 2027-01-02; ADR 0144) | What a team is told is reviewed like code |
 | D-461 | D-456 to D-460 come ahead of the order planned before, in the pull request of memory (product owner, 2027-01-02) | Memory is looked at as a whole |
+| D-462 | Reviewed on macOS before it was merged: a file that is new to a session is looked for by name and not by how many there were; what was said in past sessions is kept in part when it is long; notes that an agent wrote into its list itself are brought along; a taken-out file has a limit in all (product owner asked for the review, 2027-01-02) | Notes for some files went silent after 60 files |
 | D-103 | Phase UD (design language and layout spike, mock data, no daemon) runs before the U0 measurements at the product owner's request, so the look is agreed before U1 | 9 |
 
 ---

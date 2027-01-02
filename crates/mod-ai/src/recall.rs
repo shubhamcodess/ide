@@ -149,7 +149,8 @@ fn turns_of(lines: impl IntoIterator<Item = Line>, title: &str) -> Vec<Turn> {
             out.push(Turn {
                 n: l.n,
                 at: l.at,
-                asked: l.text,
+                // A log that was pasted is not kept whole.
+                asked: both_ends(&l.text),
                 ..Turn::default()
             });
             continue;

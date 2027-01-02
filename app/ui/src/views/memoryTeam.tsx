@@ -5,6 +5,7 @@
 import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import { type Note, type Share, shareNote, teamsFor } from "../core/memory";
 import { notify } from "../core/notify";
+import { lastPart } from "../core/places";
 import { compareWithHead } from "../editor/compare";
 import { Select } from "../kit/Select";
 import { Change } from "./oneChange";
@@ -129,7 +130,13 @@ export function ForTeam(props: { of: Note; done: () => void }) {
           options={sections()}
           onChange={setHeading}
         />
-        <Show when={seen()}>{(s) => <span class="meta truncate">{s().path}</span>}</Show>
+        <Show when={seen()}>
+          {(s) => (
+            <span class="meta truncate" title={s().path}>
+              {lastPart(s().path)}
+            </span>
+          )}
+        </Show>
       </div>
       <Show when={seen()}>
         {(s) => <Change d={{ path: s().name, old: s().before, new: s().after }} line={1} />}

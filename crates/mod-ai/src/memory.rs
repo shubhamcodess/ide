@@ -125,8 +125,8 @@ pub(crate) fn account(ctx: &ModuleContext, agent: &str) -> Option<Value> {
         .map(|p| json!({ "id": p.id, "name": p.name }))
 }
 
-/// Files that a session works with: those it read or wrote, newest last, and
-/// those that go with a message.
+/// Files that a session works with: those that go with a message, and those
+/// it read or wrote, the newest first.
 fn files(c: &Chat, pieces: &[Piece]) -> Vec<PathBuf> {
     const MOST: usize = 60;
     let did = c.items.iter().rev().filter_map(|i| match &i.what {
@@ -157,6 +157,10 @@ fn files(c: &Chat, pieces: &[Piece]) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+fn has_new(seen: &[PathBuf], now: &[PathBuf]) -> bool {
+    now.iter().any(|f| !seen.contains(f))
 }
 
 /// Asks for what fits, and keeps what the agent has then.
@@ -247,16 +251,17 @@ pub(crate) async fn along(agent: &Agent, chat: &str) {
     if !agent.steers() {
         return std::future::pending().await;
     }
-    let mut seen = store.see(chat, |c| files(c, &[]).len()).unwrap_or(0);
+    let mut seen = store.see(chat, |c| files(c, &[])).unwrap_or_default();
     loop {
         tokio::time::sleep(EVERY).await;
         let now = store.see(chat, |c| {
             (c.about.memory.waits && !c.about.memory.off && !c.stop).then(|| files(c, &[]))
         });
-        let Some(now) = now.flatten().filter(|f| f.len() != seen) else {
+        // How many there are says nothing: only the last ones are in the list.
+        let Some(now) = now.flatten().filter(|f| has_new(&seen, f)) else {
             continue;
         };
-        seen = now.len();
+        seen.clone_from(&now);
         let Some(v) = fetch(ctx, store, chat, "", &now, false).await else {
             continue;
         };
@@ -711,6 +716,19 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use crate::session::Item;
+
+    #[test]
+    fn a_new_file_is_seen_however_many_there_were() {
+        let of = |from: usize| -> Vec<PathBuf> {
+            (from..from + 60)
+                .map(|n| PathBuf::from(format!("/p/{n}")))
+                .collect()
+        };
+        assert!(has_new(&of(0), &of(1)));
+        let mut again = of(0);
+        again.reverse();
+        assert!(!has_new(&of(0), &again) && !has_new(&of(0), &[]));
+    }
 
     fn item(what: What) -> Item {
         Item {

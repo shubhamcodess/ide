@@ -75,6 +75,7 @@ function Ways(props: {
   const [text, setText] = createSignal("");
   const [file, setFile] = createSignal<{ name: string; data: string }>();
   const [password, setPassword] = createSignal("");
+  let picker: HTMLInputElement | undefined;
   const whose = (s: Source) =>
     s.project ? nameOfPlace(s.project) : s.other ? `a project that is not open (${s.other})` : "";
   const open = async (f: File | undefined) => {
@@ -175,10 +176,17 @@ function Ways(props: {
       <Group title="From a file" says="One that was taken out here, or a text.">
         <div class="memory-way">
           <div class="skills-line">
+            <button type="button" class="btn sm" onClick={() => picker?.click()}>
+              {file()?.name ?? "Choose a file…"}
+            </button>
             <input
               type="file"
               aria-label="A file with notes"
               accept=".zip,.locked,.md,.txt"
+              hidden
+              ref={(el) => {
+                picker = el;
+              }}
               onChange={(e) => void open(e.currentTarget.files?.[0])}
             />
             <input
