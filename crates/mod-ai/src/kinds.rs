@@ -28,6 +28,9 @@ pub enum Vendor {
 /// The oldest Codex its adapter works with.
 pub const CODEX_AT_LEAST: (u32, u32, u32) = (0, 166, 0);
 
+/// The oldest Copilot that was tried with models of one's own (ADR-0148).
+pub const COPILOT_AT_LEAST: (u32, u32, u32) = (1, 0, 109);
+
 const CLAUDE_VERSION: &str = "0.119.2";
 const CODEX_VERSION: &str = "2.18.0";
 const COPILOT_VERSION: &str = "1.0.129";

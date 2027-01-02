@@ -49,12 +49,11 @@ mod logs;
 mod memory;
 mod module;
 mod naming;
-// Used by an account with the next step (ADR-0148).
-#[allow(dead_code)]
 mod own;
-#[allow(dead_code)]
+mod own_agent;
+mod own_book;
+mod own_look;
 mod own_use;
-#[allow(dead_code)]
 mod own_words;
 mod panels;
 mod past;
@@ -69,7 +68,6 @@ mod quick;
 pub mod reach;
 mod ready;
 mod recall;
-#[allow(dead_code)]
 mod relay;
 mod rest;
 mod rules;

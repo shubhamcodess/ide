@@ -36,6 +36,9 @@ pub const COPILOT_ENV: &str = "ai.copilot.env";
 /// "only_in": [...], "options": {...}, "command": [...], "env": {...}, "off" } }`.
 pub const AGENTS: &str = "ai.agents";
 
+/// In [`ALLOWED`]: accounts that ask a connection of one's own.
+pub const OWN: &str = "own";
+
 /// The vendor id of GitHub Copilot.
 pub const COPILOT: &str = "copilot";
 
@@ -64,6 +67,9 @@ pub struct Provider {
     pub own_sign_in: bool,
     /// Organisations and folders it may be used for; none means all.
     pub only_in: Vec<String>,
+    /// The connection of one's own that it asks instead of its maker's server
+    /// (ADR-0148).
+    pub connection: Option<String>,
     /// Choices for new sessions, by id or category (`model`, `mode`).
     pub options: BTreeMap<String, Value>,
     /// The command of the settings, if any.
@@ -84,6 +90,7 @@ impl Provider {
             },
             own_sign_in: false,
             only_in: Vec::new(),
+            connection: None,
             options: BTreeMap::new(),
             command: None,
             env: BTreeMap::new(),
@@ -105,9 +112,38 @@ impl Provider {
         })
     }
 
+    /// Whether the organisation lets it run.
+    #[must_use]
+    pub fn allowed(&self, setting: Option<Value>) -> bool {
+        if self.connection.is_none() {
+            return allowed(setting, &self.id, self.vendor);
+        }
+        // Who allows Copilot means GitHub's, not any server behind its program.
+        let Some(Value::Array(list)) = setting else {
+            return true;
+        };
+        let named = Vendor::named(&self.id).is_none();
+        list.iter()
+            .filter_map(Value::as_str)
+            .any(|v| v == OWN || (named && v == self.id))
+    }
+
+    /// Refuses one that the organisation has not allowed.
+    ///
+    /// # Errors
+    /// The provider is not on the allowed list.
+    pub fn check(&self, ctx: &ModuleContext) -> Result<(), PluginError> {
+        if self.allowed(ctx.setting(ALLOWED)) {
+            Ok(())
+        } else {
+            Err(refused(ctx, &self.id))
+        }
+    }
+
     /// The folder of an account with a sign-in of its own.
     pub(crate) fn home(&self, agents: Option<&Path>) -> Option<(&'static str, PathBuf)> {
-        let var = self.vendor.home().filter(|_| self.own_sign_in)?;
+        let own = self.own_sign_in || self.connection.is_some();
+        let var = self.vendor.home().filter(|_| own)?;
         Some((var, agents?.join("accounts").join(&self.id)))
     }
 
@@ -281,12 +317,24 @@ pub fn agents(setting: impl Fn(&str) -> Option<Value>) -> Vec<Provider> {
             continue;
         }
         let command = spec.get("command").and_then(Command::from_value);
+        let connection = spec
+            .get("connection")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .map(str::to_owned);
         let vendor = spec
             .get("kind")
             .and_then(Value::as_str)
             .and_then(Vendor::named)
+            .or_else(|| connection.as_ref().map(|_| Vendor::Copilot))
             .or_else(|| Vendor::named(&id))
             .unwrap_or(Vendor::Other);
+        if connection.is_some() && vendor != Vendor::Copilot {
+            // Without it, it would ask somebody else than the person thinks.
+            tracing::warn!(agent = %id, "ignoring an agent that cannot use a connection");
+            out.retain(|p| p.id != id);
+            continue;
+        }
         if vendor == Vendor::Other && command.is_none() {
             tracing::warn!(agent = %id, "ignoring an agent without a command");
             continue;
@@ -316,6 +364,7 @@ pub fn agents(setting: impl Fn(&str) -> Option<Value>) -> Vec<Provider> {
             .collect();
         p.env = spec.get("env").map(env_of).unwrap_or_default();
         p.command = command;
+        p.connection = connection;
         match out.iter_mut().find(|o| o.id == id) {
             Some(o) => *o = p,
             None => out.push(p),
@@ -355,6 +404,15 @@ pub fn allowed(setting: Option<Value>, id: &str, vendor: Vendor) -> bool {
     }
 }
 
+/// Whether the organisation lets accounts with a connection of one's own be
+/// added: one under an id of the person's.
+pub(crate) fn own_allowed(setting: Option<Value>) -> bool {
+    match setting {
+        Some(Value::Array(list)) => list.iter().any(|v| v == OWN),
+        _ => true,
+    }
+}
+
 /// Refuses a provider the org has not allowed.
 ///
 /// # Errors
@@ -363,10 +421,14 @@ pub fn check(ctx: &ModuleContext, id: &str, vendor: Vendor) -> Result<(), Plugin
     if allowed(ctx.setting(ALLOWED), id, vendor) {
         Ok(())
     } else {
-        Err(PluginError::PermissionDenied {
-            id: ctx.manifest().id.clone(),
-            capability: format!("AI provider `{id}` (not in organisation policy `{ALLOWED}`)"),
-        })
+        Err(refused(ctx, id))
+    }
+}
+
+fn refused(ctx: &ModuleContext, id: &str) -> PluginError {
+    PluginError::PermissionDenied {
+        id: ctx.manifest().id.clone(),
+        capability: format!("AI provider `{id}` (not in organisation policy `{ALLOWED}`)"),
     }
 }
 
@@ -401,6 +463,27 @@ mod tests {
         assert!(allowed(Some(json!(["work"])), "work", v));
         assert!(!allowed(Some(json!(["work"])), "claude", v));
         assert_eq!(completion(|_| None).command.unwrap().args, ["--stdio"]);
+    }
+
+    #[test]
+    fn a_connection_is_no_account_at_github() {
+        let settings = json!({
+            "mine": { "connection": "work" },
+            "copilot": { "connection": "work" },
+            "odd": { "kind": "claude", "connection": "work" },
+            "codex": { "connection": "work", "kind": "codex" },
+        });
+        let list = agents(|k| (k == AGENTS).then(|| settings.clone()));
+        let ids: Vec<&str> = list.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["claude", "copilot", "bob", "mine"]);
+        let (theirs, mine) = (&list[1], &list[3]);
+        assert_eq!(mine.vendor, Vendor::Copilot);
+        assert!(mine.home(Some(Path::new("/d"))).is_some());
+        let may = |p: &Provider, l: Value| p.allowed(Some(l));
+        assert!(mine.allowed(None) && may(mine, json!(["own"])) && may(mine, json!(["mine"])));
+        assert!(!may(mine, json!(["copilot"])) && !may(mine, json!([])));
+        // Its name does not make it GitHub's.
+        assert!(!may(theirs, json!(["copilot"])) && may(theirs, json!(["own"])));
     }
 
     #[test]
