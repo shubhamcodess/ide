@@ -15,11 +15,13 @@ import "./kit/doc/doc.css";
 import "./kit/finish.css";
 import { createEffect, createRoot } from "solid-js";
 import App from "./App";
+import { reloadWindow } from "./core/app";
 import { watchJobs } from "./core/background";
 import { watchIndexing } from "./core/indexing";
 import { loadMarks } from "./core/marks";
+import { notify } from "./core/notify";
 import { loadPrefs } from "./core/prefs";
-import { connect, discover, noDaemon, status } from "./core/rpc";
+import { findDaemon, moved, status } from "./core/rpc";
 import { loadTrust } from "./core/trust";
 import { watchUpdates } from "./core/updates";
 import { hearErrors } from "./core/windowErrors";
@@ -29,7 +31,17 @@ import { applyTheme, loadAppearance } from "./kit/theme";
 applyTheme(loadAppearance());
 createRoot(watchWork);
 hearErrors();
-void discover().then((ep) => (ep ? connect(ep) : noDaemon()));
+void findDaemon();
+createRoot(() =>
+  createEffect(() => {
+    if (!moved()) return;
+    notify({
+      kind: "error",
+      text: "The local service started anew at another address. Reload the window to go on.",
+      actions: [{ label: "Reload the window", run: reloadWindow }],
+    });
+  }),
+);
 // Preferences live in the daemon: reload them on every (re)connect.
 createRoot(() =>
   createEffect(() => {

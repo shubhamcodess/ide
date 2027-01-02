@@ -5,6 +5,13 @@
 
 use std::path::Path;
 
+/// What the page may load and where it may send anything: only what came with the
+/// app, and the daemon, whose port the window puts in place of `*` (ADR-0148).
+const POLICY: &str = "default-src 'none'; script-src 'self'; worker-src 'self'; font-src 'self'; \
+    connect-src ipc: http://ipc.localhost ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data:; media-src blob:; frame-src 'none'; object-src 'none'; \
+    base-uri 'none'; form-action 'none'";
+
 fn main() {
     let conf = serde_json::json!({
         "$schema": "https://schema.tauri.app/config/2",
@@ -16,7 +23,7 @@ fn main() {
             "withGlobalTauri": true,
             "windows": [],
             "security": {
-                "csp": "default-src 'self'; connect-src 'self' ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:"
+                "csp": POLICY
             }
         },
         // `release.mjs` switches packaging on and adds the daemon.

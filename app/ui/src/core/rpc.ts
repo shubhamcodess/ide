@@ -141,7 +141,7 @@ function open() {
     // After two failures the daemon may have restarted on a new port: ask again.
     setTimeout(() => {
       if (attempt >= 2) {
-        void rediscover().then((ep) => {
+        void discover().then((ep) => {
           if (ep) endpoint = ep;
           open();
         });
@@ -156,9 +156,12 @@ export function connect(ep: Endpoint) {
   open();
 }
 
-/** No endpoint was found: show the daemon as offline. */
-export function noDaemon() {
+/** Finds the daemon at the start, and goes on looking while there is none. */
+export async function findDaemon(): Promise<void> {
+  const ep = await discover();
+  if (ep) return connect(ep);
   setStatus("offline");
+  if (!moved()) setTimeout(() => void findDaemon(), 3000);
 }
 
 /** Methods the kernel serves itself; every other command belongs to a module. */
@@ -189,16 +192,29 @@ export async function subscribe(want: string[], fn: (e: DaemonEvent) => void): P
 }
 
 /**
- * Where the daemon is. The desktop shell injects `window.__DAEMON__` before the
- * page loads; in development the Vite server answers `/__daemon` from the
- * daemon's `run/api.json` (loopback only, never shipped).
+ * The daemon came back at another port than this page may talk to (ADR-0148).
+ * Only loading the page again helps.
+ */
+const [moved, setMoved] = createSignal(false);
+
+export { moved };
+
+/**
+ * Where the daemon is. The desktop shell says it once to each page that loads,
+ * and again after the daemon has started anew; in development the Vite server
+ * answers `/__daemon` from the daemon's `run/api.json` (loopback only, never
+ * shipped).
  */
 /** Ask the shell (which starts the daemon if needed) or the dev server for the current endpoint. */
-async function rediscover(): Promise<Endpoint | undefined> {
+export async function discover(): Promise<Endpoint | undefined> {
   const tauri = (window as { __TAURI__?: { core?: { invoke<T>(cmd: string): Promise<T> } } })
     .__TAURI__;
   try {
-    if (tauri?.core) return await tauri.core.invoke<Endpoint>("daemon_endpoint");
+    if (tauri?.core) {
+      const ep = await tauri.core.invoke<Endpoint | { moved: true } | null>("daemon_endpoint");
+      if (ep && "moved" in ep) setMoved(true);
+      else return ep ?? undefined;
+    }
     if (import.meta.env.DEV) {
       const r = await fetch("/__daemon");
       return r.ok ? ((await r.json()) as Endpoint) : undefined;
@@ -207,16 +223,4 @@ async function rediscover(): Promise<Endpoint | undefined> {
     // Keep retrying the last known endpoint.
   }
   return undefined;
-}
-
-export async function discover(): Promise<Endpoint | undefined> {
-  const injected = (window as { __DAEMON__?: Endpoint }).__DAEMON__;
-  if (injected) return injected;
-  if (!import.meta.env.DEV) return undefined;
-  try {
-    const r = await fetch("/__daemon");
-    return r.ok ? ((await r.json()) as Endpoint) : undefined;
-  } catch {
-    return undefined;
-  }
 }

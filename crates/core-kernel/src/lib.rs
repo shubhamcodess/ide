@@ -718,7 +718,7 @@ impl Kernel {
             }
         };
         let router = Arc::new(api_methods::router(self.handle()));
-        let server = core_api::serve(router, self.bus.clone(), api_config).await?;
+        let server = self.serve_api(&router, api_config).await?;
         let endpoint = Endpoint {
             url: server.url(),
             token: server.token().expose().to_owned(),
@@ -730,6 +730,36 @@ impl Kernel {
         )?;
         self.api = Some(server);
         Ok(())
+    }
+
+    /// At the port of last time where it is free: a window that is open may talk to
+    /// that one only (ADR-0148).
+    async fn serve_api(
+        &self,
+        router: &Arc<core_api::Router>,
+        config: ApiConfig,
+    ) -> Result<core_api::ApiServer, KernelError> {
+        if config.port != 0 {
+            return Ok(core_api::serve(Arc::clone(router), self.bus.clone(), config).await?);
+        }
+        let file = self.paths.run.join("port");
+        let last = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| t.trim().parse::<u16>().ok())
+            .filter(|p| *p >= 1024);
+        if let Some(port) = last {
+            let again = ApiConfig {
+                port,
+                ..config.clone()
+            };
+            if let Ok(server) = core_api::serve(Arc::clone(router), self.bus.clone(), again).await {
+                return Ok(server);
+            }
+        }
+        let server = core_api::serve(Arc::clone(router), self.bus.clone(), config).await?;
+        // Without the note the next start takes any port.
+        let _ = write_private(&file, server.addr().port().to_string().as_bytes());
+        Ok(server)
     }
 
     /// A cloneable handle for API handlers and modules.

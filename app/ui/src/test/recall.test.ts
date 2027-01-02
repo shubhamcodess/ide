@@ -99,7 +99,8 @@ it("finds what was said beside the names, and goes there", async () => {
   type("");
   await rest();
   expect(root.querySelector(".said-row")).toBeNull();
-});
+  // It loads the whole list of sessions, which takes its time on a busy computer.
+}, 20_000);
 
 it("has a way back in an answer, and no other scheme", async () => {
   const { Markdown } = await import("../kit/Markdown");

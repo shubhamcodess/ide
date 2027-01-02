@@ -9,7 +9,7 @@
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -92,18 +92,67 @@ fn attach_or_start(paths: &Paths) -> Result<Endpoint, String> {
     ))
 }
 
+/// What the page that is loaded was given (ADR-0148).
+#[derive(Default)]
+struct Page {
+    /// The port its policy lets it talk to.
+    port: AtomicU16,
+    /// The token it has already.
+    token: Mutex<Option<String>>,
+}
+
+impl Page {
+    /// A page is loaded: it may talk to this port, and has no token yet.
+    fn opens(&self, port: u16) {
+        self.port.store(port, Ordering::SeqCst);
+        *self.token.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// The endpoint, once for each page and daemon; nothing when the page has it.
+    fn give(&self, ep: &Endpoint) -> Value {
+        if port_of(&ep.url) != Some(self.port.load(Ordering::SeqCst)) {
+            return json!({ "moved": true });
+        }
+        let mut had = self.token.lock().unwrap_or_else(PoisonError::into_inner);
+        if had.as_deref() == Some(&ep.token) {
+            return Value::Null;
+        }
+        *had = Some(ep.token.clone());
+        json!({ "url": ep.url, "token": ep.token })
+    }
+}
+
+fn port_of(url: &str) -> Option<u16> {
+    url.rsplit(':').next()?.parse().ok()
+}
+
+/// The daemon's port in place of any: the page reaches nothing else.
+fn only_port(policy: &str, port: u16) -> String {
+    policy.replace("ws://127.0.0.1:*", &format!("ws://127.0.0.1:{port}"))
+}
+
+/// Whether the window may go there: to the app itself, and nowhere else.
+/// Pages of the web open in the person's browser (`open_web`).
+fn is_app(url: &tauri::Url) -> bool {
+    match (url.scheme(), url.host_str()) {
+        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")) => true,
+        ("http", Some("localhost")) => cfg!(dev),
+        _ => false,
+    }
+}
+
 /// The current daemon endpoint, starting the daemon if it is not running. The
-/// page calls this when its connection stays down (OS-level process control,
-/// D-093), so a restarted daemon heals without relaunching the window.
+/// page calls this at its start, and when its connection stays down (OS-level
+/// process control, D-093), so a restarted daemon heals without relaunching
+/// the window.
 #[tauri::command]
-fn daemon_endpoint() -> Result<Value, String> {
+fn daemon_endpoint(page: State<'_, Page>) -> Result<Value, String> {
     // The page must not bring back the daemon that is just ending.
     if RESTARTING.load(Ordering::SeqCst) {
         return Err("restarting".to_owned());
     }
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
-    let ep = attach_or_start(&paths)?;
-    Ok(json!({ "url": ep.url, "token": ep.token }))
+    Ok(page.give(&attach_or_start(&paths)?))
 }
 
 static RESTARTING: AtomicBool = AtomicBool::new(false);
@@ -423,7 +472,8 @@ fn run() -> Result<(), String> {
     let started = Instant::now();
     let perf = std::env::var_os("SHELL_PERF").is_some();
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
-    let ep = attach_or_start(&paths)?;
+    let port = port_of(&attach_or_start(&paths)?.url).ok_or("the daemon has no address")?;
+    let api = paths.run.join("api.json");
     // The window frame of this platform: who draws the window buttons and where.
     let os = std::env::consts::OS;
     let layout = if os == "linux" {
@@ -433,8 +483,7 @@ fn run() -> Result<(), String> {
     };
     let frame = frame::frame_for(os, layout.as_deref());
     let init = format!(
-        "window.__DAEMON__ = {}; window.__SHELL__ = {};",
-        json!({ "url": ep.url, "token": ep.token }),
+        "window.__SHELL__ = {};",
         json!({ "platform": os, "frame": frame.to_json() })
     );
 
@@ -448,6 +497,7 @@ fn run() -> Result<(), String> {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Got::default())
+        .manage(Page::default())
         .manage(Clip::default())
         .manage(Chosen::default())
         .invoke_handler(tauri::generate_handler![
@@ -480,12 +530,32 @@ fn run() -> Result<(), String> {
             }
         })
         .setup(move |app| {
+            let pages = app.handle().clone();
             let window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title(core_product::DISPLAY_NAME)
                     .inner_size(1280.0, 800.0)
                     .min_inner_size(360.0, 480.0)
-                    .initialization_script(&init);
+                    .initialization_script(&init)
+                    .on_navigation(is_app)
+                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                    .on_web_resource_request(move |_, response| {
+                        // Only the page itself carries a policy: it is being loaded.
+                        let Some(policy) =
+                            response.headers_mut().get_mut("Content-Security-Policy")
+                        else {
+                            return;
+                        };
+                        // The daemon may have another port than when the app began.
+                        let port = read_endpoint(&api)
+                            .and_then(|ep| port_of(&ep.url))
+                            .unwrap_or(port);
+                        pages.state::<Page>().opens(port);
+                        let narrow = policy.to_str().map(|p| only_port(p, port));
+                        if let Some(p) = narrow.ok().and_then(|p| p.parse().ok()) {
+                            *policy = p;
+                        }
+                    });
             #[cfg(target_os = "macos")]
             let window = {
                 let (x, y) = frame.lights.unwrap_or((0.0, 0.0));
@@ -535,7 +605,51 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use super::{Clip, Paths, daemon_lives, exported, file_name, is_web};
+    use super::{
+        Clip, Endpoint, Page, Paths, daemon_lives, exported, file_name, is_app, is_web, only_port,
+    };
+
+    #[test]
+    fn a_page_gets_the_token_once_and_only_for_its_port() {
+        let ep = |port: u16, token: &str| Endpoint {
+            url: format!("ws://127.0.0.1:{port}"),
+            token: token.to_owned(),
+        };
+        let page = Page::default();
+        page.opens(4000);
+        assert_eq!(page.give(&ep(4000, "a"))["token"], "a");
+        assert!(page.give(&ep(4000, "a")).is_null(), "it has it already");
+        assert_eq!(page.give(&ep(4000, "b"))["token"], "b", "a new daemon");
+        let moved = page.give(&ep(4001, "c"));
+        assert!(moved["moved"] == true && moved["token"].is_null());
+        page.opens(4001);
+        assert_eq!(page.give(&ep(4001, "c"))["token"], "c", "loaded again");
+    }
+
+    #[test]
+    fn the_page_reaches_the_daemon_and_nothing_else() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let policy = conf["app"]["security"]["csp"].as_str().unwrap();
+        let now = only_port(policy, 4000);
+        assert!(now.contains(" ws://127.0.0.1:4000;"), "{now}");
+        assert!(
+            !now.contains('*') && now.starts_with("default-src 'none'"),
+            "{now}"
+        );
+        let to = |u: &str| is_app(&u.parse().unwrap());
+        assert!(to("tauri://localhost/index.html") && to("http://tauri.localhost/"));
+        for out in [
+            "https://example.com/",
+            "tauri://elsewhere/",
+            "http://tauri.localhost.example.com/",
+            "file:///etc/passwd",
+            "data:text/html,x",
+            "about:blank",
+        ] {
+            assert!(!to(out), "{out}");
+        }
+    }
 
     #[test]
     fn only_the_file_of_an_export_is_moved() {

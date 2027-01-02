@@ -4,7 +4,7 @@
 use core_api::{Router, RpcError, params};
 use core_ledger::{Actor, EventDraft};
 use core_state::rusqlite::params as sql;
-use core_supervisor::{ProcessSpec, SupervisorError};
+use core_supervisor::SupervisorError;
 use plugin_sdk::PluginError;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -135,6 +135,17 @@ struct Trigger {
     trigger: String,
 }
 
+/// Who may talk to the daemon is not said by who talks to it (ADR-0148).
+fn not_the_api(key: &str) -> Result<(), RpcError> {
+    if key == "api" || key.starts_with("api.") {
+        return Err(RpcError::new(
+            RpcError::FORBIDDEN,
+            format!("`{key}` is changed in the settings file only"),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn router(k: KernelHandle) -> Router {
     let mut r = Router::new();
 
@@ -226,6 +237,7 @@ pub(crate) fn router(k: KernelHandle) -> Router {
 
     method!(r, "settings.set", k, p, {
         let p: SetParam = params(p)?;
+        not_the_api(&p.key)?;
         {
             let mut s = k.settings().write().map_err(internal)?;
             s.set_user(&p.key, p.value).map_err(|e| match e {
@@ -248,6 +260,7 @@ pub(crate) fn router(k: KernelHandle) -> Router {
 
     method!(r, "settings.reset", k, p, {
         let p: ResetParam = params(p)?;
+        not_the_api(&p.key)?;
         {
             let mut s = k.settings().write().map_err(internal)?;
             s.reset_user(&p.key)
@@ -264,10 +277,6 @@ pub(crate) fn router(k: KernelHandle) -> Router {
         Ok(json!({ "ok": true }))
     });
 
-    method!(r, "process.start", k, p, {
-        let spec: ProcessSpec = params(p)?;
-        Ok(json!(k.supervisor().start(spec).await.map_err(sup_err)?))
-    });
     method!(r, "process.stop", k, p, {
         let p: Id = params(p)?;
         Ok(json!(k.supervisor().stop(&p.id).await.map_err(sup_err)?))

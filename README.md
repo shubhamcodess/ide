@@ -90,7 +90,7 @@ Example call (after `session.authenticate` with the token):
 ```
 
 Methods: `kernel.info`, `ledger.record|query|verify`, `settings.get|set`,
-`process.start|stop|list|logs|touch`, `plugin.list|invoke|fire`,
+`process.stop|list|logs|touch`, `plugin.list|invoke|fire`,
 `events.subscribe`.
 
 Workspace and repository commands go through `plugin.invoke`, for example

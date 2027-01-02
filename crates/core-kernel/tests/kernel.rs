@@ -184,6 +184,21 @@ async fn api_requires_token_and_records_through_ledger() {
     .unwrap();
     assert!(next(&mut ws).await.get("result").is_some());
 
+    // It starts no program for a client, and does not let one say who may come.
+    for (method, params) in [
+        ("process.start", json!({"id": "x", "program": "true"})),
+        (
+            "settings.set",
+            json!({"key": "api.allowed_origins", "value": ["https://example.com"]}),
+        ),
+        ("settings.set", json!({"key": "api", "value": {}})),
+        ("settings.reset", json!({"key": "api.port"})),
+    ] {
+        ws.send(call(9, method, params)).await.unwrap();
+        let r = next(&mut ws).await;
+        assert!(r.get("error").is_some(), "{method}: {r}");
+    }
+
     ws.send(call(2, "kernel.info", json!({}))).await.unwrap();
     let info = next(&mut ws).await;
     assert_eq!(info["result"]["version"], core_product::VERSION);
@@ -247,4 +262,28 @@ async fn api_requires_token_and_records_through_ledger() {
     let path = kernel.endpoint_path();
     kernel.shutdown().await.unwrap();
     assert!(!path.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_api_comes_back_at_its_port_when_that_is_free() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = |k: &Kernel| {
+        let e: core_kernel::Endpoint =
+            serde_json::from_slice(&std::fs::read(k.endpoint_path()).unwrap()).unwrap();
+        (e.url, e.token)
+    };
+    let k = Kernel::start(config(tmp.path(), true)).await.unwrap();
+    let first = url(&k);
+    k.shutdown().await.unwrap();
+    let k = Kernel::start(config(tmp.path(), true)).await.unwrap();
+    let again = url(&k);
+    k.shutdown().await.unwrap();
+    assert_eq!(first.0, again.0);
+    assert_ne!(first.1, again.1, "each start has a token of its own");
+
+    // Another program took it meanwhile: any other will do.
+    let _taken = std::net::TcpListener::bind(first.0.trim_start_matches("ws://")).unwrap();
+    let k = Kernel::start(config(tmp.path(), true)).await.unwrap();
+    assert_ne!(url(&k).0, first.0);
+    k.shutdown().await.unwrap();
 }
