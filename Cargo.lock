@@ -3204,6 +3204,7 @@ dependencies = [
  "core-secrets",
  "core-settings",
  "core-state",
+ "getrandom 0.3.4",
  "mod-build",
  "mod-editor",
  "mod-git",
@@ -3226,6 +3227,7 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "ureq",
  "yaml-rust2",
 ]
 

@@ -114,14 +114,29 @@ async fn ask(ctx: &ModuleContext, command: &str, p: Value) -> Option<Value> {
 
 /// Whether the model of an account runs on this computer, as the person says.
 pub(crate) fn on_device(ctx: &ModuleContext, agent: &str) -> bool {
+    // Of a connection it is known where it leads (ADR-0148).
+    if let Some(c) = connection(ctx, agent) {
+        return crate::own::usable(ctx, &c).is_ok_and(|(c, _)| c.stays());
+    }
     ctx.setting(&format!("ai.agents.{agent}.local")) == Some(json!(true))
 }
+
+fn connection(ctx: &ModuleContext, agent: &str) -> Option<String> {
+    Inner::agent_provider(ctx, agent).ok()?.connection
+}
+
 /// An account with a sign-in of its own, not kept for some places: it may be a
 /// private one in a project of work.
 pub(crate) fn account(ctx: &ModuleContext, agent: &str) -> Option<Value> {
     Inner::agent_provider(ctx, agent)
         .ok()
-        .filter(|p| p.own_sign_in && p.only_in.is_empty())
+        .filter(|p| (p.own_sign_in || p.connection.is_some()) && p.only_in.is_empty())
+        // A key of one's own is a private account, too; a model here is none.
+        .filter(|p| {
+            p.connection.as_ref().is_none_or(|c| {
+                crate::own::usable(ctx, c).map_or(true, |(c, _)| !c.stays() && c.only_in.is_empty())
+            })
+        })
         .map(|p| json!({ "id": p.id, "name": p.name }))
 }
 

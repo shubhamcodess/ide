@@ -19,6 +19,11 @@
 //! a plan, goes on with sessions it never saw, and names a place to begin
 //! again before each prompt that does not contain `first`.
 //! A prompt containing `wait` keeps the turn open until `session/cancel`.
+//!
+//! With `COPILOT_PROVIDERS_CONFIG` it is Copilot with a model of one's own: it
+//! reads the file once, offers the models in it beside `auto`, and asks the one
+//! that is chosen in the way the file says. `show env` answers with all that a
+//! command of the agent could see.
 
 #![allow(clippy::print_stdout, clippy::unwrap_used, clippy::expect_used)]
 
@@ -185,7 +190,127 @@ fn model(now: &str) -> Value {
         "options":[{"value":"small","name":"Small","description":"Fastest for quick answers"},{"value":"big","name":"Big"}]}])
 }
 
+/// The providers of one's own, read as the program starts.
+struct Mine {
+    file: Value,
+    /// By session.
+    model: Mutex<std::collections::HashMap<String, String>>,
+}
+
+impl Mine {
+    fn read() -> Option<Self> {
+        let at = std::env::var("COPILOT_PROVIDERS_CONFIG").ok()?;
+        let file: Value = serde_json::from_slice(&std::fs::read(&at).ok()?).ok()?;
+        log(&json!({ "own": file, "args": std::env::args().collect::<Vec<_>>(), "at": at }));
+        Some(Self {
+            file,
+            model: Mutex::default(),
+        })
+    }
+
+    fn options(&self, session: &str, to: Option<&str>) -> Value {
+        let args: Vec<String> = std::env::args().collect();
+        let first = args.iter().position(|a| a == "--model").unwrap() + 1;
+        let mut all = self.model.lock().unwrap();
+        let now = all
+            .entry(session.to_owned())
+            .or_insert_with(|| args[first].clone());
+        if let Some(to) = to {
+            to.clone_into(now);
+        }
+        let mut list = vec![json!({ "value": "auto", "name": "Auto" })];
+        for m in self.file["models"].as_array().unwrap() {
+            let id = format!(
+                "{}/{}",
+                m["provider"].as_str().unwrap(),
+                m["id"].as_str().unwrap()
+            );
+            list.push(json!({ "value": id, "name": m["name"] }));
+        }
+        json!([{ "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": now, "options": list }])
+    }
+
+    /// What it says, in pieces as the real one sends them.
+    fn ask(&self, session: &str, text: &str) -> Vec<String> {
+        let now = self.model.lock().unwrap()[session].clone();
+        let m = self.file["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| {
+                now == format!(
+                    "{}/{}",
+                    m["provider"].as_str().unwrap(),
+                    m["id"].as_str().unwrap()
+                )
+            })
+            .unwrap();
+        let p = &self.file["providers"][0];
+        let (kind, word) = (p["type"].as_str().unwrap(), p["apiKey"].as_str().unwrap());
+        let (path, header) = match (kind, p["wireApi"].as_str()) {
+            ("anthropic", _) => ("/v1/messages", format!("x-api-key: {word}")),
+            (_, Some("responses")) => ("/responses", format!("Authorization: Bearer {word}")),
+            _ => ("/chat/completions", format!("Authorization: Bearer {word}")),
+        };
+        let base = p["baseUrl"].as_str().unwrap();
+        let (place, way) = base
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap_or((base.strip_prefix("http://").unwrap(), ""));
+        let way = if way.is_empty() {
+            path.to_owned()
+        } else {
+            format!("/{way}{path}")
+        };
+        let body = json!({
+            "model": m["wireModel"], "stream": true, "messages": [{ "role": "user", "content": text }],
+            "tools": [{ "type": "function", "function": { "name": "shell", "parameters": {} } }],
+        })
+        .to_string();
+        let mut s = std::net::TcpStream::connect(place).unwrap();
+        write!(
+            s,
+            "POST {way} HTTP/1.1\r\nHost: {place}\r\n{header}\r\nX-Client-Session-Id: secret-session\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut all = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut s, &mut all);
+        let all = String::from_utf8_lossy(&all).into_owned();
+        let (head, rest) = all.split_once("\r\n\r\n").unwrap_or((&all, ""));
+        let status = head.split(' ').nth(1).unwrap_or("0");
+        if status != "200" {
+            let said: Value = serde_json::from_str(rest).unwrap_or(Value::Null);
+            return vec![
+                "Info: Request failed due to a transient API error. Retrying...".to_owned(),
+                format!(
+                    "Error: {status} {}",
+                    said["error"]["message"].as_str().unwrap_or("nothing")
+                ),
+            ];
+        }
+        // What came, piece by piece; `whole` tells that the end was there.
+        let mut out = String::new();
+        for l in rest.lines().filter_map(|l| l.strip_prefix("data: ")) {
+            if let Ok(v) = serde_json::from_str::<Value>(l) {
+                let t = v["choices"][0]["delta"]["content"]
+                    .as_str()
+                    .or_else(|| v["delta"]["text"].as_str())
+                    .or_else(|| v["delta"].as_str());
+                out.push_str(t.unwrap_or_default());
+            }
+        }
+        if rest.ends_with("0\r\n\r\n") {
+            vec![out]
+        } else {
+            vec![out, "Error: the answer broke off".to_owned()]
+        }
+    }
+}
+
 fn acp() {
+    let mine = Arc::new(Mine::read());
     let out: Out = Arc::new(Mutex::new(Box::new(std::io::stdout())));
     // Answers to our own requests (permission, fs) arrive on stdin too.
     let pending: Arc<Mutex<std::collections::HashMap<i64, mpsc::Sender<Value>>>> = Arc::default();
@@ -242,7 +367,7 @@ fn acp() {
                     &out,
                     &reply(json!({
                         "sessionId": format!("sess-{sessions}"),
-                        "configOptions": model("small"),
+                        "configOptions": mine.as_ref().as_ref().map_or_else(|| model("small"), |m| m.options(&format!("sess-{sessions}"), None)),
                     })),
                 );
             }
@@ -261,10 +386,22 @@ fn acp() {
                     ),
                 );
             }
-            "session/resume" => send_line(&out, &reply(json!({"configOptions": model("small")}))),
+            "session/resume" => {
+                let of = msg["params"]["sessionId"].as_str().unwrap();
+                let options = mine
+                    .as_ref()
+                    .as_ref()
+                    .map_or_else(|| model("small"), |m| m.options(of, None));
+                send_line(&out, &reply(json!({ "configOptions": options })));
+            }
             "session/set_config_option" => {
                 let to = msg["params"]["value"].as_str().unwrap();
-                send_line(&out, &reply(json!({"configOptions": model(to)})));
+                let of = msg["params"]["sessionId"].as_str().unwrap();
+                let options = mine
+                    .as_ref()
+                    .as_ref()
+                    .map_or_else(|| model(to), |m| m.options(of, Some(to)));
+                send_line(&out, &reply(json!({ "configOptions": options })));
             }
             "session/cancel" => {
                 cancelled
@@ -284,6 +421,7 @@ fn acp() {
                 let pending = Arc::clone(&pending);
                 let cancelled = Arc::clone(&cancelled);
                 let next = Arc::clone(&next);
+                let mine = Arc::clone(&mine);
                 std::thread::spawn(move || {
                     let session = msg["params"]["sessionId"].as_str().unwrap().to_owned();
                     let mut blocks = msg["params"]["prompt"].as_array().unwrap().clone();
@@ -617,6 +755,9 @@ fn acp() {
                         "\"Round the prices.\"".to_owned()
                     } else if text.contains("into one command for their terminal") {
                         let wish = text.rsplit("The person says:\n").next().unwrap();
+                        if let Some(m) = mine.as_ref() {
+                            m.ask(&session, &text);
+                        }
                         if wish.contains("wait") {
                             std::thread::sleep(Duration::from_secs(5));
                         }
@@ -653,6 +794,20 @@ fn acp() {
                         )
                     } else if text.contains("Staged change") {
                         "Add retries to payments.".to_owned()
+                    } else if text == "show env" {
+                        std::env::vars()
+                            .chain(std::env::args().map(|a| ("arg".to_owned(), a)))
+                            .map(|(k, v)| format!("{k}={v}\n"))
+                            .collect()
+                    } else if let Some(m) = mine.as_ref() {
+                        let mut pieces = m.ask(&session, &text);
+                        let last = pieces.pop().unwrap();
+                        for p in pieces {
+                            update(
+                                json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":p}}),
+                            );
+                        }
+                        last
                     } else {
                         format!("{header}echo: {text}")
                     };

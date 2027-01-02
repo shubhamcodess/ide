@@ -12,6 +12,7 @@ core-fetch.workspace = true
 core-lsp.workspace = true
 core-product.workspace = true
 core-secrets.workspace = true
+getrandom.workspace = true
 mod-memory.workspace = true
 mod-toolchains.workspace = true
 plugin-sdk.workspace = true
@@ -21,6 +22,7 @@ serde.workspace = true
 serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true
+ureq.workspace = true
 yaml-rust2.workspace = true
 tracing.workspace = true
 

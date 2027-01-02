@@ -9,7 +9,7 @@ use plugin_sdk::{Manifest, Module, ModuleContext, PluginError, async_trait};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::acp::{self, Agent};
+use crate::acp::{self, Agent, Start};
 use crate::commit;
 use crate::copilot::{self, CompleteParams};
 use crate::files;
@@ -21,12 +21,15 @@ use crate::kinds::{self, Vendor};
 use crate::line::{self, Line};
 use crate::logs::{Attach, Named, Tell};
 use crate::naming;
+use crate::own;
+use crate::own_agent::{self, For, Own, Plan};
 use crate::past::{Asked, Past};
 use crate::peer::{fail, lock, millis};
 use crate::providers::{self, Kind, Provider};
 use crate::quick;
 use crate::reach;
 use crate::ready::Said;
+use crate::relay::Relay;
 use crate::rules;
 use crate::serve::{self, Asks};
 use crate::session::{About, Chat, Picture, Piece, Place, Say, Store, now, title_of};
@@ -50,6 +53,14 @@ pub const COMMANDS: &[&str] = &[
     "ai.complete.close",
     "ai.agents",
     "ai.agent.stop",
+    "ai.connections",
+    "ai.connection.check",
+    "ai.connection.key",
+    "ai.connection.look",
+    "ai.connection.test",
+    "ai.connection.found",
+    "ai.connection.used",
+    "ai.connection.forget",
     "ai.accounts",
     "ai.account.check",
     "ai.account.get",
@@ -255,6 +266,9 @@ const NEW_FILE: u64 = 2048;
 /// A commit summary is a short question.
 const SUMMARY_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// A program, and when it changed.
+type Program = (PathBuf, Option<std::time::SystemTime>);
+
 /// What is being asked, by repository, to stop it.
 type Halts = HashMap<PathBuf, Arc<tokio::sync::Notify>>;
 
@@ -265,6 +279,10 @@ pub(crate) struct Inner {
     agents: Mutex<HashMap<String, Arc<Agent>>>,
     agent_start: tokio::sync::Mutex<()>,
     pub(crate) store: Arc<Store>,
+    /// Between agents and models of one's own (ADR-0148).
+    pub(crate) relay: Relay,
+    /// Versions of programs, by where they are and when they changed.
+    versions: Mutex<HashMap<Program, (u32, u32, u32)>>,
     /// What was read of earlier sessions, for a while.
     pub(crate) recall: Arc<crate::recall::Recall>,
     getting: tokio::sync::Mutex<()>,
@@ -330,6 +348,8 @@ impl Default for AiModule {
                 agents: Mutex::new(HashMap::new()),
                 agent_start: tokio::sync::Mutex::new(()),
                 store: Arc::default(),
+                relay: Relay::default(),
+                versions: Mutex::default(),
                 getting: tokio::sync::Mutex::new(()),
                 offers: Mutex::new(None),
                 awake: tokio::sync::Mutex::new(None),
@@ -854,14 +874,29 @@ impl Inner {
         Ok(server)
     }
 
-    /// The running agent, started on first use.
-    async fn agent(&self, ctx: &ModuleContext, id: &str) -> Result<Arc<Agent>, PluginError> {
+    /// The running agent, started on first use. Over a connection of one's own
+    /// each session has one for itself.
+    async fn agent(
+        &self,
+        ctx: &ModuleContext,
+        id: &str,
+        of: For<'_>,
+    ) -> Result<Arc<Agent>, PluginError> {
         let provider = Self::agent_provider(ctx, id)?;
-        providers::check(ctx, id, provider.vendor)?;
+        provider.check(ctx)?;
+        let plan = match &provider.connection {
+            Some(c) => Some(Plan::of(ctx, c, of, Self::must_stay(ctx, of.roots).await)?),
+            None => None,
+        };
+        let place = plan.as_ref().map_or_else(|| id.to_owned(), |p| p.place(id));
         let _starting = self.agent_start.lock().await;
         let agents = ctx.data_dir("agents");
-        let mut command =
-            provider.start(agents.as_deref(), ctx.data_dir("toolchains").as_deref())?;
+        let tools = ctx.data_dir("toolchains");
+        let mut command = provider.start(agents.as_deref(), tools.as_deref())?;
+        if plan.is_some() && provider.command.is_none() {
+            self.new_enough(ctx, Path::new(&command.program), tools.as_deref())
+                .await?;
+        }
         let bridge = lock(&self.bridge).clone();
         let bridge = bridge.unwrap_or_else(|| serve::bridge(ctx));
         if provider.vendor == Vendor::Copilot && provider.command.is_none() {
@@ -877,81 +912,227 @@ impl Inner {
                 .entry("CLAUDE_CODE_DISABLE_AUTO_MEMORY".to_owned())
                 .or_insert_with(|| "1".to_owned());
         }
-        let existing = lock(&self.agents).get(id).cloned();
+        let existing = lock(&self.agents).get(&place).cloned();
         if let Some(a) = existing {
             // Its account was changed: the process still has the sign-in and
             // the program of before. One at work is left to finish.
-            let same = (*a.command() == command && a.up_to_date())
-                || a.peer().at_work()
-                || a.runs_commands();
+            let as_set = match (a.own(), &plan) {
+                (Some(o), Some(p)) => o.same(&command, p),
+                (None, None) => *a.command() == command,
+                _ => false,
+            };
+            let same = (as_set && a.up_to_date()) || a.peer().at_work() || a.runs_commands();
             if same && a.peer().alive(ctx) {
                 return Ok(a);
             }
-            self.drop_agent(ctx, id).await;
+            self.drop_one(ctx, &place).await;
         }
-        if let Some((_, dir)) = provider.home(agents.as_deref()) {
-            crate::session::own_dir(&dir).map_err(|e| fail(format!("{}: {e}", dir.display())))?;
+        let home = provider.home(agents.as_deref());
+        if let Some((_, dir)) = &home {
+            crate::session::own_dir(dir).map_err(|e| fail(format!("{}: {e}", dir.display())))?;
         }
+        let (own, command) = match (plan, home) {
+            (Some(plan), Some((_, home))) => {
+                let model = plan.begins_with(&provider, of).map_err(fail)?;
+                let (relay, store) = (&self.relay, &self.store);
+                let (own, command) =
+                    Own::ready(ctx, relay, store, plan, model, command, &home).await?;
+                (Some(own), command)
+            }
+            (Some(_), None) => return Err(fail("there is no folder for accounts")),
+            (None, _) => (None, command),
+        };
         let agent = Arc::new(
             Agent::start(
                 ctx,
-                id,
-                provider.vendor,
-                &command,
-                Self::memory(ctx),
                 Arc::clone(&self.store),
-                bridge,
+                Start {
+                    id: id.to_owned(),
+                    place: place.clone(),
+                    vendor: provider.vendor,
+                    command,
+                    memory_bytes: Self::memory(ctx),
+                    bridge,
+                    own,
+                },
             )
             .await?,
         );
-        lock(&self.agents).insert(id.to_owned(), Arc::clone(&agent));
+        lock(&self.agents).insert(place, Arc::clone(&agent));
         self.wake.notify_one();
         Ok(agent)
     }
 
-    async fn drop_agent(&self, ctx: &ModuleContext, id: &str) -> bool {
-        let Some(a) = lock(&self.agents).remove(id) else {
+    /// Refuses a Copilot that does not know models of one's own yet.
+    async fn new_enough(
+        &self,
+        ctx: &ModuleContext,
+        program: &Path,
+        toolchains: Option<&Path>,
+    ) -> Result<(), PluginError> {
+        // One that we got is of the version we chose.
+        if toolchains.is_some_and(|t| program.starts_with(t)) {
+            return Ok(());
+        }
+        let changed = std::fs::metadata(program).and_then(|m| m.modified()).ok();
+        let key = (program.to_path_buf(), changed);
+        let known = lock(&self.versions).get(&key).copied();
+        let version = match known {
+            Some(v) => v,
+            None => {
+                let r = ctx
+                    .run_job(plugin_sdk::JobSpec {
+                        name: "agent-version".to_owned(),
+                        args: vec!["--version".to_owned()],
+                        cwd: None,
+                        env: [("PATH".to_owned(), kinds::path_with(&[program]))].into(),
+                        program: program.to_path_buf(),
+                        timeout_ms: 20_000,
+                        memory_bytes: None,
+                        tail_lines: 20,
+                    })
+                    .await?;
+                // One that does not say is tried.
+                let Some(v) = kinds::version(&r.output.join("\n")) else {
+                    return Ok(());
+                };
+                lock(&self.versions).insert(key, v);
+                v
+            }
+        };
+        if version >= kinds::COPILOT_AT_LEAST {
+            return Ok(());
+        }
+        let said = |v: (u32, u32, u32)| format!("{}.{}.{}", v.0, v.1, v.2);
+        Err(fail(format!(
+            "Your GitHub Copilot program is version {}. Own keys and models need {} or later: run `copilot update` in a terminal.",
+            said(version),
+            said(kinds::COPILOT_AT_LEAST)
+        )))
+    }
+
+    /// Ends every program of an account.
+    pub(crate) async fn drop_agent(&self, ctx: &ModuleContext, id: &str) -> bool {
+        let below = format!("{id}/");
+        let all: Vec<String> = lock(&self.agents)
+            .keys()
+            .filter(|k| *k == id || k.starts_with(&below))
+            .cloned()
+            .collect();
+        let mut any = false;
+        for place in all {
+            any |= self.drop_one(ctx, &place).await;
+        }
+        any
+    }
+
+    async fn drop_one(&self, ctx: &ModuleContext, place: &str) -> bool {
+        let Some(a) = lock(&self.agents).remove(place) else {
             return false;
         };
         a.gone();
         // ACP has no shutdown request; closing the pipes and the process
         // tree is the way out.
         a.peer().stop(ctx, false).await;
-        serve::left(ctx, json!({ "agent": id })).await;
+        let who = match a.own().and_then(|o| o.plan.chat()) {
+            Some(chat) => json!({ "session": chat }),
+            None => json!({ "agent": place.split('/').next() }),
+        };
+        serve::left(ctx, who).await;
         true
     }
 
     /// The process that holds a session, if it runs.
     pub(crate) fn chat_agent(&self, chat: &str) -> Result<Option<Arc<Agent>>, PluginError> {
         let id = self.store.need(chat, |c| c.about.agent.clone())?;
-        Ok(lock(&self.agents).get(&id).cloned())
+        let all = lock(&self.agents);
+        Ok(all
+            .get(&format!("{id}/{chat}"))
+            .or_else(|| all.get(&id))
+            .cloned())
     }
 
-    /// Refuses an account outside of the places it is meant for.
+    /// Whose a folder is, as its repository on the web says.
+    async fn owner(ctx: &ModuleContext, root: &Path) -> Option<String> {
+        let web = ctx.invoke("git.web", json!({ "root": root })).await.ok()?;
+        let owner = web["repo"].as_str()?.split('/').next()?;
+        Some(owner.to_owned())
+    }
+
+    /// Whether the work in any of these folders has to stay on this computer.
+    pub(crate) async fn must_stay(ctx: &ModuleContext, roots: &[PathBuf]) -> bool {
+        let set = ctx.setting(own::HERE_ONLY);
+        let places = matches!(set, Some(Value::Array(_) | Value::String(_)));
+        for root in roots {
+            let owner = if places {
+                Self::owner(ctx, root).await
+            } else {
+                None
+            };
+            let home = crate::swarm::home_of(root);
+            let at = home.as_deref().unwrap_or(root);
+            if own::must_stay(set.as_ref(), at, owner.as_deref()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Refuses an account outside of the places it is meant for, and one that
+    /// sends words elsewhere where they have to stay.
     pub(crate) async fn check_place(
         ctx: &ModuleContext,
         provider: &Provider,
         root: &Path,
     ) -> Result<(), PluginError> {
         Self::check_trust(ctx, root)?;
-        if provider.only_in.is_empty() {
-            return Ok(());
+        let own = match &provider.connection {
+            Some(c) => Some(own::usable(ctx, c).map_err(fail)?.0),
+            None => None,
+        };
+        let mut only: Vec<(&str, &[String])> = vec![(&provider.name, &provider.only_in)];
+        only.extend(own.iter().map(|c| (c.name.as_str(), c.only_in.as_slice())));
+        only.retain(|(_, l)| !l.is_empty());
+        if !only.is_empty() {
+            let owner = Self::owner(ctx, root).await;
+            // A copy of a repository is where its repository is.
+            let home = crate::swarm::home_of(root);
+            let at = home.as_deref().unwrap_or(root);
+            for (name, places) in only {
+                if !providers::fits(places, at, owner.as_deref()) {
+                    return Err(fail(format!("{name} is only for {}", places.join(", "))));
+                }
+            }
         }
-        let web = ctx.invoke("git.web", json!({ "root": root })).await.ok();
-        let owner = web
-            .as_ref()
-            .and_then(|w| w["repo"].as_str())
-            .and_then(|r| r.split('/').next());
-        // A copy of a repository is where its repository is.
-        let home = crate::swarm::home_of(root);
-        if providers::fits(&provider.only_in, home.as_deref().unwrap_or(root), owner) {
-            return Ok(());
+        let here = match &own {
+            Some(c) => c.here(),
+            None => Self::says_it_stays(ctx, &provider.id),
+        };
+        if !here && Self::must_stay(ctx, &[root.to_path_buf()]).await {
+            return Err(fail(format!(
+                "What is said about this project stays on this computer, and {} sends it elsewhere. Choose an account with a model on this computer.",
+                provider.name
+            )));
         }
-        Err(fail(format!(
-            "{} is only for {}",
-            provider.name,
-            provider.only_in.join(", ")
-        )))
+        Ok(())
+    }
+
+    /// An agent of another kind whose owner says that it stays here. Where the
+    /// organisation wants that, its own word counts, not the person's.
+    fn says_it_stays(ctx: &ModuleContext, id: &str) -> bool {
+        let mark = format!("{}.{id}.local", providers::AGENTS);
+        ctx.setting(&mark) == Some(json!(true))
+            && (!ctx.setting_locked(own::HERE_ONLY) || ctx.setting_locked(&mark))
+    }
+
+    /// The same for GitHub's own server of suggestions.
+    async fn check_github(ctx: &ModuleContext, root: &Path) -> Result<(), PluginError> {
+        if Self::must_stay(ctx, &[root.to_path_buf()]).await {
+            return Err(fail(
+                "What is said about this project stays on this computer, and GitHub Copilot sends it elsewhere.",
+            ));
+        }
+        Ok(())
     }
 
     /// Agents read the settings that lie in a folder, and those can start
@@ -1044,7 +1225,10 @@ impl Inner {
     ) -> Result<Value, PluginError> {
         let known = |u: &HashMap<String, (Instant, Value)>| u.get(&q.agent).cloned();
         let provider = Self::agent_provider(ctx, &q.agent)?;
-        providers::check(ctx, &q.agent, provider.vendor)?;
+        provider.check(ctx)?;
+        if let Some(c) = &provider.connection {
+            return self.own_usage(ctx, &q.agent, c);
+        }
         let _one = self.asking.lock().await;
         let before = known(&lock(&self.used));
         if let Some((at, v)) = &before
@@ -1069,7 +1253,7 @@ impl Inner {
         } else {
             let agent = match runs {
                 Some(a) => a,
-                None => self.agent(ctx, &q.agent).await?,
+                None => self.agent(ctx, &q.agent, For::app(&[])).await?,
             };
             agent.usage().await?.map(|v| usage::of_acp(&v))
         };
@@ -1100,9 +1284,23 @@ impl Inner {
         f(all)
     }
 
-    fn offer_key(agent: &str, root: &Path, model: Option<&Value>) -> String {
+    fn offer_key(agent: &str, root: &Path, model: Option<&Value>, own: &str) -> String {
         let model = model.and_then(Value::as_str).unwrap_or_default();
-        format!("{agent}\n{}\n{model}", root.display())
+        format!("{agent}\n{}\n{model}{own}", root.display())
+    }
+
+    /// What tells one state of a connection from another among the offers, so
+    /// that models that were taken out are not offered any more.
+    async fn own_mark(
+        ctx: &ModuleContext,
+        provider: &Provider,
+        roots: &[PathBuf],
+    ) -> Result<String, PluginError> {
+        let Some(c) = &provider.connection else {
+            return Ok(String::new());
+        };
+        let plan = Plan::of(ctx, c, For::app(roots), Self::must_stay(ctx, roots).await)?;
+        Ok(format!("\n{}", plan.mark()))
     }
 
     fn learn(
@@ -1144,11 +1342,12 @@ impl Inner {
         q: OptionsOf,
     ) -> Result<Value, PluginError> {
         let provider = Self::agent_provider(ctx, &q.agent)?;
-        providers::check(ctx, &q.agent, provider.vendor)?;
+        provider.check(ctx)?;
         let root = canonical(&q.root)?;
         let mut want = provider.options.clone();
         want.extend(q.want);
-        let key = Self::offer_key(&q.agent, &root, want.get("model"));
+        let mark = Self::own_mark(ctx, &provider, std::slice::from_ref(&root)).await?;
+        let key = Self::offer_key(&q.agent, &root, want.get("model"), &mark);
         let dress = |mut v: Value, exact: bool| {
             if let Some(list) = v["options"].as_array_mut() {
                 for (id, value) in &want {
@@ -1170,7 +1369,10 @@ impl Inner {
                 if let Some(v) = all.get(&key) {
                     return dress(v.clone(), true);
                 }
-                let mut near: Vec<_> = all.iter().filter(|(k, _)| k.starts_with(&like)).collect();
+                let mut near: Vec<_> = all
+                    .iter()
+                    .filter(|(k, _)| k.starts_with(&like) && k.ends_with(&mark))
+                    .collect();
                 near.sort_by_key(|(_, v)| v["at"].as_u64());
                 near.last()
                     .map_or(Value::Null, |(_, v)| dress((*v).clone(), false))
@@ -1182,7 +1384,9 @@ impl Inner {
         if let Some(v) = known.map(|v| dress(v, true)).filter(|v| v["fresh"] == true) {
             return Ok(v);
         }
-        let agent = self.agent(ctx, &q.agent).await?;
+        let agent = self
+            .agent(ctx, &q.agent, For::app(std::slice::from_ref(&root)))
+            .await?;
         let (options, commands) = agent.offer(&root, &want).await?;
         Ok(dress(self.learn(ctx, key, &options, &commands), true))
     }
@@ -1256,7 +1460,7 @@ impl Inner {
             .store
             .need(&q.chat, |c| (c.about.agent.clone(), c.about.roots()))?;
         let to = Self::agent_provider(ctx, &q.to)?;
-        providers::check(ctx, &q.to, to.vendor)?;
+        to.check(ctx)?;
         for r in &roots {
             Self::check_place(ctx, &to, r).await?;
         }
@@ -1291,7 +1495,7 @@ impl Inner {
             })
             .unwrap_or_else(|| providers::COPILOT.to_owned());
         let provider = Self::agent_provider(ctx, &id)?;
-        providers::check(ctx, &id, provider.vendor)?;
+        provider.check(ctx)?;
         let root = canonical(&q.root)?;
         let also = Self::others(&root, &q.also)?;
         for r in std::iter::once(&root).chain(&also) {
@@ -1587,7 +1791,7 @@ impl Inner {
             .store
             .see(chat, |c| c.about.usage["used"].as_u64().unwrap_or(0));
         let done = async {
-            let agent = self.agent(ctx, &id).await?;
+            let agent = self.chat_runs(ctx, &id, chat, &roots).await?;
             let _busy = agent.peer().busy();
             agent.open(chat).await?;
             agent.give(chat, &format!("/{name}")).await
@@ -1650,6 +1854,26 @@ impl Inner {
         Ok(fills.unwrap_or(Value::Null))
     }
 
+    /// The program that a session talks to.
+    async fn chat_runs(
+        &self,
+        ctx: &ModuleContext,
+        id: &str,
+        chat: &str,
+        roots: &[PathBuf],
+    ) -> Result<Arc<Agent>, PluginError> {
+        let model = self
+            .store
+            .see(chat, |c| c.about.want.get("model").cloned())
+            .flatten();
+        let of = For {
+            chat: Some(chat),
+            roots,
+            model: model.as_ref(),
+        };
+        self.agent(ctx, id, of).await
+    }
+
     async fn talk(
         &self,
         ctx: &ModuleContext,
@@ -1663,7 +1887,7 @@ impl Inner {
         for root in &roots {
             Self::check_place(ctx, &provider, root).await?;
         }
-        let agent = self.agent(ctx, &id).await?;
+        let agent = self.chat_runs(ctx, &id, chat, &roots).await?;
         // From here on the idle clock does not stop it.
         let _busy = agent.peer().busy();
         agent.open(chat).await?;
@@ -1695,10 +1919,13 @@ impl Inner {
             Ok(s) => self.mended(ctx, &agent, chat, s).await,
             e => e,
         };
+        let mark = Self::own_mark(ctx, &provider, &roots[..1])
+            .await
+            .unwrap_or_default();
         let offered = self.store.see(chat, |c| {
             let model = c.about.want.get("model");
             (
-                Self::offer_key(&id, &c.about.root, model),
+                Self::offer_key(&id, &c.about.root, model, &mark),
                 c.about.options.clone(),
                 c.about.commands.clone(),
             )
@@ -1894,8 +2121,15 @@ impl Inner {
                     program.iter().chain(&tool).map(PathBuf::as_path).collect();
                 let run = tool
                     .as_deref()
+                    .filter(|_| p.connection.is_none())
                     .map(|t| format!("{} {}", kinds::in_shell(t), p.vendor.sign_in()));
-                let live = running.get(&p.id);
+                let below = format!("{}/", p.id);
+                let live = running.get(&p.id).or_else(|| {
+                    let of_it = |(k, a): &(&String, &Arc<Agent>)| {
+                        k.starts_with(&below) && a.peer().alive(ctx)
+                    };
+                    running.iter().find(of_it).map(|(_, a)| a)
+                });
                 json!({
                     "id": p.id,
                     "vendor": p.vendor,
@@ -1906,7 +2140,8 @@ impl Inner {
                     "several": p.vendor.home().is_some(),
                     "only_in": p.only_in,
                     "options": p.options,
-                    "allowed": providers::allowed(policy.clone(), &p.id, p.vendor),
+                    "allowed": p.allowed(policy.clone()),
+                    "connection": p.connection.as_deref().map(|c| own_agent::describe(ctx, c)),
                     "program": program,
                     "needs": p.vendor.speaks(),
                     "tool": tool,
@@ -1930,7 +2165,15 @@ impl Inner {
     /// Asks the vendor's program who is signed in.
     async fn check_account(&self, ctx: &ModuleContext, id: &str) -> Result<Value, PluginError> {
         let p = Self::agent_provider(ctx, id)?;
-        providers::check(ctx, id, p.vendor)?;
+        p.check(ctx)?;
+        if let Some(c) = &p.connection {
+            // There is no account; a key is there or it is not.
+            let (c, _) = own::usable(ctx, c).map_err(fail)?;
+            let has = crate::own_book::has_key(ctx, c.id.clone()).await;
+            return Ok(json!({
+                "signed_in": if c.kind.needs_key() { has } else { Some(true) }, "key": has,
+            }));
+        }
         let tools = ctx.data_dir("toolchains");
         let (Some(words), Some(tool)) = (p.vendor.signed(), p.tool(tools.as_deref())) else {
             return Ok(json!({ "signed_in": null }));
@@ -1961,7 +2204,7 @@ impl Inner {
     /// Gets an agent's program after the person said yes.
     async fn get_agent(&self, ctx: &ModuleContext, q: &Get) -> Result<Value, PluginError> {
         let p = Self::agent_provider(ctx, &q.agent)?;
-        providers::check(ctx, &q.agent, p.vendor)?;
+        p.check(ctx)?;
         let offer = p
             .vendor
             .offer(std::env::consts::OS, std::env::consts::ARCH)
@@ -1983,7 +2226,7 @@ impl Inner {
             let format = core_fetch::Format::of(&offer.file)
                 .ok_or_else(|| fail(format!("{} is no archive", offer.file)))?;
             let archive = tc.join(".downloads").join(&offer.file);
-            let allow = mod_toolchains::network_allow(ctx, &offer.url);
+            let allow = only_from_github(&offer.url);
             let (url, sha, to) = (offer.url.clone(), offer.sha256, dest.clone());
             mod_toolchains::blocking(move || {
                 let r = core_fetch::Fetcher::new(&mod_toolchains::user_agent())
@@ -2126,7 +2369,7 @@ impl Inner {
                 || (a.peer().idle() >= limit && idle && !known.is_some_and(|p| a.busy_behind(p)))
             {
                 tracing::info!(agent = %id, "stopping an idle agent");
-                self.drop_agent(ctx, &id).await;
+                self.drop_one(ctx, &id).await;
                 continue;
             }
             let (Some(known), Some(top)) = (known, a.peer().pid) else {
@@ -2151,7 +2394,7 @@ impl Inner {
         }
         let ids: Vec<String> = lock(&self.agents).keys().cloned().collect();
         for id in ids {
-            self.drop_agent(ctx, &id).await;
+            self.drop_one(ctx, &id).await;
         }
     }
 
@@ -2169,10 +2412,12 @@ impl Inner {
         let out: Vec<Value> = list
             .iter()
             .map(|p| {
-                let mut v = p.describe(providers::allowed(policy.clone(), &p.id, p.vendor));
+                let mut v = p.describe(p.allowed(policy.clone()));
                 v["running"] = json!(match p.kind {
                     Kind::Completion => running_copilot,
-                    Kind::Agent => agents.get(&p.id).is_some_and(|a| a.peer().alive(ctx)),
+                    Kind::Agent => agents.iter().any(|(k, a)| {
+                        k.split('/').next() == Some(p.id.as_str()) && a.peer().alive(ctx)
+                    }),
                 });
                 v
             })
@@ -2352,7 +2597,9 @@ impl Inner {
         let provider = Self::agent_provider(ctx, agent_id)?;
         Self::check_place(ctx, &provider, &root).await?;
         // Its program is not dropped half started: a stop is seen right after.
-        let agent = self.agent(ctx, agent_id).await?;
+        let roots = [root];
+        let agent = self.agent(ctx, agent_id, For::app(&roots)).await?;
+        let [root] = roots;
         let mut want = provider.options.clone();
         if let Some(m) = model.filter(|m| m.as_str().is_some_and(|m| !m.is_empty())) {
             want.insert("model".to_owned(), m);
@@ -2518,11 +2765,22 @@ impl Inner {
             let name = named(&offer["options"], &set).unwrap_or_else(|| set.clone());
             return Some((set, name));
         }
+        // Of one's own models the person chose one; another is not taken by itself.
+        if Self::agent_provider(ctx, id).is_ok_and(|p| p.connection.is_some()) {
+            return None;
+        }
         // Never heard what it offers: asked once, then it is known.
         if offer.is_null() {
             offer = self.options_of(ctx, ask(true)).await.unwrap_or_default();
         }
         quick::quickest(offer["options"].as_array().map_or(&[], Vec::as_slice))
+    }
+
+    /// Whether GitHub's own program suggests for an account: one that asks a
+    /// connection of one's own never does so.
+    fn by_github(ctx: &ModuleContext, id: &str) -> Result<bool, PluginError> {
+        let p = Self::agent_provider(ctx, id)?;
+        Ok(p.vendor == Vendor::Copilot && p.connection.is_none() && has_copilot_ls(ctx))
     }
 
     /// Who suggests code in a folder, if anybody.
@@ -2541,7 +2799,7 @@ impl Inner {
             return nothing("off");
         };
         // Copilot has a program of its own for this, made to be asked while one types.
-        let own = Self::agent_provider(ctx, &id)?.vendor == Vendor::Copilot && has_copilot_ls(ctx);
+        let own = Self::by_github(ctx, &id)?;
         // Switched on for this file by the person, where the organisation leaves it to them.
         let wished = q.wished && !ctx.setting_locked(SUGGEST_WHEN);
         if !q.invoked && !wished && !by_itself(ctx, &q.path, own) {
@@ -2561,12 +2819,13 @@ impl Inner {
         }
         let root = canonical(&q.root)?;
         if own {
+            Self::check_github(ctx, &root).await?;
             return self.by_copilot(ctx, &id, &root, q).await;
         }
         let begun = now();
         let work = async {
             let spare = self.spare_for(ctx, &id, &root).await?;
-            let agent = self.agent(ctx, &id).await?;
+            let agent = Arc::clone(&spare.agent);
             self.store.with(&spare.chat, |c, _| c.running = true);
             let ask = Say {
                 text: suggest::question(&q, at),
@@ -2678,7 +2937,8 @@ impl Inner {
     ) -> Result<Used, PluginError> {
         let model = self.quick_model(ctx, SUGGEST_BY, id, root).await;
         let words = suggest_words(ctx, id);
-        let agent = self.agent(ctx, id).await?;
+        let roots = [root.to_owned()];
+        let agent = self.agent(ctx, id, For::app(&roots)).await?;
         let kept = lock(&self.spare).take();
         if let Some(s) = kept {
             let used = Used {
@@ -2691,6 +2951,7 @@ impl Inner {
                 && s.root == root
                 && used.model == model.as_ref().map(|m| m.1.clone())
                 && s.words == words
+                && Arc::ptr_eq(&used.agent, &agent)
                 && used.agent.holds(&used.chat)
             {
                 return Ok(used);
@@ -3095,6 +3356,18 @@ fn suggest_words(ctx: &ModuleContext, id: &str) -> String {
     format!("{}\n{words}", suggest::FORM)
 }
 
+/// Where programs of agents come from. What this module may ask otherwise, such
+/// as the address of a model, is no place for a download.
+fn only_from_github(url: &str) -> impl Fn(&str) -> bool + Send + 'static {
+    let first = core_fetch::target_of(url).map(|(t, _)| t).ok();
+    move |t: &str| {
+        first.as_deref() == Some(t)
+            || ["github.com:443", "*.githubusercontent.com:443"]
+                .iter()
+                .any(|p| plugin_sdk::glob_match(p, t))
+    }
+}
+
 /// Whether Copilot's language server is on this computer.
 fn has_copilot_ls(ctx: &ModuleContext) -> bool {
     let c = providers::completion(|k| ctx.setting(k)).command;
@@ -3231,9 +3504,10 @@ impl Module for AiModule {
             permissions: plugin_sdk::Permissions {
                 // The language server and agents reach their own services.
                 // Only to get an agent's program, after a yes.
-                network: strings(&["github.com:443", "*.githubusercontent.com:443"]),
-                // Values that a plugin asks the person for (ADR-0136).
-                secrets: strings(&["ai-plugin/*"]),
+                // And the servers of one's own models, wherever they are (ADR-0148).
+                network: strings(&["*"]),
+                // Values that a plugin asks the person for (ADR-0136), and keys.
+                secrets: strings(&["ai-plugin/*", "ai-key/*"]),
                 fs: strings(&[
                     "worktrees:write",
                     "settings:read",
@@ -3302,6 +3576,7 @@ impl Module for AiModule {
                     "ai.rules.changed",
                     "ai.skills.changed",
                     "ai.plugins.changed",
+                    "ai.connection.changed",
                 ]),
             },
         }
@@ -3310,6 +3585,10 @@ impl Module for AiModule {
     async fn activate(&self, ctx: &ModuleContext) -> Result<(), PluginError> {
         ctx.check_process()?;
         let _ = self.inner.ctx.set(ctx.clone());
+        if let Some(dir) = ctx.data_dir("agents") {
+            own_agent::sweep(&dir);
+            self.inner.relay.uses.begin(dir);
+        }
         self.inner
             .teams
             .closing
@@ -3393,6 +3672,9 @@ impl Module for AiModule {
             }
             "ai.complete" => {
                 let q: CompleteParams = params(p)?;
+                if let Some(folder) = q.path.parent() {
+                    Inner::check_github(ctx, folder).await?;
+                }
                 inner.copilot(ctx).await?.complete(q).await
             }
             "ai.complete.shown" => {
@@ -3427,8 +3709,11 @@ impl Module for AiModule {
             "ai.chat.authenticate" => {
                 let q: AgentParams = params(p)?;
                 let method = q.method.ok_or_else(|| fail("`method` is required"))?;
+                if Inner::agent_provider(ctx, &q.agent)?.connection.is_some() {
+                    return Err(fail("this account has a key, not a sign-in"));
+                }
                 inner
-                    .agent(ctx, &q.agent)
+                    .agent(ctx, &q.agent, For::app(&[]))
                     .await?
                     .authenticate(&method)
                     .await
@@ -3792,6 +4077,11 @@ impl Module for AiModule {
                 let q: ChatRef = params(p)?;
                 if let Ok(Some(a)) = inner.chat_agent(&q.chat) {
                     a.end(&q.chat);
+                    // The program of this session alone.
+                    if a.own().and_then(|o| o.plan.chat()) == Some(&q.chat) {
+                        let id = inner.store.need(&q.chat, |c| c.about.agent.clone())?;
+                        inner.drop_one(ctx, &format!("{id}/{}", q.chat)).await;
+                    }
                 }
                 hooks::tell(ctx, &inner.store, &q.chat, On::Close, json!({}));
                 inner.team_forget(ctx, &q.chat).await;
@@ -3831,6 +4121,8 @@ impl Module for AiModule {
                 let (text, agent) = inner.store.need(&q.chat, told)?;
                 Ok(json!({ "text": text, "agent": agent }))
             }
+            "ai.connections" => inner.connections(ctx, params(p)?).await,
+            c if c.starts_with("ai.connection.") => inner.connection(ctx, c, p).await,
             c if c.starts_with("ai.rules.") => rules::command(ctx, c, p).await,
             c if c.starts_with("ai.hooks.") => {
                 crate::hook_book::command(ctx, &inner.store, c, p).await
@@ -3900,9 +4192,8 @@ impl Module for AiModule {
                 let q: ReadyIn = params(p)?;
                 if let Some(id) = Inner::suggester(ctx, q.agent.as_deref())? {
                     let root = canonical(&q.root)?;
-                    let own = Inner::agent_provider(ctx, &id)?.vendor == Vendor::Copilot
-                        && has_copilot_ls(ctx);
-                    if own {
+                    if Inner::by_github(ctx, &id)? {
+                        Inner::check_github(ctx, &root).await?;
                         inner.copilot(ctx).await?;
                     } else if lock(&inner.spare).is_none() {
                         inner.make_ready(ctx, &id, &root).await?;
@@ -3945,14 +4236,11 @@ impl Module for AiModule {
                     })
                     .collect();
                 let q: StateIn = params(p)?;
-                let ls = has_copilot_ls(ctx);
                 // For a file: who it would be, and whether it comes by itself there.
                 let here = match &q.path {
                     Some(path) => match Inner::suggester(ctx, q.agent.as_deref()) {
                         Ok(Some(id)) => {
-                            let own = ls
-                                && Inner::agent_provider(ctx, &id)
-                                    .is_ok_and(|p| p.vendor == Vendor::Copilot);
+                            let own = Inner::by_github(ctx, &id).unwrap_or(false);
                             let secret = suggest::secret(path);
                             let itself = by_itself(ctx, path, own) && !secret;
                             let may = !secret && !ctx.setting_locked(SUGGEST_WHEN);

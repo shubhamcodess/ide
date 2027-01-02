@@ -1,0 +1,92 @@
+/* Copilot with a key or a model of one's own (ownForm.tsx) */
+.run-form.own-form .own-about {
+  margin: 0;
+}
+.own-found,
+.own-find {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.own-found {
+  padding: var(--sp-3) var(--sp-4);
+  border: var(--line-w) solid var(--c-line);
+}
+.own-find > .input {
+  min-width: 0;
+}
+.own-find > .btn {
+  flex: none;
+}
+.own-fixed {
+  margin: 0;
+  padding: var(--sp-2) 0;
+}
+.own-models {
+  max-height: 240px;
+  margin: var(--sp-3) 0 0;
+  padding: 0;
+  overflow-y: auto;
+  border: var(--line-w) solid var(--c-line);
+  list-style: none;
+}
+.own-models > li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 30px;
+  padding: 0 var(--sp-3);
+}
+.own-models > li + li {
+  border-top: var(--line-w) solid var(--c-line);
+}
+.own-models > li.on {
+  background: var(--c-control);
+}
+.own-models .run-check {
+  min-width: 0;
+}
+.own-models .run-check > .meta {
+  flex: 1 1 0;
+}
+.own-models .run-check > :nth-child(2) {
+  flex: 0 1 auto;
+  min-width: 80px;
+}
+.run-form.own-form .own-models .own-reads {
+  flex: none;
+  width: 96px;
+  text-align: right;
+}
+.run-form.own-form .signin-row .own-number {
+  width: 120px;
+  text-align: right;
+}
+.run-form.own-form .signin-row .own-money {
+  width: 80px;
+}
+.own-places {
+  padding: 0 var(--sp-4) var(--sp-4);
+}
+.own-places textarea {
+  width: 100%;
+}
+.own-tried {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: var(--line-w) solid var(--c-line);
+  list-style: none;
+}
+.own-tried > li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  min-height: 22px;
+}
+.own-tried > li > .icon {
+  flex: none;
+  align-self: center;
+}
+.agents-line > .agents-number.own-wide {
+  width: 120px;
+}

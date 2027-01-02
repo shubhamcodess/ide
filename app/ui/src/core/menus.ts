@@ -401,6 +401,7 @@ export const MENUS: { label: string; rows: Row[] }[] = [
           ["agents.plugins", "Agent plugins", F],
           ["agents.search", "Search the sessions", F],
           ["agents.awake", "Keep the computer awake", F],
+          ["agents.ownKey", "Copilot with your own key…"],
           ["agents.settings", "Settings of the agents"],
         ],
       },

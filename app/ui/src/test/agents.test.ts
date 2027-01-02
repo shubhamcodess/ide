@@ -38,9 +38,9 @@ import { fitInto } from "../core/attach";
 import { findQuote, ownEdit } from "../editor/agentCode";
 import { meantLines } from "../editor/spot";
 import { fileIn, shortNames } from "../kit/Markdown";
+import { idFor, listOf } from "../views/agentParts";
 import { counts } from "../views/agentShelf";
 import { shownSteps } from "../views/agentSteps";
-import { idFor, listOf } from "../views/agentsPage";
 
 const session = (more: Partial<Session>): Session => ({
   chat: "c1",

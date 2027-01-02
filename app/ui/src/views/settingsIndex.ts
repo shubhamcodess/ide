@@ -71,6 +71,8 @@ const PAGES: Record<string, string[]> = {
     "Hide secrets in logs",
     "Keep sessions",
     "Keep the computer awake",
+    "Copilot with your own key or model, API key",
+    "Ollama, LM Studio, OpenRouter, Azure, OpenAI, Anthropic",
     "A model of your own",
     "Inline suggestions",
   ],

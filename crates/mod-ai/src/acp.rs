@@ -25,8 +25,10 @@ use serde_json::{Value, json};
 use crate::files;
 use crate::hooks::{self, Deed, Does, On};
 use crate::kinds::Vendor;
+use crate::own_agent::{Ears, Own};
 use crate::peer::{Command, Peer, fail, lock, millis};
 use crate::reach;
+use crate::relay::Turn;
 use crate::serve;
 use crate::session::{Finished, INSIDE, PAST, Piece, RULES, Say, Spot, Store, WHERE};
 use crate::terms::{TERMINALS, Terms};
@@ -121,6 +123,8 @@ pub(crate) struct Shared {
     /// Sessions are opened side by side, but not while one is put to rest.
     opening: tokio::sync::RwLock<()>,
     look: tokio::sync::Mutex<()>,
+    /// Over a connection of one's own, not all that it says is to be heard.
+    ears: Option<Ears>,
 }
 
 /// The option of one kind.
@@ -170,7 +174,7 @@ impl Shared {
         }));
     }
 
-    fn update(self: &Arc<Self>, params: Value) {
+    fn update(self: &Arc<Self>, mut params: Value) {
         let Some(chat) = self.chat_of(&params) else {
             let mut early = lock(&self.early);
             if early.len() < EARLY {
@@ -178,6 +182,25 @@ impl Shared {
             }
             return;
         };
+        if let Some(ears) = &self.ears {
+            match params["update"]["sessionUpdate"].as_str() {
+                Some("agent_message_chunk") => {
+                    let text = params.pointer("/update/content/text");
+                    if !text
+                        .and_then(Value::as_str)
+                        .is_none_or(|t| ears.is_said(&chat, t))
+                    {
+                        return;
+                    }
+                }
+                Some("config_option_update") => {
+                    if let Some(Value::Array(o)) = params.pointer_mut("/update/configOptions") {
+                        *o = ears.only(std::mem::take(o));
+                    }
+                }
+                _ => {}
+            }
+        }
         let update = params.get("update").unwrap_or(&Value::Null);
         let done = self.store.heard(&chat, update);
         self.told_hooks(&chat, update);
@@ -744,6 +767,21 @@ pub struct Agent {
     bridge: Vec<String>,
     /// It was told that its commands can run in terminals of the app.
     terminals: bool,
+    /// What it has of a connection of one's own.
+    own: Option<Own>,
+}
+
+/// What an agent is started with.
+pub(crate) struct Start {
+    /// The account.
+    pub(crate) id: String,
+    /// What its program is called among those that run.
+    pub(crate) place: String,
+    pub(crate) vendor: Vendor,
+    pub(crate) command: Command,
+    pub(crate) memory_bytes: Option<u64>,
+    pub(crate) bridge: Vec<String>,
+    pub(crate) own: Option<Own>,
 }
 
 impl std::fmt::Debug for Agent {
@@ -785,7 +823,7 @@ impl Agent {
     /// The service name for an agent.
     #[must_use]
     pub fn service(id: &str) -> String {
-        format!("agent-{id}")
+        format!("agent-{}", id.replace('/', "."))
     }
 
     /// Starts the agent and runs the ACP handshake.
@@ -794,17 +832,22 @@ impl Agent {
     /// Missing program, failed handshake or an unsupported protocol version.
     pub(crate) async fn start(
         ctx: &ModuleContext,
-        id: &str,
-        vendor: Vendor,
-        cmd: &Command,
-        memory_bytes: Option<u64>,
         store: Arc<Store>,
-        bridge: Vec<String>,
+        start: Start,
     ) -> Result<Self, PluginError> {
+        let Start {
+            id,
+            place,
+            vendor,
+            command,
+            memory_bytes,
+            bridge,
+            own,
+        } = start;
         let terminals = Self::terminals(ctx);
         let shared = Arc::new(Shared {
             terms: Terms::default(),
-            agent: id.to_owned(),
+            agent: id.clone(),
             vendor,
             ctx: ctx.clone(),
             store,
@@ -816,12 +859,13 @@ impl Agent {
             compacts: Mutex::new(HashSet::new()),
             opening: tokio::sync::RwLock::new(()),
             look: tokio::sync::Mutex::new(()),
+            ears: own.as_ref().map(Own::ears),
         });
         let peer = Arc::new(
             Peer::start(
                 ctx,
-                &Self::service(id),
-                cmd,
+                &Self::service(&place),
+                &command,
                 memory_bytes,
                 Framing::NewlineDelimited,
                 Arc::new(AgentHandler(Arc::clone(&shared))),
@@ -870,14 +914,37 @@ impl Agent {
             shared,
             info,
             vendor,
-            command: cmd.clone(),
+            command,
             bridge,
             terminals,
+            own,
         })
     }
 
     pub(crate) fn command(&self) -> &Command {
         &self.command
+    }
+
+    pub(crate) fn own(&self) -> Option<&Own> {
+        self.own.as_ref()
+    }
+
+    /// What it offers, in an answer of it.
+    fn offered(&self, answer: &Value) -> Option<Vec<Value>> {
+        let all = offered(answer)?;
+        Some(match &self.shared.ears {
+            Some(e) => e.only(all),
+            None => all,
+        })
+    }
+
+    /// A choice as its program calls it. A model that is not there is told to
+    /// the person: another is not taken in its place.
+    fn meant(&self, id: &str, value: &Value) -> Result<Value, PluginError> {
+        match (&self.own, value.as_str()) {
+            (Some(o), Some(m)) if id == "model" => o.plan.meant(m).map(Value::from).map_err(fail),
+            _ => Ok(value.clone()),
+        }
     }
 
     pub(crate) fn peer(&self) -> &Arc<Peer> {
@@ -954,7 +1021,15 @@ impl Agent {
             let mut roots = vec![root];
             roots.extend(also.iter().cloned());
             let shared = &self.shared;
-            let names = serve::wanted(&shared.ctx, &shared.agent, &roots).await;
+            // Servers of others may be anywhere: where all has to stay on this
+            // computer, none of them is handed over (ADR-0148).
+            let stays = self.own.as_ref().is_some_and(|o| o.plan.stays())
+                || crate::module::Inner::must_stay(&shared.ctx, &roots).await;
+            let names = if stays {
+                Vec::new()
+            } else {
+                serve::wanted(&shared.ctx, &shared.agent, &roots).await
+            };
             if let Some(list) = place["mcpServers"].as_array_mut() {
                 list.extend(serve::others(
                     &self.bridge,
@@ -1038,12 +1113,18 @@ impl Agent {
             }
             Err(e) => return Err(rpc("the agent did not say what it offers", e)),
         };
+        if let Some(o) = &self.own {
+            o.opened();
+        }
         let id = r["sessionId"].as_str().unwrap_or_default().to_owned();
-        let mut options = offered(&r).unwrap_or_default();
+        let mut options = self.offered(&r).unwrap_or_default();
         for (key, value) in in_order(want) {
-            match self.put(&id, &options, key, value).await {
+            let Ok(value) = self.meant(key, value) else {
+                continue;
+            };
+            match self.put(&id, &options, key, &value).await {
                 Ok(Some(o)) => options = o,
-                Ok(None) => choose(&mut options, key, value),
+                Ok(None) => choose(&mut options, key, &value),
                 Err(e) => tracing::info!(error = %e, option = %key, "a choice is not offered"),
             }
         }
@@ -1218,7 +1299,10 @@ impl Agent {
 
     /// Takes the choices an agent offers and sets those the person made.
     async fn options(&self, chat: &str, answer: &Value) -> Result<(), PluginError> {
-        let offered = offered(answer);
+        if let Some(o) = &self.own {
+            o.opened();
+        }
+        let offered = self.offered(answer);
         let want = self.shared.store.with(chat, |c, _| {
             if let Some(o) = offered {
                 c.about.options = o;
@@ -1226,8 +1310,12 @@ impl Agent {
             c.about.want.clone()
         });
         for (id, value) in in_order(&want.unwrap_or_default()) {
-            // A model that is gone is no reason not to work.
+            // A model that is gone is no reason not to work, unless it is one
+            // of the person's own: then they say which one it is to be.
             if let Err(e) = self.set(chat, id, value).await {
+                if self.own.is_some() && id == "model" {
+                    return Err(e);
+                }
                 tracing::info!(error = %e, option = %id, "an agent did not take a choice");
             }
         }
@@ -1240,6 +1328,7 @@ impl Agent {
         let (session, options) =
             store.need(chat, |c| (c.about.session.clone(), c.about.options.clone()))?;
         let session = session.ok_or_else(|| fail("this session is not open"))?;
+        let value = &self.meant(id, value)?;
         let now = self.put(&session, &options, id, value).await?;
         store.with(chat, |c, _| match now {
             Some(o) => c.about.options = o,
@@ -1284,7 +1373,7 @@ impl Agent {
             .request(method, ask, REQUEST_TIMEOUT)
             .await
             .map_err(|e| rpc("the agent did not take the choice", e))?;
-        Ok(offered(&r).filter(|_| !old))
+        Ok(self.offered(&r).filter(|_| !old))
     }
 
     /// Looks, while a turn is silent, whether the vendor's server can be
@@ -1302,7 +1391,11 @@ impl Agent {
                 continue;
             };
             wait = AGAIN;
-            let Some(at) = reach::address(self.vendor, &self.command.env, Some(&root)) else {
+            let at = match &self.own {
+                Some(o) => o.address(),
+                None => reach::address(self.vendor, &self.command.env, Some(&root)),
+            };
+            let Some(at) = at else {
                 continue;
             };
             let why = reach::trouble(&at).await;
@@ -1332,6 +1425,43 @@ impl Agent {
 
     /// Sends one turn and waits until the agent ends it.
     pub(crate) async fn prompt(&self, chat: &str, say: &Say) -> Result<Value, PluginError> {
+        let asks = self.asks(chat, say.by_hook)?;
+        let stop = self.say(chat, say).await?;
+        self.answered(chat, stop, asks)
+    }
+
+    /// A question to a model of one's own begins; one that goes on with a turn
+    /// does so also where the limit of the day was reached in it.
+    fn asks(&self, chat: &str, goes_on: bool) -> Result<Option<Turn>, PluginError> {
+        if let Some(e) = &self.shared.ears {
+            e.begins(chat);
+        }
+        match &self.own {
+            Some(o) if goes_on => Ok(Some(o.goes_on())),
+            Some(o) => o.begin(&self.shared.ctx).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Copilot's program ends a turn well also where its model gave no answer,
+    /// and says so in its own words: the person is told ours, which say what to
+    /// do.
+    fn answered(&self, chat: &str, stop: Value, asks: Option<Turn>) -> Result<Value, PluginError> {
+        drop(asks);
+        let Some(ears) = &self.shared.ears else {
+            return Ok(stop);
+        };
+        let nothing = self.shared.store.see(chat, |c| match &c.aside {
+            Some(a) => a.trim().is_empty(),
+            None => c.answer().0.trim().is_empty(),
+        });
+        match ears.trouble(chat, nothing == Some(true)) {
+            Some(why) if stop == "end_turn" => Err(fail(why)),
+            _ => Ok(stop),
+        }
+    }
+
+    async fn say(&self, chat: &str, say: &Say) -> Result<Value, PluginError> {
         self.pictures(say)?;
         let fresh = self
             .shared
@@ -1505,6 +1635,7 @@ impl Agent {
 
     /// Gives it a command of its own (`/compact`), with nothing beside it.
     pub(crate) async fn give(&self, chat: &str, words: &str) -> Result<Value, PluginError> {
+        let asks = self.asks(chat, false)?;
         let session = self.shared.store.need(chat, |c| c.about.session.clone())?;
         let _busy = self.peer.busy();
         let q = json!({
@@ -1519,7 +1650,10 @@ impl Agent {
             .await;
         lock(&self.shared.compacts).remove(chat);
         match done {
-            Ok(r) => Ok(r.get("stopReason").cloned().unwrap_or(Value::Null)),
+            Ok(r) => {
+                let stop = r.get("stopReason").cloned().unwrap_or(Value::Null);
+                self.answered(chat, stop, asks)
+            }
             Err(LspError::Server { code, message }) if to_sign_in(code, &message) => {
                 Err(self.sign_in(&message))
             }

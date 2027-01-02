@@ -15,6 +15,7 @@ import {
   sortOut,
   valuesOf,
 } from "../core/agentText";
+import { costOf } from "../core/agentUsage";
 import { type Filled, sorted } from "../core/fills";
 import { locked, savePref } from "../core/prefs";
 import { call } from "../core/rpc";
@@ -488,12 +489,7 @@ export function Memory(props: { s: Session }) {
     const u = props.s.usage;
     return u?.used !== undefined && u.size ? Math.min(100, (u.used / u.size) * 100) : null;
   };
-  const cost = () => {
-    const c = props.s.usage?.cost;
-    if (!c?.amount) return "";
-    const currency = c.currency ?? "USD";
-    return c.amount.toLocaleString([], { style: "currency", currency });
-  };
+  const cost = () => costOf(props.s);
   return (
     <Show when={full() !== null}>
       <button
@@ -524,7 +520,11 @@ export function Memory(props: { s: Session }) {
             <h3>Context</h3>
             <ContextOf s={props.s} />
             <Show when={cost()}>
-              <p class="context-says num">Worth {cost()} so far, by the agent's own count</p>
+              <p class="context-says num">
+                {props.s.spent
+                  ? `${cost()} so far, by the price you typed in`
+                  : `Worth ${cost()} so far, by the agent's own count`}
+              </p>
             </Show>
           </section>
         </Popover>
