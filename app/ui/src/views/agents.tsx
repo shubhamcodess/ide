@@ -20,7 +20,16 @@ import { Dynamic } from "solid-js/web";
 import { failed } from "../core/access";
 import { chooseAccount } from "../core/accounts";
 import { goToOrg, orgOf } from "../core/agentOrgs";
-import { agentPrefs, agentsOpen, saveAgentPref, showWork, workShown } from "../core/agentPrefs";
+import {
+  agentPrefs,
+  agentsOpen,
+  saveAgentPref,
+  setToolWidth,
+  showWork,
+  slim,
+  toolWidth,
+  workShown,
+} from "../core/agentPrefs";
 import {
   accounts,
   askBeside,
@@ -67,6 +76,7 @@ import { openSettings } from "../core/commands";
 import { dropTarget } from "../core/drag";
 import { goOnElsewhere } from "../core/handover";
 import { mindHooks } from "../core/hooks";
+import { ws } from "../core/layout";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { saveText } from "../core/os";
@@ -123,12 +133,16 @@ export function Agents(props: { side?: "left" | "right"; phone?: boolean }) {
     window.addEventListener("resize", see);
     onCleanup(() => window.removeEventListener("resize", see));
   });
-  createEffect(on(workShown, (code) => setTucked(code && agentsOpen()), { defer: true }));
+  // A memo: only as the code comes or goes, not with every change of a panel.
+  const code = createMemo(workShown);
+  createEffect(on(code, (c) => setTucked(c && agentsOpen()), { defer: true }));
   /** Without room for both side by side, the second stands below the first. */
   const beside = () => two() && !props.phone && (roomy() || !workShown());
   const wide = () => (beside() ? both() : width());
+  /** A tool stands there alone: it keeps its width, and the conversation has the rest. */
+  const alone = () => slim(ws());
   const edge = () => (
-    <Show when={workShown() && !props.phone}>
+    <Show when={workShown() && !props.phone && !alone()} fallback={aloneEdge()}>
       <Grip
         label="Width of the conversation"
         size={wide()}
@@ -137,6 +151,19 @@ export function Agents(props: { side?: "left" | "right"; phone?: boolean }) {
         max={beside() ? 1600 : 1000}
         grows={right() ? "left" : "right"}
         set={(px) => (beside() ? setBoth(px) : setWidth(px))}
+      />
+    </Show>
+  );
+  const aloneEdge = () => (
+    <Show when={workShown() && !props.phone}>
+      <Grip
+        label="Width of the panel"
+        size={toolWidth()}
+        seen={() => document.querySelector<HTMLElement>(".desk-main")?.offsetWidth ?? 0}
+        min={220}
+        max={Math.max(600, window.innerWidth - 420)}
+        grows={right() ? "right" : "left"}
+        set={setToolWidth}
       />
     </Show>
   );
@@ -159,7 +186,9 @@ export function Agents(props: { side?: "left" | "right"; phone?: boolean }) {
       <div
         class="agents-view"
         ref={view}
-        style={workShown() && !props.phone ? { flex: `0 1 ${wide()}px` } : { flex: "1 1 0" }}
+        style={
+          workShown() && !props.phone && !alone() ? { flex: `0 1 ${wide()}px` } : { flex: "1 1 0" }
+        }
       >
         <Panes beside={beside()} phone={props.phone} />
       </div>

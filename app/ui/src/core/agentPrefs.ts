@@ -3,7 +3,23 @@
  * daemon itself goes by (`ai.*`) is read there. Small: it comes with the start.
  */
 import { createSignal } from "solid-js";
-import { folded, foldWork, frontIn, tuck } from "./layout";
+import { remembered } from "../kit/Grip";
+import {
+  areaOf,
+  canHide,
+  filling,
+  folded,
+  foldWork,
+  frontIn,
+  openView,
+  panels,
+  shutCentre,
+  stacks,
+  tuck,
+  type Workspace,
+  ws,
+} from "./layout";
+import { holds } from "./places";
 
 export interface AgentPrefs {
   /** What an agent changed is marked in the editor, with Keep and Undo. */
@@ -210,18 +226,22 @@ if (open() && localStorage.getItem(FOLDED)) foldWork(true);
 
 /** Below this the code beside the agents is too narrow to work in. */
 const LEAST = 620;
-/** The panel at the left went to make room. */
+/** Something is open in the middle, whether one sees it or not. */
+const filesOpen = (w: Workspace | undefined) =>
+  !!w && stacks(w.layout).some((s) => s.views.length > 0 && !canHide(w.layout, s.id));
+/** The panel at the left went to make room; without a file it is what the room is for. */
 let tucked = false;
 export function showAgents(on: boolean, takes = 0) {
   if (on === open()) return;
   setOpen(on);
   keep(OPEN, on);
   if (on) {
-    if (takes && window.innerWidth - takes < LEAST) tucked = tuck("left", true);
+    if (takes && window.innerWidth - takes < LEAST && filesOpen(ws())) tucked = tuck("left", true);
     return;
   }
   foldWork(false);
   keep(FOLDED, false);
+  shutCentre(false);
   // Only the project comes back: another tool there is not what one closes the agents for.
   if (tucked && frontIn("left") === "files") tuck("left", false);
   tucked = false;
@@ -231,5 +251,35 @@ export function showWork(on: boolean) {
   if (!on) showAgents(true);
   foldWork(!on);
   keep(FOLDED, !on);
+  // Nothing is open there: the project is what one begins with.
+  if (on && bare(ws())) openView("files", { singleton: true, where: "left" });
 }
-export const workShown = () => !folded();
+export const workShown = () => !folded() && !bare(ws());
+/** No file and no tool to stand beside the agents: they have the room until there is one. */
+function bare(w: Workspace | undefined): boolean {
+  return open() && !!w && !filesOpen(w) && !panels(w).length && holds()?.kind !== "empty";
+}
+
+/**
+ * Beside the agents the middle has a place only while it has something to show:
+ * with no file open, or with the files put away, a tool stands there alone.
+ */
+export function centreAway(w: Workspace): boolean {
+  if (!open()) return false;
+  return (!filesOpen(w) || !!w.shut) && panels(w).length > 0;
+}
+/** How wide a tool is that stands alone beside the agents. */
+export const [toolWidth, setToolWidth] = remembered("agents.tool", 340);
+/** One panel at a side is all there is: it keeps its own width, the conversation has the rest. */
+export function slim(w: Workspace | undefined): boolean {
+  if (!w || filling(w) || !centreAway(w)) return false;
+  const all = panels(w);
+  const side = areaOf(w.layout, all[0]?.id ?? "").map((s) => s.id);
+  return !side.includes("bottom") && all.every((s) => side.includes(s.id));
+}
+/** Puts the open files away beside the agents: the tools stay, else the agents are alone. */
+export function hideFiles() {
+  const w = ws();
+  if (w && panels(w).length) shutCentre(true);
+  else showWork(false);
+}

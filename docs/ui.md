@@ -124,6 +124,10 @@ way a person would be, never as magic:
   of one's own the cursor moves first. The draft comes back at the end.
 - **Skills that are always on** stand as words beside *Skills* in the message box, in the accent colour, with a
   cross that takes them off for the session.
+- **No empty middle beside the agents**: with no file open a tool (Files, Changes) stands beside the conversation
+  alone, at a width of its own that is remembered, and the conversation has the rest. `−` above the open files
+  puts them away with their tabs; opening a file, or the button on the panel, brings them back. With neither a
+  file nor a tool the agents have the whole window. Without the agents the empty middle says what to do next.
 - **Room for the code**: as code or a tool comes beside the full-screen agents, the list of sessions folds
   away. It returns with the full screen, or by its button.
 - **The list of sessions**: the mark of the agent, the title, and at the right how old it is, with a sign only

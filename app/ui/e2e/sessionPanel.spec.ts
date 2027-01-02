@@ -338,7 +338,7 @@ test("a wider or narrower panel selects nothing and keeps the text one reads", a
   });
   const list = page.locator(".agent-steps");
   await expect(list).toContainText("Part 23");
-  const edge = page.locator(".desk-main .gutter.dir-row").first();
+  const edge = page.getByRole("separator", { name: "Width of the panel" });
   await expect(edge).toBeVisible();
   // Somewhere in the middle; the wheel is one's own way up.
   const l = await list.boundingBox();

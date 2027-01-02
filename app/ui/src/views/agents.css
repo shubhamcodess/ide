@@ -25,6 +25,9 @@
 .desk > .desk-main {
   min-width: 360px;
 }
+.desk > .desk-main.slim {
+  min-width: 220px;
+}
 .desk-main[hidden] {
   display: none;
 }

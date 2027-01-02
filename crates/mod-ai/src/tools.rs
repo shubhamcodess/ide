@@ -329,7 +329,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         "code",
         Free,
         "Problems of a file",
-        "Errors and warnings of the compiler in a file, as the editor shows them. Use it after a change: no build is needed.",
+        "Errors and warnings of the compiler in a Java or Kotlin file, as the editor shows them. Use it after a change: no build is needed. Not for other kinds of files.",
         &[FILE, PROJECT],
     ),
     // --- git

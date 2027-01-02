@@ -63,6 +63,8 @@ export interface Workspace {
   full?: string;
   /** The panels that went so that the centre fills the window. */
   away?: string[];
+  /** The open files were put away beside the agents; what is opened brings them back. */
+  shut?: boolean;
   /** Folder on disk this workspace is opened on (absent for the samples). */
   root?: string;
   /** The daemon's workspace it shows (repositories from the catalog); none for a plain folder. */
@@ -195,7 +197,24 @@ function show(w: Workspace, id: string) {
   if (w.full && !areaOf(w.layout, w.full).some((s) => s.id === id)) w.full = undefined;
   // With a panel back the centre no longer fills the window: nothing to bring back.
   if (canHide(w.layout, id)) w.away = undefined;
+  else w.shut = undefined;
   foldWork(false);
+}
+
+/** The tools that stand there now, in the panels at the sides and below. */
+export const panels = (w: Workspace): StackNode[] =>
+  stacks(w.layout).filter((s) => s.views.length > 0 && placed(w, s) && canHide(w.layout, s.id));
+
+/** Puts the open files away, or brings them back; their tabs stay (core/agentPrefs.ts). */
+export function shutCentre(on: boolean) {
+  if (!!ws()?.shut !== on)
+    update((w) => {
+      w.shut = on || undefined;
+    });
+}
+/** Without a panel there is nothing the files would make room for. */
+function unshut(w: Workspace) {
+  if (w.shut && !panels(w).length) w.shut = undefined;
 }
 
 /**
@@ -381,6 +400,7 @@ export function closeView(viewId: string) {
       else {
         from.hidden = true;
         w.full = undefined;
+        unshut(w);
         if (w.focus === from.id) w.focus = "main";
       }
     }
@@ -471,6 +491,7 @@ export function tuck(id: string, away: boolean): boolean {
   update((d) => {
     for (const s of areaOf(d.layout, id)) s.hidden = away;
     if (!away) d.away = undefined;
+    unshut(d);
     if (away && area.some((s) => s.id === d.focus)) d.focus = "main";
   });
   return true;
@@ -483,6 +504,7 @@ export function toggleStack(id: string) {
     w.full = undefined;
     for (const s of area) s.hidden = hide;
     if (!hide) show(w, id);
+    unshut(w);
     if (hide && area.some((s) => s.id === w.focus)) w.focus = "main";
   });
 }

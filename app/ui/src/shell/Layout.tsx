@@ -11,7 +11,7 @@ import {
   Suspense,
 } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { agentsOpen, showAgents } from "../core/agentPrefs";
+import { agentsOpen, centreAway, hideFiles, showAgents } from "../core/agentPrefs";
 import { runCommand } from "../core/commands";
 import { dragFrom, dropTarget, type Over } from "../core/drag";
 import {
@@ -31,6 +31,7 @@ import {
   type SplitNode,
   type StackNode,
   setLens,
+  shutCentre,
   splitView,
   stackOf,
   stacks,
@@ -174,8 +175,10 @@ function spotAt(el: HTMLElement, at: Over, stack: StackNode): Spot {
 
 export function visible(n: LayoutNode, ws: Workspace): boolean {
   if (n.kind === "split") return n.children.some((c) => visible(c, ws));
-  // The centre is always there: empty, it shows what to do next.
-  return placed(ws, n) && (n.id === "main" || n.views.length > 0);
+  if (!placed(ws, n)) return false;
+  // The centre is there: empty, it shows what to do next. Beside the agents a tool can stand alone.
+  if (!canHide(ws.layout, n.id) && holds()?.kind !== "empty" && centreAway(ws)) return false;
+  return n.id === "main" || n.views.length > 0;
 }
 
 export function NodeView(props: { node: LayoutNode; ws: Workspace }): JSX.Element {
@@ -522,6 +525,17 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                 <Icon name="shrink" size={16} />
               </button>
             </Show>
+            <Show when={props.ws.shut && agentsOpen() && canHide(props.ws.layout, props.stack.id)}>
+              <button
+                type="button"
+                class="icon-btn"
+                aria-label="Show the open files"
+                title="Show the open files again"
+                onClick={() => shutCentre(false)}
+              >
+                <Icon name="expand" size={16} />
+              </button>
+            </Show>
             <Show when={canHide(props.ws.layout, props.stack.id)}>
               <button
                 type="button"
@@ -529,6 +543,17 @@ export function StackView(props: { stack: StackNode; ws: Workspace }) {
                 aria-label="Hide this panel"
                 title="Hide this panel (its icon at the side brings it back)"
                 onClick={() => toggleStack(props.stack.id)}
+              >
+                <Icon name="minimize" size={16} />
+              </button>
+            </Show>
+            <Show when={agentsOpen() && !canHide(props.ws.layout, props.stack.id)}>
+              <button
+                type="button"
+                class="icon-btn"
+                aria-label="Hide the open files"
+                title="Hide the open files (the tabs stay; opening a file brings them back)"
+                onClick={hideFiles}
               >
                 <Icon name="minimize" size={16} />
               </button>

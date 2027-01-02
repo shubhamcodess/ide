@@ -314,8 +314,10 @@ const [held, setHeld] = createSignal(false);
 export function followed(): string {
   if (held()) return "";
   if (state.chats[chased()]?.running) return chased();
-  // Folded code stays folded: only the person brings it back.
-  return agentPrefs().follow && agentsOpen() && workShown() && !typing() ? chosen() : "";
+  // Folded code stays folded, and files put away stay away: only the person brings it back.
+  return agentPrefs().follow && agentsOpen() && workShown() && !ws()?.shut && !typing()
+    ? chosen()
+    : "";
 }
 export function followIt(id: string, on: boolean) {
   setChased(on ? id : "");

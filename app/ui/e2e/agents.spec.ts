@@ -868,6 +868,9 @@ test("a wide panel gives way to the agents and never leaves the window", async (
     resize(ws().layout.id, 0, 1, { a: 260, b: 1200 }, 700);
     openPage("");
     openTool("changes");
+    // With a file open: without one the panel stands beside the agents alone.
+    const { openView } = await import("/src/core/layout.ts" as string);
+    openView("editor", { props: { root: "/pretend/shop", path: "A.java" } });
   });
   const inside = async () => {
     const edge = (await page.locator(".dock.right").boundingBox())?.x ?? 0;
@@ -901,6 +904,49 @@ test("a wide panel gives way to the agents and never leaves the window", async (
   await page.mouse.move(t.x + 600, 300);
   await page.mouse.up();
   await inside();
+});
+
+test("a tool stands beside the agents alone, and files are put away", async ({ page }) => {
+  const daemon = new Daemon();
+  daemon.chat({});
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await openWith(page, daemon);
+  const work = page.locator(".desk-main");
+  const middle = page.locator('[data-stack="main"]');
+  const width = async (l: typeof work) => (await l.boundingBox())?.width ?? 0;
+  await page.evaluate(async () => {
+    (await import("/src/core/agentPrefs.ts" as string)).showWork(true);
+    (await import("/src/core/tools.ts" as string)).openTool("files");
+  });
+  // No file is open: no empty middle, the tool at its width and the rest for the conversation.
+  await expect(page.locator('[data-stack="left"]')).toBeVisible();
+  await expect(middle).toHaveCount(0);
+  expect(await width(work)).toBeCloseTo(340, -1);
+  const edge = page.getByRole("separator", { name: "Width of the panel" });
+  const at = await edge.boundingBox();
+  if (!at) throw new Error("no edge");
+  await page.mouse.move(at.x + 1, 400);
+  await page.mouse.down();
+  await page.mouse.move(at.x - 199, 400, { steps: 5 });
+  await page.mouse.up();
+  expect(await width(work)).toBeCloseTo(540, -1);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/tool-alone.png` });
+  // A file brings the middle; it is put away with its tab, and is back by the button.
+  await page.evaluate(async () => {
+    const { openView } = await import("/src/core/layout.ts" as string);
+    openView("editor", { props: { root: "/pretend/shop", path: "A.java" } });
+  });
+  await expect(middle).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/tool-and-file.png` });
+  await page.getByRole("button", { name: "Hide the open files" }).click();
+  await expect(middle).toHaveCount(0);
+  expect(await width(work)).toBeCloseTo(540, -1);
+  await page.getByRole("button", { name: "Show the open files" }).click();
+  await expect(middle.getByRole("tab", { name: /A\.java/ })).toBeVisible();
+  // The file alone, without the tool.
+  await page.getByRole("button", { name: "Hide this panel" }).click();
+  await expect(page.locator('[data-stack="left"]')).toHaveCount(0);
+  await expect(middle).toBeVisible();
 });
 
 test("accounts and what is allowed are set in Settings", async ({ page }) => {
@@ -1197,7 +1243,11 @@ test("a mark for each message leads to it, where there is room", async ({ page }
   await page.getByRole("option", { name: /Repair the total/ }).click();
   const marks = page.getByRole("navigation", { name: "Your messages" });
   await page.getByText("Answer 4 69").waitFor();
-  // Beside the code there is no room for them.
+  // Beside a file there is no room for them.
+  await page.evaluate(async () => {
+    const { openView } = await import("/src/core/layout.ts" as string);
+    openView("editor", { props: { root: "/pretend/shop", path: "A.java" } });
+  });
   await expect(marks).toBeHidden();
   await page.getByRole("button", { name: "Code and tools" }).click();
   await expect(marks.getByRole("button")).toHaveCount(4);

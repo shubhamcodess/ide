@@ -264,6 +264,23 @@ enum Want {
     Code,
 }
 
+/// What to tell of a file no compiler here looks at; `None` for Java and Kotlin.
+fn unchecked(path: &Path) -> Option<String> {
+    let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if matches!(kind, "java" | "kt" | "kts") {
+        return None;
+    }
+    let what = if kind.is_empty() {
+        "files of this kind".to_owned()
+    } else {
+        format!(".{kind} files")
+    };
+    Some(format!(
+        "Not checked: only Java and Kotlin files are checked here, not {what}. \
+         Use the project's own check, such as its build or linter."
+    ))
+}
+
 /// Places by file, each path said once.
 #[derive(Default)]
 struct Found(Vec<(String, Vec<String>)>);
@@ -920,6 +937,10 @@ impl Do<'_> {
 
     async fn problems(&self) -> R<String> {
         let (_, _, path) = self.file()?;
+        // Not a failure: there is just nobody here who could say.
+        if let Some(why) = unchecked(&path) {
+            return Ok(why);
+        }
         let v = self
             .ask(
                 "lsp.diagnostics",
@@ -2924,6 +2945,23 @@ fn date(days: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_without_a_compiler_here_are_told_of_not_failed() {
+        for known in ["a/Order.java", "Order.kt", "build.gradle.kts"] {
+            assert_eq!(unchecked(Path::new(known)), None, "{known}");
+        }
+        let ts = unchecked(Path::new("web/main.ts")).unwrap();
+        assert!(
+            ts.starts_with("Not checked") && ts.contains(".ts files"),
+            "{ts}"
+        );
+        assert!(
+            unchecked(Path::new("Makefile"))
+                .unwrap()
+                .contains("of this kind")
+        );
+    }
 
     #[test]
     fn answers_are_short() {

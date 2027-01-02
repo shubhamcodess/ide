@@ -11,7 +11,7 @@ import {
   Suspense,
 } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { agentsOpen, workShown } from "./core/agentPrefs";
+import { agentsOpen, slim, toolWidth, workShown } from "./core/agentPrefs";
 import { type PageId, page, runCommand, setPage } from "./core/commands";
 import { focusEditor } from "./core/focus";
 import { setGitHere } from "./core/gitNews";
@@ -236,7 +236,12 @@ export default function App() {
                     <Agents side={agentsSide()} />
                   </Suspense>
                 </Show>
-                <div class="desk-main" hidden={!workShown()}>
+                <div
+                  class="desk-main"
+                  classList={{ slim: slim(w()) }}
+                  style={slim(w()) ? { flex: `0 1 ${toolWidth()}px` } : undefined}
+                  hidden={!workShown()}
+                >
                   <Show when={!w().lens} fallback={<LensView ws={w()} />}>
                     <NodeView node={w().layout} ws={w()} />
                   </Show>
