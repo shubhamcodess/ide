@@ -2,6 +2,7 @@
  * Connections to models of one's own (ADR-0148): what a form holds, what is
  * missing in it, and what is said of one. No state here, so it can be tested.
  */
+import { has } from "./wild";
 
 export interface OwnModel {
   id: string;
@@ -110,8 +111,11 @@ export interface OwnDraft {
   currency: string;
 }
 
-const digits = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
-export const sayNumber = (n: number) => digits(Math.round(n));
+const digits = (n: number | string) => {
+  const [whole = "", part] = String(n).split(".");
+  return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (part ? `.${part}` : "");
+};
+export const sayNumber = (n: number) => digits(Math.round(n * 100) / 100);
 
 /** Where the words of a session go, for the line below it. */
 export function goesTo(c: Connection | undefined | null): string {
@@ -138,10 +142,10 @@ export function modelSays(m: OwnModel): string {
 /** Models with all of the words in their names; the ticked ones stand above, apart. */
 export function findModels(all: OwnModel[], words: string, ticked: OwnModel[]): OwnModel[] {
   const w = words.toLowerCase().split(/\s+/).filter(Boolean);
-  const has = new Set(ticked.map((m) => m.id));
+  const on = new Set(ticked.map((m) => m.id));
   return all.filter((m) => {
     const t = `${m.id} ${m.name ?? ""}`.toLowerCase();
-    return !has.has(m.id) && w.every((x) => t.includes(x));
+    return !on.has(m.id) && w.every((x) => has(t, x));
   });
 }
 
@@ -275,7 +279,7 @@ export function lacks(d: OwnDraft, kinds: Kind[], was?: Connection): string {
 export function costs(s: Spent | undefined, p: Price | null | undefined): string {
   if (!s || !p) return "";
   const n = (s.input * p.input + s.output * p.output) / 1_000_000;
-  const shown = n > 0 && n < 0.01 ? "less than 0.01" : n.toFixed(2);
+  const shown = n > 0 && n < 0.01 ? "less than 0.01" : digits(n.toFixed(2));
   return [shown, p.currency].filter(Boolean).join(" ");
 }
 /** "1,200 tokens, 0.02 USD", for a session or a day. */

@@ -54,7 +54,20 @@ export function OwnForm(props: {
   const kinds = () => own()?.kinds ?? [];
   const start = (): OwnDraft => {
     const c = was();
-    return c ? draftFrom(c, account()) : emptyDraft(kinds());
+    if (c) return draftFrom(c, account());
+    const a = account();
+    // Its connection was taken out by hand: it is filled in anew, for the same account.
+    return {
+      ...emptyDraft(kinds()),
+      ...(a
+        ? {
+            account: a.id,
+            connection: a.connection?.id,
+            name: a.name,
+            only: a.only_in.join("\n"),
+          }
+        : {}),
+    };
   };
   const [d, setD] = createSignal<OwnDraft>(start());
   const put = (p: Partial<OwnDraft>) => setD({ ...d(), ...p });
@@ -70,6 +83,8 @@ export function OwnForm(props: {
   const mark = () => JSON.stringify([d().kind, d().address, d().version, d().key, first()]);
   const first = () => d().usual || d().models[0]?.id || "";
   const kind = () => kinds().find((k) => k.id === d().kind);
+  /** A program that is usually on this computer: nothing to pay there, and no key. */
+  const local = () => d().kind === "ollama" || d().kind === "lmstudio";
   const rows = () => findModels(listed() ?? [], words(), d().models);
   /** What was typed is no model that is known: it can be added by its name. */
   const unknown = () => {
@@ -273,7 +288,13 @@ export function OwnForm(props: {
           autocomplete="off"
           aria-label="Key"
           placeholder={
-            was()?.has_key ? "Kept in your keychain" : kind()?.needs_key ? "" : "Not needed"
+            was()?.has_key
+              ? "Kept in your keychain"
+              : kind()?.needs_key
+                ? ""
+                : local()
+                  ? "Not needed"
+                  : "If it wants one"
           }
           value={d().key}
           onInput={(e) => put({ key: e.currentTarget.value })}
@@ -412,6 +433,52 @@ export function OwnForm(props: {
           onInput={(e) => put({ only: e.currentTarget.value })}
         />
       </Row>
+      <Show when={!d().given && (!local() || d().limit || d().price_in)}>
+        <Row
+          label="Tokens a day"
+          hint="The next question waits until tomorrow when it is reached; one that runs is finished."
+        >
+          <input
+            class="input num own-number"
+            inputmode="numeric"
+            aria-label="Tokens a day"
+            placeholder="no limit"
+            value={d().limit}
+            onInput={(e) => put({ limit: e.currentTarget.value })}
+          />
+        </Row>
+        <Row
+          label="Price"
+          hint="For a million tokens, as your provider's page says. Left empty, no money is shown: nobody guesses it."
+        >
+          <div class="own-find">
+            <input
+              class="input num own-number"
+              inputmode="decimal"
+              aria-label="Price of a million tokens read"
+              placeholder="read"
+              value={d().price_in}
+              onInput={(e) => put({ price_in: e.currentTarget.value })}
+            />
+            <input
+              class="input num own-number"
+              inputmode="decimal"
+              aria-label="Price of a million tokens written"
+              placeholder="written"
+              value={d().price_out}
+              onInput={(e) => put({ price_out: e.currentTarget.value })}
+            />
+            <input
+              class="input own-money"
+              aria-label="Currency"
+              placeholder="USD"
+              maxlength={8}
+              value={d().currency}
+              onInput={(e) => put({ currency: e.currentTarget.value })}
+            />
+          </div>
+        </Row>
+      </Show>
       <Show when={!d().given}>
         <Check
           label="On this computer only"
@@ -442,9 +509,7 @@ export function OwnForm(props: {
       </Show>
       <div class="agents-form-end">
         <span class="meta grow">
-          {testing() && was()?.here !== false && kind()?.needs_key === false
-            ? "A large model is loaded first; that may take a minute."
-            : ""}
+          {testing() && local() ? "A large model is loaded first; that may take a minute." : ""}
         </span>
         <button type="button" class="btn ghost sm" onClick={() => props.done()}>
           Cancel

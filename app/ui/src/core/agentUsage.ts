@@ -7,6 +7,8 @@ import { createSignal } from "solid-js";
 import { text } from "./access";
 import { agentPrefs } from "./agentPrefs";
 import { accounts } from "./agents";
+import type { Session } from "./agentText";
+import { costs, type Price, type Spent } from "./ownText";
 import { call } from "./rpc";
 
 export interface Meter {
@@ -28,6 +30,10 @@ export interface Usage {
   /** The program can tell it at all. */
   says: boolean;
   pools: Pool[];
+  /** With a key or a model of one's own: what was asked today, counted here. */
+  own?: boolean;
+  today?: Spent;
+  price?: Price | null;
 }
 export interface Pool {
   id: string;
@@ -80,6 +86,16 @@ export function afterTurn(agent: string) {
   const starts = a?.vendor === "copilot" && !a.connection;
   if (starts && Date.now() - (used()[agent]?.at ?? 0) < PAUSE) return;
   void readUsage(agent, starts);
+}
+
+/** Money of a session: what its program says, or with a key of one's own, by the price typed in. */
+export function costOf(s: Pick<Session, "agent" | "usage" | "spent">): string {
+  const c = accounts()?.find((a) => a.id === s.agent)?.connection;
+  // What the program reckons then is its maker's price, not what one pays.
+  if (c || s.spent) return costs(s.spent ?? undefined, c?.price);
+  const m = s.usage?.cost;
+  if (!m?.amount) return "";
+  return m.amount.toLocaleString([], { style: "currency", currency: m.currency ?? "USD" });
 }
 
 /** When a meter starts anew, in ms; seconds and dates are both told. */

@@ -108,6 +108,7 @@ it("reads numbers as people write them", () => {
 it("finds models by parts of their names, without the ticked ones", () => {
   const all = [{ id: "openai/gpt-x" }, { id: "b/coder", name: "Coder, large" }, { id: "b/small" }];
   expect(findModels(all, "B LARGE", []).map((m) => m.id)).toEqual(["b/coder"]);
+  expect(findModels(all, "b*large", []).map((m) => m.id)).toEqual(["b/coder"]);
   expect(findModels(all, "", [{ id: "b/small" }])).toHaveLength(2);
 });
 
@@ -132,6 +133,7 @@ it("counts money only where a price was typed in", () => {
   const s = { input: 100_000, output: 2_000, asked: 3 };
   expect(costs(s, mine.price)).toBe("0.27 USD");
   expect(costs({ ...s, input: 10, output: 1 }, mine.price)).toBe("less than 0.01 USD");
+  expect(costs({ ...s, input: 1e12 }, mine.price)).toBe("2,500,000.02 USD");
   expect(costs(s, null)).toBe("");
   expect(spentSays(s)).toBe("102,000 tokens");
   expect(spentSays({ ...s, guessed: 1 }, mine.price)).toBe("about 102,000 tokens, 0.27 USD");

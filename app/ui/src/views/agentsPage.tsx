@@ -36,6 +36,7 @@ import { Group, idFor, Line, listOf, OnOff, Row } from "./agentParts";
 import { AgentSwarm } from "./agentSwarm";
 import { AgentTools } from "./agentTools";
 import { OwnForm } from "./ownForm";
+import { OwnRules } from "./ownRules";
 import "./toolsPage.css";
 import "./agentsPage.css";
 
@@ -418,7 +419,7 @@ export function AgentsPage(props: {
       <div class="tools-top">
         <p class="pref-desc grow">
           Agents are the makers' own programs, run by this app with your own sign-in. The app never
-          sees or keeps a password or a token of them.
+          sees or keeps a password or a token of them. Keys of your own go to your keychain.
         </p>
       </div>
       <Show when={wrong()}>
@@ -716,6 +717,8 @@ export function AgentsPage(props: {
           )}
         </Show>
       </Group>
+
+      <OwnRules read={props.read} locked={props.locked} save={save} again={props.again} />
 
       <Group title="Allowed without a question">
         <For each={MAY}>

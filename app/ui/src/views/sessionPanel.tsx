@@ -37,7 +37,9 @@ import {
   shownPath,
   withPieces,
 } from "../core/agentText";
+import { costOf } from "../core/agentUsage";
 import { openContextMenu } from "../core/menu";
+import { spentSays } from "../core/ownText";
 import { createRead } from "../core/read";
 import { call } from "../core/rpc";
 import { alive, runs, setShownRun } from "../core/running";
@@ -391,13 +393,9 @@ function Context(props: { s?: Session }) {
   const read = createMemo(() => readIn(steps()));
   const skills = createMemo(() => skillsIn(steps()));
   const [all, setAll] = createSignal(false);
-  const u = () => props.s?.usage;
-  const cost = () => {
-    const c = u()?.cost;
-    return c?.amount
-      ? c.amount.toLocaleString([], { style: "currency", currency: c.currency ?? "USD" })
-      : "";
-  };
+  const cost = () => (props.s ? costOf(props.s) : "");
+  /** With a key or a model of one's own: what its server counted. */
+  const spent = () => spentSays(props.s?.spent ?? undefined);
   return (
     <>
       <Show when={props.s}>
@@ -407,10 +405,13 @@ function Context(props: { s?: Session }) {
           </div>
         )}
       </Show>
-      <Show when={cost()}>
-        <div class="sp-row">
+      <Show when={spent() || cost()}>
+        <div
+          class="sp-row"
+          title={spent() ? "All that was sent and written, each question anew" : undefined}
+        >
           <Icon name="activity" size={14} />
-          <span class="truncate grow">{cost()}</span>
+          <span class="truncate grow">{[spent(), cost()].filter(Boolean).join(", ")}</span>
           <span class="meta">so far</span>
         </div>
       </Show>

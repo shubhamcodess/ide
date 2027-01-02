@@ -29,6 +29,7 @@ import {
   used,
 } from "../core/agentUsage";
 import { openContextMenu } from "../core/menu";
+import { costs, sayNumber } from "../core/ownText";
 import { Icon } from "../kit/icons";
 import { Popover } from "../kit/Popover";
 import { AgentMark, UsageMark } from "./agentMark";
@@ -248,6 +249,9 @@ function Plan(props: { a: Account; u?: Usage; now: number }) {
         </button>
       </header>
       <For each={meters()}>{(m) => <Line m={m} now={props.now} />}</For>
+      <Show when={props.u?.own && costs(props.u.today, props.u.price)}>
+        {(c) => <p class="num">{c()} today, by the price you typed in.</p>}
+      </Show>
       <Show when={!meters().length && !busy()}>
         <p>
           {silent()[props.a.id] ||
@@ -270,8 +274,12 @@ function Line(props: { m: Meter; now: number }) {
   const says = () => {
     if (props.m.unlimited) return "no limit";
     if (old()) return "has reset";
+    if (props.m.percent === null && typeof props.m.used === "number")
+      return `${sayNumber(props.m.used)}, no limit`;
     if (props.m.percent === null) return "not told";
-    const of = props.m.limit ? `${props.m.used ?? 0} of ${props.m.limit}, ` : "";
+    const of = props.m.limit
+      ? `${sayNumber(props.m.used ?? 0)} of ${sayNumber(props.m.limit)}, `
+      : "";
     return `${of}${Math.round(props.m.percent)} %`;
   };
   return (

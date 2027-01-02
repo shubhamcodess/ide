@@ -1,6 +1,7 @@
 /** What the sessions of agents look like as data, and what is said of them. No calls here. */
 
 import type { Step as GitStep } from "./gitAgent";
+import type { Spent } from "./ownText";
 import type { TermAsk } from "./termPast";
 import { has } from "./wild";
 
@@ -231,6 +232,8 @@ export interface Session {
   options: Choice[];
   commands: { name: string; description?: string }[];
   usage: { used?: number; size?: number; cost?: { amount?: number; currency?: string } } | null;
+  /** Tokens it took with a key or a model of one's own, as its server told them. */
+  spent?: Spent | null;
   fills?: Fills | null;
   line: Span[];
   queue: Waiting[];

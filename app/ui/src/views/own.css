@@ -58,6 +58,19 @@
   width: 96px;
   text-align: right;
 }
+.run-form.own-form .signin-row .own-number {
+  width: 120px;
+  text-align: right;
+}
+.run-form.own-form .signin-row .own-money {
+  width: 80px;
+}
+.own-places {
+  padding: 0 var(--sp-4) var(--sp-4);
+}
+.own-places textarea {
+  width: 100%;
+}
 .own-tried {
   margin: 0;
   padding: var(--sp-3) var(--sp-4);
@@ -74,6 +87,6 @@
   flex: none;
   align-self: center;
 }
-.own-mark {
-  color: var(--c-fg-2);
+.agents-line > .agents-number.own-wide {
+  width: 120px;
 }

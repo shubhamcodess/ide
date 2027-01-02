@@ -1,6 +1,6 @@
 import { createComponent } from "solid-js";
 import { render } from "solid-js/web";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 /** Settings, Agents: Copilot with a key or a model of one's own (ADR-0148). */
 type P = Record<string, unknown>;
@@ -38,6 +38,13 @@ vi.mock("../core/rpc", async (real) => ({
           locked: { tokens_a_day: false, here_only: false },
           ...d.rules,
         },
+      }),
+      "ai.connection.used": () => ({
+        days: [
+          { ago: 0, input: 900, output: 100, asked: 1 },
+          { ago: 29, input: 1000, output: 0, asked: 1 },
+          { ago: 30, input: 7000, output: 0, asked: 1 },
+        ],
       }),
       "ai.connection.found": () => ({ found: d.found }),
       "ai.connection.look": () => ({
@@ -102,6 +109,11 @@ async function page(settings: P = {}) {
   );
   await rest();
 }
+// The whole page is read once, apart from the tests: that takes a while on a busy computer.
+beforeAll(async () => {
+  await import("../views/agentsPage");
+  await import("../core/menu");
+}, 60_000);
 beforeEach(() => {
   root = document.body.appendChild(document.createElement("div"));
   Object.assign(d, { asked: [], connections: [], found: [], rules: {}, fails: {} });
@@ -269,4 +281,113 @@ it("is closed where the organisation does not allow it", async () => {
   await rest();
   expect(root.textContent).toContain("does not allow keys and models of your own");
   expect(box("Key")).toBeNull();
+});
+
+it("keeps a limit and a price, and says what is no number", async () => {
+  await page();
+  const { addOwnKey } = await import("../core/own");
+  addOwnKey();
+  await rest();
+  type("Name", "Mine");
+  type("Key", "k");
+  type("Find or add a model", "m-1");
+  button("Add it")?.click();
+  type("Tokens a day", "a lot");
+  button("Add")?.click();
+  await rest();
+  expect(root.textContent).toContain("The limit is a whole number of tokens.");
+  type("Tokens a day", "2,000,000");
+  type("Price of a million tokens read", "2.5");
+  type("Price of a million tokens written", "10");
+  type("Currency", "USD");
+  button("Add")?.click();
+  await rest();
+  expect(set("ai.connections.mine")).toMatchObject({
+    tokens_a_day: 2_000_000,
+    price: { input: 2.5, output: 10, currency: "USD" },
+  });
+});
+
+it("limits all of them together, and keeps work on this computer", async () => {
+  d.connections = [{ ...router, price: { input: 1000, output: 0, currency: "EUR" } }];
+  d.rules = { tokens_a_day: 9000, today: 1000 };
+  await page();
+  const group = root.querySelector('[aria-label="Own keys and models"]');
+  expect(group?.textContent).toContain("Today 1,000 tokens, 0.90 EUR. In thirty days 2,000 tokens");
+  const all = box("Tokens a day, for all keys of your own");
+  expect(all?.value).toBe("9,000");
+  const say = (v: string) => {
+    if (!all) return;
+    all.value = v;
+    all.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  say("much");
+  expect(all?.value).toBe("9,000");
+  say("50 000");
+  await rest();
+  expect(set("ai.own.tokens_a_day")).toBe(50_000);
+  say("");
+  await rest();
+  expect(of("settings.reset")).toEqual([{ key: "ai.own.tokens_a_day" }]);
+  expect(group?.textContent).not.toContain("Set by your organisation");
+});
+
+it("shows what the organisation set, and lets nobody change it there", async () => {
+  d.rules = { kinds: ["openrouter"], models: ["a/*"] };
+  const { AgentsPage } = await import("../views/agentsPage");
+  end = render(
+    () =>
+      createComponent(AgentsPage, {
+        locked: (key: string) => key.startsWith("ai."),
+        read: (key: string) => (key === "ai.here_only" ? ["acme"] : undefined),
+        again: () => undefined,
+      }),
+    root,
+  );
+  await rest();
+  const group = root.querySelector('[aria-label="Own keys and models"]');
+  expect(group?.textContent).toContain("Only these kinds: OpenRouter.");
+  expect(group?.textContent).toContain("Only these models: a/*.");
+  expect(box("Tokens a day, for all keys of your own")?.disabled).toBe(true);
+  const places = box("Projects and organisations whose work stays here");
+  expect([places?.value, places?.disabled]).toEqual(["acme", true]);
+  expect(button("Add an account")?.disabled).toBe(true);
+});
+
+it("takes the key and the connection out with the last account over it", async () => {
+  const a = { ...copilot, id: "r", name: "Router", connection: router, sign_in: null };
+  d.connections = [router];
+  d.accounts = [copilot, a, { ...a, id: "r2" }];
+  await page();
+  const { dropOwn } = await import("../core/own");
+  const { accounts } = await import("../core/agents");
+  const one = accounts()?.find((x) => x.id === "r");
+  if (one) await dropOwn(one);
+  // The other one still needs them.
+  expect(of("ai.connection.forget")).toEqual([]);
+  expect(of("settings.reset")).toEqual([{ key: "ai.agents.r" }]);
+  d.accounts = [copilot, a];
+  await (await import("../core/agents")).loadAccounts();
+  d.asked = [];
+  if (one) await dropOwn(one);
+  expect(of("ai.connection.forget")).toEqual([{ id: "router" }]);
+  expect(of("settings.reset").map((p) => p.key)).toEqual(["ai.agents.r", "ai.connections.router"]);
+});
+
+it("fills in anew what was taken out by hand, for the same account", async () => {
+  const gone = { id: "router", name: "router", why: "Its connection is gone." };
+  d.accounts = [{ ...copilot, id: "r", name: "Router", connection: gone, sign_in: null }];
+  await page();
+  expect(root.querySelector(".s-warn")?.textContent).toBe("Its connection is gone.");
+  button("More for Router")?.click();
+  const { contextMenu } = await import("../core/menu");
+  const change = contextMenu()?.items.find((i) => i !== "-" && i.label === "Change…");
+  if (change && change !== "-") change.run?.();
+  await rest();
+  type("Key", "k");
+  type("Find or add a model", "m-1");
+  button("Add it")?.click();
+  button("Save")?.click();
+  await rest();
+  expect(of("settings.set").map((p) => p.key)).toEqual(["ai.connections.router", "ai.agents.r"]);
 });

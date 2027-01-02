@@ -174,6 +174,9 @@ way a person would be, never as magic:
   words were said, under *Said in a session*: what the person said, when, and two lines of what came of it. A click goes
   there. A way back in an answer looks like any link. *Go on with another agent…* opens a new session that is not sent
   yet: the work so far is a piece in the box like any other, to be read or left out.
+- **Keys and models of one's own** (ADR-0148): an account like any other in *Settings, Agents*, with a small mark,
+  *own key* or *on this computer*. Where the words go stands below the message box beside the account, always. *Test*
+  says what it found in a line each, with what to do. Tokens are always shown; money only with a price that was typed in.
 - **Wildcards** (`core/wild.ts`, `Wild` in the index): `*` for any letters, `?` for one, in every search for names and
   every filter of a list, whatever the case. A new filter uses `has` in place of `includes`. The search for text in
   files takes them as they are written; it has regular expressions.
