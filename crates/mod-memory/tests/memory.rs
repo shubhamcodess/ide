@@ -644,9 +644,12 @@ async fn five_thousand_notes() {
             2 => ("project", "github.com/acme/shop-orders"),
             _ => ("project", "github.com/acme/billing"),
         };
+        // Those of projects are looked up in the code.
+        let code =
+            ["", "", " OrderService.saveOrder begins it."][usize::from(scope == "project") * 2];
         std::fs::write(
             dir.join(format!("n{i}.md")),
-            format!("---\nkind: code\nscope: {scope}\nproject: {project}\norganisation: github.com/acme\nseen: 1\nfirst: 2026-12-01\nlast: 2026-12-{:02}\n---\nThe {a} of part{i} waits for the {b} and then writes item{} to its table.\n", 1 + i % 28, i / 3),
+            format!("---\nkind: code\nscope: {scope}\nproject: {project}\norganisation: github.com/acme\nseen: 1\nfirst: 2026-12-01\nlast: 2026-12-{:02}\n---\nThe {a} of part{i} waits for the {b} and then writes item{} to its table.{code}\n", 1 + i % 28, i / 3),
         )
         .unwrap();
     }
@@ -666,6 +669,7 @@ async fn five_thousand_notes() {
         at.elapsed(),
         kb().saturating_sub(before)
     );
+    t.call("index.add", json!({ "path": t.shop })).await;
     t.told(&t.shop, "").await;
     let mut all = Vec::new();
     for i in 0..40 {

@@ -2,7 +2,7 @@
 //! memory, made at the first use. The files are the truth; a person may change
 //! them by hand.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
@@ -111,6 +111,37 @@ pub(crate) struct Sign {
     pub(crate) day: String,
 }
 
+/// A name of the code that a note has and the code has not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Missing {
+    pub(crate) name: String,
+    /// What it is called now, as Git knows it.
+    pub(crate) now: Option<String>,
+}
+/// What is gone for a note in one folder: another branch may still have it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Away {
+    pub(crate) since: String,
+    pub(crate) names: Vec<Missing>,
+    /// All that the note is about is gone.
+    pub(crate) aside: bool,
+}
+impl Away {
+    /// No agent is told it: what was only renamed is still there.
+    pub(crate) fn is_aside(&self) -> bool {
+        self.aside && self.names.iter().all(|m| m.now.is_none())
+    }
+    /// Takes in new names; whether that was news.
+    pub(crate) fn learn(&mut self, names: &HashMap<String, String>) -> bool {
+        let mut news = false;
+        for m in self.names.iter_mut().filter(|m| m.now.is_none()) {
+            m.now = names.get(&m.name).cloned();
+            news |= m.now.is_some();
+        }
+        news
+    }
+}
+
 /// What is kept beside the notes; without it they still hold.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -130,6 +161,8 @@ pub(crate) struct Beside {
     pub(crate) signs: Vec<Sign>,
     /// When a note was sent or found last.
     used: BTreeMap<String, String>,
+    /// What the code has not any more, by note and folder.
+    gone: BTreeMap<String, BTreeMap<String, Away>>,
     /// The day it was tidied last, and what came of it.
     tidied: String,
     pub(crate) joined: u32,
@@ -141,6 +174,16 @@ struct Kept {
     note: Note,
     words: Vec<u64>,
     stamp: Option<(SystemTime, u64)>,
+}
+
+/// For whom notes are chosen.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct To<'a> {
+    pub(crate) at: &'a Where,
+    /// The model runs on this computer.
+    pub(crate) local: bool,
+    /// Notes that are set aside here.
+    pub(crate) without: &'a HashSet<String>,
 }
 
 /// All notes.
@@ -279,7 +322,14 @@ impl Book {
         }
         own_dir(&self.dir)?;
         own_dir(&self.dir.join("notes"))?;
-        if let Some(old) = self.notes.get(&n.id)
+        let text = &n.text;
+        n.rests_on.retain(|r| text.contains(&r.name));
+        let old = self.notes.get(&n.id);
+        // Other words are looked up anew, and what holds anyway is not.
+        if n.holds || old.is_some_and(|o| o.note.text != n.text) {
+            self.unsaved |= self.beside.gone.remove(&n.id).is_some();
+        }
+        if let Some(old) = old
             && old.note.text != n.text
         {
             own_dir(&self.dir.join("before"))?;
@@ -333,6 +383,7 @@ impl Book {
         }
         let b = &mut self.beside;
         b.used.remove(id);
+        b.gone.remove(id);
         b.was_asked.retain(|x| x != id);
         for a in &mut b.asks {
             a.notes.retain(|x| x != id);
@@ -394,6 +445,80 @@ impl Book {
     }
     pub(crate) fn last_used(&self, id: &str) -> Option<&str> {
         self.beside.used.get(id).map(String::as_str)
+    }
+
+    // ---- the code -----------------------------------------------------------
+
+    /// What is gone for a note in a folder.
+    pub(crate) fn away(&self, id: &str, folder: &str) -> Option<&Away> {
+        self.beside.gone.get(id)?.get(folder)
+    }
+    /// Notes that were set aside at the last look where one is.
+    pub(crate) fn were_aside(&self, at: &Where) -> Vec<Note> {
+        const MOST: usize = 200;
+        let folders: Vec<String> = at
+            .projects
+            .iter()
+            .map(|p| p.root.to_string_lossy().into_owned())
+            .collect();
+        self.beside
+            .gone
+            .iter()
+            .filter(|(_, of)| {
+                folders
+                    .iter()
+                    .any(|f| of.get(f).is_some_and(Away::is_aside))
+            })
+            .filter_map(|(id, _)| self.get(id))
+            .filter(|n| n.state == State::On && at.holds(n))
+            .take(MOST)
+            .cloned()
+            .collect()
+    }
+    /// In all folders that are still there.
+    pub(crate) fn all_away(&self, id: &str) -> Vec<(&str, &Away)> {
+        self.beside
+            .gone
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter(|(f, _)| Path::new(f).exists())
+            .map(|(f, a)| (f.as_str(), a))
+            .collect()
+    }
+    /// Keeps what a look in a folder came to; whether it is news.
+    pub(crate) fn set_away(&mut self, id: &str, folder: &str, a: Option<Away>) -> bool {
+        if self.away(id, folder) == a.as_ref() {
+            return false;
+        }
+        let of = self.beside.gone.entry(id.to_owned()).or_default();
+        match a {
+            Some(a) => of.insert(folder.to_owned(), a),
+            None => of.remove(folder),
+        };
+        if of.is_empty() {
+            self.beside.gone.remove(id);
+        }
+        self.unsaved = true;
+        true
+    }
+    /// The person said it again, or that it holds.
+    pub(crate) fn not_away(&mut self, id: &str) {
+        self.unsaved |= self.beside.gone.remove(id).is_some();
+    }
+    /// New names that were found in a folder; whether any is news.
+    pub(crate) fn learn_names(&mut self, folder: &str, names: &HashMap<String, String>) -> bool {
+        let mut news = false;
+        for a in self
+            .beside
+            .gone
+            .values_mut()
+            .filter_map(|f| f.get_mut(folder))
+        {
+            news |= a.learn(names);
+        }
+        self.unsaved |= news;
+        news
     }
 
     /// The note most like a text, among those that `of` lets through.
@@ -594,13 +719,18 @@ impl Book {
     // ---- what an agent is told ----------------------------------------------
 
     /// Notes of a place that count.
-    fn told(&self, at: &Where, local: bool, near: bool) -> Vec<&Kept> {
+    fn told(&self, to: &To<'_>, near: bool) -> Vec<&Kept> {
+        let (at, local) = (to.at, to.local);
         let mut out: Vec<&Kept> = self
             .notes
             .values()
             .filter(|k| {
                 let n = &k.note;
-                n.state == State::On && at.holds(n) && at.speaks(n) && (local || !n.local)
+                n.state == State::On
+                    && at.holds(n)
+                    && at.speaks(n)
+                    && (local || !n.local)
+                    && !to.without.contains(&n.id)
             })
             .filter(|k| !near || k.note.scope != Scope::Everywhere)
             .collect();
@@ -638,8 +768,8 @@ impl Book {
 
     /// For the start of a session: those that always count first, with how many
     /// there are in all.
-    pub(crate) fn card(&self, at: &Where, local: bool, letters: usize) -> (Vec<&Note>, usize) {
-        let told = self.told(at, local, false);
+    pub(crate) fn card(&self, to: &To<'_>, letters: usize) -> (Vec<&Note>, usize) {
+        let told = self.told(to, false);
         let mut some = told.clone();
         some.sort_by(|a, b| {
             let (a, b) = (&a.note, &b.note);
@@ -655,13 +785,12 @@ impl Book {
     /// reason, unless it is the name of something.
     pub(crate) fn fits(
         &self,
-        at: &Where,
-        local: bool,
+        to: &To<'_>,
         text: &str,
         had: &[String],
         letters: usize,
     ) -> Vec<&Note> {
-        let told = self.told(at, local, false);
+        let told = self.told(to, false);
         let names = names_in(text);
         let named = |n: &Note| names.iter().any(|x| n.text.contains(x.as_str()));
         let among = told
@@ -677,7 +806,12 @@ impl Book {
     }
     /// Whether there is a note that an account of another place should not see.
     pub(crate) fn of_org(&self, at: &Where) -> bool {
-        !self.told(at, false, true).is_empty()
+        let to = To {
+            at,
+            local: false,
+            without: &HashSet::new(),
+        };
+        !self.told(&to, true).is_empty()
     }
 }
 
@@ -830,11 +964,18 @@ mod tests {
                 name: "shop".into(),
                 root: "/w/shop".into(),
                 org: None,
+                whole: true,
             }],
             languages: vec!["java".into()],
         };
+        let without = HashSet::new();
+        let to = |local: bool| To {
+            at: &at,
+            local,
+            without: &without,
+        };
         let texts = |l: bool, most| -> Vec<String> {
-            b.card(&at, l, most)
+            b.card(&to(l), most)
                 .0
                 .iter()
                 .map(|n| n.text.clone())
@@ -848,7 +989,7 @@ mod tests {
         assert_eq!(texts(false, 50), ["Keep answers short"]);
         // With a message: what shares words with it, once.
         let fits = |t: &str, had: &[String]| -> Vec<String> {
-            b.fits(&at, false, t, had, 1200)
+            b.fits(&to(false), t, had, 1200)
                 .iter()
                 .map(|n| n.id.clone())
                 .collect()

@@ -48,6 +48,24 @@ followed in another; and notes that are believed without a look at the code.
   three notes that share words with a message (300 tokens), each once; again after a summary.
   Notes are told as facts to be checked; instructions and what the person says now win. A
   nearer note speaks for a wider one about the same thing. The rest by `memory_find`.
+- **Checked against the code** (added 2027-01-02, D-456). A note of a project that names a
+  class, a method or a file keeps with it where that stood (`rests_on`). Before an agent gets
+  it, the names are looked up in the index (`search.named`: as they are, never indexing, so
+  that no message waits). Only what was there once can be gone; a class of a library is never
+  missed. When all that a note is about is gone it is *set aside*: told to nobody, shown with
+  the reason, never deleted. When a part is gone the agent is told which. So that a good note
+  is not lost:
+  - it counts for each folder by itself: another branch or worktree may have the class;
+  - the file is read once more before something is called gone, as the index may be behind and
+    folders can be left out of searches;
+  - where the project is not indexed yet, or only a folder of it is open, nothing is gone;
+  - a class whose file Git knows under another name is told with its new name, committed or
+    not; the page offers to take it over;
+  - what a note turns down (`not LegacyClient`) may go;
+  - it is looked up each time, so it comes back with its class; the person can say that it
+    holds anyway.
+  Not seen: a class renamed inside a file of another name, and whether what a note says of a
+  class is still true.
 - **Tools** `memory_note`, `memory_find`, `memory_change`, `memory_forget`. The activity log
   says that one was used, never with words of a note: a log cannot forget.
 - **Learning.** A correction the person types twice, alike, is a note. A session with a

@@ -36,6 +36,18 @@ export interface Note {
   used?: string | null;
   /** Its words of before are kept. */
   before?: boolean;
+  /** The person said that it holds, whatever the code has. */
+  holds?: boolean;
+  /** What it names and the code has not any more, by folder (D-456). */
+  gone?: Gone[];
+  /** All that it is about is gone somewhere: no agent is told it there. */
+  aside?: boolean;
+}
+export interface Gone {
+  folder: string;
+  since: string;
+  aside: boolean;
+  names: { name: string; now: string | null }[];
 }
 /** A question that waits for the person, and nobody else waits for it. */
 export interface Ask {
@@ -138,6 +150,12 @@ export async function refresh() {
     if (mine === turn) setTrouble(saidOf(e));
   }
 }
+/** Looks the notes of the open folders up in their code; what is new is told. */
+export const checkNotes = () =>
+  call("memory.check", { roots: rootsHere() }).catch((e) =>
+    console.info("the notes were not looked up in the code", e),
+  );
+
 let watched = false;
 export function watchMemory() {
   void refresh();
@@ -167,6 +185,31 @@ export const forgetAll = () => did("memory.forget_all", {});
 /** Whether a session gets and keeps notes. */
 export const setMemory = (chat: string, on: boolean) =>
   quietly(call("ai.chat.memory", { chat, on }));
+
+/** What is gone from the code, as one says it; empty where nothing is. */
+export function goneWord(n: Note) {
+  const all = (n.gone ?? []).map((g) => {
+    const names = g.names.map((m) =>
+      m.now ? `${m.name} is ${m.now} now` : `${m.name} is not in the code any more`,
+    );
+    return `In ${lastPart(g.folder)}: ${names.join(", ")}`;
+  });
+  return all.join(". ");
+}
+/** The words with the new names, if there are any. */
+export function renewed(n: Note) {
+  let text = n.text;
+  for (const m of (n.gone ?? []).flatMap((g) => g.names)) {
+    if (!m.now) continue;
+    const name = m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const now = m.now;
+    text = text.replace(
+      new RegExp(`(?<![\\p{L}\\p{N}_])${name}(?![\\p{L}\\p{N}_])`, "gu"),
+      () => now,
+    );
+  }
+  return text === n.text ? undefined : text;
+}
 
 /** `github.com/acme/shop` as one says it: shop. */
 export const nameOfPlace = (key: string) =>

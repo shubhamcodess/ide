@@ -69,6 +69,40 @@ pub enum State {
 /// The longest text of a note.
 pub(crate) const LONGEST: usize = 600;
 
+/// Something of the code that a note names, and where it stood last.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rest {
+    /// A class, a method or a file, as the note has it.
+    pub name: String,
+    /// The file, below the top of the project.
+    pub file: String,
+}
+
+impl Rest {
+    /// `OrderService in src/main/java/OrderService.java`.
+    fn read(text: &str) -> Option<Self> {
+        let (name, file) = text.split_once(" in ").unwrap_or((text, text));
+        let fine = !file.is_empty()
+            && !file.starts_with(['/', '\\'])
+            && !file.contains(':')
+            && !file.split(['/', '\\']).any(|s| s == "..");
+        (fine && !name.trim().is_empty()).then(|| Self {
+            name: name.trim().to_owned(),
+            file: file.trim().to_owned(),
+        })
+    }
+    /// It is one that a file of ours could have: no way out of the project.
+    pub(crate) fn fine(&self) -> bool {
+        Self::read(&self.kept()).as_ref() == Some(self)
+    }
+    fn kept(&self) -> String {
+        if self.name == self.file {
+            return self.file.clone();
+        }
+        format!("{} in {}", self.name, self.file)
+    }
+}
+
 /// A note.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -102,6 +136,10 @@ pub struct Note {
     pub last: String,
     /// The session it is from.
     pub chat: String,
+    /// What it names of the code. Looked up before the note is told.
+    pub rests_on: Vec<Rest>,
+    /// The person said that it holds, whatever the code has.
+    pub holds: bool,
     /// The words.
     #[serde(default)]
     pub text: String,
@@ -167,6 +205,13 @@ impl Note {
             first: word("first"),
             last: word("last"),
             chat: word("session"),
+            rests_on: y["rests_on"]
+                .as_vec()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| Rest::read(r.as_str()?))
+                .collect(),
+            holds: y["holds"].as_bool().unwrap_or(false),
             text: body.trim().to_owned(),
         };
         (!n.text.is_empty()).then_some(n)
@@ -195,7 +240,11 @@ impl Note {
         if self.state != State::On {
             out.push_str(&format!("state: {}\n", word(json!(self.state))));
         }
-        for (k, v) in [("local", self.local), ("outside", self.outside)] {
+        for (k, v) in [
+            ("local", self.local),
+            ("outside", self.outside),
+            ("holds", self.holds),
+        ] {
             if v {
                 out.push_str(&format!("{k}: true\n"));
             }
@@ -209,6 +258,10 @@ impl Note {
             if !v.is_empty() {
                 out.push_str(&format!("{k}: {}\n", json!(v)));
             }
+        }
+        if !self.rests_on.is_empty() {
+            let all: Vec<String> = self.rests_on.iter().map(Rest::kept).collect();
+            out.push_str(&format!("rests_on: {}\n", json!(all)));
         }
         out.push_str(&format!("---\n{}\n", self.text.trim()));
         out
@@ -256,6 +309,17 @@ mod tests {
             first: "2026-12-29".into(),
             last: "2026-12-31".into(),
             chat: "chat-1".into(),
+            rests_on: vec![
+                Rest {
+                    name: "OrderService".into(),
+                    file: "src/main/java/OrderService.java".into(),
+                },
+                Rest {
+                    name: "docs/set up.md".into(),
+                    file: "docs/set up.md".into(),
+                },
+            ],
+            holds: true,
             text: "Tests use AssertJ, not Hamcrest. Why: \"reads better\".".into(),
         };
         let at = Path::new("/m/assertj.md");
@@ -268,6 +332,10 @@ mod tests {
         .unwrap();
         assert_eq!((n.kind, n.scope, n.seen), (Kind::Me, Scope::Everywhere, 1));
         assert_eq!((n.first.as_str(), n.from), ("2026-12-29", From::Agent));
+        // A way out of the project is none.
+        for bad in ["A in ../x", "/etc/passwd", "A in C:/x", "", "A in "] {
+            assert!(Rest::read(bad).is_none(), "{bad}");
+        }
         // A scope nobody knows is not taken for the widest, nor for any.
         for bad in [
             "---\nscope: galaxy\n---\nx",

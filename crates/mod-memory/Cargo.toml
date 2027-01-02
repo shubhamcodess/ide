@@ -26,6 +26,7 @@ zip.workspace = true
 [dev-dependencies]
 core-kernel.workspace = true
 core-settings.workspace = true
+mod-git.workspace = true
 mod-index.workspace = true
 tempfile.workspace = true
 

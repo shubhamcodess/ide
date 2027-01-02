@@ -121,6 +121,16 @@ export const noteMenu = (n: Note, change: () => void): MenuEntry[] => [
         },
       ]
     : []),
+  ...(n.holds || n.gone?.length
+    ? [
+        {
+          label: "It holds, whatever the code has",
+          about: "It is not looked up in the code any more",
+          checked: !!n.holds,
+          run: () => void quietly(putNote({ id: n.id, holds: !n.holds })),
+        },
+      ]
+    : []),
   {
     label: "Only for models on this computer",
     checked: n.local,

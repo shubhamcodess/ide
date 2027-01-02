@@ -148,10 +148,14 @@ pub(crate) async fn told(
     let Some(v) = ask(ctx, "memory.tell", q).await.filter(|v| v["on"] == true) else {
         return Vec::new();
     };
-    let ids: Vec<String> = serde_json::from_value(v["ids"].clone()).unwrap_or_default();
+    let list =
+        |k: &str| -> Vec<String> { serde_json::from_value(v[k].clone()).unwrap_or_default() };
+    let (ids, gone) = (list("ids"), list("gone"));
     store.with(chat, |c, _| {
         let m = &mut c.about.memory;
         m.told = true;
+        // Told once that it does not hold; it may be told again when it does.
+        m.had.retain(|id| !gone.contains(id));
         for id in &ids {
             Memory::add(&mut m.had, id);
             Memory::add(&mut m.used, id);
@@ -373,11 +377,13 @@ pub(crate) async fn tool(
             for n in &found {
                 keep(&n["id"], true);
                 let s = |k: &str| n[k].as_str().unwrap_or_default();
-                let sure = if n["sure"] == true {
-                    ""
-                } else {
-                    ", not confirmed yet"
-                };
+                let mut sure = String::new();
+                if n["sure"] != true {
+                    sure.push_str(", not confirmed yet");
+                }
+                if let Some(code) = n["code"].as_str() {
+                    sure.push_str(&format!("; {code}"));
+                }
                 out.push_str(&format!(
                     "- [{}] {} (for {}, {}{sure})\n",
                     s("id"),

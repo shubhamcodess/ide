@@ -28,7 +28,7 @@ pub(crate) struct Org {
 }
 
 /// A project, by all the ways a note may name it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct Project {
     /// Its Git address without the protocol, else its folder.
     pub(crate) key: String,
@@ -37,6 +37,9 @@ pub(crate) struct Project {
     pub(crate) name: String,
     pub(crate) root: PathBuf,
     pub(crate) org: Option<Org>,
+    /// The whole of it is open, not a folder inside: what is not here is gone.
+    #[serde(skip)]
+    pub(crate) whole: bool,
 }
 
 /// Where a session works.
@@ -121,6 +124,7 @@ fn project(at: &Path, orgs: &[Value]) -> Option<Project> {
         name: last(&home),
         root: at.to_owned(),
         org: None,
+        whole: at.join(".git").exists(),
     };
     let Some(url) = text(&config).as_deref().and_then(address) else {
         return Some(p);
@@ -221,6 +225,7 @@ impl Where {
                 name: last(&r),
                 root: r,
                 org,
+                whole: true,
             });
             all.extend(inside);
         }

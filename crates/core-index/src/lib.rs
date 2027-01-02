@@ -36,7 +36,9 @@ use serde::Serialize;
 
 pub use oid::Oid;
 pub use resolve::{Member, Resolution, ResolutionStatus, ResolvedVia};
-pub use search::{FileHit, FileMatches, LineMatch, Location, SymbolHit, TextQuery, TextResults};
+pub use search::{
+    FileHit, FileMatches, LineMatch, Location, Named, SymbolHit, TextQuery, TextResults,
+};
 pub use symbols::SymbolRecord;
 
 use trigram::ContentIndex;

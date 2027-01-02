@@ -236,25 +236,25 @@ pub(crate) fn marks(text: &str) -> Vec<u64> {
 }
 
 /// What a text turns down: `use A, not B` turns down B.
+const NOT: &[&str] = &[
+    "not",
+    "no",
+    "never",
+    "don't",
+    "dont",
+    "without",
+    "avoid",
+    "instead",
+    "stop",
+    "over",
+    "isn't",
+    "doesn't",
+    "shouldn't",
+    "won't",
+    "forbids",
+    "nahi",
+];
 fn denied(text: &str) -> Vec<String> {
-    const NOT: &[&str] = &[
-        "not",
-        "no",
-        "never",
-        "don't",
-        "dont",
-        "without",
-        "avoid",
-        "instead",
-        "stop",
-        "over",
-        "isn't",
-        "doesn't",
-        "shouldn't",
-        "won't",
-        "forbids",
-        "nahi",
-    ];
     let mut out = Vec::new();
     for part in plain(text)
         .split([',', ';', ':', '(', ')'])
@@ -549,8 +549,118 @@ pub(crate) fn names_in(text: &str) -> Vec<String> {
         let dotted = w
             .split_once('.')
             .is_some_and(|(a, b)| a.len() > 1 && b.starts_with(|c: char| c.is_ascii_alphabetic()));
-        if (inner || path || dotted || ticket(w)) && !out.iter().any(|o| o == w) {
+        // A class of one word is known by its marks: `Order`.
+        let marked = w.len() > 2
+            && w.starts_with(char::is_uppercase)
+            && w.chars().all(char::is_alphanumeric)
+            && text.contains(&format!("`{w}`"));
+        if (inner || path || dotted || marked || ticket(w)) && !out.iter().any(|o| o == w) {
             out.push(w.to_owned());
+        }
+    }
+    out
+}
+
+/// Endings of files that a note may name without a folder.
+const ENDINGS: &[&str] = &[
+    "java",
+    "kt",
+    "kts",
+    "xml",
+    "yml",
+    "yaml",
+    "properties",
+    "gradle",
+    "md",
+    "json",
+    "sql",
+    "toml",
+    "sh",
+    "conf",
+    "ts",
+    "tsx",
+    "js",
+    "html",
+    "css",
+    "proto",
+    "avsc",
+    "graphql",
+    "http",
+];
+
+/// What a text names of the code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Named {
+    /// A class, a method, a field.
+    Symbol(String),
+    /// A path, with its folders.
+    Path(String),
+    /// A file without its folder.
+    File(String),
+}
+impl Named {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Symbol(n) | Self::Path(n) | Self::File(n) => n,
+        }
+    }
+}
+
+/// What a text names of the code, each with whether the text turns it down
+/// (`not LegacyClient`).
+pub(crate) fn code_names(text: &str) -> Vec<(Named, bool)> {
+    const MOST: usize = 8;
+    let mut out: Vec<(Named, bool)> = Vec::new();
+    let mut add = |n: Named, no: bool| {
+        if out.len() < MOST && !out.iter().any(|(o, _)| *o == n) {
+            out.push((n, no));
+        }
+    };
+    // As `denied` has it: what follows a word of refusal, up to the next mark.
+    for part in text
+        .split([',', ';', ':', '(', ')', '\n'])
+        .flat_map(|p| p.split(". "))
+    {
+        let from = part
+            .split_whitespace()
+            .position(|w| {
+                let w = w.to_lowercase().replace('’', "'");
+                NOT.contains(&w.trim_matches(|c: char| !c.is_alphanumeric()))
+            })
+            .unwrap_or(usize::MAX);
+        for (i, w) in part.split_whitespace().enumerate() {
+            let no = i > from;
+            for n in names_in(w) {
+                if ticket(&n) {
+                    continue;
+                }
+                if n.contains('/') {
+                    // Its first mark went with those of the sentence.
+                    let below = w.trim_start_matches(['`', '"', '\'']).starts_with("./");
+                    let n = if below { n.trim_start_matches('/') } else { &n };
+                    let p = n.trim_end_matches('/');
+                    if !p.starts_with('/') && !p.contains(['*', '\\']) && !p.contains("..") {
+                        add(Named::Path(p.to_owned()), no);
+                    }
+                    continue;
+                }
+                if !n.contains(['.', '#']) {
+                    add(Named::Symbol(n), no);
+                    continue;
+                }
+                if n.rsplit('.').next().is_some_and(|e| ENDINGS.contains(&e)) {
+                    add(Named::File(n.clone()), no);
+                } else {
+                    // `shop.OrderService.save`, but not `spring.kafka.retries`.
+                    let mut parts = n
+                        .split(['.', '#'])
+                        .skip_while(|m| !m.starts_with(char::is_uppercase));
+                    let class = parts.next();
+                    for m in class.into_iter().chain(parts.filter(|m| m.len() > 3)) {
+                        add(Named::Symbol(m.to_owned()), no);
+                    }
+                }
+            }
         }
     }
     out
@@ -731,6 +841,32 @@ mod tests {
 
     fn like(a: &str, b: &str) -> f64 {
         alike(&marks(a), &marks(b))
+    }
+
+    #[test]
+    fn names_of_the_code_and_those_turned_down() {
+        let of = |t: &str| -> Vec<(String, bool)> {
+            code_names(t)
+                .into_iter()
+                .map(|(n, no)| (n.name().to_owned(), no))
+                .collect()
+        };
+        let yes = |n: &str| (n.to_owned(), false);
+        let no = |n: &str| (n.to_owned(), true);
+        assert_eq!(
+            of("Use PaymentClient, not LegacyClient"),
+            [yes("PaymentClient"), no("LegacyClient")]
+        );
+        assert_eq!(
+            of("`Order` is saved by shop.OrderService.saveOrder(), see SHOP-12"),
+            [yes("Order"), yes("OrderService"), yes("saveOrder")]
+        );
+        assert_eq!(
+            of("Never touch ./db/V1__init.sql. Set spring.kafka.retries in application.yml"),
+            [no("db/V1__init.sql"), yes("application.yml")]
+        );
+        assert!(of("Tests use AssertJ and Java 21, see https://a.b/c and ../x/y").len() <= 1);
+        assert!(matches!(code_names("pom.xml")[0].0, Named::File(_)));
     }
 
     #[test]

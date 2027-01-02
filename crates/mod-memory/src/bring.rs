@@ -550,6 +550,7 @@ pub(crate) fn take(ctx: &ModuleContext, b: &mut Book, p: Take) -> R<Value> {
             n.id = old;
         }
         n.languages.retain(|l| language(l).is_some());
+        n.rests_on.retain(crate::Rest::fine);
         // The person has ticked it; what slept or was wrong is so again.
         if n.state == State::Unsure && n.from == From::Brought {
             n.state = State::On;
@@ -582,6 +583,7 @@ mod tests {
                     keys: vec!["github.com/acme".into()],
                     name: "acme".into(),
                 }),
+                whole: true,
             }],
             languages: vec!["java".into()],
         }

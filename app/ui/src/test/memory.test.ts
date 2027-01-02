@@ -110,6 +110,43 @@ describe("the page of the notes", () => {
     expect(of("memory.put")).toEqual([{ id: "c", state: "on" }]);
   });
 
+  it("sets aside what the code has not any more, and takes over a new name", async () => {
+    const folder = "/w/shop";
+    d.notes = [
+      note("a", "OrderService writes first", {
+        ...{ aside: true },
+        gone: [
+          {
+            ...{ folder, since: "2027-01-02", aside: true },
+            names: [{ name: "OrderService", now: null }],
+          },
+        ],
+      }),
+      note("b", "BillRepo.open and BillRepoOld stay", {
+        gone: [
+          {
+            ...{ folder, since: "2027-01-02", aside: false },
+            names: [{ name: "BillRepo", now: "BillStore" }],
+          },
+        ],
+      }),
+    ];
+    await page();
+    expect(of("memory.check").length).toBe(1);
+    const groups = [...root.querySelectorAll(".tools-group")].map((g) => g.textContent ?? "");
+    expect(groups.find((g) => g.includes("Set aside"))).toContain(
+      "In shop: OrderService is not in the code any more, Only shop",
+    );
+    expect(groups.find((g) => g.startsWith("Notes"))).toContain("BillRepo is BillStore now");
+    button("OrderService writes first still holds").click();
+    button("Use the new name in BillRepo.open and BillRepoOld stay").click();
+    await rest();
+    expect(of("memory.put")).toEqual([
+      { id: "a", holds: true },
+      { id: "b", text: "BillStore.open and BillRepoOld stay" },
+    ]);
+  });
+
   it("is searched by words, wildcards too", async () => {
     await page();
     const box = root.querySelector<HTMLInputElement>("input[aria-label='Search the notes']");

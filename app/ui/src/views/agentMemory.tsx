@@ -2,9 +2,11 @@
 import { createEffect, createMemo, createSignal, For, on, onMount, Show } from "solid-js";
 import { askConfirm } from "../core/confirm";
 import {
+  checkNotes,
   dropNotes,
   forgetAll,
   fromWord,
+  goneWord,
   here,
   KINDS,
   type Kind,
@@ -20,6 +22,7 @@ import {
   putNote,
   quietly,
   refresh,
+  renewed,
   rootsHere,
   type State,
   stands,
@@ -50,12 +53,18 @@ import "./skills.css";
 import "./memory.css";
 
 const ANY = "";
-const GROUPS: [State, string, string][] = [
+type Group = State | "aside";
+const GROUPS: [Group, string, string][] = [
   ["on", "Notes", "Agents are told those that fit. The nearer one counts: a project before all."],
   [
     "unsure",
     "Not sure yet",
     "Found by an agent or read from a session. Told to nobody until they come up again, or you keep them.",
+  ],
+  [
+    "aside",
+    "Set aside",
+    "What they are about is gone from the code. Told to nobody there; they come back by themselves when it does.",
   ],
   ["asleep", "Asleep", "Not used for 90 days, or put aside. Found when an agent looks for them."],
   ["wrong", "Wrong", "Never told, and never noted again."],
@@ -67,8 +76,20 @@ export function AgentMemory() {
   const [words, setWords] = createSignal("");
   const [kind, setKind] = createSignal<Kind | "">(ANY);
   const [place, setPlace] = createSignal(ANY);
-  onMount(watchMemory);
-  createEffect(on([() => rootsHere().join("\n")], () => void refresh(), { defer: true }));
+  onMount(() => {
+    watchMemory();
+    void checkNotes();
+  });
+  createEffect(
+    on(
+      [() => rootsHere().join("\n")],
+      () => {
+        void refresh();
+        void checkNotes();
+      },
+      { defer: true },
+    ),
+  );
   createEffect(() => {
     const n = notes()?.find((x) => x.id === toChange());
     if (!n) return;
@@ -95,7 +116,10 @@ export function AgentMemory() {
       )
       .sort((a, b) => b.last.localeCompare(a.last) || a.id.localeCompare(b.id)),
   );
-  const of = (s: State) => all().filter((n) => n.state === s);
+  const of = (s: Group) =>
+    all().filter((n) =>
+      s === "aside" ? n.state === "on" && n.aside : n.state === s && !(s === "on" && n.aside),
+    );
   const anew = (by: HTMLElement) => {
     const r = by.getBoundingClientRect();
     const p = here()?.projects[0];
@@ -132,6 +156,7 @@ export function AgentMemory() {
       name={n().text}
       sign={<Icon name={n().scope === "project" ? "folder" : "layers"} size={14} />}
       says={[
+        goneWord(n()),
         placeWord(n()),
         kindWord(n().kind),
         fromWord(n()),
@@ -140,8 +165,8 @@ export function AgentMemory() {
       ]
         .filter(Boolean)
         .join(", ")}
-      hint={`${n().text}\n${n().project || n().organisation}\nSeen in ${n().seen} ${n().seen === 1 ? "session" : "sessions"}, first ${n().first}, last ${n().last}`}
-      dim={n().state !== "on" || stands()?.on === false}
+      hint={`${n().text}\n${n().project || n().organisation}\nSeen in ${n().seen} ${n().seen === 1 ? "session" : "sessions"}, first ${n().first}, last ${n().last}${goneWord(n()) ? `\n${goneWord(n())}, since ${n().gone?.[0]?.since}` : ""}`}
+      dim={n().state !== "on" || n().aside || stands()?.on === false}
       open={() => setShown({ way: "note", note: n() })}
       remove={() => void forget([n()])}
       menu={(x, y, by) =>
@@ -169,6 +194,29 @@ export function AgentMemory() {
           onClick={() => void quietly(dropNotes([n().id]))}
         >
           Don't keep
+        </button>
+      </Show>
+      <Show when={n().state === "on" && renewed(n())}>
+        {(text) => (
+          <button
+            type="button"
+            class="btn sm"
+            title={text()}
+            aria-label={`Use the new name in ${n().text}`}
+            onClick={() => void quietly(putNote({ id: n().id, text: text() }))}
+          >
+            Use the new name
+          </button>
+        )}
+      </Show>
+      <Show when={n().state === "on" && n().aside}>
+        <button
+          type="button"
+          class="btn sm"
+          aria-label={`${n().text} still holds`}
+          onClick={() => void quietly(putNote({ id: n().id, holds: true }))}
+        >
+          It still holds
         </button>
       </Show>
     </Thing>
