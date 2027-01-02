@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::book::{Book, SAME};
 use crate::note::{From, Kind, LONGEST, Note, Scope, State, head, today, yaml};
 use crate::place::{Project, Where};
-use crate::words::{against, language, languages_in, words};
+use crate::words::{against, files_like, language, languages_in, words};
 use crate::{R, fail, out, right_place};
 
 /// The largest file of another tool that is read.
@@ -308,7 +308,19 @@ fn cut(path: &Path, text: &str) -> Vec<Item> {
     }
     // A file with a head of another tool: one thing, unless it is long.
     if let Some((h, body)) = head(text) {
-        let y = yaml(h);
+        // Cursor writes `globs: *.java` without marks, which is no YAML.
+        let y = yaml(h).or_else(|| {
+            let all: Vec<String> = h
+                .lines()
+                .map(|l| match l.split_once(':') {
+                    Some((k, v)) if v.trim().starts_with('*') => {
+                        format!("{k}: {}", json!(v.trim()))
+                    }
+                    _ => l.to_owned(),
+                })
+                .collect();
+            yaml(&all.join("\n"))
+        });
         // The head of Claude Code's notes has the type inside `metadata`, too.
         let word = y.as_ref().and_then(|y| {
             y["type"]
@@ -316,6 +328,27 @@ fn cut(path: &Path, text: &str) -> Vec<Item> {
                 .or_else(|| y["metadata"]["type"].as_str())
                 .and_then(kind)
         });
+        // Rules of Claude Code, VS Code and Cursor may be for some files only.
+        let of = |k: &str| -> Vec<&str> {
+            let Some(y) = y.as_ref() else {
+                return Vec::new();
+            };
+            let many = y[k]
+                .as_vec()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str());
+            y[k].as_str().into_iter().chain(many).collect()
+        };
+        let always = y
+            .as_ref()
+            .is_some_and(|y| y["alwaysApply"].as_bool() == Some(true));
+        let of: Vec<&str> = ["paths", "applyTo", "globs"]
+            .into_iter()
+            .filter(|_| !always)
+            .flat_map(of)
+            .collect();
+        let files = files_like(of.iter().copied());
         let body = body.trim();
         let short = body.chars().count() <= LONGEST && !body.is_empty();
         let mut all = if short {
@@ -325,6 +358,11 @@ fn cut(path: &Path, text: &str) -> Vec<Item> {
         };
         for i in &mut all {
             i.note.kind = word.unwrap_or(i.note.kind);
+            match &files {
+                Ok(f) => i.note.files.clone_from(f),
+                // The person sees the words and where they held.
+                Err(_) => i.note.text = format!("{} (for {})", i.note.text, of.join(", ")),
+            }
         }
         return all;
     }
@@ -429,12 +467,17 @@ fn parts(text: &str) -> Vec<Item> {
         // A line that leads to a list says nothing by itself.
         .filter(|(_, t)| !t.ends_with(':') && !words(t).is_empty())
         .map(|(under, t)| {
-            let (word, t) = t
+            // `(code; *Test.java) Use AssertJ`, as we write it.
+            let (word, files, t) = t
                 .strip_prefix('(')
                 .and_then(|r| r.split_once(") "))
-                .and_then(|(w, r)| Some((Some(kind(w)?), r.to_owned())))
-                .unwrap_or((None, t));
+                .and_then(|(w, r)| {
+                    let (w, files) = w.split_once(';').unwrap_or((w, ""));
+                    Some((Some(kind(w)?), files_like([files]).ok()?, r.to_owned()))
+                })
+                .unwrap_or((None, Vec::new(), t));
             let mut i = item(&t, word, None, under.is_none());
+            i.note.files = files;
             match under.as_deref().and_then(|u| u.split_once(": ")) {
                 Some(("Project", p)) => p.clone_into(&mut i.note.project),
                 Some((_, o)) => {
@@ -537,6 +580,7 @@ pub(crate) fn take(ctx: &ModuleContext, b: &mut Book, p: Take) -> R<Value> {
         let mut n = t.note;
         let ready = crate::fit(&n.text).map_err(fail).and_then(|text| {
             n.text = text;
+            n.files = files_like(n.files.iter().map(String::as_str)).map_err(fail)?;
             right_place(ctx, &n)
         });
         if let Err(e) = ready {
@@ -584,6 +628,7 @@ mod tests {
                     name: "acme".into(),
                 }),
                 whole: true,
+                top: "/w/shop".into(),
             }],
             languages: vec!["java".into()],
         }
@@ -672,6 +717,22 @@ mod tests {
             ".config/Code/User/prompts/a.instructions.md",
             "---\napplyTo: '**'\n---\nNo wildcard imports.\n",
         );
+        for (of, files) in [
+            ("applyTo: '**/*.{kt,kts}'", vec!["**/*.kt", "**/*.kts"]),
+            (
+                "paths:\n  - \"src/api/**\"\n  - '*Api.java'",
+                vec!["src/api/**", "*Api.java"],
+            ),
+            (
+                "globs: *.java, *.kt\nalwaysApply: false",
+                vec!["*.java", "*.kt"],
+            ),
+            ("globs: '*.java'\nalwaysApply: true", vec![]),
+            ("applyTo: '**'", vec![]),
+        ] {
+            let all = cut(Path::new("a.md"), &format!("---\n{of}\n---\nNo nulls.\n"));
+            assert_eq!(all[0].note.files, files, "{of}");
+        }
         let found = found_in(h, &at());
         let short: Vec<(&str, usize, bool, bool)> = found
             .iter()

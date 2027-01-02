@@ -33,7 +33,13 @@ impl T {
         policy(
             &base,
             0,
-            &[extra, &account("gh", "copilot"), &account("cc", "claude")].concat(),
+            &[
+                extra,
+                &account("gh", "copilot"),
+                &account("cc", "claude"),
+                &account("cx", "codex").replace("\"acp\"]", "\"acp\", \"steers\"]"),
+            ]
+            .concat(),
         );
         let project = |name: &str, file: &str, text: &str| {
             let dir = repo(&base, name);
@@ -259,6 +265,77 @@ async fn an_agent_keeps_notes_and_only_the_persons_words_count_as_theirs() {
         }
     }
     assert!(looked > 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notes_for_some_files_go_with_the_work_on_them() {
+    let t = T::new("").await;
+    for (dir, file, like, holds) in [
+        (
+            &t.shop,
+            "src/test/java/OrderTest.java",
+            "*Test.java",
+            "Given, when, then",
+        ),
+        (
+            &t.bill,
+            "src/main/kotlin/web/BillController.kt",
+            "**/web/**",
+            "Answers are DTOs",
+        ),
+    ] {
+        write(dir, file, "old\n");
+        let first = t.chat("gh", dir).await;
+        t.say(&first, holds).await;
+        let args = json!({ "note": holds, "heard": holds, "files": [like], "scope": "project" });
+        let (said, failed) = t.tool(&first, "memory_note", args).await;
+        assert!(!failed, "{said}");
+
+        // Not for other work; the agent is told that there are some.
+        let c = t.chat("gh", dir).await;
+        t.say(&c, "hello").await;
+        assert!(!t.sent().contains(holds), "{}", t.sent());
+        assert!(
+            t.sent().contains(&format!("files like `{like}`")),
+            "{}",
+            t.sent()
+        );
+        let (found, _) = t.tool(&c, "memory_find", json!({ "files": [file] })).await;
+        assert!(found.contains(holds) && found.contains(like), "{found}");
+
+        // An agent that takes no words into its turn gets it with the next message.
+        let c = t.chat("gh", dir).await;
+        let path = dir.join(file);
+        t.say(&c, &format!("edit {}", path.display())).await;
+        t.say(&c, "and now?").await;
+        assert!(t.sent().contains(holds), "{}", t.sent());
+        assert_eq!(t.memory_of(&c).await["used"].as_array().unwrap().len(), 1);
+
+        // One that does gets it while it works, and not a second time.
+        write(dir, file, "old\n");
+        let c = t.chat("cx", dir).await;
+        t.say(&c, &format!("linger edit {}", path.display())).await;
+        let l = received(&t.log);
+        let steered: Vec<&Value> = l
+            .iter()
+            .filter(|m| m["method"] == "_session/steering")
+            .collect();
+        let last = steered.last().unwrap()["params"]["prompt"].to_string();
+        assert!(last.contains(holds) && last.contains("may fit"), "{last}");
+        t.say(&c, "and now?").await;
+        assert!(!t.sent().contains(holds), "{}", t.sent());
+
+        // A file that the person sends along, or names, counts as well.
+        let c = t.chat("cc", dir).await;
+        let piece = json!({ "title": "x", "at": { "kind": "file", "path": path } });
+        let q = json!({ "chat": c, "text": "look at this", "pieces": [piece], "wait": true });
+        call(&t.k, "ai.chat.send", q).await;
+        assert!(t.sent().contains(holds), "{}", t.sent());
+        let c = t.chat("cc", dir).await;
+        t.say(&c, &format!("what is in {file}?")).await;
+        assert!(t.sent().contains(holds), "{}", t.sent());
+    }
+    t.k.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

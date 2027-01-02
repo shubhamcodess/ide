@@ -7,7 +7,7 @@ import type { Ask, Item, Note } from "../core/memory";
 const shop = "github.com/acme/shop";
 const note = (id: string, text: string, more: Partial<Note> = {}): Note => ({
   ...{ id, text, kind: "code", scope: "project", project: shop, organisation: "github.com/acme" },
-  ...{ languages: [], from: "said", state: "on", local: false, outside: false, seen: 1 },
+  ...{ languages: [], files: [], from: "said", state: "on", local: false, outside: false, seen: 1 },
   ...{ first: "2027-01-01", last: "2027-01-01", chat: "c1", used: null, before: false },
   ...more,
 });
@@ -183,10 +183,16 @@ describe("the page of the notes", () => {
     const t = root.querySelector("textarea") as HTMLTextAreaElement;
     t.value = "Tests use AssertJ 4";
     t.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    const like = root.querySelector("input[aria-label='Only for files like']") as HTMLInputElement;
+    like.value = "*Test.java, *IT.java";
+    like.dispatchEvent(new InputEvent("input", { bubbles: true }));
     button("Keep it").click();
     await rest();
     expect(of("memory.put")).toEqual([
-      { id: "a", text: "Tests use AssertJ 4", kind: "code", local: false, languages: [] },
+      {
+        ...{ id: "a", text: "Tests use AssertJ 4", kind: "code", local: false, languages: [] },
+        files: ["*Test.java", "*IT.java"],
+      },
     ]);
     expect(root.querySelector(".things-page")).not.toBeNull();
   });

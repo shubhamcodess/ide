@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use yaml_rust2::{Yaml, YamlLoader};
 
+use crate::words;
+
 /// What a note is about.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -119,6 +121,8 @@ pub struct Note {
     pub organisation: String,
     /// Only for projects with one of these languages; none: for all.
     pub languages: Vec<String>,
+    /// Only for work on files like these, such as `*Test.java`; none: for all.
+    pub files: Vec<String>,
     /// Where it is from.
     pub from: From,
     /// Whether it counts.
@@ -194,6 +198,15 @@ impl Note {
                 .flatten()
                 .filter_map(|l| l.as_str().map(str::to_lowercase))
                 .collect(),
+            files: words::files_like(
+                y["files"]
+                    .as_vec()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Yaml::as_str),
+            )
+            // For fewer than we can tell: no note is better than one for all.
+            .ok()?,
             from: one(&y["from"])?,
             state: one(&y["state"])?,
             local: y["local"].as_bool().unwrap_or(false),
@@ -236,6 +249,9 @@ impl Note {
         if !self.languages.is_empty() {
             out.push_str(&format!("languages: {}\n", json!(self.languages)));
         }
+        if !self.files.is_empty() {
+            out.push_str(&format!("files: {}\n", json!(self.files)));
+        }
         out.push_str(&format!("from: {}\n", word(json!(self.from))));
         if self.state != State::On {
             out.push_str(&format!("state: {}\n", word(json!(self.state))));
@@ -270,8 +286,21 @@ impl Note {
     /// One line of it, for an agent.
     pub(crate) fn line(&self) -> String {
         let words = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
-        format!("- [{}] {words}", self.id)
+        if self.files.is_empty() {
+            return format!("- [{}] {words}", self.id);
+        }
+        format!(
+            "- [{}] {words} (for files like {})",
+            self.id,
+            like(&self.files)
+        )
     }
+}
+
+/// `*Test.java`, `*IT.java`, each in its marks.
+pub(crate) fn like(files: &[String]) -> String {
+    let all: Vec<String> = files.iter().map(|f| format!("`{f}`")).collect();
+    all.join(", ")
 }
 
 /// Today, as `2026-12-29`.
@@ -301,6 +330,7 @@ mod tests {
             project: "github.com/acme/shop".into(),
             organisation: "github.com/acme".into(),
             languages: vec!["kotlin".into()],
+            files: vec!["*Test.kt".into(), "**/controller/**".into()],
             from: From::Said,
             state: State::Unsure,
             local: true,

@@ -561,6 +561,69 @@ pub(crate) fn names_in(text: &str) -> Vec<String> {
     out
 }
 
+/// Names of files as one writes them, such as `*Test.java, **/controller/**`.
+/// None: for all files. Those of other tools with `{ts,tsx}` are taken apart.
+pub(crate) fn files_like<'a>(
+    all: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<String>, String> {
+    const MOST: usize = 12;
+    let mut out: Vec<String> = Vec::new();
+    for part in all.into_iter().flat_map(apart) {
+        let p = part.trim_matches(['"', '\'', '`']).trim_start_matches("./");
+        let p = p.trim_start_matches('/');
+        if p.is_empty() {
+            continue;
+        }
+        if ["*", "**", "**/*", "**/**"].contains(&p) {
+            return Ok(Vec::new());
+        }
+        if p.contains(['\\', ':', '{', '}', '[', ']', '!']) || p.contains("..") || p.len() > 120 {
+            return Err(format!(
+                "`{p}` names no files: write it like `*Test.java` or `**/controller/**`"
+            ));
+        }
+        if !out.iter().any(|o| o == p) {
+            out.push(p.to_owned());
+        }
+    }
+    if out.len() > MOST {
+        return Err(format!("a note is for at most {MOST} kinds of files"));
+    }
+    Ok(out)
+}
+/// `a, src/*.{ts,tsx}` as three.
+fn apart(text: &str) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    let mut deep = 0_usize;
+    for c in text.chars() {
+        deep = match c {
+            '{' => deep + 1,
+            '}' => deep.saturating_sub(1),
+            _ => deep,
+        };
+        match parts.last_mut() {
+            Some(l) if deep > 0 || !(c == ',' || c.is_whitespace()) => l.push(c),
+            _ => parts.push(String::new()),
+        }
+    }
+    parts
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .flat_map(|p| {
+            let Some((a, rest)) = p.split_once('{') else {
+                return vec![p];
+            };
+            match rest.split_once('}') {
+                Some((mid, b)) if !mid.contains('{') && !b.contains('{') => mid
+                    .split(',')
+                    .map(|m| format!("{a}{}{b}", m.trim()))
+                    .collect(),
+                _ => vec![p],
+            }
+        })
+        .collect()
+}
+
 /// Endings of files that a note may name without a folder.
 const ENDINGS: &[&str] = &[
     "java",
@@ -841,6 +904,22 @@ mod tests {
 
     fn like(a: &str, b: &str) -> f64 {
         alike(&marks(a), &marks(b))
+    }
+
+    #[test]
+    fn files_as_one_writes_them() {
+        let of = |t: &str| files_like([t]);
+        assert_eq!(
+            of("*Test.java, ./src/**/controller/**  *IT.java *IT.java").unwrap(),
+            ["*Test.java", "src/**/controller/**", "*IT.java"]
+        );
+        assert_eq!(of("**/*.{ts,tsx}").unwrap(), ["**/*.ts", "**/*.tsx"]);
+        for all in ["", " ", "**", "*Test.java, **/*"] {
+            assert!(of(all).unwrap().is_empty(), "{all}");
+        }
+        for bad in ["../x", "C:\\x", "*.{a", "[ab].java", "!*.java"] {
+            assert!(of(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

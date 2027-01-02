@@ -95,8 +95,13 @@ fn as_text(all: &[&Note]) -> String {
             under = head;
         }
         let words = n.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let files = if n.files.is_empty() {
+            String::new()
+        } else {
+            format!("; {}", n.files.join(", "))
+        };
         out.push_str(&format!(
-            "- ({}) {words}\n",
+            "- ({}{files}) {words}\n",
             json!(n.kind).as_str().unwrap_or_default()
         ));
     }

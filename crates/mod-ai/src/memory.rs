@@ -2,6 +2,7 @@
 //! what is learned from the person. The notes themselves are kept by the module
 //! `dev.core.memory`; without it nothing here does anything.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,9 +10,10 @@ use plugin_sdk::{ModuleContext, PluginError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::acp::Agent;
 use crate::module::{Inner, UsageOf};
 use crate::serve::Who;
-use crate::session::{Chat, Store, What};
+use crate::session::{Chat, Piece, Say, Store, What};
 
 /// The group of its tools.
 pub(crate) const GROUP: &str = "memory";
@@ -38,6 +40,8 @@ pub(crate) struct Memory {
     told: bool,
     /// Notes the agent still has before it.
     had: Vec<String>,
+    /// There are notes for work on some files that it has not got.
+    waits: bool,
     /// All that went to it, and what came out of this session.
     used: Vec<String>,
     learned: Vec<String>,
@@ -76,6 +80,7 @@ impl Memory {
             off: self.off,
             told: self.told,
             had: self.had.clone(),
+            waits: self.waits,
             used: self.used.clone(),
             ..Self::default()
         }
@@ -117,43 +122,73 @@ fn account(ctx: &ModuleContext, agent: &str) -> Option<Value> {
         .map(|p| json!({ "id": p.id, "name": p.name }))
 }
 
-/// Words that go before what the person said: the card once, notes that fit
-/// each time, and the ask to keep something.
-pub(crate) async fn told(
+/// Files that a session works with: those it read or wrote, newest last, and
+/// those that go with a message.
+fn files(c: &Chat, pieces: &[Piece]) -> Vec<PathBuf> {
+    const MOST: usize = 60;
+    let did = c.items.iter().rev().filter_map(|i| match &i.what {
+        What::Did { tool, files, .. }
+            if matches!(tool.as_str(), "read" | "edit" | "delete" | "move") =>
+        {
+            Some(files)
+        }
+        _ => None,
+    });
+    let did = did.flatten().filter_map(|f| f["path"].as_str());
+    let sent = pieces.iter().filter_map(|p| p.at.as_ref());
+    let sent = sent.filter(|s| s.kind != "folder").map(|s| s.path.as_str());
+    let inside = c.about.at.iter().map(|a| a.path.as_str());
+    let mut out: Vec<PathBuf> = Vec::new();
+    for f in sent.chain(inside).chain(did).filter(|f| !f.is_empty()) {
+        let f = Path::new(f);
+        let f = if f.is_absolute() {
+            f.to_owned()
+        } else {
+            c.about.root.join(f)
+        };
+        if !out.contains(&f) {
+            out.push(f);
+        }
+        if out.len() == MOST {
+            break;
+        }
+    }
+    out
+}
+
+/// Asks for what fits, and keeps what the agent has then.
+async fn fetch(
     ctx: &ModuleContext,
     store: &Arc<Store>,
     chat: &str,
     text: &str,
-) -> Vec<String> {
-    let of = store.see(chat, |c| {
-        let m = &c.about.memory;
-        (!c.read_only && !m.off).then(|| {
-            (
-                c.about.roots(),
-                c.about.agent.clone(),
-                m.told,
-                m.had.clone(),
-                m.wanted.clone(),
-            )
+    files: &[PathBuf],
+    may_begin: bool,
+) -> Option<Value> {
+    let (roots, agent, was_told, had) = store
+        .see(chat, |c| {
+            let m = &c.about.memory;
+            (!c.read_only && !m.off).then(|| {
+                let a = &c.about;
+                (a.roots(), a.agent.clone(), m.told, m.had.clone())
+            })
         })
-    });
-    let Some((roots, agent, was_told, had, wanted)) = of.flatten() else {
-        return Vec::new();
-    };
-    let tools = crate::serve::group_on(ctx, GROUP);
+        .flatten()?;
     let q = json!({
-        "roots": roots, "chat": chat, "text": text, "card": !was_told, "had": had,
-        "local": on_device(ctx, &agent), "account": account(ctx, &agent), "tools": tools,
+        "roots": roots, "chat": chat, "text": text, "card": may_begin && !was_told, "had": had,
+        "local": on_device(ctx, &agent), "account": account(ctx, &agent),
+        "tools": crate::serve::group_on(ctx, GROUP), "files": files,
     });
-    let Some(v) = ask(ctx, "memory.tell", q).await.filter(|v| v["on"] == true) else {
-        return Vec::new();
-    };
+    ask(ctx, "memory.tell", q).await.filter(|v| v["on"] == true)
+}
+fn has_now(store: &Arc<Store>, chat: &str, v: &Value) {
     let list =
         |k: &str| -> Vec<String> { serde_json::from_value(v[k].clone()).unwrap_or_default() };
     let (ids, gone) = (list("ids"), list("gone"));
     store.with(chat, |c, _| {
         let m = &mut c.about.memory;
         m.told = true;
+        m.waits = v["waits"] == true;
         // Told once that it does not hold; it may be told again when it does.
         m.had.retain(|id| !gone.contains(id));
         for id in &ids {
@@ -161,18 +196,36 @@ pub(crate) async fn told(
             Memory::add(&mut m.used, id);
         }
     });
+}
+const FITS: &str = "Notes from memory that may fit (from the IDE), to be checked:";
+
+/// Words that go before what the person said: the card once, notes that fit
+/// each time, and the ask to keep something.
+pub(crate) async fn told(
+    ctx: &ModuleContext,
+    store: &Arc<Store>,
+    chat: &str,
+    say: &Say,
+) -> Vec<String> {
+    let of = store.see(chat, |c| {
+        (files(c, &say.pieces), c.about.memory.wanted.is_some())
+    });
+    let Some((files, wanted)) = of else {
+        return Vec::new();
+    };
+    let Some(v) = fetch(ctx, store, chat, &say.text, &files, true).await else {
+        return Vec::new();
+    };
+    has_now(store, chat, &v);
     let word = |k: &str| v[k].as_str().unwrap_or_default();
     let mut out = Vec::new();
     if !word("card").is_empty() {
         out.push(format!("Memory (from the IDE). {}", word("card")));
     }
     if !word("notes").is_empty() {
-        out.push(format!(
-            "Notes from memory that may fit (from the IDE), to be checked:\n\n{}",
-            word("notes")
-        ));
+        out.push(format!("{FITS}\n\n{}", word("notes")));
     }
-    if wanted.is_some() && tools {
+    if wanted && crate::serve::group_on(ctx, GROUP) {
         out.push(
             "The person asks you to remember this (from the IDE): keep it with memory_note, \
              their words in `heard`."
@@ -180,6 +233,45 @@ pub(crate) async fn told(
         );
     }
     out
+}
+
+/// While an agent works: notes for files it has just taken up go into its turn,
+/// where it takes words into one. Others get them with the next message. It
+/// does not end by itself.
+pub(crate) async fn along(agent: &Agent, chat: &str) {
+    const EVERY: Duration = Duration::from_millis(400);
+    let (ctx, store) = agent.at_hand();
+    if !agent.steers() {
+        return std::future::pending().await;
+    }
+    let mut seen = store.see(chat, |c| files(c, &[]).len()).unwrap_or(0);
+    loop {
+        tokio::time::sleep(EVERY).await;
+        let now = store.see(chat, |c| {
+            (c.about.memory.waits && !c.about.memory.off && !c.stop).then(|| files(c, &[]))
+        });
+        let Some(now) = now.flatten().filter(|f| f.len() != seen) else {
+            continue;
+        };
+        seen = now.len();
+        let Some(v) = fetch(ctx, store, chat, "", &now, false).await else {
+            continue;
+        };
+        let notes = v["notes"].as_str().unwrap_or_default();
+        if notes.is_empty() {
+            continue;
+        }
+        let say = Say {
+            text: format!("{FITS}\n\n{notes}"),
+            by_hook: true,
+            ..Say::default()
+        };
+        match agent.steer(chat, &say).await {
+            Ok(true) => has_now(store, chat, &v),
+            Ok(false) => {}
+            Err(e) => tracing::info!(error = %e, "notes wait for the next message"),
+        }
+    }
 }
 
 /// Listens to what the person typed, before it goes to the agent.
@@ -340,6 +432,7 @@ pub(crate) async fn tool(
             .map(str::trim)
             .filter(|s| !s.is_empty())
     };
+    let list = |k: &str| args.get(k).cloned().unwrap_or(json!([]));
     // Only what the person typed here counts as theirs.
     let theirs = |k: &str| {
         word(k).filter(|w| !from_agents && store.see(chat, |c| typed(c, w)) == Some(true))
@@ -365,7 +458,7 @@ pub(crate) async fn tool(
     match name {
         "memory_find" => {
             let p = json!({
-                "text": word("words"), "local": on_device(ctx, &who.agent),
+                "text": word("words").unwrap_or_default(), "files": list("files"), "local": on_device(ctx, &who.agent),
                 "account": account(ctx, &who.agent),
             });
             let v = call("memory.find", p).await?;
@@ -380,6 +473,9 @@ pub(crate) async fn tool(
                 let mut sure = String::new();
                 if n["sure"] != true {
                     sure.push_str(", not confirmed yet");
+                }
+                if !s("files").is_empty() {
+                    sure.push_str(&format!(", files like {}", s("files")));
                 }
                 if let Some(code) = n["code"].as_str() {
                     sure.push_str(&format!("; {code}"));
@@ -397,7 +493,7 @@ pub(crate) async fn tool(
         "memory_note" => {
             let p = json!({
                 "chat": chat, "text": word("note"), "scope": word("scope"), "kind": word("about"),
-                "heard": heard, "placed": placed, "languages": args.get("languages").cloned().unwrap_or(json!([])),
+                "heard": heard, "placed": placed, "languages": list("languages"), "files": list("files"),
                 "project": word("project"), "outside": outside, "quiet": from_agents,
             });
             let v = call("memory.note", p).await?;
@@ -434,6 +530,7 @@ pub(crate) async fn tool(
         "memory_change" => {
             let p = json!({
                 "id": word("id"), "text": word("note"), "heard": heard, "placed": placed,
+                "files": args.get("files"),
             });
             let v = call("memory.change", p).await?;
             keep(&v["id"], false);

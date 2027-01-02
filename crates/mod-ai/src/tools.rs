@@ -1514,6 +1514,10 @@ pub(crate) const TOOLS: &[Tool] = &[
                 "Their words about where it holds, such as `in all my projects`, copied exactly",
             ),
             list("languages", "Only for code in these languages"),
+            list(
+                "files",
+                "Only for work on files like these, if it holds for no others: `*Test.java`, `**/controller/**`",
+            ),
             PROJECT,
         ],
     ),
@@ -1523,10 +1527,13 @@ pub(crate) const TOOLS: &[Tool] = &[
         Free,
         "Look into memory",
         "Notes from earlier sessions that have some of these words. Look before you ask the person how they want something, and before you repeat work that may have failed before.",
-        &[must(
-            "words",
-            "What it is about: names, libraries, a few words",
-        )],
+        &[
+            may("words", "What it is about: names, libraries, a few words"),
+            list(
+                "files",
+                "Files you are about to change: notes for them come first",
+            ),
+        ],
     ),
     tool(
         "memory_change",
@@ -1541,6 +1548,10 @@ pub(crate) const TOOLS: &[Tool] = &[
             may(
                 "place_said",
                 "Their words about where it holds, copied exactly",
+            ),
+            list(
+                "files",
+                "For which files alone it is to hold; empty: for all",
             ),
         ],
     ),

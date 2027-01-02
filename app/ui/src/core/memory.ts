@@ -22,6 +22,8 @@ export interface Note {
   project: string;
   organisation: string;
   languages: string[];
+  /** Only for work on files like these; none: for all. */
+  files: string[];
   from: "said" | "shown" | "agent" | "brought";
   state: State;
   /** Only for models on this computer. */
@@ -106,6 +108,7 @@ export const KINDS: [Kind, string][] = [
 export const kindWord = (k: Kind) => KINDS.find(([x]) => x === k)?.[1] ?? k;
 export const NEW: Note = {
   ...{ id: "", kind: "code", scope: "project", project: "", organisation: "", languages: [] },
+  files: [],
   ...{ from: "said", state: "on", local: false, outside: false, seen: 1 },
   ...{ first: "", last: "", chat: "", text: "" },
 };

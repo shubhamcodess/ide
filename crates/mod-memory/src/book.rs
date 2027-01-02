@@ -7,11 +7,12 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
+use core_index::Globs;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::note::{Note, Scope, State, days_ago, today};
-use crate::place::Where;
+use crate::place::{Touched, Where};
 use crate::words::{against, alike, marks, names_in, whole_words};
 
 /// As alike as this, two texts are one note.
@@ -184,6 +185,15 @@ pub(crate) struct To<'a> {
     pub(crate) local: bool,
     /// Notes that are set aside here.
     pub(crate) without: &'a HashSet<String>,
+    /// Files that the session works with.
+    pub(crate) files: &'a [Touched],
+}
+impl To<'_> {
+    /// Whether it works with files that a note is for.
+    fn works_with(&self, n: &Note) -> bool {
+        let like = Globs::new(&n.files);
+        self.files.iter().any(|f| f.is_for(n, &like))
+    }
 }
 
 /// All notes.
@@ -678,6 +688,7 @@ impl Book {
                         && (o.scope, &o.project, &o.organisation, o.local)
                             == (n.scope, &n.project, &n.organisation, n.local)
                         && o.languages == n.languages
+                        && o.files == n.files
                 })
                 .find(|o| alike(&o.words, &k.words) >= 0.9 && !against(&o.note.text, &n.text))
                 .map(|o| o.note.clone());
@@ -731,6 +742,7 @@ impl Book {
                     && at.speaks(n)
                     && (local || !n.local)
                     && !to.without.contains(&n.id)
+                    && (n.files.is_empty() || to.works_with(n))
             })
             .filter(|k| !near || k.note.scope != Scope::Everywhere)
             .collect();
@@ -770,7 +782,10 @@ impl Book {
     /// there are in all.
     pub(crate) fn card(&self, to: &To<'_>, letters: usize) -> (Vec<&Note>, usize) {
         let told = self.told(to, false);
+        // Those for some files go with the work on them.
         let mut some = told.clone();
+        some.retain(|k| k.note.files.is_empty());
+        let all = some.len();
         some.sort_by(|a, b| {
             let (a, b) = (&a.note, &b.note);
             (a.kind, a.scope)
@@ -778,7 +793,7 @@ impl Book {
                 .then_with(|| b.seen.cmp(&a.seen))
                 .then_with(|| b.last.cmp(&a.last))
         });
-        (Self::room(some, &told, letters, usize::MAX), told.len())
+        (Self::room(some, &told, letters, usize::MAX), all)
     }
 
     /// Notes that fit a message, each once a session. One word in common is no
@@ -793,16 +808,43 @@ impl Book {
         let told = self.told(to, false);
         let names = names_in(text);
         let named = |n: &Note| names.iter().any(|x| n.text.contains(x.as_str()));
-        let among = told
+        let (of_files, among): (Vec<&Kept>, Vec<&Kept>) = told
             .iter()
             .copied()
             .filter(|k| !had.contains(&k.note.id))
-            .collect();
-        let some = Self::rank(text, among)
-            .into_iter()
-            .filter(|(n, k)| *n > 1 || named(&k.note))
-            .map(|(_, k)| k);
+            .partition(|k| !k.note.files.is_empty());
+        // Those for the files at hand first, whatever the words.
+        let some = of_files.into_iter().chain(
+            Self::rank(text, among)
+                .into_iter()
+                .filter(|(n, k)| *n > 1 || named(&k.note))
+                .map(|(_, k)| k),
+        );
         Self::room(some, &told, letters, 3)
+    }
+    /// Kinds of files there are notes for that this session has not got.
+    pub(crate) fn waits(&self, to: &To<'_>, had: &[String]) -> Vec<String> {
+        let (at, local) = (to.at, to.local);
+        let mut out: Vec<String> = Vec::new();
+        for k in self.notes.values() {
+            let n = &k.note;
+            if n.files.is_empty()
+                || n.state != State::On
+                || !at.holds(n)
+                || !at.speaks(n)
+                || (n.local && !local)
+                || to.without.contains(&n.id)
+                || had.contains(&n.id)
+            {
+                continue;
+            }
+            for f in &n.files {
+                if !out.contains(f) {
+                    out.push(f.clone());
+                }
+            }
+        }
+        out
     }
     /// Whether there is a note that an account of another place should not see.
     pub(crate) fn of_org(&self, at: &Where) -> bool {
@@ -810,6 +852,7 @@ impl Book {
             at,
             local: false,
             without: &HashSet::new(),
+            files: &[],
         };
         !self.told(&to, true).is_empty()
     }
@@ -965,6 +1008,7 @@ mod tests {
                 root: "/w/shop".into(),
                 org: None,
                 whole: true,
+                top: "/w/shop".into(),
             }],
             languages: vec!["java".into()],
         };
@@ -973,6 +1017,7 @@ mod tests {
             at: &at,
             local,
             without: &without,
+            files: &[],
         };
         let texts = |l: bool, most| -> Vec<String> {
             b.card(&to(l), most)

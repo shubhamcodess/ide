@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use book::{About, Ask, Away, Book, SAME, Sign, To};
 pub use note::{From, Kind, Note, Rest, Scope, State};
 use note::{LONGEST, today};
-use place::{Given, Goes, Where, goes};
+use place::{Given, Goes, Touched, Where, goes};
 use words::{against, place_in};
 
 pub(crate) type R<T> = Result<T, PluginError>;
@@ -182,6 +182,9 @@ struct Tell {
     /// The agent has the tools to keep and find notes.
     #[serde(default)]
     tools: bool,
+    /// Files that it works with, by full path.
+    #[serde(default)]
+    files: Vec<PathBuf>,
 }
 #[derive(Deserialize)]
 struct Hear {
@@ -222,6 +225,9 @@ struct Noted {
     outside: bool,
     #[serde(default)]
     languages: Vec<String>,
+    /// Only for work on files like these.
+    #[serde(default)]
+    files: Vec<String>,
     #[serde(default)]
     project: Option<String>,
     /// Nobody is there to be asked.
@@ -231,7 +237,11 @@ struct Noted {
 #[derive(Deserialize)]
 struct Find {
     roots: Vec<PathBuf>,
+    #[serde(default)]
     text: String,
+    /// Files it is about to work with: notes for them come first.
+    #[serde(default)]
+    files: Vec<PathBuf>,
     #[serde(default)]
     local: bool,
     #[serde(default)]
@@ -247,6 +257,8 @@ struct Change {
     heard: Option<String>,
     #[serde(default)]
     placed: Option<String>,
+    #[serde(default)]
+    files: Option<Vec<String>>,
 }
 #[derive(Deserialize)]
 struct Forget {
@@ -272,6 +284,8 @@ struct Put {
     organisation: Option<String>,
     #[serde(default)]
     languages: Option<Vec<String>>,
+    #[serde(default)]
+    files: Option<Vec<String>>,
     #[serde(default)]
     state: Option<State>,
     #[serde(default)]
@@ -301,6 +315,17 @@ pub(crate) fn fit(text: &str) -> Result<String, String> {
         return Err(format!("it holds {what}, and notes keep no secrets"));
     }
     Ok(text.to_owned())
+}
+
+/// Kinds of files, as the person or an agent wrote them.
+fn files_of(all: &[String]) -> R<Vec<String>> {
+    words::files_like(all.iter().map(String::as_str)).map_err(fail)
+}
+
+fn both(a: &[String], b: &[String]) -> Vec<String> {
+    let mut out = a.to_vec();
+    out.extend(b.iter().filter(|f| !a.contains(f)).cloned());
+    out
 }
 
 fn known_kind(word: Option<&str>, text: &str) -> Kind {
@@ -348,6 +373,8 @@ struct Chosen {
     fit: Vec<Note>,
     away: HashMap<String, Away>,
     aside: HashSet<String>,
+    /// Kinds of files there are more notes for.
+    waits: Vec<String>,
 }
 
 impl Inner {
@@ -420,10 +447,17 @@ impl Inner {
     }
 
     /// Chooses what goes to an agent, without what the code has not any more.
-    async fn choose(self: &Arc<Self>, ctx: &ModuleContext, only: &Where, p: &Tell) -> R<Chosen> {
+    async fn choose(
+        self: &Arc<Self>,
+        ctx: &ModuleContext,
+        at: &Where,
+        only: &Where,
+        p: &Tell,
+    ) -> R<Chosen> {
         /// A note that is set aside makes room for another one, so often.
         const ROUNDS: usize = 6;
         let mut c = Chosen::default();
+        let files = self.files_at_hand(ctx, at, &p.files, &p.text).await?;
         let mut looked: HashSet<String> = HashSet::new();
         for round in 0..=ROUNDS {
             let (card, all, fit, had) = self.book(ctx, |b| {
@@ -431,6 +465,7 @@ impl Inner {
                     at: only,
                     local: p.local,
                     without: &c.aside,
+                    files: &files,
                 };
                 let (card, all) = if p.card {
                     b.card(&to, CARD - GUIDE.len() - HOW.len() - 120)
@@ -480,7 +515,41 @@ impl Inner {
             }
             c.away.extend(away);
         }
+        c.waits = self.book(ctx, |b| {
+            let to = To {
+                at: only,
+                local: p.local,
+                without: &c.aside,
+                files: &files,
+            };
+            let mut had = p.had.clone();
+            had.extend(c.fit.iter().map(|n| n.id.clone()));
+            Ok(b.waits(&to, &had))
+        })?;
         Ok(c)
+    }
+
+    /// The files a message is about: those it was told, and those of the
+    /// classes it names. Looked for only where a note is for some files.
+    async fn files_at_hand(
+        &self,
+        ctx: &ModuleContext,
+        at: &Where,
+        files: &[PathBuf],
+        text: &str,
+    ) -> R<Vec<Touched>> {
+        let any = self.book(ctx, |b| {
+            Ok(b.all().any(|n| !n.files.is_empty() && at.holds(n)))
+        })?;
+        if !any {
+            return Ok(Vec::new());
+        }
+        let mut all = files.to_vec();
+        let names = words::code_names(text);
+        for p in &at.projects {
+            all.extend(code::files_of(ctx, &p.root, &names).await);
+        }
+        Ok(at.touched(&all))
     }
 
     /// What goes to an agent with a message.
@@ -503,14 +572,14 @@ impl Inner {
         }
         // An account that may not have them gets those for everywhere.
         let only = if may {
-            at
+            at.clone()
         } else {
             Where {
                 projects: Vec::new(),
-                ..at
+                ..at.clone()
             }
         };
-        let c = self.choose(ctx, &only, &p).await?;
+        let c = self.choose(ctx, &at, &only, &p).await?;
         let mut ids: Vec<String> = c.card.iter().map(|n| n.id.clone()).collect();
         let mut card = String::new();
         if p.card {
@@ -533,6 +602,15 @@ impl Inner {
                 );
             }
         }
+        if p.card && p.tools && !c.waits.is_empty() {
+            /// Kinds of files that are named; the rest is found all the same.
+            const MOST: usize = 8;
+            card = format!(
+                "{card}\nThere are notes for work on files like {}: memory_find with `files` \
+                 gives them, before you change such a file.",
+                note::like(&c.waits[..c.waits.len().min(MOST)])
+            );
+        }
         let mut notes = lines(&c.fit, &c.away);
         ids.extend(c.fit.iter().map(|n| n.id.clone()));
         let gone: Vec<&String> = p.had.iter().filter(|id| c.aside.contains(*id)).collect();
@@ -553,6 +631,7 @@ impl Inner {
         })?;
         Ok(json!({
             "on": true, "card": card, "notes": notes, "ids": ids, "gone": gone,
+            "waits": !c.waits.is_empty(),
             "learn": on(ctx, "memory.learn", true),
         }))
     }
@@ -605,6 +684,7 @@ impl Inner {
                     shown: false,
                     outside: false,
                     languages: Vec::new(),
+                    files: Vec::new(),
                     project: None,
                     quiet: p.quiet,
                 },
@@ -666,6 +746,7 @@ impl Inner {
             languages.clear();
         }
         let n = Note {
+            files: files_of(&p.files)?,
             id: String::new(),
             kind,
             scope,
@@ -718,6 +799,7 @@ impl Inner {
         };
         let beside = |o: &Note| {
             o.scope == n.scope
+                && o.files == n.files
                 && match n.scope {
                     Scope::Project => o.project == n.project,
                     Scope::Organisation => o.organisation == n.organisation,
@@ -763,6 +845,14 @@ impl Inner {
                         n.text.clone()
                     } else {
                         old.text.clone()
+                    },
+                    // Said for all files, it is for all; for some, the wider one has it.
+                    files: if said && n.files.is_empty() {
+                        Vec::new()
+                    } else if said && !old.files.is_empty() {
+                        both(&old.files, &n.files)
+                    } else {
+                        old.files.clone()
                     },
                     // The place that the person named now.
                     scope: if said {
@@ -837,6 +927,16 @@ impl Inner {
         if !on_in(ctx, &at) {
             return Err(fail("memory is off here"));
         }
+        if p.text.trim().is_empty() && p.files.is_empty() {
+            return Err(fail("say some words or files to look for"));
+        }
+        // An agent may name them from the top of the project.
+        let files: Vec<PathBuf> = p
+            .files
+            .iter()
+            .flat_map(|f| at.projects.iter().map(move |p| p.top.join(f)))
+            .collect();
+        let files = at.touched(&files);
         let found = self.book(ctx, |b| {
             let may = Self::may_have(b, &at, "", p.account.as_ref());
             let told = |n: &Note| {
@@ -845,7 +945,21 @@ impl Inner {
                     && (p.local || !n.local)
                     && (may || n.scope == Scope::Everywhere)
             };
-            let found: Vec<Note> = b.find(&p.text, told, 8).into_iter().cloned().collect();
+            let mut found: Vec<Note> = b
+                .all()
+                .filter(|n| !n.files.is_empty() && told(n))
+                .filter(|n| {
+                    let like = core_index::Globs::new(&n.files);
+                    files.iter().any(|f| f.is_for(n, &like))
+                })
+                .take(8)
+                .cloned()
+                .collect();
+            for n in b.find(&p.text, told, 8) {
+                if !found.contains(n) {
+                    found.push(n.clone());
+                }
+            }
             let ids: Vec<String> = found.iter().map(|n| n.id.clone()).collect();
             b.used(&ids);
             // What slept and is wanted is awake again.
@@ -862,7 +976,7 @@ impl Inner {
         Ok(json!({ "notes": found.iter().map(|n| json!({
             "id": n.id, "text": n.text, "place": place_word(n, &at),
             "sure": n.state != State::Unsure, "last": n.last,
-            "code": away.get(&n.id).map(code::remark),
+            "files": note::like(&n.files), "code": away.get(&n.id).map(code::remark),
         })).collect::<Vec<_>>() }))
     }
 
@@ -877,7 +991,7 @@ impl Inner {
                 .ok_or_else(|| fail(format!("there is no note [{}] here", p.id)))?;
             let said = match (&p.heard, &p.text) {
                 (Some(h), Some(t)) => words::carries(h, t),
-                (Some(_), None) => p.placed.is_some(),
+                (Some(_), None) => p.placed.is_some() || p.files.is_some(),
                 _ => false,
             };
             if !said && old.from != From::Agent {
@@ -888,6 +1002,9 @@ impl Inner {
             let mut n = old.clone();
             if let Some(t) = &p.text {
                 n.text = fit(t).map_err(fail)?;
+            }
+            if let Some(f) = &p.files {
+                n.files = files_of(f)?;
             }
             if said {
                 (n.from, n.state, n.outside) = (From::Said, State::On, false);
@@ -1035,6 +1152,9 @@ impl Inner {
                     .iter()
                     .filter_map(|l| words::language(l).map(str::to_owned))
                     .collect();
+            }
+            if let Some(f) = &p.files {
+                n.files = files_of(f)?;
             }
             n.state = p.state.unwrap_or(if new { State::On } else { n.state });
             if n.state == State::On {

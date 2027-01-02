@@ -31,6 +31,7 @@ import {
 } from "../core/memory";
 import { openContextMenu } from "../core/menu";
 import { showFile } from "../core/os";
+import { globsOf } from "../core/rules";
 import { has } from "../core/wild";
 import { Icon } from "../kit/icons";
 import { Rows } from "../kit/Rows";
@@ -110,7 +111,7 @@ export function AgentMemory() {
           (!place() || placeKey(n) === place()) &&
           (!words().trim() ||
             has(
-              `${n.text} ${placeWord(n)} ${n.languages.join(" ")}`.toLowerCase(),
+              `${n.text} ${placeWord(n)} ${n.languages.join(" ")} ${n.files.join(" ")}`.toLowerCase(),
               words().trim().toLowerCase(),
             )),
       )
@@ -158,6 +159,7 @@ export function AgentMemory() {
       says={[
         goneWord(n()),
         placeWord(n()),
+        n().files.length ? `for ${n().files.join(", ")}` : "",
         kindWord(n().kind),
         fromWord(n()),
         n().local ? "only models on this computer" : "",
@@ -375,6 +377,7 @@ function Edit(props: { of: Note; done: () => void }) {
   const first = props.of;
   const [n, setN] = createSignal<Note>({ ...first });
   const [lang, setLang] = createSignal(first.languages.join(", "));
+  const [files, setFiles] = createSignal(first.files.join(", "));
   const [why, setWhy] = createSignal("");
   const put = (more: Partial<Note>) => setN({ ...n(), ...more });
   const all = createMemo(() => {
@@ -390,7 +393,7 @@ function Edit(props: { of: Note; done: () => void }) {
         .filter(Boolean);
       const moved = !id || placeKey(n()) !== placeKey(first);
       await putNote({
-        ...{ id, text, kind, local, languages },
+        ...{ id, text, kind, local, languages, files: globsOf(files()) },
         ...(moved ? { scope, project, organisation } : {}),
       });
       props.done();
@@ -459,6 +462,16 @@ function Edit(props: { of: Note; done: () => void }) {
           spellcheck={false}
           value={lang()}
           onInput={(e) => setLang(e.currentTarget.value)}
+        />
+      </div>
+      <div class="skills-line">
+        <input
+          class="input grow"
+          aria-label="Only for files like"
+          placeholder="Only for files like *Test.java, **/controller/** (empty: all)"
+          spellcheck={false}
+          value={files()}
+          onInput={(e) => setFiles(e.currentTarget.value)}
         />
       </div>
       <div class="skills-line">

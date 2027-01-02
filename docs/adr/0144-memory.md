@@ -66,6 +66,14 @@ followed in another; and notes that are believed without a look at the code.
     holds anyway.
   Not seen: a class renamed inside a file of another name, and whether what a note says of a
   class is still true.
+- **For some files only** (added 2027-01-02, D-457). A note may have `files` (`*Test.java`,
+  `**/controller/**`), set on the page, by an agent, or by a rule that is brought along
+  (`paths`, `applyTo`, `globs`). It is told when the session works with such a file: one the
+  agent read or wrote, one sent with a message, one the message names by its path or its
+  class. It goes with the next message, and into the turn under way where the agent takes
+  words into one (looked at every 0.4 s while there is such a note). The card says for which
+  files there are notes, so that an agent can ask (`memory_find` with `files`). It makes a note
+  narrower only: how wide it counts is decided as for every other.
 - **Tools** `memory_note`, `memory_find`, `memory_change`, `memory_forget`. The activity log
   says that one was used, never with words of a note: a log cannot forget.
 - **Learning.** A correction the person types twice, alike, is a note. A session with a

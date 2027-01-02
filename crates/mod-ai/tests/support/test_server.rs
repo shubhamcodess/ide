@@ -494,6 +494,10 @@ fn acp() {
                         tool(
                             json!({"status":"completed","content":[{"type":"diff","path":file,"oldText":"old","newText":"new"}]}),
                         );
+                        // It works on for a while.
+                        if text.starts_with("linger ") {
+                            std::thread::sleep(Duration::from_millis(1500));
+                        }
                     }
                     // "terminal <what>: <command>": a command of ours in a
                     // terminal of the client.

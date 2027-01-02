@@ -40,6 +40,24 @@ pub(crate) struct Project {
     /// The whole of it is open, not a folder inside: what is not here is gone.
     #[serde(skip)]
     pub(crate) whole: bool,
+    /// The top of its files: of the repository, where a folder inside is open.
+    #[serde(skip)]
+    pub(crate) top: PathBuf,
+}
+
+/// A file one works with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Touched {
+    /// The names of its project; none where it is in none of them.
+    keys: Vec<String>,
+    /// Its path below the top of the project.
+    path: String,
+}
+impl Touched {
+    /// Whether a note is for it.
+    pub(crate) fn is_for(&self, n: &Note, like: &core_index::Globs) -> bool {
+        (n.scope != Scope::Project || self.keys.contains(&n.project)) && like.matches(&self.path)
+    }
 }
 
 /// Where a session works.
@@ -125,6 +143,11 @@ fn project(at: &Path, orgs: &[Value]) -> Option<Project> {
         root: at.to_owned(),
         org: None,
         whole: at.join(".git").exists(),
+        top: at
+            .ancestors()
+            .find(|d| d.join(".git").exists())
+            .unwrap_or(at)
+            .to_owned(),
     };
     let Some(url) = text(&config).as_deref().and_then(address) else {
         return Some(p);
@@ -223,6 +246,7 @@ impl Where {
                 keys: vec![key.clone()],
                 key,
                 name: last(&r),
+                top: r.clone(),
                 root: r,
                 org,
                 whole: true,
@@ -262,6 +286,26 @@ impl Where {
                     .find(|p| p.name.eq_ignore_ascii_case(n) || p.keys.iter().any(|k| k == n))
             })
             .or_else(|| self.projects.first())
+    }
+
+    /// Files by their project and their path in it.
+    pub(crate) fn touched(&self, files: &[PathBuf]) -> Vec<Touched> {
+        files
+            .iter()
+            .map(|f| {
+                let of = self
+                    .projects
+                    .iter()
+                    .filter_map(|p| Some((p, f.strip_prefix(&p.top).ok()?)))
+                    // A repository inside of a folder with several.
+                    .max_by_key(|(p, _)| p.top.as_os_str().len());
+                let path = slashes(of.map_or(f.as_path(), |(_, rest)| rest));
+                Touched {
+                    keys: of.map(|(p, _)| p.keys.clone()).unwrap_or_default(),
+                    path: path.trim_start_matches('/').to_owned(),
+                }
+            })
+            .collect()
     }
 
     /// Whether a note counts here, whatever its state.

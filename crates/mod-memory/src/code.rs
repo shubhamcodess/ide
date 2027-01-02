@@ -153,6 +153,34 @@ async fn look_up(ctx: &ModuleContext, root: &Path, names: &[String]) -> Option<K
     })
 }
 
+/// The files of what a message names, by full path. Nobody waits for an index.
+pub(crate) async fn files_of(
+    ctx: &ModuleContext,
+    root: &Path,
+    names: &[(Named, bool)],
+) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = names
+        .iter()
+        .filter_map(|(n, _)| match n {
+            Named::Path(p) => Some(on(root, p)),
+            _ => None,
+        })
+        .collect();
+    let others: Vec<String> = names
+        .iter()
+        .filter(|(n, _)| !matches!(n, Named::Path(_)))
+        .map(|(n, _)| n.name().to_owned())
+        .collect();
+    if !others.is_empty()
+        && let Some(k) = look_up(ctx, root, &others).await
+    {
+        // A name that stands in many files says nothing about one of them.
+        let few = k.symbols.values().chain(k.files.values());
+        out.extend(few.filter(|f| f.len() <= 3).flatten().map(|f| on(root, f)));
+    }
+    out
+}
+
 /// How much of a file is in another one, line by line.
 fn shared(a: &str, b: &str) -> f64 {
     let lines = |t: &str| -> Vec<String> {
