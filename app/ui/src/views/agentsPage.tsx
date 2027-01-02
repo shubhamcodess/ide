@@ -1,5 +1,5 @@
 /** Settings, Agents: the accounts, what an agent may do by itself, and how its window behaves. */
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { failed, text } from "../core/access";
 import {
   chooseAccount,
@@ -22,6 +22,8 @@ import { askConfirm } from "../core/confirm";
 import { ago } from "../core/estate";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
+import { asked, connectionOf, dropOwn, hearOwn, loadOwn, own, setAsked } from "../core/own";
+import { type Connection, markOf, sayNumber, spentSays } from "../core/ownText";
 import { tidy } from "../core/places";
 import { savePref } from "../core/prefs";
 import { call } from "../core/rpc";
@@ -30,9 +32,10 @@ import { VendorMark } from "../kit/agentMarks";
 import { Icon } from "../kit/icons";
 import { Select } from "../kit/Select";
 import { AgentCommit, AgentGit, AgentSuggest, AgentTerminal } from "./agentCommit";
-import { Group, Line, OnOff } from "./agentParts";
+import { Group, idFor, Line, listOf, OnOff, Row } from "./agentParts";
 import { AgentSwarm } from "./agentSwarm";
 import { AgentTools } from "./agentTools";
+import { OwnForm } from "./ownForm";
 import "./toolsPage.css";
 import "./agentsPage.css";
 
@@ -138,6 +141,10 @@ interface Draft {
   /** The account that is changed; none for a new one. */
   id?: string;
   kind: string;
+  /** Copilot with a key or a model of one's own: another form (ownForm.tsx). */
+  mine?: boolean;
+  /** A connection of the organisation that it is for. */
+  given?: Connection;
   name: string;
   own: boolean;
   only: string;
@@ -145,28 +152,6 @@ interface Draft {
   local?: boolean;
   command: string;
 }
-/** An id out of a name, that no other account has. */
-export function idFor(name: string, taken: string[]): string {
-  const base =
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "")
-      .slice(0, 28) || "agent";
-  let id = base;
-  for (let n = 2; taken.includes(id); n++) id = `${base}_${n}`;
-  return id;
-}
-/** "a, b" or a line each. */
-export const listOf = (t: string) => [
-  ...new Set(
-    t
-      .split(/[\n,]/)
-      .map((x) => x.trim())
-      .filter(Boolean),
-  ),
-];
-
 export function AgentsPage(props: {
   locked: (key: string) => boolean;
   read: (key: string) => unknown;
@@ -184,10 +169,20 @@ export function AgentsPage(props: {
       return [];
     }
   };
+  const fresh = (): Draft => ({ kind: "claude", name: "", own: true, only: "", command: "" });
   onMount(() => {
     hearAccounts();
+    hearOwn();
+    void loadOwn().catch(() => undefined);
     onCleanup(watching());
     void refresh().catch((e) => setWrong(text(e)));
+  });
+
+  // "Add Copilot with my own key" of a menu leads here.
+  createEffect(() => {
+    if (!asked()) return;
+    setAsked("");
+    if (!props.locked("ai.agents")) setDraft({ ...fresh(), kind: "copilot", mine: true });
   });
 
   const save = async (key: string, value: unknown) => {
@@ -207,13 +202,16 @@ export function AgentsPage(props: {
       title: known ? `Switch ${a.name} off?` : `Remove ${a.name}?`,
       body: a.own_sign_in
         ? "Its own sign-in is deleted from this computer. Its sessions stay."
-        : "The sign-in on this computer and its sessions stay.",
+        : a.connection
+          ? "Its key is deleted from your keychain. Its sessions stay."
+          : "The sign-in on this computer and its sessions stay.",
       action: known ? "Switch off" : "Remove",
     });
     if (!ok) return;
     try {
       if (a.own_sign_in) await call("ai.account.forget", { agent: a.id });
-      if (known) await savePref(`ai.agents.${a.id}`, { off: true });
+      if (a.connection) await dropOwn(a);
+      else if (known) await savePref(`ai.agents.${a.id}`, { off: true });
       else await call("settings.reset", { key: `ai.agents.${a.id}` });
     } catch (e) {
       failed(e);
@@ -238,6 +236,7 @@ export function AgentsPage(props: {
     }
   };
   const edit = (a: Account) => {
+    if (a.connection) return setDraft({ ...fresh(), id: a.id, kind: a.vendor, mine: true });
     const c = props.read(`ai.agents.${a.id}.command`) as string | string[] | undefined;
     const words = typeof c === "string" ? [c] : (c ?? []);
     setDraft({
@@ -315,6 +314,7 @@ export function AgentsPage(props: {
     if (getting() === a.id) return { text: "Downloading" };
     if (!a.program) return { text: a.needs ? `Needs ${a.needs}` : "Its program was not found" };
     if (a.needs_tool && !a.tool) return { text: `Needs ${a.needs_tool} on this computer` };
+    if (a.connection) return ownSays(a);
     const w = known(a);
     if (looking().includes(a.id)) return { text: "Looking who is signed in" };
     if (w?.signed_in) return { text: signedAs(w) };
@@ -325,6 +325,35 @@ export function AgentsPage(props: {
     if (w) return { text: "Ready. It does not say who is signed in" };
     return { text: a.running ? "Runs" : "Ready" };
   };
+  /** Of one with a key or a model of one's own: which model, where it is, and what it used. */
+  const ownSays = (a: Account): { text: string; bad?: boolean } => {
+    const c = connectionOf(a) ?? a.connection;
+    if (!c) return { text: "Ready" };
+    const bad = c.why || c.over;
+    if (bad) return { text: bad, bad: true };
+    const more = (c.models?.length ?? 1) - 1;
+    const used = spentSays(c.today, c.price);
+    const most = c.tokens_a_day ? ` of ${sayNumber(c.tokens_a_day)}` : "";
+    return {
+      text: [
+        `${c.usual ?? "A model"}${more > 0 ? ` and ${more} more` : ""}, ${c.stays ? "on this computer" : `at ${c.host}`}`,
+        used ? `Today ${used}${most}` : "",
+      ]
+        .filter(Boolean)
+        .join(". "),
+    };
+  };
+  /** Those of the organisation that no account uses yet. */
+  const givenOnes = () =>
+    (own()?.connections ?? []).filter(
+      (c) => c.locked && !c.why && !(accounts() ?? []).some((a) => a.connection?.id === c.id),
+    );
+  const noOwn = () => {
+    const r = own()?.rules;
+    return !!r && (r.closed || r.refused);
+  };
+  /** One that is there can still be changed or looked at, whatever is allowed now. */
+  const mine = () => !!draft()?.mine && (!noOwn() || !!draft()?.id);
   const off = () => {
     const all = (props.read("ai.agents") ?? {}) as Record<string, { off?: boolean } | null>;
     return VENDORS.filter((v) => all[v.value]?.off === true);
@@ -333,6 +362,56 @@ export function AgentsPage(props: {
     const v = props.read("ai.allow");
     return Array.isArray(v) ? (v as string[]) : [];
   };
+
+  const put = (p: Partial<Draft>) => {
+    const d = draft();
+    if (d) setDraft({ ...d, ...p });
+  };
+  /** Which agent it is, and for Copilot, who answers. */
+  const which = () => (
+    <>
+      <Row label="Agent">
+        <Select
+          label="Agent"
+          value={draft()?.kind ?? ""}
+          options={draft()?.id ? VENDORS.filter((v) => v.value === draft()?.kind) : VENDORS}
+          onChange={(kind) => put({ kind, mine: false })}
+        />
+      </Row>
+      <Show when={draft()?.kind === "copilot" && !draft()?.id}>
+        <Row
+          label="With"
+          says={
+            noOwn()
+              ? "Your organisation does not allow keys and models of your own."
+              : "Each is an account of its own. They can be used side by side."
+          }
+        >
+          <fieldset class="segmented" aria-label="With">
+            <button
+              type="button"
+              class="btn sm"
+              classList={{ on: !mine() }}
+              aria-pressed={!mine()}
+              onClick={() => put({ mine: false })}
+            >
+              A subscription
+            </button>
+            <button
+              type="button"
+              class="btn sm"
+              classList={{ on: mine() }}
+              aria-pressed={mine()}
+              disabled={noOwn()}
+              onClick={() => put({ mine: true })}
+            >
+              My own key or model
+            </button>
+          </fieldset>
+        </Row>
+      </Show>
+    </>
+  );
 
   return (
     <div class="tools-page">
@@ -352,7 +431,7 @@ export function AgentsPage(props: {
             type="button"
             class="btn sm"
             disabled={props.locked("ai.agents") || !!draft()}
-            onClick={() => setDraft({ kind: "claude", name: "", own: true, only: "", command: "" })}
+            onClick={() => setDraft(fresh())}
           >
             <Icon name="plus" size={12} /> Add an account
           </button>
@@ -365,6 +444,9 @@ export function AgentsPage(props: {
               <div class="grow">
                 <div class="agents-name">
                   <span>{a.name}</span>
+                  <Show when={a.connection}>
+                    {(c) => <span class="chip">{markOf(connectionOf(a) ?? c())}</span>}
+                  </Show>
                   <Show when={a.id === usual()}>
                     <span class="meta">usual</span>
                   </Show>
@@ -471,6 +553,28 @@ export function AgentsPage(props: {
             </div>
           )}
         </For>
+        <For each={givenOnes()}>
+          {(c) => (
+            <div class="tools-row agents-line">
+              <VendorMark vendor="copilot" size={18} />
+              <div class="grow">
+                <div>{c.name}</div>
+                <div class="meta">
+                  For GitHub Copilot, {c.stays ? "on this computer" : `at ${c.host}`}. Given by your
+                  organisation
+                </div>
+              </div>
+              <button
+                type="button"
+                class="btn sm"
+                disabled={props.locked("ai.agents") || !!draft()}
+                onClick={() => setDraft({ ...fresh(), kind: "copilot", mine: true, given: c })}
+              >
+                Use it…
+              </button>
+            </div>
+          )}
+        </For>
         <For each={off()}>
           {(v) => (
             <div class="tools-row off">
@@ -482,7 +586,23 @@ export function AgentsPage(props: {
             </div>
           )}
         </For>
-        <Show when={draft()}>
+        <Show when={mine() && own()}>
+          <OwnForm
+            account={draft()?.id}
+            given={draft()?.given}
+            read={props.read}
+            done={(id) => {
+              setDraft(null);
+              if (!id) return;
+              props.again();
+              const name = accounts()?.find((a) => a.id === id)?.name;
+              notify({ kind: "success", text: `${name ?? "It"} is saved.` });
+            }}
+          >
+            <Show when={!draft()?.id && !draft()?.given}>{which()}</Show>
+          </OwnForm>
+        </Show>
+        <Show when={!mine() && draft()}>
           {(d) => (
             <form
               class="run-form agents-form"
@@ -491,17 +611,7 @@ export function AgentsPage(props: {
                 if (draftOk()) void keepDraft();
               }}
             >
-              <div class="signin-row">
-                <span class="fg2 signin-label">Agent</span>
-                <div class="grow">
-                  <Select
-                    label="Agent"
-                    value={d().kind}
-                    options={d().id ? VENDORS.filter((v) => v.value === d().kind) : VENDORS}
-                    onChange={(kind) => setDraft({ ...d(), kind })}
-                  />
-                </div>
-              </div>
+              {which()}
               <div class="signin-row">
                 <span class="fg2 signin-label">Name</span>
                 <div class="grow">

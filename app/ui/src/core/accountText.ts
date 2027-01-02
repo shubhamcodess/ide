@@ -1,4 +1,5 @@
 /** What is said of an agent's account. No state here, so it can be tested. */
+import { type Connection, goesTo } from "./ownText";
 import { tidy } from "./places";
 
 export interface Signed {
@@ -16,6 +17,8 @@ interface Known {
   several?: boolean;
   id: string;
   vendor: string;
+  /** It asks a model of one's own. */
+  connection?: Connection | null;
 }
 
 /** "Signed in as a@b.c, pro". */
@@ -24,6 +27,12 @@ export function signedAs(w: Signed): string {
 }
 /** One line for a list to choose from. */
 export function standing(a: Known, w?: Signed): string {
+  const c = a.connection;
+  if (c) {
+    if (c.why) return c.why;
+    const where = c.stays ? "on this computer" : `goes ${goesTo(c)}`;
+    return [c.stays ? "" : "Own key", c.usual, where].filter(Boolean).join(", ");
+  }
   const whose = a.own_sign_in ? "A sign-in of its own" : "The one your terminal uses";
   if (!w) return whose;
   if (w.address) return `${whose}. Goes to ${w.address.host}, set in ${tidy(w.address.from)}`;

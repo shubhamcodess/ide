@@ -90,3 +90,24 @@ export function Row(props: { label: string; says?: JSX.Element; children: JSX.El
     </div>
   );
 }
+/** An id out of a name, that no other account has. */
+export function idFor(name: string, taken: string[]): string {
+  const base =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 28) || "agent";
+  let id = base;
+  for (let n = 2; taken.includes(id); n++) id = `${base}_${n}`;
+  return id;
+}
+/** "a, b" or a line each. */
+export const listOf = (t: string) => [
+  ...new Set(
+    t
+      .split(/[\n,]/)
+      .map((x) => x.trim())
+      .filter(Boolean),
+  ),
+];

@@ -1746,6 +1746,11 @@ span.say-whom {
   min-width: 24px;
   max-width: 240px;
 }
+.say-tray > .say-goes {
+  flex: 0 2 auto;
+  min-width: 0;
+  max-width: 220px;
+}
 .say-whom > .agent-mark,
 .say-whom > :first-child:not(.truncate) {
   flex: none;

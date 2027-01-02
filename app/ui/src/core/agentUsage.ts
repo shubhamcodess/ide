@@ -75,7 +75,9 @@ export async function readUsage(agent: string, ask: boolean) {
 const PAUSE = 5 * 60_000;
 export function afterTurn(agent: string) {
   if (!agentPrefs().usage) return;
-  const starts = accounts()?.find((a) => a.id === agent)?.vendor === "copilot";
+  const a = accounts()?.find((x) => x.id === agent);
+  // With a key of one's own it is counted here, which costs nothing.
+  const starts = a?.vendor === "copilot" && !a.connection;
   if (starts && Date.now() - (used()[agent]?.at ?? 0) < PAUSE) return;
   void readUsage(agent, starts);
 }

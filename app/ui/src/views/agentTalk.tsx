@@ -77,6 +77,7 @@ import { ws } from "../core/layout";
 import { setMemory } from "../core/memory";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { openWeb, pickFolder } from "../core/os";
+import { goesTo } from "../core/ownText";
 import { openPicker } from "../core/palette";
 import { here } from "../core/places";
 import { call } from "../core/rpc";
@@ -456,6 +457,12 @@ export function Talk(props: { s?: Session }) {
   const root = () => roots()[0] ?? "";
   const agent = (): Account | undefined =>
     accountsFor(...roots()).find((a) => a.id === draft().agent) ?? accountFor(...roots());
+  /** Where the words go, with a key or a model of one's own. */
+  const goes = () =>
+    goesTo(
+      (props.s ? accounts()?.find((a) => a.id === props.s?.agent) : agent())?.connection ??
+        undefined,
+    );
   const nobody = () => !props.s && !!accounts() && !agent();
   const focus = () => requestAnimationFrame(() => field?.focus({ preventScroll: true }));
   createEffect(
@@ -1059,7 +1066,7 @@ export function Talk(props: { s?: Session }) {
                   value: a.id,
                   label: a.name,
                   sign: () => <AgentMark agent={a.id} size={15} />,
-                  about: a.sign_in ? standing(a, who()[a.id]) : undefined,
+                  about: a.sign_in || a.connection ? standing(a, who()[a.id]) : undefined,
                 }))}
                 onChange={(v) => {
                   setDraft("", { agent: v });
@@ -1072,6 +1079,16 @@ export function Talk(props: { s?: Session }) {
               <span class="say-whom" title={`This session is with ${nameOf(s().agent)}`}>
                 <AgentMark agent={s().agent} size={15} />
                 <span class="truncate">{nameOf(s().agent)}</span>
+              </span>
+            )}
+          </Show>
+          <Show when={goes()}>
+            {(where) => (
+              <span
+                class="meta truncate say-goes"
+                title={`What is said here, and the code it reads, ${where() === "on this computer" ? "stays on this computer" : `goes ${where()}`}`}
+              >
+                {where()}
               </span>
             )}
           </Show>

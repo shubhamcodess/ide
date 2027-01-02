@@ -47,6 +47,7 @@ import { askConfirm } from "./confirm";
 import { goesAlong, openView, ws } from "./layout";
 import { notify } from "./notify";
 import { inShell, openFile, showFile } from "./os";
+import type { Connection } from "./ownText";
 import { openPicker } from "./palette";
 import { call } from "./rpc";
 import { repoHere } from "./running";
@@ -63,6 +64,8 @@ export interface Account {
   /** False where a maker keeps one sign-in on a computer. */
   several?: boolean;
   only_in: string[];
+  /** It asks a model of one's own, not its maker's server (ADR-0148). */
+  connection?: Connection | null;
   options: Record<string, unknown>;
   allowed: boolean;
   program: string | null;

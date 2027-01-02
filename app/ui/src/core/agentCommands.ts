@@ -199,6 +199,12 @@ export const agentCommands: Command[] = [
     run: () => void agents().then((a) => a.searchSessions()),
   },
   {
+    id: "agents.ownKey",
+    title: "Add Copilot with your own key or model…",
+    category: AGENTS,
+    run: () => void import("./own").then((o) => o.addOwnKey()),
+  },
+  {
     id: "agents.settings",
     title: "Settings of the agents",
     category: AGENTS,

@@ -96,6 +96,39 @@ class Daemon {
           ],
           default: "claude",
         };
+      case "ai.connections":
+        return {
+          connections: [],
+          kinds: [
+            {
+              id: "openrouter",
+              title: "OpenRouter",
+              address: "https://openrouter.ai/api/v1",
+              needs_key: true,
+              lists: true,
+              allowed: true,
+            },
+          ],
+          rules: {
+            closed: false,
+            refused: false,
+            kinds: null,
+            addresses: null,
+            models: null,
+            tokens_a_day: null,
+            today: 0,
+            here_only: null,
+            locked: { tokens_a_day: false, here_only: false },
+          },
+          enough: 64000,
+        };
+      case "ai.connection.found":
+        return { found: [] };
+      case "ai.connection.look":
+        return { models: [{ id: "a/b", reads: 200000, tools: true, allowed: true }] };
+      case "ai.connection.check":
+      case "ai.connection.key":
+        return {};
       case "ai.account.check":
         if (this.only && p.agent === "claude")
           return {
@@ -933,6 +966,28 @@ test("accounts and what is allowed are set in Settings", async ({ page }) => {
     .poll(() => daemon.of("settings.set").find((p) => p.key === "ai.allow")?.value)
     .toEqual(["edit"]);
   await expect(page.getByRole("switch", { name: "Edit files" })).toBeChecked();
+});
+
+test("Copilot with a key of one's own is an account beside the others", async ({ page }) => {
+  const daemon = new Daemon();
+  await openWith(page, daemon);
+  await page.evaluate(async () => (await import("/src/core/own.ts" as string)).addOwnKey());
+  const form = page.getByRole("form", { name: "Copilot with my own key or model" });
+  await form.getByRole("textbox", { name: "Name" }).fill("Copilot, my key");
+  await form.getByLabel("Key", { exact: true }).fill("made-up");
+  await form.getByRole("button", { name: "Show its models" }).click();
+  await form.getByRole("checkbox", { name: "a/b" }).check();
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect
+    .poll(() => daemon.of("settings.set").find((p) => p.key === "ai.agents.copilot_my_key")?.value)
+    .toEqual({
+      kind: "copilot",
+      name: "Copilot, my key",
+      connection: "copilot_my_key",
+      only_in: [],
+    });
+  expect(JSON.stringify(daemon.of("settings.set"))).not.toContain("made-up");
+  await expect(form).toBeHidden();
 });
 
 test("one's own subscription goes beside the account of a company", async ({ page }) => {

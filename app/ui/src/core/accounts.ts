@@ -71,10 +71,10 @@ export function hearAccounts() {
   if (heard) return;
   heard = true;
   let soon: number | undefined;
-  void subscribe(["settings.changed", "ai.agent.got"], (e) => {
+  void subscribe(["settings.changed", "ai.agent.got", "ai.connection.changed"], (e) => {
     const p = e.payload as { data?: { key?: string }; key?: string } | undefined;
     const key = p?.data?.key ?? p?.key ?? "";
-    if (key && !/^ai(\.agents?|\.providers)?(\.|$)/.test(key)) return;
+    if (key && !/^ai(\.(agents?|providers|connections|own|here_only))?(\.|$)/.test(key)) return;
     clearTimeout(soon);
     soon = window.setTimeout(() => void refresh().catch(() => undefined), 150);
   }).catch(() => {
@@ -186,6 +186,16 @@ export async function chooseAccount(vendor: string, title: string, text?: string
                 }),
             },
           ]),
+      ...(vendor === "copilot"
+        ? [
+            {
+              id: "key",
+              label: "With your own key or model…",
+              description: "A provider you pay yourself, or a model on this computer.",
+              run: () => void import("./own").then((o) => o.addOwnKey()),
+            },
+          ]
+        : []),
     ],
   });
 }
@@ -209,7 +219,7 @@ export async function getProgram(a: Account) {
     const inside = who()[a.id]?.signed_in;
     notify({
       kind: "success",
-      text: `${a.name} is ready.${inside ? "" : " Sign in next."}`,
+      text: `${a.name} is ready.${inside || a.connection ? "" : " Sign in next."}`,
       actions:
         !inside && now?.sign_in ? [{ label: "Sign in…", run: () => void signIn(a.id) }] : undefined,
     });
