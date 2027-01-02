@@ -433,6 +433,96 @@ async fn an_agent_finds_what_was_said_to_another_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_session_goes_on_with_another_agent() {
+    // One account is kept for another owner's projects.
+    let t =
+        T::new("[settings.ai.agents.far]\nkind = \"claude\"\nonly_in = [\"github.com/other\"]\n")
+            .await;
+    for (dir, file, asked, decided) in [
+        (
+            &t.shop,
+            "src/main/java/Order.java",
+            "Add a discount to Order, tasks: Write it; Test it with Maven",
+            "Ten percent at most",
+        ),
+        (
+            &t.bill,
+            "src/main/kotlin/Bill.kt",
+            "Round the lines of Bill, tasks: Round; Document it in KDoc",
+            "Half even, as finance wants it",
+        ),
+    ] {
+        write(dir, file, "class X { /* old */ }\n");
+        let old = t.chat("gh", dir).await;
+        // Nothing was said: there is nothing to go on with.
+        let q = json!({ "chat": old, "to": "cc" });
+        let no = err(&t.k, "ai.chat.handover", q.clone()).await;
+        assert!(no.contains("nothing was said"), "{no}");
+        t.say(&old, asked).await;
+        t.say(&old, decided).await;
+        let at = dir.join(file);
+        t.say(&old, &format!("edit {}", at.display())).await;
+
+        let h = call(&t.k, "ai.chat.handover", q).await;
+        let text = h["text"].as_str().unwrap();
+        for has in [
+            asked,
+            decided,
+            "- [x] ",
+            "- [ ] ",
+            &format!("- {file}\n"),
+            "echo: edit",
+            &format!("`past_sessions` (session {})", old.as_str().unwrap()),
+        ] {
+            assert!(text.contains(has), "{has} in\n{text}");
+        }
+        // Not to an account that may not work in this project.
+        let far = json!({ "chat": old, "to": "far" });
+        let no = err(&t.k, "ai.chat.handover", far).await;
+        assert!(no.contains("only for github.com/other"), "{no}");
+
+        // The next one, of another maker, gets it with the person's words.
+        let q = json!({
+            "agent": "cc", "root": dir, "parent": old, "title": "the same work",
+            "text": "Go on from here.", "pieces": [{ "title": "The work so far", "text": text }],
+        });
+        let new = call(&t.k, "ai.chat.start", q).await["chat"].clone();
+        let sent = wait_for("its first words", async || {
+            let s = t.sent();
+            s.contains("Go on from here.").then_some(s)
+        })
+        .await;
+        assert!(sent.contains(decided), "{sent}");
+        assert!(sent.contains(&format!("- {file}")), "{sent}");
+        wait_for("its answer", async || {
+            let l = call(&t.k, "ai.chat.list", json!({})).await;
+            let c = l["chats"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["chat"] == new);
+            let c = c.unwrap().clone();
+            (c["running"] == false && c["turns"] == 1).then(|| {
+                assert_eq!((&c["parent"], &c["agent"]), (&old, &json!("cc")));
+            })
+        })
+        .await;
+        // What was said there did not become a note: it was not said here.
+        assert_eq!(t.notes().await, Vec::<Value>::new());
+        // And it can look up the rest.
+        let (whole, failed) = t
+            .tool(&new, "past_sessions", json!({ "session": old, "step": 1 }))
+            .await;
+        assert!(!failed && whole.contains(asked), "{whole}");
+        // Where the person wanted no memory the next one cannot, and is not told so.
+        call(&t.k, "ai.chat.memory", json!({ "chat": old, "on": false })).await;
+        let h = call(&t.k, "ai.chat.handover", json!({ "chat": old, "to": "cc" })).await;
+        assert!(!h["text"].as_str().unwrap().contains("past_sessions"));
+    }
+    t.k.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_rested_session_is_looked_at_once_by_a_small_model() {
     let t = T::new("[settings.memory]\nlearn_after = 0\n").await;
     let c = t.chat("gh", &t.bill).await;

@@ -15,6 +15,7 @@ use crate::copilot::{self, CompleteParams};
 use crate::files;
 use crate::git_agent::{Plans, Wanted, facts};
 use crate::git_goals::{self, Goal, May, Meant};
+use crate::handover;
 use crate::hooks::{self, On};
 use crate::kinds::{self, Vendor};
 use crate::line::{self, Line};
@@ -93,6 +94,7 @@ pub const COMMANDS: &[&str] = &[
     "ai.chat.list",
     "ai.chat.find",
     "ai.chat.said",
+    "ai.chat.handover",
     "ai.chat.rules",
     "ai.hooks.list",
     "ai.hooks.try",
@@ -463,6 +465,13 @@ pub(crate) struct ChatStart {
     pub(crate) logs: Vec<Named>,
 }
 
+/// A session that another account is to go on with.
+#[derive(Debug, Deserialize)]
+struct Handover {
+    chat: String,
+    /// The account.
+    to: String,
+}
 /// Words that were said in some session.
 #[derive(Debug, Deserialize)]
 struct FindTalks {
@@ -1224,6 +1233,34 @@ impl Inner {
             .await?;
         }
         Ok(json!({ "said": said, "files": files }))
+    }
+
+    /// What another account needs to go on with a session. Nothing is sent:
+    /// the person reads it first.
+    async fn handover(&self, ctx: &ModuleContext, q: &Handover) -> Result<Value, PluginError> {
+        let (from, roots) = self
+            .store
+            .need(&q.chat, |c| (c.about.agent.clone(), c.about.roots()))?;
+        let to = Self::agent_provider(ctx, &q.to)?;
+        providers::check(ctx, &q.to, to.vendor)?;
+        for r in &roots {
+            Self::check_place(ctx, &to, r).await?;
+        }
+        // It may read on in the session only where its memory reaches.
+        let may = crate::recall::for_agent(ctx, &self.store, "", &q.to, &roots).await;
+        let more = may.is_ok_and(|all| all.iter().any(|m| m.id == q.chat));
+        // One whose account was taken out has only its id.
+        let name = Self::agent_provider(ctx, &from).map_or_else(|_| from.clone(), |p| p.name);
+        let (store, chat) = (Arc::clone(&self.store), q.chat.clone());
+        let text = tokio::task::spawn_blocking(move || {
+            store.load(&chat);
+            store.need(&chat, |c| handover::note(c, &name, more))
+        })
+        .await
+        .map_err(|e| fail(e.to_string()))??;
+        let text = text.ok_or_else(|| fail("nothing was said in this session yet"))?;
+        let here = |a: &str| crate::memory::on_device(ctx, a);
+        Ok(json!({ "text": text, "leaves": here(&from) && !here(&q.to) }))
     }
 
     pub(crate) async fn start_chat(
@@ -3765,6 +3802,10 @@ impl Module for AiModule {
                 let text = tokio::task::spawn_blocking(move || recall.read(&store, &of, q.n));
                 let text = text.await.map_err(|e| fail(e.to_string()))?;
                 Ok(json!({ "text": text }))
+            }
+            "ai.chat.handover" => {
+                let q: Handover = params(p)?;
+                inner.handover(ctx, &q).await
             }
             "ai.chat.rules" => {
                 let q: ChatRef = params(p)?;

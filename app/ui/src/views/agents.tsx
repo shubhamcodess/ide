@@ -65,6 +65,7 @@ import {
 } from "../core/agentText";
 import { openSettings } from "../core/commands";
 import { dropTarget } from "../core/drag";
+import { goOnElsewhere } from "../core/handover";
 import { mindHooks } from "../core/hooks";
 import { openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
@@ -525,6 +526,13 @@ function Open(props: { s: Session; at: number }) {
       [
         { label: "New session", icon: "plus", run: newSession },
         { label: "Open another beside…", icon: "split", run: askBeside },
+        {
+          label: "Go on with another agent…",
+          icon: "agent",
+          disabled: !now.turns || !!partOf(now.chat),
+          reason: partOf(now.chat) ? "It is a part of a swarm" : "Nothing was said yet",
+          run: () => void goOnElsewhere(now),
+        },
         "-",
         { label: "Nothing folded", checked: whole(), run: () => setWhole(!whole()) },
         {

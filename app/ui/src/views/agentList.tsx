@@ -67,12 +67,14 @@ import {
 } from "../core/agentText";
 import { openSettings } from "../core/commands";
 import { dragFrom, dropTarget } from "../core/drag";
+import { goOnElsewhere } from "../core/handover";
 import { ws } from "../core/layout";
 import { type MenuEntry, openContextMenu } from "../core/menu";
 import { notify } from "../core/notify";
 import { say } from "../core/places";
 import { locked } from "../core/prefs";
 import { goToPlace, lookedFor, lookFor, type Place, places, sendAlong } from "../core/recall";
+import { partOf } from "../core/swarm";
 import { Icon, type IconName } from "../kit/icons";
 import { Keys } from "../kit/Keys";
 import { Rows } from "../kit/Rows";
@@ -115,6 +117,13 @@ function sessionMenu(s: Session, x: number, y: number, back?: HTMLElement) {
         label: pinned().includes(s.chat) ? "Do not pin it" : "Pin it to the top",
         icon: "pin",
         run: () => pin(s.chat, !pinned().includes(s.chat)),
+      },
+      {
+        label: "Go on with another agent…",
+        icon: "agent",
+        disabled: !s.turns || !!partOf(s.chat),
+        reason: partOf(s.chat) ? "It is a part of a swarm" : "Nothing was said yet",
+        run: () => void goOnElsewhere(s),
       },
       { label: "Group", icon: "folder", items: groupItems(s) },
       { label: "Rename…", icon: "edit", run: () => rename(s) },

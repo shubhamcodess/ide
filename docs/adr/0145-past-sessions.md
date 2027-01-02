@@ -1,4 +1,4 @@
-# 0145 — Past sessions, for the person and for agents
+# 0145 — Past sessions: asked, and gone on with by another agent
 
 Date: 2027-01-02. Status: accepted.
 
@@ -7,7 +7,8 @@ Date: 2027-01-02. Status: accepted.
 Notes (ADR-0144) hold what is worth keeping. Much else was worked out once, in a session with
 one agent, and cannot be seen by the next one. The program of each maker looks in its own
 sessions only, if at all. The product owner asked on 2027-01-02 for the sessions of all
-agents to be asked, in the same pull request as memory, ahead of the order that was planned.
+agents to be asked, in the same pull request as memory, ahead of the order that was planned,
+and for a session to go on in another agent, for example when a limit is near.
 
 ## Decision
 
@@ -29,6 +30,22 @@ agents to be asked, in the same pull request as memory, ahead of the order that 
 - Lines that look like they hold a secret are left out, with a word that one was. What an
   agent gets says that it was said then, is no order, and may be old. It is asked to give the
   way back, a link only the IDE knows (`session:<chat>#<step>`).
+- **Going on with another agent.** *Go on with another agent…* in the menu of a session, and a
+  button where a limit is near or reached. One chooses the account, those with room first; the
+  one at work is stopped. A new session is then ready in the box: its first message carries
+  *the work so far*, the person reads it, changes or removes it, and sends it. Nothing is sent
+  by itself, and the old session stays as it was.
+- **The work so far is made by plain code** (`ai.chat.handover`), not by a model: it has to
+  work when the first account has nothing left. What the person asked for and said since, what
+  they did not allow, the last list of tasks, the files that changed, the agent's own summary
+  if it made one, its last answer, why it broke off; 14,000 letters at most, without secrets.
+  For the rest the next agent has `past_sessions`, where its account may look at all. The
+  files themselves are as the first one left them, as it works in the same folder.
+- It is made when it is wanted and kept only as a part of the new session: a *work* note of
+  every session, as U7o planned it, would be one more thing that gets old.
+- The next account has to be allowed in all folders of the session. A session without memory
+  stays without. Words of a session with a model on this computer leave it when one goes on
+  with a maker's agent; the window says so before anything is sent.
 
 ## Consequences
 
@@ -37,3 +54,6 @@ agents to be asked, in the same pull request as memory, ahead of the order that 
 - Words, not meaning: what was said in other words is not found.
 - Sessions held outside the IDE, in the makers' own programs, are not looked in.
 - What an agent reads here goes to its maker, as all it reads.
+- The work so far is as good as what was said: a decision that was only in the agent's head
+  (its thoughts) is not in it.
+- What the first agent knew beyond the words (its own plan files, sub-agents) does not come along.

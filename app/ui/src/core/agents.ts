@@ -500,6 +500,8 @@ export interface Draft {
   lasting?: Record<string, boolean>;
   /** `false`: it gets no notes and keeps none. */
   memory?: boolean;
+  /** The session that it goes on with, while what was done there goes along. */
+  from?: { chat: string; title: string; piece: Piece };
 }
 const EMPTY: Draft = { text: "", pieces: [], pictures: [] };
 const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
@@ -721,6 +723,8 @@ export async function start(q: {
   team?: boolean;
   lasting?: Record<string, boolean>;
   memory?: boolean;
+  parent?: string;
+  title?: string;
 }): Promise<string | null> {
   if (!accounts()) await loadAccounts().catch(() => undefined);
   const root = q.root || folderHere();
@@ -751,6 +755,8 @@ export async function start(q: {
         group: q.group,
         lasting: q.lasting ?? {},
         memory: q.memory,
+        parent: q.parent,
+        title: q.title,
         text: q.text,
         pieces: q.pieces ?? [],
         pictures: q.pictures ?? [],
@@ -799,7 +805,8 @@ export async function send(of = chosen()): Promise<boolean> {
     return false;
   }
   const at = ws()?.root ?? "";
-  const made = await start({ ...d, logs: logs()[""] });
+  const from = d.from && d.pieces.includes(d.from.piece) ? d.from : undefined;
+  const made = await start({ ...d, logs: logs()[""], parent: from?.chat, title: from?.title });
   if (!made) return false;
   setLogs(({ "": _, ...rest }) => rest);
   // One went to another folder meanwhile: it waits where it was begun.
@@ -822,7 +829,7 @@ export async function send(of = chosen()): Promise<boolean> {
 // --- going back --------------------------------------------------------------------
 
 /** Waits until the session is quiet; one at work is stopped first. */
-async function quiet(id: string): Promise<boolean> {
+export async function quiet(id: string): Promise<boolean> {
   if (state.chats[id]?.running) await stop(id);
   for (let i = 0; i < 80 && state.chats[id]?.running; i++)
     await new Promise((r) => setTimeout(r, 100));

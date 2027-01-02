@@ -71,6 +71,7 @@ import { anewAt, closed, closeNear, type Near, nearing, sayWhen, used } from "..
 import { isLong, isPasted, pastedPiece, readFiles } from "../core/attach";
 import { openSettings } from "../core/commands";
 import { dropTarget } from "../core/drag";
+import { goOnElsewhere } from "../core/handover";
 import { isMac, keyFor, strokeOf } from "../core/keymap";
 import { ws } from "../core/layout";
 import { setMemory } from "../core/memory";
@@ -373,7 +374,7 @@ export function SendButton(props: {
 }
 
 /** A limit is near or reached: what the account's own program tells of it, and no more. */
-function Nearly(props: { agent: string }) {
+function Nearly(props: { agent: string; s?: Session }) {
   const [now, setNow] = createSignal(Date.now());
   const t = setInterval(() => setNow(Date.now()), 60_000);
   onCleanup(() => clearInterval(t));
@@ -401,6 +402,18 @@ function Nearly(props: { agent: string }) {
           <span class="meta grow truncate" title={n().pool.note ?? undefined}>
             {[anew(), n().pool.note].filter(Boolean).join(". ")}
           </span>
+          <Show when={props.s && props.s.turns > 0 && !partOf(props.s.chat) && props.s}>
+            {(s) => (
+              <button
+                type="button"
+                class="btn sm"
+                title="A new session goes on with what was said and done here"
+                onClick={() => void goOnElsewhere(s())}
+              >
+                Go on with another agent…
+              </button>
+            )}
+          </Show>
           <Show when={n().pool.url}>
             {(url) => (
               <button
@@ -861,7 +874,7 @@ export function Talk(props: { s?: Session }) {
           void take(list);
         }}
       >
-        <Nearly agent={props.s?.agent ?? agent()?.id ?? ""} />
+        <Nearly agent={props.s?.agent ?? agent()?.id ?? ""} s={props.s} />
         <VoiceOffer chat={id()} />
         <Show when={gitReady() === id() && !nobody() && draft().pieces.some(isGit)}>
           <GitReady
